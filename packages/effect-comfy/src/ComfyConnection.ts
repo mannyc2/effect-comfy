@@ -151,7 +151,6 @@ export const layer = (
       // The socket reconnects for as long as the layer lives. The handle
       // forgets a fiber that ended, so the next `events` starts a new one.
       const socketFiber = yield* FiberHandle.make()
-      // oxlint-disable-next-line effect/noUnboundedRetry -- the socket should reconnect for as long as the layer lives
       const keepConnected = Effect.forever(Effect.retry(connectOnce, reconnect))
       const start = FiberHandle.run(socketFiber, keepConnected, { onlyIfMissing: true })
 

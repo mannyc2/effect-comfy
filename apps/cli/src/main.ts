@@ -29,7 +29,6 @@ const comfy = Cli.run({ version, server: ({ port, host }) => NodeHttpServer.laye
 Stdio.Stdio.pipe(
   Effect.flatMap((stdio) => stdio.args),
   Effect.flatMap(comfy),
-  // oxlint-disable-next-line effecttsgo/strict-effect-provide -- this is the entry point
   Effect.provide(Cli.layer.pipe(Layer.provideMerge(Platform))),
   NodeRuntime.runMain
 )

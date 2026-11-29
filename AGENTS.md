@@ -142,6 +142,9 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 - Lint warnings fail the gate (`--deny-warnings`). To silence one occurrence, use
   `// oxlint-disable-next-line <rule> -- <reason>`; never loosen `.oxlintrc.json` or
   `tsconfig.base.json` to get a change through without the owner agreeing.
+- Every suppression carries a reason, and `docs/suppressions.md` lists them all.
+  `bun run lint` fails on a suppression without a reason, one that no longer
+  suppresses anything, or a stale list; `bun run fix` rewrites the list. It should only shrink.
 - When a bad pattern shows up twice, add a lint rule for it before cleaning it up.
 
 ## Releasing

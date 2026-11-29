@@ -129,8 +129,7 @@ export const gallery: {
   workflows: { "default.json": txt2imgEditor, "comfyui-scaler/scale-photo.json": subgraphEditor }
 }
 
-// The fixtures are plain values this file controls, so stringifying cannot throw.
-// oxlint-disable-next-line effecttsgo/global-json -- see above
+// oxlint-disable-next-line effecttsgo/global-json -- the fixtures are plain values this file controls, so stringifying cannot throw
 const toJson = (value: unknown): string => JSON.stringify(value)
 
 /** A text frame `{ type, data }`. */
