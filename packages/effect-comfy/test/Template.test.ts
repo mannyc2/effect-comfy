@@ -95,6 +95,29 @@ describe("Template.make", () => {
     })
   )
 
+  it.effect("finds links to missing nodes and nodes that feed each other in a loop", () =>
+    Effect.gen(function* () {
+      const problems = yield* problemsOf(
+        make({
+          "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+          "2": { class_type: "ImageScaleBy", inputs: { image: ["3", 0], upscale_method: "area", scale_by: 2 } },
+          "3": { class_type: "ImageScaleBy", inputs: { image: ["2", 0], upscale_method: "area", scale_by: 2 } },
+          "4": { class_type: "ImageScaleBy", inputs: { image: ["4", 0], upscale_method: "area", scale_by: 2 } },
+          "5": { class_type: "SaveImage", inputs: { images: ["9", 0], filename_prefix: "x" } }
+        })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "MissingSource", node: "5", input: "images", source: "9" },
+        { _tag: "Loop", nodes: ["2", "3"] },
+        { _tag: "Loop", nodes: ["4"] }
+      ])
+      assert.strictEqual(
+        Template.describeProblem(problems[2] ?? assert.fail("no loop")),
+        "Node 4 feeds itself in a loop, which ComfyUI cannot run. Remove one of the links."
+      )
+    })
+  )
+
   it.effect("recognizes the editor's format, as EditorWorkflow does, also without links", () =>
     Effect.gen(function* () {
       for (const workflow of [{ nodes: [], links: [], version: 0.4 }, { nodes: [] }]) {
@@ -187,6 +210,14 @@ describe("Template.describeProblem", () => {
     UnknownInput: [
       Template.Problem.cases.UnknownInput.make({ node: "5", classType: "EmptyLatentImage", input: "widht" }),
       'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
+    ],
+    MissingSource: [
+      Template.Problem.cases.MissingSource.make({ node: "3", input: "model", source: "40" }),
+      "Node 3's model is linked to node 40, which this workflow does not have. Link it to a node that is there."
+    ],
+    Loop: [
+      Template.Problem.cases.Loop.make({ nodes: ["2", "3"] }),
+      "Nodes 2, 3 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
     ],
     UnknownName: [
       Template.Problem.cases.UnknownName.make({ name: "Positive.txt" }),

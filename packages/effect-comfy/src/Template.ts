@@ -22,6 +22,7 @@
  */
 import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, SchemaIssue, String } from "effect"
 import type { Workflow } from "./ComfySchema.ts"
+import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
@@ -215,6 +216,8 @@ export const describe = (template: Template): Description => ({
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node).
  * - `UnknownInput`: the node sets an input its class does not declare.
+ * - `MissingSource`: an input is linked to a node the workflow does not have.
+ * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownName`: a name matches no input.
  * - `AmbiguousName`: a name matches several inputs, listed in `candidates`.
  * - `NotSettable`: the input is connected to another node, or takes a
@@ -236,6 +239,8 @@ export const Problem = Schema.TaggedUnion({
   MalformedNode: { node: Schema.String, message: Schema.String },
   UnknownNodeClass: { node: Schema.String, classType: Schema.String },
   UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
   UnknownName: { name: Schema.String },
   AmbiguousName: { name: Schema.String, candidates: Schema.Array(Schema.String) },
   NotSettable: { name: Schema.String, address: Schema.String, reason: Schema.String },
@@ -268,6 +273,10 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
   UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
   UnknownInput: ({ classType, input, node }) =>
     `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  MissingSource: ({ input, node, source }) =>
+    `Node ${node}'s ${input} is linked to node ${source}, which this workflow does not have. Link it to a node that is there.`,
+  Loop: ({ nodes }) =>
+    `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
   UnknownName: ({ name }) =>
     `"${name}" names no input of this workflow. List the parameters to see the names it takes.`,
   AmbiguousName: ({ candidates, name }) =>
@@ -503,6 +512,7 @@ export const classTypes = (workflow: Workflow): ReadonlyArray<string> =>
  * It fails with every problem it finds: entries that are not nodes, classes
  * missing from `specs`, inputs a class does not declare, current values that
  * fail their input's checks (such as a model file the server does not have),
+ * links to nodes the workflow does not have, nodes that feed each other in a loop,
  * and settings that name no input, a connected input, or an input another
  * name already means.
  *
@@ -541,6 +551,11 @@ export const make: (
       onSome: (spec) => parametersOf(node, apiNode, spec, titleCounts[titleOf(apiNode) ?? ""] === 1)
     })
   )
+  const links = ApiGraph.fromNodes(nodes)
+  const linkProblems = [
+    ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
+    ...Array.map(ApiGraph.loops(links.graph), (loop) => Problem.cases.Loop.make({ nodes: loop }))
+  ]
   const found = Array.flatMap(read, ({ parameters }) => parameters)
   const index = nameIndex(nodes, found)
 
@@ -596,6 +611,7 @@ export const make: (
   yield* failIfAny([
     ...Array.getFailures(decoded),
     ...Array.flatMap(read, ({ problems }) => problems),
+    ...linkProblems,
     ...Array.getFailures(declared),
     ...conflicts,
     ...badValues

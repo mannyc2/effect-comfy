@@ -44,6 +44,8 @@
           "effect/crypto",
           "effect/socket",
           "effect/testing",
+          "effect/Graph",
+          "effect/Arbitrary",
           "@effect/platform-node"
         ]
       }
