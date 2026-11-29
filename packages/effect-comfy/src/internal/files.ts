@@ -5,9 +5,9 @@
 import { Array, Context, Effect, Layer, Schema } from "effect"
 import { HttpBody } from "effect/http"
 import type { FolderType, GalleryEntry, GalleryName, ImageRef, WorkflowEntry, WorkflowPath } from "../ComfySchema.ts"
-import { ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
+import { type ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
-import { ComfyHttp, decodeJson, errorByStatus, isNotFound } from "./http.ts"
+import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, requestError } from "./http.ts"
 import * as Wire from "./wire.ts"
 
 /** A file to store in one of ComfyUI's folders. */
@@ -57,9 +57,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     const image = (ref: ImageRef) =>
       client.get("/view", { urlParams: ref }).pipe(
-        Effect.flatMap((response) =>
-          Effect.mapError(response.arrayBuffer, (error) => new ComfyRequestError({ message: error.message }))
-        ),
+        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
         Effect.map((buffer) => new Uint8Array(buffer))
       )
 
@@ -158,10 +156,10 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
         Effect.catchTag("ComfyRequestError", (error) =>
           errorByStatus(error, {
             404: () =>
-              new ComfyRequestError({
-                message: `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`,
-                status: 404
-              })
+              errorStatus(
+                404,
+                `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`
+              )
           })
         )
       )

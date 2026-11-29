@@ -4,11 +4,11 @@
  */
 import { Console, Effect, Schema } from "effect"
 import { Rpc } from "effect/rpc"
-import { type ComfyError, ComfyRpcs, RpcGuards } from "effect-comfy"
+import { type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, Template } from "effect-comfy/workflow"
 
-/** What `RunTemplate` declares it can fail with, and the host's token check. */
+/** What `RunTemplate` declares it can fail with. */
 export type DeclaredError =
   | ComfyError.ComfyRequestError
   | ComfyError.PromptValidationError
@@ -17,9 +17,8 @@ export type DeclaredError =
   | ComfyError.WorkflowNotFound
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
-  | RpcGuards.Unauthorized
 
-const Declared = Schema.Union([Rpc.exitSchema(ComfyRpcs.RunTemplate).error, RpcGuards.Unauthorized])
+const Declared = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
 const DeclaredJson = Schema.fromJsonString(Schema.toCodecJson(Declared), { space: 2 })
 
 /** Whether an error is one `printDeclared` prints. */

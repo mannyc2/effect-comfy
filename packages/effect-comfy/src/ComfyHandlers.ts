@@ -18,7 +18,6 @@ import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "./ComfyConnection.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { SystemStats } from "./ComfySchema.ts"
-import { ComfyRequestError } from "./ComfyError.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
 import * as Files from "./internal/files.ts"
@@ -45,8 +44,7 @@ const handlers = ComfyRpcs.toLayer(
         getJson(`/models/${encodeURIComponent(folder)}`, Names).pipe(
           Effect.catchTag("ComfyRequestError", (error) =>
             ComfyHttp.errorByStatus(error, {
-              404: () =>
-                new ComfyRequestError({ message: `ComfyUI has no model folder named "${folder}"`, status: 404 })
+              404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`)
             })
           )
         ),

@@ -2,9 +2,8 @@ import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Context, Effect, Layer, Redacted } from "effect"
 import { HttpServer } from "effect/http"
-import { RpcGuards } from "effect-comfy"
 import { NodeSocket } from "@effect/platform-node"
-import { ComfyClient } from "effect-comfy"
+import { ComfyClient, ComfyError } from "effect-comfy"
 import { hostRoutes } from "../src/07-share-comfyui.ts"
 import { report } from "../src/07-share-comfyui-client.ts"
 import { FakeComfy, FakeComfyLive } from "./fake.ts"
@@ -38,11 +37,21 @@ layer(FakeComfyLive, { buildPerTest: true })("07-share-comfyui", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("fails with Unauthorized when the token is wrong", () =>
+  it.effect("is refused with a 401 when the token is wrong", () =>
     Effect.gen(function* () {
       const url = yield* startHost
       const error = yield* Effect.flip(reportVia(url, Redacted.make("guess")))
-      assert.instanceOf(error, RpcGuards.Unauthorized)
+      assert.instanceOf(error, ComfyError.ComfyRequestError)
+      assert.strictEqual(error.status, 401)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with ComfyUnreachable when no host answers", () =>
+    Effect.gen(function* () {
+      // A port that nothing listens on: the host's own, after it stopped.
+      const url = yield* Effect.scoped(startHost)
+      const error = yield* Effect.flip(reportVia(url, FakeComfy.token))
+      assert.instanceOf(error.reason, ComfyError.ComfyUnreachable)
     }).pipe(Effect.scoped)
   )
 })

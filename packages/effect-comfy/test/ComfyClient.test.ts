@@ -21,20 +21,12 @@ import {
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import {
-  ComfyClient,
-  ComfyConnection,
-  ComfyError,
-  ComfyEvents,
-  ComfyHandlers,
-  ComfySchema,
-  RpcGuards
-} from "../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
 import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
-import { FakeComfyNode } from "./FakeComfyNode.ts"
+import { FakeComfyNode, refusedAddress, refusingHttpClient, UnreachableComfyHost } from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
 
 // Test fixtures only.
@@ -159,11 +151,7 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       const exit = yield* Fiber.await(events)
       assert.deepStrictEqual(
         exit,
-        Exit.fail(
-          new ComfyError.ComfyRequestError({
-            message: "could not connect to ComfyUI's WebSocket at http://comfy.invalid"
-          })
-        )
+        Exit.fail(new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) }))
       )
     }).pipe(Effect.scoped)
   )
@@ -403,9 +391,93 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       assert.instanceOf(error, ComfyError.PromptValidationError)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("runs under a prompt id made beforehand, and reads the images from the outputs", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const promptId = yield* ComfySchema.randomPromptId
+      assert.isTrue(Schema.is(ComfySchema.NewPromptId)(promptId))
+      const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler"), promptId }))
+      assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
+      assert.lengthOf(yield* comfy("GetHistory", { promptId }), 1)
+      assert.deepStrictEqual(ComfySchema.imagesOf({ "4": { text: ["hi"] }, "9": { images: [{ filename: 1 }] } }), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("interrupts its running prompt when the stream stops early", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const promptId = yield* ComfySchema.randomPromptId
+      const events = yield* Stream.runCollect(
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), ComfySchema.RunEvent.guards.Started)
+      )
+      assert.deepStrictEqual(tags(events), ["Queued", "Started"])
+      // The prompt runs until something interrupts it, so it ends only if the stream did.
+      const ended = yield* Stream.runDrain(comfy("WatchPrompt", { promptId })).pipe(Effect.flip)
+      assert.strictEqual(expectError(ComfyError.RunInterrupted, ended).promptId, promptId)
+      assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: promptId }])
+      assert.deepStrictEqual(yield* posted("/queue"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes its prompt off the queue when the stream stops before the prompt starts", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* Stream.runDrain(Stream.take(comfy("Run", { workflow: workflow("Waits"), promptId }), 1))
+      yield* Stream.runDrain(
+        Stream.take(
+          Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.pending.length === 0),
+          1
+        )
+      )
+      assert.deepStrictEqual(yield* posted("/queue"), [{ delete: [promptId] }])
+      // Released, the deleted prompt never runs, and the next one does.
+      yield* fake.release
+      yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
+      assert.deepStrictEqual(yield* comfy("GetHistory", { promptId }), [])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels nothing when the prompt ends or was never queued", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
+      yield* Stream.runDrain(comfy("Run", { workflow: workflow("Fails") })).pipe(Effect.flip)
+      yield* Stream.runDrain(comfy("Run", { workflow: workflow("BadNode") })).pipe(Effect.flip)
+      yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+      assert.deepStrictEqual(yield* posted("/queue"), [])
+    }).pipe(Effect.scoped)
+  )
 })
 
 layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
+  it.effect("leaves the prompt running when the watch stops, and the queue reports it running", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const { promptId } = yield* comfy("QueuePrompt", { workflow: workflow("Busy") })
+      yield* Stream.runDrain(
+        Stream.take(
+          Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1),
+          1
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map((yield* comfy("GetQueue", undefined)).running, (entry) => entry.promptId),
+        [promptId]
+      )
+      yield* Stream.runDrain(Stream.take(comfy("WatchPrompt", { promptId }), 1))
+      yield* fake.release
+      const outputs = yield* ComfySchema.outputsOf(comfy("WatchPrompt", { promptId }))
+      assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("follows a queued prompt until it finishes", () =>
     Effect.gen(function* () {
       const comfy = yield* client
@@ -508,7 +580,22 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const exit = yield* Effect.exit(comfy("GetSystemStats", undefined))
       assert.isTrue(Exit.isFailure(exit))
       const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
-      assert.instanceOf(error, RpcGuards.Unauthorized)
+      assert.deepStrictEqual(
+        error,
+        new ComfyError.ComfyRequestError({
+          reason: new ComfyError.ErrorStatus({ status: 401, message: "The ComfyUI host refused the token" })
+        })
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails a call with ComfyUnreachable when no host answers, and a stream too", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(ComfyClient.layerRemote({ url: "ws://127.0.0.1:1/rpc" }))
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      assert.deepStrictEqual(yield* Effect.flip(comfy("GetSystemStats", undefined)), unreachable)
+      assert.deepStrictEqual(yield* Effect.flip(Stream.runDrain(comfy("QueueStatus", undefined))), unreachable)
     }).pipe(Effect.scoped)
   )
 
@@ -809,6 +896,35 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       yield* comfy("GetWorkflow", { path: workflowPath("txt2img.json") })
       yield* (yield* client)("ListWorkflows", undefined)
       assert.deepStrictEqual(yield* Ref.get((yield* FakeComfy.Fake).users), ["alice", "alice", ""])
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(UnreachableComfyHost, { buildPerTest: true })("An unreachable ComfyUI", (it) => {
+  const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+
+  it.effect("fails a direct call with ComfyUnreachable, whose message names no address", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(
+        ComfyClient.layer({ baseUrl: new URL(`http://${refusedAddress}`) }).pipe(Layer.provide(refusingHttpClient))
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      assert.deepStrictEqual(error, unreachable)
+      assert.strictEqual(error.message, "ComfyUI could not be reached")
+      assert.isUndefined(error.status)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reaches a host's callers as ComfyUnreachable, without the address only the host knows", () =>
+    Effect.gen(function* () {
+      const url = yield* FakeComfy.hostUrl
+      const context = yield* Layer.build(ComfyClient.layerRemote({ url, token: FakeComfy.token }))
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      const error = yield* Effect.flip(comfy("ListModels", { folder: "checkpoints" }))
+      // Equal to a fresh error, so nothing else crossed the wire.
+      assert.deepStrictEqual(error, unreachable)
+      assert.notInclude(toJson(error), refusedAddress)
     }).pipe(Effect.scoped)
   )
 })

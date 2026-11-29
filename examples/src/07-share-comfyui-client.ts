@@ -28,11 +28,18 @@ export const report = Effect.gen(function* () {
 
 export const program = report.pipe(
   Effect.asVoid,
-  Effect.catchTags({
-    // The host refused the token. Every call would fail the same way, so
-    // there is nothing to retry.
-    Unauthorized: () => Console.error("The host refused the token. Check COMFY_HOST_TOKEN on both sides.")
-  })
+  // Through a host, a failed call is the same `ComfyRequestError` as on a
+  // direct connection. Nothing answering at the host's address is
+  // `ComfyUnreachable`; the host refusing the token is a 401.
+  Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () =>
+    Console.error("Nothing answered at COMFY_HOST_URL. Is the host running?")
+  ),
+  Effect.catchTag("ComfyRequestError", (error) =>
+    // Every call would be refused the same way, so there is nothing to retry.
+    error.status === 401
+      ? Console.error("The host refused the token. Check COMFY_HOST_TOKEN on both sides.")
+      : Effect.fail(error)
+  )
 )
 
 // -----------------------------------------------------------------------------
@@ -41,7 +48,8 @@ export const program = report.pipe(
 
 // `ComfyClient.layerRemote` connects to the host's WebSocket, sends the token
 // on the handshake (which needs Node's or Bun's WebSocket: a browser's cannot
-// send headers), and reconnects if the connection drops.
+// send headers), and reconnects if the connection drops. While it cannot
+// reach the host, calls fail at once with `ComfyUnreachable`.
 const ComfyRemote = Layer.unwrap(
   Effect.gen(function* () {
     const token = yield* Config.Redacted("COMFY_HOST_TOKEN")

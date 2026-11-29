@@ -1,29 +1,102 @@
 /**
  * The errors ComfyUI operations fail with, each carrying what a caller needs
- * to act on it: the HTTP status, ComfyUI's per-node report, the prompt id or
- * the workflow path.
+ * to act on it: why a request failed, ComfyUI's per-node report, the prompt
+ * id or the workflow path.
  *
  * @since 0.0.0
  */
-import { Schema } from "effect"
+import { Predicate, Schema } from "effect"
 import { NodeFailure, PromptId, WorkflowPath } from "./ComfySchema.ts"
 
 /**
- * ComfyUI could not be reached, answered with an error status, or sent an
- * answer that could not be read. `status` is the HTTP status when ComfyUI
- * answered at all, so a caller can tell a missing resource (404) from a
- * server that is down.
+ * Nothing answered at ComfyUI's address, or the connection dropped before the
+ * answer came, so ComfyUI may or may not have done what was asked. Through a
+ * `ComfyHost`, the host could not be reached either. The message names no
+ * address, so a host can pass it on to its callers.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { readonly brand: unique symbol }>()(
+  "ComfyUnreachable",
+  {}
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return "ComfyUI could not be reached"
+  }
+}
+
+/**
+ * ComfyUI answered with an error status, such as 404 for a model folder or a
+ * gallery workflow it does not have. A host's refusal of its token is a 401.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class ErrorStatus extends Schema.TaggedError<ErrorStatus, { readonly brand: unique symbol }>()("ErrorStatus", {
+  status: Schema.Int,
+  message: Schema.String
+}) {}
+
+/**
+ * ComfyUI answered, but not with what this client expected: a body that
+ * could not be read, or of another shape. A ComfyUI version that changed an
+ * answer, or a server that is not ComfyUI, reports this.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class InvalidAnswer extends Schema.TaggedError<InvalidAnswer, { readonly brand: unique symbol }>()(
+  "InvalidAnswer",
+  {
+    status: Schema.Int,
+    message: Schema.String
+  }
+) {}
+
+/**
+ * A request to ComfyUI failed, for the `reason` it carries:
+ *
+ * - `ComfyUnreachable`: nothing answered.
+ * - `ErrorStatus`: ComfyUI answered with an error status.
+ * - `InvalidAnswer`: ComfyUI's answer could not be read.
+ *
+ * Handle one reason with `Effect.catchReason`, as with Effect's own
+ * `HttpClientError`:
+ *
+ * ```ts
+ * comfy("GetSystemStats", undefined).pipe(
+ *   Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () => Effect.succeed(undefined))
+ * )
+ * ```
  *
  * @since 0.0.0
  * @category errors
  */
 export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { readonly brand: unique symbol }>()(
   "ComfyRequestError",
-  {
-    message: Schema.String,
-    status: Schema.optional(Schema.Int)
+  { reason: Schema.Union([ComfyUnreachable, ErrorStatus, InvalidAnswer]) }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return this.reason.message
   }
-) {}
+
+  /**
+   * The HTTP status ComfyUI answered with, or `undefined` when nothing
+   * answered.
+   *
+   * @since 0.0.0
+   */
+  get status(): number | undefined {
+    return Predicate.isTagged(this.reason, "ComfyUnreachable") ? undefined : this.reason.status
+  }
+}
 
 /**
  * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is

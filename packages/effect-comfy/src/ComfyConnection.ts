@@ -36,7 +36,7 @@ import {
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
-import { ComfyRequestError } from "./ComfyError.ts"
+import { ComfyRequestError, ComfyUnreachable } from "./ComfyError.ts"
 import { secureRandom } from "./internal/random.ts"
 
 /**
@@ -175,8 +175,7 @@ export const layer = (
         yield* connected.await.pipe(
           Effect.timeoutOrElse({
             duration: timeout,
-            orElse: () =>
-              Effect.fail(new ComfyRequestError({ message: `could not connect to ComfyUI's WebSocket at ${base}` }))
+            orElse: () => Effect.fail(new ComfyRequestError({ reason: new ComfyUnreachable({}) }))
           })
         )
         return subscription

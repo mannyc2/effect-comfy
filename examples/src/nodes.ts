@@ -64,7 +64,7 @@ export const ImageScaleBy = Graph.node("ImageScaleBy", {
 export const KSampler = Graph.node("KSampler", {
   inputs: {
     model: Graph.link("MODEL"),
-    seed: Graph.int({ default: 0, min: 0, max: 18446744073709552000, control: true }),
+    seed: Graph.int({ default: 0, min: 0, max: 18446744073709551616, control: true }),
     steps: Graph.int({ default: 20, min: 1, max: 10000 }),
     cfg: Graph.float({ default: 8, min: 0, max: 100 }),
     sampler_name: Graph.combo(["euler", "euler_ancestral", "dpmpp_2m"], { default: "euler" }),
@@ -118,7 +118,7 @@ export const generatedFrom = {
     EmptyLatentImage: "e0d4bcea",
     ExampleDynamic: "f3530cc0",
     ImageScaleBy: "1dd42b45",
-    KSampler: "10b74597",
+    KSampler: "018f7e15",
     LoadImage: "2f4940a4",
     SaveImage: "1ba87cbe",
     VAEDecode: "eaab1962"

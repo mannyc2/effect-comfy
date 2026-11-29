@@ -10,8 +10,7 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Array, Config, Console, Effect, FileSystem, Layer, Option, Path, Record, Result, Schema, Stream } from "effect"
-import { SecureRandom } from "effect/crypto"
+import { Array, Config, Console, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { ApiWorkflow } from "effect-comfy/workflow"
@@ -66,18 +65,6 @@ const describe = ComfySchema.RunEvent.match({
   Succeeded: () => "done"
 })
 
-// What a finished prompt produced, by node id. Each node reports lists keyed
-// by kind (`images`, `text`, ...); an image is an `ImageRef` that `GetImage`
-// downloads. Anything that does not decode as one is skipped.
-const decodeImage = Schema.decodeUnknownOption(ComfySchema.ImageRef)
-const imagesIn = (outputs: Readonly<Record<string, ComfySchema.NodeOutput>>) =>
-  Array.getSomes(
-    Array.map(
-      Array.flatMap(Record.values(outputs), (output) => output["images"] ?? []),
-      (image) => decodeImage(image)
-    )
-  )
-
 /**
  * Generates an image from `prompt` and saves it in `outDir`, returning the
  * paths it wrote. Exported so the examples' tests run it against a fake
@@ -100,30 +87,21 @@ export const generateImage = Effect.fnUntraced(function* (options: {
   )
   yield* Console.log(`Using ${checkpoint}`)
 
-  // Choosing the prompt id up front, rather than reading it from the `Queued`
-  // event, means it is known before anything is sent: it makes the queueing
-  // safe to retry, and lets the interrupt below name the prompt.
-  const random = yield* SecureRandom.SecureRandom
-  const promptId = ComfySchema.NewPromptId.make(yield* random.uuidV4())
-
   // `Run` queues the workflow and streams its events until it succeeds, or
   // fails with `RunFailed` (a node raised) or `RunInterrupted`. The last
-  // event is `Succeeded`, with every output node's results.
-  const outputs = yield* comfy("Run", { workflow: textToImage({ checkpoint, prompt: options.prompt }), promptId }).pipe(
-    Stream.tap((event) => Console.log(describe(event))),
-    Stream.filterMap((event) =>
-      ComfySchema.RunEvent.guards.Succeeded(event) ? Result.succeed(event.outputs) : Result.failVoid
-    ),
-    Stream.runHead,
-    // Ending the stream early (Ctrl-C, a timeout, a failure elsewhere) stops
-    // following the prompt but does not stop ComfyUI. Interrupt it there too.
-    Effect.onInterrupt(() => Effect.ignore(comfy("Interrupt", { promptId })))
+  // event is `Succeeded`, with every output node's results, and `outputsOf`
+  // runs the stream to it. Stopping the stream early (Ctrl-C, a timeout, a
+  // failure elsewhere) takes the prompt off ComfyUI's queue, or interrupts it
+  // if it is already running.
+  const events = Stream.tap(comfy("Run", { workflow: textToImage({ checkpoint, prompt: options.prompt }) }), (event) =>
+    Console.log(describe(event))
   )
+  const outputs = yield* ComfySchema.outputsOf(events)
 
-  // Download each image and write it to disk.
+  // The outputs are by node id, each a list per kind (`images`, `text`, ...).
+  // `imagesOf` picks out the images, which `GetImage` downloads.
   yield* fs.makeDirectory(options.outDir, { recursive: true })
-  const images = Option.match(outputs, { onNone: () => [], onSome: (found) => imagesIn(found) })
-  return yield* Effect.forEach(images, (image) =>
+  return yield* Effect.forEach(ComfySchema.imagesOf(outputs), (image) =>
     Effect.gen(function* () {
       const file = path.join(options.outDir, image.filename)
       yield* fs.writeFile(file, yield* comfy("GetImage", image))
@@ -134,8 +112,14 @@ export const generateImage = Effect.fnUntraced(function* (options: {
 })
 
 // The errors a reader can act on get a plain explanation. Everything else
-// (ComfyUI unreachable, a bug) is left for `runMain` to report.
+// (ComfyUI answering in a way this client cannot read, a bug) is left for
+// `runMain` to report.
 export const program = generateImage({ prompt: "a lighthouse on a cliff at dawn, oil painting", outDir: "out" }).pipe(
+  // A failed request to ComfyUI is a `ComfyRequestError` whose `reason` says
+  // why. `catchReason` handles one reason and leaves the others alone.
+  Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () =>
+    Console.error("ComfyUI did not answer. Is it running? Set COMFYUI_URL if it is not at http://127.0.0.1:8188.")
+  ),
   Effect.catchTags({
     NoCheckpoint: (error) => Console.error(error.message),
     PromptValidationError: (error) =>
@@ -161,5 +145,5 @@ const ComfyLive = Layer.unwrap(
 ).pipe(Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor]))
 
 if (import.meta.main) {
-  program.pipe(Effect.provide([ComfyLive, NodeServices.layer, SecureRandom.layerWebCrypto]), NodeRuntime.runMain)
+  program.pipe(Effect.provide([ComfyLive, NodeServices.layer]), NodeRuntime.runMain)
 }

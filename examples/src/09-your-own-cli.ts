@@ -20,10 +20,10 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Array, Config, Console, Effect, Layer, Option, Record, Stdio, Stream } from "effect"
+import { Config, Console, Effect, Layer, Option, Stdio, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfyHost, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyRpcs, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { Template } from "effect-comfy/workflow"
 
@@ -43,10 +43,8 @@ const describeEvent = ComfySchema.RunEvent.match({
   Progress: ({ value, max }) => Option.some(`  step ${value}/${max}`),
   Preview: () => Option.none(),
   Executed: () => Option.none(),
-  Succeeded: ({ outputs }) => {
-    const images = Array.flatMap(Record.values(outputs), (output) => output["images"] ?? [])
-    return Option.some(`Done: ${images.length} image(s) in ComfyUI's output folder`)
-  }
+  Succeeded: ({ outputs }) =>
+    Option.some(`Done: ${ComfySchema.imagesOf(outputs).length} image(s) in ComfyUI's output folder`)
 })
 
 /**
@@ -107,8 +105,9 @@ export const studio = Effect.gen(function* () {
     Command.withDescription("Our team's ComfyUI tool"),
     Command.withSubcommands([
       paint,
-      // `HostRpcs` is the group `ComfyClient` is typed by.
-      ...RpcCli.subcommands(ComfyHost.HostRpcs, { client: comfy, expose: procedures })
+      // `ComfyRpcs` is ComfyUI's API as procedures, the group `ComfyClient`
+      // is typed by.
+      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose: procedures })
     ])
   )
 })

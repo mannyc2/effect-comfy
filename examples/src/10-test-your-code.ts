@@ -15,22 +15,7 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import {
-  Array,
-  Config,
-  Console,
-  Context,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Record,
-  Result,
-  Schema,
-  Stdio,
-  Stream,
-  String
-} from "effect"
+import { Array, Config, Console, Context, Effect, FileSystem, Layer, Option, Schema, Stdio, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import { Template } from "effect-comfy/workflow"
@@ -51,8 +36,6 @@ export class Covers extends Context.Service<
   { readonly make: (title: string) => Effect.Effect<Uint8Array, CoverFailed> }
 >()("examples/Covers") {}
 
-const decodeImage = Schema.decodeUnknownOption(ComfySchema.ImageRef)
-
 const fail = (title: string, reason: string) => Effect.fail(new CoverFailed({ title, reason }))
 
 /**
@@ -71,21 +54,10 @@ export const layer = (options: { readonly workflow: string }) =>
           const path = yield* Schema.decodeEffect(ComfySchema.WorkflowPath)(options.workflow)
           const source = ComfySchema.TemplateSource.cases.Saved.make({ path })
           const prompt = `album cover for "${title}", bold typography, minimal`
-          const outputs = yield* comfy("RunTemplate", { source, params: { prompt }, randomizeSeeds: true }).pipe(
-            Stream.filterMap((event) =>
-              ComfySchema.RunEvent.guards.Succeeded(event) ? Result.succeed(event.outputs) : Result.failVoid
-            ),
-            Stream.runHead
+          const outputs = yield* ComfySchema.outputsOf(
+            comfy("RunTemplate", { source, params: { prompt }, randomizeSeeds: true })
           )
-          const images = Array.getSomes(
-            Array.map(
-              Array.flatMap(Option.toArray(outputs), (found) =>
-                Array.flatMap(Record.values(found), (output) => output["images"] ?? [])
-              ),
-              (image) => decodeImage(image)
-            )
-          )
-          return yield* Option.match(Array.head(images), {
+          return yield* Option.match(Array.head(ComfySchema.imagesOf(outputs)), {
             onNone: () => fail(title, "the workflow saved no image"),
             onSome: (image) => comfy("GetImage", image)
           })
@@ -111,12 +83,10 @@ export const layer = (options: { readonly workflow: string }) =>
             PromptValidationError: (error) => fail(title, `ComfyUI rejected the workflow: ${error.message}`),
             RunFailed: (error) => fail(title, `node ${error.nodeId ?? "?"} failed: ${error.message}`),
             RunInterrupted: () => fail(title, "someone interrupted it"),
-            ComfyRequestError: (error) => fail(title, `ComfyUI did not answer: ${error.message}`),
-            // These two come only from a client that talks to a ComfyHost
-            // (07-share-comfyui.ts): the connection to it failed, or it
-            // refused the token.
-            RpcClientError: (error) => fail(title, `the host did not answer: ${error.message}`),
-            Unauthorized: () => fail(title, "the host refused the token")
+            // The request itself failed: `reason` says whether ComfyUI could
+            // not be reached, answered with an error status, or answered with
+            // something unreadable, and the message says it plainly.
+            ComfyRequestError: (error) => fail(title, error.message)
           })
       )
 

@@ -39,6 +39,29 @@ const Comfy = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") }).p
 program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
 ```
 
+`Run` streams a run's events and ends when the prompt does. Stopping the stream early, by
+interrupting it or taking fewer events, takes the prompt off ComfyUI's queue or interrupts it.
+`WatchPrompt` follows a prompt without owning it. To get the images:
+
+```ts
+const outputs = yield * ComfySchema.outputsOf(comfy("Run", { workflow }))
+for (const image of ComfySchema.imagesOf(outputs)) {
+  yield * fs.writeFile(image.filename, yield * comfy("GetImage", image))
+}
+```
+
+`ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
+
+Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
+Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
+names ComfyUI's address. Recover from one with `Effect.catchReason`:
+
+```ts
+comfy("GetSystemStats", undefined).pipe(
+  Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () => Effect.succeed(undefined))
+)
+```
+
 `RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
 
@@ -74,7 +97,11 @@ comfy("Run", { workflow })
 ```
 
 `ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
-(`comfy serve`), so the code above does not change when ComfyUI moves behind a host.
+(`comfy serve`), with the same error types, so the code above does not change when ComfyUI moves
+behind a host. A host that cannot be reached is `ComfyUnreachable`, and a refused token an
+`ErrorStatus` 401. The client also drives the adapters:
+`RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose })` and
+`RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
 

@@ -5,14 +5,42 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes Node's createServer
 import { createServer } from "node:http"
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
-import { Layer } from "effect"
+import { Effect, Layer } from "effect"
+import { HttpClient, HttpClientError, HttpRouter } from "effect/http"
+import { ComfyConnection, ComfyHost } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 
-export const FakeComfyNode = FakeComfy.layer.pipe(
-  Layer.provideMerge(
-    Layer.merge(
-      NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
-      NodeSocket.layerWebSocketConstructor
+const NodeServer = Layer.merge(
+  NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
+  NodeSocket.layerWebSocketConstructor
+)
+
+export const FakeComfyNode = FakeComfy.layer.pipe(Layer.provideMerge(NodeServer))
+
+/** Where the unreachable ComfyUI is, as only its host knows. */
+export const refusedAddress = "10.1.2.3:8188"
+
+/** Fails every request as a refused connection does, naming the address as Node's does. */
+export const refusingHttpClient = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request, description: `connect ECONNREFUSED ${refusedAddress}` })
+      })
     )
   )
+)
+
+/**
+ * A host with `FakeComfy.token`, at `FakeComfy.hostUrl`, in front of a ComfyUI
+ * that never answers.
+ */
+export const UnreachableComfyHost = HttpRouter.serve(ComfyHost.layer({ token: FakeComfy.token }), {
+  disableListenLog: true,
+  disableLogger: true
+}).pipe(
+  Layer.provide(ComfyConnection.layer({ baseUrl: new URL(`http://${refusedAddress}`) })),
+  Layer.provide(refusingHttpClient),
+  Layer.provideMerge(NodeServer)
 )

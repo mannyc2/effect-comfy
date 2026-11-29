@@ -3,7 +3,6 @@
  * of `Graph` nodes; `--check` fails when the file is out of date.
  */
 import { Console, Effect, FileSystem, Option, type PlatformError, Record, type Schema } from "effect"
-import type { RpcClientError } from "effect/rpc"
 import { Command, Flag } from "effect/cli"
 import { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
@@ -15,7 +14,7 @@ import type { Subcommand } from "../internal/subcommand.ts"
 /** The command. A declared error is printed as JSON. */
 export const codegen: Subcommand<
   "codegen",
-  Schema.SchemaError | PlatformError.PlatformError | RpcClientError.RpcClientError | RpcCli.ProcedureFailed,
+  Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem
 > = Command.make(
   "codegen",

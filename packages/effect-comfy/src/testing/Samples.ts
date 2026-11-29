@@ -92,7 +92,8 @@ export const objectInfo: Record<string, unknown> = {
     input: {
       required: {
         model: ["MODEL"],
-        seed: ["INT", { default: 0, min: 0, max: 18446744073709552000, control_after_generate: true }],
+        // ComfyUI sends 2^64 - 1 (0xffffffffffffffff), which JSON reads as 2^64.
+        seed: ["INT", { default: 0, min: 0, max: 18446744073709551616, control_after_generate: true }],
         steps: ["INT", { default: 20, min: 1, max: 10000 }],
         cfg: ["FLOAT", { default: 8, min: 0, max: 100, step: 0.1, round: 0.01 }],
         sampler_name: [["euler", "euler_ancestral", "dpmpp_2m"]],

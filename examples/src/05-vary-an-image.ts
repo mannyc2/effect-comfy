@@ -14,35 +14,10 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import {
-  Array,
-  Config,
-  Console,
-  Effect,
-  FileSystem,
-  Layer,
-  Option,
-  Path,
-  Record,
-  Result,
-  Schema,
-  Stdio,
-  Stream,
-  String
-} from "effect"
+import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Stdio, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import { PngMetadata, Template } from "effect-comfy/workflow"
-
-// The images in a finished prompt's outputs (see 01-generate-an-image.ts).
-const decodeImage = Schema.decodeUnknownOption(ComfySchema.ImageRef)
-const imagesIn = (outputs: Readonly<Record<string, ComfySchema.NodeOutput>>) =>
-  Array.getSomes(
-    Array.map(
-      Array.flatMap(Record.values(outputs), (output) => output["images"] ?? []),
-      (image) => decodeImage(image)
-    )
-  )
 
 /**
  * Runs the workflow stored in the PNG at `file` again, with new seeds and
@@ -71,16 +46,11 @@ export const vary = Effect.fnUntraced(function* (options: {
 
   // `randomizeSeeds` gives every seed not in `params` a new value, so each
   // run is a new variation. Name a seed (`KSampler.seed=7`) to fix it.
-  const outputs = yield* comfy("RunTemplate", { source, params, randomizeSeeds: true }).pipe(
-    Stream.filterMap((event) =>
-      ComfySchema.RunEvent.guards.Succeeded(event) ? Result.succeed(event.outputs) : Result.failVoid
-    ),
-    Stream.runHead
-  )
+  const outputs = yield* ComfySchema.outputsOf(comfy("RunTemplate", { source, params, randomizeSeeds: true }))
 
+  // The images it made (see 01-generate-an-image.ts), saved beside the original.
   yield* fs.makeDirectory(options.outDir, { recursive: true })
-  const images = Option.match(outputs, { onNone: () => [], onSome: (found) => imagesIn(found) })
-  return yield* Effect.forEach(images, (image) =>
+  return yield* Effect.forEach(ComfySchema.imagesOf(outputs), (image) =>
     Effect.gen(function* () {
       const file = path.join(options.outDir, image.filename)
       yield* fs.writeFile(file, yield* comfy("GetImage", image))

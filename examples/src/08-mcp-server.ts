@@ -21,7 +21,7 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, Layer, Logger, Schema, Stdio, String } from "effect"
 import { McpProtocol, McpServer } from "effect/ai"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfyHost, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyRpcs, ComfySchema } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
 import { Template } from "effect-comfy/workflow"
 
@@ -64,9 +64,9 @@ export const templates = (paths: ReadonlyArray<string>) =>
  */
 export const tools = (templateTools: ReadonlyArray<TemplateTools.TemplateTool>) =>
   Layer.mergeAll(
-    // `HostRpcs` is the group `ComfyClient` is typed by: every procedure,
-    // with the errors a host can add (`Unauthorized`).
-    RpcMcp.layer(ComfyHost.HostRpcs, {
+    // `ComfyRpcs` is ComfyUI's API as procedures, the group `ComfyClient` is
+    // typed by.
+    RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
       client: Effect.service(ComfyClient.ComfyClient),
       expose: procedures
     }),

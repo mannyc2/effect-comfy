@@ -1,9 +1,10 @@
 /**
  * ComfyUI's REST API as the handlers call it: requests relative to the
- * server, and every failure a `ComfyRequestError` that keeps the HTTP status,
- * so a caller can tell a missing resource from a server that is down.
+ * server, and every failure a `ComfyRequestError` whose reason tells a server
+ * that is down from one that answered with an error. No message names the
+ * server's address, so a host can pass them on.
  */
-import { Context, Effect, Layer, Predicate, type Schema } from "effect"
+import { Context, Effect, Layer, Match, Predicate, type Schema } from "effect"
 import {
   HttpBody,
   HttpClient,
@@ -13,13 +14,38 @@ import {
   type UrlParams
 } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
-import { ComfyRequestError } from "../ComfyError.ts"
+import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer } from "../ComfyError.ts"
 
-/** A failed request as a `ComfyRequestError`, with the status when ComfyUI answered at all. */
-export const requestError = (cause: {
-  readonly message: string
-  readonly response?: { readonly status: number } | undefined
-}): ComfyRequestError => new ComfyRequestError({ message: cause.message, status: cause.response?.status })
+/** Nothing answered. */
+export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reason: new ComfyUnreachable({}) })
+
+/** ComfyUI answered with `status`; `message` says what that means for the call. */
+export const errorStatus = (status: number, message: string): ComfyRequestError =>
+  new ComfyRequestError({ reason: new ErrorStatus({ status, message }) })
+
+/** ComfyUI answered with `status`, but the body could not be read. */
+export const invalidAnswer = (status: number, problem: string): ComfyRequestError =>
+  new ComfyRequestError({
+    reason: new InvalidAnswer({ status, message: `ComfyUI's answer could not be read: ${problem}` })
+  })
+
+/**
+ * A failed request as a `ComfyRequestError`. The messages are written here
+ * rather than taken from the `HttpClientError`, whose messages hold the URL.
+ * A request this client could not encode or address is a bug, so a defect.
+ */
+export const requestError = (error: HttpClientError.HttpClientError): Effect.Effect<never, ComfyRequestError> =>
+  Match.valueTags(error.reason, {
+    TransportError: () => Effect.fail(unreachable()),
+    StatusCodeError: ({ response }) =>
+      Effect.fail(errorStatus(response.status, `ComfyUI answered with status ${response.status}`)),
+    DecodeError: ({ response, description }) =>
+      Effect.fail(invalidAnswer(response.status, description ?? "it was cut short")),
+    EmptyBodyError: ({ response, description }) =>
+      Effect.fail(invalidAnswer(response.status, description ?? "it was empty")),
+    EncodeError: () => Effect.die(error),
+    InvalidUrlError: () => Effect.die(error)
+  })
 
 /** The request may have reached ComfyUI before the connection failed. */
 export const isOutcomeUnknown = (error: HttpClientError.HttpClientError): boolean =>
@@ -28,13 +54,16 @@ export const isOutcomeUnknown = (error: HttpClientError.HttpClientError): boolea
 /** ComfyUI answered 404. */
 export const isNotFound = (error: ComfyRequestError): boolean => error.status === 404
 
-/** Reads a JSON body; a body of another shape is a `ComfyRequestError` too. */
+/** Reads a JSON body; a body of another shape is an `InvalidAnswer`. */
 export const decodeJson = <S extends Schema.Codec<unknown, unknown>>(
   response: HttpClientResponse.HttpClientResponse,
   schema: S
 ): Effect.Effect<S["Type"], ComfyRequestError> =>
   HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-    Effect.mapError((error) => new ComfyRequestError({ message: error.message, status: response.status }))
+    Effect.catchTags({
+      SchemaError: (error) => Effect.fail(invalidAnswer(response.status, error.message)),
+      HttpClientError: (error) => requestError(error)
+    })
   )
 
 /** Replaces a failed request with the error its status stands for. */
@@ -73,7 +102,7 @@ export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effec
     const raw = (yield* ComfyConnection).http
     const client = raw.pipe(
       HttpClient.filterStatusOk,
-      HttpClient.transformResponse(Effect.mapError((error) => requestError(error)))
+      HttpClient.transformResponse(Effect.catch((error) => requestError(error)))
     )
     return ComfyHttp.of({
       client,
