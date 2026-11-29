@@ -61,30 +61,27 @@ framework, announced on November 26, 2026 and in public preview. What the launch
   Effect version (its docs link points at Effect v4). It lists RPC as a planned integration; today
   it names a shared `HttpApi` for server rendering.
 
-What it changes here:
+What it changes here (the full plan is in [effect-ui-plan.md](effect-ui-plan.md)):
 
-- **Frontend: a consumer of the contract, not a replacement.** A `Query.Service` declares the
-  same things an `Rpc.make` does (input, success and error schemas), so one query per procedure is
-  thin glue whose implementation calls the RPC client: `ComfyClient.layerRemote` in a browser,
-  `ComfyClient.layer` on a server or in a terminal. `Run` maps onto `Query.StreamService`. A
-  generic `RpcGroup` to `Query` adapter, like `RpcCli` and `RpcMcp`, looks plausible, but I have not
-  written one: the package cannot be installed from npm and its API is still moving.
-- **Terminal: a real TUI becomes cheap.** The OpenTUI host means a queue view with live progress
-  could share components with the web app. That is a different tool from `RpcCli` (scriptable,
-  JSON output), so the CLI verdict below stands.
+- **Frontend: a consumer of the contract, not a replacement.** Queries and commands call
+  `ComfyClient`: `ComfyClient.layer` during server rendering, `ComfyClient.layerRemote` (RPC over
+  WebSocket) in the browser. Reads become `Query.Service`s, writes `Command.Service`s.
+- **Two contract additions.** A stream query must not queue work and must emit snapshots, so the
+  contract gains `WatchPrompt({ promptId })` and `QueueStatus` streams, and a pure `PromptState`
+  reducer folds events into snapshots. `Run` stays for the CLI and MCP.
+- **Terminal app.** The OpenTUI host makes an interactive terminal app practical. Views are per
+  host, so it shares queries, commands and reducers with the web app, not components. It is a
+  different tool from `RpcCli` (scriptable, JSON output), so the CLI verdict below stands.
 - **MCP: different job.** Effect UI's MCP server inspects a running UI; it does not expose
   operations as tools. `RpcMcp` is still what turns the contract into tools.
-- **`AtomRpc` stays the option for React, Vue or Solid today.** Both use `AsyncResult`, so view
-  code written against it carries over.
-
-The contract and layout below need no change for Effect UI. Revisit a generic query adapter once
-Effect UI is on npm with its RPC integration.
+- **`AtomRpc` stays the option for React, Vue or Solid.** Both use `AsyncResult` and `Reactivity`
+  keys, so the same writes invalidate both.
 
 ## Verdict on "CLI, MCP and any frontend for free"
 
 | Surface                          | Free?                                                                                                 | What it actually takes                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Frontend host (HTTP / WebSocket) | **Yes.**                                                                                              | `RpcServer.layerHttp({ group, path, protocol: "websocket" })` + a serialization layer + a platform HTTP server. Browser side: `RpcClient` over `BrowserSocket` or `FetchHttpClient`, and `AtomRpc.Service` for React/Vue/Solid, or one Effect UI `Query.Service` per procedure that calls the client (see above). Streams, typed errors, interrupts and tracing go over the wire unchanged. JSON-RPC serialization and `OpenRpc.fromRpcGroup` cover non-TypeScript clients.                         |
+| Frontend host (HTTP / WebSocket) | **Yes.**                                                                                              | `RpcServer.layerHttp({ group, path, protocol: "websocket" })` + a serialization layer + a platform HTTP server. Browser side: `RpcClient` over `BrowserSocket` or `FetchHttpClient`, and `AtomRpc.Service` for React/Vue/Solid, or Effect UI queries and commands that call the client ([effect-ui-plan.md](effect-ui-plan.md)). Streams, typed errors, interrupts and tracing go over the wire unchanged. JSON-RPC serialization and `OpenRpc.fromRpcGroup` cover non-TypeScript clients.          |
 | In-process library               | **Yes.**                                                                                              | `RpcTest.makeClient(group)` or `RpcClient.makeNoSerialization`.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | MCP server                       | **No, but one generic adapter (about 100 lines, plus a shared 100-line helper) gets you most of it.** | Effect has no `RpcGroup → Toolkit` bridge. `RpcMcp.layer` builds one `Tool.make` per procedure from its schemas and annotations and registers it with `McpServer.toolkit`. Gaps it has to fill: a procedure without payload needs `Tool.EmptyParams`; streams have no MCP equivalent (it runs the stream, sends each element as a progress notification, returns `{ count, last }`); binary results need an image content mapper (not in the PoC).                                                  |
 | CLI                              | **No, but the same kind of adapter (about 140 lines) gets you most of it.**                           | No schema-to-command derivation in `effect/cli`. `RpcCli.make` walks each payload struct: plain fields (string, number, boolean, literal) become `--flag value` decoded with `Schema.toCodecStringTree`; anything else takes JSON. Output is JSON (one line per element for streams). Good enough for scripting; a pleasant human CLI (positional arguments, `--front` as a bare boolean, progress bars, `--out file.png` for images) still needs per-command annotations or hand-written commands. |
@@ -172,8 +169,8 @@ Implementation notes for the handler side:
 
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
 one JSON line per event; MCP sends each event as a progress notification and returns
-`{ count, last }`; a React component reads it as a pull atom via `AtomRpc`, and an Effect UI component as a
-`Query.StreamService`.
+`{ count, last }`; a React component reads it as a pull atom via `AtomRpc`. Effect UI components watch
+`WatchPrompt` instead, since a query must not queue work (see effect-ui-plan.md).
 
 ### Multiple ComfyUI servers
 
