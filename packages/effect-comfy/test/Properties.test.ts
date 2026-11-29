@@ -3,8 +3,8 @@
  * planted bug before it was trusted; the bug is named beside it.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Exit, Option, Record, Schema } from "effect"
-import { ComfyEvents, ComfySchema, NodeSpec, Template } from "../src/index.ts"
+import { Arbitrary, Array, Effect, Exit, Option, Order, Record, Result, Schema } from "effect"
+import { ComfyEvents, ComfySchema, NodeCodegen, NodeSpec, Template } from "../src/index.ts"
 import { Reaction, react } from "../src/internal/follow.ts"
 import * as Wire from "../src/internal/wire.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
@@ -85,4 +85,109 @@ describe("wire", () => {
       )
     )
   })
+})
+
+// Names that are easy to get wrong as object keys, identifiers or export
+// names, mixed with any string.
+const name = Arbitrary.schema(
+  Schema.Union([
+    Schema.Literals([
+      "__proto__",
+      "toString",
+      "constructor",
+      "delete",
+      "default",
+      "Graph",
+      "generatedFrom",
+      "a b",
+      'say "hi"',
+      "\\",
+      "1st",
+      "",
+      "\ud800"
+    ]),
+    Schema.String
+  ])
+)
+
+// Node classes keyed by class type, with those names as class and input names.
+const nodeClasses = Arbitrary.map(
+  Arbitrary.array(
+    Arbitrary.all({
+      spec: Arbitrary.schema(NodeSpec.NodeSpec),
+      classType: name,
+      inputs: Arbitrary.array(name, { maxLength: 4 })
+    }),
+    { maxLength: 6 }
+  ),
+  (classes) =>
+    Record.fromEntries(
+      Array.map(classes, ({ classType, inputs, spec }) => [
+        classType,
+        { ...spec, classType, inputs: Array.zipWith(spec.inputs, inputs, (slot, input) => ({ ...slot, name: input })) }
+      ])
+    )
+)
+
+const GeneratedNode = Schema.Struct({
+  classType: Schema.String,
+  inputs: Schema.Record(Schema.String, Schema.Unknown)
+})
+
+const GeneratedModule = Schema.Record(Schema.String, Schema.Unknown)
+
+const Metadata = Schema.Struct({ hashes: Schema.Record(Schema.String, Schema.String) })
+
+// Runs a generated module, with `Graph` from this package, and reads its exports.
+const load = (source: string) =>
+  Effect.promise(
+    (): Promise<unknown> => import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(source)}`)
+  ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(GeneratedModule)), Effect.orDie)
+
+const importFrom = new URL("../src/index.ts", import.meta.url).href
+
+// A class is exported under its real name too, unless that is the metadata's
+// name or not one a module can export (a lone surrogate).
+const exportedAs = (classType: string): boolean => classType !== "generatedFrom" && !/\p{Surrogate}/u.test(classType)
+
+describe("NodeCodegen", () => {
+  // Planted bug: the hash entry read only bare and quoted keys, so `["__proto__"]` was dropped.
+  it.prop("reads back the hash it records for every class", { specs: nodeClasses }, ({ specs }) => {
+    const generated = NodeCodegen.generate(specs)
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
+  })
+
+  // Planted bug: a key written as plain `__proto__` set the prototype, so the input was lost.
+  // It also found that a class name with a lone surrogate was exported under that name, which no module can load.
+  it.effect.prop(
+    "writes a module that runs and exports every class with its inputs",
+    { specs: nodeClasses },
+    ({ specs }) =>
+      Effect.gen(function* () {
+        const generated = NodeCodegen.generate(specs, { importFrom })
+        const exports = yield* load(generated.source)
+        const metadata = yield* Schema.decodeUnknownEffect(Metadata)(exports["generatedFrom"])
+        assert.deepStrictEqual(metadata.hashes, generated.hashes)
+        const nodes = Array.filterMap(Record.values(exports), (value) =>
+          Result.fromOption(Schema.decodeUnknownOption(GeneratedNode)(value), () => undefined)
+        )
+        for (const spec of Record.values(specs)) {
+          const node = Array.findFirst(nodes, (candidate) => candidate.classType === spec.classType)
+          assert.isTrue(Option.isSome(node), spec.classType)
+          if (Option.isSome(node)) {
+            assert.deepStrictEqual(
+              Array.sort(Record.keys(node.value.inputs), Order.String),
+              Array.sort(Array.dedupe(Array.map(spec.inputs, (slot) => slot.name)), Order.String)
+            )
+          }
+          if (exportedAs(spec.classType)) {
+            const named = Option.flatMap(Record.get(exports, spec.classType), Schema.decodeUnknownOption(GeneratedNode))
+            assert.deepStrictEqual(
+              Option.map(named, (found) => found.classType),
+              Option.some(spec.classType)
+            )
+          }
+        }
+      })
+  )
 })

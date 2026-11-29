@@ -149,6 +149,13 @@ describe("NodeCodegen", () => {
     assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
   })
 
+  it("exports a class whose name has a lone surrogate under its made-up name only", () => {
+    // `export { x as "\ud800" }` is a syntax error, so the whole module would fail to load.
+    const { source } = NodeCodegen.generate({ "Load\ud800": spec("Load\ud800") })
+    assert.include(source, "export const Load_ = ")
+    assert.notInclude(source, "Load_ as")
+  })
+
   it.effect("reads back the hashes it records, however the module is formatted", () =>
     Effect.gen(function* () {
       const generated = NodeCodegen.generate({ ...(yield* specs), "Image Save|pysssss": spec("Image Save|pysssss") })

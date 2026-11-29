@@ -110,6 +110,10 @@ const reservedNames: ReadonlyArray<string> = [
 // zero-width joiners (U+200C, U+200D) may follow the first character.
 const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u.test(name)
 
+// A module can export any string name except one with a lone surrogate, which
+// Python's strings allow and JavaScript's export names do not.
+const isExportName = (name: string): boolean => !/\p{Surrogate}/u.test(name)
+
 const { literal, propertyKey } = Codegen
 
 // Indents every line after the first, for nesting a multi-line item.
@@ -280,7 +284,10 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
       Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
     )
   )
-  const renamed = Array.filter(declarations, ({ classType, name }) => name !== classType && classType !== metadataName)
+  const renamed = Array.filter(
+    declarations,
+    ({ classType, name }) => name !== classType && classType !== metadataName && isExportName(classType)
+  )
   const sections = [
     [
       "/**",
