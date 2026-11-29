@@ -22,7 +22,7 @@
  */
 import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, SchemaIssue, String } from "effect"
 import type { Workflow } from "./ComfySchema.ts"
-import { isEditorFormat } from "./internal/format.ts"
+import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -253,7 +253,7 @@ export const Problem = Schema.TaggedUnion({
 export type Problem = typeof Problem.Type
 
 /**
- * One sentence about a problem.
+ * What is wrong, and what to do about it.
  *
  * @since 0.0.0
  * @category errors
@@ -261,20 +261,27 @@ export type Problem = typeof Problem.Type
 export const describeProblem: (problem: Problem) => string = Problem.match({
   EditorFormat: () =>
     "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi.",
-  BadSettings: ({ message }) => `The workflow's ${settingsKey} settings cannot be read: ${message}`,
-  MalformedNode: ({ message, node }) => `Node ${node} is not a ComfyUI node: ${message}`,
-  UnknownNodeClass: ({ classType, node }) =>
-    `Node ${node} is a ${classType}, which this server does not have (is a custom node missing?)`,
+  BadSettings: ({ message }) =>
+    `The workflow's ${settingsKey} settings cannot be read: ${message}. Fix them, or remove them to use the defaults.`,
+  MalformedNode: ({ message, node }) =>
+    `Node ${node} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
+  UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
   UnknownInput: ({ classType, input, node }) =>
-    `Node ${node} sets "${input}", which ${classType} does not have; ComfyUI would ignore it`,
-  UnknownName: ({ name }) => `"${name}" names no input of this workflow`,
-  AmbiguousName: ({ candidates, name }) => `"${name}" could mean ${Array.join(candidates, " or ")}`,
-  NotSettable: ({ address, name, reason }) => `"${name}" (${address}) cannot be set: ${reason}`,
+    `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  UnknownName: ({ name }) =>
+    `"${name}" names no input of this workflow. List the parameters to see the names it takes.`,
+  AmbiguousName: ({ candidates, name }) =>
+    `"${name}" could mean ${Array.join(candidates, " or ")}. Use one of those addresses instead.`,
+  NotSettable: ({ address, name, reason }) =>
+    `"${name}" (${address}) cannot be set: ${reason}. Set an input that takes a value instead.`,
   BadValue: ({ address, message, name }) => `"${name}" (${address}): ${message}`,
-  Conflict: ({ address, names }) => `${address} is set more than once, by ${Array.join(names, " and ")}`,
-  MissingValue: ({ address }) => `${address} is required and has no value`,
-  NotUploadable: ({ address, name }) => `"${name}" (${address}) does not take an uploaded file`,
-  UnknownOutput: ({ name }) => `"${name}" names no output node of this workflow`
+  Conflict: ({ address, names }) =>
+    `${address} is set more than once, by ${Array.join(names, " and ")}. Keep one of them.`,
+  MissingValue: ({ address }) => `${address} is required and has no value. Give it one by its address or a name.`,
+  NotUploadable: ({ address, name }) =>
+    `"${name}" (${address}) does not take an uploaded file. Upload to an image input, or give this one a value.`,
+  UnknownOutput: ({ name }) =>
+    `"${name}" names no output node of this workflow. Use the title or id of one of its output nodes.`
 })
 
 /**
@@ -507,7 +514,7 @@ export const make: (
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
   settings?: Settings
 ) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings) {
-  if (isEditorFormat(workflow)) {
+  if (Format.isEditorFormat(workflow)) {
     return yield* new TemplateInvalid({ problems: [Problem.cases.EditorFormat.make({})] })
   }
   const decoded = Array.map(Record.toEntries(workflow), ([node, entry]) =>

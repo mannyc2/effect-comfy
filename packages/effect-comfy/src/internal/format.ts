@@ -8,3 +8,7 @@ import { Schema } from "effect"
 export const isEditorFormat: (workflow: unknown) => boolean = Schema.is(
   Schema.Struct({ nodes: Schema.Array(Schema.Unknown) })
 )
+
+/** The one description both converters give a node whose class the server does not have. */
+export const unknownNodeClass = (node: string, classType: string): string =>
+  `Node ${node} is a ${classType}, which this server does not have. Install the custom node that provides it, or remove node ${node}.`

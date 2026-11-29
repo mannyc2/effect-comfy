@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Random, Schema } from "effect"
+import { Array, Effect, Option, Random, Record, Schema } from "effect"
 import { ComfySchema, EditorWorkflow, NodeSpec, Template } from "../src/index.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
 import { txt2img } from "./fixtures/workflows.ts"
@@ -163,6 +163,78 @@ describe("Template.make", () => {
       ])
     })
   )
+})
+
+describe("Template.describeProblem", () => {
+  // Keyed by tag, so a new kind of problem does not type-check until its text is pinned here.
+  const examples: { readonly [Tag in Template.Problem["_tag"]]: readonly [Template.Problem, string] } = {
+    EditorFormat: [
+      Template.Problem.cases.EditorFormat.make({}),
+      "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi."
+    ],
+    BadSettings: [
+      Template.Problem.cases.BadSettings.make({ message: "Expected string" }),
+      "The workflow's effect-comfy settings cannot be read: Expected string. Fix them, or remove them to use the defaults."
+    ],
+    MalformedNode: [
+      Template.Problem.cases.MalformedNode.make({ node: "11", message: "Expected object" }),
+      "Node 11 is not a ComfyUI node: Expected object. Export the workflow from ComfyUI again."
+    ],
+    UnknownNodeClass: [
+      Template.Problem.cases.UnknownNodeClass.make({ node: "10", classType: "UpscaleModelLoader" }),
+      "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10."
+    ],
+    UnknownInput: [
+      Template.Problem.cases.UnknownInput.make({ node: "5", classType: "EmptyLatentImage", input: "widht" }),
+      'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
+    ],
+    UnknownName: [
+      Template.Problem.cases.UnknownName.make({ name: "Positive.txt" }),
+      '"Positive.txt" names no input of this workflow. List the parameters to see the names it takes.'
+    ],
+    AmbiguousName: [
+      Template.Problem.cases.AmbiguousName.make({ name: "Negative.text", candidates: ["6.text", "7.text"] }),
+      '"Negative.text" could mean 6.text or 7.text. Use one of those addresses instead.'
+    ],
+    NotSettable: [
+      Template.Problem.cases.NotSettable.make({
+        name: "KSampler.model",
+        address: "3.model",
+        reason: "it is connected to node 4"
+      }),
+      '"KSampler.model" (3.model) cannot be set: it is connected to node 4. Set an input that takes a value instead.'
+    ],
+    BadValue: [
+      Template.Problem.cases.BadValue.make({
+        name: "steps",
+        address: "3.steps",
+        message: "Expected a value greater than or equal to 1"
+      }),
+      '"steps" (3.steps): Expected a value greater than or equal to 1'
+    ],
+    Conflict: [
+      Template.Problem.cases.Conflict.make({ address: "5.width", names: ["width", "wide"] }),
+      "5.width is set more than once, by width and wide. Keep one of them."
+    ],
+    MissingValue: [
+      Template.Problem.cases.MissingValue.make({ address: "2.upscale_method" }),
+      "2.upscale_method is required and has no value. Give it one by its address or a name."
+    ],
+    NotUploadable: [
+      Template.Problem.cases.NotUploadable.make({ name: "Upscale.scale_by", address: "2.scale_by" }),
+      '"Upscale.scale_by" (2.scale_by) does not take an uploaded file. Upload to an image input, or give this one a value.'
+    ],
+    UnknownOutput: [
+      Template.Problem.cases.UnknownOutput.make({ name: "Preview" }),
+      '"Preview" names no output node of this workflow. Use the title or id of one of its output nodes.'
+    ]
+  }
+
+  it("says what is wrong and how to fix it, for every kind of problem", () => {
+    for (const [problem, text] of Record.values(examples)) {
+      assert.strictEqual(Template.describeProblem(problem), text)
+    }
+  })
 })
 
 describe("Template.apply", () => {

@@ -278,21 +278,22 @@ export const Problem = Schema.TaggedUnion({
 export type Problem = typeof Problem.Type
 
 /**
- * One sentence about a problem.
+ * What is wrong, and what to do about it.
  *
  * @since 0.0.0
  * @category errors
  */
 export const describeProblem: (problem: Problem) => string = Problem.match({
-  Malformed: ({ message }) => `This is not a workflow in ComfyUI's editor format: ${message}`,
+  Malformed: ({ message }) =>
+    `This is not a workflow in ComfyUI's editor format: ${message}. Save it from ComfyUI again (File > Save).`,
   GroupNodes: () =>
     "This workflow uses legacy group nodes; open it in ComfyUI and save it again to turn them into subgraphs",
-  UnknownNodeClass: ({ classType, node }) =>
-    `Node ${node} is a ${classType}, which this server does not have (is a custom node missing?)`,
+  UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
   WidgetsMismatch: ({ actual, classType, expected, node }) =>
     `Node ${node} (${classType}) saved ${actual} widget values where its class has ${expected}; open it in ComfyUI and save it again`,
   QueueTimeValue: ({ input, node, reason }) => `Node ${node}'s ${input}: ${reason}`,
-  Unresolved: ({ input, node, reason }) => `Node ${node}'s ${input}: ${reason}`
+  Unresolved: ({ input, node, reason }) =>
+    `Node ${node}'s ${input}: ${reason}. Reconnect it in ComfyUI and save the workflow again.`
 })
 
 /**

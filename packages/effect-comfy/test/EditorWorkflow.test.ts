@@ -205,11 +205,11 @@ describe("EditorWorkflow.toApi", () => {
         links: [[1, 5, 0, 6, 0, "IMAGE"]]
       })
       assert.deepStrictEqual(Array.map(problems, EditorWorkflow.describeProblem), [
-        "Node 1 is a UpscaleModelLoader, which this server does not have (is a custom node missing?)",
+        "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
         "Node 2 (EmptyLatentImage) saved 2 widget values where its class has 3; open it in ComfyUI and save it again",
         "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send",
         "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send",
-        'Node 6\'s images: no SetNode is named "missing"'
+        'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
       ])
     })
   )

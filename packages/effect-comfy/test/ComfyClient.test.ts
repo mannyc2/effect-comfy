@@ -550,7 +550,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       )
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
         '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8',
-        '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file'
+        '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file. Upload to an image input, or give this one a value.'
       ])
       assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
       assert.deepStrictEqual(yield* posted("/prompt"), [])
