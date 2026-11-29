@@ -21,7 +21,7 @@
  * @since 0.0.0
  */
 import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, SchemaIssue, String } from "effect"
-import type { Workflow } from "./ComfyRpcs.ts"
+import type { Workflow } from "./ComfySchema.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
 // -----------------------------------------------------------------------------

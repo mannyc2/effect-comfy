@@ -1,0 +1,149 @@
+/**
+ * Loading templates and running them.
+ *
+ * A template is checked against the node classes it uses, fetched one class
+ * at a time from `GET /object_info/{class}` and cached until the socket
+ * reconnects, since a restarted server may have other custom nodes or models.
+ */
+import { Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Stream, SynchronizedRef } from "effect"
+import type { Rpc } from "effect/rpc"
+import { ComfyConnection } from "../ComfyConnection.ts"
+import type * as ComfyRpcs from "../ComfyRpcs.ts"
+import { type ComfyRequestError, ObjectInfo, TemplateSource, Workflow, type WorkflowNotFound } from "../ComfySchema.ts"
+import * as EditorWorkflow from "../EditorWorkflow.ts"
+import * as NodeSpec from "../NodeSpec.ts"
+import * as Template from "../Template.ts"
+import { Files } from "./files.ts"
+import { ComfyHttp } from "./http.ts"
+import { Prompts } from "./prompts.ts"
+import * as Wire from "./wire.ts"
+
+/** Why a template could not be loaded. */
+export type LoadError =
+  | Template.TemplateInvalid
+  | EditorWorkflow.ConversionFailed
+  | WorkflowNotFound
+  | ComfyRequestError
+
+/** Templates against this server's node classes. */
+export class Templates extends Context.Service<
+  Templates,
+  {
+    /**
+     * A workflow in the editor's format is converted, and carries its own
+     * settings, used when the call gives none.
+     */
+    readonly load: (
+      source: TemplateSource,
+      settings: Template.Settings | undefined
+    ) => Effect.Effect<Template.Template, LoadError>
+    readonly run: (
+      payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>
+    ) => Stream.Stream<Rpc.SuccessChunk<typeof ComfyRpcs.RunTemplate>, Rpc.ErrorExit<typeof ComfyRpcs.RunTemplate>>
+  }
+>()("effect-comfy/internal/Templates") {}
+
+// How many node classes are fetched, or files uploaded, at once.
+const CONCURRENCY = 8
+
+// More node classes than any server has, so the cache never evicts in use.
+const SPEC_CAPACITY = 4096
+
+/** Needs the connection, for the server's node classes, and the services a run uses. */
+export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | Files | Prompts> = Layer.effect(
+  Templates,
+  Effect.gen(function* () {
+    const connection = yield* ComfyConnection
+    const { getJson } = yield* ComfyHttp
+    const files = yield* Files
+    const prompts = yield* Prompts
+    // Handlers for editor-only nodes, as provided when the layer was built.
+    const virtualNodes = yield* EditorWorkflow.VirtualNodes
+
+    // A class the server does not have is absent, not an error: the template
+    // check reports it with the rest. Failures are not kept.
+    const specCache = yield* Cache.makeWith(
+      (classType: string) =>
+        Effect.map(getJson(`/object_info/${encodeURIComponent(classType)}`, ObjectInfo), (info) =>
+          Option.map(Record.get(info, classType), (definition) => NodeSpec.fromDefinition(classType, definition))
+        ),
+      {
+        capacity: SPEC_CAPACITY,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)
+      }
+    )
+    // The connection count the cache was filled under. Updated with the
+    // invalidation, so no lookup reads the cache while it is being emptied.
+    const cachedAt = yield* SynchronizedRef.make(0)
+
+    const specsFor = Effect.fn("Templates.specsFor")(function* (classTypes: ReadonlyArray<string>) {
+      // A reconnect may mean a restarted server with other nodes or models.
+      const connects = yield* connection.connects
+      yield* SynchronizedRef.updateEffect(cachedAt, (filledAt) =>
+        filledAt === connects ? Effect.succeed(filledAt) : Effect.as(Cache.invalidateAll(specCache), connects)
+      )
+      const specs = yield* Effect.all(
+        Record.fromIterableWith(classTypes, (classType) => [classType, Cache.get(specCache, classType)]),
+        { concurrency: CONCURRENCY }
+      )
+      return Record.getSomes(specs)
+    })
+
+    const fetchSource = (source: TemplateSource) =>
+      TemplateSource.match(source, {
+        Inline: ({ workflow }) => Effect.succeed(workflow),
+        Saved: ({ path }) => files.readWorkflow(path, Workflow),
+        Gallery: ({ module, name }) => files.readGallery(name, module)
+      })
+
+    const load = Effect.fn("Templates.load")(function* (
+      source: TemplateSource,
+      settings: Template.Settings | undefined
+    ): Effect.fn.Return<Template.Template, LoadError> {
+      const workflow = yield* fetchSource(source)
+      if (!EditorWorkflow.isEditorFormat(workflow)) {
+        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings)
+      }
+      const editor = yield* EditorWorkflow.decode(workflow)
+      const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
+      const converted = yield* EditorWorkflow.toApi(editor, specs).pipe(
+        Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes)
+      )
+      const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
+      return yield* Template.make(converted, specs, own)
+    })
+
+    const run = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const template = yield* load(payload.source, payload.settings)
+          const params = payload.params ?? {}
+          const uploads = payload.uploads ?? {}
+          const outputs =
+            payload.outputs === undefined ? undefined : yield* Template.outputNodes(template, payload.outputs)
+          // Check every value before any file reaches the server, with the
+          // given file names standing in for the names the server will choose.
+          yield* Template.apply(template, params, { uploaded: Record.map(uploads, (upload) => upload.filename) })
+          const uploaded = yield* Effect.all(
+            Record.map(uploads, (upload) =>
+              Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), Wire.uploadedName)
+            ),
+            { concurrency: CONCURRENCY }
+          )
+          const workflow = yield* Template.apply(template, params, {
+            randomizeSeeds: payload.randomizeSeeds,
+            uploaded
+          })
+          return prompts.run({
+            workflow,
+            front: payload.front,
+            promptId: payload.promptId,
+            previews: payload.previews,
+            outputs
+          })
+        })
+      )
+
+    return Templates.of({ load, run })
+  })
+)

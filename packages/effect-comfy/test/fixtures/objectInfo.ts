@@ -4,7 +4,7 @@
  * the tests need. `ExampleDynamic` is made up, to cover a V3 dynamic input.
  *
  * Kept as raw JSON-shaped values: tests decode them with
- * `ComfyRpcs.NodeDefinition`, as the client does.
+ * `ComfySchema.NodeDefinition`, as the client does.
  */
 export const objectInfo: Record<string, unknown> = {
   CheckpointLoaderSimple: {

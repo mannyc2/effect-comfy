@@ -6,7 +6,7 @@ import { Command } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
-import { ComfyHandlers, ComfyRpcs, RpcCli, RpcGuards, RpcMcp } from "../src/index.ts"
+import { ComfyHandlers, ComfyRpcs, ComfySchema, RpcCli, RpcGuards, RpcMcp } from "../src/index.ts"
 import * as FakeComfy from "./FakeComfy.ts"
 
 // Zero bytes make the generated ids predictable: the prompt id, and the
@@ -50,7 +50,7 @@ const both = ["GetSystemStats", "QueuePrompt"] as const
 const workflow = { "3": { class_type: "KSampler", inputs: { seed: 1 } } }
 const workflowJson = '{"3":{"class_type":"KSampler","inputs":{"seed":1}}}'
 const badWorkflow = { "9": { class_type: "BadNode" } }
-const promptId = "3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b"
+const promptId = ComfySchema.NewPromptId.make("3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b")
 
 layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
   it.effect("calls ComfyUI through the in-process client", () =>
@@ -61,7 +61,7 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
       const queued = yield* comfy("QueuePrompt", { workflow })
       assert.deepStrictEqual(queued, { promptId: generatedId, number: 0 })
       const rejected = yield* comfy("QueuePrompt", { workflow: badWorkflow }).pipe(Effect.flip)
-      assert.instanceOf(rejected, ComfyRpcs.PromptValidationError)
+      assert.instanceOf(rejected, ComfySchema.PromptValidationError)
     }).pipe(Effect.scoped)
   )
 
@@ -69,8 +69,8 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       assert.deepStrictEqual(yield* comfy("QueuePrompt", { workflow, promptId }), { promptId, number: 0 })
-      assert.isFalse(Schema.is(ComfyRpcs.PromptId)(String.toUpperCase(promptId)))
-      assert.isFalse(Schema.is(ComfyRpcs.PromptId)("abc-123"))
+      assert.isFalse(Schema.is(ComfySchema.NewPromptId)(String.toUpperCase(promptId)))
+      assert.isFalse(Schema.is(ComfySchema.NewPromptId)("abc-123"))
     }).pipe(Effect.scoped)
   )
 })

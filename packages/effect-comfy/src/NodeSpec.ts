@@ -13,7 +13,7 @@
  * @since 0.0.0
  */
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
-import type { NodeDefinition } from "./ComfyRpcs.ts"
+import type { NodeDefinition } from "./ComfySchema.ts"
 
 // -----------------------------------------------------------------------------
 // Models

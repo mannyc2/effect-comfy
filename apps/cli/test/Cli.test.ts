@@ -26,7 +26,7 @@ import {
 } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { TestClock, TestConsole } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyRpcs, RpcCli, Template } from "effect-comfy"
+import { ComfyClient, ComfyConnection, ComfySchema, RpcCli, Template } from "effect-comfy"
 import * as FakeComfy from "../../../packages/effect-comfy/test/FakeComfy.ts"
 import { png, text } from "../../../packages/effect-comfy/test/fixtures/png.ts"
 import { txt2imgEditor } from "../../../packages/effect-comfy/test/fixtures/editor.ts"
@@ -47,8 +47,8 @@ const comfy = Cli.run({
 const withConfig = (config: Record<string, string>) =>
   Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
 
-const parseEvent = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfyRpcs.RunEvent)))
-const parseRunFailed = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfyRpcs.RunFailed)))
+const parseEvent = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
+const parseRunFailed = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunFailed)))
 
 const workflow = (classType: string) => ({
   "3": { class_type: classType, inputs: { seed: 1 } },
@@ -204,8 +204,8 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const { directory, file } = yield* workflowFile("KSampler")
       yield* comfy(["run", file, "--out", directory])
       const events = yield* Effect.forEach(yield* stdoutLines, (line) => parseEvent(line))
-      assert.isTrue(ComfyRpcs.RunEvent.guards.Succeeded(events.at(-1)))
-      assert.isTrue(Array.some(events, ComfyRpcs.RunEvent.guards.Progress))
+      assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(events.at(-1)))
+      assert.isTrue(Array.some(events, ComfySchema.RunEvent.guards.Progress))
       // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads the saved image
       const fs = yield* FileSystem.FileSystem
       // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads the saved image
@@ -271,7 +271,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.strictEqual(sampler["seed"], 156680208700286)
       assert.strictEqual((yield* queuedInputs("6"))["text"], "007")
       const events = yield* Effect.forEach(yield* stdoutLines, (line) => parseEvent(line))
-      assert.isTrue(ComfyRpcs.RunEvent.guards.Succeeded(events.at(-1)))
+      assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(events.at(-1)))
     }).pipe(Effect.scoped)
   )
 

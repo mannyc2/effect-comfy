@@ -1,10 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Schema } from "effect"
-import { ComfyRpcs, NodeSpec } from "../src/index.ts"
+import { ComfySchema, NodeSpec } from "../src/index.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
 
 const specs = Effect.map(
-  Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfyRpcs.NodeDefinition))(objectInfo),
+  Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfySchema.NodeDefinition))(objectInfo),
   NodeSpec.fromObjectInfo
 )
 

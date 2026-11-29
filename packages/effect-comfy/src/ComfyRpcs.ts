@@ -5,467 +5,42 @@
  * frontend talks to) is derived from this group, so an operation is defined
  * once: its payload, success, error, description and MCP hints.
  *
- * This module holds the contract only. `ComfyHandlers` implements it against a
- * ComfyUI server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP tools.
- *
- * Field names follow ComfyUI where a value is ComfyUI's own document passed
- * through (`SystemStats`, `NodeDefinition`, node outputs), and camelCase where
- * the contract shapes the value itself.
+ * This module holds the contract only; `ComfySchema` holds the values and
+ * errors it is written in. `ComfyHandlers` implements it against a ComfyUI
+ * server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP tools.
  *
  * @since 0.0.0
  */
-import { Array, Schema, String } from "effect"
+import { Schema } from "effect"
 import { Tool } from "effect/ai"
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
+import {
+  ComfyRequestError,
+  FolderType,
+  GalleryEntry,
+  HistoryEntry,
+  ImageRef,
+  NewPromptId,
+  ObjectInfo,
+  PromptId,
+  PromptNotFound,
+  PromptValidationError,
+  Queue,
+  QueueEntry,
+  RunEvent,
+  RunFailed,
+  RunInterrupted,
+  SystemStats,
+  TemplateSource,
+  Upload,
+  Workflow,
+  WorkflowEntry,
+  WorkflowExists,
+  WorkflowNotFound,
+  WorkflowPath
+} from "./ComfySchema.ts"
 import * as EditorWorkflow from "./EditorWorkflow.ts"
 import * as Template from "./Template.ts"
-
-// -----------------------------------------------------------------------------
-// Errors
-// -----------------------------------------------------------------------------
-
-/**
- * ComfyUI could not be reached, answered with an error status, or sent an
- * answer that could not be read. `status` is the HTTP status when ComfyUI
- * answered at all, so a caller can tell a missing resource (404) from a
- * server that is down.
- *
- * @since 0.0.0
- * @category errors
- */
-export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { readonly brand: unique symbol }>()(
-  "ComfyRequestError",
-  {
-    message: Schema.String,
-    status: Schema.optional(Schema.Int)
-  }
-) {}
-
-/**
- * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is
- * ComfyUI's code (`prompt_outputs_failed_validation`, `missing_node_type`,
- * `invalid_prompt_id`, ...), and `nodeErrors` its per-node report, keyed by
- * node id.
- *
- * @since 0.0.0
- * @category errors
- */
-export class PromptValidationError extends Schema.TaggedError<
-  PromptValidationError,
-  { readonly brand: unique symbol }
->()("PromptValidationError", {
-  message: Schema.String,
-  errorType: Schema.String,
-  nodeErrors: Schema.Record(Schema.String, Schema.Unknown)
-}) {}
-
-/**
- * ComfyUI has no queued, running or finished prompt with this id.
- *
- * @since 0.0.0
- * @category errors
- */
-export class PromptNotFound extends Schema.TaggedError<PromptNotFound, { readonly brand: unique symbol }>()(
-  "PromptNotFound",
-  { promptId: Schema.String }
-) {}
-
-/**
- * A node raised while the prompt ran. The fields are ComfyUI's report.
- *
- * @since 0.0.0
- * @category errors
- */
-export class RunFailed extends Schema.TaggedError<RunFailed, { readonly brand: unique symbol }>()("RunFailed", {
-  promptId: Schema.String,
-  nodeId: Schema.optional(Schema.String),
-  nodeType: Schema.optional(Schema.String),
-  exceptionType: Schema.optional(Schema.String),
-  message: Schema.String
-}) {}
-
-/**
- * The prompt was interrupted before it finished.
- *
- * @since 0.0.0
- * @category errors
- */
-export class RunInterrupted extends Schema.TaggedError<RunInterrupted, { readonly brand: unique symbol }>()(
-  "RunInterrupted",
-  { promptId: Schema.String, nodeId: Schema.optional(Schema.String) }
-) {}
-
-/**
- * No saved workflow has this path.
- *
- * @since 0.0.0
- * @category errors
- */
-export class WorkflowNotFound extends Schema.TaggedError<WorkflowNotFound, { readonly brand: unique symbol }>()(
-  "WorkflowNotFound",
-  { path: Schema.String }
-) {
-  /**
-   * @since 0.0.0
-   */
-  override get message(): string {
-    return `No saved workflow is at "${this.path}"`
-  }
-}
-
-/**
- * A saved workflow already has this path, and the call did not ask to
- * replace it.
- *
- * @since 0.0.0
- * @category errors
- */
-export class WorkflowExists extends Schema.TaggedError<WorkflowExists, { readonly brand: unique symbol }>()(
-  "WorkflowExists",
-  { path: Schema.String }
-) {
-  /**
-   * @since 0.0.0
-   */
-  override get message(): string {
-    return `A saved workflow is already at "${this.path}"; set overwrite to replace it`
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Models
-// -----------------------------------------------------------------------------
-
-/**
- * A compute device as reported by `GET /system_stats`.
- *
- * @since 0.0.0
- * @category models
- */
-export const Device = Schema.Struct({
-  name: Schema.String,
-  type: Schema.String,
-  index: Schema.optional(Schema.NullOr(Schema.Finite)),
-  vram_total: Schema.Finite,
-  vram_free: Schema.Finite
-})
-
-/**
- * The body of `GET /system_stats`, keeping ComfyUI's field names.
- *
- * @since 0.0.0
- * @category models
- */
-export const SystemStats = Schema.Struct({
-  system: Schema.Struct({
-    os: Schema.String,
-    python_version: Schema.String,
-    comfyui_version: Schema.optional(Schema.String),
-    pytorch_version: Schema.optional(Schema.String),
-    ram_total: Schema.optional(Schema.Finite),
-    ram_free: Schema.optional(Schema.Finite)
-  }),
-  devices: Schema.Array(Device)
-})
-
-/**
- * One node class from `GET /object_info`, keeping ComfyUI's field names.
- * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
- * `[choices, options]`), passed through unchanged; `NodeSpec` reads them.
- * Nodes written against ComfyUI's V3 API send `null` for unset fields, so
- * every optional field also accepts `null`. Keys not listed here are dropped.
- *
- * @since 0.0.0
- * @category models
- */
-export const NodeDefinition = Schema.Struct({
-  name: Schema.String,
-  display_name: Schema.optional(Schema.NullOr(Schema.String)),
-  description: Schema.optional(Schema.NullOr(Schema.String)),
-  category: Schema.optional(Schema.NullOr(Schema.String)),
-  python_module: Schema.optional(Schema.NullOr(Schema.String)),
-  output_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  input: Schema.Struct({
-    required: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-    optional: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-    hidden: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)))
-  }),
-  input_order: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        required: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-        optional: Schema.optional(Schema.NullOr(Schema.Array(Schema.String)))
-      })
-    )
-  ),
-  output: Schema.Array(Schema.Unknown),
-  output_name: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.Boolean)))
-})
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type NodeDefinition = typeof NodeDefinition.Type
-
-/**
- * A workflow in ComfyUI's API format: node id to `{ class_type, inputs }`.
- * Kept open on purpose; ComfyUI validates it.
- *
- * @since 0.0.0
- * @category models
- */
-export const Workflow = Schema.Record(Schema.String, Schema.Unknown)
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type Workflow = typeof Workflow.Type
-
-/**
- * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,
- * hyphenated form. Choosing it before sending makes queueing safe to retry,
- * since a lost answer can be checked against the queue and history by id.
- *
- * @since 0.0.0
- * @category models
- */
-export const PromptId = Schema.String.check(
-  Schema.isUUID(),
-  Schema.isLowercased({ message: "a prompt id must be a lowercase UUID" })
-)
-
-/**
- * The result of queueing a workflow.
- *
- * @since 0.0.0
- * @category models
- */
-export const QueuedPrompt = Schema.Struct({
-  promptId: Schema.String,
-  number: Schema.Finite
-})
-
-/**
- * Where ComfyUI keeps a file: the folder type, a subfolder and a file name.
- *
- * @since 0.0.0
- * @category models
- */
-export const ImageRef = Schema.Struct({
-  filename: Schema.String,
-  subfolder: Schema.String,
-  type: Schema.Literals(["output", "input", "temp"])
-})
-
-/**
- * What a node shows in the UI after it runs, as ComfyUI reports it: each key
- * (`images`, `text`, `audio`, ...) maps to a list. An image entry is an
- * `ImageRef`.
- *
- * @since 0.0.0
- * @category models
- */
-export const NodeOutput = Schema.Record(Schema.String, Schema.Array(Schema.Unknown))
-
-/**
- * One prompt in the queue.
- *
- * @since 0.0.0
- * @category models
- */
-export const QueueEntry = Schema.Struct({
-  promptId: Schema.String,
-  number: Schema.Finite
-})
-
-/**
- * The queue: the running prompt (ComfyUI runs one at a time) and the pending
- * ones in the order they will run.
- *
- * @since 0.0.0
- * @category models
- */
-export const Queue = Schema.Struct({
-  running: Schema.Array(QueueEntry),
-  pending: Schema.Array(QueueEntry)
-})
-
-/**
- * Why a finished prompt did not succeed.
- *
- * @since 0.0.0
- * @category models
- */
-export const RunError = Schema.Struct({
-  nodeId: Schema.optional(Schema.String),
-  nodeType: Schema.optional(Schema.String),
-  exceptionType: Schema.optional(Schema.String),
-  message: Schema.String
-})
-
-/**
- * A finished prompt from `GET /history`.
- *
- * @since 0.0.0
- * @category models
- */
-export const HistoryEntry = Schema.Struct({
-  promptId: Schema.String,
-  number: Schema.Finite,
-  status: Schema.Literals(["success", "error", "interrupted"]),
-  outputs: Schema.Record(Schema.String, NodeOutput),
-  error: Schema.optional(RunError)
-})
-
-/**
- * What happens to a prompt, from queueing to its outputs. `Run` and
- * `WatchPrompt` emit these and end with `Succeeded`, or fail with `RunFailed`
- * or `RunInterrupted`.
- *
- * - `Queued`: in the queue under `number`.
- * - `Started`: ComfyUI began running it.
- * - `Cached`: these nodes' results came from the cache.
- * - `Executing`: this node is running.
- * - `Progress`: a node's progress bar, `value` of `max`.
- * - `Preview`: a live preview image (only when asked for).
- * - `Executed`: this node produced UI output.
- * - `Succeeded`: the prompt finished; `outputs` is every node's UI output.
- *
- * @since 0.0.0
- * @category models
- */
-export const RunEvent = Schema.TaggedUnion({
-  Queued: { promptId: Schema.String, number: Schema.Finite },
-  Started: { promptId: Schema.String },
-  Cached: { promptId: Schema.String, nodes: Schema.Array(Schema.String) },
-  Executing: { promptId: Schema.String, node: Schema.String },
-  Progress: {
-    promptId: Schema.String,
-    node: Schema.NullOr(Schema.String),
-    value: Schema.Finite,
-    max: Schema.Finite
-  },
-  Preview: {
-    promptId: Schema.String,
-    node: Schema.String,
-    format: Schema.Literals(["jpeg", "png"]),
-    image: Schema.Uint8Array
-  },
-  Executed: { promptId: Schema.String, node: Schema.String, output: NodeOutput },
-  Succeeded: { promptId: Schema.String, outputs: Schema.Record(Schema.String, NodeOutput) }
-})
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type RunEvent = typeof RunEvent.Type
-
-// A relative path whose parts are names: no empty part, no `.` or `..`, no
-// backslash. ComfyUI refuses paths outside the user's folder too, but this
-// makes the mistake ours and typed.
-const isRelativePath = Schema.makeFilter<string>(
-  (path) =>
-    (!String.includes("\\")(path) &&
-      Array.every(String.split(path, "/"), (part) => part !== "" && part !== "." && part !== "..")) ||
-    "a relative path such as portraits/fox.json, without empty, . or .. parts"
-)
-
-// The files the editor lists as workflows: `.json`, not hidden. It keeps its
-// own files, such as its bookmarks in `.index.json`, hidden in the same folder.
-const isWorkflowFile = Schema.makeFilter<string>(
-  (path) =>
-    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), String.startsWith("."))) ||
-    "a .json file, with no part starting with ."
-)
-
-/**
- * A saved workflow's path, relative to the `workflows` folder of the user's
- * data, such as `portraits/fox.json`: a `.json` file, as the editor saves
- * them, and not hidden, so the editor's own files are out of reach.
- *
- * @since 0.0.0
- * @category models
- */
-export const WorkflowPath = Schema.String.check(isRelativePath, isWorkflowFile)
-
-/**
- * A saved workflow. `modified` is when its file last changed.
- *
- * @since 0.0.0
- * @category models
- */
-export const WorkflowEntry = Schema.Struct({
-  path: Schema.String,
-  size: Schema.optional(Schema.Finite),
-  modified: Schema.optional(Schema.DateTimeUtc)
-})
-
-/**
- * A workflow in ComfyUI's template gallery. `module` is the custom node that
- * ships it, absent for ComfyUI's own templates, which come in groups such as
- * "Basics".
- *
- * @since 0.0.0
- * @category models
- */
-export const GalleryEntry = Schema.Struct({
-  name: Schema.String,
-  module: Schema.optional(Schema.String),
-  group: Schema.optional(Schema.String),
-  title: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
-  mediaType: Schema.optional(Schema.String)
-})
-
-/**
- * A name in the template gallery: a workflow's, or a custom node's.
- *
- * @since 0.0.0
- * @category models
- */
-export const GalleryName = Schema.String.check(isRelativePath)
-
-/**
- * Where a template's workflow comes from.
- *
- * - `Inline`: a workflow the caller sends, in either format.
- * - `Saved`: a workflow saved in ComfyUI, by its path under `workflows`.
- * - `Gallery`: a workflow from ComfyUI's template gallery, by its name, and
- *   its `module` for one a custom node ships.
- *
- * A workflow in the editor's format is converted with
- * `EditorWorkflow.toApi`, and its settings come from the workflow when the
- * call gives none.
- *
- * @since 0.0.0
- * @category models
- */
-export const TemplateSource = Schema.TaggedUnion({
-  Inline: { workflow: Workflow },
-  Saved: { path: WorkflowPath },
-  Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
-})
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type TemplateSource = typeof TemplateSource.Type
-
-/**
- * A file to upload for an input that takes one, such as LoadImage's `image`.
- *
- * @since 0.0.0
- * @category models
- */
-export const Upload = Schema.Struct({
-  filename: Schema.String,
-  bytes: Schema.Uint8Array
-})
 
 const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
 
@@ -505,7 +80,7 @@ export const GetObjectInfo = Rpc.make("GetObjectInfo", {
       description: "One node class, such as KSampler. Leave it out for every node (a large answer)."
     })
   },
-  success: Schema.Record(Schema.String, NodeDefinition),
+  success: ObjectInfo,
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Describe node classes: their inputs (types, ranges, choices) and outputs.")
@@ -561,11 +136,11 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
     workflow: Workflow,
     front: Schema.optional(Schema.Boolean),
-    promptId: Schema.optional(PromptId).annotate({
+    promptId: Schema.optional(NewPromptId).annotate({
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
     })
   },
-  success: QueuedPrompt,
+  success: QueueEntry,
   error: Schema.Union([ComfyRequestError, PromptValidationError])
 })
   .annotate(
@@ -591,7 +166,7 @@ export const GetQueue = Rpc.make("GetQueue", { success: Queue, error: ComfyReque
  * @category rpcs
  */
 export const CancelQueued = Rpc.make("CancelQueued", {
-  payload: { promptIds: Schema.Array(Schema.String) },
+  payload: { promptIds: Schema.Array(PromptId) },
   error: ComfyRequestError
 })
   .annotate(
@@ -618,7 +193,7 @@ export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
  */
 export const Interrupt = Rpc.make("Interrupt", {
   payload: {
-    promptId: Schema.optional(Schema.String).annotate({
+    promptId: Schema.optional(PromptId).annotate({
       description: "Interrupt only if this prompt is the one running. Leave it out to interrupt whatever runs."
     })
   },
@@ -651,7 +226,7 @@ export const FreeMemory = Rpc.make("FreeMemory", {
  */
 export const GetHistory = Rpc.make("GetHistory", {
   payload: {
-    promptId: Schema.optional(Schema.String),
+    promptId: Schema.optional(PromptId),
     maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
       description: "Only the newest maxItems prompts"
     })
@@ -669,7 +244,7 @@ export const GetHistory = Rpc.make("GetHistory", {
  * @category rpcs
  */
 export const DeleteHistory = Rpc.make("DeleteHistory", {
-  payload: { promptIds: Schema.Array(Schema.String) },
+  payload: { promptIds: Schema.Array(PromptId) },
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Delete prompts from the history. Their output files stay on disk.")
@@ -710,7 +285,7 @@ export const UploadImage = Rpc.make("UploadImage", {
     image: Schema.Uint8Array,
     filename: Schema.String,
     subfolder: Schema.optional(Schema.String),
-    type: Schema.optional(Schema.Literals(["input", "temp", "output"])),
+    type: Schema.optional(FolderType),
     overwrite: Schema.optional(Schema.Boolean)
   },
   success: ImageRef,
@@ -722,6 +297,13 @@ export const UploadImage = Rpc.make("UploadImage", {
   )
   .annotate(Tool.Destructive, false)
 
+// How a run is queued and followed, the same for a workflow and a template.
+const queueing = {
+  front: Schema.optional(Schema.Boolean),
+  promptId: Schema.optional(NewPromptId),
+  previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+}
+
 /**
  * Queue a workflow and follow it to the end.
  *
@@ -729,12 +311,7 @@ export const UploadImage = Rpc.make("UploadImage", {
  * @category rpcs
  */
 export const Run = Rpc.make("Run", {
-  payload: {
-    workflow: Workflow,
-    front: Schema.optional(Schema.Boolean),
-    promptId: Schema.optional(PromptId),
-    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
-  },
+  payload: { workflow: Workflow, ...queueing },
   success: RunEvent,
   error: RunErrors,
   stream: true
@@ -788,9 +365,7 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
       description: "Run only these output nodes (by id or title) and what they depend on"
     }),
-    front: Schema.optional(Schema.Boolean),
-    promptId: Schema.optional(PromptId),
-    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+    ...queueing
   },
   success: RunEvent,
   error: Schema.Union([...TemplateErrors, PromptValidationError, RunFailed, RunInterrupted]),
@@ -917,7 +492,7 @@ export const ListTemplates = Rpc.make("ListTemplates", {
  */
 export const WatchPrompt = Rpc.make("WatchPrompt", {
   payload: {
-    promptId: Schema.String,
+    promptId: PromptId,
     previews: Schema.optional(Schema.Boolean)
   },
   success: RunEvent,

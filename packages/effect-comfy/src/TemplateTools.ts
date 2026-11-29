@@ -31,7 +31,7 @@ import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import type { RpcClientError } from "effect/rpc"
 import { ComfyClient } from "./ComfyClient.ts"
-import * as ComfyRpcs from "./ComfyRpcs.ts"
+import * as ComfySchema from "./ComfySchema.ts"
 import * as EditorWorkflow from "./EditorWorkflow.ts"
 import { DefinitionError } from "./internal/erasedRpc.ts"
 import { MAX_TOOL_NAME, requestHeaders, streamSummary, summarize, toolName } from "./internal/mcpTools.ts"
@@ -47,7 +47,7 @@ import * as Template from "./Template.ts"
  */
 export interface TemplateTool {
   readonly name: string
-  readonly source: ComfyRpcs.TemplateSource
+  readonly source: ComfySchema.TemplateSource
   readonly settings?: Template.Settings | undefined
 }
 
@@ -60,8 +60,8 @@ export interface TemplateTool {
 export type DescribeError =
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
-  | ComfyRpcs.WorkflowNotFound
-  | ComfyRpcs.ComfyRequestError
+  | ComfySchema.WorkflowNotFound
+  | ComfySchema.ComfyRequestError
   | RpcGuards.Unauthorized
   | RpcClientError.RpcClientError
 
@@ -69,15 +69,15 @@ export type DescribeError =
 const Failure = Schema.Union([
   Template.TemplateInvalid,
   EditorWorkflow.ConversionFailed,
-  ComfyRpcs.WorkflowNotFound,
-  ComfyRpcs.ComfyRequestError,
-  ComfyRpcs.PromptValidationError,
-  ComfyRpcs.RunFailed,
-  ComfyRpcs.RunInterrupted,
+  ComfySchema.WorkflowNotFound,
+  ComfySchema.ComfyRequestError,
+  ComfySchema.PromptValidationError,
+  ComfySchema.RunFailed,
+  ComfySchema.RunInterrupted,
   RpcGuards.Unauthorized
 ])
-const Success = streamSummary(ComfyRpcs.RunEvent)
-const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfyRpcs.RunEvent)))
+const Success = streamSummary(ComfySchema.RunEvent)
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
 
 type Value = Schema.Codec<unknown, unknown>
 

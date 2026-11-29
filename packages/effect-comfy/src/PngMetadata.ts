@@ -13,7 +13,7 @@
  * @since 0.0.0
  */
 import { Array, Effect, Record, Schema } from "effect"
-import { Workflow } from "./ComfyRpcs.ts"
+import { Workflow } from "./ComfySchema.ts"
 
 /**
  * The bytes are not a PNG, a chunk runs past the end, or the PNG has no

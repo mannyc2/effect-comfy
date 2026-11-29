@@ -57,7 +57,8 @@ import {
   ComfyClient,
   ComfyConnection,
   ComfyHost,
-  ComfyRpcs,
+  type ComfyRpcs,
+  ComfySchema,
   EditorWorkflow,
   NodeCodegen,
   NodeSpec,
@@ -175,25 +176,25 @@ export const layer: Layer.Layer<
   })
 )
 
-const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfyRpcs.RunEvent))
+const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
 // What `run` can fail with, the host's token check included.
 const RunError = Schema.Union([
-  ComfyRpcs.ComfyRequestError,
-  ComfyRpcs.PromptValidationError,
-  ComfyRpcs.RunFailed,
-  ComfyRpcs.RunInterrupted,
+  ComfySchema.ComfyRequestError,
+  ComfySchema.PromptValidationError,
+  ComfySchema.RunFailed,
+  ComfySchema.RunInterrupted,
   Template.TemplateInvalid,
   EditorWorkflow.ConversionFailed,
-  ComfyRpcs.WorkflowNotFound,
+  ComfySchema.WorkflowNotFound,
   RpcGuards.Unauthorized
 ])
 const RunErrorJson = Schema.fromJsonString(Schema.toCodecJson(RunError), { space: 2 })
 const isRunError = Schema.is(RunError)
-const decodeImage = Schema.decodeUnknownOption(ComfyRpcs.ImageRef)
-const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ComfyRpcs.Workflow))
-const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfyRpcs.WorkflowPath)
-const decodeGalleryName = Schema.decodeUnknownEffect(ComfyRpcs.GalleryName)
+const decodeImage = Schema.decodeUnknownOption(ComfySchema.ImageRef)
+const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ComfySchema.Workflow))
+const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
+const decodeGalleryName = Schema.decodeUnknownEffect(ComfySchema.GalleryName)
 
 // `saved:<path>`, and `gallery:<name>` or `gallery:<custom node>/<name>`.
 const savedReference = /^saved:(.*)$/s
@@ -211,7 +212,7 @@ const printDeclaredError = <A, E, R>(effect: Effect.Effect<A, E, R>, tag: string
   )
 
 /** Every image in a prompt's outputs. */
-const images = (outputs: Readonly<Record<string, typeof ComfyRpcs.NodeOutput.Type>>) =>
+const images = (outputs: Readonly<Record<string, ComfySchema.NodeOutput>>) =>
   Array.getSomes(
     Array.map(
       Array.flatMap(Record.values(outputs), (output) => output["images"] ?? []),
@@ -249,15 +250,15 @@ const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFil
     const file = yield* decodeWorkflowPath(saved.value[1])
     return {
       name: path.basename(file, path.extname(file)),
-      source: ComfyRpcs.TemplateSource.cases.Saved.make({ path: file }),
+      source: ComfySchema.TemplateSource.cases.Saved.make({ path: file }),
       settings: yield* readSettings(settingsFile),
-      api: Option.none<ComfyRpcs.Workflow>()
+      api: Option.none<ComfySchema.Workflow>()
     }
   }
   const gallery = String.match(galleryReference)(reference)
   if (Option.isSome(gallery)) {
     const [, module, name] = gallery.value
-    const source = ComfyRpcs.TemplateSource.cases.Gallery.make({
+    const source = ComfySchema.TemplateSource.cases.Gallery.make({
       name: yield* decodeGalleryName(name),
       module: module === undefined ? undefined : yield* decodeGalleryName(module)
     })
@@ -265,7 +266,7 @@ const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFil
       name: source.name,
       source,
       settings: yield* readSettings(settingsFile),
-      api: Option.none<ComfyRpcs.Workflow>()
+      api: Option.none<ComfySchema.Workflow>()
     }
   }
   const extension = path.extname(reference)
@@ -281,7 +282,7 @@ const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFil
       : Option.none<string>()
   return {
     name: path.basename(reference, extension),
-    source: ComfyRpcs.TemplateSource.cases.Inline.make({ workflow }),
+    source: ComfySchema.TemplateSource.cases.Inline.make({ workflow }),
     settings: yield* readSettings(found),
     api: EditorWorkflow.isEditorFormat(workflow) ? Option.none() : Option.some(workflow)
   }
@@ -348,7 +349,7 @@ const runCommand = Command.make(
       return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
     }
 
-    const save = Effect.fnUntraced(function* (directory: string, image: typeof ComfyRpcs.ImageRef.Type) {
+    const save = Effect.fnUntraced(function* (directory: string, image: ComfySchema.ImageRef) {
       const file = path.join(directory, path.basename(image.filename))
       yield* fs.writeFile(file, yield* comfy("GetImage", image))
       yield* Console.error(`saved ${file}`)
@@ -398,7 +399,7 @@ const runCommand = Command.make(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(event))
-          if (Option.isSome(out) && ComfyRpcs.RunEvent.guards.Succeeded(event)) {
+          if (Option.isSome(out) && ComfySchema.RunEvent.guards.Succeeded(event)) {
             yield* Effect.forEach(images(event.outputs), (image) => save(out.value, image), { discard: true })
           }
         })
@@ -572,13 +573,13 @@ export type Failure<E> =
   | RpcCli.InvalidFlag
   | RpcCli.InvalidInput
   | RpcCli.ProcedureFailed
-  | ComfyRpcs.ComfyRequestError
-  | ComfyRpcs.PromptValidationError
-  | ComfyRpcs.RunFailed
-  | ComfyRpcs.RunInterrupted
+  | ComfySchema.ComfyRequestError
+  | ComfySchema.PromptValidationError
+  | ComfySchema.RunFailed
+  | ComfySchema.RunInterrupted
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
-  | ComfyRpcs.WorkflowNotFound
+  | ComfySchema.WorkflowNotFound
   | PngMetadata.InvalidPng
 
 /**

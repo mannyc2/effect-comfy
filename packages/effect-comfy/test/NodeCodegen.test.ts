@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Record, Schema, String } from "effect"
-import { ComfyRpcs, NodeCodegen, NodeSpec } from "../src/index.ts"
+import { ComfySchema, NodeCodegen, NodeSpec } from "../src/index.ts"
 import { generatedFrom } from "./fixtures/nodes.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
-const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfyRpcs.NodeDefinition))(objectInfo).pipe(
+const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfySchema.NodeDefinition))(objectInfo).pipe(
   Effect.map(NodeSpec.fromObjectInfo),
   Effect.orDie
 )

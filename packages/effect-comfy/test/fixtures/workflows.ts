@@ -1,10 +1,10 @@
 /**
  * Workflows in ComfyUI's API format, using the classes in `objectInfo.ts`.
  */
-import type { ComfyRpcs } from "../../src/index.ts"
+import type { ComfySchema } from "../../src/index.ts"
 
 // ComfyUI's default text-to-image workflow, as Export (API) writes it.
-export const txt2img: ComfyRpcs.Workflow = {
+export const txt2img: ComfySchema.Workflow = {
   "3": {
     class_type: "KSampler",
     inputs: {
@@ -54,7 +54,7 @@ export const txt2img: ComfyRpcs.Workflow = {
 }
 
 /** Loads an image and saves it scaled, for uploads and optional inputs. */
-export const upscale: ComfyRpcs.Workflow = {
+export const upscale: ComfySchema.Workflow = {
   "1": { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Photo" } },
   "2": {
     class_type: "ImageScaleBy",

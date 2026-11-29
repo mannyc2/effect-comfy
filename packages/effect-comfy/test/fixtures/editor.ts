@@ -5,13 +5,13 @@
  * ComfyUI, and trimmed to the keys the conversion reads plus a few it keeps
  * (`pos`, `size`). Each converts to the API workflow named beside it.
  */
-import type { ComfyRpcs } from "../../src/index.ts"
+import type { ComfySchema } from "../../src/index.ts"
 
 /**
  * The default text-to-image workflow as File > Save writes it (version 0.4,
  * links as tuples). Converts to `txt2img` in `workflows.ts`.
  */
-export const txt2imgEditor: ComfyRpcs.Workflow = {
+export const txt2imgEditor: ComfySchema.Workflow = {
   version: 0.4,
   last_node_id: 9,
   last_link_id: 9,
@@ -108,7 +108,7 @@ export const txt2imgEditor: ComfyRpcs.Workflow = {
  * A photo scaled inside a subgraph whose scale is a promoted widget, the
  * subgraph's links as objects (version 1). Converts to `subgraphApi`.
  */
-export const subgraphEditor: ComfyRpcs.Workflow = {
+export const subgraphEditor: ComfySchema.Workflow = {
   version: 0.4,
   nodes: [
     {
@@ -193,7 +193,7 @@ export const subgraphApi = {
  * A subgraph inside a subgraph: the root's node 5 holds node 7, which
  * holds the scaling node 2. Converts to `nestedApi`.
  */
-export const nestedEditor: ComfyRpcs.Workflow = {
+export const nestedEditor: ComfySchema.Workflow = {
   nodes: [
     {
       id: 1,

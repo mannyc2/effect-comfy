@@ -1,16 +1,16 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Random, Schema } from "effect"
-import { ComfyRpcs, NodeSpec, Template } from "../src/index.ts"
+import { ComfySchema, NodeSpec, Template } from "../src/index.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
 import { txt2img } from "./fixtures/workflows.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
-const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfyRpcs.NodeDefinition))(objectInfo).pipe(
+const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfySchema.NodeDefinition))(objectInfo).pipe(
   Effect.map(NodeSpec.fromObjectInfo),
   Effect.orDie
 )
 
-const make = (workflow: ComfyRpcs.Workflow, settings?: Template.Settings) =>
+const make = (workflow: ComfySchema.Workflow, settings?: Template.Settings) =>
   Effect.flatMap(specs, (all) => Template.make(workflow, all, settings))
 
 const problemsOf = <A>(effect: Effect.Effect<A, Template.TemplateInvalid>) =>

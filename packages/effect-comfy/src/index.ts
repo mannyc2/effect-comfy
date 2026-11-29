@@ -29,6 +29,14 @@ export * as ComfyHost from "./ComfyHost.ts"
 export * as ComfyRpcs from "./ComfyRpcs.ts"
 
 /**
+ * The values ComfyUI operations take and return, and the errors they fail
+ * with.
+ *
+ * @since 0.0.0
+ */
+export * as ComfySchema from "./ComfySchema.ts"
+
+/**
  * ComfyUI's editor format (File > Save, the workflow browser, the template
  * gallery) and its conversion to the API format.
  *

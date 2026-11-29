@@ -15,7 +15,7 @@ import { Context, Duration, Effect, Latch, Layer, Option, PubSub, Ref, Schedule,
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
-import { ComfyRequestError } from "./ComfyRpcs.ts"
+import { ComfyRequestError } from "./ComfySchema.ts"
 import { secureRandom } from "./internal/random.ts"
 
 /**
