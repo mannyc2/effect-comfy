@@ -68,6 +68,7 @@ packages/
 apps/
   cli/               the `comfy` binary (private for now)
     src/             main.ts (platform), Cli.ts (the command tree), commands/, internal/
+examples/            runnable examples for library users, each tested against FakeComfy (README.md)
 docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree

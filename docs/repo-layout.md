@@ -131,7 +131,9 @@ Why this shape:
 - **`RpcCli` and `RpcMcp` stay in the library for now**, as `effect-comfy/cli` and
   `effect-comfy/mcp`. They work for any `RpcGroup` and could be their own package, but nobody else
   uses them yet. Extracting them later is a move, not a rewrite.
-- **`apps/` rather than `examples/`.** Effect's examples demonstrate packages; ours are products.
+- **`apps/` for products, `examples/` for demonstrations.** `apps/` holds what we ship;
+  `examples/` holds single-file programs that show library users how to use the packages, as
+  Effect's examples do. They import only through entry points and are tested against `FakeComfy`.
   `console-data` is in `packages/` because two apps share it, but stays private while Effect UI is
   not on npm.
 - **No family folders yet.** `packages/platform/*`-style grouping pays off at a dozen packages.

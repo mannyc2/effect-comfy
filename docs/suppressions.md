@@ -6,6 +6,7 @@ The list should only shrink.
 
 - `apps/cli/src/main.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the composition root picks Node's HTTP server
 - `apps/cli/test/Cli.test.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: without asQueue, a streaming procedure returns a stream, and asQueue is only accepted for streaming procedures
 - `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: every procedure declares ComfyRequestError, which is all fromHost adds; the rest of the result is the host client's own
 - `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads of the same group

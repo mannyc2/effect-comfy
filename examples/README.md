@@ -1,0 +1,63 @@
+# Examples
+
+Small programs that use effect-comfy the way an app would. Each one is a single file that runs on
+its own, explains itself in comments, and has a test that runs it against a fake ComfyUI, so they
+stay correct as the library changes.
+
+They assume you know Effect's basics (`Effect.gen`, services, layers). Read them in order the first
+time: each one introduces what the next ones take for granted.
+
+| Example                                                                 | What it shows                                                                                                                                      |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [01-generate-an-image](./src/01-generate-an-image.ts)                   | The quickstart: connect, queue a workflow, follow its progress, save the images. Handling each failure by its tag; Ctrl-C stopping the prompt too. |
+| [02-run-a-saved-workflow](./src/02-run-a-saved-workflow.ts)             | Run a workflow saved in ComfyUI's editor, setting its inputs by name (`KSampler.steps=30`); list the inputs a workflow takes.                      |
+| [03-build-a-workflow](./src/03-build-a-workflow.ts)                     | Build a workflow in TypeScript with `Graph.build`, with every link, choice and required input checked by the compiler.                             |
+| [codegen](./src/codegen.ts)                                             | Write your server's node classes as a TypeScript module for `Graph.build` ([nodes.ts](./src/nodes.ts)), and check in CI that it is up to date.     |
+| [04-convert-an-editor-workflow](./src/04-convert-an-editor-workflow.ts) | Turn a workflow saved from the editor into the API format, using the server's node definitions.                                                    |
+| [05-vary-an-image](./src/05-vary-an-image.ts)                           | Read the workflow stored in a PNG that ComfyUI saved, and run it again with new seeds and changes.                                                 |
+| [06-watch-the-queue](./src/06-watch-the-queue.ts)                       | Streams: watch the queue, and follow every prompt to its end, whoever queued it.                                                                   |
+| [07-share-comfyui](./src/07-share-comfyui.ts)                           | Serve one ComfyUI to other programs and machines over a WebSocket, behind a token.                                                                 |
+| [07-share-comfyui-client](./src/07-share-comfyui-client.ts)             | A program elsewhere that uses that host, with the same client API as a direct connection.                                                          |
+| [08-mcp-server](./src/08-mcp-server.ts)                                 | Give an AI agent ComfyUI as MCP tools: a chosen few procedures, and your saved workflows as tools that take their inputs by name.                  |
+| [09-your-own-cli](./src/09-your-own-cli.ts)                             | A command-line tool for your team: procedures as derived commands (with `--yes` on destructive ones) beside a command you write.                   |
+| [10-test-your-code](./src/10-test-your-code.ts)                         | Your own service on top of ComfyUI, mapping its failures to your error, and [its test](./test/10-test-your-code.test.ts) against `FakeComfy`.      |
+
+## Running them
+
+They need a running ComfyUI, at `http://127.0.0.1:8188` unless `COMFYUI_URL` says otherwise.
+From a checkout of this repository, after `bun install`:
+
+```sh
+bun run example examples/src/01-generate-an-image.ts
+COMFYUI_URL=http://192.168.1.20:8188 bun run example examples/src/06-watch-the-queue.ts
+```
+
+`bun run example` runs a file against the library's source, so no build is needed. Each file's
+header shows its arguments.
+
+In your own project, each example needs `effect`, `effect-comfy` and `@effect/platform-node`.
+The code below the `Wiring` line is the only part that picks a platform; the rest runs anywhere
+Effect does.
+
+## Generating `nodes.ts`
+
+`03-build-a-workflow.ts` uses `nodes.ts`, the node classes of the server it was generated from.
+To generate it from yours:
+
+```sh
+bun run example examples/src/codegen.ts examples/src/nodes.ts
+bun run example examples/src/codegen.ts examples/src/nodes.ts --check   # fails when it is out of date
+```
+
+The `nodes.ts` checked in here comes from the fake ComfyUI the tests use, so it has only a few
+classes.
+
+## Tests
+
+```sh
+bun run test --project examples
+```
+
+The tests run each example against `FakeComfy` from `effect-comfy/testing`, a small ComfyUI server
+started inside the test. [10-test-your-code](./test/10-test-your-code.test.ts) shows how to do the
+same for your own code.
