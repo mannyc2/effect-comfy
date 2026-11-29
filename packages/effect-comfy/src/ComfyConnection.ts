@@ -136,7 +136,7 @@ export const layer = (
       const connected = yield* Latch.make(false)
       const connects = yield* Ref.make(0)
       const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
-        PubSub.publishAll(pubsub, Array.getSomes(Array.map(frames, decodeFrame)))
+        PubSub.publishAll(pubsub, Array.getSomes(Array.map(frames, (frame) => decodeFrame(frame))))
 
       // Fails when the socket cannot connect; succeeds when a connection
       // that was up closes.
@@ -148,10 +148,10 @@ export const layer = (
         // ComfyUI answers a connection with a status message.
         const first = yield* reader.pull
         yield* connected.open
-        yield* Ref.update(connects, Number.increment)
+        yield* Ref.update(connects, (count) => Number.increment(count))
         yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
         yield* publish(first)
-        yield* Effect.forever(Effect.flatMap(reader.pull, publish)).pipe(
+        yield* Effect.forever(Effect.flatMap(reader.pull, (frame) => publish(frame))).pipe(
           Effect.catch((error) => Effect.logDebug("ComfyUI WebSocket closed; reconnecting", error))
         )
       }).pipe(

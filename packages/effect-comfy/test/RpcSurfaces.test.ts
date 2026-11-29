@@ -210,7 +210,10 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   it.effect("only adds subcommands for the exposed procedures", () =>
     Effect.gen(function* () {
       yield* runCli(["--help"], ["GetSystemStats"])
-      const help = Array.join(Array.filter(yield* TestConsole.logLines, Predicate.isString), "\n")
+      const help = Array.join(
+        Array.filter(yield* TestConsole.logLines, (line) => Predicate.isString(line)),
+        "\n"
+      )
       assert.isTrue(String.includes("get-system-stats")(help))
       assert.isFalse(String.includes("queue-prompt")(help))
     })
@@ -244,7 +247,11 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 layer(Layer.empty)("clashes", (it) => {
   it.effect("names each item with the one before it that takes the same name", () =>
     Effect.sync(() => {
-      const problems = clashes(["a", "B", "b", "A", "c"], String.toLowerCase, (x, y, name) => `${x}+${y}=${name}`)
+      const problems = clashes(
+        ["a", "B", "b", "A", "c"],
+        (name) => String.toLowerCase(name),
+        (x, y, name) => `${x}+${y}=${name}`
+      )
       assert.deepStrictEqual(problems, ["a+A=a", "B+b=b"])
     })
   )

@@ -5,7 +5,7 @@
 import { Effect, Option } from "effect"
 import { SecureRandom } from "effect/crypto"
 
-const fallback = SecureRandom.make(SecureRandom.randomBytesUnsafe)
+const fallback = SecureRandom.make((size) => SecureRandom.randomBytesUnsafe(size))
 
 /** The provided `SecureRandom`, or one backed by `crypto.getRandomValues`. */
 export const secureRandom: Effect.Effect<SecureRandom.SecureRandom["Service"]> = Effect.map(

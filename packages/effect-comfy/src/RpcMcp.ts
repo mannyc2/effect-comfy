@@ -68,7 +68,9 @@ export {
 
 const isObjectAst = (ast: SchemaAST.AST): boolean => {
   const encoded = SchemaAST.toEncoded(ast)
-  return SchemaAST.isUnion(encoded) ? Array.every(encoded.types, isObjectAst) : SchemaAST.isObjects(encoded)
+  return SchemaAST.isUnion(encoded)
+    ? Array.every(encoded.types, (member) => isObjectAst(member))
+    : SchemaAST.isObjects(encoded)
 }
 
 const wrapsValue = (procedure: Procedure) => !procedure.stream && !isObjectAst(procedure.success.ast)
@@ -111,7 +113,9 @@ const handlerFor = (
   const encodeElement = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(procedure.success)))
   return (params) =>
     Effect.flatMap(headers, (sent) =>
-      summarize(server, callStream(call, procedure.tag, payloadOf(params), { headers: sent }), encodeElement)
+      summarize(server, callStream(call, procedure.tag, payloadOf(params), { headers: sent }), (element) =>
+        encodeElement(element)
+      )
     )
 }
 
@@ -148,7 +152,7 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
         options.headers === undefined ? requestHeaders : Effect.provideContext(options.headers, headersContext)
       const call = erase(yield* options.client)
       const server = yield* McpServer.McpServer
-      const toolkit = Toolkit.make(...Array.map(selected, toTool))
+      const toolkit = Toolkit.make(...Array.map(selected, (procedure) => toTool(procedure)))
       const handlers: Record<string, Handler> = {}
       for (const procedure of selected) {
         handlers[toolName(procedure.tag)] = handlerFor(call, procedure, server, headers)

@@ -251,7 +251,7 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
     default:
       return Array.contains(dynamicTypes, head)
         ? InputSpec.cases.Dynamic.make({ type: head })
-        : InputSpec.cases.Link.make({ types: Array.map(String.split(head, ","), String.trim) })
+        : InputSpec.cases.Link.make({ types: Array.map(String.split(head, ","), (type) => String.trim(type)) })
   }
 }
 

@@ -85,7 +85,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
 
     const rawQueue = getJson("/queue", Wire.RawQueue)
     const historyOf = (promptId: PromptId) => getJson(`/history/${encodeURIComponent(promptId)}`, Wire.RawHistory)
-    const finished = (promptId: PromptId) => Effect.map(historyOf(promptId), Wire.historyEntry(promptId))
+    const finished = (promptId: PromptId) =>
+      Effect.map(historyOf(promptId), (history) => Wire.historyEntry(history, promptId))
 
     // Where a prompt id is queued, if anywhere, and whether this connection queued it.
     const queued = (promptId: PromptId) =>
@@ -106,12 +107,15 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       const response = yield* raw.post("/prompt", { body: HttpBody.jsonUnsafe(body) })
       return yield* HttpClientResponse.matchStatus(response, {
         400: (rejected) =>
-          Effect.flatMap(decodeJson(Wire.PromptRejected)(rejected), ({ error, node_errors }) =>
+          Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), ({ error, node_errors }) =>
             Effect.fail(
               new PromptValidationError({ message: error.message, errorType: error.type, nodeErrors: node_errors })
             )
           ),
-        orElse: (answer) => Effect.flatMap(HttpClientResponse.filterStatusOk(answer), decodeJson(Wire.PromptAccepted))
+        orElse: (answer) =>
+          Effect.flatMap(HttpClientResponse.filterStatusOk(answer), (accepted) =>
+            decodeJson(accepted, Wire.PromptAccepted)
+          )
       })
     })
 
@@ -144,11 +148,12 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     })
 
     // What a reaction asks for: the steps to emit, after reading the history if need be.
-    const perform = (promptId: PromptId) =>
-      Reaction.$match({
+    const perform = (promptId: PromptId, reaction: Reaction) =>
+      Reaction.$match(reaction, {
         Emit: ({ step }) => Effect.succeed<ReadonlyArray<Step>>([step]),
         Skip: () => Effect.succeed<ReadonlyArray<Step>>([]),
-        ReadHistory: () => Effect.map(finished(promptId), (entry) => Option.toArray(Option.map(entry, finish)))
+        ReadHistory: () =>
+          Effect.map(finished(promptId), (entry) => Option.toArray(Option.map(entry, (done) => finish(done))))
       })
 
     // A subscription stream pulls everything buffered as one chunk, so each
@@ -161,13 +166,13 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         Stream.chunks,
         Stream.mapEffect((batch) =>
           Effect.map(
-            Effect.forEach(batch, (event, i) => perform(prompt.promptId)(react(prompt, event, i === batch.length - 1))),
-            Array.flatten
+            Effect.forEach(batch, (event, i) => perform(prompt.promptId, react(prompt, event, i === batch.length - 1))),
+            (steps) => Array.flatten(steps)
           )
         ),
         Stream.flattenIterable,
-        Stream.takeUntil(isLast),
-        Stream.mapEffect(Effect.fromResult)
+        Stream.takeUntil((step) => isLast(step)),
+        Stream.mapEffect((step) => Effect.fromResult(step))
       )
 
     const run = (running: Running) =>
@@ -208,7 +213,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         })
       )
 
-    const queue = Effect.map(rawQueue, Wire.toQueue)
+    const queue = Effect.map(rawQueue, (answer) => Wire.toQueue(answer))
 
     const queueStatus = Stream.unwrap(
       Effect.map(connection.events, (subscription) => {
@@ -227,7 +232,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           getJson(promptId === undefined ? "/history" : `/history/${encodeURIComponent(promptId)}`, Wire.RawHistory, {
             max_items: maxItems
           }),
-          Wire.toHistory
+          (answer) => Wire.toHistory(answer)
         ),
       queuePrompt,
       run,

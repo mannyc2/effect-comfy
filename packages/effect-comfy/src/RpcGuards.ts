@@ -94,7 +94,7 @@ export const layerHideDefects: Layer.Layer<HideDefects> = Layer.succeed(HideDefe
   Effect.catchCauseIf(
     effect,
     // A cause can hold a defect beside an interruption; its message stays hidden too.
-    Cause.hasDies,
+    (cause) => Cause.hasDies(cause),
     (cause) =>
       Effect.andThen(Effect.logError("An RPC handler failed with a defect", cause), Effect.die("Internal error"))
   )

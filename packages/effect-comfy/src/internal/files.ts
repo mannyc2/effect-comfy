@@ -83,17 +83,22 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
             overwrite: uploading.overwrite
           })
         })
-        .pipe(Effect.flatMap(decodeJson(Wire.Uploaded)))
+        .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
 
     const listWorkflows = getJson("/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(
-      Effect.map(Array.filterMap(Wire.toWorkflowEntry)),
+      Effect.map((files) => Array.filterMap(files, (file) => Wire.toWorkflowEntry(file))),
       // ComfyUI answers 404 while the user has no workflows folder.
-      Effect.catchIf(isNotFound, () => Effect.succeed([]))
+      Effect.catchIf(
+        (error) => isNotFound(error),
+        () => Effect.succeed([])
+      )
     )
 
     const readWorkflow = <S extends Schema.Codec<unknown, unknown>>(path: WorkflowPath, schema: S) =>
       getJson(Wire.workflowUrl(path), schema).pipe(
-        Effect.catchTag("ComfyRequestError", errorByStatus({ 404: () => new WorkflowNotFound({ path }) }))
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, { 404: () => new WorkflowNotFound({ path }) })
+        )
       )
 
     const saveWorkflow = (saving: {
@@ -107,9 +112,11 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
           body: HttpBody.jsonUnsafe(saving.workflow)
         })
         .pipe(
-          Effect.flatMap(decodeJson(Wire.RawFileInfo)),
-          Effect.map(Wire.savedEntry(saving.path)),
-          Effect.catchTag("ComfyRequestError", errorByStatus({ 409: () => new WorkflowExists({ path: saving.path }) }))
+          Effect.flatMap((response) => decodeJson(response, Wire.RawFileInfo)),
+          Effect.map((info) => Wire.savedEntry(info, saving.path)),
+          Effect.catchTag("ComfyRequestError", (error) =>
+            errorByStatus(error, { 409: () => new WorkflowExists({ path: saving.path }) })
+          )
         )
 
     const moveWorkflow = (moving: {
@@ -118,11 +125,10 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
       readonly overwrite?: boolean | undefined
     }) =>
       client.post(Wire.moveUrl(moving.from, moving.to), { urlParams: Wire.writeParams(moving.overwrite) }).pipe(
-        Effect.flatMap(decodeJson(Wire.RawFileInfo)),
-        Effect.map(Wire.savedEntry(moving.to)),
-        Effect.catchTag(
-          "ComfyRequestError",
-          errorByStatus<WorkflowNotFound | WorkflowExists>({
+        Effect.flatMap((response) => decodeJson(response, Wire.RawFileInfo)),
+        Effect.map((info) => Wire.savedEntry(info, moving.to)),
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus<WorkflowNotFound | WorkflowExists>(error, {
             404: () => new WorkflowNotFound({ path: moving.from }),
             409: () => new WorkflowExists({ path: moving.to })
           })
@@ -130,21 +136,27 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
       )
 
     const deleteWorkflow = (path: WorkflowPath) =>
-      client
-        .del(Wire.workflowUrl(path))
-        .pipe(
-          Effect.asVoid,
-          Effect.catchTag("ComfyRequestError", errorByStatus({ 404: () => new WorkflowNotFound({ path }) }))
+      client.del(Wire.workflowUrl(path)).pipe(
+        Effect.asVoid,
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, { 404: () => new WorkflowNotFound({ path }) })
         )
+      )
 
     // Servers without the templates package have neither list.
     const listGallery = Effect.all(
       [
         getJson("/templates/index.json", Wire.RawGalleryIndex).pipe(
-          Effect.catchIf(isNotFound, () => Effect.succeed([]))
+          Effect.catchIf(
+            (error) => isNotFound(error),
+            () => Effect.succeed([])
+          )
         ),
         getJson("/api/workflow_templates", Wire.RawCustomTemplates).pipe(
-          Effect.catchIf(isNotFound, () => Effect.succeed({}))
+          Effect.catchIf(
+            (error) => isNotFound(error),
+            () => Effect.succeed({})
+          )
         )
       ],
       { concurrency: 2 }
@@ -152,9 +164,8 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     const readGallery = (name: GalleryName, module: GalleryName | undefined) =>
       getJson(Wire.galleryUrl(name, module), Workflow).pipe(
-        Effect.catchTag(
-          "ComfyRequestError",
-          errorByStatus({
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, {
             404: () =>
               new ComfyRequestError({
                 message: `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`,

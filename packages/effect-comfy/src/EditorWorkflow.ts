@@ -429,20 +429,23 @@ export const builtinVirtualNodes: Readonly<Record<string, VirtualNode>> = {
   MarkdownNote: nothing,
   SetNode: followSameSlot,
   GetNode: (node, _slot, graph) =>
-    Option.match(Option.filter(firstWidgetValue(node), Predicate.isString), {
-      onNone: () => Resolution.cases.Unresolved.make({ reason: "the GetNode has no name" }),
-      onSome: (name) =>
-        Option.match(
-          Array.findFirst(
-            graph,
-            (other) => other.type === "SetNode" && Option.exists(firstWidgetValue(other), (value) => value === name)
-          ),
-          {
-            onNone: () => Resolution.cases.Unresolved.make({ reason: `no SetNode is named "${name}"` }),
-            onSome: (set) => Resolution.cases.Follow.make({ node: set.id, input: 0 })
-          }
-        )
-    })
+    Option.match(
+      Option.filter(firstWidgetValue(node), (value) => Predicate.isString(value)),
+      {
+        onNone: () => Resolution.cases.Unresolved.make({ reason: "the GetNode has no name" }),
+        onSome: (name) =>
+          Option.match(
+            Array.findFirst(
+              graph,
+              (other) => other.type === "SetNode" && Option.exists(firstWidgetValue(other), (value) => value === name)
+            ),
+            {
+              onNone: () => Resolution.cases.Unresolved.make({ reason: `no SetNode is named "${name}"` }),
+              onSome: (set) => Resolution.cases.Follow.make({ node: set.id, input: 0 })
+            }
+          )
+      }
+    )
 }
 
 /**
@@ -493,7 +496,7 @@ const savedLink = (link: Link): readonly [number, SavedLink] =>
       ]
 
 const linksById = (links: ReadonlyArray<Link> | undefined): ReadonlyMap<number, SavedLink> =>
-  new Map(Array.map(links ?? [], savedLink))
+  new Map(Array.map(links ?? [], (link) => savedLink(link)))
 
 const decodeDefinitions = Schema.decodeUnknownOption(Definitions)
 
@@ -608,7 +611,12 @@ const promotedValues = (
   return Array.map(promoted, (isPromoted, slot) => {
     const input = inputs[slot]
     const linked = input !== undefined && Predicate.isNotNullish(instance.inputs?.[input]?.link)
-    return isPromoted && !linked ? Array.get(values, Array.countBy(Array.take(promoted, slot), Boolean)) : Option.none()
+    return isPromoted && !linked
+      ? Array.get(
+          values,
+          Array.countBy(Array.take(promoted, slot), (earlier) => earlier)
+        )
+      : Option.none()
   })
 }
 
@@ -736,7 +744,7 @@ const bypassInput = (node: Node, slot: number, type: string): Option.Option<numb
   const fitsBoth = (input: InputSlot) => fits(typeName(input.type), output) && fits(typeName(input.type), type)
   return Option.filter(same, (index) => fitsBoth(inputs[index] ?? { name: "" })).pipe(
     Option.orElse(() => Array.findFirstIndex(inputs, (input) => typeName(input.type) === type)),
-    Option.orElse(() => Array.findFirstIndex(inputs, fitsBoth))
+    Option.orElse(() => Array.findFirstIndex(inputs, (input) => fitsBoth(input)))
   )
 }
 
@@ -858,15 +866,15 @@ const uploads = (slot: NodeSpec.InputSlot) =>
 // the prompt never sees. A class that uploads gets an `upload` button after
 // its required inputs.
 const widgetEntries = (slots: ReadonlyArray<NodeSpec.InputSlot>): ReadonlyArray<string | undefined> =>
-  Array.flatMap(Array.filter(slots, isWidget), (slot: NodeSpec.InputSlot): ReadonlyArray<string | undefined> => [
-    slot.name,
-    ...extrasAfter(slot.spec)
-  ])
+  Array.flatMap(
+    Array.filter(slots, (slot) => isWidget(slot)),
+    (slot: NodeSpec.InputSlot): ReadonlyArray<string | undefined> => [slot.name, ...extrasAfter(slot.spec)]
+  )
 
 const widgetLayout = (spec: NodeSpec.NodeSpec): ReadonlyArray<string | undefined> => {
   const required = Array.filter(spec.inputs, (slot) => slot.required)
   const optional = Array.filter(spec.inputs, (slot) => !slot.required)
-  const button = Array.some(spec.inputs, uploads) ? one : none
+  const button = Array.some(spec.inputs, (slot) => uploads(slot)) ? one : none
   return [...widgetEntries(required), ...button, ...widgetEntries(optional)]
 }
 
@@ -893,7 +901,7 @@ const widgetValues = (
   spec: NodeSpec.NodeSpec
 ): Result.Result<Readonly<Record<string, unknown>>, Problem> => {
   const layout = widgetLayout(spec)
-  const names = Array.filter(layout, Predicate.isString)
+  const names = Array.filter(layout, (entry) => Predicate.isString(entry))
   const byName = (values: Readonly<Record<string, unknown>>) =>
     Result.succeed(Record.filter(values, (_, name) => Array.contains(names, name)))
   if (node.widgets_values_named !== undefined) {

@@ -381,7 +381,10 @@ export const build = (define: (graph: Builder) => void): Record<string, ApiNode>
   let nodes: ReadonlyArray<readonly [string, ApiNode]> = []
   const append = (classType: string, inputs: Readonly<Record<string, unknown>>, title: string): string => {
     const id = `${nodes.length + 1}`
-    const given = Record.map(Record.filter(inputs, Predicate.isNotUndefined), toApiValue)
+    const given = Record.map(
+      Record.filter(inputs, (value) => Predicate.isNotUndefined(value)),
+      (value) => toApiValue(value)
+    )
     nodes = Array.append(nodes, [id, { class_type: classType, inputs: given, _meta: { title } }])
     return id
   }
@@ -390,7 +393,7 @@ export const build = (define: (graph: Builder) => void): Record<string, ApiNode>
       const values: Readonly<Record<string, unknown>> = inputs
       const id = append(
         nodeClass.classType,
-        { ...defaults(nodeClass.inputs), ...Record.filter(values, Predicate.isNotUndefined) },
+        { ...defaults(nodeClass.inputs), ...Record.filter(values, (value) => Predicate.isNotUndefined(value)) },
         options?.title ?? nodeClass.title
       )
       const named = Record.fromEntries(Array.map(nodeClass.outputs, ([name], slot) => [name, outputAt(id, slot)]))

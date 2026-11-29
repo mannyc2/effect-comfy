@@ -143,7 +143,7 @@ const isPlainLeaf = (ast: SchemaAST.AST): boolean =>
   SchemaAST.isEnum(ast) ||
   SchemaAST.isTemplateLiteral(ast) ||
   (SchemaAST.isUnion(ast) &&
-    Array.some(ast.types, isPlainLeaf) &&
+    Array.some(ast.types, (member) => isPlainLeaf(member)) &&
     Array.every(ast.types, (member) => SchemaAST.isUndefined(member) || isPlainLeaf(member)))
 
 /** Flags every command has, or that the Effect CLI reads before any command. */
@@ -169,7 +169,7 @@ const flagReader = (field: Codec): ((input: string) => Effect.Effect<unknown, Sc
   }
   const decode = Schema.decodeUnknownEffect(Schema.toCodecStringTree(field))
   const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(field))
-  return (input) => Effect.flatMap(decode(input), encode)
+  return (input) => Effect.flatMap(decode(input), (value) => encode(value))
 }
 
 const jsonEncoder = (
@@ -322,7 +322,7 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
   const { selected, problems: unknown } = exposed(procedures(group), options.expose)
   const problems = [
     ...unknown,
-    ...Array.flatMap(selected, flagProblems),
+    ...Array.flatMap(selected, (procedure) => flagProblems(procedure)),
     ...clashes(
       selected,
       (procedure) => kebabCase(procedure.tag),

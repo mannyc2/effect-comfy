@@ -195,11 +195,14 @@ const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template
 // A declared error is printed as JSON, like the derived commands do;
 // anything else is left for `runMain` to report.
 const printDeclaredError = <A, E, R>(effect: Effect.Effect<A, E, R>, tag: string) =>
-  Effect.catchIf(effect, isRunError, (error) =>
-    Schema.encodeEffect(RunErrorJson)(error).pipe(
-      Effect.flatMap((json) => Console.error(json)),
-      Effect.andThen(Effect.fail(new RpcCli.ProcedureFailed({ tag })))
-    )
+  Effect.catchIf(
+    effect,
+    (error) => isRunError(error),
+    (error) =>
+      Schema.encodeEffect(RunErrorJson)(error).pipe(
+        Effect.flatMap((json) => Console.error(json)),
+        Effect.andThen(Effect.fail(new RpcCli.ProcedureFailed({ tag })))
+      )
   )
 
 /** Every image in a prompt's outputs. */
@@ -232,7 +235,7 @@ const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFil
   const readSettings = (file: Option.Option<string>) =>
     Option.match(file, {
       onNone: () => Effect.undefined,
-      onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), decodeSettings)
+      onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), (text) => decodeSettings(text))
     })
   const saved = String.match(savedReference)(reference)
   if (Option.isSome(saved)) {
@@ -262,7 +265,7 @@ const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFil
   const workflow =
     String.toLowerCase(extension) === ".png"
       ? yield* Effect.flatMap(fs.readFile(reference), PngMetadata.workflow)
-      : yield* Effect.flatMap(fs.readFileString(reference), decodeWorkflow)
+      : yield* Effect.flatMap(fs.readFileString(reference), (text) => decodeWorkflow(text))
   const beside = path.join(path.dirname(reference), `${path.basename(reference, extension)}.template.json`)
   const found = Option.isSome(settingsFile)
     ? settingsFile

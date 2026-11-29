@@ -5,7 +5,7 @@
     "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
   ],
   "plugins": ["typescript", "import", "unicorn", "oxc", "promise", "node", "vitest"],
-  "jsPlugins": ["oxlint-plugin-effect/plugin"],
+  "jsPlugins": ["oxlint-plugin-effect/plugin", "./scripts/lint/plugin.ts"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -64,7 +64,8 @@
     "effect/noEagerAcquire": "error",
     "effect/noUnboundedConcurrency": "error",
     "effect/noUnboundedRetry": "error",
-    "effect/noRunCollectOnUnboundedStream": "error"
+    "effect/noRunCollectOnUnboundedStream": "error",
+    "effect-comfy/no-point-free": "error"
   },
   "overrides": [
     {

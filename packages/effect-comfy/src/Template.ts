@@ -412,7 +412,7 @@ const resolve = (
   return Option.match(
     Array.findFirst(parameters, (parameter) => parameter.address === target.address),
     {
-      onSome: Result.succeed,
+      onSome: (parameter) => Result.succeed(parameter),
       onNone: () => {
         const value = workflow[target.node]?.inputs[target.input]
         return Result.fail(
@@ -535,11 +535,11 @@ export const make: (
   const nodes = Record.fromEntries(entries)
   const titles = Array.filter(
     Array.map(Record.values(nodes), (apiNode) => titleOf(apiNode)),
-    Predicate.isNotUndefined
+    (title) => Predicate.isNotUndefined(title)
   )
   const titleCounts = Record.map(
     Array.groupBy(titles, (title) => title),
-    Array.length
+    (same) => same.length
   )
   const read = Array.map(Record.toEntries(nodes), ([node, apiNode]) =>
     Option.match(Record.get(specs, apiNode.class_type), {
@@ -569,7 +569,7 @@ export const make: (
         return Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: [parameter.address, ...others] }))
       }
       const defaultValue = Predicate.hasProperty(declaration, "default")
-        ? Result.map(decodeValue(parameter, name, declaration.default), Option.some)
+        ? Result.map(decodeValue(parameter, name, declaration.default), (value) => Option.some(value))
         : Result.succeed(Option.none<unknown>())
       return Result.map(defaultValue, (value) => ({ name, declaration, parameter, value }))
     })

@@ -656,7 +656,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
         Array.map(entries, (entry) => [
           entry.path,
           entry.size,
-          Option.map(Option.fromUndefinedOr(entry.modified), DateTime.toEpochMillis)
+          Option.map(Option.fromUndefinedOr(entry.modified), (modified) => DateTime.toEpochMillis(modified))
         ]),
         [
           [workflowPath("txt2img.json"), 100, Option.some(1_764_000_000_250)],

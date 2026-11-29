@@ -41,9 +41,8 @@ const handlers = ComfyRpcs.toLayer(
       ListModelFolders: () => getJson("/models", Names),
       ListModels: ({ folder }) =>
         getJson(`/models/${encodeURIComponent(folder)}`, Names).pipe(
-          Effect.catchTag(
-            "ComfyRequestError",
-            ComfyHttp.errorByStatus({
+          Effect.catchTag("ComfyRequestError", (error) =>
+            ComfyHttp.errorByStatus(error, {
               404: () =>
                 new ComfyRequestError({ message: `ComfyUI has no model folder named "${folder}"`, status: 404 })
             })
@@ -65,7 +64,8 @@ const handlers = ComfyRpcs.toLayer(
       Run: prompts.run,
       WatchPrompt: prompts.watch,
       QueueStatus: () => prompts.queueStatus,
-      DescribeTemplate: ({ settings, source }) => Effect.map(templates.load(source, settings), Template.describe),
+      DescribeTemplate: ({ settings, source }) =>
+        Effect.map(templates.load(source, settings), (template) => Template.describe(template)),
       RunTemplate: templates.run,
       ListWorkflows: () => files.listWorkflows,
       GetWorkflow: ({ path }) => files.readWorkflow(path, EditorWorkflow.EditorWorkflow),

@@ -126,7 +126,9 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           yield* Template.apply(template, params, { uploaded: Record.map(uploads, (upload) => upload.filename) })
           const uploaded = yield* Effect.all(
             Record.map(uploads, (upload) =>
-              Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), Wire.uploadedName)
+              Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
+                Wire.uploadedName(answer)
+              )
             ),
             { concurrency: CONCURRENCY }
           )

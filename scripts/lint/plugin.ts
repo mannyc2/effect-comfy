@@ -1,0 +1,357 @@
+/**
+ * This repo's own oxlint rules, loaded through `jsPlugins` in `.oxlintrc.json`.
+ *
+ * - `effect-comfy/no-point-free`: pass a callback as a lambda that calls the
+ *   function, `Effect.map((x) => f(x))`, never the function itself,
+ *   `Effect.map(f)`, and build no function with `flow`. A function passed
+ *   point-free receives whatever the caller passes (an index, a second
+ *   argument), loses its generics and overloads, and hides what it is called
+ *   with. The arguments of `pipe` and the pipeables after an `Effect.fn` body
+ *   transform an effect rather than being called back, so they stay as they are.
+ *
+ * Without types, the rule knows a function by its declaration: a function or
+ * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
+ * decoder or a curried `String` function, a call of a curried arrow in the same
+ * file, a lower-case export of one of Effect's modules, an export of one of
+ * this repo's files that is an arrow, an `Effect.fn` or typed as a function,
+ * and `Number`, `Boolean` and the like.
+ */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
+import { readFileSync } from "node:fs"
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule resolves the files a module imports from
+import { dirname, resolve } from "node:path"
+import { Array, Option, Predicate, String } from "effect"
+
+/** An ESTree node as oxlint hands it over. */
+interface AstNode {
+  readonly type: string
+  readonly range: [number, number]
+}
+
+/** The parts of an ESTree node the rule reads. */
+interface Node extends AstNode {
+  readonly type: string
+  readonly name?: string
+  readonly object?: Node
+  readonly property?: Node
+  readonly computed?: boolean
+  readonly callee?: Node
+  readonly arguments?: ReadonlyArray<Node>
+  readonly properties?: ReadonlyArray<Node>
+  readonly value?: unknown
+  readonly body?: unknown
+  readonly kind?: string
+  readonly init?: Node | null
+  readonly source?: Node
+  readonly imported?: Node
+  readonly shorthand?: boolean
+}
+
+interface Definition {
+  readonly type: string
+  readonly node: AstNode
+  readonly parent?: AstNode | null
+}
+
+interface Variable {
+  readonly defs: ReadonlyArray<Definition>
+}
+
+interface Scope {
+  readonly set: ReadonlyMap<string, Variable>
+  readonly upper: Scope | null
+}
+
+interface Context {
+  readonly filename: string
+  readonly sourceCode: { getScope(node: AstNode): Scope }
+  report(diagnostic: { readonly node: AstNode; readonly message: string }): void
+}
+
+interface Import {
+  readonly from: string
+  // The exported name, `*` for a namespace.
+  readonly name: string
+}
+
+// Effect's entry points this repo imports from, read to tell its functions from its values.
+const effectModules: Readonly<Record<string, unknown>> = {
+  effect: await import("effect"),
+  "effect/ai": await import("effect/ai"),
+  "effect/cli": await import("effect/cli"),
+  "effect/crypto": await import("effect/crypto"),
+  "effect/encoding": await import("effect/encoding"),
+  "effect/http": await import("effect/http"),
+  "effect/rpc": await import("effect/rpc"),
+  "effect/socket": await import("effect/socket"),
+  "effect/testing": await import("effect/testing")
+}
+
+/** The Effect functions a `const` can be built with that give back a function. */
+const makesFunction =
+  /^(?:fn|fnUntraced|dual|decode\w*|encode\w*|is|asserts|validate\w*|replace\w*|includes|startsWith|endsWith)$/
+
+/** Globals that code passes point-free most often, `Array.map(xs, Number)`. */
+const globalFunctions: ReadonlyArray<string> = [
+  "Boolean",
+  "Number",
+  "String",
+  "BigInt",
+  "parseInt",
+  "parseFloat",
+  "encodeURIComponent",
+  "decodeURIComponent",
+  "encodeURI",
+  "decodeURI",
+  "isNaN",
+  "isFinite"
+]
+
+// An exported arrow, `Effect.fn` or function, or a `const` typed as a function.
+const functionExport =
+  /^export (?:const (\w+)(?:: (?:<[^>]*>)?\(| = (?:Effect\.fn(?:Untraced)?\b|(?:<[^>]*>)?\(|async\b|function\b)|: [^=]+ = (?:Effect\.fn(?:Untraced)?\b|(?:<[^>]*>)?\())|function\*? ?(\w+))/gm
+
+/** A name that starts lower case: a function or a value, never a class, schema or tag. */
+const isLowerCase = (name: string): boolean => /^[a-z]/.test(name)
+
+const isEffect = (from: string): boolean => from === "effect" || String.startsWith("effect/")(from)
+
+/** Whether an import names one of this repo's files, `./Template.ts`. */
+const isRepoFile = (from: string): boolean => String.startsWith(".")(from) && String.endsWith(".ts")(from)
+
+const property = (value: unknown, name: string): unknown =>
+  Predicate.hasProperty(value, name) ? value[name] : undefined
+
+/** The value of an export of Effect's: `Effect` for `import { Effect } from "effect"`, `Effect` for `import * as Effect from "effect/Effect"`. */
+const effectExport = (imported: Import): unknown => {
+  const submodule = /^effect\/([A-Z]\w*)$/.exec(imported.from)
+  if (submodule !== null) {
+    const module = property(effectModules["effect"], submodule[1] ?? "")
+    return imported.name === "*" ? module : property(module, imported.name)
+  }
+  const module = effectModules[imported.from]
+  return imported.name === "*" ? module : property(module, imported.name)
+}
+
+const memberName = (node: Node | undefined): Option.Option<string> =>
+  node?.type === "MemberExpression" && node.computed !== true
+    ? Option.fromUndefinedOr(node.property?.name)
+    : Option.none()
+
+/** The `export const`s of one of this repo's files that are functions. */
+const functionExportsOf = (file: string): ReadonlySet<string> =>
+  new Set(
+    Array.filter(
+      Array.map(
+        Array.fromIterable(String.matchAll(functionExport)(readFileSync(file, "utf8"))),
+        (match) => match[1] ?? match[2]
+      ),
+      (name) => Predicate.isNotUndefined(name)
+    )
+  )
+
+const isNode = (value: unknown): value is Node => Predicate.hasProperty(value, "type") && Predicate.isString(value.type)
+
+/** The fields of `node` the rule reads. */
+const read = (node: AstNode | null | undefined): Node | undefined => (isNode(node) ? node : undefined)
+
+/** Whether `call` is `pipe(...)` or `x.pipe(...)`, whose arguments transform its value. */
+const isPipe = (call: Node): boolean =>
+  (call.callee?.type === "Identifier" && call.callee.name === "pipe") ||
+  Option.contains(memberName(call.callee), "pipe")
+
+/** The arguments of `call` that are called back: all of them, but only the body of an `Effect.fn`. */
+const callbacksOf = (call: Node): ReadonlyArray<Node> => {
+  const all = call.arguments ?? []
+  const callee = call.callee?.type === "CallExpression" ? call.callee.callee : call.callee
+  const isFn = Option.exists(memberName(callee), (name) => name === "fn" || name === "fnUntraced")
+  return isFn ? Array.take(all, 1) : all
+}
+
+/** An argument, or the values of an options object (`{ onSome: f }`) other than shorthands. */
+const candidatesOf = (argument: Node): ReadonlyArray<Node> =>
+  argument.type === "ObjectExpression"
+    ? Array.filter(
+        Array.map(
+          Array.filter(argument.properties ?? [], (entry) => entry.type === "Property" && entry.shorthand !== true),
+          (entry) => entry.value
+        ),
+        (value) => isNode(value)
+      )
+    : [argument]
+
+const nameOf = (node: Node): string => {
+  switch (node.type) {
+    case "Identifier":
+      return node.name ?? ""
+    case "CallExpression":
+      return `${node.callee?.name ?? ""}(...)`
+    default:
+      return `${node.object?.name ?? ""}.${node.property?.name ?? ""}`
+  }
+}
+
+const noPointFree = {
+  meta: {
+    type: "suggestion" as const,
+    docs: { description: "Pass callbacks as lambdas, never point-free, and build no function with flow." }
+  },
+  create: (context: Context) => {
+    // Each repo file is read once per linted file.
+    const exportsByFile = new Map<string, ReadonlySet<string>>()
+    const repoExportIsFunction = (from: string, name: string): boolean => {
+      const file = resolve(dirname(context.filename), from)
+      const found = exportsByFile.get(file) ?? functionExportsOf(file)
+      exportsByFile.set(file, found)
+      return found.has(name)
+    }
+
+    const variableOf = (id: Node): Option.Option<Variable> => {
+      const lookUp = (scope: Scope | null): Option.Option<Variable> =>
+        scope === null
+          ? Option.none()
+          : Option.orElse(Option.fromUndefinedOr(scope.set.get(id.name ?? "")), () => lookUp(scope.upper))
+      return lookUp(context.sourceCode.getScope(id))
+    }
+
+    const definitionOf = (id: Node): Option.Option<Definition> =>
+      Option.flatMap(variableOf(id), (variable) => Array.head(variable.defs))
+
+    const importOf = (id: Node): Option.Option<Import> =>
+      Option.flatMap(definitionOf(id), (definition) => {
+        const from = property(read(definition.parent)?.source, "value")
+        if (definition.type !== "ImportBinding" || !Predicate.isString(from)) {
+          return Option.none()
+        }
+        return Option.some({
+          from,
+          name:
+            definition.node.type === "ImportNamespaceSpecifier"
+              ? "*"
+              : (read(definition.node)?.imported?.name ?? "default")
+        })
+      })
+
+    const isEffectImport = (node: Node | undefined): boolean =>
+      node?.type === "Identifier" && Option.exists(importOf(node), (imported) => isEffect(imported.from))
+
+    /** Whether an imported name is a function. */
+    const importIsFunction = (imported: Import): boolean =>
+      isEffect(imported.from)
+        ? Predicate.isFunction(effectExport(imported))
+        : isRepoFile(imported.from) && repoExportIsFunction(imported.from, imported.name)
+
+    /** Whether `init`, a `const`'s value, is a function. */
+    const initIsFunction = (init: Node | null | undefined): boolean => {
+      if (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression") {
+        return true
+      }
+      if (init?.type !== "CallExpression") {
+        return false
+      }
+      const callee = init.callee
+      // `Effect.fn("name")(function* () {})`
+      if (callee?.type === "CallExpression") {
+        return (
+          isEffectImport(callee.callee?.object) &&
+          Option.exists(memberName(callee.callee), (name) => name === "fn" || name === "fnUntraced")
+        )
+      }
+      return isEffectImport(callee?.object) && Option.exists(memberName(callee), (name) => makesFunction.test(name))
+    }
+
+    /** Whether `id` names a function: declared as one here, or imported as one. */
+    const identifierIsFunction = (id: Node): boolean =>
+      Option.match(definitionOf(id), {
+        onNone: () => Array.contains(globalFunctions, id.name ?? ""),
+        onSome: (definition) => {
+          if (!isLowerCase(id.name ?? "")) {
+            return false
+          }
+          if (definition.type === "FunctionName") {
+            return true
+          }
+          if (definition.type === "Variable") {
+            return read(definition.parent)?.kind === "const" && initIsFunction(read(definition.node)?.init)
+          }
+          return Option.exists(importOf(id), (imported) => importIsFunction(imported))
+        }
+      })
+
+    /** Whether `member`, `Module.name`, reads a function of an imported module. */
+    const memberIsFunction = (member: Node): boolean =>
+      Option.exists(memberName(member), (name) => {
+        const object = member.object
+        if (object?.type !== "Identifier" || !isLowerCase(name)) {
+          return false
+        }
+        return Option.exists(importOf(object), (imported) =>
+          isEffect(imported.from)
+            ? Predicate.isFunction(property(effectExport(imported), name))
+            : imported.name === "*" && isRepoFile(imported.from) && repoExportIsFunction(imported.from, name)
+        )
+      })
+
+    /** Whether `call` calls an arrow of this file's that is curried, `(a) => (b) => ...`, and so gives back a function. */
+    const callIsCurried = (call: Node): boolean =>
+      call.callee?.type === "Identifier" &&
+      Option.exists(definitionOf(call.callee), (definition) => {
+        const init = definition.type === "Variable" ? read(definition.node)?.init : undefined
+        return (
+          init?.type === "ArrowFunctionExpression" && isNode(init.body) && init.body.type === "ArrowFunctionExpression"
+        )
+      })
+
+    const isFunction = (node: Node): boolean => {
+      switch (node.type) {
+        case "Identifier":
+          return identifierIsFunction(node)
+        case "MemberExpression":
+          return memberIsFunction(node)
+        case "CallExpression":
+          return callIsCurried(node)
+        default:
+          return false
+      }
+    }
+
+    const isFlow = (callee: Node | undefined): boolean =>
+      callee?.type === "Identifier"
+        ? callee.name === "flow" && Option.exists(importOf(callee), (imported) => isEffect(imported.from))
+        : Option.contains(memberName(callee), "flow") && isEffectImport(callee?.object)
+
+    const report = (node: Node) => {
+      const name = nameOf(node)
+      context.report({
+        node,
+        message: `Pass a lambda that calls ${name}, such as (x) => ${name}(x), not ${name} point-free: it would receive every argument the caller passes and lose its generics.`
+      })
+    }
+
+    return {
+      CallExpression: (node: AstNode) => {
+        const call = read(node)
+        if (call === undefined) {
+          return
+        }
+        if (isFlow(call.callee)) {
+          context.report({ node: call, message: "Write the function out instead of composing it with flow." })
+          return
+        }
+        if (isPipe(call)) {
+          return
+        }
+        for (const candidate of Array.flatMap(callbacksOf(call), (argument) => candidatesOf(argument))) {
+          if (isFunction(candidate)) {
+            report(candidate)
+          }
+        }
+      }
+    }
+  }
+}
+
+export default {
+  meta: { name: "effect-comfy" },
+  rules: { "no-point-free": noPointFree }
+}

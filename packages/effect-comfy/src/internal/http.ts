@@ -29,20 +29,22 @@ export const isOutcomeUnknown = (error: HttpClientError.HttpClientError): boolea
 export const isNotFound = (error: ComfyRequestError): boolean => error.status === 404
 
 /** Reads a JSON body; a body of another shape is a `ComfyRequestError` too. */
-export const decodeJson =
-  <S extends Schema.Codec<unknown, unknown>>(schema: S) =>
-  (response: HttpClientResponse.HttpClientResponse): Effect.Effect<S["Type"], ComfyRequestError> =>
-    HttpClientResponse.schemaBodyJson(schema)(response).pipe(
-      Effect.mapError((error) => new ComfyRequestError({ message: error.message, status: response.status }))
-    )
+export const decodeJson = <S extends Schema.Codec<unknown, unknown>>(
+  response: HttpClientResponse.HttpClientResponse,
+  schema: S
+): Effect.Effect<S["Type"], ComfyRequestError> =>
+  HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+    Effect.mapError((error) => new ComfyRequestError({ message: error.message, status: response.status }))
+  )
 
 /** Replaces a failed request with the error its status stands for. */
-export const errorByStatus =
-  <E>(errors: Readonly<Partial<Record<number, () => E>>>) =>
-  (error: ComfyRequestError): Effect.Effect<never, ComfyRequestError | E> => {
-    const make = error.status === undefined ? undefined : errors[error.status]
-    return Effect.fail(make === undefined ? error : make())
-  }
+export const errorByStatus = <E>(
+  error: ComfyRequestError,
+  errors: Readonly<Partial<Record<number, () => E>>>
+): Effect.Effect<never, ComfyRequestError | E> => {
+  const make = error.status === undefined ? undefined : errors[error.status]
+  return Effect.fail(make === undefined ? error : make())
+}
 
 /** ComfyUI's REST API. */
 export class ComfyHttp extends Context.Service<
@@ -69,11 +71,15 @@ export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effec
   ComfyHttp,
   Effect.gen(function* () {
     const raw = (yield* ComfyConnection).http
-    const client = raw.pipe(HttpClient.filterStatusOk, HttpClient.transformResponse(Effect.mapError(requestError)))
+    const client = raw.pipe(
+      HttpClient.filterStatusOk,
+      HttpClient.transformResponse(Effect.mapError((error) => requestError(error)))
+    )
     return ComfyHttp.of({
       client,
       raw,
-      getJson: (path, schema, urlParams) => Effect.flatMap(client.get(path, { urlParams }), decodeJson(schema)),
+      getJson: (path, schema, urlParams) =>
+        Effect.flatMap(client.get(path, { urlParams }), (response) => decodeJson(response, schema)),
       postJson: (path, body) => Effect.asVoid(client.post(path, { body: HttpBody.jsonUnsafe(body) })),
       execute: client.execute
     })

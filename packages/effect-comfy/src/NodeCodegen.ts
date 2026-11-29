@@ -121,9 +121,12 @@ const indent = String.replaceAll("\n", "\n  ")
 
 // `open` and `close` around the items, one per line, leaving out `undefined` ones.
 const lines = (open: string, close: string, items: ReadonlyArray<string | undefined>): string => {
-  const present = Array.filter(items, Predicate.isNotUndefined)
+  const present = Array.filter(items, (item) => Predicate.isNotUndefined(item))
   return Array.isReadonlyArrayNonEmpty(present)
-    ? `${open}\n  ${Array.join(Array.map(present, indent), ",\n  ")}\n${close}`
+    ? `${open}\n  ${Array.join(
+        Array.map(present, (item) => indent(item)),
+        ",\n  "
+      )}\n${close}`
     : `${open}${close}`
 }
 
@@ -140,7 +143,7 @@ const looksLikeFile = (choice: string | number): boolean =>
 const isFileList = (combo: Extract<InputSpec, { readonly _tag: "Combo" }>): boolean =>
   combo.upload !== undefined ||
   !Array.isReadonlyArrayNonEmpty(combo.options) ||
-  Array.some(combo.options, looksLikeFile)
+  Array.some(combo.options, (choice) => looksLikeFile(choice))
 
 type Field = readonly [name: string, value: string | number | boolean | undefined]
 
@@ -148,7 +151,7 @@ const isSet = (field: Field): field is readonly [string, string | number | boole
 
 // `{ default: 20, min: 1 }` with the fields that are set, as the only argument, or none.
 const optionsArgument = (fields: ReadonlyArray<Field>): ReadonlyArray<string> => {
-  const set = Array.filter(fields, isSet)
+  const set = Array.filter(fields, (field) => isSet(field))
   return Array.isReadonlyArrayNonEmpty(set)
     ? [
         `{ ${Array.join(

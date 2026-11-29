@@ -52,7 +52,11 @@ export const byQueueOrder: Order.Order<{ readonly number: number; readonly promp
   promptId: Order.String
 })
 
-const toEntries = (items: ReadonlyArray<typeof QueueItem.Type>) => Array.sort(Array.map(items, toEntry), byQueueOrder)
+const toEntries = (items: ReadonlyArray<typeof QueueItem.Type>) =>
+  Array.sort(
+    Array.map(items, (item) => toEntry(item)),
+    byQueueOrder
+  )
 
 /** ComfyUI keeps pending prompts in a heap; this sorts them into the order they will run. */
 export const toQueue = (raw: typeof RawQueue.Type): Queue => ({
@@ -139,13 +143,14 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
 
 /** The finished prompts in a history answer, oldest first. */
 export const toHistory = (history: typeof RawHistory.Type): ReadonlyArray<HistoryEntry> =>
-  Array.sort(Array.map(Record.values(history), toHistoryEntry), byQueueOrder)
+  Array.sort(
+    Array.map(Record.values(history), (entry) => toHistoryEntry(entry)),
+    byQueueOrder
+  )
 
 /** One prompt from a history answer, if it has finished. */
-export const historyEntry =
-  (promptId: string) =>
-  (history: typeof RawHistory.Type): Option.Option<HistoryEntry> =>
-    Option.map(Record.get(history, promptId), toHistoryEntry)
+export const historyEntry = (history: typeof RawHistory.Type, promptId: string): Option.Option<HistoryEntry> =>
+  Option.map(Record.get(history, promptId), (entry) => toHistoryEntry(entry))
 
 // -----------------------------------------------------------------------------
 // Files
@@ -210,13 +215,11 @@ export const toWorkflowEntry = (file: typeof RawUserFile.Type): Result.Result<Wo
 export const RawFileInfo = Schema.Struct({ size: Schema.Finite, modified: Schema.Finite })
 
 /** The saved workflow a write answered for. */
-export const savedEntry =
-  (path: WorkflowPath) =>
-  (info: typeof RawFileInfo.Type): WorkflowEntry => ({
-    path,
-    size: info.size,
-    modified: DateTime.fromEpochSeconds(info.modified / 1000)
-  })
+export const savedEntry = (info: typeof RawFileInfo.Type, path: WorkflowPath): WorkflowEntry => ({
+  path,
+  size: info.size,
+  modified: DateTime.fromEpochSeconds(info.modified / 1000)
+})
 
 // -----------------------------------------------------------------------------
 // The template gallery

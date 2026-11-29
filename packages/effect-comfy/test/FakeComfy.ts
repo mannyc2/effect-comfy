@@ -251,7 +251,7 @@ const FakeLayer = Layer.effectContext(
         )
       })
 
-    const queueRemaining = Effect.map(Ref.get(state.prompts), remainingIn)
+    const queueRemaining = Effect.map(Ref.get(state.prompts), (prompts) => remainingIn(prompts))
     const broadcastStatus = Effect.flatMap(queueRemaining, (n) => sendTo(undefined, statusFrame(n)))
 
     // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
@@ -341,7 +341,7 @@ const FakeLayer = Layer.effectContext(
         yield* send(frame("executing", { node: null, prompt_id: promptId }))
       })
 
-    yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(state.jobs), runJob)))
+    yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(state.jobs), (job) => runJob(job))))
 
     const posts = yield* Ref.make<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>([])
     const fake = Fake.of({
@@ -450,7 +450,7 @@ const Routes = Layer.mergeAll(
       yield* recordUser
       const path = yield* userPath("file")
       const files = yield* Ref.get((yield* Fake).files)
-      return Option.match(Record.get(files, path), { onNone: () => json({}, 404), onSome: json })
+      return Option.match(Record.get(files, path), { onNone: () => json({}, 404), onSome: (file) => json(file) })
     })
   ),
   HttpRouter.add(
@@ -508,7 +508,7 @@ const Routes = Layer.mergeAll(
     "/templates/:file",
     Effect.map(HttpRouter.params, ({ file = "" }) => {
       const workflow = Record.get(gallery.workflows, file)
-      return Option.match(workflow, { onNone: () => json({}, 404), onSome: json })
+      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
     })
   ),
   HttpRouter.add("GET", "/api/workflow_templates", json(gallery.custom)),
@@ -517,7 +517,7 @@ const Routes = Layer.mergeAll(
     "/api/workflow_templates/:module/:file",
     Effect.map(HttpRouter.params, ({ file = "", module = "" }) => {
       const workflow = Record.get(gallery.workflows, `${module}/${file}`)
-      return Option.match(workflow, { onNone: () => json({}, 404), onSome: json })
+      return Option.match(workflow, { onNone: () => json({}, 404), onSome: (body) => json(body) })
     })
   ),
   HttpRouter.add(
@@ -575,9 +575,9 @@ const Routes = Layer.mergeAll(
       const state = yield* FakeState
       const { pending, running } = yield* Ref.get(state.prompts)
       return json({
-        queue_running: Array.map(running, queueItem),
+        queue_running: Array.map(running, (prompt) => queueItem(prompt)),
         // ComfyUI returns its heap, which is not the order prompts run in.
-        queue_pending: Array.reverse(Array.map(pending, queueItem))
+        queue_pending: Array.reverse(Array.map(pending, (prompt) => queueItem(prompt)))
       })
     })
   ),
@@ -677,10 +677,13 @@ const Routes = Layer.mergeAll(
       const remaining = remainingIn(yield* Ref.get(state.prompts))
       yield* writer.write(statusFrame(remaining, clientId))
       const first = yield* Effect.option(reader.pull)
-      yield* Option.match(Option.flatMap(first, Array.head), {
-        onNone: () => Effect.void,
-        onSome: (message) => (Predicate.isString(message) ? Queue.offer(fake.hellos, message) : Effect.void)
-      })
+      yield* Option.match(
+        Option.flatMap(first, (chunk) => Array.head(chunk)),
+        {
+          onNone: () => Effect.void,
+          onSome: (message) => (Predicate.isString(message) ? Queue.offer(fake.hellos, message) : Effect.void)
+        }
+      )
       yield* Effect.ignore(Effect.forever(reader.pull))
       return HttpServerResponse.empty()
     })

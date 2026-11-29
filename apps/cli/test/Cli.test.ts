@@ -101,14 +101,15 @@ const queuedInputs = (node: string) =>
     return prompt[node]?.inputs ?? {}
   })
 
-const stdoutLines = Effect.map(TestConsole.logLines, Array.filter(Predicate.isString))
-const stderrLines = Effect.map(TestConsole.errorLines, Array.filter(Predicate.isString))
+const stdoutLines = Effect.map(TestConsole.logLines, (lines) => Array.filter(lines, (line) => Predicate.isString(line)))
+const stderrLines = Effect.map(TestConsole.errorLines, (lines) =>
+  Array.filter(lines, (line) => Predicate.isString(line))
+)
 
 /** Waits, on the real clock, until a line on stderr matches. */
 const awaitStderr = (pattern: RegExp) =>
   stderrLines.pipe(
-    Effect.map(Array.findFirst((line) => pattern.test(line))),
-    Effect.flatMap(Effect.fromOption),
+    Effect.flatMap((lines) => Effect.fromOption(Array.findFirst(lines, (line) => pattern.test(line)))),
     Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
     TestClock.withLive
   )

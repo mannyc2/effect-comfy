@@ -185,11 +185,11 @@ export const layer = <RH = never>(
                       { source: template.source, settings: template.settings, params, randomizeSeeds: true },
                       { headers: sent }
                     ),
-                    encodeEvent
+                    (event) => encodeEvent(event)
                   ).pipe(
                     // A lost connection is not the template's failure; McpServer
                     // logs it and answers "Internal error", as RpcMcp does.
-                    Effect.catchTag("RpcClientError", Effect.die)
+                    Effect.catchTag("RpcClientError", (error) => Effect.die(error))
                   )
                 )
             ] as const
