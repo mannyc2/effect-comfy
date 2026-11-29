@@ -687,6 +687,28 @@ export const apply: (
   return withValues(template.workflow, [...seeds, ...set])
 })
 
+/**
+ * Reads values typed as text, such as `--set steps=30`, by the type of the
+ * input each name means (see `NodeSpec.fromText`). A name that means no
+ * single input keeps its text, so `apply` reports the name.
+ *
+ * @since 0.0.0
+ * @category applying
+ */
+export const valuesFromText = (
+  parameters: ReadonlyArray<Parameter>,
+  texts: Readonly<Record<string, string>>
+): Record<string, unknown> =>
+  Record.map(texts, (text, name) =>
+    Option.match(
+      Array.findFirst(parameters, (parameter) => parameter.address === name || Array.contains(parameter.names, name)),
+      {
+        onNone: () => text,
+        onSome: (parameter) => NodeSpec.fromText(parameter.spec, text)
+      }
+    )
+  )
+
 const outputNode = (template: Template, name: string): Result.Result<string, Problem> => {
   if (Array.some(template.outputs, (output) => output.node === name)) {
     return Result.succeed(name)

@@ -36,6 +36,11 @@ export * as NodeSpec from "./NodeSpec.ts"
 /**
  * @since 0.0.0
  */
+export * as PngMetadata from "./PngMetadata.ts"
+
+/**
+ * @since 0.0.0
+ */
 export * as RpcCli from "./RpcCli.ts"
 
 /**
@@ -52,3 +57,8 @@ export * as RpcMcp from "./RpcMcp.ts"
  * @since 0.0.0
  */
 export * as Template from "./Template.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as TemplateTools from "./TemplateTools.ts"

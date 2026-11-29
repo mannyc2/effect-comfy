@@ -14,6 +14,7 @@ import {
   Path,
   Predicate,
   Queue,
+  Record,
   Redacted,
   Ref,
   Schedule,
@@ -25,8 +26,10 @@ import {
 } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { TestClock, TestConsole } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyRpcs, RpcCli } from "effect-comfy"
+import { ComfyClient, ComfyConnection, ComfyRpcs, RpcCli, Template } from "effect-comfy"
 import * as FakeComfy from "../../../packages/effect-comfy/test/FakeComfy.ts"
+import { png, text } from "../../../packages/effect-comfy/test/fixtures/png.ts"
+import { txt2img } from "../../../packages/effect-comfy/test/fixtures/workflows.ts"
 import * as Cli from "../src/Cli.ts"
 
 // The client calls the handlers in-process, over the fake's connection.
@@ -62,17 +65,42 @@ const ToolsListed = Schema.fromJsonString(
 )
 const decodeToolsListed = Schema.decodeUnknownOption(ToolsListed)
 
-/** Writes a workflow file in a temporary directory, which also takes the outputs. */
-const workflowFile = Effect.fnUntraced(function* (classType: string) {
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test writes a workflow file
+/** Writes files in a temporary directory, which also takes the outputs. */
+const writeFiles = Effect.fnUntraced(function* (files: Record<string, string | Uint8Array>) {
+  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test writes workflow files
   const fs = yield* FileSystem.FileSystem
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test writes a workflow file
+  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test writes workflow files
   const path = yield* Path.Path
   const directory = yield* fs.makeTempDirectoryScoped()
-  const file = path.join(directory, "workflow.json")
-  yield* fs.writeFileString(file, yield* toJson(workflow(classType)))
-  return { directory, file }
+  yield* Effect.forEach(
+    Record.toEntries(files),
+    ([name, content]) =>
+      Predicate.isString(content)
+        ? fs.writeFileString(path.join(directory, name), content)
+        : fs.writeFile(path.join(directory, name), content),
+    { discard: true }
+  )
+  return { directory, file: (name: string) => path.join(directory, name) }
 })
+
+/** Writes a workflow file in a temporary directory, which also takes the outputs. */
+const workflowFile = Effect.fnUntraced(function* (classType: string) {
+  const { directory, file } = yield* writeFiles({ "workflow.json": yield* toJson(workflow(classType)) })
+  return { directory, file: file("workflow.json") }
+})
+
+const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, Template.ApiNode) })
+
+// The inputs of a node in the last prompt queued.
+const queuedInputs = (node: string) =>
+  Effect.gen(function* () {
+    const { posts } = yield* FakeComfy.Fake
+    const last = Array.findLast(yield* Ref.get(posts), (post) => post.path === "/prompt")
+    const { prompt } = yield* Effect.orDie(
+      Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(Option.map(last, (post) => post.body)))
+    )
+    return prompt[node]?.inputs ?? {}
+  })
 
 const stdoutLines = Effect.map(TestConsole.logLines, Array.filter(Predicate.isString))
 const stderrLines = Effect.map(TestConsole.errorLines, Array.filter(Predicate.isString))
@@ -85,6 +113,81 @@ const awaitStderr = (pattern: RegExp) =>
     Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
     TestClock.withLive
   )
+
+const parseDescription = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(Template.Description)))
+const parseTemplateInvalid = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(Template.TemplateInvalid))
+)
+
+const decodeTemplateTool = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Struct({
+        tools: Schema.Array(
+          Schema.Struct({
+            name: Schema.String,
+            description: Schema.optional(Schema.String),
+            inputSchema: Schema.Struct({ properties: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) })
+          })
+        )
+      })
+    })
+  )
+)
+
+const decodeToolCalled = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      // Only a call that ran to a successful end decodes.
+      result: Schema.Struct({
+        structuredContent: Schema.Struct({ last: Schema.TaggedStruct("Succeeded", {}) })
+      })
+    })
+  )
+)
+
+/**
+ * Starts `comfy` with these arguments as an MCP server, initializes a session,
+ * sends one request with id 2, and returns the line that answers it.
+ */
+const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, request: unknown) {
+  const output = yield* Queue.unbounded<string>()
+  const messages = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } }
+    },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    request
+  ]
+  const stdin = Stream.fromIterable(
+    yield* Effect.forEach(messages, (message) => Effect.map(toJson(message), (line) => `${line}\n`))
+  ).pipe(Stream.encodeText, Stream.concat(Stream.never))
+  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the MCP server's stdin and stdout
+  const stdio = Stdio.make({
+    args: Effect.succeed([]),
+    stdin,
+    stdout: () =>
+      Sink.forEach((chunk: string | Uint8Array) =>
+        Queue.offer(output, Predicate.isString(chunk) ? chunk : new TextDecoder().decode(chunk))
+      ),
+    stderr: () => Sink.drain
+  })
+  const fiber = yield* Effect.forkScoped(
+    // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the MCP server's stdin and stdout
+    comfy(args).pipe(Effect.provideService(Stdio.Stdio, stdio))
+  )
+  const answer = yield* Stream.fromQueue(output).pipe(
+    Stream.splitLines,
+    Stream.filter((line) => String.includes(`"id":2`)(line)),
+    Stream.runHead,
+    TestClock.withLive
+  )
+  yield* Fiber.interrupt(fiber)
+  return Option.getOrElse(answer, () => "")
+})
 
 layer(Env, { buildPerTest: true })("comfy", (it) => {
   it.effect("derives a subcommand per procedure", () =>
@@ -150,45 +253,114 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("mcp serves the tools over stdio", () =>
     Effect.gen(function* () {
-      const output = yield* Queue.unbounded<string>()
-      const messages = [
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } }
-        },
-        { jsonrpc: "2.0", method: "notifications/initialized" },
-        { jsonrpc: "2.0", id: 2, method: "tools/list" }
-      ]
-      const stdin = Stream.fromIterable(
-        yield* Effect.forEach(messages, (message) => Effect.map(toJson(message), (line) => `${line}\n`))
-      ).pipe(Stream.encodeText, Stream.concat(Stream.never))
-      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the MCP server's stdin and stdout
-      const stdio = Stdio.make({
-        args: Effect.succeed([]),
-        stdin,
-        stdout: () =>
-          Sink.forEach((chunk: string | Uint8Array) =>
-            Queue.offer(output, Predicate.isString(chunk) ? chunk : new TextDecoder().decode(chunk))
-          ),
-        stderr: () => Sink.drain
-      })
-      yield* Effect.forkScoped(
-        // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the MCP server's stdin and stdout
-        comfy(["mcp"]).pipe(Effect.provideService(Stdio.Stdio, stdio))
-      )
-      const listed = yield* Stream.fromQueue(output).pipe(
-        Stream.splitLines,
-        Stream.map((line) => decodeToolsListed(line)),
-        Stream.filter(Option.isSome),
-        Stream.runHead,
-        TestClock.withLive
-      )
-      const names = Option.map(Option.flatten(listed), (message) =>
+      const listed = yield* mcpAnswer(["mcp"], { jsonrpc: "2.0", id: 2, method: "tools/list" })
+      const names = Option.map(decodeToolsListed(listed), (message) =>
         Array.map(message.result.tools, (tool) => tool.name)
       )
       assert.deepStrictEqual(names, Option.some([...Cli.tools]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run sets values by name, reading each as its input's type", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2img) })
+      yield* comfy(["run", file("txt2img.json"), "--set", "Positive.text=007", "--set", "3.steps=25"])
+      const sampler = yield* queuedInputs("3")
+      assert.strictEqual(sampler["steps"], 25)
+      assert.strictEqual(sampler["seed"], 156680208700286)
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "007")
+      const events = yield* Effect.forEach(yield* stdoutLines, (line) => parseEvent(line))
+      assert.isTrue(ComfyRpcs.RunEvent.guards.Succeeded(events.at(-1)))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run --params lists the inputs and runs nothing", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2img) })
+      yield* comfy(["run", file("txt2img.json"), "--params"])
+      const description = yield* parseDescription(Array.join(yield* stdoutLines, "\n"))
+      assert.include(
+        Array.map(description.parameters, (parameter) => parameter.address),
+        "6.text"
+      )
+      const { posts } = yield* FakeComfy.Fake
+      assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/prompt"))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run reads the workflow in a PNG and the settings beside it", () =>
+    Effect.gen(function* () {
+      const settings: Template.Settings = { params: { prompt: { input: "Positive.text" } } }
+      const { file } = yield* writeFiles({
+        "fox.png": png(text("prompt", yield* toJson(txt2img))),
+        "fox.template.json": yield* toJson(settings)
+      })
+      yield* comfy(["run", file("fox.png"), "--set", "prompt=a fox"])
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run prints every problem with the values to stderr and queues nothing", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2img) })
+      const error = yield* comfy(["run", file("txt2img.json"), "--set", "3.steps=0", "--set", "Nowhere.x=1"]).pipe(
+        Effect.flip
+      )
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const printed = yield* parseTemplateInvalid(Array.join(yield* stderrLines, "\n"))
+      assert.deepStrictEqual(printed.problems, [
+        {
+          _tag: "BadValue",
+          name: "3.steps",
+          address: "3.steps",
+          message: "Expected a value greater than or equal to 1"
+        },
+        { _tag: "UnknownName", name: "Nowhere.x" }
+      ])
+      const { posts } = yield* FakeComfy.Fake
+      assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/prompt"))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("mcp serves each workflow file given as a tool taking its inputs", () =>
+    Effect.gen(function* () {
+      const settings: Template.Settings = {
+        description: "Draws a picture",
+        params: { prompt: { input: "Positive.text", description: "What to draw" }, steps: { input: "3.steps" } }
+      }
+      const { file } = yield* writeFiles({
+        "draw.json": yield* toJson(txt2img),
+        "draw.template.json": yield* toJson(settings)
+      })
+      const listed = yield* mcpAnswer(["mcp", file("draw.json")], { jsonrpc: "2.0", id: 2, method: "tools/list" })
+      assert.deepStrictEqual(
+        Option.map(decodeToolsListed(listed), (message) => Array.map(message.result.tools, (each) => each.name)),
+        Option.some([...Cli.tools, "draw"])
+      )
+      const tool = Option.flatMap(decodeTemplateTool(listed), (message) =>
+        Array.findFirst(message.result.tools, (each) => each.name === "draw")
+      )
+      assert.deepStrictEqual(
+        Option.map(tool, (each) => [each.description, Record.keys(each.inputSchema.properties ?? {})]),
+        Option.some(["Draws a picture", ["prompt", "steps"]])
+      )
+      // The server's ranges reach the agent; both inputs have values, so neither is required.
+      assert.deepStrictEqual(
+        Option.map(tool, (each) => each.inputSchema.properties?.["steps"]),
+        Option.some({ anyOf: [{ type: "integer", minimum: 1, maximum: 10000 }, { type: "null" }] })
+      )
+
+      const called = yield* mcpAnswer(["mcp", file("draw.json")], {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "draw", arguments: { prompt: "a fox", steps: 12 } }
+      })
+      yield* Effect.orDie(decodeToolCalled(called))
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
+      assert.strictEqual((yield* queuedInputs("3"))["steps"], 12)
+      // Seeds the call leaves out are drawn anew.
+      assert.notStrictEqual((yield* queuedInputs("3"))["seed"], 156680208700286)
     }).pipe(Effect.scoped)
   )
 })

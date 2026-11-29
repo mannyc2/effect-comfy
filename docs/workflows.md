@@ -341,30 +341,40 @@ because a restarted server may have new custom nodes or models.
 
 - **RPC and host:** the two procedures above. A remote client sends the workflow; the host
   validates against its own server.
-- **CLI:** `RpcCli` derives `comfy describe-template` and `comfy run-template` with `--json`.
-  The hand-written `comfy run` grows:
+- **CLI:** the hand-written `comfy run` covers both procedures. `RpcCli` derives no
+  `describe-template` or `run-template`, since their payload is a whole workflow, which is a file,
+  not a flag.
 
   ```sh
   comfy run portrait.json --set prompt="a cat in a hat" --set seed=7 --out ./images
   comfy run portrait.json --set Positive.text="a cat" --upload LoadImage.image=./cat.png
-  comfy run portrait.json --params        # list the parameters, their types and values
+  comfy run portrait.json --only "Save Image"   # run one output and what it needs
+  comfy run output.png --randomize-seeds        # rerun a saved image with new seeds
+  comfy run portrait.json --params              # list the parameters, their types and values
   ```
 
-  `--set` is `Flag.KeyValuePair("set")`. Its values are strings, so they are decoded per
-  parameter type: numbers from strings for `Int` and `Float`, `true`/`false` for `Boolean`, the
-  raw string for `String` and `Combo`. JSON-parsing every value would turn the prompt `007` into
-  `7`.
+  A plain `comfy run file` still sends the workflow as it is, through `Run`. Any template flag,
+  or a `<name>.template.json` beside the file (or `--settings file`), sends it through
+  `RunTemplate`, so every value is checked against the server first and every problem is printed
+  at once, as `TemplateInvalid` JSON on stderr. `--set` is `Flag.KeyValuePair("set")`. Its values
+  are strings, so `Template.valuesFromText` reads each by the type of the input its name means
+  (from `DescribeTemplate`): numbers for `Int` and `Float`, `true`/`false` for `Boolean`, the
+  matching choice for `Combo`, and the text itself otherwise. JSON-parsing every value would turn
+  the prompt `007` into `7`. A `.png` file is read by `PngMetadata.workflow`, from its `prompt`
+  chunk.
 
-- **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools for free; the agent
-  describes first, then runs. `comfy mcp --template portrait.json` also registers one tool per
-  template, named after the file, whose input schema is the template's parameters, so an agent
-  sees `portrait({ prompt, seed })` instead of a workflow. `McpServer.registerToolkit` can run
-  after startup and sends `tools/list_changed` on the long-lived transports (stdio and
-  `layerHttp`); request-scoped HTTP servers send no list changes, so templates added there show
-  up on the next session. Per-template tools are opt-in, chosen like the other tools through the
-  `expose` list, and derived from `DescribeTemplate`: a template with declared `params` shows those
-  as the tool's inputs, one without shows every settable input. A streaming tool returns `{ count, last }`, so the agent gets `Succeeded` and
-  its outputs.
+- **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
+  first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on
+  the command line, through `TemplateTools.layer`, named after the file, whose input schema is the
+  template's parameters, so an agent sees `portrait({ prompt, seed })` instead of a workflow.
+  Per-template tools are opt-in: a file becomes a tool only when someone names it. They are
+  derived from `DescribeTemplate` when the server starts: a template with declared `params` shows
+  those as the tool's inputs, one without shows every settable input, each typed and ranged as the
+  server's node definition says, and optional when it has a value. Seeds the call leaves out are
+  drawn anew, as the editor does after each run. The tools are passed to `McpServer.layerStdio`
+  as `registrations`, so they are listed before the first request; registering later would race
+  the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a template tool returns
+  `{ count, last }`, so the agent gets `Succeeded` and its outputs.
 - **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
   `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
 
@@ -545,7 +555,7 @@ and save needs checking in a real editor **(inferred from the schema's `passthro
    `NodeDefinition` to the fields above.
 2. **Templates everywhere.** `DescribeTemplate` and `RunTemplate` with the per-class spec cache,
    uploads and seeds; `comfy run --set/--upload/--params`; PNG `prompt` chunks; then
-   `comfy mcp --template`.
+   `comfy mcp portrait.json`.
 3. **Saved workflows, read-only, and the converter.** `ListWorkflows`, `GetWorkflow`,
    `EditorWorkflow.toApi` with its fixture pairs, then the `Saved` and `Gallery` sources and
    `ListTemplates`.
@@ -575,8 +585,8 @@ maintainability, readability or Effect's conventions.
 5. **Multi-user.** An optional `user` on the connection, sent as `comfy-user` on user-data calls.
 6. **Settings in ComfyUI's files.** Under one namespaced key, `extra["effect-comfy"]`, which
    ComfyUI keeps and ignores.
-7. **Per-template MCP tools.** Yes, opt-in through the `expose` list, derived from
-   `DescribeTemplate`.
+7. **Per-template MCP tools.** Yes, opt-in by naming the workflow files (`comfy mcp a.json`),
+   derived from `DescribeTemplate`.
 
 Still to check before the step that needs it:
 

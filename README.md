@@ -20,7 +20,11 @@ Usage is in the package's [README](./packages/effect-comfy/README.md).
 bun run comfy --help
 bun run comfy get-queue
 bun run comfy run workflow.json --out ./images   # a workflow exported with Export (API)
+bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
+bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
+bun run comfy run workflow.json --params         # what --set can change
 bun run comfy mcp                                # MCP tools over stdio
+bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
 bun run comfy serve                              # RPC host on ws://127.0.0.1:8189/rpc
 ```
 

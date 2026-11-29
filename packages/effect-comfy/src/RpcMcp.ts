@@ -32,20 +32,20 @@
  * @since 0.0.0
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Effect, Layer, Option, Predicate, Ref, Schema, SchemaAST, type Scope, Stream, String } from "effect"
+import { Array, Effect, Layer, Schema, SchemaAST, type Scope, Stream } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
-import { Headers, HttpServerRequest } from "effect/http"
+import type { Headers } from "effect/http"
 import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
 import {
   type Call,
   callStream,
-  type Codec,
   DefinitionError,
   erase,
   exposed,
   type Procedure,
   procedures
 } from "./internal/erasedRpc.ts"
+import { MAX_TOOL_NAME, requestHeaders, streamSummary, summarize, toolName } from "./internal/mcpTools.ts"
 
 export {
   /**
@@ -55,40 +55,21 @@ export {
   DefinitionError
 } from "./internal/erasedRpc.ts"
 
-/**
- * The tool name for a procedure tag: characters other than letters, digits,
- * `_` and `-` become `_`.
- *
- * @since 0.0.0
- * @category utils
- */
-export const toolName = (tag: string): string => String.replace(/[^A-Za-z0-9_-]/g, "_")(tag)
-
-const MAX_TOOL_NAME = 64
+export {
+  /**
+   * The tool name for a procedure tag: characters other than letters, digits,
+   * `_` and `-` become `_`.
+   *
+   * @since 0.0.0
+   * @category utils
+   */
+  toolName
+} from "./internal/mcpTools.ts"
 
 const isObjectAst = (ast: SchemaAST.AST): boolean => {
   const encoded = SchemaAST.toEncoded(ast)
   return SchemaAST.isUnion(encoded) ? Array.every(encoded.types, isObjectAst) : SchemaAST.isObjects(encoded)
 }
-
-// The `authorization` header of the MCP request, when it came over HTTP.
-const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
-  Effect.serviceOption(HttpServerRequest.HttpServerRequest),
-  Option.match({
-    onNone: () => ({}),
-    onSome: (request) =>
-      Option.match(Headers.get(request.headers, "authorization"), {
-        onNone: () => ({}),
-        onSome: (authorization) => ({ authorization })
-      })
-  })
-)
-
-const streamSummary = (element: Codec) =>
-  Schema.Struct({
-    count: Schema.Finite,
-    last: Schema.optional(element)
-  })
 
 const wrapsValue = (procedure: Procedure) => !procedure.stream && !isObjectAst(procedure.success.ast)
 
@@ -104,11 +85,6 @@ const toTool = (procedure: Procedure) =>
     failure: procedure.error,
     dependencies: [McpSchema.McpRequestContext]
   }).annotateMerge(procedure.annotations)
-
-const progressTokenOf = (context: McpSchema.McpRequestContext["Service"]): string | number | undefined => {
-  const token: unknown = context.requestMetadata?.["progressToken"]
-  return Predicate.isString(token) || Predicate.isNumber(token) ? token : undefined
-}
 
 // The handler's error is the procedure's declared error, checked by the
 // toolkit against the tool's failure schema.
@@ -133,25 +109,10 @@ const handlerFor = (
       })
   }
   const encodeElement = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(procedure.success)))
-  return Effect.fnUntraced(function* (params) {
-    const context = yield* McpSchema.McpRequestContext
-    const progressToken = progressTokenOf(context)
-    const summary = yield* Ref.make<{ readonly count: number; readonly last?: unknown }>({ count: 0 })
-    yield* callStream(call, procedure.tag, payloadOf(params), { headers: yield* headers }).pipe(
-      Stream.zipWithIndex,
-      Stream.runForEach(([value, index]) =>
-        Effect.gen(function* () {
-          yield* Ref.set(summary, { count: index + 1, last: value })
-          if (progressToken === undefined) {
-            return
-          }
-          const message = yield* Effect.orDie(encodeElement(value))
-          yield* server.notifications["notifications/progress"]({ progressToken, progress: index + 1, message })
-        })
-      )
+  return (params) =>
+    Effect.flatMap(headers, (sent) =>
+      summarize(server, callStream(call, procedure.tag, payloadOf(params), { headers: sent }), encodeElement)
     )
-    return yield* Ref.get(summary)
-  })
 }
 
 /**

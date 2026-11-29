@@ -253,4 +253,18 @@ describe("Template.apply", () => {
       assert.strictEqual(inputs(given, "3")["seed"], 7)
     })
   )
+
+  it.effect("reads typed text by the type of the input each name means", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img)
+      assert.deepStrictEqual(
+        Template.valuesFromText(template.parameters, {
+          "3.steps": "25",
+          "Positive.text": "007",
+          "Nowhere.steps": "3"
+        }),
+        { "3.steps": 25, "Positive.text": "007", "Nowhere.steps": "3" }
+      )
+    })
+  )
 })

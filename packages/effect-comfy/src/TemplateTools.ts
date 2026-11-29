@@ -1,0 +1,220 @@
+/**
+ * Exposes workflow templates as MCP tools: one tool per template, whose input
+ * is the template's parameters, so an agent calls `portrait({ prompt })`
+ * instead of sending a workflow to `RunTemplate`.
+ *
+ * - Each template is described through `DescribeTemplate` when the layer is
+ *   built, so the tools check values with the server's own node definitions,
+ *   and a template that does not fit the server fails the layer with
+ *   `TemplateInvalid`.
+ * - A template whose settings declare `params` takes those names as its
+ *   inputs; one without takes every settable input, by its `title.input`
+ *   name where the title is unique and by its address otherwise.
+ * - An input is optional when it has a value (in the workflow or as a
+ *   declared default) or ComfyUI does not require it; its description is the
+ *   declared one.
+ * - Seeds the call leaves out are drawn anew, as ComfyUI's editor does after
+ *   each run, so calling a tool twice gives two images.
+ * - The tool runs the template to the end, sends each event as an MCP
+ *   progress notification (when the caller asked for progress), and returns
+ *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
+ *   error becomes an `isError` tool result.
+ *
+ * Tool names follow `RpcMcp.toolName`. A name over 64 characters, two
+ * templates with one name, or a name in `reserved` fail the layer with a
+ * `DefinitionError`.
+ *
+ * @since 0.0.0
+ */
+import { Array, Effect, Layer, Option, Record, Schema } from "effect"
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
+import type { Headers } from "effect/http"
+import type { RpcClientError } from "effect/rpc"
+import { ComfyClient } from "./ComfyClient.ts"
+import * as ComfyRpcs from "./ComfyRpcs.ts"
+import { DefinitionError } from "./internal/erasedRpc.ts"
+import { MAX_TOOL_NAME, requestHeaders, streamSummary, summarize, toolName } from "./internal/mcpTools.ts"
+import * as NodeSpec from "./NodeSpec.ts"
+import * as RpcGuards from "./RpcGuards.ts"
+import * as Template from "./Template.ts"
+
+/**
+ * A template to expose, and the name of its tool.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export interface TemplateTool {
+  readonly name: string
+  readonly source: ComfyRpcs.TemplateSource
+  readonly settings?: Template.Settings | undefined
+}
+
+/**
+ * Why describing a template failed while the layer was built.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export type DescribeError =
+  | Template.TemplateInvalid
+  | ComfyRpcs.ComfyRequestError
+  | RpcGuards.Unauthorized
+  | RpcClientError.RpcClientError
+
+// What `RunTemplate` can fail with through a host, its token check included.
+const Failure = Schema.Union([
+  Template.TemplateInvalid,
+  ComfyRpcs.ComfyRequestError,
+  ComfyRpcs.PromptValidationError,
+  ComfyRpcs.RunFailed,
+  ComfyRpcs.RunInterrupted,
+  RpcGuards.Unauthorized
+])
+const Success = streamSummary(ComfyRpcs.RunEvent)
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfyRpcs.RunEvent)))
+
+type Value = Schema.Codec<unknown, unknown>
+
+/**
+ * The schema of one input of a template's tool.
+ *
+ * @since 0.0.0
+ * @category tools
+ */
+export type Field = Value | Schema.optional<Value>
+
+// The schema of one input, optional when it can be left out.
+const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
+  Option.map(NodeSpec.valueSchema(parameter.spec), (schema) => {
+    const described =
+      parameter.description === undefined ? schema : schema.annotate({ description: parameter.description })
+    return parameter.required && parameter.value === undefined ? described : Schema.optional(described)
+  })
+
+/**
+ * The input fields of a template's tool: the declared names when the
+ * settings declare any, otherwise every settable input.
+ *
+ * @since 0.0.0
+ * @category tools
+ */
+export const fields = (description: Template.Description, settings?: Template.Settings): Record<string, Field> => {
+  const declared = Record.keys(settings?.params ?? {})
+  const named = Array.isReadonlyArrayNonEmpty(declared)
+    ? Array.getSomes(
+        Array.map(declared, (name) =>
+          Option.map(
+            Array.findFirst(description.parameters, (parameter) => Array.contains(parameter.names, name)),
+            (parameter) => [name, parameter] as const
+          )
+        )
+      )
+    : Array.map(description.parameters, (parameter) => [parameter.names[0] ?? parameter.address, parameter] as const)
+  return Record.fromEntries(
+    Array.getSomes(
+      Array.map(named, ([name, parameter]) => Option.map(fieldOf(parameter), (field) => [name, field] as const))
+    )
+  )
+}
+
+const toolDescription = (name: string, description: Template.Description) =>
+  description.description ??
+  `Runs the ComfyUI workflow "${name}" and returns its last event, with the output images when it succeeds.`
+
+const checkNames = (templates: ReadonlyArray<TemplateTool>, reserved: ReadonlyArray<string>) => {
+  const problems: Array<string> = []
+  const taken = new Map<string, string>(Array.map(reserved, (name) => [toolName(name), name] as const))
+  for (const { name } of templates) {
+    const tool = toolName(name)
+    const other = taken.get(tool)
+    if (tool.length > MAX_TOOL_NAME) {
+      problems.push(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
+    } else if (other !== undefined) {
+      problems.push(`"${other}" and "${name}" would both be the tool ${tool}`)
+    }
+    taken.set(tool, name)
+  }
+  return problems
+}
+
+/**
+ * Registers one MCP tool per template, calling `DescribeTemplate` and
+ * `RunTemplate` through the `ComfyClient`. Merge the layer into an
+ * `McpServer`'s registrations.
+ *
+ * @since 0.0.0
+ * @category layers
+ */
+export const layer = <RH = never>(
+  templates: ReadonlyArray<TemplateTool>,
+  options?: {
+    /** Names of the server's other tools, which a template may not take. */
+    readonly reserved?: ReadonlyArray<string> | undefined
+    /**
+     * Headers sent with every call. By default, the `authorization` header of
+     * the MCP request, when it came over HTTP.
+     */
+    readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
+  }
+): Layer.Layer<never, DefinitionError | DescribeError, McpServer.McpServer | ComfyClient | RH> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const problems = checkNames(templates, options?.reserved ?? [])
+      if (Array.isArrayNonEmpty(problems)) {
+        return yield* new DefinitionError({ problems })
+      }
+      const comfy = yield* ComfyClient
+      const server = yield* McpServer.McpServer
+      const headersContext = yield* Effect.context<RH>()
+      const headers =
+        options?.headers === undefined ? requestHeaders : Effect.provideContext(options.headers, headersContext)
+      const described = yield* Effect.forEach(
+        templates,
+        (template) =>
+          Effect.map(
+            comfy("DescribeTemplate", { source: template.source, settings: template.settings }),
+            (description) => ({ template, description })
+          ),
+        { concurrency: 4 }
+      )
+      const tools = Array.map(described, ({ description, template }) =>
+        Tool.make(toolName(template.name), {
+          description: toolDescription(template.name, description),
+          parameters: Schema.Struct(fields(description, template.settings)),
+          success: Success,
+          failure: Failure,
+          dependencies: [McpSchema.McpRequestContext]
+        })
+          .annotate(Tool.Readonly, false)
+          .annotate(Tool.Destructive, false)
+      )
+      const handlers = Record.fromEntries(
+        Array.map(
+          described,
+          ({ template }) =>
+            [
+              toolName(template.name),
+              (params: Readonly<Record<string, unknown>>) =>
+                Effect.flatMap(headers, (sent) =>
+                  summarize(
+                    server,
+                    comfy(
+                      "RunTemplate",
+                      { source: template.source, settings: template.settings, params, randomizeSeeds: true },
+                      { headers: sent }
+                    ),
+                    encodeEvent
+                  ).pipe(
+                    // A lost connection is not the template's failure; McpServer
+                    // logs it and answers "Internal error", as RpcMcp does.
+                    Effect.catchTag("RpcClientError", Effect.die)
+                  )
+                )
+            ] as const
+        )
+      )
+      const toolkit = Toolkit.make(...tools)
+      return McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer(handlers)))
+    })
+  )

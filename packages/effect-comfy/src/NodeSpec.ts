@@ -371,3 +371,38 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  * @category values
  */
 export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))
+
+const finiteFromText = Schema.decodeUnknownOption(Schema.FiniteFromString)
+
+const numberFromText = (text: string): unknown =>
+  String.isNonEmpty(String.trim(text)) ? Option.getOrElse(finiteFromText(text), () => text) : text
+
+const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
+
+/**
+ * Reads a value typed as text (a command-line flag) the way the input takes
+ * it: a number for `Int` and `Float`, `true` or `false` for `Boolean`, the
+ * matching choice for `Combo` (whose choices can be numbers), and the text
+ * itself otherwise. Text that does not read as the input's type is returned
+ * unchanged, so the input's own check reports it.
+ *
+ * Text is never parsed as JSON, which would turn the prompt `007` into `7`.
+ *
+ * @since 0.0.0
+ * @category values
+ */
+export const fromText = (spec: InputSpec, text: string): unknown =>
+  InputSpec.match(spec, {
+    Int: () => numberFromText(text),
+    Float: () => numberFromText(text),
+    Boolean: () => Option.getOrElse(Record.get(booleans, text), () => text),
+    Combo: (combo) =>
+      Option.getOrElse(
+        Array.findFirst(combo.options, (option) => `${option}` === text),
+        () => text
+      ),
+    String: () => text,
+    Link: () => text,
+    Dynamic: () => text,
+    Opaque: () => text
+  })

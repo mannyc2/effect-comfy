@@ -142,4 +142,22 @@ describe("NodeSpec", () => {
       assert.isFalse(NodeSpec.takesValue(inputOf(KSampler, "model").spec))
     })
   )
+
+  it.effect("reads typed text by the input's type, leaving what does not fit for the check", () =>
+    Effect.gen(function* () {
+      const { ImageScaleBy, KSampler } = yield* specs
+      assert.strictEqual(NodeSpec.fromText(inputOf(KSampler, "steps").spec, "30"), 30)
+      assert.strictEqual(NodeSpec.fromText(inputOf(KSampler, "cfg").spec, "7.5"), 7.5)
+      assert.strictEqual(NodeSpec.fromText(inputOf(KSampler, "steps").spec, "many"), "many")
+      assert.strictEqual(NodeSpec.fromText(inputOf(KSampler, "steps").spec, ""), "")
+      assert.strictEqual(NodeSpec.fromText(inputOf(ImageScaleBy, "sharpen").spec, "true"), true)
+      assert.strictEqual(NodeSpec.fromText(inputOf(ImageScaleBy, "sharpen").spec, "yes"), "yes")
+      assert.strictEqual(NodeSpec.fromText(inputOf(KSampler, "sampler_name").spec, "euler"), "euler")
+      assert.strictEqual(
+        NodeSpec.fromText(NodeSpec.InputSpec.cases.Combo.make({ options: [1, 2], control: false }), "2"),
+        2
+      )
+      assert.strictEqual(NodeSpec.fromText(NodeSpec.InputSpec.cases.String.make({ multiline: true }), "007"), "007")
+    })
+  )
 })
