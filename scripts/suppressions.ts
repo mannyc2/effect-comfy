@@ -12,7 +12,7 @@ import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Array, Console, Effect, FileSystem, Order, Path, Result, Stdio, String } from "effect"
 
 const LEDGER = "docs/suppressions.md"
-const ROOTS = ["packages", "apps", "scripts"]
+const ROOTS = ["packages", "apps", "examples", "scripts"]
 const SKIP = ["node_modules", "dist", "fixtures"]
 
 // A comment that starts with a directive; the rest of the line is its rules and reason.
