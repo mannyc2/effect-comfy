@@ -4,9 +4,6 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 
-# Local clones of upstream source, created by `bun run sources`
-repos/*
-!repos/README.md
 
 # Alchemy local state
 .alchemy/
