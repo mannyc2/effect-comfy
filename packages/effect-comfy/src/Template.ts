@@ -20,7 +20,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, SchemaIssue, String } from "effect"
+import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, String } from "effect"
 import type { Workflow } from "./ComfySchema.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Format from "./internal/format.ts"
@@ -325,8 +325,6 @@ const isLink = Schema.is(Link)
 
 const decodeNode = Schema.decodeUnknownResult(ApiNode)
 
-const formatIssue = (issue: SchemaIssue.Issue): string => SchemaIssue.makeFormatterDefault()(issue)
-
 const address = (node: string, input: string) => `${node}.${input}`
 
 // `_meta` is ComfyUI's key, read in this one place.
@@ -349,7 +347,7 @@ const decodeValue = (parameter: Parameter, name: string, value: unknown): Result
       Result.fail(Problem.cases.NotSettable.make({ name, address: parameter.address, reason: "it takes no value" })),
     onSome: (schema) =>
       Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) =>
-        Problem.cases.BadValue.make({ name, address: parameter.address, message: formatIssue(error.issue) })
+        Problem.cases.BadValue.make({ name, address: parameter.address, message: error.message })
       )
   })
 
@@ -529,7 +527,7 @@ export const make: (
   }
   const decoded = Array.map(Record.toEntries(workflow), ([node, entry]) =>
     Result.mapBoth(decodeNode(entry), {
-      onFailure: (error) => Problem.cases.MalformedNode.make({ node, message: formatIssue(error.issue) }),
+      onFailure: (error) => Problem.cases.MalformedNode.make({ node, message: error.message }),
       onSuccess: (apiNode) => [node, apiNode] as const
     })
   )

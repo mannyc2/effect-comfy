@@ -3,7 +3,7 @@
  * and how a streaming tool reports. `RpcMcp` uses it for procedures and
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
-import { Array, Effect, Option, Predicate, Result, Schema, Stream, String } from "effect"
+import { Array, Effect, Option, Result, Schema, Stream, String } from "effect"
 import { McpSchema, type McpServer } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "./erasedRpc.ts"
@@ -57,10 +57,11 @@ export const streamSummary = <S extends Schema.Top>(element: S) =>
     last: Schema.optional(element)
   })
 
-const progressTokenOf = (context: McpSchema.McpRequestContext["Service"]): string | number | undefined => {
-  const token: unknown = context.requestMetadata?.["progressToken"]
-  return Predicate.isString(token) || Predicate.isNumber(token) ? token : undefined
-}
+const decodeProgressToken = Schema.decodeUnknownOption(McpSchema.ProgressToken)
+
+// The caller's progress token, when it sent a valid one.
+const progressTokenOf = (context: McpSchema.McpRequestContext["Service"]): Option.Option<McpSchema.ProgressToken> =>
+  decodeProgressToken(context.requestMetadata?.["progressToken"])
 
 /**
  * Runs a stream to the end, sending each element as a progress notification
@@ -74,11 +75,13 @@ export const summarize = Effect.fnUntraced(function* <A, E, R>(
   const context = yield* McpSchema.McpRequestContext
   const progressToken = progressTokenOf(context)
   const notify = (value: A, progress: number) =>
-    progressToken === undefined
-      ? Effect.void
-      : Effect.flatMap(Effect.orDie(encode(value)), (message) =>
-          server.notifications["notifications/progress"]({ progressToken, progress, message })
+    Option.match(progressToken, {
+      onNone: () => Effect.void,
+      onSome: (token) =>
+        Effect.flatMap(Effect.orDie(encode(value)), (message) =>
+          server.notifications["notifications/progress"]({ progressToken: token, progress, message })
         )
+    })
   return yield* Stream.runFoldEffect(
     stream,
     (): { readonly count: number; readonly last?: A } => ({ count: 0 }),

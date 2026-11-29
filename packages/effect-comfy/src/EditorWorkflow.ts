@@ -46,21 +46,7 @@
  *
  * @since 0.0.0
  */
-import {
-  Array,
-  Context,
-  Data,
-  Effect,
-  Graph,
-  HashSet,
-  Option,
-  Predicate,
-  Record,
-  Result,
-  Schema,
-  SchemaIssue,
-  String
-} from "effect"
+import { Array, Context, Data, Effect, Graph, HashSet, Option, Predicate, Record, Result, Schema, String } from "effect"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as Template from "./Template.ts"
@@ -342,7 +328,7 @@ export const decode = (workflow: unknown): Effect.Effect<EditorWorkflow, Convers
     decodeEditor(workflow),
     (error) =>
       new ConversionFailed({
-        problems: [Problem.cases.Malformed.make({ message: SchemaIssue.makeFormatterDefault()(error.issue) })]
+        problems: [Problem.cases.Malformed.make({ message: error.message })]
       })
   )
 
@@ -366,9 +352,7 @@ export const settings = (
         Effect.mapError(
           (error) =>
             new Template.TemplateInvalid({
-              problems: [
-                Template.Problem.cases.BadSettings.make({ message: SchemaIssue.makeFormatterDefault()(error.issue) })
-              ]
+              problems: [Template.Problem.cases.BadSettings.make({ message: error.message })]
             })
         )
       )
