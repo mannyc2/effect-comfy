@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
+
+# Local clones of upstream source, created by `bun run sources`
+.agent_sources/*
+!.agent_sources/README.md
+
+# Alchemy local state
+.alchemy/
