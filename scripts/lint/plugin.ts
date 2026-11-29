@@ -14,14 +14,15 @@
  * decoder or a curried `String` function, a curried `String` or `Schema`
  * function given its first arguments, a call of a curried arrow in the same
  * file, a lower-case export of one of Effect's modules, an export of one of
- * this repo's files that is an arrow, an `Effect.fn` or typed as a function,
- * and `Number`, `Boolean` and the like.
+ * this repo's files that is an arrow, an `Effect.fn` or typed as a function
+ * (also through a workspace package's barrel, `import { Template } from
+ * "effect-comfy"`), and `Number`, `Boolean` and the like.
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
-import { readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule resolves the files a module imports from
-import { dirname, resolve } from "node:path"
-import { Array, Option, Predicate, String } from "effect"
+import { dirname, join, resolve } from "node:path"
+import { Array, Match, Option, Predicate, Result, Schema, String } from "effect"
 
 /** An ESTree node as oxlint hands it over. */
 interface AstNode {
@@ -147,6 +148,33 @@ const effectExport = (imported: Import): unknown => {
   return imported.name === "*" ? module : property(module, imported.name)
 }
 
+/** The name in a workspace package's `package.json`. */
+const packageName = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ name: Schema.String })))
+
+/**
+ * The namespaces each workspace package's barrel exports, by package name:
+ * `export * as Template from "./Template.ts"` in `packages/effect-comfy/src/index.ts`
+ * maps `effect-comfy` and `Template` to that file.
+ */
+const packagesDir = resolve(import.meta.dirname, "../../packages")
+const barrels: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
+  Array.filterMap(readdirSync(packagesDir), (folder) => {
+    const manifest = join(packagesDir, folder, "package.json")
+    const barrel = join(packagesDir, folder, "src", "index.ts")
+    if (!existsSync(manifest) || !existsSync(barrel)) {
+      return Result.failVoid
+    }
+    const namespaces = Array.map(
+      Array.fromIterable(String.matchAll(/^export \* as (\w+) from "(\.\/[^"]+)"/gm)(readFileSync(barrel, "utf8"))),
+      (match) => [match[1] ?? "", resolve(dirname(barrel), match[2] ?? "")] as const
+    )
+    return Option.match(packageName(readFileSync(manifest, "utf8")), {
+      onNone: () => Result.failVoid,
+      onSome: ({ name }) => Result.succeed([name, new Map(namespaces)] as const)
+    })
+  })
+)
+
 const memberName = (node: Node | undefined): Option.Option<string> =>
   node?.type === "MemberExpression" && node.computed !== true
     ? Option.fromUndefinedOr(node.property?.name)
@@ -194,16 +222,13 @@ const candidatesOf = (argument: Node): ReadonlyArray<Node> =>
       )
     : [argument]
 
-const nameOf = (node: Node): string => {
-  switch (node.type) {
-    case "Identifier":
-      return node.name ?? ""
-    case "CallExpression":
-      return `${nameOf(node.callee ?? node)}(...)`
-    default:
-      return `${node.object?.name ?? ""}.${node.property?.name ?? ""}`
-  }
-}
+const nameOf = (node: Node): string =>
+  Match.value(node).pipe(
+    Match.withReturnType<string>(),
+    Match.when({ type: "Identifier" }, (id) => id.name ?? ""),
+    Match.when({ type: "CallExpression" }, (call) => `${nameOf(call.callee ?? call)}(...)`),
+    Match.orElse((member) => `${member.object?.name ?? ""}.${member.property?.name ?? ""}`)
+  )
 
 const noPointFree = {
   meta: {
@@ -213,12 +238,25 @@ const noPointFree = {
   create: (context: Context) => {
     // Each repo file is read once per linted file.
     const exportsByFile = new Map<string, ReadonlySet<string>>()
-    const repoExportIsFunction = (from: string, name: string): boolean => {
-      const file = resolve(dirname(context.filename), from)
+    const exportIsFunction = (file: string, name: string): boolean => {
       const found = exportsByFile.get(file) ?? functionExportsOf(file)
       exportsByFile.set(file, found)
       return found.has(name)
     }
+    const repoExportIsFunction = (from: string, name: string): boolean =>
+      exportIsFunction(resolve(dirname(context.filename), from), name)
+
+    /**
+     * The file of this repo's module that `imported` names as a namespace:
+     * `import * as Template from "./Template.ts"`, or `import { Template } from
+     * "effect-comfy"` through the package's barrel.
+     */
+    const namespaceFileOf = (imported: Import): Option.Option<string> =>
+      isRepoFile(imported.from)
+        ? imported.name === "*"
+          ? Option.some(resolve(dirname(context.filename), imported.from))
+          : Option.none()
+        : Option.fromUndefinedOr(barrels.get(imported.from)?.get(imported.name))
 
     const variableOf = (id: Node): Option.Option<Variable> => {
       const lookUp = (scope: Scope | null): Option.Option<Variable> =>
@@ -309,13 +347,14 @@ const noPointFree = {
     const memberIsFunction = (member: Node): boolean =>
       Option.exists(memberName(member), (name) => {
         const object = member.object
-        if (object?.type !== "Identifier" || !isLowerCase(name)) {
+        // `Match.string` and the like are patterns, which `Match.when` takes as they are.
+        if (object?.type !== "Identifier" || !isLowerCase(name) || Option.contains(effectModuleOf(object), "Match")) {
           return false
         }
         return Option.exists(importOf(object), (imported) =>
           isEffect(imported.from)
             ? Predicate.isFunction(property(effectExport(imported), name))
-            : imported.name === "*" && isRepoFile(imported.from) && repoExportIsFunction(imported.from, name)
+            : Option.exists(namespaceFileOf(imported), (file) => exportIsFunction(file, name))
         )
       })
 
@@ -342,18 +381,14 @@ const noPointFree = {
       )
     }
 
-    const isFunction = (node: Node): boolean => {
-      switch (node.type) {
-        case "Identifier":
-          return identifierIsFunction(node)
-        case "MemberExpression":
-          return memberIsFunction(node)
-        case "CallExpression":
-          return callIsCurried(node)
-        default:
-          return false
-      }
-    }
+    const isFunction = (node: Node): boolean =>
+      Match.value(node).pipe(
+        Match.withReturnType<boolean>(),
+        Match.when({ type: "Identifier" }, (id) => identifierIsFunction(id)),
+        Match.when({ type: "MemberExpression" }, (member) => memberIsFunction(member)),
+        Match.when({ type: "CallExpression" }, (call) => callIsCurried(call)),
+        Match.orElse(() => false)
+      )
 
     const isFlow = (callee: Node | undefined): boolean =>
       callee?.type === "Identifier"

@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Option, Predicate, Record, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Schema, String } from "effect"
 import type { NodeDefinition } from "./ComfySchema.ts"
 
 // -----------------------------------------------------------------------------
@@ -217,42 +217,47 @@ const uploadOf = (options: RawOptions): Upload | undefined =>
     : Option.getOrUndefined(Array.findFirst(Upload.literals, (kind) => options[`${kind}_upload`] === true))
 
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
-  if (!Predicate.isString(head)) {
-    return comboOf(head, options)
-  }
   const bounds = {
     min: options.min ?? undefined,
     max: options.max ?? undefined,
     step: options.step ?? undefined
   }
-  switch (head) {
-    case "INT":
-      return InputSpec.cases.Int.make({
+  return Match.value(head).pipe(
+    Match.withReturnType<InputSpec>(),
+    Match.when("INT", () =>
+      InputSpec.cases.Int.make({
         default: Option.getOrUndefined(decodeFinite(options.default)),
         ...bounds,
         control: hasControl(options, name === "seed" || name === "noise_seed")
       })
-    case "FLOAT":
-      return InputSpec.cases.Float.make({
+    ),
+    Match.when("FLOAT", () =>
+      InputSpec.cases.Float.make({
         default: Option.getOrUndefined(decodeFinite(options.default)),
         ...bounds,
         control: hasControl(options, false)
       })
-    case "STRING":
-      return InputSpec.cases.String.make({
+    ),
+    Match.when("STRING", () =>
+      InputSpec.cases.String.make({
         default: Option.getOrUndefined(decodeString(options.default)),
         multiline: options.multiline === true,
         dynamicPrompts: options.dynamicPrompts === true
       })
-    case "BOOLEAN":
-      return InputSpec.cases.Boolean.make({ default: Option.getOrUndefined(decodeBoolean(options.default)) })
-    case "COMBO":
-      return comboOf(options.options ?? [], options)
-    default:
-      return Array.contains(dynamicTypes, head)
-        ? InputSpec.cases.Dynamic.make({ type: head })
-        : InputSpec.cases.Link.make({ types: Array.map(String.split(head, ","), (type) => String.trim(type)) })
-  }
+    ),
+    Match.when("BOOLEAN", () =>
+      InputSpec.cases.Boolean.make({ default: Option.getOrUndefined(decodeBoolean(options.default)) })
+    ),
+    Match.when("COMBO", () => comboOf(options.options ?? [], options)),
+    // Any other type: a socket for a link, of one type or several.
+    Match.when(Match.string, (type) =>
+      Array.contains(dynamicTypes, type)
+        ? InputSpec.cases.Dynamic.make({ type })
+        : InputSpec.cases.Link.make({ types: Array.map(String.split(type, ","), (part) => String.trim(part)) })
+    ),
+    // A list of choices, the older way to declare a combo.
+    Match.orElse((choices) => comboOf(choices, options))
+  )
 }
 
 const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>

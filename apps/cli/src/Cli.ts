@@ -264,7 +264,7 @@ const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFil
   const extension = path.extname(reference)
   const workflow =
     String.toLowerCase(extension) === ".png"
-      ? yield* Effect.flatMap(fs.readFile(reference), PngMetadata.workflow)
+      ? yield* Effect.flatMap(fs.readFile(reference), (bytes) => PngMetadata.workflow(bytes))
       : yield* Effect.flatMap(fs.readFileString(reference), (text) => decodeWorkflow(text))
   const beside = path.join(path.dirname(reference), `${path.basename(reference, extension)}.template.json`)
   const found = Option.isSome(settingsFile)
