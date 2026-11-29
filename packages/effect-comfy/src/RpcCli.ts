@@ -38,6 +38,7 @@ import {
   Context,
   Effect,
   Option,
+  Record,
   pipe,
   Result,
   Runtime,
@@ -206,20 +207,36 @@ const procedureCommand = <EH, RH>(
   headers: Effect.Effect<Headers.Input, EH, RH> | undefined,
   definitions: Effect.Effect<void>
 ) => {
-  const fields = procedure.fields ?? []
-  const flags: Record<string, Flag.Flag<Option.Option<string>>> = {}
-  for (const field of fields) {
-    flags[field.name] = Flag.String(kebabCase(field.name)).pipe(
-      Flag.withDescription(isPlainLeaf(field.schema.ast) ? field.name : `${field.name} (JSON)`),
-      Flag.optional
-    )
-  }
-  if (procedure.fields !== undefined) {
-    flags[JSON_KEY] = Flag.String("json").pipe(
-      Flag.withDescription("The whole payload as one JSON object. Flags given as well override its fields."),
-      Flag.optional
-    )
-  }
+  // One reader per field, under the field's name; `--json` takes the whole payload.
+  const readers = Array.map(procedure.fields ?? [], (field) => ({
+    field: field.name,
+    flag: kebabCase(field.name),
+    read: flagReader(field.schema)
+  }))
+  const flags: Record<string, Flag.Flag<Option.Option<string>>> = Record.fromEntries([
+    ...Array.map(
+      procedure.fields ?? [],
+      (field) =>
+        [
+          field.name,
+          Flag.String(kebabCase(field.name)).pipe(
+            Flag.withDescription(isPlainLeaf(field.schema.ast) ? field.name : `${field.name} (JSON)`),
+            Flag.optional
+          )
+        ] as const
+    ),
+    ...(procedure.fields === undefined
+      ? []
+      : [
+          [
+            JSON_KEY,
+            Flag.String("json").pipe(
+              Flag.withDescription("The whole payload as one JSON object. Flags given as well override its fields."),
+              Flag.optional
+            )
+          ] as const
+        ])
+  ])
   const confirmation: Record<string, Flag.Flag<boolean>> = needsConfirmation(procedure)
     ? {
         yes: Flag.Boolean("yes").pipe(
@@ -229,42 +246,41 @@ const procedureCommand = <EH, RH>(
       }
     : {}
   const name = kebabCase(procedure.tag)
-  const readers = new Map(Array.map(fields, (field) => [field.name, flagReader(field.schema)] as const))
   const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.payload))
   const encodeSuccess = jsonEncoder(procedure.success, procedure.stream ? undefined : 2)
   const encodeError = jsonEncoder(procedure.error, 2)
   const isDeclaredError = Schema.is(procedure.error)
+
+  // The `--json` object, with each flag given replacing its field, decoded as the payload.
+  const readPayload = Effect.fnUntraced(function* (input: Readonly<Record<string, Option.Option<string>>>) {
+    const fromJson = yield* Option.match(Option.flatten(Record.get(input, JSON_KEY)), {
+      onNone: () => Effect.succeed({}),
+      onSome: (json) =>
+        parseJsonObject(json).pipe(
+          Effect.mapError((error) => new InvalidFlag({ flag: "json", message: error.message }))
+        )
+    })
+    const fromFlags = yield* Effect.forEach(readers, ({ field, flag, read }) =>
+      Option.match(Option.flatten(Record.get(input, field)), {
+        onNone: () => Effect.succeedNone,
+        onSome: (raw) =>
+          read(raw).pipe(
+            Effect.map((value) => Option.some([field, value] as const)),
+            Effect.mapError((error) => new InvalidFlag({ flag, message: error.message }))
+          )
+      })
+    )
+    return yield* decodePayload({ ...fromJson, ...Record.fromEntries(Array.getSomes(fromFlags)) }).pipe(
+      Effect.mapError((error) => new InvalidInput({ command: name, message: error.message }))
+    )
+  })
 
   const command = Command.make(
     name,
     { payload: flags, confirmation },
     Effect.fnUntraced(function* ({ confirmation: confirmed, payload: input }) {
       yield* definitions
-      let payload: unknown = undefined
-      if (procedure.fields !== undefined) {
-        const encoded: Record<string, unknown> = {}
-        const json = input[JSON_KEY] ?? Option.none()
-        if (Option.isSome(json)) {
-          Object.assign(
-            encoded,
-            yield* parseJsonObject(json.value).pipe(
-              Effect.mapError((error) => new InvalidFlag({ flag: "json", message: error.message }))
-            )
-          )
-        }
-        for (const field of fields) {
-          const raw = input[field.name] ?? Option.none()
-          const read = readers.get(field.name)
-          if (Option.isSome(raw) && read !== undefined) {
-            encoded[field.name] = yield* read(raw.value).pipe(
-              Effect.mapError((error) => new InvalidFlag({ flag: kebabCase(field.name), message: error.message }))
-            )
-          }
-        }
-        payload = yield* decodePayload(encoded).pipe(
-          Effect.mapError((error) => new InvalidInput({ command: name, message: error.message }))
-        )
-      }
+      const payload = procedure.fields === undefined ? undefined : yield* readPayload(input)
       if (confirmed["yes"] === false) {
         return yield* new ConfirmationRequired({ command: name })
       }

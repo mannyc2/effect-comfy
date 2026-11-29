@@ -19,7 +19,7 @@
  *
  * @since 0.0.0
  */
-import { Option, Schema, SchemaGetter } from "effect"
+import { Option, Predicate, Schema, SchemaGetter } from "effect"
 import { NodeOutput, PromptId } from "./ComfySchema.ts"
 
 /**
@@ -221,4 +221,4 @@ const decodeBinary = (bytes: Uint8Array): Option.Option<ServerEvent> => {
  * @category decoding
  */
 export const decodeFrame = (frame: string | Uint8Array): Option.Option<ServerEvent> =>
-  typeof frame === "string" ? decodeText(frame) : decodeBinary(frame)
+  Predicate.isString(frame) ? decodeText(frame) : decodeBinary(frame)

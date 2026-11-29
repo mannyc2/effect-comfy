@@ -3,7 +3,7 @@
  * and how a streaming tool reports. `RpcMcp` uses it for procedures and
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
-import { Array, Effect, Option, Predicate, Ref, Result, Schema, Stream, String } from "effect"
+import { Array, Effect, Option, Predicate, Result, Schema, Stream, String } from "effect"
 import { McpSchema, type McpServer } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "./erasedRpc.ts"
@@ -73,19 +73,15 @@ export const summarize = Effect.fnUntraced(function* <A, E, R>(
 ): Effect.fn.Return<{ readonly count: number; readonly last?: A }, E, R | McpSchema.McpRequestContext> {
   const context = yield* McpSchema.McpRequestContext
   const progressToken = progressTokenOf(context)
-  const summary = yield* Ref.make<{ readonly count: number; readonly last?: A }>({ count: 0 })
-  yield* stream.pipe(
-    Stream.zipWithIndex,
-    Stream.runForEach(([value, index]) =>
-      Effect.gen(function* () {
-        yield* Ref.set(summary, { count: index + 1, last: value })
-        if (progressToken === undefined) {
-          return
-        }
-        const message = yield* Effect.orDie(encode(value))
-        yield* server.notifications["notifications/progress"]({ progressToken, progress: index + 1, message })
-      })
-    )
+  const notify = (value: A, progress: number) =>
+    progressToken === undefined
+      ? Effect.void
+      : Effect.flatMap(Effect.orDie(encode(value)), (message) =>
+          server.notifications["notifications/progress"]({ progressToken, progress, message })
+        )
+  return yield* Stream.runFoldEffect(
+    stream,
+    (): { readonly count: number; readonly last?: A } => ({ count: 0 }),
+    ({ count }, value) => Effect.as(notify(value, count + 1), { count: count + 1, last: value })
   )
-  return yield* Ref.get(summary)
 })
