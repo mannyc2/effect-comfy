@@ -83,6 +83,19 @@ export const SystemStats = Schema.Struct({
 export const Workflow = Schema.Record(Schema.String, Schema.Unknown)
 
 /**
+ * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,
+ * hyphenated form. Choosing it before sending makes queueing safe to retry,
+ * since a lost answer can be checked against the queue and history by id.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const PromptId = Schema.String.check(
+  Schema.isUUID(),
+  Schema.isLowercased({ message: "a prompt id must be a lowercase UUID" })
+)
+
+/**
  * The result of queueing a workflow.
  *
  * @since 0.0.0
@@ -115,12 +128,18 @@ export const GetSystemStats = Rpc.make("GetSystemStats", {
 export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
     workflow: Workflow,
-    front: Schema.optional(Schema.Boolean)
+    front: Schema.optional(Schema.Boolean),
+    promptId: Schema.optional(PromptId).annotate({
+      description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
+    })
   },
   success: QueuedPrompt,
   error: Schema.Union([ComfyRequestError, PromptValidationError])
 })
-  .annotate(OpenRpc.Description, "Queue a workflow (ComfyUI API format) and return its prompt id.")
+  .annotate(
+    OpenRpc.Description,
+    "Queue a workflow (ComfyUI API format) and return its prompt id. Pass the same promptId when retrying, so the workflow is queued once."
+  )
   .annotate(Tool.Destructive, false)
 
 /**

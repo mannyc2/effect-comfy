@@ -41,6 +41,7 @@
           "effect/http",
           "effect/cli",
           "effect/ai",
+          "effect/crypto",
           "effect/testing",
           "@effect/platform-node"
         ]

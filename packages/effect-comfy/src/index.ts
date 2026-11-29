@@ -21,4 +21,9 @@ export * as RpcCli from "./RpcCli.ts"
 /**
  * @since 0.0.0
  */
+export * as RpcGuards from "./RpcGuards.ts"
+
+/**
+ * @since 0.0.0
+ */
 export * as RpcMcp from "./RpcMcp.ts"

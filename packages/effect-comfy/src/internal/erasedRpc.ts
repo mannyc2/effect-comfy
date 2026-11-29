@@ -4,8 +4,23 @@
  * side; adapters re-check everything they read with `Schema`.
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Context, type Effect, Predicate, Schema, SchemaAST, Stream } from "effect"
+import { Array, Context, type Effect, Predicate, Schema, SchemaAST, Stream } from "effect"
+import type { Headers } from "effect/http"
 import { OpenRpc, type Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
+
+/**
+ * An adapter was built from names it cannot use: a procedure that is not in
+ * the group, a flag the CLI reserves, two flags or commands with one name, or
+ * an MCP tool name that is too long or taken twice.
+ */
+export class DefinitionError extends Schema.TaggedError<DefinitionError, { readonly brand: unique symbol }>()(
+  "DefinitionError",
+  { problems: Schema.Array(Schema.String) }
+) {
+  override get message(): string {
+    return Array.join(this.problems, "; ")
+  }
+}
 
 /**
  * A schema as the adapters use it, rebuilt from the procedure's AST. Adapters
@@ -41,7 +56,16 @@ export interface Procedure {
  * A client call with the types erased. Its error is `unknown` on purpose: the
  * adapters check it against the procedure's error schema at runtime.
  */
-export type Call = (tag: string, payload: unknown) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
+export type Call = (
+  tag: string,
+  payload: unknown,
+  options?: CallOptions
+) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
+
+/** Options for one call; the headers reach the server's RPC middleware. */
+export interface CallOptions {
+  readonly headers?: Headers.Input | undefined
+}
 
 const isRpcWithProps = (u: unknown): u is Rpc.AnyWithProps =>
   Predicate.hasProperty(u, "payloadSchema") &&
@@ -91,8 +115,32 @@ export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads taken from the same group
   client as unknown as Call
 
+/**
+ * The procedures named in `expose`, in group order. A name the group does not
+ * have is added to `problems`.
+ */
+export const exposed = (
+  all: ReadonlyArray<Procedure>,
+  expose: ReadonlyArray<string>,
+  problems: Array<string>
+): ReadonlyArray<Procedure> => {
+  const tags = new Set(Array.map(all, (procedure) => procedure.tag))
+  for (const tag of expose) {
+    if (!tags.has(tag)) {
+      problems.push(`"${tag}" is not a procedure of the group`)
+    }
+  }
+  const wanted = new Set(expose)
+  return Array.filter(all, (procedure) => wanted.has(procedure.tag))
+}
+
 /** Runs a call as a stream: a unary procedure yields one element. */
-export const callStream = (call: Call, tag: string, payload: unknown): Stream.Stream<unknown, unknown> => {
-  const result = call(tag, payload)
+export const callStream = (
+  call: Call,
+  tag: string,
+  payload: unknown,
+  options?: CallOptions
+): Stream.Stream<unknown, unknown> => {
+  const result = call(tag, payload, options)
   return Stream.isStream(result) ? result : Stream.fromEffect(result)
 }
