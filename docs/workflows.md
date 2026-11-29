@@ -1,0 +1,642 @@
+# Workflows: templates, a typed builder and saved workflows
+
+This is the design of three layers, all built now except where it says otherwise ("Before this
+work" says what there was to start from):
+
+1. **Templates:** take a workflow someone already made, set some of its inputs, run it.
+2. **A typed builder:** write a new workflow in TypeScript, with types generated from a server's
+   `/object_info` (`comfy codegen`).
+3. **Saved workflows:** list, read and write the workflows ComfyUI keeps in its user data, and
+   run them, which needs a converter from the editor's format to the API format.
+
+The ComfyUI facts below were checked against ComfyUI 0.46.0 (`server.py`, `execution.py`,
+`app/user_manager.py`, `comfy_api/latest/_io.py`) and ComfyUI_frontend `main` (late November
+2026: `packages/graph-model/src/workflowSchema.ts`, `src/utils/executionUtil.ts`,
+`src/lib/litegraph/src/subgraph/ExecutableNodeDTO.ts`). Points marked **(inferred)** are a
+reading of the code, not something it states.
+
+## Before this work
+
+- `ComfyRpcs.Workflow` is `Schema.Record(Schema.String, Schema.Unknown)`: an API-format workflow,
+  passed through untouched. ComfyUI validates it.
+- `Run` and `QueuePrompt` take `{ workflow, front?, promptId?, previews? }`. `Run` streams
+  `RunEvent`s and ends with `Succeeded`, whose `outputs` are keyed by node id.
+- `comfy run workflow.json [--front] [--out dir]` reads the file with
+  `Argument.FileSchema(..., ComfyRpcs.Workflow)` and sends it as is. There is no way to change an
+  input, so every variation needs its own exported file.
+- An editor-format file (what File → Save writes) also decodes as a `Record`, so it reaches
+  ComfyUI, which rejects it: its top-level keys (`nodes`, `links`, ...) have no `class_type`, so
+  validation fails with `missing_node_type` **(inferred)**.
+- `GetObjectInfo` returns `NodeDefinition`s, but `NodeDefinition` keeps each input spec as
+  `unknown` and leaves out `input_order`, `python_module` and `output_is_list`.
+- `UploadImage` exists, so a run can upload its own input images.
+
+## What ComfyUI gives us
+
+### The API format (`POST /prompt`)
+
+```json
+{
+  "3": {
+    "class_type": "KSampler",
+    "inputs": { "seed": 42, "steps": 20, "model": ["4", 0], "positive": ["6", 0] },
+    "_meta": { "title": "KSampler" }
+  }
+}
+```
+
+- Node ids are strings (the object keys). A link is `[nodeId, outputIndex]`; any list is read as
+  a link, so a literal list value must be wrapped as `{ "__value__": [...] }`.
+- `_meta.title` is optional and only used in error messages. Execution ignores it.
+- A prompt needs at least one output node (`output_node: true`), or it fails with
+  `prompt_no_outputs`.
+- Validation coerces widget values with `int()`, `float()`, `str()` and `bool()`, checks `min` and
+  `max`, and checks combo values against the list. It walks the inputs the node class declares,
+  so an input name the class doesn't have is ignored without an error. hordelib's docs call this
+  out ("a typo like `denosie=` would ship"), and it is the main reason to validate templates
+  ourselves.
+- When some outputs fail validation and others pass, the prompt still queues, and the answer's
+  `node_errors` lists the failures. When all fail, the answer is a 400 with `node_errors` per
+  node (`value_not_in_list`, `value_bigger_than_max`, `required_input_missing`, ...).
+- `partial_execution_targets` (a list of output node ids) runs only those outputs.
+- `extra_data.extra_pnginfo.workflow` is how the editor's graph ends up in output PNGs. Save nodes
+  write both a `workflow` text chunk (editor format) and a `prompt` chunk (API format).
+
+### Node definitions (`GET /object_info`, `GET /object_info/{class}`)
+
+Each class has `input.{required, optional, hidden}`, `input_order`, `output`, `output_name`,
+`output_is_list`, `output_node`, `python_module`, `category`, `display_name`, `description` and a
+few flags. Nodes written against the V3 API send the same shape with `null` for unset fields, so
+our schema must allow `null` and missing keys alike. An unknown class gives `{}` with status 200,
+not a 404.
+
+An input spec is `[TYPE]` or `[TYPE, options]`:
+
+| Type                                | Options that matter                                                                 |
+| ----------------------------------- | ----------------------------------------------------------------------------------- |
+| `INT`                               | `default`, `min`, `max`, `step`, `control_after_generate`                           |
+| `FLOAT`                             | `default`, `min`, `max`, `step`, `round`                                            |
+| `STRING`                            | `default`, `multiline`, `dynamicPrompts`                                            |
+| `BOOLEAN`                           | `default`                                                                           |
+| `["a", "b", ...]` (old combo form)  | `default`, `image_upload`, `control_after_generate`                                 |
+| `COMBO` (V3 form)                   | `options: [...]`, `multiselect`, `control_after_generate`, `image_upload`, `remote` |
+| `MODEL`, `IMAGE`, `CLIP`, ...       | a link from another node's output of that type                                      |
+| `IMAGE,MASK`                        | a link from either type                                                             |
+| `*`                                 | a link from any type                                                                |
+| `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
+
+Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
+`display_name`. Hidden inputs are strings in V1 (`"prompt": "PROMPT"`) and one-element arrays in
+V3.
+
+There is no version, hash or ETag on `/object_info`. `/system_stats` gives `comfyui_version`,
+but custom nodes change definitions without changing it. Combo lists also include the server's
+model and image files, so the raw response changes whenever someone adds a model.
+
+### User data (`app/user_manager.py`)
+
+| Route                                     | What it does                                                                 |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| `GET /v2/userdata?path=workflows`         | Recursive listing: `[{ name, path, type, size?, modified? }]`, folders first |
+| `GET /userdata?dir=workflows&full_info=…` | Older listing: paths, or `{ path, size, modified, created }`                 |
+| `GET /userdata/{file}`                    | The file, or 404                                                             |
+| `POST /userdata/{file}?overwrite=false`   | Write the raw body atomically; 409 if it exists and `overwrite=false`        |
+| `POST /userdata/{file}/move/{dest}`       | Move; 404 if missing, 409 on conflict                                        |
+| `DELETE /userdata/{file}`                 | 204, or 404                                                                  |
+
+- `{file}` is one path segment, so `workflows/a.json` is sent as `workflows%2Fa.json`. The server
+  unquotes it and refuses paths outside the user's folder. A literal `%` must be sent as `%25`.
+- The user is `default` unless the server runs with `--multi-user`; then the `comfy-user` header
+  names a user id from `POST /users`. An unknown user is a 403 on `/v2/userdata` and an
+  unhandled error (500) elsewhere **(inferred)**.
+- `/v2/userdata` gives `modified` in seconds; `/userdata?full_info=true` gives milliseconds.
+- The server knows nothing about workflows. The editor saves them as `workflows/<name>.json` in
+  the **editor format**.
+- Every route also exists under `/api`.
+
+### The editor format
+
+What File → Save, the workflow browser, the template gallery and the `workflow` PNG chunk hold.
+
+- Version 0.4 (still what the editor writes for the root graph): `nodes`, `links` as tuples
+  `[id, fromNode, fromSlot, toNode, toSlot, type]`, `groups`, `extra`, `definitions?`.
+  Version 1: links as objects and a `state` block.
+- A node has `id` (a number), `type` (the class), `mode`, `inputs`, `outputs`, `properties` and
+  `widgets_values`. `title` appears only when it differs from the class's display name.
+- `widgets_values` is **positional**: one entry per widget, in the order the editor built them.
+  The editor on `main` now also writes `widgets_values_named`, but older files only have the
+  array, and some custom nodes write an object instead.
+- Subgraphs live in `definitions.subgraphs[]`. An instance node's `type` is the subgraph's UUID.
+- `mode` 2 is muted, 4 is bypassed.
+
+## One foundation: `NodeSpec`
+
+All three layers need to read input specs: templates to build parameter schemas, the converter to
+know which inputs are widgets and in what order, codegen to write types. So the first module is a
+decoder from `/object_info` to a normalized form, used by all three:
+
+```ts
+// packages/effect-comfy/src/workflow/NodeSpec.ts (sketch)
+export type InputSpec =
+  | { readonly _tag: "Link"; readonly types: ReadonlyArray<string> } // "*" for any
+  | {
+      readonly _tag: "Int"
+      readonly min?: number
+      readonly max?: number
+      readonly step?: number
+      readonly default?: number
+      readonly control: boolean
+    }
+  | {
+      readonly _tag: "Float"
+      readonly min?: number
+      readonly max?: number
+      readonly step?: number
+      readonly default?: number
+    }
+  | { readonly _tag: "String"; readonly multiline: boolean; readonly default?: string }
+  | { readonly _tag: "Boolean"; readonly default?: boolean }
+  | {
+      readonly _tag: "Combo"
+      readonly options: ReadonlyArray<string | number>
+      readonly upload?: "image" | "video" | "audio"
+      readonly control: boolean
+    }
+  | { readonly _tag: "Dynamic"; readonly type: string } // COMFY_*_V3: not settable in v1
+  | { readonly _tag: "Unknown"; readonly type: string } // a custom widget type we don't model
+
+export interface NodeSpec {
+  readonly classType: string
+  readonly displayName: string
+  readonly module: string
+  readonly outputNode: boolean
+  readonly inputs: ReadonlyArray<{
+    readonly name: string
+    readonly required: boolean
+    readonly forceInput: boolean
+    readonly spec: InputSpec
+  }> // in input_order
+  readonly outputs: ReadonlyArray<{ readonly name: string; readonly type: string; readonly isList: boolean }>
+}
+```
+
+- It is decoded with `Schema` from the raw `NodeDefinition` (which grows `input_order`,
+  `python_module`, `output_is_list` and nullable fields), accepting both combo forms and both
+  hidden-input forms.
+- `NodeSpec.inputSchema(spec)` turns one `InputSpec` into an Effect `Schema`:
+  `Int` becomes `Schema.Int` with range checks, `Float` becomes `Schema.Finite` with range
+  checks, `Combo` becomes `Schema.Literals(options)`, `Link` and `Dynamic` are not settable.
+  `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
+- It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
+  ourselves.
+
+## Layer 1: templates
+
+A template is an API-format workflow plus a way to name and set some of its inputs. It stays a
+valid ComfyUI workflow: no placeholders such as `PARAM_PROMPT` in the JSON, so the same file still
+opens in the editor and runs unchanged.
+
+### Where a template comes from
+
+```ts
+TemplateSource = TaggedUnion({
+  Inline: { workflow: Workflow }, // either format, from a file or the caller
+  Saved: { path: WorkflowPath }, // workflows/<path> in user data
+  Gallery: { name: GalleryName, module: optional(GalleryName) } // a gallery template
+})
+```
+
+The CLI reads files itself and sends `Inline`: a `.json` in either format, or a PNG, whose `prompt`
+chunk already is API format, so `comfy run output.png --set seed=7` reruns a result without any
+conversion. `saved:<path>` and `gallery:[<module>/]<name>` send the other two sources. The server
+converts editor-format workflows, so every surface gets the same result.
+
+### Naming inputs
+
+Every settable input has one canonical address, `<nodeId>.<input>`, such as `6.text`. A caller
+can also use:
+
+- `<title>.<input>`, such as `Positive.text`, when exactly one node has that title. With two, the
+  call fails with the candidates. It never sets both (comfy_api_simplified sets every match, which
+  hides mistakes).
+- A name from the template's settings, such as `prompt` for `6.text`.
+
+Titles and input names can contain dots (dynamic V3 inputs are named `group.field`), so an
+address is resolved against the workflow, not split by syntax: every split point is tried, and
+exactly one must name a node and one of its inputs.
+
+Node ids break whenever a workflow is re-exported, which is why the docs and examples lead with
+titles: rename the nodes you want to set in the editor ("Positive", "Seed"), export, and the
+names survive edits.
+
+### Template settings (optional)
+
+```json
+{
+  "description": "Portrait in a fixed style",
+  "params": {
+    "prompt": { "input": "Positive.text", "description": "What to draw" },
+    "steps": { "input": "KSampler.steps", "default": 30 }
+  }
+}
+```
+
+Settings add names, descriptions and defaults on top of the workflow. They never limit what can
+be set: every input is settable by its address, and every value is checked against the server's
+`/object_info` whether or not it is declared. They are decoded with `Schema`; no logic lives in
+them.
+
+Where they live depends on the format. An editor-format workflow keeps them under one key,
+`extra["effect-comfy"]`, which ComfyUI keeps and ignores. In the API format every top-level key is
+a node, so there is no room: settings travel beside the workflow, as the `settings` field of the
+procedures below, and in the CLI as `portrait.template.json` next to `portrait.json`.
+
+### Checking a template
+
+`Template.make(workflow, specs, settings?)` needs no server: given the node specs, it returns
+either the template or **one** error listing **every** problem, so a broken template is fixed in
+one pass:
+
+- a node whose `class_type` the server doesn't have (custom node not installed);
+- an input name the class doesn't declare (the silent-drop case);
+- a settings entry that names no input, an ambiguous title, or a linked input, or a default that
+  fails its input's checks;
+- a current value that is out of range or not in a combo's list (a model file that isn't on this
+  server).
+
+```ts
+export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
+  problems: Schema.NonEmptyArray(Problem) // TaggedUnion, one sentence each from describeProblem
+}) {}
+```
+
+Each parameter carries its address, the other names it answers to, its title, class, current
+value (the default) and its `InputSpec`, from which `NodeSpec.valueSchema` gives the schema a value
+must pass. Outputs are the workflow's output nodes, with id and title. `Template.describe` drops
+the workflow, which the caller already has, and is what `DescribeTemplate` returns.
+
+### Setting values and running
+
+`Template.apply(template, params, options?)` decodes each value with that parameter's schema and
+returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, before anything is
+queued.
+
+Three inputs need more than a value:
+
+- **Seeds.** An `Int` with `control_after_generate` is a seed. API format doesn't record whether
+  the editor would have randomized it, so the default is to keep the file's value, which keeps
+  runs reproducible; `randomizeSeeds: true` (`--randomize-seeds` in the CLI) draws new ones with Effect's `Random`, so tests can fix them. JavaScript
+  numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn seeds stay
+  below 2^53. A larger seed already in a file has lost precision when the JSON was parsed.
+- **Uploads.** A combo with `image_upload` (LoadImage's `image`) also accepts bytes. The handler
+  first checks every value with the given file names standing in, so nothing is uploaded for a
+  run that would be rejected. Then it uploads the files and sets the names the server answers
+  with (`apply`'s `uploaded` option), skipping the choice list, which was read before the upload.
+- **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
+  `partial_execution_targets`, so a template with a preview branch and a final save can run only
+  the save.
+
+The procedures, beside `Run` in `ComfyRpcs`:
+
+```ts
+export const DescribeTemplate = Rpc.make("DescribeTemplate", {
+  payload: { source: TemplateSource, settings: Schema.optional(TemplateSettings) },
+  success: Template.Description, // parameters and outputs
+  error: Schema.Union([TemplateInvalid, ComfyRequestError])
+}).annotate(Tool.Readonly, true)
+
+export const RunTemplate = Rpc.make("RunTemplate", {
+  payload: {
+    source: TemplateSource,
+    settings: Schema.optional(TemplateSettings),
+    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), // any name to value
+    uploads: Schema.optional(Schema.Record(Schema.String, Upload)), // any name to { filename, bytes }
+    randomizeSeeds: Schema.optional(Schema.Boolean),
+    outputs: Schema.optional(Schema.Array(Schema.String)),
+    front: Schema.optional(Schema.Boolean),
+    promptId: Schema.optional(PromptId),
+    previews: Schema.optional(Schema.Boolean)
+  },
+  success: RunEvent,
+  error: Schema.Union([TemplateInvalid, ...RunErrors]),
+  stream: true
+}).annotate(Tool.Destructive, false)
+```
+
+`RunTemplate` describes, applies, then runs exactly as `Run` does, with the same `RunEvent`s, the
+same retry-safe `promptId` and the same errors. It adds no event types: callers map node ids to
+titles with the outputs `DescribeTemplate` returns.
+
+### Node definitions, cached
+
+The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
+class, not the whole `/object_info` (which is large and lists every model file), and cache them
+in a `Cache` inside `ComfyHandlers`, not a new service. A class the server lacks is cached as
+absent; a failed fetch is not cached. The cache starts over when the WebSocket has reconnected
+since it was filled (`ComfyConnection.connects` counts connections without opening the socket),
+because a restarted server may have new custom nodes or models.
+
+### On each surface
+
+- **RPC and host:** the two procedures above. A remote client sends the workflow; the host
+  validates against its own server.
+- **CLI:** the hand-written `comfy run` covers both procedures. `RpcCli` derives no
+  `describe-template` or `run-template`, since their payload is a whole workflow, which is a file,
+  not a flag.
+
+  ```sh
+  comfy run portrait.json --set prompt="a cat in a hat" --set seed=7 --out ./images
+  comfy run portrait.json --set Positive.text="a cat" --upload LoadImage.image=./cat.png
+  comfy run portrait.json --only "Save Image"   # run one output and what it needs
+  comfy run output.png --randomize-seeds        # rerun a saved image with new seeds
+  comfy run portrait.json --params              # list the parameters, their types and values
+  ```
+
+  A plain `comfy run file` still sends the workflow as it is, through `Run`. Any template flag,
+  or a `<name>.template.json` beside the file (or `--settings file`), sends it through
+  `RunTemplate`, so every value is checked against the server first and every problem is printed
+  at once, as `TemplateInvalid` JSON on stderr. `--set` is `Flag.KeyValuePair("set")`. Its values
+  are strings, so `Template.valuesFromText` reads each by the type of the input its name means
+  (from `DescribeTemplate`): numbers for `Int` and `Float`, `true`/`false` for `Boolean`, the
+  matching choice for `Combo`, and the text itself otherwise. JSON-parsing every value would turn
+  the prompt `007` into `7`. A `.png` file is read by `PngMetadata.workflow`, from its `prompt`
+  chunk.
+
+- **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
+  first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on
+  the command line, through `TemplateTools.layer`, named after the file, whose input schema is the
+  template's parameters, so an agent sees `portrait({ prompt, seed })` instead of a workflow.
+  Per-template tools are opt-in: a file becomes a tool only when someone names it. They are
+  derived from `DescribeTemplate` when the server starts: a template with declared `params` shows
+  those as the tool's inputs, one without shows every settable input, each typed and ranged as the
+  server's node definition says, and optional when it has a value. Seeds the call leaves out are
+  drawn anew, as the editor does after each run. The tools are passed to `McpServer.layerStdio`
+  as `registrations`, so they are listed before the first request; registering later would race
+  the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a template tool returns
+  `{ count, last }`, so the agent gets `Succeeded` and its outputs.
+- **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
+  `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
+
+## Layer 2: a typed builder
+
+For writing new workflows in TypeScript with the compiler checking links and values. It produces
+an API-format `Workflow`, so everything in layer 1 (validation against the live server, running)
+applies to its output unchanged.
+
+### `comfy codegen`
+
+```sh
+COMFYUI_URL=http://gpu:8188 comfy codegen --out src/comfy-nodes.ts
+comfy codegen --out src/comfy-nodes.ts --check        # fail if the server's nodes changed
+comfy codegen --out src/comfy-nodes.ts --module nodes --module comfyui-kjnodes
+comfy codegen --out test/nodes.ts --import ../src/graph/index.ts   # where `Graph` comes from
+```
+
+It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
+the classes with `NodeSpec`, and writes one module (`NodeCodegen.generate`): one `Graph.node` per
+class, in plain data, with the class's description and each input's tooltip as doc comments so
+an editor shows them on hover. The module is generated code the caller commits. `--module` keeps the classes
+of the `python_module`s named: an exact name (`nodes`), a dotted prefix (`comfy_extras`), or a
+custom node package's folder (`comfyui-kjnodes` for `custom_nodes.comfyui-kjnodes`).
+
+```ts
+// generated
+import { Graph } from "effect-comfy/graph"
+
+export const KSampler = Graph.node("KSampler", {
+  inputs: {
+    model: Graph.link("MODEL"),
+    seed: Graph.int({ default: 0, min: 0, max: 18446744073709552000, control: true }),
+    steps: Graph.int({ default: 20, min: 1, max: 10000 }),
+    sampler_name: Graph.combo(["euler", "euler_ancestral", "dpmpp_2m" /* ... */], { default: "euler" }),
+    positive: Graph.link("CONDITIONING")
+  },
+  outputs: [["LATENT", "LATENT"]]
+})
+export const CheckpointLoaderSimple = Graph.node("CheckpointLoaderSimple", {
+  title: "Load Checkpoint",
+  inputs: { ckpt_name: Graph.file() },
+  outputs: [
+    ["MODEL", "MODEL"],
+    ["CLIP", "CLIP"],
+    ["VAE", "VAE"]
+  ]
+})
+```
+
+```ts
+// user code
+const workflow = Graph.build((graph) => {
+  const ckpt = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "sd_xl_base_1.0.safetensors" })
+  const positive = graph.add(Nodes.CLIPTextEncode, { text: "a cat", clip: ckpt.CLIP })
+  const latent = graph.add(Nodes.KSampler, { model: ckpt.MODEL, positive, steps: 30 /* ... */ })
+  graph.add(
+    Nodes.SaveImage,
+    { images: graph.add(Nodes.VAEDecode, { samples: latent, vae: ckpt.VAE }), filename_prefix: "cat" },
+    { title: "Save" }
+  )
+})
+```
+
+- **Links are typed.** An output is an `Output<"MODEL">`; a `Graph.link("MODEL")` input accepts
+  only that, `Graph.link("IMAGE", "MASK")` either, `Graph.link("*")` any. A node with one output
+  can be passed directly; a node with several is not itself an output.
+- **Values are typed loosely and checked at run time.** `int` and `float` are `number` in the
+  types; ranges are checked by the same schemas as templates when the workflow is run (or
+  described) against the live server. Combos with a fixed list (samplers, schedulers) become
+  string-literal unions. Combos that list server files (`Graph.file`: anything with an upload
+  option, an empty list, or values that look like file names) become `string`, because baking a
+  server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
+  does the former and that is its main weakness. A value input also takes an output of its type,
+  for a value another node computes.
+- **Defaults.** An input with a default can be left out or given as `undefined`; `Graph.build`
+  sends the default, as the editor would. A combo's default is its first option unless the server
+  names one. A value shown as a socket (`forceInput`) has no default.
+- **Escape hatch.** `graph.node("Any Class", inputs)` adds a node without generated types and
+  returns `.output(slot)`, for a class the generated file doesn't know yet.
+- **Names.** Class names that aren't identifiers (`Image Save|pysssss`), or that clash with
+  another export, are exported under a sanitized name and also by their real name
+  (`Nodes["Image Save|pysssss"]`). Class names are unique in ComfyUI, so a flat namespace is
+  enough. A repeated output name gets its slot (`IMAGE_1`).
+- **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
+  name, as `"values.value0"`, each a value or an output.
+- **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
+  `title` option, or the class's display name, in `_meta.title`, so the result is also a good
+  template.
+
+### Versioning
+
+The generated file ends with `generatedFrom`: `comfyui_version` from `/system_stats` and, per
+class, a hash of the declaration it generated. Since a file class's choices are not in the
+declaration, a new model on the server changes no hash. `comfy codegen --check` regenerates and
+fails with `Outdated`, naming the classes that changed, are new on the server and are gone from
+it, for CI. At run time a mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check,
+naming the node and input, so the generated types never become the only check.
+
+### Not built yet: `effect-comfy/nodes`
+
+Types for ComfyUI's core nodes were to ship as the subpath `effect-comfy/nodes`, generated by the
+same command against a pinned ComfyUI version. That needs a real `/object_info` from a stock
+ComfyUI, and the licence question under "Still to check" settled first. Until then, generate the
+core nodes too.
+
+## Layer 3: saved workflows
+
+### Procedures over user data
+
+| Procedure        | Route                                          | Annotation  | Errors                               |
+| ---------------- | ---------------------------------------------- | ----------- | ------------------------------------ |
+| `ListWorkflows`  | `GET /v2/userdata?path=workflows`              | readonly    | `ComfyRequestError`                  |
+| `GetWorkflow`    | `GET /userdata/workflows%2F{path}`             | readonly    | `WorkflowNotFound`                   |
+| `SaveWorkflow`   | `POST /userdata/workflows%2F{path}?overwrite=` | destructive | `WorkflowExists`                     |
+| `MoveWorkflow`   | `POST /userdata/.../move/...?overwrite=`       | destructive | `WorkflowNotFound`, `WorkflowExists` |
+| `DeleteWorkflow` | `DELETE /userdata/workflows%2F{path}`          | destructive | `WorkflowNotFound`                   |
+
+- Paths are relative to `workflows/` and encoded as one segment (`/` as `%2F`, `%` as `%25`).
+  `WorkflowPath` refuses `..`, absolute paths, files other than `.json`, and hidden files and
+  folders before anything is sent, so the error is ours and typed and the editor's own files
+  (its bookmarks in `.index.json`) are out of reach. `ListWorkflows` lists only paths it accepts.
+- `SaveWorkflow` and `MoveWorkflow` default to `overwrite: false`, where ComfyUI defaults to
+  `true`. Both are marked destructive because `overwrite: true` replaces a file; an MCP
+  annotation covers the whole tool, not one call. ComfyUI makes missing folders.
+- `GetWorkflow` returns the editor format, decoded with a loose `EditorWorkflow` schema
+  (versions 0.4 and 1, unknown keys kept), and `SaveWorkflow` sends it back as JSON.
+- These are about workflows, not a general user-data API: the editor keeps settings and other
+  files in the same folder, and an agent with a `DeleteUserData` tool could remove them.
+- For `--multi-user` servers, `ComfyConnection.layer` takes an optional `user` and sends it as the
+  `comfy-user` header with every request (ComfyUI reads it only on user-data routes); the CLI
+  reads it from `COMFYUI_USER`.
+
+### Converting the editor format to the API format
+
+Running a saved workflow, a gallery template or an editor-format file needs what the editor's
+`graphToPrompt` does, without a browser. It is a pure function:
+
+```ts
+EditorWorkflow.toApi(editor, specs): Effect<ApiWorkflow, ConversionFailed>
+```
+
+It needs `NodeSpec`s for every class in the file, and:
+
+1. **Widget order.** Widgets are the inputs that have a widget type and no `forceInput`, in
+   `input_order` order (required, then optional). `widgets_values` follows that order, with extra
+   entries the prompt never contains: one after an `INT` or `FLOAT` with `control_after_generate`
+   (and after an `INT` named `seed` or `noise_seed`), two after a combo with
+   `control_after_generate`, and an `upload` button value after an upload combo (so LoadImage
+   saves `["cat.png", "image"]`). Use `widgets_values_named` when present.
+2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
+   A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
+   when it serializes.
+3. **Virtual nodes.** Nodes that only exist in the editor go through a registry of handlers (below):
+   `Reroute` is followed through its input, `PrimitiveNode`'s value is pushed into the widgets it
+   feeds, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only.
+4. **Modes.** Drop muted nodes (mode 2); their consumers lose that input. Drop bypassed nodes
+   (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
+   match, else the first exact type match, else the first compatible one.
+5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
+   (`"12:5"`). An unlinked subgraph input takes the instance's promoted widget value.
+6. **Values.** Wrap list values as `{ "__value__": [...] }`. Titles go to `_meta.title`, falling
+   back to the class's display name.
+
+Not supported in the first version, each reported by name:
+
+- legacy group nodes (`extra.groupNodes`): the editor converts them to subgraphs on load, so
+  opening and saving the workflow fixes it;
+- values the editor computes at queue time: `{a|b}` choices in `dynamicPrompts` strings,
+  `%date%` in `filename_prefix`, and widgets with custom serialization (3D, webcam).
+
+**Virtual node handlers.** A handler says how one editor-only class resolves: which input an output
+reads from, or that the node disappears. The handlers are a `Context.Reference` with the built-ins
+as its default (Reroute, PrimitiveNode, Note, MarkdownNote, and KJNodes' `GetNode` and `SetNode`,
+which pair by their name widget), so a caller adds one for another custom node by providing a
+layer, not by editing the converter. A class that is neither on the server nor in the registry
+still fails by name.
+
+`ConversionFailed` lists every unsupported node with its id, title and reason. comfy-cli's
+converter logs and skips nodes it can't convert, and the result then fails or, worse, runs a
+different graph; we refuse instead.
+
+**Testing.** Pairs of workflows, one in each format, covering each case above (control widgets,
+upload, Primitive, Reroute, mute, bypass, subgraph, nested subgraph, version 1 links,
+`widgets_values_named`), converted against the committed `/object_info` fixture and compared, plus
+one test per refusal. The pairs in `Samples` (`effect-comfy/testing`) are written by hand from the editor's
+behaviour; replacing them with Save and Export (API) of the same graphs from a real ComfyUI is
+still to do. The frontend's code and test fixtures are GPL-3.0 and comfy-cli's converter is GPL
+too, so we implement from their behaviour and make our own fixtures, without copying.
+
+With the converter, `TemplateSource.Saved` and `TemplateSource.Gallery` work, and `comfy run`
+accepts editor-format files. The gallery is `GET /templates/index.json` and `/templates/{name}.json`
+(ComfyUI's own), plus `GET /api/workflow_templates` and `/api/workflow_templates/{module}/{name}.json`
+(custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both; a
+server without the templates package has an empty gallery.
+
+### Template settings in saved workflows
+
+The editor keeps unknown keys under `extra`, so a saved workflow carries its settings as
+`extra["effect-comfy"]` and needs no file beside it. Whether the editor keeps that key through a load
+and save needs checking in a real editor **(inferred from the schema's `passthrough`)**.
+
+## Recommended build order
+
+1. **`NodeSpec` and the template core.** The decoder, parameter schemas, address resolution,
+   `describe` and `apply`, all pure, tested against a committed `/object_info` fixture. Widen
+   `NodeDefinition` to the fields above. Done.
+2. **Templates everywhere.** `DescribeTemplate` and `RunTemplate` with the per-class spec cache,
+   uploads and seeds; `comfy run --set/--upload/--params`; PNG `prompt` chunks; then
+   `comfy mcp portrait.json`. Done.
+3. **Saved workflows, read-only, and the converter.** `ListWorkflows`, `GetWorkflow`,
+   `EditorWorkflow.toApi` with its fixture pairs, then the `Saved` and `Gallery` sources and
+   `ListTemplates`. Done.
+4. **Saved workflow writes.** `SaveWorkflow`, `MoveWorkflow`, `DeleteWorkflow`. Done.
+5. **`comfy codegen` and the builder,** on top of `NodeSpec` and the layer 1 check. Done, except
+   shipping `effect-comfy/nodes`.
+
+The builder comes last, not second, for two reasons. It depends on everything in step 1 (it is
+the same spec decoder and the same run-time check, plus a code generator), so building it second
+saves nothing. And templates and saved workflows serve every surface (CLI, MCP, console) with the
+workflows people already make in the editor, while the builder serves only people writing new
+graphs in TypeScript. If that is the main use, steps 3 to 5 can swap.
+
+## Decisions
+
+The design questions were settled on these lines: be ambitious, but never at the cost of
+maintainability, readability or Effect's conventions.
+
+1. **Naming.** Every input is settable by default and always validated against `/object_info`.
+   Declared settings add names, aliases, defaults and descriptions on top.
+2. **Seeds.** Kept as in the file by default, so runs are reproducible; `randomizeSeeds` and
+   `--randomize-seeds` opt in to new ones.
+3. **Converter scope.** Subgraphs are in the first version. Editor-only nodes go through the
+   handler registry, with KJNodes' Get/Set as a built-in handler; unknown nodes fail by name.
+4. **Node types.** Types for ComfyUI's core nodes are to ship as `effect-comfy/nodes`, generated
+   by `comfy codegen` against a pinned ComfyUI version recorded in the file (not built yet). Users
+   regenerate per server for custom nodes.
+5. **Multi-user.** An optional `user` on the connection, sent as `comfy-user` with every request.
+6. **Settings in ComfyUI's files.** Under one namespaced key, `extra["effect-comfy"]`, which
+   ComfyUI keeps and ignores.
+7. **Per-template MCP tools.** Yes, opt-in by naming the workflow files (`comfy mcp a.json`),
+   derived from `DescribeTemplate`.
+
+Still to check before the step that needs it:
+
+- that the editor keeps `extra["effect-comfy"]` through a load and save (step 3);
+- that shipping types generated from ComfyUI's node definitions is compatible with ComfyUI's
+  GPL-3.0 licence (step 5, before `effect-comfy/nodes`). Files that `comfy codegen` writes carry
+  each class's description and each input's tooltip as doc comments, read from the user's own
+  server into the user's own project; a shipped `effect-comfy/nodes` would carry ComfyUI's text,
+  which is part of this question. The repository's fixtures use made-up text.
+
+## Prior art
+
+- **Addressing by title:** comfy_api_simplified (sets every match), hordelib (titles as the
+  namespace, every binding audited against the node's real inputs; the model for our check).
+- **Slots and templates:** comfy-cli's `comfy workflow slots` / `set-slot` / `run-template` and
+  Comfy-Org's comfy-mcp `list_workflow_slots`; artokun's comfyui-mcp `template_schema` and dry-run
+  validation.
+- **Typed builders:** @saintno/comfyui-sdk's `cfli codegen` (typed links and combos, no ranges,
+  model lists in types), @stable-canvas/comfyui-client (a fixed snapshot), ComfyScript (stubs and
+  enums generated from the live server, and a transpiler from both formats to code).
+- **Converters:** comfy-cli's `workflow_to_api.py` (the most complete headless one; GPL), and the
+  frontend's `graphToPrompt` and `ExecutableNodeDTO`, which are the reference behaviour.
+- **MCP:** joenorton's comfyui-mcp-server (one tool per workflow file, but placeholders in the
+  JSON), Comfy-Org's comfy-mcp (spend confirmation for paid API nodes).

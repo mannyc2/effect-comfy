@@ -5,7 +5,7 @@
     "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
   ],
   "plugins": ["typescript", "import", "unicorn", "oxc", "promise", "node", "vitest"],
-  "jsPlugins": ["oxlint-plugin-effect/plugin"],
+  "jsPlugins": ["oxlint-plugin-effect/plugin", "./scripts/lint/plugin.ts"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -32,6 +32,15 @@
       }
     ],
     "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "minimumDescriptionLength": 10
+      }
+    ],
     "typescript/no-floating-promises": "error",
     "typescript/no-unused-vars": [
       "error",
@@ -55,7 +64,11 @@
     "effect/noEagerAcquire": "error",
     "effect/noUnboundedConcurrency": "error",
     "effect/noUnboundedRetry": "error",
-    "effect/noRunCollectOnUnboundedStream": "error"
+    "effect/noRunCollectOnUnboundedStream": "error",
+    "effect/noEffectDo": "error",
+    "effect/noEffectBind": "error",
+    "effect/noNestedEffectGen": "error",
+    "effect-comfy/no-point-free": "error"
   },
   "overrides": [
     {
@@ -68,6 +81,170 @@
               {
                 "group": ["**/apps/**"],
                 "message": "Packages are libraries; apps depend on packages, never the other way round."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/*.ts", "packages/effect-comfy/src/internal/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": ["**/graph/**", "**/cli/**", "**/mcp/**"],
+                "message": "The client does not depend on effect-comfy/graph, /cli or /mcp."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/graph/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/Comfy*.ts",
+                  "**/Rpc*.ts",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/internal/erasedRpc.ts",
+                  "**/internal/files.ts",
+                  "**/internal/follow.ts",
+                  "**/internal/http.ts",
+                  "**/internal/inProcess.ts",
+                  "**/internal/prompts.ts",
+                  "**/internal/random.ts",
+                  "**/internal/templates.ts",
+                  "**/internal/wire.ts",
+                  "effect/http",
+                  "effect/rpc",
+                  "effect/socket",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/workflow and effect-comfy/graph are pure: no client, no network, no platform."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/workflow/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/Comfy*.ts",
+                  "**/Rpc*.ts",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/internal/erasedRpc.ts",
+                  "**/internal/files.ts",
+                  "**/internal/follow.ts",
+                  "**/internal/http.ts",
+                  "**/internal/inProcess.ts",
+                  "**/internal/prompts.ts",
+                  "**/internal/random.ts",
+                  "**/internal/templates.ts",
+                  "**/internal/wire.ts",
+                  "effect/http",
+                  "effect/rpc",
+                  "effect/socket",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/workflow and effect-comfy/graph are pure: no client, no network, no platform."
+              },
+              {
+                "group": ["**/graph/**"],
+                "message": "effect-comfy/workflow does not depend on effect-comfy/graph; graph builds on workflow."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/testing/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/packages/**"],
+                "message": "Apps import a package by its entry points (effect-comfy, effect-comfy/workflow, ...), never its files."
               }
             ]
           }

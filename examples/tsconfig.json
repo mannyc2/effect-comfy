@@ -1,0 +1,15 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    "rootDir": ".",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false,
+    "tsBuildInfoFile": "${configDir}/../node_modules/.cache/tsconfig.examples.tsbuildinfo"
+  },
+  "references": [{ "path": "../packages/effect-comfy" }],
+  "include": ["src", "test", "vitest.config.ts"]
+}

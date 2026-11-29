@@ -1,0 +1,388 @@
+# Architecture: one contract, many surfaces
+
+Status: implemented in `packages/effect-comfy` (the contract, the client over ComfyUI's REST API and
+WebSocket, the handlers, the host) and `apps/cli` (the `comfy` command), tested against a fake
+ComfyUI that replays ComfyUI's message shapes. Not built yet: the `Events` stream, the host's image
+route, reactivity keys and the `PromptState` reducer (see [effect-ui-plan.md](effect-ui-plan.md)).
+Everything here was checked against the vendored Effect source at `repos/effect` (effect@4.1.7) and
+ComfyUI's source at commit `892d255`.
+
+## The idea
+
+Define each ComfyUI operation once, as an Effect RPC (`Rpc.make` with payload, success and error
+schemas), and derive every way of calling it from that definition:
+
+```
+                         ComfyRpcs (RpcGroup: schemas + annotations)
+                                        │
+             ┌──────────────────────────┼───────────────────────────┐
+             │                          │                           │
+     ComfyHandlers (REST + WS      RpcClient (any transport)    OpenRpc.fromRpcGroup
+     calls to a ComfyUI server)         │                       (spec for non-TS clients)
+             │             ┌────────────┼─────────────┬─────────────────┐
+             │          in-process   HTTP / WS     RpcCli.make      RpcMcp.layer
+             │          RpcTest /    to a host     (CLI)            (MCP tools)
+             │          NoSerialization
+     RpcServer.layerHttp ── serves the same group to browsers (AtomRpc), workers, stdio
+```
+
+The CLI and the MCP server are _clients_ of the group, so each can either run the handlers
+in-process (talk to ComfyUI directly) or talk to a remote effect-comfy host. Which one is a layer
+choice, not a code change.
+
+## What the Effect pieces are (4.1.7)
+
+Effect 4 ships these inside the `effect` package itself; there is no separate `@effect/rpc`,
+`@effect/cli` or `@effect/ai` to install. All of them are marked `@stability unstable` (the
+`AgUi*` modules are `experimental`). The owner approved every unstable module, so
+`tsconfig.base.json` allows all of `effect`; experimental ones are still allowed by name.
+
+| Module                                                         | What it gives us                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `effect/rpc`                                                   | `Rpc`, `RpcGroup`, `RpcServer`, `RpcClient`, `RpcSerialization` (JSON, NDJSON, JSON-RPC, and a schema-driven binary format), `RpcTest` (in-memory client), `OpenRpc` (OpenRPC 1.3.2 document + `Description`/`Summary` annotations), `RpcWorker`. Transports: HTTP, WebSocket, sockets, stdio, workers. Streams are first class (`Rpc.make(..., { stream: true })`). |
+| `effect/cli`                                                   | `Command`, `Flag`, `Argument`; `Flag.withSchema` decodes a flag with any schema. No "command from schema" constructor.                                                                                                                                                                                                                                               |
+| `effect/ai`                                                    | `McpServer` (stdio and HTTP, protocol revisions 2024-11-05 through 2026-07-28), `Tool`/`Toolkit` (tools are schema-defined; JSON Schema is generated), `McpTest`, plus `AgUi`/`AgUiServer` (Agent-User Interaction protocol over SSE). `McpServer` is itself built on `effect/rpc`.                                                                                  |
+| `effect/reactivity` + `@effect/atom-react` / `-vue` / `-solid` | `Atom`, `AsyncResult`, and `AtomRpc`: turns an RPC client into query and mutation atoms (streams become pull atoms), with reactivity keys for invalidation and hydration.                                                                                                                                                                                            |
+
+### What "Effect UI" is
+
+[Effect UI](https://ui.effect.website) (repo `Effect-TS/ui`) is the Effect team's own frontend
+framework, announced on November 26, 2026 and in public preview. What the launch article says
+(I have read the article, not the source):
+
+- **Elm Architecture on Effect.** Components (`Html.component`) have a model, messages
+  (`UiSchema.TaggedEnum`), commands and subscriptions. It has its own renderer (not React), no
+  third-party runtime dependencies, and a headless component kit (`@effect/ui-kit`).
+- **One component tree, several hosts:** browser DOM, server HTML (SSR through a Vite plugin), an
+  in-memory test host, a terminal host (`@effect/ui-opentui`) and React Native views without React
+  (`@effect/ui-native`).
+- **Data through queries.** `Query.Service` and `Query.StreamService` declare a named query with
+  `args`, `success` and `error` schemas plus caching options (`staleTime`, `debounce`, polling,
+  refetch on focus and reconnect), implemented with `toLayer`. Results are `AsyncResult` from
+  `effect/reactivity`.
+- **Devtools with an MCP server**, so an agent can read a running app's message log and state.
+- **Not on npm yet** (snapshot builds from pkg.pr.new only). The site states no license and no
+  Effect version (its docs link points at Effect v4). It lists RPC as a planned integration; today
+  it names a shared `HttpApi` for server rendering.
+
+What it changes here (the full plan is in [effect-ui-plan.md](effect-ui-plan.md)):
+
+- **Frontend: a consumer of the contract, not a replacement.** Queries and commands call
+  `ComfyClient`: `ComfyClient.layer` during server rendering, `ComfyClient.layerRemote` (RPC over
+  WebSocket) in the browser. Reads become `Query.Service`s, writes `Command.Service`s.
+- **Two contract additions.** A stream query must not queue work and must emit snapshots, so the
+  contract gains `WatchPrompt({ promptId })` and `QueueStatus` streams, and a pure `PromptState`
+  reducer folds events into snapshots. `Run` stays for the CLI and MCP.
+- **Terminal app.** The OpenTUI host makes an interactive terminal app practical. Views are per
+  host, so it shares queries, commands and reducers with the web app, not components. It is a
+  different tool from `RpcCli` (scriptable, JSON output), so the CLI verdict below stands.
+- **MCP: different job.** Effect UI's MCP server inspects a running UI; it does not expose
+  operations as tools. `RpcMcp` is still what turns the contract into tools.
+- **`AtomRpc` stays the option for React, Vue or Solid.** Both use `AsyncResult` and `Reactivity`
+  keys, so the same writes invalidate both.
+
+## Verdict on "CLI, MCP and any frontend for free"
+
+| Surface                          | Free?                                                                                                 | What it actually takes                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend host (HTTP / WebSocket) | **Yes.**                                                                                              | `RpcServer.layerHttp({ group, path, protocol: "websocket" })` + a serialization layer + a platform HTTP server. Browser side: `RpcClient` over `BrowserSocket` or `FetchHttpClient`, and `AtomRpc.Service` for React/Vue/Solid, or Effect UI queries and commands that call the client ([effect-ui-plan.md](effect-ui-plan.md)). Streams, typed errors, interrupts and tracing go over the wire unchanged. JSON-RPC serialization and `OpenRpc.fromRpcGroup` cover non-TypeScript clients.          |
+| In-process library               | **Yes.**                                                                                              | `RpcTest.makeClient(group)` or `RpcClient.makeNoSerialization`.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| MCP server                       | **No, but one generic adapter (about 200 lines, plus a shared 150-line helper) gets you most of it.** | Effect has no `RpcGroup → Toolkit` bridge. `RpcMcp.layer` builds one `Tool.make` per procedure from its schemas and annotations and registers it with `McpServer.toolkit`. Gaps it has to fill: a procedure without payload needs `Tool.EmptyParams`; streams have no MCP equivalent (it runs the stream, sends each element as a progress notification, returns `{ count, last }`); binary results need an image content mapper (not in the PoC).                                                  |
+| CLI                              | **No, but the same kind of adapter (about 270 lines) gets you most of it.**                           | No schema-to-command derivation in `effect/cli`. `RpcCli.make` walks each payload struct: plain fields (string, number, boolean, literal) become `--flag value` decoded with `Schema.toCodecStringTree`; anything else takes JSON. Output is JSON (one line per element for streams). Good enough for scripting; a pleasant human CLI (positional arguments, `--front` as a bare boolean, progress bars, `--out file.png` for images) still needs per-command annotations or hand-written commands. |
+
+The adapters are generic over any `RpcGroup`; nothing in them is ComfyUI-specific.
+
+Caveats:
+
+- **Instability.** Every module above is `unstable` in 4.1.7. The package already pins `effect`
+  exactly; expect to touch the adapters on Effect upgrades.
+- **Type erasure inside the adapters.** They walk the group at runtime, so internally they treat
+  calls as `unknown` and re-check everything with the procedure's schemas. The one unchecked cast
+  is in `src/internal/erasedRpc.ts` and is documented there. Adapters only support schemas that need
+  no services to encode or decode.
+- **The contract imports `effect/ai`** for the MCP hint annotations (`Tool.Readonly`,
+  `Tool.Destructive`). If that coupling matters, we can define our own annotation keys and map them
+  in `RpcMcp`.
+- **Security.** A host exposes ComfyUI (which has no auth) to whoever reaches it. Before serving
+  anything beyond localhost, add `RpcGuards.BearerToken` and `RpcGuards.HideDefects` to the group
+  the host serves (see What is built). `ComfyHost` does this: every call needs the token.
+
+## Mapping ComfyUI onto an RpcGroup
+
+ComfyUI's API (also served under `/api/...`):
+
+| ComfyUI                                          | Procedure                                                                     | Notes                                                                       |
+| ------------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /system_stats`                              | `GetSystemStats`                                                              |                                                                             |
+| `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                               | big; MCP should get a summarised variant                                    |
+| `GET /models`, `/models/{folder}`, `/embeddings` | `ListModels({ folder? })`, `ListEmbeddings`                                   |                                                                             |
+| `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                | 400 → `PromptValidationError` with `nodeErrors`                             |
+| `GET /prompt`                                    | `GetQueueRemaining`                                                           |                                                                             |
+| `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                       |                                                                             |
+| `POST /interrupt`                                | `Interrupt({ promptId? })`                                                    | `Tool.Destructive`                                                          |
+| `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                  |                                                                             |
+| `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`       |                                                                             |
+| `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                           | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
+| `POST /upload/image`, `/upload/mask`             | `UploadImage({ file, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side                                               |
+| `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                             |                                                                             |
+
+### Streaming progress
+
+ComfyUI reports progress over one WebSocket per `clientId`: JSON messages (`status`,
+`execution_start`, `execution_cached`, `executing`, `progress`, `executed`, `execution_success`,
+`execution_error`, `execution_interrupted`, and `progress_state` on newer servers) plus binary
+frames for live previews (a 4-byte event type, then for previews a 4-byte image format and the
+image bytes).
+
+Two streaming procedures cover it:
+
+```ts
+const RunEvent = Schema.Union([
+  Schema.TaggedStruct("Queued", { promptId: Schema.String, number: Schema.Int }),
+  Schema.TaggedStruct("Started", { promptId: Schema.String }),
+  Schema.TaggedStruct("Cached", { nodes: Schema.Array(Schema.String) }),
+  Schema.TaggedStruct("Executing", { node: Schema.String }),
+  Schema.TaggedStruct("Progress", { node: Schema.String, value: Schema.Int, max: Schema.Int }),
+  Schema.TaggedStruct("Preview", { format: Schema.Literals(["jpeg", "png"]), image: Schema.Uint8Array }),
+  Schema.TaggedStruct("Executed", { node: Schema.String, output: NodeOutput }),
+  Schema.TaggedStruct("Succeeded", { outputs: Schema.Record(Schema.String, NodeOutput) })
+])
+
+// Queue a workflow and follow it to the end.
+Rpc.make("Run", {
+  payload: { workflow: Workflow, previews: Schema.optional(Schema.Boolean) },
+  success: RunEvent,
+  error: Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted]),
+  stream: true
+})
+
+// Every server event, for dashboards (queue size, other clients' runs).
+Rpc.make("Events", { success: ServerEvent, error: ComfyRequestError, stream: true })
+```
+
+How the handlers do it:
+
+- `ComfyConnection` owns one WebSocket (`effect/socket`) per client id, opened on first use. It
+  decodes frames with `Schema`, publishes them on a `PubSub`, and reconnects with backoff (100 ms
+  doubling, at most 5 s), publishing `Connected` each time. The `connectTimeout` and `reconnect`
+  options of `ComfyConnection.layer` change both.
+- Each retry has one owner: `ComfyConnection` reconnects the socket, queueing posts again only
+  after a lost answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing the
+  calls made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries, so
+  a caller that wraps a call in `Effect.retry` owns that retry.
+- A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
+  or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
+  `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
+  address and a host does not pass it to its callers.
+- `Run` owns the prompt it queues: when its stream stops before the prompt ends, a finalizer
+  takes the prompt off the queue (`POST /queue` with `delete`) or, once it runs, interrupts it
+  (`POST /interrupt` with its `prompt_id`). `WatchPrompt` leaves the prompt alone.
+- ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
+  connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
+  POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
+- The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
+  checking the queue and the history for that id: the workflow is queued once.
+- Events are read in batches. `executing` with no node (the end of a prompt), a reconnect, and,
+  for prompts another client queued, a `status` message lead to a `/history/{id}` check, which is
+  how `WatchPrompt` learns that a prompt it cannot see the events of has finished.
+- Binary previews of type 1 carry no prompt id and are given to the prompt that is executing; type
+  4 previews carry it.
+- Not done: interrupting a `Run` stream does not call `POST /interrupt`; ending the stream only
+  stops following the prompt.
+
+What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
+one JSON line per event; MCP sends each event as a progress notification and returns
+`{ count, last }`; a React component reads it as a pull atom via `AtomRpc`. Effect UI components watch
+`WatchPrompt` instead, since a query must not queue work (see effect-ui-plan.md).
+
+### Multiple ComfyUI servers
+
+Because the handlers are just a layer over `ComfyClient`, a host can serve several backends with
+`LayerMap` keyed by server name, or pick the least-loaded backend per `Run` from `GetQueue`. This
+is where a host earns its keep beyond what ComfyUI's own REST API already offers browsers.
+
+## Recommended layout
+
+This section is about modules. For folders and packages, see [repo-layout.md](repo-layout.md).
+
+The contract decides the operations; the client keeps its plain service API.
+
+- `ComfyRpcs` (contract): schemas, errors, `Rpc.make` definitions, annotations. No I/O.
+- `ComfyEvents`: the WebSocket messages as a `Schema` union, and the frame decoder.
+- `ComfyConnection` (service): ComfyUI's address, the client id, an `HttpClient` relative to the
+  server, and the event `PubSub`.
+- `ComfyHandlers`: `ComfyRpcs.toLayer`, one handler per procedure, over `ComfyConnection`.
+- `ComfyClient` (service): its shape is derived from the contract,
+  `RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof ComfyRpcs>>`, so signatures are never written
+  twice, and every layer fails only with the declared errors. Three layers provide it:
+  - `ComfyClient.layer`: the handlers in-process (`RpcTest.makeClient`), talking to ComfyUI
+    directly. This is what most library users want.
+  - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
+    so the client and a `ComfyHost` share one WebSocket and client id (what `comfy` does).
+  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
+    only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
+    a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect.
+- `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
+  behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`).
+- `RpcCli` (`effect-comfy/cli`), `RpcMcp` (`effect-comfy/mcp`): the generic adapters. They could
+  later move to their own package, since they work for any `RpcGroup`.
+- One binary, `comfy` in `apps/cli`, with `@effect/platform-node`: the derived subcommands, `run`,
+  `mcp` and `serve`. It is a private workspace package for now, so the library keeps `effect` as
+  its only peer dependency.
+
+## What we take from Alchemy
+
+Sources: `alchemy` 2.0.0-beta.87 (already our release tool, so its source is in `node_modules`)
+and `alchemy-run/alchemy` at `449ba5c` (November 28, 2026): the `apis/` and `domain/` docs, and
+`packages/domain/src/{Api,Cli,Ai,Http,EffectUI}.ts`.
+
+**What Alchemy does.** It has three ways to call a service. Plain functions that return an `Effect`
+or `Stream` serve internal calls, typed by the class and with no schema. Effect RPC (`RpcGroup`)
+serves trust boundaries with TypeScript callers. Effect `HttpApi` serves everyone else. Both
+schema'd kinds compile to an `HttpEffect` (`RpcServer.toHttpEffect`, `HttpRouter.toHttpEffect`)
+that the host returns as its `fetch`. A host is the only file that names a platform; the schema,
+domain types, handlers and client files don't. `@alchemy.run/domain` is the closest thing to our
+design. A `Domain.Api` lists what one kind of client may reach, and from that one value it derives a
+typed client (HTTP, WebSocket or in-process), `toCli`, `toToolkit` and `toMcp`, `toHttpApi` with an
+OpenAPI document, and `DomainEffectUI.make`, all on `effect/rpc`. That is our "one contract, many
+surfaces" idea, built by a team shipping it, so the direction holds. The details below are where
+it is ahead of our PoC.
+
+**Borrow** (items 1 to 7 are built, as What is built describes; item 8 waits for the
+Effect UI helper):
+
+1. **An `expose` list per surface.** `toCli`, `toMcp` and `toHttpApi` publish only the calls you
+   list, and naming a call the API lacks is a type error. Our adapters publish every procedure.
+   `RpcMcp.layer` should take an `expose` list before the contract grows `Interrupt`, `Free` or
+   `DeleteHistory`, so an agent gets those only on purpose. Alchemy also gives each audience its own
+   API over one model (customer and support). For us that is a smaller `RpcGroup` per audience,
+   once the host has auth.
+2. **Per-call `headers` on the adapters.** Each adapter takes an `Effect` that builds the headers
+   for every call. A CLI reads a token from config. The MCP tools default to the headers of the
+   current `HttpServerRequest`, so an MCP client's token reaches the host's auth middleware. This
+   is the client half of the `RpcMiddleware` auth noted under Caveats.
+3. **In-process calls still run the middleware.** `clientInProcess` serves the API in the same
+   process with every entry's middleware. A trusted caller, like a webhook, provides its own
+   middleware layer to that client only. Our in-process CLI and MCP should go through the host's
+   middleware, not around it.
+4. **CLI details.**
+   - `--json` takes the whole payload, and flags override its fields.
+   - The CLI refuses at build time a field whose flag is reserved (`json`, `help`, `version`,
+     `wizard`, `completions`, `log-level`) or two fields that kebab-case to the same flag.
+   - A rejection goes to stderr and exits 1 through an error whose `Runtime.errorReported` marker
+     is `false`, so `runMain` doesn't print it a second time. Our `ProcedureFailed` should do the
+     same.
+5. **MCP details.**
+   - Tool names are `<api>_<name>_<op>`, limited to `[A-Za-z0-9_-]`. A name over 64 characters, or
+     a duplicate, fails the layer.
+   - A success that isn't an object comes back as `{ value }`, because MCP's structured output must
+     be an object. `GetQueue` and the model lists will need this.
+   - Hints come from the kind of call: reads are read-only and idempotent, writes destructive. We
+     annotate each procedure by hand, which is fine while the contract is small.
+   - Alchemy leaves streams out of the tools. We keep progress notifications, because `Run` is the
+     operation people want.
+6. **Retry-safe writes.** A Domain command carries a client-made id, and a failure whose outcome is
+   unknown returns that id so the retry can't apply the write twice. ComfyUI's `POST /prompt` now
+   takes a client-chosen `prompt_id` (a lowercase UUID, in `server.py` on ComfyUI's main branch).
+   So `QueuePrompt` should take an optional `promptId` that the client fills from `Random`. After
+   an unknown outcome, look for that id in the queue and history before posting again.
+7. **No error text on the wire.** Alchemy's `Http.safeHttpEffect` answers a failure with Effect's
+   `causeResponse` and logs the cause on the server. Effect RPC encodes a defect's name and
+   message to the caller (`Schema.Defect`, no stack by default). A host reachable beyond
+   localhost should give its procedures a defect schema that drops the message, or catch defects
+   in middleware.
+8. **The Effect UI adapter's shape**, for the helper that [effect-ui-plan.md](effect-ui-plan.md)
+   defers: services derived per call, with per-command `invalidates`, `optimistic` and `writes` in
+   one config object.
+
+**Leave:**
+
+- **Schemaless RPC.** It suits calls between services you deploy together. Our handlers sit on
+  ComfyUI, an external server whose answers we parse anyway, and a schema decode costs nothing
+  next to an image generation.
+- **`toHttpApi` for now.** `OpenRpc.fromRpcGroup` already describes the contract for non-TypeScript
+  clients, and ComfyUI has its own REST API. Derive an `HttpApi` (errors with `httpApiStatus`) only
+  when someone needs `curl`-friendly endpoints.
+- **Alchemy's own wire protocol** (`/__rpc__/` and the envelopes in its `Rpc.ts`). It belongs to
+  its bindings; we use Effect RPC's.
+- **Its hosts** (Worker and Lambda classes, the Construction phase). Our host is a long-running
+  Node or Bun process. Alchemy stays the release tool, though it could deploy the host to Fly,
+  Railway or Hetzner later.
+- **A dependency on `@alchemy.run/domain`.** Its API sits over a domain-driven model (commands,
+  aggregates, views), not an arbitrary `RpcGroup`, and it is in beta. Its `Cli.ts` and `Ai.ts`
+  are good references for our adapters (Apache-2.0).
+
+## What is built
+
+Workflow templates, saved workflows and a typed builder are designed in
+[workflows.md](workflows.md), and built (its steps 1 to 5), except shipping core node types as
+`effect-comfy/nodes`.
+
+Paths are under `packages/effect-comfy/` unless they start with `apps/`. The root modules are the
+`effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
+`effect-comfy/graph`).
+
+- `src/ComfyRpcs.ts`: 27 procedures (the table above, without `GetQueueRemaining`, plus
+  `ListModelFolders`, `Run`, `WatchPrompt` and `QueueStatus`, and the template and saved
+  workflow procedures in [workflows.md](workflows.md)), annotated with
+  `OpenRpc.Description` and MCP hints. `QueuePrompt` and `Run` take an optional `promptId`, a
+  lowercase UUID (`PromptId`).
+- `src/ComfyError.ts`: the errors the procedures declare.
+- `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages and the connection, as
+  "How the handlers do it" describes.
+- `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket. `QueuePrompt`
+  and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
+  connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
+  and `/history/{id}` and post again only when the id is in neither.
+- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's two layers and the host.
+- `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
+  editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
+  `Template`.
+- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
+  (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
+  `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
+- `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
+  module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
+  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (prints a made-up
+  token unless `COMFY_HOST_TOKEN` sets one). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
+  sends every other command through a host instead.
+- `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
+  `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front true`, one
+  subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
+  flags override its fields. A reserved flag (`json`, `help`, `version`, `wizard`, `completions`,
+  `log-level`), two fields with one flag, two procedures with one command name, or an `expose`
+  entry the group lacks make every command die with a `DefinitionError`. `ProcedureFailed` sets
+  `Runtime.errorReported` to `false`. `headers` runs before every call. `RpcCli.subcommands` gives
+  the same commands without a root, to sit beside hand-written ones. An error from the server's
+  middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP).
+- `src/mcp/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in
+  `expose` as MCP tools. A tool is named after its procedure tag, with any character outside
+  `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
+  one group). A name over 64 characters, two tools with one name, or an `expose` entry the group
+  lacks fail the layer with a `DefinitionError`. A success that isn't an object comes back as
+  `{ value }`. By default each call forwards the MCP request's `authorization` header; `headers`
+  replaces that.
+- `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`)
+  fails a call without `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with
+  `layerHideDefects`) logs a defect with its cause and sends the caller `"Internal error"`. Add
+  them with `ComfyRpcs.middleware(...)`. `ComfyHandlers.layer` serves the guarded group too,
+  because handlers are keyed by tag, and `RpcTest.makeClient` runs the middleware in-process, so
+  the CLI and MCP don't go around it.
+- `src/testing/FakeComfy.ts` (`effect-comfy/testing`): a fake ComfyUI on the caller's HTTP server,
+  sending ComfyUI's WebSocket messages in ComfyUI's order and shapes, and serving the host at
+  `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.
+- `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
+  previews, a prompt another client queued), the reconnect, and the host with and without the
+  token.
+- `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
+  `serve` with a made-up and a configured token, `mcp` over stdio, and `Cli.layer` both ways.
+- `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
+  `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
+  and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost
+  in transit: a second POST with the same id); the bearer token check in-process and through the
+  CLI's and MCP's `headers`; `HideDefects`; the CLI's flags, `--json`, declared errors, `expose`
+  and reserved flags; the MCP tools (listing, hints, results, cleaned names, clashes); and a
+  streaming procedure through both.
+
+Not built yet: the WebSocket client and `Run`, binary results in the CLI and MCP, the host and
+browser wiring, and the binaries.

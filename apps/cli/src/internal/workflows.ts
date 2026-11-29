@@ -1,0 +1,88 @@
+/**
+ * Workflows as `run` and `mcp` take them: a file, `saved:<path>` or
+ * `gallery:<name>`.
+ */
+import { Effect, FileSystem, Option, Path, Schema, String } from "effect"
+import { Argument } from "effect/cli"
+import { ComfySchema } from "effect-comfy"
+import { type ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+
+// A workflow file in either format; the formats are told apart afterwards.
+const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
+const decodeGalleryName = Schema.decodeUnknownEffect(ComfySchema.GalleryName)
+const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template.Settings))
+
+// `saved:<path>`, and `gallery:<name>` or `gallery:<custom node>/<name>`.
+const savedReference = /^saved:(.*)$/s
+const galleryReference = /^gallery:(?:([^/]*)\/)?(.*)$/s
+
+/**
+ * A workflow as `run` and `mcp` take it, its name, its source for the
+ * template procedures, and its settings.
+ *
+ * - `saved:<path>`: a workflow saved in ComfyUI.
+ * - `gallery:<name>` or `gallery:<custom node>/<name>`: one from the
+ *   template gallery.
+ * - Anything else is a file: JSON in either format, or a PNG that ComfyUI
+ *   saved, which holds its workflow.
+ *
+ * Settings are the file given, or for a file `<name>.template.json` beside
+ * it when there is one; without either, a workflow in the editor's format
+ * uses its own. `api` is the workflow when it is a file in the API format,
+ * which `run` can queue as it is.
+ */
+export const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFile: Option.Option<string>) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const readSettings = (file: Option.Option<string>) =>
+    Option.match(file, {
+      onNone: () => Effect.undefined,
+      onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), (text) => decodeSettings(text))
+    })
+  const saved = String.match(savedReference)(reference)
+  if (Option.isSome(saved)) {
+    const file = yield* decodeWorkflowPath(saved.value[1])
+    return {
+      name: path.basename(file, path.extname(file)),
+      source: ComfySchema.TemplateSource.cases.Saved.make({ path: file }),
+      settings: yield* readSettings(settingsFile),
+      api: Option.none<ApiWorkflow.ApiWorkflow>()
+    }
+  }
+  const gallery = String.match(galleryReference)(reference)
+  if (Option.isSome(gallery)) {
+    const [, module, name] = gallery.value
+    const source = ComfySchema.TemplateSource.cases.Gallery.make({
+      name: yield* decodeGalleryName(name),
+      module: module === undefined ? undefined : yield* decodeGalleryName(module)
+    })
+    return {
+      name: source.name,
+      source,
+      settings: yield* readSettings(settingsFile),
+      api: Option.none<ApiWorkflow.ApiWorkflow>()
+    }
+  }
+  const extension = path.extname(reference)
+  const workflow =
+    String.toLowerCase(extension) === ".png"
+      ? yield* Effect.flatMap(fs.readFile(reference), (bytes) => PngMetadata.workflow(bytes))
+      : yield* Effect.flatMap(fs.readFileString(reference), (text) => decodeWorkflow(text))
+  const beside = path.join(path.dirname(reference), `${path.basename(reference, extension)}.template.json`)
+  const found = Option.isSome(settingsFile)
+    ? settingsFile
+    : (yield* fs.exists(beside))
+      ? Option.some(beside)
+      : Option.none<string>()
+  return {
+    name: path.basename(reference, extension),
+    source: ComfySchema.TemplateSource.cases.Inline.make({ workflow }),
+    settings: yield* readSettings(found),
+    api: EditorWorkflow.isEditorFormat(workflow) ? Option.none() : Option.some(workflow)
+  }
+})
+
+/** An argument that names a workflow, as `readTemplate` reads it. */
+export const workflowArgument = (name: string, description: string) =>
+  Argument.String(name).pipe(Argument.withDescription(description))

@@ -2,7 +2,7 @@
 
 A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](https://effect.website).
 
-> Early days: the package is a placeholder while the client is built. Nothing is published yet.
+> Early days: nothing is published yet.
 
 ## Packages
 
@@ -10,7 +10,34 @@ A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](
 | -------------- | ------------------------------------------------ | ----------------- |
 | `effect-comfy` | [packages/effect-comfy](./packages/effect-comfy) | not published yet |
 
-Usage is in the package's [README](./packages/effect-comfy/README.md).
+Usage is in the package's [README](./packages/effect-comfy/README.md), and runnable
+[examples](./examples/README.md) cover the common tasks, from a first image to testing your own
+code against a fake ComfyUI.
+
+## The `comfy` command
+
+`apps/cli` is a private workspace app for now. From a checkout:
+
+```sh
+bun run comfy --help
+bun run comfy get-queue
+bun run comfy run workflow.json --out ./images   # a workflow saved or exported from ComfyUI
+bun run comfy run saved:portraits/fox.json       # a workflow saved in ComfyUI
+bun run comfy run gallery:default                # a template from ComfyUI's gallery
+bun run comfy list-workflows                     # the workflows saved in ComfyUI
+bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --yes on commands that change data
+bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
+bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
+bun run comfy run workflow.json --params         # what --set can change
+bun run comfy codegen --out src/nodes.ts         # the server's node classes, for Graph.build
+bun run comfy mcp                                # MCP tools over stdio
+bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
+bun run comfy serve                              # RPC host on ws://127.0.0.1:8189/rpc
+```
+
+`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server, and `COMFYUI_USER` the
+user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
+`COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
 
 ## Development
 

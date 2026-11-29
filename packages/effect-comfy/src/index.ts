@@ -1,4 +1,58 @@
 /**
+ * A ComfyUI client: the connection, the operations as RPCs, and their
+ * handlers. The workflow formats are in `effect-comfy/workflow`, the typed
+ * builder in `effect-comfy/graph`, the CLI and MCP surfaces in
+ * `effect-comfy/cli` and `effect-comfy/mcp`, and a fake ComfyUI for tests in
+ * `effect-comfy/testing`.
+ *
+ * @since 0.0.0
+ */
+
+/**
  * @since 0.0.0
  */
 export * as ComfyClient from "./ComfyClient.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyConnection from "./ComfyConnection.ts"
+
+/**
+ * The errors ComfyUI operations fail with.
+ *
+ * @since 0.0.0
+ */
+export * as ComfyError from "./ComfyError.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyEvents from "./ComfyEvents.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyHandlers from "./ComfyHandlers.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyHost from "./ComfyHost.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyRpcs from "./ComfyRpcs.ts"
+
+/**
+ * The values ComfyUI operations take and return.
+ *
+ * @since 0.0.0
+ */
+export * as ComfySchema from "./ComfySchema.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as RpcGuards from "./RpcGuards.ts"

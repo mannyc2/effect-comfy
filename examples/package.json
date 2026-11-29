@@ -1,0 +1,16 @@
+{
+  "name": "effect-comfy-examples",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runnable examples of effect-comfy, type-checked and tested in CI",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "4.1.7",
+    "effect": "4.1.7",
+    "effect-comfy": "workspace:*"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.7"
+  }
+}

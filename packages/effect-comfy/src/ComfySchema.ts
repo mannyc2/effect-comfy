@@ -1,0 +1,469 @@
+/**
+ * The values ComfyUI operations take and return: the vocabulary `ComfyRpcs`
+ * is written in, with the errors in `ComfyError`.
+ *
+ * Field names follow ComfyUI where a value is ComfyUI's own document passed
+ * through (`SystemStats`, node outputs), and camelCase where
+ * the contract shapes the value itself.
+ *
+ * @since 0.0.0
+ */
+import { Array, Effect, Option, Record, Schema, Stream, String } from "effect"
+import { secureRandom } from "./internal/random.ts"
+
+// -----------------------------------------------------------------------------
+// Identifiers
+// -----------------------------------------------------------------------------
+
+/**
+ * The id ComfyUI gives a queued prompt. Branded, so a node id or a file name
+ * cannot be passed where a prompt id is expected.
+ *
+ * @since 0.0.0
+ * @category identifiers
+ */
+export const PromptId = Schema.String.pipe(Schema.brand("PromptId"))
+
+/**
+ * @since 0.0.0
+ * @category identifiers
+ */
+export type PromptId = typeof PromptId.Type
+
+/**
+ * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,
+ * hyphenated form. Choosing it before sending makes queueing safe to retry,
+ * since a lost answer can be checked against the queue and history by id.
+ * `randomPromptId` makes one.
+ *
+ * @since 0.0.0
+ * @category identifiers
+ */
+export const NewPromptId = Schema.String.check(
+  Schema.isUUID(),
+  Schema.isLowercased({ message: "a prompt id must be a lowercase UUID" })
+).pipe(Schema.brand("PromptId"))
+
+/**
+ * A new prompt id: a random UUID, from the provided `SecureRandom` or else
+ * the runtime's Web Crypto. Pass it to `Run` or `QueuePrompt` to know the id
+ * before the prompt is queued, such as to watch it from elsewhere.
+ *
+ * @since 0.0.0
+ * @category identifiers
+ */
+export const randomPromptId: Effect.Effect<PromptId> = Effect.flatMap(secureRandom, (random) =>
+  Effect.map(random.uuidV4(), (uuid) => NewPromptId.make(uuid))
+)
+
+// A relative path whose parts are names: no empty part, no `.` or `..`, no
+// backslash. ComfyUI refuses paths outside the user's folder too, but this
+// makes the mistake ours and typed.
+const isRelativePath = Schema.makeFilter<string>(
+  (path) =>
+    (!String.includes("\\")(path) &&
+      Array.every(String.split(path, "/"), (part) => part !== "" && part !== "." && part !== "..")) ||
+    "a relative path such as portraits/fox.json, without empty, . or .. parts"
+)
+
+// The files the editor lists as workflows: `.json`, not hidden. It keeps its
+// own files, such as its bookmarks in `.index.json`, hidden in the same folder.
+const isWorkflowFile = Schema.makeFilter<string>(
+  (path) =>
+    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), (part) => String.startsWith(".")(part))) ||
+    "a .json file, with no part starting with ."
+)
+
+/**
+ * A saved workflow's path, relative to the `workflows` folder of the user's
+ * data, such as `portraits/fox.json`: a `.json` file, as the editor saves
+ * them, and not hidden, so the editor's own files are out of reach. Branded,
+ * so a path reaches ComfyUI only once it has been checked.
+ *
+ * As with every Effect schema, `WorkflowPath.make("portraits/fox.json")`
+ * throws on a path that fails the checks, so keep it for paths written in
+ * the code. Check a path from elsewhere with `WorkflowPath.makeEffect`, which
+ * fails with the issue, `WorkflowPath.makeOption`, or
+ * `Schema.decodeUnknownEffect(WorkflowPath)`.
+ *
+ * @since 0.0.0
+ * @category identifiers
+ */
+export const WorkflowPath = Schema.String.check(isRelativePath, isWorkflowFile).pipe(Schema.brand("WorkflowPath"))
+
+/**
+ * @since 0.0.0
+ * @category identifiers
+ */
+export type WorkflowPath = typeof WorkflowPath.Type
+
+/**
+ * A name in the template gallery: a workflow's, or a custom node's. Branded
+ * like `WorkflowPath`.
+ *
+ * @since 0.0.0
+ * @category identifiers
+ */
+export const GalleryName = Schema.String.check(isRelativePath).pipe(Schema.brand("GalleryName"))
+
+/**
+ * @since 0.0.0
+ * @category identifiers
+ */
+export type GalleryName = typeof GalleryName.Type
+
+// -----------------------------------------------------------------------------
+// Models
+// -----------------------------------------------------------------------------
+
+/**
+ * A compute device as reported by `GET /system_stats`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Device = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
+  index: Schema.optional(Schema.NullOr(Schema.Finite)),
+  vram_total: Schema.Finite,
+  vram_free: Schema.Finite
+})
+
+/**
+ * The body of `GET /system_stats`, keeping ComfyUI's field names.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const SystemStats = Schema.Struct({
+  system: Schema.Struct({
+    os: Schema.String,
+    python_version: Schema.String,
+    comfyui_version: Schema.optional(Schema.String),
+    pytorch_version: Schema.optional(Schema.String),
+    ram_total: Schema.optional(Schema.Finite),
+    ram_free: Schema.optional(Schema.Finite)
+  }),
+  devices: Schema.Array(Device)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type SystemStats = typeof SystemStats.Type
+
+/**
+ * One of ComfyUI's file folders: where uploads go (`input`), where outputs
+ * go (`output`), or scratch space (`temp`).
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const FolderType = Schema.Literals(["input", "output", "temp"])
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type FolderType = typeof FolderType.Type
+
+/**
+ * Where ComfyUI keeps a file: the folder type, a subfolder and a file name.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const ImageRef = Schema.Struct({
+  filename: Schema.String,
+  subfolder: Schema.String,
+  type: FolderType
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type ImageRef = typeof ImageRef.Type
+
+/**
+ * What a node shows in the UI after it runs, as ComfyUI reports it: each key
+ * (`images`, `text`, `audio`, ...) maps to a list. An image entry is an
+ * `ImageRef`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const NodeOutput = Schema.Record(Schema.String, Schema.Array(Schema.Unknown))
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type NodeOutput = typeof NodeOutput.Type
+
+/**
+ * Every node's UI output from one prompt, by node id.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Outputs = Schema.Record(Schema.String, NodeOutput)
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Outputs = typeof Outputs.Type
+
+const decodeImage = Schema.decodeUnknownOption(ImageRef)
+
+/**
+ * Every image in a prompt's outputs, in node order: the `images` entries
+ * that are `ImageRef`s. Fetch one with `GetImage`.
+ *
+ * @since 0.0.0
+ * @category utils
+ */
+export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
+  Array.flatMap(Record.values(outputs), (output) =>
+    Array.getSomes(Array.map(output["images"] ?? [], (image) => decodeImage(image)))
+  )
+
+/**
+ * One prompt in the queue: its id, and the number that orders it. Queueing a
+ * workflow returns one.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const QueueEntry = Schema.Struct({
+  promptId: PromptId,
+  number: Schema.Finite
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type QueueEntry = typeof QueueEntry.Type
+
+/**
+ * The queue: the running prompt (ComfyUI runs one at a time) and the pending
+ * ones in the order they will run.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Queue = Schema.Struct({
+  running: Schema.Array(QueueEntry),
+  pending: Schema.Array(QueueEntry)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Queue = typeof Queue.Type
+
+/**
+ * What ComfyUI reports about a node that raised.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const NodeFailure = Schema.Struct({
+  nodeId: Schema.optional(Schema.String),
+  nodeType: Schema.optional(Schema.String),
+  exceptionType: Schema.optional(Schema.String),
+  message: Schema.String
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type NodeFailure = typeof NodeFailure.Type
+
+// What the history holds for every prompt that finished, however it ended.
+const finished = { promptId: PromptId, number: Schema.Finite, outputs: Outputs }
+
+/**
+ * A finished prompt from `GET /history`, by how it ended. `outputs` holds what
+ * the nodes that ran produced, also when the prompt did not succeed.
+ *
+ * - `Succeeded`: every node ran.
+ * - `Failed`: a node raised; the other fields are ComfyUI's report.
+ * - `Interrupted`: the prompt was interrupted, at `nodeId` when ComfyUI says.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const HistoryEntry = Schema.TaggedUnion({
+  Succeeded: finished,
+  Failed: { ...finished, ...NodeFailure.fields },
+  Interrupted: { ...finished, nodeId: Schema.optional(Schema.String) }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type HistoryEntry = typeof HistoryEntry.Type
+
+/**
+ * What happens to a prompt, from queueing to its outputs. `Run` and
+ * `WatchPrompt` emit these and end with `Succeeded`, or fail with `RunFailed`
+ * or `RunInterrupted`.
+ *
+ * - `Queued`: in the queue under `number`.
+ * - `Started`: ComfyUI began running it.
+ * - `Cached`: these nodes' results came from the cache.
+ * - `Executing`: this node is running.
+ * - `Progress`: a node's progress bar, `value` of `max`.
+ * - `Preview`: a live preview image (only when asked for).
+ * - `Executed`: this node produced UI output.
+ * - `Succeeded`: the prompt finished; `outputs` is every node's UI output.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const RunEvent = Schema.TaggedUnion({
+  Queued: QueueEntry.fields,
+  Started: { promptId: PromptId },
+  Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
+  Executing: { promptId: PromptId, node: Schema.String },
+  Progress: {
+    promptId: PromptId,
+    node: Schema.NullOr(Schema.String),
+    value: Schema.Finite,
+    max: Schema.Finite
+  },
+  Preview: {
+    promptId: PromptId,
+    node: Schema.String,
+    format: Schema.Literals(["jpeg", "png"]),
+    image: Schema.Uint8Array
+  },
+  Executed: { promptId: PromptId, node: Schema.String, output: NodeOutput },
+  Succeeded: { promptId: PromptId, outputs: Outputs }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type RunEvent = typeof RunEvent.Type
+
+/**
+ * Runs a prompt's events to the end and returns its outputs, from the
+ * `Succeeded` event that ends a `Run`, `RunTemplate` or `WatchPrompt`
+ * stream. The stream's errors pass through; a stream that ends without
+ * `Succeeded`, such as one cut short with `Stream.take`, is a defect.
+ *
+ * ```ts
+ * const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
+ * const images = ComfySchema.imagesOf(outputs)
+ * ```
+ *
+ * @since 0.0.0
+ * @category utils
+ */
+export const outputsOf = <E, R>(events: Stream.Stream<RunEvent, E, R>): Effect.Effect<Outputs, E, R> =>
+  Effect.flatMap(
+    Stream.runLast(Stream.filter(events, RunEvent.guards.Succeeded)),
+    Option.match({
+      onNone: () => Effect.die("The run ended without a Succeeded event"),
+      onSome: (succeeded) => Effect.succeed(succeeded.outputs)
+    })
+  )
+
+/**
+ * A saved workflow. `modified` is when its file last changed.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const WorkflowEntry = Schema.Struct({
+  path: WorkflowPath,
+  size: Schema.optional(Schema.Finite),
+  modified: Schema.optional(Schema.DateTimeUtc)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type WorkflowEntry = typeof WorkflowEntry.Type
+
+/**
+ * A workflow in ComfyUI's template gallery.
+ *
+ * - `Builtin`: one of ComfyUI's own templates, which come in groups such as
+ *   "Basics", with a title and description.
+ * - `Custom`: an example a custom node ships, by the node's `module`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const GalleryEntry = Schema.TaggedUnion({
+  Builtin: {
+    name: GalleryName,
+    group: Schema.optional(Schema.String),
+    title: Schema.optional(Schema.String),
+    description: Schema.optional(Schema.String),
+    mediaType: Schema.optional(Schema.String)
+  },
+  Custom: { name: GalleryName, module: GalleryName }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type GalleryEntry = typeof GalleryEntry.Type
+
+/**
+ * Where a template's workflow comes from.
+ *
+ * - `Inline`: a workflow the caller sends, in either format.
+ * - `Saved`: a workflow saved in ComfyUI, by its path under `workflows`.
+ * - `Gallery`: a workflow from ComfyUI's template gallery, by its name, and
+ *   its `module` for one a custom node ships.
+ *
+ * A workflow in the editor's format is converted with
+ * `EditorWorkflow.toApi`, and its settings come from the workflow when the
+ * call gives none.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const TemplateSource = Schema.TaggedUnion({
+  Inline: { workflow: Schema.Record(Schema.String, Schema.Unknown) },
+  Saved: { path: WorkflowPath },
+  Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type TemplateSource = typeof TemplateSource.Type
+
+/**
+ * A file to upload for an input that takes one, such as LoadImage's `image`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Upload = Schema.Struct({
+  filename: Schema.String,
+  bytes: Schema.Uint8Array
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Upload = typeof Upload.Type

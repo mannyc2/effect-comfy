@@ -1,0 +1,219 @@
+/**
+ * The events ComfyUI sends over its WebSocket (`/ws?clientId=...`), decoded.
+ *
+ * ComfyUI sends JSON text frames `{ type, data }` and binary frames for
+ * preview images. `decodeFrame` turns one frame into a `ServerEvent`, or
+ * `None` for frames this client does not use (custom node events, unknown
+ * types, and previews without the prompt and node they belong to, which
+ * servers send when they do not support `featureFlags`). Shapes follow ComfyUI's `server.py`,
+ * `execution.py` and `main.py`; keys ComfyUI adds per workflow are ignored.
+ *
+ * `ExecutionBlocked` is ComfyUI's `execution_error` with the exception type
+ * `ExecutionBlocked`: an `ExecutionBlocker` reported a message, and the run
+ * carries on.
+ *
+ * Prompt events (`ExecutionStart` to `ExecutionInterrupted`) reach only the
+ * socket whose client id queued the prompt; `Status` goes to every socket.
+ * `Connected` is not ComfyUI's: the connection emits it each time the socket
+ * (re)connects, since events sent while it was down are lost.
+ *
+ * @since 0.0.0
+ */
+import { Option, Predicate, Schema, SchemaGetter } from "effect"
+import { NodeOutput, PromptId } from "./ComfySchema.ts"
+import { NullAsMissing } from "./internal/nullAsMissing.ts"
+
+// The node that raised, as ComfyUI reports it.
+const raised = {
+  promptId: PromptId,
+  nodeId: Schema.optional(Schema.String),
+  nodeType: Schema.optional(Schema.String),
+  message: Schema.String
+}
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export const ServerEvent = Schema.TaggedUnion({
+  Connected: {},
+  Status: { queueRemaining: Schema.Finite },
+  ExecutionStart: { promptId: PromptId },
+  ExecutionCached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
+  Executing: { promptId: Schema.optional(PromptId), node: Schema.NullOr(Schema.String) },
+  Progress: {
+    promptId: Schema.optional(PromptId),
+    node: Schema.NullOr(Schema.String),
+    value: Schema.Finite,
+    max: Schema.Finite
+  },
+  Preview: {
+    promptId: PromptId,
+    node: Schema.String,
+    format: Schema.Literals(["jpeg", "png"]),
+    image: Schema.Uint8Array
+  },
+  Executed: { promptId: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) },
+  ExecutionSuccess: { promptId: PromptId },
+  ExecutionError: { ...raised, exceptionType: Schema.String },
+  ExecutionBlocked: raised,
+  ExecutionInterrupted: { promptId: PromptId, nodeId: Schema.optional(Schema.String) }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type ServerEvent = typeof ServerEvent.Type
+
+/**
+ * The message a client sends first, so previews arrive with the prompt and
+ * node they belong to (binary type 4 instead of 1).
+ *
+ * @since 0.0.0
+ * @category constants
+ */
+export const featureFlags = '{"type":"feature_flags","data":{"supports_preview_metadata":true}}'
+
+// The exception type of an `ExecutionBlocker`'s message, which does not end the run.
+const BLOCKED = "ExecutionBlocked"
+
+// One kind of text message, `{ type, data }`, decoded into its `ServerEvent`.
+// Events are only read from ComfyUI, never sent, so encoding is forbidden.
+const message = <const Type extends string, Data>(
+  type: Type,
+  data: Schema.Codec<Data, unknown>,
+  toEvent: (data: Data) => ServerEvent
+) =>
+  Schema.Struct({ type: Schema.Literal(type), data }).pipe(
+    Schema.decodeTo(Schema.toType(ServerEvent), {
+      decode: SchemaGetter.transform((decoded) => toEvent(decoded.data)),
+      encode: SchemaGetter.forbidden(() => "ComfyUI's events are only decoded")
+    })
+  )
+
+const PromptOnly = Schema.Struct({ prompt_id: PromptId })
+
+// A text frame of a kind this client uses. Anything else fails to decode and is skipped.
+const TextFrame = Schema.fromJsonString(
+  Schema.Union([
+    message(
+      "status",
+      Schema.Struct({ status: Schema.Struct({ exec_info: Schema.Struct({ queue_remaining: Schema.Finite }) }) }),
+      (data) => ServerEvent.cases.Status.make({ queueRemaining: data.status.exec_info.queue_remaining })
+    ),
+    message("execution_start", PromptOnly, (data) =>
+      ServerEvent.cases.ExecutionStart.make({ promptId: data.prompt_id })
+    ),
+    message("execution_cached", Schema.Struct({ prompt_id: PromptId, nodes: Schema.Array(Schema.String) }), (data) =>
+      ServerEvent.cases.ExecutionCached.make({ promptId: data.prompt_id, nodes: data.nodes })
+    ),
+    message(
+      "executing",
+      Schema.Struct({ prompt_id: Schema.optional(PromptId), node: Schema.NullOr(Schema.String) }),
+      (data) => ServerEvent.cases.Executing.make({ promptId: data.prompt_id, node: data.node })
+    ),
+    message(
+      "progress",
+      Schema.Struct({
+        prompt_id: Schema.optional(PromptId),
+        node: Schema.optional(Schema.NullOr(Schema.String)),
+        value: Schema.Finite,
+        max: Schema.Finite
+      }),
+      (data) =>
+        ServerEvent.cases.Progress.make({
+          promptId: data.prompt_id,
+          node: data.node ?? null,
+          value: data.value,
+          max: data.max
+        })
+    ),
+    message(
+      "executed",
+      Schema.Struct({ prompt_id: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) }),
+      (data) => ServerEvent.cases.Executed.make({ promptId: data.prompt_id, node: data.node, output: data.output })
+    ),
+    message("execution_success", PromptOnly, (data) =>
+      ServerEvent.cases.ExecutionSuccess.make({ promptId: data.prompt_id })
+    ),
+    message(
+      "execution_error",
+      Schema.Struct({
+        prompt_id: PromptId,
+        node_id: NullAsMissing(Schema.String),
+        node_type: NullAsMissing(Schema.String),
+        exception_type: Schema.String,
+        exception_message: Schema.String
+      }),
+      (data) =>
+        data.exception_type === BLOCKED
+          ? ServerEvent.cases.ExecutionBlocked.make({
+              promptId: data.prompt_id,
+              nodeId: data.node_id,
+              nodeType: data.node_type,
+              message: data.exception_message
+            })
+          : ServerEvent.cases.ExecutionError.make({
+              promptId: data.prompt_id,
+              nodeId: data.node_id,
+              nodeType: data.node_type,
+              exceptionType: data.exception_type,
+              message: data.exception_message
+            })
+    ),
+    message(
+      "execution_interrupted",
+      Schema.Struct({ prompt_id: PromptId, node_id: NullAsMissing(Schema.String) }),
+      (data) => ServerEvent.cases.ExecutionInterrupted.make({ promptId: data.prompt_id, nodeId: data.node_id })
+    )
+  ])
+)
+
+const decodeText = Schema.decodeUnknownOption(TextFrame)
+
+const decodeMetadata = Schema.decodeOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      prompt_id: PromptId,
+      node_id: Schema.String,
+      display_node_id: Schema.optional(Schema.String),
+      image_type: Schema.optional(Schema.String)
+    })
+  )
+)
+
+// Binary frames start with a big-endian u32 event type (ComfyUI's protocol.py).
+// Type 1, a preview without metadata, is skipped: it says neither the prompt
+// nor the node it belongs to.
+const PREVIEW_IMAGE_WITH_METADATA = 4
+
+const utf8 = new TextDecoder()
+
+const decodeBinary = (bytes: Uint8Array): Option.Option<ServerEvent> => {
+  if (bytes.length < 8) {
+    return Option.none()
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const end = 8 + view.getUint32(4)
+  if (view.getUint32(0) !== PREVIEW_IMAGE_WITH_METADATA || end > bytes.length) {
+    return Option.none()
+  }
+  return Option.map(decodeMetadata(utf8.decode(bytes.subarray(8, end))), (meta) =>
+    ServerEvent.cases.Preview.make({
+      promptId: meta.prompt_id,
+      node: meta.display_node_id ?? meta.node_id,
+      format: meta.image_type === "image/png" ? "png" : "jpeg",
+      image: bytes.slice(end)
+    })
+  )
+}
+
+/**
+ * Decodes one WebSocket frame from ComfyUI.
+ *
+ * @since 0.0.0
+ * @category decoding
+ */
+export const decodeFrame = (frame: string | Uint8Array): Option.Option<ServerEvent> =>
+  Predicate.isString(frame) ? decodeText(frame) : decodeBinary(frame)

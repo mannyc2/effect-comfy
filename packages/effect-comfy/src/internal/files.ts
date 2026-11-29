@@ -1,0 +1,179 @@
+/**
+ * The files ComfyUI keeps: images in its input and output folders, the
+ * workflows a user saved, and the template gallery.
+ */
+import { Array, Context, Effect, Layer, Schema } from "effect"
+import { HttpBody } from "effect/http"
+import type { FolderType, GalleryEntry, GalleryName, ImageRef, WorkflowEntry, WorkflowPath } from "../ComfySchema.ts"
+import { type ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
+import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
+import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, requestError } from "./http.ts"
+import * as Wire from "./wire.ts"
+
+/** A file to store in one of ComfyUI's folders. */
+export interface Uploading {
+  readonly image: Uint8Array
+  readonly filename: string
+  readonly subfolder?: string | undefined
+  readonly type?: FolderType | undefined
+  readonly overwrite?: boolean | undefined
+}
+
+/** ComfyUI's files. */
+export class Files extends Context.Service<
+  Files,
+  {
+    readonly image: (ref: ImageRef) => Effect.Effect<Uint8Array, ComfyRequestError>
+    readonly upload: (uploading: Uploading) => Effect.Effect<ImageRef, ComfyRequestError>
+    readonly listWorkflows: Effect.Effect<ReadonlyArray<WorkflowEntry>, ComfyRequestError>
+    readonly readWorkflow: <S extends Schema.Codec<unknown, unknown>>(
+      path: WorkflowPath,
+      schema: S
+    ) => Effect.Effect<S["Type"], WorkflowNotFound | ComfyRequestError>
+    readonly saveWorkflow: (saving: {
+      readonly path: WorkflowPath
+      readonly workflow: EditorWorkflow.EditorWorkflow
+      readonly overwrite?: boolean | undefined
+    }) => Effect.Effect<WorkflowEntry, WorkflowExists | ComfyRequestError>
+    readonly moveWorkflow: (moving: {
+      readonly from: WorkflowPath
+      readonly to: WorkflowPath
+      readonly overwrite?: boolean | undefined
+    }) => Effect.Effect<WorkflowEntry, WorkflowNotFound | WorkflowExists | ComfyRequestError>
+    readonly deleteWorkflow: (path: WorkflowPath) => Effect.Effect<void, WorkflowNotFound | ComfyRequestError>
+    readonly listGallery: Effect.Effect<ReadonlyArray<GalleryEntry>, ComfyRequestError>
+    readonly readGallery: (
+      name: GalleryName,
+      module: GalleryName | undefined
+    ) => Effect.Effect<typeof Wire.AnyWorkflow.Type, ComfyRequestError>
+  }
+>()("effect-comfy/internal/Files") {}
+
+/** Needs the server's REST API. */
+export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
+  Files,
+  Effect.gen(function* () {
+    const { client, getJson } = yield* ComfyHttp
+
+    const image = (ref: ImageRef) =>
+      client.get("/view", { urlParams: ref }).pipe(
+        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
+        Effect.map((buffer) => new Uint8Array(buffer))
+      )
+
+    const upload = (uploading: Uploading) =>
+      client
+        .post("/upload/image", {
+          body: HttpBody.formDataRecord({
+            image: new File([uploading.image.slice()], uploading.filename),
+            type: uploading.type ?? "input",
+            subfolder: uploading.subfolder,
+            overwrite: uploading.overwrite
+          })
+        })
+        .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
+
+    const listWorkflows = getJson("/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(
+      Effect.map((files) => Array.filterMap(files, (file) => Wire.toWorkflowEntry(file))),
+      // ComfyUI answers 404 while the user has no workflows folder.
+      Effect.catchIf(
+        (error) => isNotFound(error),
+        () => Effect.succeed([])
+      )
+    )
+
+    const readWorkflow = <S extends Schema.Codec<unknown, unknown>>(path: WorkflowPath, schema: S) =>
+      getJson(Wire.workflowUrl(path), schema).pipe(
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, { 404: () => new WorkflowNotFound({ path }) })
+        )
+      )
+
+    const saveWorkflow = (saving: {
+      readonly path: WorkflowPath
+      readonly workflow: EditorWorkflow.EditorWorkflow
+      readonly overwrite?: boolean | undefined
+    }) =>
+      client
+        .post(Wire.workflowUrl(saving.path), {
+          urlParams: Wire.writeParams(saving.overwrite),
+          body: HttpBody.jsonUnsafe(saving.workflow)
+        })
+        .pipe(
+          Effect.flatMap((response) => decodeJson(response, Wire.RawFileInfo)),
+          Effect.map((info) => Wire.savedEntry(info, saving.path)),
+          Effect.catchTag("ComfyRequestError", (error) =>
+            errorByStatus(error, { 409: () => new WorkflowExists({ path: saving.path }) })
+          )
+        )
+
+    const moveWorkflow = (moving: {
+      readonly from: WorkflowPath
+      readonly to: WorkflowPath
+      readonly overwrite?: boolean | undefined
+    }) =>
+      client.post(Wire.moveUrl(moving.from, moving.to), { urlParams: Wire.writeParams(moving.overwrite) }).pipe(
+        Effect.flatMap((response) => decodeJson(response, Wire.RawFileInfo)),
+        Effect.map((info) => Wire.savedEntry(info, moving.to)),
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus<WorkflowNotFound | WorkflowExists>(error, {
+            404: () => new WorkflowNotFound({ path: moving.from }),
+            409: () => new WorkflowExists({ path: moving.to })
+          })
+        )
+      )
+
+    const deleteWorkflow = (path: WorkflowPath) =>
+      client.del(Wire.workflowUrl(path)).pipe(
+        Effect.asVoid,
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, { 404: () => new WorkflowNotFound({ path }) })
+        )
+      )
+
+    // Servers without the templates package have neither list.
+    const galleryIndex = getJson("/templates/index.json", Wire.RawGalleryIndex).pipe(
+      Effect.catchIf(
+        (error) => isNotFound(error),
+        () => Effect.succeed([])
+      )
+    )
+    const customTemplates = getJson("/api/workflow_templates", Wire.RawCustomTemplates).pipe(
+      Effect.catchIf(
+        (error) => isNotFound(error),
+        () => Effect.succeed({})
+      )
+    )
+    const listGallery = Effect.zipWith(
+      galleryIndex,
+      customTemplates,
+      (index, custom) => Wire.toGalleryEntries(index, custom),
+      { concurrent: true }
+    )
+
+    const readGallery = (name: GalleryName, module: GalleryName | undefined) =>
+      getJson(Wire.galleryUrl(name, module), Wire.AnyWorkflow).pipe(
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, {
+            404: () =>
+              errorStatus(
+                404,
+                `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`
+              )
+          })
+        )
+      )
+
+    return Files.of({
+      image,
+      upload,
+      listWorkflows,
+      readWorkflow,
+      saveWorkflow,
+      moveWorkflow,
+      deleteWorkflow,
+      listGallery,
+      readGallery
+    })
+  })
+)

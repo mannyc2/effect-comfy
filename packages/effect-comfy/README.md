@@ -2,7 +2,7 @@
 
 A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](https://effect.website).
 
-> Early days: the package is a placeholder while the client is built. Nothing is published yet.
+> Early days: nothing is published yet, and the API may change.
 
 ## Install
 
@@ -15,17 +15,116 @@ npm install effect-comfy effect
 
 ## Usage
 
+`ComfyClient` is one function for every ComfyUI operation in `ComfyRpcs`. `Run` queues a workflow
+(in ComfyUI's API format) and streams its progress until it succeeds or fails.
+
 ```ts
-import { Effect } from "effect"
+import { NodeRuntime, NodeSocket } from "@effect/platform-node"
+import { Console, Effect, Layer, Stream } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { ComfyClient } from "effect-comfy"
 
+declare const workflow: Record<string, unknown>
+
 const program = Effect.gen(function* () {
-  const client = yield* ComfyClient.ComfyClient
-  return client.endpoint("/prompt").href
+  const comfy = yield* ComfyClient.ComfyClient
+  yield* Console.log(yield* comfy("GetSystemStats", undefined))
+  yield* comfy("Run", { workflow }).pipe(Stream.runForEach(Console.log))
 })
 
-program.pipe(Effect.provide(ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") })), Effect.runPromise)
+const Comfy = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") }).pipe(
+  Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
+)
+
+program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
 ```
+
+`Run` streams a run's events and ends when the prompt does. Stopping the stream early, by
+interrupting it or taking fewer events, takes the prompt off ComfyUI's queue or interrupts it.
+`WatchPrompt` follows a prompt without owning it. To get the images:
+
+```ts
+const outputs = yield * ComfySchema.outputsOf(comfy("Run", { workflow }))
+for (const image of ComfySchema.imagesOf(outputs)) {
+  yield * fs.writeFile(image.filename, yield * comfy("GetImage", image))
+}
+```
+
+`ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
+
+Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
+Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
+names ComfyUI's address. Recover from one with `Effect.catchReason`:
+
+```ts
+comfy("GetSystemStats", undefined).pipe(
+  Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () => Effect.succeed(undefined))
+)
+```
+
+`RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
+saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
+
+```ts
+const portrait = ComfyRpcs.TemplateSource.cases.Saved.make({ path: "portraits/fox.json" })
+
+comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in the snow" } })
+```
+
+`ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
+inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
+never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)
+converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s.
+
+`Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
+from your server. The compiler checks every link and fixed choice; the server checks the rest when
+the workflow runs.
+
+```ts
+import { Graph } from "effect-comfy/graph"
+import * as Nodes from "./nodes.ts" // comfy codegen --out src/nodes.ts
+
+const workflow = Graph.build((graph) => {
+  const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+  const positive = graph.add(Nodes.CLIPTextEncode, { text: "a fox in the snow", clip: checkpoint.CLIP })
+  const negative = graph.add(Nodes.CLIPTextEncode, { text: "blurry", clip: checkpoint.CLIP })
+  const latent = graph.add(Nodes.EmptyLatentImage, { width: 768 })
+  const sampled = graph.add(Nodes.KSampler, { model: checkpoint.MODEL, positive, negative, latent_image: latent })
+  graph.add(Nodes.SaveImage, { images: graph.add(Nodes.VAEDecode, { samples: sampled, vae: checkpoint.VAE }) })
+})
+
+comfy("Run", { workflow })
+```
+
+`ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
+(`comfy serve`), with the same error types, so the code above does not change when ComfyUI moves
+behind a host. A host that cannot be reached is `ComfyUnreachable`, and a refused token an
+`ErrorStatus` 401. The client also drives the adapters:
+`RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose })` and
+`RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
+`ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
+share one connection with a `ComfyHost` in the same process.
+
+## Entry points
+
+| Import                  | What it holds                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                     |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template` |
+| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                   |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                          |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                     |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, and `Samples`, the data it serves                                |
+
+`effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
+browser bundle or a build script.
+
+## Examples
+
+The repository's [examples](https://github.com/mannyc2/effect-comfy/tree/main/examples) are
+single-file programs for the common tasks: generating an image, running saved workflows, building
+one with `Graph`, sharing a server, MCP tools, your own CLI, and testing your code against
+`FakeComfy`.
 
 ## License
 

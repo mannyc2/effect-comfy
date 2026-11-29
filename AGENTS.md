@@ -58,11 +58,18 @@ vitest.config.ts     one vitest project per package or app (each has its own vit
 packages/
   effect-comfy/      the library, published to npm as `effect-comfy`
     src/             public modules, one namespace per file (PascalCase, Effect style)
-      index.ts       barrel: `export * as Module from "./Module.ts"`
-      internal/      (when needed) private implementation, never exported from index.ts
-    test/            vitest tests, `<Module>.test.ts`, mirroring src/
-apps/                (none yet) CLI binary, web console, terminal app
-docs/                design notes (architecture.md, effect-ui-plan.md, repo-layout.md)
+      index.ts       barrel for "effect-comfy": `export * as Module from "./Module.ts"`
+      internal/      private implementation, never exported from a barrel
+      workflow/      "effect-comfy/workflow": the two workflow formats, node specs, templates
+      graph/         "effect-comfy/graph": the typed builder and its code generator
+      cli/  mcp/     "effect-comfy/cli", "effect-comfy/mcp": any RpcGroup as commands or tools
+      testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
+    test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
+apps/
+  cli/               the `comfy` binary (private for now)
+    src/             main.ts (platform), Cli.ts (the command tree), commands/, internal/
+examples/            runnable examples for library users, each tested against FakeComfy (README.md)
+docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
 repos/               vendored upstream source (git subtree, read-only)
@@ -77,6 +84,13 @@ alchemy.run.ts       release stack (npm publish + GitHub Release)
 - Something becomes its own package only when it brings runtime dependencies a library user must
   not be forced to install (a platform, a UI framework). Otherwise it is a module or subpath of an
   existing package, the way `effect/rpc` lives in `effect`.
+- A subpath is a folder under `src/` with an `index.ts` barrel and its own entry in `exports`
+  (`"./workflow": { "@effect-comfy/source": "./src/workflow/index.ts", ... }`), the way
+  `effect/rpc` is `src/rpc/index.ts`. Private code of one subpath lives in its own `internal/`.
+- Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it;
+  `graph` and the root (the client) use `workflow`; `cli`, `mcp` and `testing` sit on top. No
+  other code in `src/` imports `testing`. Apps import a package by its entry points
+  (`effect-comfy/workflow`), never by a path into it.
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 - Each public module carries JSDoc with `@since` and `@category`.
 - A module does one job and is easy to delete: adding a feature is a new file plus one line
@@ -94,6 +108,9 @@ This project vendors external repositories under @repos/ with `git subtree --squ
 - Do not edit files under @repos/ unless explicitly asked.
 - Do not import from @repos/; code keeps importing from normal package dependencies.
 
+`docs/effect-audit.md` records, for every module Effect exports, whether this repo uses it and why
+not; update its line when you adopt or drop a module.
+
 When writing Effect code, always read @repos/effect/LLMS.md first, then inspect @repos/effect/
 for idiomatic usage, tests, module structure and API design. Treat it as the source of truth for
 Effect patterns. Effect 4 lives in `Effect-TS/effect`; `effect-smol` is archived.
@@ -110,8 +127,9 @@ Effect patterns. Effect 4 lives in `Effect-TS/effect`; `effect-smol` is archived
   (`fetch`, `Date`, `Math.random`, `console`, timers). The lint rules enforce this.
 - Tests use `it.effect` / `layer(...)` from `@effect/vitest`. Running an Effect by hand
   (`Effect.runPromise`, `ManagedRuntime.make`) in a test is a lint error.
-- Unstable Effect APIs (e.g. `effect/http`) must be allowed by name in `allowedUnstableApis` in
-  `tsconfig.base.json`, so each one is a visible decision.
+- The owner approved every unstable Effect API, so `allowedUnstableApis` in `tsconfig.base.json`
+  allows all of `effect`. Experimental APIs (e.g. `effect/Codegen`) must still be allowed by name
+  in `allowedExperimentalApis`, so each one is a visible decision.
 
 ### Design patterns
 
@@ -135,13 +153,25 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   hand-picked set of its rules (`effect/*` in `.oxlintrc.json`): no `Effect.run*` or
   `ManagedRuntime.make` in tests, no mocks, fixed waits or lifecycle hooks in tests, no
   `throw`/`try`/silent catch-alls, no module-level mutable state, no unbounded concurrency or
-  retry. Its full preset is stricter (no comments, no ternaries); add more rules one at a time.
+  retry, no `Effect.Do`/`Effect.bind` and no directly nested `Effect.gen`. Its full preset is
+  stricter (no comments, no ternaries); add more rules one at a time.
+- The repo's own rules live in `scripts/lint/plugin.ts`, tested in `scripts/lint/plugin.test.ts`.
+  `effect-comfy/no-point-free` asks for a lambda, `Effect.map((x) => f(x))`, wherever a known
+  function would be passed point-free, `Effect.map(f)`, and forbids `flow`: a function passed
+  point-free gets every argument the caller passes and loses its generics. The arguments of
+  `pipe` stay point-free. Without types the rule cannot see every function (a call that returns
+  one, say), so write lambdas whether or not it complains.
+- Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
+  `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has
   `"diagnostics": false` so the same findings are not reported twice; the editor shows them through
   the oxlint extension.
 - Lint warnings fail the gate (`--deny-warnings`). To silence one occurrence, use
   `// oxlint-disable-next-line <rule> -- <reason>`; never loosen `.oxlintrc.json` or
   `tsconfig.base.json` to get a change through without the owner agreeing.
+- Every suppression carries a reason, and `docs/suppressions.md` lists them all.
+  `bun run lint` fails on a suppression without a reason, one that no longer
+  suppresses anything, or a stale list; `bun run fix` rewrites the list. It should only shrink.
 - When a bad pattern shows up twice, add a lint rule for it before cleaning it up.
 
 ## Releasing

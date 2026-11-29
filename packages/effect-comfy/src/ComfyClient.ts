@@ -1,20 +1,45 @@
 /**
- * The entry point for talking to a ComfyUI server.
+ * A typed client for every ComfyUI operation in `ComfyRpcs`.
  *
- * This is a placeholder that proves the toolchain end to end. The real client
- * (HTTP + WebSocket, queue, history, images) lands in follow-up work.
+ * ```ts
+ * const program = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   yield* comfy("Run", { workflow }).pipe(Stream.runForEach(Console.log))
+ * })
+ * ```
+ *
+ * The layer picks where the calls go:
+ *
+ * - `layer` talks to ComfyUI directly, in this process.
+ * - `layerRemote` talks to a `ComfyHost` over a WebSocket.
+ *
+ * Either way the client is the same function, failing only with each
+ * procedure's declared errors, so code written against it does not change
+ * when ComfyUI moves behind a host. What only a host adds is reported as a
+ * `ComfyRequestError` every procedure declares: a host that cannot be
+ * reached is `ComfyUnreachable`, and a refused token an `ErrorStatus` 401.
+ *
+ * The client is a flat client for `ComfyRpcs`, so it also drives the CLI and
+ * MCP adapters:
+ *
+ * ```ts
+ * RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose: ["GetQueue", "Run"] })
+ * RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose: ["Run"] })
+ * ```
  *
  * @since 0.0.0
  */
-import { Context, Layer } from "effect"
-
-/**
- * @since 0.0.0
- * @category models
- */
-export interface Options {
-  readonly baseUrl: URL
-}
+import { Context, Effect, Layer, Predicate, Redacted, Schema, Stream } from "effect"
+import type { HttpClient } from "effect/http"
+import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcSerialization } from "effect/rpc"
+import { Socket } from "effect/socket"
+import * as ComfyConnection from "./ComfyConnection.ts"
+import * as ComfyHandlers from "./ComfyHandlers.ts"
+import { HostRpcs } from "./ComfyHost.ts"
+import { ComfyRpcs } from "./ComfyRpcs.ts"
+import { errorStatus, unreachable } from "./internal/http.ts"
+import * as InProcess from "./internal/inProcess.ts"
+import { Unauthorized } from "./RpcGuards.ts"
 
 /**
  * @since 0.0.0
@@ -22,26 +47,121 @@ export interface Options {
  */
 export class ComfyClient extends Context.Service<
   ComfyClient,
-  {
-    readonly baseUrl: URL
-    readonly endpoint: (path: string) => URL
-  }
+  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof ComfyRpcs>>
 >()("effect-comfy/ComfyClient") {}
 
 /**
- * @since 0.0.0
- * @category constructors
- */
-export const make = (options: Options): ComfyClient["Service"] =>
-  ComfyClient.of({
-    baseUrl: options.baseUrl,
-    endpoint: (path) => new URL(path, options.baseUrl)
-  })
-
-/**
- * Configure the client by providing a layer.
+ * Calls ComfyUI in this process through the provided `ComfyConnection`. Use it
+ * to share one connection (one WebSocket, one client id) between the client
+ * and other users of the connection, such as a `ComfyHost`.
  *
  * @since 0.0.0
  * @category layers
  */
-export const layer = (options: Options): Layer.Layer<ComfyClient> => Layer.succeed(ComfyClient, make(options))
+export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> = Layer.effect(
+  ComfyClient,
+  InProcess.makeClient(ComfyRpcs)
+).pipe(Layer.provide(ComfyHandlers.layer))
+
+/**
+ * Calls ComfyUI directly, over a connection of its own. Needs an `HttpClient`
+ * and a `Socket.WebSocketConstructor` from the platform.
+ *
+ * @since 0.0.0
+ * @category layers
+ */
+export const layer = (
+  options: ComfyConnection.Options
+): Layer.Layer<ComfyClient, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  // Fresh, so a client built with other options in the same program does not
+  // reuse the handlers memoized for the first one, and with them its server.
+  Layer.fresh(layerFromConnection).pipe(Layer.provide(ComfyConnection.layer(options)))
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export interface RemoteOptions {
+  /** The host's RPC WebSocket, such as `ws://127.0.0.1:8189/rpc`. */
+  readonly url: string
+  /**
+   * The host's bearer token. It is sent as a header on the WebSocket
+   * handshake, which needs a Node or Bun `WebSocketConstructor`; browsers
+   * cannot set it.
+   */
+  readonly token?: Redacted.Redacted | undefined
+}
+
+// Every error a procedure of `ComfyRpcs` declares.
+type Declared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
+
+// What a host client fails with besides the declared errors.
+type HostError = Declared | Unauthorized | RpcClientError.RpcClientError
+
+const isUnauthorized = Schema.is(Unauthorized)
+const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
+
+// What only a host fails with, as the `ComfyRequestError` every procedure
+// declares. A protocol defect is a bug on one side or the other.
+const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
+  if (isUnauthorized(error)) {
+    return Effect.fail(errorStatus(401, "The ComfyUI host refused the token"))
+  }
+  if (isRpcClientError(error)) {
+    return Predicate.isTagged(error.reason, "RpcClientDefect") ? Effect.die(error) : Effect.fail(unreachable())
+  }
+  return Effect.fail(error)
+}
+
+// A host client's call, typed loosely enough to wrap every procedure.
+type HostCall = (
+  tag: string,
+  payload: unknown,
+  options?: { readonly asQueue?: boolean | undefined; readonly streamBufferSize?: number | undefined }
+) => Stream.Stream<unknown, HostError> | Effect.Effect<unknown, HostError>
+
+const fromHostStream = (stream: Stream.Stream<unknown, HostError>): Stream.Stream<unknown, Declared> =>
+  stream.pipe(Stream.catch((error) => Stream.fromEffect(fromHost(error))))
+
+// The host's client as a client for `ComfyRpcs`: a stream is read here and
+// handed over as a queue when asked, so its errors are mapped too.
+const asComfyClient = (call: HostCall): ComfyClient["Service"] => {
+  const wrapped = (...[tag, payload, options]: Parameters<HostCall>) => {
+    if (options?.asQueue === true) {
+      const stream = call(tag, payload, { ...options, asQueue: false })
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- without asQueue, a streaming procedure returns a stream, and asQueue is only accepted for streaming procedures
+      return Stream.toQueue(fromHostStream(stream as Stream.Stream<unknown, HostError>), {
+        capacity: options.streamBufferSize ?? 16
+      })
+    }
+    const result = call(tag, payload, options)
+    return Stream.isStream(result) ? fromHostStream(result) : result.pipe(Effect.catch((error) => fromHost(error)))
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares ComfyRequestError, which is all fromHost adds; the rest of the result is the host client's own
+  return wrapped as unknown as ComfyClient["Service"]
+}
+
+/**
+ * Calls a `ComfyHost` over its WebSocket. A call made while the host cannot
+ * be reached fails with `ComfyUnreachable` at once, and the client keeps
+ * reconnecting for the calls after it.
+ *
+ * @since 0.0.0
+ * @category layers
+ */
+export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, never, Socket.WebSocketConstructor> =>
+  Layer.effect(
+    ComfyClient,
+    Effect.map(RpcClient.make(HostRpcs, { flatten: true }), (client) =>
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads of the same group
+      asComfyClient(client as unknown as HostCall)
+    )
+  ).pipe(
+    Layer.provide(RpcClient.layerProtocolSocket()),
+    Layer.provide([
+      Socket.layerWebSocket(options.url, {
+        headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
+      }),
+      RpcSerialization.layerJson
+    ])
+  )

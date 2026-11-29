@@ -10,7 +10,14 @@
     "rewriteRelativeImportExtensions": false,
     "tsBuildInfoFile": "node_modules/.cache/tsconfig.tests.tsbuildinfo"
   },
-  "references": [{ "path": "packages/effect-comfy" }],
-  "include": ["packages/*/test", "packages/*/vitest.config.ts", "scripts", "*.ts"],
+  "references": [{ "path": "packages/effect-comfy" }, { "path": "apps/cli" }],
+  "include": [
+    "packages/*/test",
+    "packages/*/vitest.config.ts",
+    "apps/*/test",
+    "apps/*/vitest.config.ts",
+    "scripts",
+    "*.ts"
+  ],
   "exclude": ["node_modules", "**/dist", "repos"]
 }

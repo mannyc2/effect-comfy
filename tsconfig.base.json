@@ -35,7 +35,8 @@
         "name": "@effect/language-service",
         "diagnostics": false,
         "namespaceImportPackages": ["effect", "@effect/*"],
-        "allowedUnstableApis": ["@effect/vitest"]
+        "allowedUnstableApis": ["effect", "@effect/vitest", "@effect/platform-node"],
+        "allowedExperimentalApis": ["effect/Codegen"]
       }
     ]
   }

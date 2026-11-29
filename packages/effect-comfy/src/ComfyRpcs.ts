@@ -1,0 +1,566 @@
+/**
+ * The ComfyUI operations as one RPC contract.
+ *
+ * Every surface (the in-process client, the CLI, the MCP server, the host a
+ * frontend talks to) is derived from this group, so an operation is defined
+ * once: its payload, success, error, description and MCP hints.
+ *
+ * This module holds the contract only; `ComfySchema` holds the values and
+ * errors it is written in. `ComfyHandlers` implements it against a ComfyUI
+ * server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP tools.
+ *
+ * @since 0.0.0
+ */
+import { Schema } from "effect"
+import { Tool } from "effect/ai"
+import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
+import {
+  FolderType,
+  GalleryEntry,
+  HistoryEntry,
+  ImageRef,
+  NewPromptId,
+  PromptId,
+  Queue,
+  QueueEntry,
+  RunEvent,
+  SystemStats,
+  TemplateSource,
+  Upload,
+  WorkflowEntry,
+  WorkflowPath
+} from "./ComfySchema.ts"
+import {
+  ComfyRequestError,
+  PromptNotFound,
+  PromptValidationError,
+  RunFailed,
+  RunInterrupted,
+  WorkflowExists,
+  WorkflowNotFound
+} from "./ComfyError.ts"
+import { ObjectInfo } from "./workflow/NodeSpec.ts"
+import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
+import * as Template from "./workflow/Template.ts"
+
+const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
+
+// Why a template could not be loaded.
+const TemplateErrors = [
+  Template.TemplateInvalid,
+  EditorWorkflow.ConversionFailed,
+  WorkflowNotFound,
+  ComfyRequestError
+] as const
+
+const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, RunInterrupted])
+
+// -----------------------------------------------------------------------------
+// Procedures
+// -----------------------------------------------------------------------------
+
+/**
+ * `GET /system_stats`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetSystemStats = Rpc.make("GetSystemStats", { success: SystemStats, error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Show the ComfyUI server's version, OS and GPU memory.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /object_info`, or `/object_info/{nodeClass}` for one node class.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetObjectInfo = Rpc.make("GetObjectInfo", {
+  payload: {
+    nodeClass: Schema.optional(Schema.String).annotate({
+      description: "One node class, such as KSampler. Leave it out for every node (a large answer)."
+    })
+  },
+  success: ObjectInfo,
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Describe node classes: their inputs (types, ranges, choices) and outputs.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /models`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListModelFolders = Rpc.make("ListModelFolders", {
+  success: Schema.Array(Schema.String),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the model folders (checkpoints, loras, vae, ...).")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /models/{folder}`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListModels = Rpc.make("ListModels", {
+  payload: { folder: Schema.String.annotate({ description: "A folder from ListModelFolders, such as checkpoints" }) },
+  success: Schema.Array(Schema.String),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the model files in one folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /embeddings`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListEmbeddings = Rpc.make("ListEmbeddings", {
+  success: Schema.Array(Schema.String),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the textual inversion embeddings.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /prompt`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const QueuePrompt = Rpc.make("QueuePrompt", {
+  payload: {
+    workflow: ApiWorkflow,
+    front: Schema.optional(Schema.Boolean),
+    promptId: Schema.optional(NewPromptId).annotate({
+      description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
+    })
+  },
+  success: QueueEntry,
+  error: Schema.Union([ComfyRequestError, PromptValidationError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Queue a workflow (ComfyUI API format) and return its prompt id. Pass the same promptId when retrying, so the workflow is queued once."
+  )
+  .annotate(Tool.Destructive, false)
+
+/**
+ * `GET /queue`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetQueue = Rpc.make("GetQueue", { success: Queue, error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Show the running prompt and the pending ones, in the order they will run.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /queue { delete }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const CancelQueued = Rpc.make("CancelQueued", {
+  payload: { promptIds: Schema.Array(PromptId) },
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Remove pending prompts from the queue. A running prompt is not affected; use Interrupt."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /queue { clear }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Remove every pending prompt from the queue.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /interrupt`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const Interrupt = Rpc.make("Interrupt", {
+  payload: {
+    promptId: Schema.optional(PromptId).annotate({
+      description: "Interrupt only if this prompt is the one running. Leave it out to interrupt whatever runs."
+    })
+  },
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Interrupt the running prompt.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /free`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const FreeMemory = Rpc.make("FreeMemory", {
+  payload: {
+    unloadModels: Schema.optional(Schema.Boolean),
+    freeMemory: Schema.optional(Schema.Boolean)
+  },
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Unload models and free memory once ComfyUI is idle.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `GET /history`, or `/history/{promptId}` for one prompt.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetHistory = Rpc.make("GetHistory", {
+  payload: {
+    promptId: Schema.optional(PromptId),
+    maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "Only the newest maxItems prompts"
+    })
+  },
+  success: Schema.Array(HistoryEntry),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List finished prompts with their status and outputs, oldest first.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /history { delete }`. Deleting is a postcondition: ComfyUI skips ids
+ * it does not have, so a prompt already gone, or deleted twice, is not an
+ * error.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const DeleteHistory = Rpc.make("DeleteHistory", {
+  payload: { promptIds: Schema.Array(PromptId) },
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Delete prompts from the history. Ids not in the history are skipped. Their output files stay on disk."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /history { clear }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `GET /view`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetImage = Rpc.make("GetImage", {
+  payload: ImageRef,
+  success: Schema.Uint8Array,
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Download an image (or other file) that ComfyUI stored.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /upload/image`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const UploadImage = Rpc.make("UploadImage", {
+  payload: {
+    image: Schema.Uint8Array,
+    filename: Schema.String,
+    subfolder: Schema.optional(Schema.String),
+    type: Schema.optional(FolderType),
+    overwrite: Schema.optional(Schema.Boolean)
+  },
+  success: ImageRef,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name."
+  )
+  .annotate(Tool.Destructive, false)
+
+// How a run is queued and followed, the same for a workflow and a template.
+const queueing = {
+  front: Schema.optional(Schema.Boolean),
+  promptId: Schema.optional(NewPromptId),
+  previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+}
+
+/**
+ * Queue a workflow and follow it to the end.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const Run = Rpc.make("Run", {
+  payload: { workflow: ApiWorkflow, ...queueing },
+  success: RunEvent,
+  error: RunErrors,
+  stream: true
+})
+  .annotate(OpenRpc.Description, "Queue a workflow and follow it to the end: its progress, then every node's output.")
+  .annotate(Tool.Destructive, false)
+
+const templatePayload = {
+  source: TemplateSource,
+  settings: Schema.optional(Template.Settings).annotate({
+    description: "Names, descriptions and defaults for some inputs. Every input stays settable by its address."
+  })
+}
+
+/**
+ * Check a workflow against the server's node classes and list what can be set
+ * in it, without queueing anything.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const DescribeTemplate = Rpc.make("DescribeTemplate", {
+  payload: templatePayload,
+  success: Template.Description,
+  error: Schema.Union(TemplateErrors)
+})
+  .annotate(
+    OpenRpc.Description,
+    "Check a workflow (given, saved in ComfyUI, or from its template gallery) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * Set a template's values, upload its files, then run it as `Run` does.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const RunTemplate = Rpc.make("RunTemplate", {
+  payload: {
+    ...templatePayload,
+    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+      description: 'Values by input name: an address ("6.text"), a title ("Positive.text") or a name from settings'
+    }),
+    uploads: Schema.optional(Schema.Record(Schema.String, Upload)).annotate({
+      description: "Files to upload, by the name of the input each one is for"
+    }),
+    randomizeSeeds: Schema.optional(Schema.Boolean).annotate({
+      description: "Draw new values for the seeds that params leaves out"
+    }),
+    outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "Run only these output nodes (by id or title) and what they depend on"
+    }),
+    ...queueing
+  },
+  success: RunEvent,
+  error: Schema.Union([...TemplateErrors, PromptValidationError, RunFailed, RunInterrupted]),
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Set inputs of a workflow by name, check every value against the server, then queue it and follow it to the end as Run does."
+  )
+  .annotate(Tool.Destructive, false)
+
+const workflowPath = (description: string) => WorkflowPath.annotate({ description })
+
+const overwrite = Schema.optional(Schema.Boolean).annotate({
+  description: "Replace a workflow already at that path; when left out, a workflow there is an error"
+})
+
+/**
+ * `GET /v2/userdata?path=workflows`, the workflow files only.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListWorkflows = Rpc.make("ListWorkflows", {
+  success: Schema.Array(WorkflowEntry),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the workflows saved in ComfyUI, by their path under the workflows folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /userdata/workflows%2F{path}`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetWorkflow = Rpc.make("GetWorkflow", {
+  payload: { path: workflowPath("A path from ListWorkflows, such as portraits/fox.json") },
+  success: EditorWorkflow.EditorWorkflow,
+  error: Schema.Union([WorkflowNotFound, ComfyRequestError])
+})
+  .annotate(OpenRpc.Description, "Read a workflow saved in ComfyUI, in the editor's format.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /userdata/workflows%2F{path}?overwrite=`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const SaveWorkflow = Rpc.make("SaveWorkflow", {
+  payload: {
+    path: workflowPath("Where to save it, such as portraits/fox.json; missing folders are made"),
+    workflow: EditorWorkflow.EditorWorkflow.annotate({
+      description: "The workflow in the editor's format, as GetWorkflow returns it"
+    }),
+    overwrite
+  },
+  success: WorkflowEntry,
+  error: Schema.Union([WorkflowExists, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Save a workflow in the editor's format where ComfyUI's workflow browser lists it. It replaces a saved workflow only when overwrite is true."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /userdata/workflows%2F{from}/move/workflows%2F{to}?overwrite=`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const MoveWorkflow = Rpc.make("MoveWorkflow", {
+  payload: {
+    from: workflowPath("A path from ListWorkflows"),
+    to: workflowPath("The new path; missing folders are made"),
+    overwrite
+  },
+  success: WorkflowEntry,
+  error: Schema.Union([WorkflowNotFound, WorkflowExists, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Rename or move a saved workflow. It replaces a workflow at the new path only when overwrite is true."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `DELETE /userdata/workflows%2F{path}`. A path with no workflow fails with
+ * `WorkflowNotFound`, also when it was just deleted: a caller who mistyped
+ * the path learns that nothing was deleted. Catch it to delete idempotently.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const DeleteWorkflow = Rpc.make("DeleteWorkflow", {
+  payload: { path: workflowPath("A path from ListWorkflows") },
+  error: Schema.Union([WorkflowNotFound, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Delete a saved workflow. It cannot be undone. Fails with WorkflowNotFound when there is no workflow at the path."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `GET /templates/index.json` and `GET /api/workflow_templates`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListTemplates = Rpc.make("ListTemplates", {
+  success: Schema.Array(GalleryEntry),
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "List the workflows in ComfyUI's template gallery: its own, and the examples custom nodes ship."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * Follow a prompt that is already queued, running or finished, without
+ * queueing anything.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const WatchPrompt = Rpc.make("WatchPrompt", {
+  payload: {
+    promptId: PromptId,
+    previews: Schema.optional(Schema.Boolean)
+  },
+  success: RunEvent,
+  error: WatchErrors,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Follow a queued or running prompt to the end. Detailed progress arrives only for prompts this client queued."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * The queue now and after every change.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const QueueStatus = Rpc.make("QueueStatus", {
+  success: Queue,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(OpenRpc.Description, "Send the queue now and again after every change.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * @since 0.0.0
+ * @category groups
+ */
+export class ComfyRpcs extends RpcGroup.make(
+  GetSystemStats,
+  GetObjectInfo,
+  ListModelFolders,
+  ListModels,
+  ListEmbeddings,
+  QueuePrompt,
+  GetQueue,
+  CancelQueued,
+  ClearQueue,
+  Interrupt,
+  FreeMemory,
+  GetHistory,
+  DeleteHistory,
+  ClearHistory,
+  GetImage,
+  UploadImage,
+  Run,
+  WatchPrompt,
+  QueueStatus,
+  DescribeTemplate,
+  RunTemplate,
+  ListWorkflows,
+  GetWorkflow,
+  SaveWorkflow,
+  MoveWorkflow,
+  DeleteWorkflow,
+  ListTemplates
+) {}
