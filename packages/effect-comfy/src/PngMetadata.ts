@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Record, Schema } from "effect"
+import { Bytes, Effect, Record, Schema } from "effect"
 import { Workflow } from "./ComfySchema.ts"
 
 /**
@@ -26,7 +26,7 @@ export class InvalidPng extends Schema.TaggedError<InvalidPng, { readonly brand:
   message: Schema.String
 }) {}
 
-const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 // Chunk length and type before the data, CRC after it.
 const HEADER = 8
@@ -44,7 +44,7 @@ const latin1 = new TextDecoder("latin1")
 export const textChunks = Effect.fnUntraced(function* (
   bytes: Uint8Array
 ): Effect.fn.Return<Record<string, string>, InvalidPng> {
-  if (bytes.length < signature.length || Array.some(signature, (byte, i) => bytes[i] !== byte)) {
+  if (!Bytes.Equivalence(bytes.subarray(0, signature.length), signature)) {
     return yield* new InvalidPng({ message: "This file is not a PNG" })
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)

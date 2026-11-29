@@ -34,7 +34,8 @@ choice, not a code change.
 
 Effect 4 ships these inside the `effect` package itself; there is no separate `@effect/rpc`,
 `@effect/cli` or `@effect/ai` to install. All of them are marked `@stability unstable` (the
-`AgUi*` modules are `experimental`), so `tsconfig.base.json` now allows them by name.
+`AgUi*` modules are `experimental`). The owner approved every unstable module, so
+`tsconfig.base.json` allows all of `effect`; experimental ones are still allowed by name.
 
 | Module                                                         | What it gives us                                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -369,8 +370,6 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`.
     name clashes);
   - a streaming procedure through the CLI (one line per element) and MCP (progress
     notifications).
-
-`tsconfig.base.json` now allows `effect/crypto` in `allowedUnstableApis`, for `SecureRandom`.
 
 Not built yet: the WebSocket client and `Run`, binary results in the CLI and MCP, the host and
 browser wiring, and the binaries.
