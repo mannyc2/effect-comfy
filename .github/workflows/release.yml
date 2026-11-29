@@ -1,4 +1,4 @@
-# Releases the version currently in package.json: npm publish, then the
+# Releases the version currently in packages/effect-comfy/package.json: npm publish, then the
 # `v<version>` tag and GitHub Release. Runs alchemy.run.ts.
 #
 # Before the first run:
