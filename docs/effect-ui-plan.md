@@ -178,7 +178,8 @@ JSON-friendly. Images never go through queries:
 The Run page builds its input form at run time from ComfyUI's node definitions, not from our
 schemas: each node input in `/object_info` has a type (`INT` with min, max and step, `FLOAT`,
 `STRING`, `BOOLEAN`, or a list of choices). A small mapper turns that into `@effect/ui-kit`
-inputs and validation. This is app code; the contract only needs `GetObjectInfo`.
+inputs and validation. This is app code; the contract only needs `GetObjectInfo`. Once
+`DescribeTemplate` exists ([workflows.md](workflows.md)), the form comes from its parameters instead.
 
 ## A contract-to-Query helper
 

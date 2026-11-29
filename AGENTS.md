@@ -62,7 +62,7 @@ packages/
       internal/      (when needed) private implementation, never exported from index.ts
     test/            vitest tests, `<Module>.test.ts`, mirroring src/
 apps/                (none yet) CLI binary, web console, terminal app
-docs/                design notes (architecture.md, effect-ui-plan.md, repo-layout.md)
+docs/                design notes (architecture.md, effect-ui-plan.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
 repos/               vendored upstream source (git subtree, read-only)

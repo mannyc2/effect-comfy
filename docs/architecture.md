@@ -299,6 +299,9 @@ Effect UI helper):
 
 ## What is built
 
+Workflow templates, a typed builder and saved workflows are designed in
+[workflows.md](workflows.md); none of that is built yet.
+
 Paths are under `packages/effect-comfy/` unless they start with `apps/`.
 
 - `src/ComfyRpcs.ts`: 19 procedures (the table above, without `GetQueueRemaining`, plus
