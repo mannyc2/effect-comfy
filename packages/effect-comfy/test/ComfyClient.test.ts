@@ -1,14 +1,391 @@
 import { assert, layer } from "@effect/vitest"
-import { Effect } from "effect"
-import { ComfyClient } from "../src/index.ts"
+import { Array, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Record, Ref, Schema, Stream } from "effect"
+import { HttpClientRequest } from "effect/http"
+import { RpcTest } from "effect/rpc"
+import { TestClock } from "effect/testing"
+import { ComfyClient, ComfyConnection, ComfyEvents, ComfyHandlers, ComfyRpcs, RpcGuards } from "../src/index.ts"
+import * as FakeComfy from "./FakeComfy.ts"
 
-const TestLayer = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") })
+// Test fixtures only.
+// oxlint-disable-next-line effecttsgo/global-json -- the values are literals in this file
+const toJson = (value: unknown): string => JSON.stringify(value)
 
-layer(TestLayer)("ComfyClient", (it) => {
-  it.effect("resolves endpoints against the base URL", () =>
-    Effect.gen(function* () {
-      const client = yield* ComfyClient.ComfyClient
-      assert.strictEqual(client.endpoint("/prompt").href, "http://127.0.0.1:8188/prompt")
+// Narrows to the expected error, or fails the test.
+const expectError = <S extends Schema.Top>(schema: S, value: unknown): S["Type"] =>
+  Schema.is(schema)(value) ? value : assert.fail(`unexpected error: ${toJson(value)}`)
+
+const Env = ComfyHandlers.layer.pipe(Layer.provideMerge(FakeComfy.layer))
+
+const client = RpcTest.makeClient(ComfyRpcs.ComfyRpcs, { flatten: true })
+
+const workflow = (classType: string) => ({
+  "3": { class_type: classType, inputs: { seed: 1 } },
+  "9": { class_type: "SaveImage", inputs: { images: ["3", 0] } }
+})
+
+const tags = (events: ReadonlyArray<ComfyRpcs.RunEvent>) =>
+  Array.map(events, (event) =>
+    ComfyRpcs.RunEvent.match(event, {
+      Queued: () => "Queued",
+      Started: () => "Started",
+      Cached: () => "Cached",
+      Executing: (e) => `Executing ${e.node}`,
+      Progress: (e) => `Progress ${e.value}/${e.max}`,
+      Preview: (e) => `Preview ${e.node}`,
+      Executed: (e) => `Executed ${e.node}`,
+      Succeeded: () => "Succeeded"
     })
+  )
+
+const posted = (path: string) =>
+  Effect.gen(function* () {
+    const { posts } = yield* FakeComfy.Fake
+    return Array.map(
+      Array.filter(yield* Ref.get(posts), (post) => post.path === path),
+      (post) => post.body
+    )
+  })
+
+layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
+  it.effect("asks for previews with metadata, then reports the connection and the queue", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const events = yield* connection.events
+      const connected = yield* PubSub.take(events)
+      const status = yield* PubSub.take(events)
+      assert.deepStrictEqual(connected, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.deepStrictEqual(status, ComfyEvents.ServerEvent.cases.Status.make({ queueRemaining: 0 }))
+      assert.strictEqual(yield* Queue.take((yield* FakeComfy.Fake).hellos), ComfyEvents.featureFlags)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reconnects when the server closes the socket", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const connection = yield* ComfyConnection.ComfyConnection
+      const events = yield* connection.events
+      yield* PubSub.take(events)
+      yield* PubSub.take(events)
+      yield* fake.dropSockets
+      const again = yield* PubSub.take(events)
+      assert.deepStrictEqual(again, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      // The new socket asks for preview metadata again.
+      assert.strictEqual((yield* Queue.takeN(fake.hellos, 2)).length, 2)
+    }).pipe(
+      // The live clock, since the reconnect waits a real backoff.
+      TestClock.withLive,
+      Effect.scoped
+    )
+  )
+})
+
+describeDecode()
+
+function describeDecode() {
+  layer(Env, { buildPerTest: true })("decodeFrame", (it) => {
+    it.effect("ignores unknown types, progress_state and frames it cannot read", () =>
+      Effect.sync(() => {
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress_state","data":{"nodes":{}}}')))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}')))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame("not json")))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame(new Uint8Array([0, 0, 0, 3, 0, 0]))))
+      })
+    )
+
+    it.effect("marks an ExecutionBlocked error as blocked", () =>
+      Effect.sync(() => {
+        const event = ComfyEvents.decodeFrame(
+          toJson({
+            type: "execution_error",
+            data: {
+              prompt_id: "p",
+              node_id: "5",
+              node_type: "Blocker",
+              executed: [],
+              exception_message: "blocked",
+              exception_type: "ExecutionBlocked",
+              traceback: [],
+              current_inputs: [],
+              current_outputs: []
+            }
+          })
+        )
+        assert.isTrue(Option.isSome(event) && ComfyEvents.ServerEvent.guards.ExecutionError(event.value))
+        if (Option.isSome(event) && ComfyEvents.ServerEvent.guards.ExecutionError(event.value)) {
+          assert.isTrue(event.value.blocked)
+        }
+      })
+    )
+  })
+}
+
+layer(Env, { buildPerTest: true })("REST procedures", (it) => {
+  it.effect("reads the server's stats, nodes, models and embeddings", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const stats = yield* comfy("GetSystemStats", undefined)
+      assert.strictEqual(stats.system.comfyui_version, "0.3.40")
+      assert.strictEqual(stats.devices[0]?.index, 0)
+      const nodes = yield* comfy("GetObjectInfo", {})
+      assert.strictEqual(nodes.KSampler?.category, "sampling")
+      assert.deepStrictEqual(nodes.KSampler?.output, ["LATENT"])
+      assert.deepStrictEqual(Record.keys(yield* comfy("GetObjectInfo", { nodeClass: "KSampler" })), ["KSampler"])
+      assert.deepStrictEqual(yield* comfy("ListModelFolders", undefined), ["checkpoints", "loras", "vae"])
+      assert.strictEqual((yield* comfy("ListModels", { folder: "checkpoints" })).length, 2)
+      const missing = yield* comfy("ListModels", { folder: "nope" }).pipe(Effect.flip)
+      assert.strictEqual(missing.message, 'ComfyUI has no model folder named "nope"')
+      assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends ComfyUI's request bodies for the queue, history and memory", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      yield* comfy("CancelQueued", { promptIds: ["a", "b"] })
+      yield* comfy("ClearQueue", undefined)
+      yield* comfy("Interrupt", { promptId: "a" })
+      yield* comfy("Interrupt", {})
+      yield* comfy("FreeMemory", {})
+      yield* comfy("FreeMemory", { unloadModels: false })
+      yield* comfy("DeleteHistory", { promptIds: ["c"] })
+      yield* comfy("ClearHistory", undefined)
+      assert.deepStrictEqual(yield* posted("/queue"), [{ delete: ["a", "b"] }, { clear: true }])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: "a" }, {}])
+      assert.deepStrictEqual(yield* posted("/free"), [
+        { unload_models: true, free_memory: true },
+        { unload_models: false, free_memory: true }
+      ])
+      assert.deepStrictEqual(yield* posted("/history"), [{ delete: ["c"] }, { clear: true }])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("downloads and uploads images", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const bytes = yield* comfy("GetImage", { filename: "ComfyUI_00001_.png", subfolder: "", type: "output" })
+      assert.deepStrictEqual(bytes, FakeComfy.imageBytes)
+      const missing = yield* comfy("GetImage", { filename: "nope.png", subfolder: "", type: "output" }).pipe(
+        Effect.flip
+      )
+      assert.instanceOf(missing, ComfyRpcs.ComfyRequestError)
+      const uploaded = yield* comfy("UploadImage", {
+        image: new Uint8Array([1, 2, 3]),
+        filename: "cat.png",
+        subfolder: "pets"
+      })
+      assert.deepStrictEqual(uploaded, { filename: "cat.png", subfolder: "pets", type: "input" })
+      const body = yield* Ref.get((yield* FakeComfy.Fake).upload)
+      assert.include(body, 'name="image"; filename="cat.png"')
+      assert.notInclude(body, 'name="overwrite"')
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("lists the queue in run order, though ComfyUI sends a heap", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const first = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      const second = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      const queue = yield* comfy("GetQueue", undefined)
+      assert.deepStrictEqual(queue, { running: [], pending: [first, second] })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("rejects an invalid workflow with ComfyUI's error type and node errors", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const error = yield* comfy("QueuePrompt", { workflow: workflow("BadNode") }).pipe(Effect.flip)
+      const failed = expectError(ComfyRpcs.PromptValidationError, error)
+      assert.strictEqual(failed.errorType, "prompt_outputs_failed_validation")
+      assert.deepStrictEqual(Record.keys(failed.nodeErrors), ["9"])
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("Run", (it) => {
+  it.effect("follows a prompt to its outputs", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const events = yield* Stream.runCollect(comfy("Run", { workflow: workflow("KSampler") }))
+      assert.deepStrictEqual(tags(events), [
+        "Queued",
+        "Started",
+        "Cached",
+        "Executing 3",
+        "Progress 1/2",
+        "Progress 2/2",
+        "Executing 9",
+        "Executed 9",
+        "Succeeded"
+      ])
+      const promptId = events[0]?.promptId ?? ""
+      assert.deepStrictEqual(
+        events.at(-1),
+        ComfyRpcs.RunEvent.cases.Succeeded.make({ promptId, outputs: { "9": { images: [FakeComfy.outputImage] } } })
+      )
+      const history = yield* comfy("GetHistory", { promptId })
+      assert.strictEqual(history[0]?.status, "success")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends live previews when asked", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const events = yield* Stream.runCollect(comfy("Run", { workflow: workflow("KSampler"), previews: true }))
+      const previews = Array.filter(events, ComfyRpcs.RunEvent.guards.Preview)
+      assert.strictEqual(previews.length, 1)
+      assert.strictEqual(previews[0]?.format, "jpeg")
+      assert.deepStrictEqual(previews[0]?.image, FakeComfy.previewBytes)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with the node's error when a node raises", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Fails") })).pipe(Effect.flip)
+      const failed = expectError(ComfyRpcs.RunFailed, error)
+      assert.strictEqual(failed.nodeId, "3")
+      assert.strictEqual(failed.nodeType, "KSampler")
+      assert.strictEqual(failed.exceptionType, "torch.OutOfMemoryError")
+      assert.strictEqual(failed.message, "CUDA out of memory")
+      const [entry] = yield* comfy("GetHistory", { promptId: failed.promptId })
+      assert.strictEqual(entry?.status, "error")
+      assert.strictEqual(entry?.error?.message, "CUDA out of memory")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with RunInterrupted when the prompt is interrupted", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Interrupted") })).pipe(Effect.flip)
+      const failed = expectError(ComfyRpcs.RunInterrupted, error)
+      assert.strictEqual(failed.nodeId, "3")
+      const [entry] = yield* comfy("GetHistory", { promptId: failed.promptId })
+      assert.strictEqual(entry?.status, "interrupted")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with PromptValidationError before anything is queued", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("BadNode") })).pipe(Effect.flip)
+      assert.instanceOf(error, ComfyRpcs.PromptValidationError)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
+  it.effect("follows a queued prompt until it finishes", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const { promptId } = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      const events = yield* Queue.unbounded<ComfyRpcs.RunEvent>()
+      const fiber = yield* comfy("WatchPrompt", { promptId }).pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped
+      )
+      const [queued] = yield* Queue.takeN(events, 1)
+      assert.deepStrictEqual(queued, ComfyRpcs.RunEvent.cases.Queued.make({ promptId, number: 0 }))
+      yield* fake.release
+      yield* Fiber.join(fiber)
+      const rest = yield* Queue.takeAll(events)
+      assert.strictEqual(tags(rest).at(-1), "Succeeded")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("follows a prompt another client queued, which sends this one no events", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const connection = yield* ComfyConnection.ComfyConnection
+      const promptId = "5a0c1f0e-6a4e-4c1b-9d43-2f7e0b8a9c11"
+      yield* connection.http.execute(
+        HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post("/prompt"), {
+          prompt: workflow("Waits"),
+          prompt_id: promptId,
+          client_id: "someone-else"
+        })
+      )
+      const events = yield* Queue.unbounded<ComfyRpcs.RunEvent>()
+      const fiber = yield* comfy("WatchPrompt", { promptId }).pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped
+      )
+      yield* Queue.take(events)
+      yield* fake.release
+      yield* Fiber.join(fiber)
+      // Only the queue changes reach this connection; the end comes from the history.
+      assert.deepStrictEqual(tags(yield* Queue.takeAll(events)), ["Succeeded"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ends at once for a finished prompt, and fails for an unknown one", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const ran = yield* Stream.runCollect(comfy("Run", { workflow: workflow("KSampler") }))
+      const promptId = ran[0]?.promptId ?? ""
+      assert.deepStrictEqual(tags(yield* Stream.runCollect(comfy("WatchPrompt", { promptId }))), ["Succeeded"])
+      const unknown = yield* Stream.runCollect(comfy("WatchPrompt", { promptId: "nope" })).pipe(Effect.flip)
+      assert.instanceOf(unknown, ComfyRpcs.PromptNotFound)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("QueueStatus", (it) => {
+  it.effect("sends the queue now and again when it changes", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const queues = yield* Queue.unbounded<typeof ComfyRpcs.Queue.Type>()
+      yield* comfy("QueueStatus", undefined).pipe(
+        Stream.runForEach((queue) => Queue.offer(queues, queue)),
+        Effect.forkScoped
+      )
+      const [now] = yield* Queue.takeN(queues, 1)
+      assert.deepStrictEqual(now, { running: [], pending: [] })
+      const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      const [next] = yield* Queue.takeN(queues, 1)
+      assert.deepStrictEqual(next, { running: [], pending: [queued] })
+    }).pipe(Effect.scoped)
+  )
+})
+
+const remote = (token: typeof FakeComfy.token | undefined) =>
+  Layer.build(Layer.unwrap(Effect.map(FakeComfy.hostUrl, (url) => ComfyClient.layerRemote({ url, token })))).pipe(
+    Effect.map(Context.get(ComfyClient.ComfyClient))
+  )
+
+layer(FakeComfy.layer, { buildPerTest: true })("ComfyHost", (it) => {
+  it.effect("serves the procedures and streams to a remote client with the token", () =>
+    Effect.gen(function* () {
+      const comfy = yield* remote(FakeComfy.token)
+      const stats = yield* comfy("GetSystemStats", undefined)
+      assert.strictEqual(stats.system.os, "posix")
+      const events = yield* Stream.runCollect(comfy("Run", { workflow: workflow("KSampler"), previews: true }))
+      const preview = Array.findFirst(events, ComfyRpcs.RunEvent.guards.Preview)
+      assert.isTrue(Option.isSome(preview))
+      if (Option.isSome(preview)) {
+        assert.deepStrictEqual(preview.value.image, FakeComfy.previewBytes)
+      }
+      assert.strictEqual(tags(events).at(-1), "Succeeded")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses calls without the token", () =>
+    Effect.gen(function* () {
+      const comfy = yield* remote(undefined)
+      const exit = yield* Effect.exit(comfy("GetSystemStats", undefined))
+      assert.isTrue(Exit.isFailure(exit))
+      const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      assert.instanceOf(error, RpcGuards.Unauthorized)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ComfyClient.layer calls ComfyUI directly", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const context = yield* Layer.build(ComfyClient.layer({ baseUrl }))
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
+    }).pipe(Effect.scoped)
   )
 })

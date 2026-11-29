@@ -1,115 +1,27 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import {
-  Array,
-  Cause,
-  Context,
-  Effect,
-  Exit,
-  Layer,
-  Predicate,
-  Queue,
-  Redacted,
-  Ref,
-  Runtime,
-  Schema,
-  Stream,
-  String
-} from "effect"
+import { Array, Cause, Effect, Exit, Layer, Predicate, Queue, Ref, Runtime, Schema, Stream, String } from "effect"
 import { McpProtocol, McpTest } from "effect/ai"
 import { Command } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
-import { HttpBody, HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
-import { ComfyClient, ComfyHandlers, ComfyRpcs, RpcCli, RpcGuards, RpcMcp } from "../src/index.ts"
+import { ComfyHandlers, ComfyRpcs, RpcCli, RpcGuards, RpcMcp } from "../src/index.ts"
+import * as FakeComfy from "./FakeComfy.ts"
 
-// A fake ComfyUI. It answers the endpoints the handlers use, records every
-// /prompt body it was sent, and keeps the ids it queued. A workflow with a
-// `DropsReply` node is queued but its connection fails before the answer; one
-// with a `DropsRequest` node fails in transit the first time, before it is
-// queued.
-class Fake extends Context.Service<
-  Fake,
-  { readonly sent: Ref.Ref<ReadonlyArray<string>>; readonly queued: Ref.Ref<ReadonlyArray<string>> }
->()("test/Fake") {}
-
-const parseJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
-const PromptBody = Schema.fromJsonString(Schema.Struct({ prompt_id: Schema.String }))
-
-const systemStats = {
-  system: { os: "posix", python_version: "3.12.9", comfyui_version: "0.3.40", ram_total: 1 },
-  devices: [{ name: "cuda:0 RTX 4090", type: "cuda", index: 0, vram_total: 24, vram_free: 20 }]
-}
-
-const FakeComfy = Layer.effect(
-  HttpClient.HttpClient,
-  Effect.gen(function* () {
-    const { sent, queued } = yield* Fake
-    return HttpClient.make((request) =>
-      Effect.gen(function* () {
-        const url = new URL(request.url)
-        const respond = (status: number, body: unknown) =>
-          HttpClientResponse.fromWeb(request, Response.json(body, { status }))
-        const transportError = new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({ request, description: "connection reset" })
-        })
-        if (url.pathname === "/system_stats") {
-          return respond(200, systemStats)
-        }
-        if (url.pathname === "/queue") {
-          const ids = yield* Ref.get(queued)
-          return respond(200, { queue_running: [], queue_pending: Array.map(ids, (id) => [7, id, {}, {}, []]) })
-        }
-        if (String.startsWith("/history/")(url.pathname)) {
-          return respond(200, {})
-        }
-        const body = request.body
-        if (url.pathname === "/prompt" && body instanceof HttpBody.Uint8Array) {
-          const text = new TextDecoder().decode(body.body)
-          const before = yield* Ref.getAndUpdate(sent, (all) => [...all, text])
-          const { prompt_id } = yield* Schema.decodeEffect(PromptBody)(text).pipe(Effect.orDie)
-          if (String.includes("BadNode")(text)) {
-            return respond(400, {
-              error: { type: "prompt_outputs_failed_validation", message: "Prompt outputs failed validation" },
-              node_errors: { "9": { errors: [{ message: "Required input is missing" }] } }
-            })
-          }
-          if (String.includes("DropsRequest")(text) && !before.includes(text)) {
-            return yield* transportError
-          }
-          yield* Ref.update(queued, (ids) => [...ids, prompt_id])
-          if (String.includes("DropsReply")(text)) {
-            return yield* transportError
-          }
-          return respond(200, { prompt_id, number: 7, node_errors: {} })
-        }
-        return respond(404, {})
-      })
-    )
-  })
-).pipe(
-  Layer.provideMerge(
-    Layer.effect(
-      Fake,
-      Effect.all({ sent: Ref.make<ReadonlyArray<string>>([]), queued: Ref.make<ReadonlyArray<string>>([]) })
-    )
-  )
-)
-
-// Zero bytes make the generated prompt id predictable.
+// Zero bytes make the generated ids predictable: the prompt id, and the
+// connection's client id, are both this UUID.
 const ZeroRandom = Layer.succeed(
   SecureRandom.SecureRandom,
   SecureRandom.make((size) => new Uint8Array(size))
 )
 const generatedId = "00000000-0000-4000-8000-000000000000"
 
-const Handlers = ComfyHandlers.layer.pipe(
-  Layer.provideMerge(FakeComfy),
-  Layer.provide([ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") }), ZeroRandom])
-)
+const Handlers = ComfyHandlers.layer.pipe(Layer.provideMerge(FakeComfy.layer), Layer.provide(ZeroRandom))
 
-const token = Redacted.make("s3cret")
+const parseJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
+
+const token = FakeComfy.token
 const authorization = { authorization: "Bearer s3cret" }
 const Env = Layer.mergeAll(Handlers, RpcGuards.layerBearerToken(token), NodeServices.layer, TestConsole.layer)
 
@@ -120,8 +32,11 @@ const Guarded = ComfyRpcs.ComfyRpcs.middleware(RpcGuards.BearerToken)
 const guardedClient = RpcTest.makeClient(Guarded, { flatten: true })
 
 const sentBodies = Effect.gen(function* () {
-  const { sent } = yield* Fake
-  return yield* Effect.forEach(yield* Ref.get(sent), (body) => parseJson(body))
+  const { posts } = yield* FakeComfy.Fake
+  return Array.map(
+    Array.filter(yield* Ref.get(posts), (post) => post.path === "/prompt"),
+    (post) => post.body
+  )
 })
 
 const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemStats" | "QueuePrompt">) =>
@@ -142,9 +57,9 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const stats = yield* comfy("GetSystemStats", undefined)
-      assert.strictEqual(stats.devices[0]?.name, "cuda:0 RTX 4090")
+      assert.strictEqual(stats.devices[0]?.type, "cuda")
       const queued = yield* comfy("QueuePrompt", { workflow })
-      assert.deepStrictEqual(queued, { promptId: generatedId, number: 7 })
+      assert.deepStrictEqual(queued, { promptId: generatedId, number: 0 })
       const rejected = yield* comfy("QueuePrompt", { workflow: badWorkflow }).pipe(Effect.flip)
       assert.instanceOf(rejected, ComfyRpcs.PromptValidationError)
     }).pipe(Effect.scoped)
@@ -153,7 +68,7 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
   it.effect("queues under the caller's prompt id and accepts only lowercase UUIDs", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      assert.deepStrictEqual(yield* comfy("QueuePrompt", { workflow, promptId }), { promptId, number: 7 })
+      assert.deepStrictEqual(yield* comfy("QueuePrompt", { workflow, promptId }), { promptId, number: 0 })
       assert.isFalse(Schema.is(ComfyRpcs.PromptId)(String.toUpperCase(promptId)))
       assert.isFalse(Schema.is(ComfyRpcs.PromptId)("abc-123"))
     }).pipe(Effect.scoped)
@@ -165,7 +80,7 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsReply" } }, promptId })
-      assert.deepStrictEqual(queued, { promptId, number: 7 })
+      assert.deepStrictEqual(queued, { promptId, number: 0 })
       assert.strictEqual((yield* sentBodies).length, 1)
     }).pipe(Effect.scoped)
   )
@@ -174,10 +89,11 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsRequest" } } })
-      assert.deepStrictEqual(queued, { promptId: generatedId, number: 7 })
+      assert.deepStrictEqual(queued, { promptId: generatedId, number: 0 })
+      // The first request never reached ComfyUI; the second arrived under the same id.
       const bodies = yield* sentBodies
-      assert.strictEqual(bodies.length, 2)
-      assert.deepStrictEqual(bodies[0], bodies[1])
+      assert.strictEqual(bodies.length, 1)
+      assert.deepInclude(bodies[0], { prompt_id: generatedId })
     }).pipe(Effect.scoped)
   )
 })
@@ -223,8 +139,10 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     Effect.gen(function* () {
       yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front", "true"], both)
       const [line] = yield* TestConsole.logLines
-      assert.deepStrictEqual(yield* parseJson(line), { promptId: generatedId, number: 7 })
-      assert.deepStrictEqual(yield* sentBodies, [{ prompt: workflow, front: true, prompt_id: generatedId }])
+      assert.deepStrictEqual(yield* parseJson(line), { promptId: generatedId, number: 0 })
+      assert.deepStrictEqual(yield* sentBodies, [
+        { prompt: workflow, front: true, prompt_id: generatedId, client_id: generatedId }
+      ])
     })
   )
 
@@ -232,7 +150,9 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     Effect.gen(function* () {
       const json = `{"workflow":${workflowJson},"front":false,"promptId":"${promptId}"}`
       yield* runCli(["queue-prompt", "--json", json, "--front", "true"], both)
-      assert.deepStrictEqual(yield* sentBodies, [{ prompt: workflow, front: true, prompt_id: promptId }])
+      assert.deepStrictEqual(yield* sentBodies, [
+        { prompt: workflow, front: true, prompt_id: promptId, client_id: generatedId }
+      ])
     })
   )
 
@@ -267,7 +187,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       })
       yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"])
       const [line] = yield* TestConsole.logLines
-      assert.isTrue(Predicate.isString(line) && String.includes("cuda:0 RTX 4090")(line))
+      assert.isTrue(Predicate.isString(line) && String.includes("RTX 4090")(line))
     }).pipe(Effect.scoped)
   )
 })
@@ -337,7 +257,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
     Effect.gen(function* () {
       const session = yield* mcp
       const ok = yield* session.callTool({ name: "QueuePrompt", arguments: { workflow } })
-      assert.deepStrictEqual(ok.structuredContent, { promptId: generatedId, number: 7 })
+      assert.deepStrictEqual(ok.structuredContent, { promptId: generatedId, number: 0 })
       const failed = yield* session.callTool({ name: "QueuePrompt", arguments: { workflow: badWorkflow } })
       assert.isTrue(failed.isError)
     }).pipe(Effect.scoped)

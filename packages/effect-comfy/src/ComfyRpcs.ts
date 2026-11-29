@@ -1,21 +1,26 @@
 /**
  * The ComfyUI operations as one RPC contract.
  *
- * Every surface (the in-process client, the CLI, the MCP server, an HTTP or
- * WebSocket host for a frontend) is derived from this group, so an operation is
- * defined once: its payload, success, error, description and MCP hints.
+ * Every surface (the in-process client, the CLI, the MCP server, the host a
+ * frontend talks to) is derived from this group, so an operation is defined
+ * once: its payload, success, error, description and MCP hints.
  *
  * This module holds the contract only. `ComfyHandlers` implements it against a
  * ComfyUI server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP tools.
  *
- * This is a proof of concept with two operations; see docs/architecture.md for
- * the full shape.
+ * Field names follow ComfyUI where a value is ComfyUI's own document passed
+ * through (`SystemStats`, `NodeDefinition`, node outputs), and camelCase where
+ * the contract shapes the value itself.
  *
  * @since 0.0.0
  */
 import { Schema } from "effect"
 import { Tool } from "effect/ai"
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
+
+// -----------------------------------------------------------------------------
+// Errors
+// -----------------------------------------------------------------------------
 
 /**
  * The request reached ComfyUI but failed, or its answer could not be read.
@@ -31,8 +36,10 @@ export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { r
 ) {}
 
 /**
- * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `nodeErrors`
- * is ComfyUI's per-node report, keyed by node id.
+ * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is
+ * ComfyUI's code (`prompt_outputs_failed_validation`, `missing_node_type`,
+ * `invalid_prompt_id`, ...), and `nodeErrors` its per-node report, keyed by
+ * node id.
  *
  * @since 0.0.0
  * @category errors
@@ -42,8 +49,49 @@ export class PromptValidationError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("PromptValidationError", {
   message: Schema.String,
+  errorType: Schema.String,
   nodeErrors: Schema.Record(Schema.String, Schema.Unknown)
 }) {}
+
+/**
+ * ComfyUI has no queued, running or finished prompt with this id.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class PromptNotFound extends Schema.TaggedError<PromptNotFound, { readonly brand: unique symbol }>()(
+  "PromptNotFound",
+  { promptId: Schema.String }
+) {}
+
+/**
+ * A node raised while the prompt ran. The fields are ComfyUI's report.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class RunFailed extends Schema.TaggedError<RunFailed, { readonly brand: unique symbol }>()("RunFailed", {
+  promptId: Schema.String,
+  nodeId: Schema.optional(Schema.String),
+  nodeType: Schema.optional(Schema.String),
+  exceptionType: Schema.optional(Schema.String),
+  message: Schema.String
+}) {}
+
+/**
+ * The prompt was interrupted before it finished.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class RunInterrupted extends Schema.TaggedError<RunInterrupted, { readonly brand: unique symbol }>()(
+  "RunInterrupted",
+  { promptId: Schema.String, nodeId: Schema.optional(Schema.String) }
+) {}
+
+// -----------------------------------------------------------------------------
+// Models
+// -----------------------------------------------------------------------------
 
 /**
  * A compute device as reported by `GET /system_stats`.
@@ -54,6 +102,7 @@ export class PromptValidationError extends Schema.TaggedError<
 export const Device = Schema.Struct({
   name: Schema.String,
   type: Schema.String,
+  index: Schema.optional(Schema.NullOr(Schema.Finite)),
   vram_total: Schema.Finite,
   vram_free: Schema.Finite
 })
@@ -68,9 +117,36 @@ export const SystemStats = Schema.Struct({
   system: Schema.Struct({
     os: Schema.String,
     python_version: Schema.String,
-    comfyui_version: Schema.optional(Schema.String)
+    comfyui_version: Schema.optional(Schema.String),
+    pytorch_version: Schema.optional(Schema.String),
+    ram_total: Schema.optional(Schema.Finite),
+    ram_free: Schema.optional(Schema.Finite)
   }),
   devices: Schema.Array(Device)
+})
+
+/**
+ * One node class from `GET /object_info`, keeping ComfyUI's field names.
+ * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
+ * `[choices, options]`), passed through unchanged. Keys not listed here are
+ * dropped.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const NodeDefinition = Schema.Struct({
+  name: Schema.String,
+  display_name: Schema.optional(Schema.NullOr(Schema.String)),
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  category: Schema.optional(Schema.NullOr(Schema.String)),
+  output_node: Schema.optional(Schema.Boolean),
+  input: Schema.Struct({
+    required: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    optional: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    hidden: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+  }),
+  output: Schema.Array(Schema.Unknown),
+  output_name: Schema.optional(Schema.Array(Schema.String))
 })
 
 /**
@@ -107,16 +183,195 @@ export const QueuedPrompt = Schema.Struct({
 })
 
 /**
+ * Where ComfyUI keeps a file: the folder type, a subfolder and a file name.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const ImageRef = Schema.Struct({
+  filename: Schema.String,
+  subfolder: Schema.String,
+  type: Schema.Literals(["output", "input", "temp"])
+})
+
+/**
+ * What a node shows in the UI after it runs, as ComfyUI reports it: each key
+ * (`images`, `text`, `audio`, ...) maps to a list. An image entry is an
+ * `ImageRef`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const NodeOutput = Schema.Record(Schema.String, Schema.Array(Schema.Unknown))
+
+/**
+ * One prompt in the queue.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const QueueEntry = Schema.Struct({
+  promptId: Schema.String,
+  number: Schema.Finite
+})
+
+/**
+ * The queue: the running prompt (ComfyUI runs one at a time) and the pending
+ * ones in the order they will run.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Queue = Schema.Struct({
+  running: Schema.Array(QueueEntry),
+  pending: Schema.Array(QueueEntry)
+})
+
+/**
+ * Why a finished prompt did not succeed.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const RunError = Schema.Struct({
+  nodeId: Schema.optional(Schema.String),
+  nodeType: Schema.optional(Schema.String),
+  exceptionType: Schema.optional(Schema.String),
+  message: Schema.String
+})
+
+/**
+ * A finished prompt from `GET /history`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const HistoryEntry = Schema.Struct({
+  promptId: Schema.String,
+  number: Schema.Finite,
+  status: Schema.Literals(["success", "error", "interrupted"]),
+  outputs: Schema.Record(Schema.String, NodeOutput),
+  error: Schema.optional(RunError)
+})
+
+/**
+ * What happens to a prompt, from queueing to its outputs. `Run` and
+ * `WatchPrompt` emit these and end with `Succeeded`, or fail with `RunFailed`
+ * or `RunInterrupted`.
+ *
+ * - `Queued`: in the queue under `number`.
+ * - `Started`: ComfyUI began running it.
+ * - `Cached`: these nodes' results came from the cache.
+ * - `Executing`: this node is running.
+ * - `Progress`: a node's progress bar, `value` of `max`.
+ * - `Preview`: a live preview image (only when asked for).
+ * - `Executed`: this node produced UI output.
+ * - `Succeeded`: the prompt finished; `outputs` is every node's UI output.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const RunEvent = Schema.TaggedUnion({
+  Queued: { promptId: Schema.String, number: Schema.Finite },
+  Started: { promptId: Schema.String },
+  Cached: { promptId: Schema.String, nodes: Schema.Array(Schema.String) },
+  Executing: { promptId: Schema.String, node: Schema.String },
+  Progress: {
+    promptId: Schema.String,
+    node: Schema.NullOr(Schema.String),
+    value: Schema.Finite,
+    max: Schema.Finite
+  },
+  Preview: {
+    promptId: Schema.String,
+    node: Schema.String,
+    format: Schema.Literals(["jpeg", "png"]),
+    image: Schema.Uint8Array
+  },
+  Executed: { promptId: Schema.String, node: Schema.String, output: NodeOutput },
+  Succeeded: { promptId: Schema.String, outputs: Schema.Record(Schema.String, NodeOutput) }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type RunEvent = typeof RunEvent.Type
+
+const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
+
+const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, RunInterrupted])
+
+// -----------------------------------------------------------------------------
+// Procedures
+// -----------------------------------------------------------------------------
+
+/**
  * `GET /system_stats`.
  *
  * @since 0.0.0
  * @category rpcs
  */
-export const GetSystemStats = Rpc.make("GetSystemStats", {
-  success: SystemStats,
+export const GetSystemStats = Rpc.make("GetSystemStats", { success: SystemStats, error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Show the ComfyUI server's version, OS and GPU memory.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /object_info`, or `/object_info/{nodeClass}` for one node class.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetObjectInfo = Rpc.make("GetObjectInfo", {
+  payload: {
+    nodeClass: Schema.optional(Schema.String).annotate({
+      description: "One node class, such as KSampler. Leave it out for every node (a large answer)."
+    })
+  },
+  success: Schema.Record(Schema.String, NodeDefinition),
   error: ComfyRequestError
 })
-  .annotate(OpenRpc.Description, "Show the ComfyUI server's version, OS and GPU memory.")
+  .annotate(OpenRpc.Description, "Describe node classes: their inputs (types, ranges, choices) and outputs.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /models`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListModelFolders = Rpc.make("ListModelFolders", {
+  success: Schema.Array(Schema.String),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the model folders (checkpoints, loras, vae, ...).")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /models/{folder}`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListModels = Rpc.make("ListModels", {
+  payload: { folder: Schema.String.annotate({ description: "A folder from ListModelFolders, such as checkpoints" }) },
+  success: Schema.Array(Schema.String),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the model files in one folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /embeddings`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListEmbeddings = Rpc.make("ListEmbeddings", {
+  success: Schema.Array(Schema.String),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the textual inversion embeddings.")
   .annotate(Tool.Readonly, true)
 
 /**
@@ -143,7 +398,231 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
   .annotate(Tool.Destructive, false)
 
 /**
+ * `GET /queue`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetQueue = Rpc.make("GetQueue", { success: Queue, error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Show the running prompt and the pending ones, in the order they will run.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /queue { delete }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const CancelQueued = Rpc.make("CancelQueued", {
+  payload: { promptIds: Schema.Array(Schema.String) },
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Remove pending prompts from the queue. A running prompt is not affected; use Interrupt."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /queue { clear }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Remove every pending prompt from the queue.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /interrupt`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const Interrupt = Rpc.make("Interrupt", {
+  payload: {
+    promptId: Schema.optional(Schema.String).annotate({
+      description: "Interrupt only if this prompt is the one running. Leave it out to interrupt whatever runs."
+    })
+  },
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Interrupt the running prompt.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /free`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const FreeMemory = Rpc.make("FreeMemory", {
+  payload: {
+    unloadModels: Schema.optional(Schema.Boolean),
+    freeMemory: Schema.optional(Schema.Boolean)
+  },
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Unload models and free memory once ComfyUI is idle.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `GET /history`, or `/history/{promptId}` for one prompt.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetHistory = Rpc.make("GetHistory", {
+  payload: {
+    promptId: Schema.optional(Schema.String),
+    maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "Only the newest maxItems prompts"
+    })
+  },
+  success: Schema.Array(HistoryEntry),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List finished prompts with their status and outputs, oldest first.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /history { delete }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const DeleteHistory = Rpc.make("DeleteHistory", {
+  payload: { promptIds: Schema.Array(Schema.String) },
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Delete prompts from the history. Their output files stay on disk.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /history { clear }`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError })
+  .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `GET /view`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetImage = Rpc.make("GetImage", {
+  payload: ImageRef,
+  success: Schema.Uint8Array,
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "Download an image (or other file) that ComfyUI stored.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /upload/image`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const UploadImage = Rpc.make("UploadImage", {
+  payload: {
+    image: Schema.Uint8Array,
+    filename: Schema.String,
+    subfolder: Schema.optional(Schema.String),
+    type: Schema.optional(Schema.Literals(["input", "temp", "output"])),
+    overwrite: Schema.optional(Schema.Boolean)
+  },
+  success: ImageRef,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name."
+  )
+  .annotate(Tool.Destructive, false)
+
+/**
+ * Queue a workflow and follow it to the end.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const Run = Rpc.make("Run", {
+  payload: {
+    workflow: Workflow,
+    front: Schema.optional(Schema.Boolean),
+    promptId: Schema.optional(PromptId),
+    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+  },
+  success: RunEvent,
+  error: RunErrors,
+  stream: true
+})
+  .annotate(OpenRpc.Description, "Queue a workflow and follow it to the end: its progress, then every node's output.")
+  .annotate(Tool.Destructive, false)
+
+/**
+ * Follow a prompt that is already queued, running or finished, without
+ * queueing anything.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const WatchPrompt = Rpc.make("WatchPrompt", {
+  payload: {
+    promptId: Schema.String,
+    previews: Schema.optional(Schema.Boolean)
+  },
+  success: RunEvent,
+  error: WatchErrors,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Follow a queued or running prompt to the end. Detailed progress arrives only for prompts this client queued."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * The queue now and after every change.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const QueueStatus = Rpc.make("QueueStatus", {
+  success: Queue,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(OpenRpc.Description, "Send the queue now and again after every change.")
+  .annotate(Tool.Readonly, true)
+
+/**
  * @since 0.0.0
  * @category groups
  */
-export class ComfyRpcs extends RpcGroup.make(GetSystemStats, QueuePrompt) {}
+export class ComfyRpcs extends RpcGroup.make(
+  GetSystemStats,
+  GetObjectInfo,
+  ListModelFolders,
+  ListModels,
+  ListEmbeddings,
+  QueuePrompt,
+  GetQueue,
+  CancelQueued,
+  ClearQueue,
+  Interrupt,
+  FreeMemory,
+  GetHistory,
+  DeleteHistory,
+  ClearHistory,
+  GetImage,
+  UploadImage,
+  Run,
+  WatchPrompt,
+  QueueStatus
+) {}

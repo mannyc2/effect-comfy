@@ -6,7 +6,22 @@ export * as ComfyClient from "./ComfyClient.ts"
 /**
  * @since 0.0.0
  */
+export * as ComfyConnection from "./ComfyConnection.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyEvents from "./ComfyEvents.ts"
+
+/**
+ * @since 0.0.0
+ */
 export * as ComfyHandlers from "./ComfyHandlers.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as ComfyHost from "./ComfyHost.ts"
 
 /**
  * @since 0.0.0

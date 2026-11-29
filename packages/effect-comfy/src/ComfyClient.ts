@@ -1,20 +1,31 @@
 /**
- * The entry point for talking to a ComfyUI server.
+ * A typed client for every ComfyUI operation in `ComfyRpcs`.
  *
- * This is a placeholder that proves the toolchain end to end. The real client
- * (HTTP + WebSocket, queue, history, images) lands in follow-up work.
+ * ```ts
+ * const program = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   yield* comfy("Run", { workflow }).pipe(Stream.runForEach(Console.log))
+ * })
+ * ```
+ *
+ * The layer picks where the calls go:
+ *
+ * - `layer` talks to ComfyUI directly, in this process.
+ * - `layerRemote` talks to a `ComfyHost` over a WebSocket.
+ *
+ * Either way the client is the same function, so code written against it
+ * does not change when ComfyUI moves behind a host.
  *
  * @since 0.0.0
  */
-import { Context, Layer } from "effect"
-
-/**
- * @since 0.0.0
- * @category models
- */
-export interface Options {
-  readonly baseUrl: URL
-}
+import { Context, Layer, Redacted } from "effect"
+import type { HttpClient } from "effect/http"
+import { RpcClient, type RpcClientError, type RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
+import { Socket } from "effect/socket"
+import * as ComfyConnection from "./ComfyConnection.ts"
+import * as ComfyHandlers from "./ComfyHandlers.ts"
+import { HostRpcs } from "./ComfyHost.ts"
+import { ComfyRpcs } from "./ComfyRpcs.ts"
 
 /**
  * @since 0.0.0
@@ -22,26 +33,52 @@ export interface Options {
  */
 export class ComfyClient extends Context.Service<
   ComfyClient,
-  {
-    readonly baseUrl: URL
-    readonly endpoint: (path: string) => URL
-  }
+  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostRpcs>, RpcClientError.RpcClientError>
 >()("effect-comfy/ComfyClient") {}
 
 /**
- * @since 0.0.0
- * @category constructors
- */
-export const make = (options: Options): ComfyClient["Service"] =>
-  ComfyClient.of({
-    baseUrl: options.baseUrl,
-    endpoint: (path) => new URL(path, options.baseUrl)
-  })
-
-/**
- * Configure the client by providing a layer.
+ * Calls ComfyUI directly. Needs an `HttpClient` and a
+ * `Socket.WebSocketConstructor` from the platform.
  *
  * @since 0.0.0
  * @category layers
  */
-export const layer = (options: Options): Layer.Layer<ComfyClient> => Layer.succeed(ComfyClient, make(options))
+export const layer = (
+  options: ComfyConnection.Options
+): Layer.Layer<ComfyClient, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  Layer.effect(ComfyClient, RpcTest.makeClient(ComfyRpcs, { flatten: true })).pipe(
+    Layer.provide(ComfyHandlers.layer),
+    Layer.provide(ComfyConnection.layer(options))
+  )
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export interface RemoteOptions {
+  /** The host's RPC WebSocket, such as `ws://127.0.0.1:8189/rpc`. */
+  readonly url: string
+  /**
+   * The host's bearer token. It is sent as a header on the WebSocket
+   * handshake, which needs a Node or Bun `WebSocketConstructor`; browsers
+   * cannot set it.
+   */
+  readonly token?: Redacted.Redacted | undefined
+}
+
+/**
+ * Calls a `ComfyHost` over its WebSocket, reconnecting when it drops.
+ *
+ * @since 0.0.0
+ * @category layers
+ */
+export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, never, Socket.WebSocketConstructor> =>
+  Layer.effect(ComfyClient, RpcClient.make(HostRpcs, { flatten: true })).pipe(
+    Layer.provide(RpcClient.layerProtocolSocket({ retryTransientErrors: true })),
+    Layer.provide([
+      Socket.layerWebSocket(options.url, {
+        headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
+      }),
+      RpcSerialization.layerJson
+    ])
+  )

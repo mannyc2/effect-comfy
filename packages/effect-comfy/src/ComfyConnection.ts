@@ -1,0 +1,133 @@
+/**
+ * Where a ComfyUI server is and how to reach it: its REST API and its
+ * WebSocket.
+ *
+ * `layer` needs an `HttpClient` and a `Socket.WebSocketConstructor`, so the
+ * platform (Node, Bun, a browser) picks the transport. The WebSocket opens on
+ * the first `events` call and stays open for the life of the layer, with
+ * reconnects. ComfyUI sends a prompt's progress only to the socket whose
+ * client id queued it, so every prompt queued through this connection carries
+ * `clientId`.
+ *
+ * @since 0.0.0
+ */
+import { Context, Duration, Effect, Latch, Layer, Option, PubSub, Schedule, Scope, String } from "effect"
+import { SecureRandom } from "effect/crypto"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import { Socket } from "effect/socket"
+import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
+import { ComfyRequestError } from "./ComfyRpcs.ts"
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export interface Options {
+  /** ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for servers behind a proxy. */
+  readonly baseUrl: URL
+  /** The WebSocket client id. A random one is made when it is left out. */
+  readonly clientId?: string | undefined
+  /** How long `events` waits for the WebSocket to connect. Defaults to 10 seconds. */
+  readonly connectTimeout?: Duration.Input | undefined
+}
+
+/**
+ * @since 0.0.0
+ * @category services
+ */
+export class ComfyConnection extends Context.Service<
+  ComfyConnection,
+  {
+    readonly baseUrl: URL
+    readonly clientId: string
+    /** An `HttpClient` whose request URLs are relative to `baseUrl`. */
+    readonly http: HttpClient.HttpClient
+    /**
+     * Subscribes to the server's events. The subscription starts before the
+     * effect succeeds, so nothing sent after that is missed; the effect waits
+     * until the WebSocket is connected.
+     */
+    readonly events: Effect.Effect<PubSub.Subscription<ServerEvent>, ComfyRequestError, Scope.Scope>
+  }
+>()("effect-comfy/ComfyConnection") {}
+
+const defaultRandom = SecureRandom.make(SecureRandom.randomBytesUnsafe)
+
+const trimSlash = String.replace(/\/+$/, "")
+
+const webSocketUrl = (baseUrl: URL, clientId: string): string => {
+  const url = new URL(`${trimSlash(baseUrl.pathname)}/ws`, baseUrl)
+  url.protocol = baseUrl.protocol === "https:" ? "wss:" : "ws:"
+  url.searchParams.set("clientId", clientId)
+  return url.href
+}
+
+// Reconnect quickly at first, then every five seconds, for as long as the layer lives.
+const reconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")])
+
+/**
+ * @since 0.0.0
+ * @category layers
+ */
+export const layer = (
+  options: Options
+): Layer.Layer<ComfyConnection, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  Layer.effect(
+    ComfyConnection,
+    Effect.gen(function* () {
+      const random = Option.getOrElse(yield* Effect.serviceOption(SecureRandom.SecureRandom), () => defaultRandom)
+      const clientId = options.clientId ?? (yield* random.uuidV4())
+      const base = trimSlash(options.baseUrl.href)
+      const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
+      const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId))
+      const constructor = yield* Socket.WebSocketConstructor
+      const scope = yield* Scope.Scope
+
+      const pubsub = yield* PubSub.unbounded<ServerEvent>()
+      const connected = yield* Latch.make(false)
+      const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
+        Effect.forEach(frames, (frame) =>
+          Option.match(decodeFrame(frame), {
+            onNone: () => Effect.void,
+            onSome: (event) => PubSub.publish(pubsub, event)
+          })
+        )
+
+      const connectOnce = Effect.gen(function* () {
+        const socket = yield* makeSocket
+        const writer = yield* socket.writer
+        const reader = yield* socket.reader
+        yield* writer.write(featureFlags)
+        // ComfyUI answers a connection with a status message.
+        const first = yield* reader.pull
+        yield* connected.open
+        yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
+        yield* publish(first)
+        return yield* Effect.forever(Effect.flatMap(reader.pull, publish))
+      }).pipe(
+        Effect.scoped,
+        Effect.ensuring(connected.close),
+        Effect.tapError((error) => Effect.logDebug("ComfyUI WebSocket closed; reconnecting", error)),
+        Effect.provideService(Socket.WebSocketConstructor, constructor)
+      )
+
+      // oxlint-disable-next-line effect/noUnboundedRetry -- the socket should reconnect for as long as the layer lives
+      const start = yield* Effect.cached(Effect.forkIn(Effect.retry(connectOnce, reconnect), scope))
+
+      const timeout = options.connectTimeout ?? Duration.seconds(10)
+      const events = Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(pubsub)
+        yield* start
+        yield* connected.await.pipe(
+          Effect.timeoutOrElse({
+            duration: timeout,
+            orElse: () =>
+              Effect.fail(new ComfyRequestError({ message: `could not connect to ComfyUI's WebSocket at ${base}` }))
+          })
+        )
+        return subscription
+      })
+
+      return ComfyConnection.of({ baseUrl: options.baseUrl, clientId, http, events })
+    })
+  )
