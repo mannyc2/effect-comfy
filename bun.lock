@@ -21,6 +21,10 @@
         "typescript": "7.0.2",
         "vitest": "5.1.2",
       },
+    },
+    "packages/effect-comfy": {
+      "name": "effect-comfy",
+      "version": "0.0.0",
       "peerDependencies": {
         "effect": "^4.1.7",
       },
@@ -270,6 +274,8 @@
     "detect-libc": ["detect-libc@2.1.2", "", {}, "sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ=="],
 
     "effect": ["effect@4.1.7", "", {}, "sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing=="],
+
+    "effect-comfy": ["effect-comfy@workspace:packages/effect-comfy"],
 
     "es-module-lexer": ["es-module-lexer@2.3.2", "", {}, "sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw=="],
 

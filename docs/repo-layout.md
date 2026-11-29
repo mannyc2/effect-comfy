@@ -1,6 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
-Status: recommendation, not applied. Answers "are we following Effect's folder conventions, and how
+Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3); `apps/`,
+the `/cli` and `/mcp` subpaths and the second published package come with their milestones. Answers "are we following Effect's folder conventions, and how
 should we split apps and packages?"
 
 Evidence: the vendored Effect monorepo at `repos/effect` (effect@4.1.7), the `Effect-TS/ui`
@@ -40,7 +41,7 @@ page).
   `tsconfig.tests.json`) checked with `tsc -b`, which works on TypeScript 7.
 - Releases use Changesets with independent package versions.
 
-## How we compare today
+## How we compared before PR #3
 
 | Convention                                           | effect-comfy today                                     |
 | ---------------------------------------------------- | ------------------------------------------------------ |
@@ -54,8 +55,8 @@ page).
 | `typetest/` with TSTyche                             | no                                                     |
 | Changesets                                           | no: Alchemy publishes the root package                 |
 
-So inside the package we follow Effect. The difference is the root: we are a single package, which
-is right for today and stops being right with the second package.
+So inside the package we followed Effect; the difference was the root, a single package. PR #3 moved
+it to a workspace.
 
 ## What ratstack does
 
@@ -154,16 +155,18 @@ Why this shape:
   new npm package needs its own trusted-publisher setup on npmjs.com (a step only the owner can
   do).
 
-### When to move
+### What PR #3 did, and what is left
 
-The split is mechanical (`git mv src test packages/effect-comfy/`, new root files), but it touches
-CI, the release stack and AGENTS.md, so it should be its own PR. Two sensible moments:
+Done: the library moved to `packages/effect-comfy`; the root became a private Bun workspace
+(`packages/*`, `apps/*`); composite `tsconfig.base.json` with `tsc -b` over the package and
+`tsconfig.tests.json`; the `@effect-comfy/source` export condition; one vitest project per package;
+a lint rule that stops `packages/**` importing from `apps/`; Alchemy publishing from the package
+folder.
 
-1. **Before PR #1 merges**, so the first release already has the final paths. Cheapest, since
-   nothing is published.
-2. **With the first second package** (the `comfy` binary, milestone 3 in effect-ui-plan.md).
-
-Until then the single-package root is fine, and the module and test conventions already match.
+Left for later, each with the work that needs it: the `effect-comfy/cli` and `effect-comfy/mcp`
+subpaths (when the contract is final), `apps/cli` and its trusted-publisher setup on npm,
+`packages/console-data` and the Effect UI apps, a lint override for app entry files, and Vite's
+`resolve.conditions` once an app imports a package by name.
 
 ## Trade-offs
 

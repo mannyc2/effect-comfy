@@ -1,8 +1,8 @@
 import { defineConfig } from "vitest/config"
 
+// One project per workspace package or app, each with its own vitest.config.ts.
 export default defineConfig({
   test: {
-    include: ["test/**/*.test.ts"],
-    setupFiles: ["./vitest.setup.ts"]
+    projects: ["packages/*", "apps/*"]
   }
 })

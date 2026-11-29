@@ -7,7 +7,7 @@ Rules for anyone (human or agent) changing this repo. `CLAUDE.md` points here.
 `effect-comfy`: a TypeScript client for [ComfyUI](https://github.com/comfyanonymous/ComfyUI),
 built on Effect 4 and published to npm as a single ESM package.
 
-## Stack (pinned exactly in package.json)
+## Stack (pinned exactly in the root package.json)
 
 | Tool                              | Version           | Role                                                          |
 | --------------------------------- | ----------------- | ------------------------------------------------------------- |
@@ -22,7 +22,7 @@ built on Effect 4 and published to npm as a single ESM package.
 | `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
 | Bun                               | 1.4.5             | Package manager and script runner                             |
 
-Node: the published package supports Node `>=22.19`. Development uses Bun; tsc, oxlint and vitest
+Node: the published packages support Node `>=22.19`. Development uses Bun; tsc, oxlint and vitest
 still run on Node underneath, and CI uses Node 24 (`.nvmrc`) so `npm publish` can use trusted
 publishing.
 
@@ -31,11 +31,11 @@ publishing.
 ```sh
 bun install            # install + patch the Effect language service + git hook
 bun run sources:update # move repos/effect to the pinned effect version (git subtree pull)
-bun run typecheck      # tsc (TS 7, patched by @effect/tsgo)
+bun run typecheck      # tsc -b over every package and the tests (TS 7, patched by @effect/tsgo)
 bun run lint           # oxlint (type-aware, Effect rules) + oxfmt --check
 bun run fix            # autofix lint + format
 bun run test           # vitest (not `bun test`, which is Bun's own runner)
-bun run build          # emit dist/ from src/
+bun run build          # emit each package's dist/ from its src/
 bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
 ```
 
@@ -45,18 +45,38 @@ Do not bypass the hook with `--no-verify`; fix what it reports.
 
 ## Layout
 
+A Bun workspace. Libraries live in `packages/`, composition roots (anything with a `main` that
+picks a platform) in `apps/`. Apps depend on packages, never the reverse (a lint rule enforces it).
+`docs/repo-layout.md` explains the split.
+
 ```
-src/                 public modules, one namespace per file (PascalCase, Effect style)
-  index.ts           barrel: `export * as Module from "./Module.ts"`
-  internal/          (when needed) private implementation, never exported from index.ts
-docs/                design notes (architecture.md: one RPC contract, many surfaces; repo-layout.md: packages and apps)
-test/                vitest tests, `<Module>.test.ts`, mirroring src/
+package.json         private workspace root: scripts, pinned dev tools, `workspaces`
+tsconfig.base.json   shared compiler options (composite; each project emits to its own dist/)
+tsconfig.json        project references: every package, plus tsconfig.tests.json (`tsc -b`)
+tsconfig.tests.json  tests, scripts and root config files (no emit)
+vitest.config.ts     one vitest project per package or app (each has its own vitest.config.ts)
+packages/
+  effect-comfy/      the library, published to npm as `effect-comfy`
+    src/             public modules, one namespace per file (PascalCase, Effect style)
+      index.ts       barrel: `export * as Module from "./Module.ts"`
+      internal/      (when needed) private implementation, never exported from index.ts
+    test/            vitest tests, `<Module>.test.ts`, mirroring src/
+apps/                (none yet) CLI binary, web console, terminal app
+docs/                design notes (architecture.md, effect-ui-plan.md, repo-layout.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
 repos/               vendored upstream source (git subtree, read-only)
 alchemy.run.ts       release stack (npm publish + GitHub Release)
 ```
 
+- A new package is a folder under `packages/` with `package.json`, `tsconfig.json`
+  (`extends ../../tsconfig.base.json`, `include: ["src"]`) and `vitest.config.ts`, plus a
+  reference in the root `tsconfig.json` and `tsconfig.tests.json`.
+- A package's `exports` list the `@effect-comfy/source` condition first, pointing at `src/`, so
+  workspace code type-checks against source; npm users get `dist/`.
+- Something becomes its own package only when it brings runtime dependencies a library user must
+  not be forced to install (a platform, a UI framework). Otherwise it is a module or subpath of an
+  existing package, the way `effect/rpc` lives in `effect`.
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 - Each public module carries JSDoc with `@since` and `@category`.
 - A module does one job and is easy to delete: adding a feature is a new file plus one line
@@ -65,7 +85,7 @@ alchemy.run.ts       release stack (npm publish + GitHub Release)
 ## Vendored repositories
 
 This project vendors external repositories under @repos/ with `git subtree --squash`.
-@repos/effect is pinned to the `effect@<version>` tag matching package.json; after bumping
+@repos/effect is pinned to the `effect@<version>` tag matching the root package.json; after bumping
 `effect`, run `bun run sources:update` (one squashed commit, clean working tree required).
 
 - Use vendored repositories as read-only reference material when working with related libraries.
@@ -126,11 +146,14 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 
 ## Releasing
 
-1. Bump the version in a PR: `npm version <patch|minor|major> --no-git-tag-version`.
+1. Bump the version in a PR:
+   `npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy`.
+   Published packages share one version; bump them together.
 2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
-   It runs `bun run check`, then `alchemy.run.ts`: `npm publish` (skipped if npm already has that
-   version), then the `v<version>` tag and GitHub Release with generated notes.
+   It runs `bun run check`, then `alchemy.run.ts`: `npm publish` from each published package's folder (skipped if
+   npm already has that version), then the `v<version>` tag and GitHub Release with generated notes.
 3. `bun run release:plan` previews the stack locally without changing anything.
 
-npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets.
+npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets. Each
+published package needs its own trusted publisher on npmjs.com, which only the owner can set up.
 Alchemy is in beta; pin it exactly and read its changelog before bumping.

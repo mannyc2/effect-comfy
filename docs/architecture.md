@@ -1,7 +1,7 @@
 # Architecture: one contract, many surfaces
 
-Status: proposal with a working proof of concept (`src/ComfyRpcs.ts`, `src/ComfyHandlers.ts`,
-`src/RpcCli.ts`, `src/RpcMcp.ts`, `test/RpcSurfaces.test.ts`). Everything here was checked against
+Status: proposal with a working proof of concept in `packages/effect-comfy` (`src/ComfyRpcs.ts`,
+`src/ComfyHandlers.ts`, `src/RpcCli.ts`, `src/RpcMcp.ts`, `test/RpcSurfaces.test.ts`). Everything here was checked against
 the vendored Effect source at `repos/effect` (effect@4.1.7).
 
 ## The idea
@@ -205,6 +205,8 @@ The PoC takes one shortcut: `ComfyHandlers` calls ComfyUI with `HttpClient` dire
 `ComfyClient.layer` is the first step of the real client.
 
 ## Proof of concept
+
+All paths are under `packages/effect-comfy/`.
 
 - `src/ComfyRpcs.ts`: `GetSystemStats` and `QueuePrompt`, annotated with `OpenRpc.Description`
   and MCP hints.
