@@ -211,10 +211,18 @@ export class Fake extends Context.Service<
   }
 >()("test/Fake") {}
 
+// The queue and the history in one value, so a prompt moves from one to the
+// next in one step, as in ComfyUI, and is never in neither.
+interface Prompts {
+  readonly running: ReadonlyArray<Job>
+  readonly pending: ReadonlyArray<Job>
+  readonly history: Record<string, unknown>
+}
+
+const remainingIn = ({ pending, running }: Prompts) => running.length + pending.length
+
 interface State {
-  readonly running: Ref.Ref<ReadonlyArray<Job>>
-  readonly pending: Ref.Ref<ReadonlyArray<Job>>
-  readonly history: Ref.Ref<Record<string, unknown>>
+  readonly prompts: Ref.Ref<Prompts>
   readonly sockets: Ref.Ref<ReadonlyArray<{ readonly clientId: string; readonly writer: Socket.Writer }>>
   readonly counter: Ref.Ref<number>
   readonly jobs: Queue.Queue<Job>
@@ -227,9 +235,7 @@ const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, { client_
 const FakeLayer = Layer.effectContext(
   Effect.gen(function* () {
     const state: State = {
-      running: yield* Ref.make<ReadonlyArray<Job>>([]),
-      pending: yield* Ref.make<ReadonlyArray<Job>>([]),
-      history: yield* Ref.make<Record<string, unknown>>({}),
+      prompts: yield* Ref.make<Prompts>({ running: [], pending: [], history: {} }),
       sockets: yield* Ref.make<ReadonlyArray<{ readonly clientId: string; readonly writer: Socket.Writer }>>([]),
       counter: yield* Ref.make(0),
       jobs: yield* Queue.unbounded<Job>()
@@ -245,10 +251,7 @@ const FakeLayer = Layer.effectContext(
         )
       })
 
-    const queueRemaining = Effect.map(
-      Effect.all([Ref.get(state.running), Ref.get(state.pending)]),
-      ([running, pending]) => running.length + pending.length
-    )
+    const queueRemaining = Effect.map(Ref.get(state.prompts), remainingIn)
     const broadcastStatus = Effect.flatMap(queueRemaining, (n) => sendTo(undefined, statusFrame(n)))
 
     // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
@@ -257,11 +260,11 @@ const FakeLayer = Layer.effectContext(
         if (String.includes("Waits")(job.text)) {
           yield* released.await
         }
-        yield* Ref.update(
-          state.pending,
-          Array.filter((j) => j.promptId !== job.promptId)
-        )
-        yield* Ref.set(state.running, [job])
+        yield* Ref.update(state.prompts, (prompts) => ({
+          ...prompts,
+          pending: Array.filter(prompts.pending, (j) => j.promptId !== job.promptId),
+          running: [job]
+        }))
         const send = (message: string | Uint8Array) => sendTo(job.clientId, message)
         const promptId = job.promptId
         const timestamp = 1_764_000_000_000
@@ -324,16 +327,16 @@ const FakeLayer = Layer.effectContext(
 
         // `task_done` writes the history and updates the queue, then the
         // worker tells the client the prompt is over.
-        yield* Ref.update(state.history, (history) => ({
-          ...history,
-          [promptId]: {
+        yield* Ref.update(state.prompts, (prompts) => ({
+          ...prompts,
+          running: [],
+          history: Record.set(prompts.history, promptId, {
             prompt: queueItem(job),
             outputs,
             status: { ...status, messages },
             meta: {}
-          }
+          })
         }))
-        yield* Ref.set(state.running, [])
         yield* broadcastStatus
         yield* send(frame("executing", { node: null, prompt_id: promptId }))
       })
@@ -556,9 +559,10 @@ const Routes = Layer.mergeAll(
         prompt: body.prompt,
         text
       }
-      yield* Ref.update(state.pending, (pending) => [...pending, job])
+      const remaining = remainingIn(
+        yield* Ref.updateAndGet(state.prompts, (prompts) => ({ ...prompts, pending: [...prompts.pending, job] }))
+      )
       yield* Queue.offer(state.jobs, job)
-      const remaining = (yield* Ref.get(state.running)).length + (yield* Ref.get(state.pending)).length
       const sockets = yield* Ref.get(state.sockets)
       yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(statusFrame(remaining))))
       return json({ prompt_id: job.promptId, number: job.number, node_errors: {} })
@@ -569,8 +573,7 @@ const Routes = Layer.mergeAll(
     "/queue",
     Effect.gen(function* () {
       const state = yield* FakeState
-      const running = yield* Ref.get(state.running)
-      const pending = yield* Ref.get(state.pending)
+      const { pending, running } = yield* Ref.get(state.prompts)
       return json({
         queue_running: Array.map(running, queueItem),
         // ComfyUI returns its heap, which is not the order prompts run in.
@@ -590,9 +593,13 @@ const Routes = Layer.mergeAll(
         Effect.orDie
       )
       // As ComfyUI does: ids it does not have are skipped.
-      yield* Ref.update(state.history, (history) =>
-        body.clear === true ? {} : Array.reduce(body.delete ?? [], history, (rest, id) => Record.remove(rest, id))
-      )
+      yield* Ref.update(state.prompts, (prompts) => ({
+        ...prompts,
+        history:
+          body.clear === true
+            ? {}
+            : Array.reduce(body.delete ?? [], prompts.history, (rest, id) => Record.remove(rest, id))
+      }))
       return json({})
     })
   ),
@@ -602,7 +609,7 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const state = yield* FakeState
       const params = yield* HttpServerRequest.ParsedSearchParams
-      const history = Record.toEntries(yield* Ref.get(state.history))
+      const history = Record.toEntries((yield* Ref.get(state.prompts)).history)
       const max = Predicate.isString(params.max_items) ? Number(params.max_items) : history.length
       return json(Record.fromEntries(history.slice(Math.max(0, history.length - max))))
     })
@@ -613,7 +620,7 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const state = yield* FakeState
       const { promptId } = yield* HttpRouter.params
-      const history = yield* Ref.get(state.history)
+      const { history } = yield* Ref.get(state.prompts)
       const entry = promptId === undefined ? Option.none() : Record.get(history, promptId)
       return json(Option.isSome(entry) && promptId !== undefined ? { [promptId]: entry.value } : {})
     })
@@ -667,7 +674,7 @@ const Routes = Layer.mergeAll(
         ...Array.filter(sockets, (s) => s.clientId !== clientId),
         { clientId, writer }
       ])
-      const remaining = (yield* Ref.get(state.running)).length + (yield* Ref.get(state.pending)).length
+      const remaining = remainingIn(yield* Ref.get(state.prompts))
       yield* writer.write(statusFrame(remaining, clientId))
       const first = yield* Effect.option(reader.pull)
       yield* Option.match(Option.flatMap(first, Array.head), {
