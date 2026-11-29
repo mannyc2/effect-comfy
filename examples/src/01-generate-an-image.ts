@@ -14,11 +14,12 @@ import { Array, Config, Console, Effect, FileSystem, Layer, Option, Path, Record
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
+import type { ApiWorkflow } from "effect-comfy/workflow"
 
 // ComfyUI's default text-to-image workflow in the API format, which is what
 // "Export (API)" in ComfyUI's menu writes. Each key is a node id; an input
 // linked to another node's output is `[nodeId, outputSlot]`.
-const textToImage = (options: { readonly checkpoint: string; readonly prompt: string }): ComfySchema.Workflow => ({
+const textToImage = (options: { readonly checkpoint: string; readonly prompt: string }): ApiWorkflow.ApiWorkflow => ({
   "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: options.checkpoint } },
   "6": { class_type: "CLIPTextEncode", inputs: { text: options.prompt, clip: ["4", 1] } },
   "7": { class_type: "CLIPTextEncode", inputs: { text: "blurry, low quality", clip: ["4", 1] } },

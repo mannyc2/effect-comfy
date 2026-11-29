@@ -4,10 +4,10 @@ import { Effect, FileSystem, Layer } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { ComfyClient } from "effect-comfy"
 import { generateImage } from "../src/01-generate-an-image.ts"
-import { FakeComfy } from "./fake.ts"
+import { FakeComfy, FakeComfyLive } from "./fake.ts"
 
 const Env = ComfyClient.layerFromConnection.pipe(
-  Layer.provideMerge(FakeComfy.layer),
+  Layer.provideMerge(FakeComfyLive),
   Layer.merge(NodeServices.layer),
   Layer.merge(SecureRandom.layerWebCrypto)
 )

@@ -1,13 +1,9 @@
 import { Array, Effect, Record, Ref, Schema } from "effect"
+import { ApiWorkflow } from "effect-comfy/workflow"
 import { FakeComfy } from "./fake.ts"
 
-// `ComfySchema.Workflow` leaves each node `unknown`; the tests read nodes.
-const PromptBody = Schema.Struct({
-  prompt: Schema.Record(
-    Schema.String,
-    Schema.Struct({ class_type: Schema.String, inputs: Schema.Record(Schema.String, Schema.Unknown) })
-  )
-})
+// What `POST /prompt` carries: the workflow, each node read as an `ApiNode`.
+const PromptBody = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
 
 /** Every workflow the fake ComfyUI was asked to queue, oldest first. */
 export const queuedWorkflows = Effect.gen(function* () {

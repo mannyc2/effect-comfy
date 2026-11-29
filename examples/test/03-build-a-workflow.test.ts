@@ -3,10 +3,10 @@ import { Array, Effect, Layer, Record } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { portrait, program } from "../src/03-build-a-workflow.ts"
 import { generateNodes } from "../src/codegen.ts"
-import { FakeComfy } from "./fake.ts"
+import { FakeComfyLive } from "./fake.ts"
 import { queuedWorkflows } from "./queued.ts"
 
-const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfy.layer))
+const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLive))
 
 const classTypes = (workflow: ReturnType<typeof portrait>) =>
   Array.map(Record.values(workflow), (node) => node.class_type)

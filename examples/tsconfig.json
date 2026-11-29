@@ -5,7 +5,7 @@
     "declaration": false,
     "declarationMap": false,
     "noEmit": true,
-    "rootDir": "..",
+    "rootDir": ".",
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": false,
     "tsBuildInfoFile": "${configDir}/../node_modules/.cache/tsconfig.examples.tsbuildinfo"

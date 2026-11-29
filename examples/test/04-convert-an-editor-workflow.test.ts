@@ -4,9 +4,9 @@ import { Effect, FileSystem, Layer, Path, Ref, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import { convertFile, toApiFormat } from "../src/04-convert-an-editor-workflow.ts"
-import { FakeComfy } from "./fake.ts"
+import { FakeComfy, FakeComfyLive } from "./fake.ts"
 
-const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfy.layer), Layer.merge(NodeServices.layer))
+const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLive), Layer.merge(NodeServices.layer))
 
 const Json = Schema.fromJsonString(Schema.Unknown)
 

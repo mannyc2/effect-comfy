@@ -4,14 +4,14 @@ import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { PngMetadata } from "effect-comfy/workflow"
 import { vary } from "../src/05-vary-an-image.ts"
-import { FakeComfy, Png, Workflows } from "./fake.ts"
+import { FakeComfyLive, Samples } from "./fake.ts"
 import { lastQueuedInputs } from "./queued.ts"
 
-const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfy.layer), Layer.merge(NodeServices.layer))
+const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLive), Layer.merge(NodeServices.layer))
 
 // A PNG as ComfyUI's SaveImage writes it, holding the workflow that made it.
-const savedPng = Effect.map(Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(Workflows.txt2img), (json) =>
-  Png.png(Png.text("prompt", json))
+const savedPng = Effect.map(Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(Samples.txt2img), (json) =>
+  Samples.png(Samples.pngText("prompt", json))
 )
 
 const withPng = <A, E, R>(
@@ -42,7 +42,7 @@ layer(Env, { buildPerTest: true })("05-vary-an-image", (it) => {
   )
 
   it.effect("explains a PNG with no workflow in it", () =>
-    withPng(Effect.succeed(Png.png()), (file, outDir) =>
+    withPng(Effect.succeed(Samples.png()), (file, outDir) =>
       Effect.gen(function* () {
         const error = yield* Effect.flip(vary({ file, texts: {}, outDir }))
         assert.instanceOf(error, PngMetadata.InvalidPng)

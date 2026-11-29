@@ -3,10 +3,10 @@ import { Array, Effect, Layer, Option, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { Template } from "effect-comfy/workflow"
 import { describeWorkflow, runWorkflow } from "../src/02-run-a-saved-workflow.ts"
-import { FakeComfy } from "./fake.ts"
+import { FakeComfyLive } from "./fake.ts"
 import { lastQueuedInputs } from "./queued.ts"
 
-const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfy.layer))
+const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLive))
 
 layer(Env, { buildPerTest: true })("02-run-a-saved-workflow", (it) => {
   it.effect("lists the inputs of a saved workflow, with the names its settings give them", () =>

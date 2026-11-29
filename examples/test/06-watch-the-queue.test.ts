@@ -2,9 +2,9 @@ import { assert, layer } from "@effect/vitest"
 import { Effect, Fiber, Layer, Queue, Stream, String } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { watchQueue } from "../src/06-watch-the-queue.ts"
-import { FakeComfy } from "./fake.ts"
+import { FakeComfy, FakeComfyLive } from "./fake.ts"
 
-const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfy.layer))
+const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLive))
 
 // The fake holds a prompt with a `Waits` node in the queue until `release`.
 const waiting = { "1": { class_type: "Waits", inputs: {} } }
