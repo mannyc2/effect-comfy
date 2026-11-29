@@ -4,9 +4,9 @@
  * side; adapters re-check everything they read with `Schema`.
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Context, type Effect, Predicate, Record, Schema, SchemaAST, Stream } from "effect"
+import { Array, Context, type Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
 import type { Headers } from "effect/http"
-import { OpenRpc, type Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
+import { OpenRpc, Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
 
 /**
  * An adapter was built from names it cannot use: a procedure that is not in
@@ -67,56 +67,36 @@ export interface CallOptions {
   readonly headers?: Headers.Input | undefined
 }
 
-const isRpcWithProps = (u: unknown): u is Rpc.AnyWithProps =>
-  Predicate.hasProperty(u, "payloadSchema") &&
-  Predicate.hasProperty(u, "successSchema") &&
-  Predicate.hasProperty(u, "errorSchema") &&
-  Predicate.hasProperty(u, "middlewares")
-
-const fieldsOf = (ast: SchemaAST.AST): ReadonlyArray<Field> | undefined => {
-  if (SchemaAST.isVoid(ast)) {
-    return undefined
-  }
-  if (!SchemaAST.isObjects(ast)) {
-    return []
-  }
-  const fields: Array<Field> = []
-  for (const property of ast.propertySignatures) {
-    if (Predicate.isString(property.name)) {
-      fields.push({ name: property.name, schema: codec(property.type), optional: SchemaAST.isOptional(property.type) })
-    }
-  }
-  return fields
-}
+const fieldsOf = (ast: SchemaAST.AST): ReadonlyArray<Field> | undefined =>
+  SchemaAST.isVoid(ast)
+    ? undefined
+    : SchemaAST.isObjects(ast)
+      ? Array.filterMap(ast.propertySignatures, ({ name, type }) =>
+          Predicate.isString(name)
+            ? Result.succeed({ name, schema: codec(type), optional: SchemaAST.isOptional(type) })
+            : Result.failVoid
+        )
+      : []
 
 /** Lists the procedures of a group with their schemas. */
-export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>): ReadonlyArray<Procedure> => {
-  const out: Array<Procedure> = []
-  for (const [tag, rpc] of group.requests) {
-    if (!isRpcWithProps(rpc)) {
-      continue
+export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>): ReadonlyArray<Procedure> =>
+  Array.filterMap(Array.fromIterable(group.requests), ([tag, rpc]) => {
+    if (!Rpc.isRpc(rpc)) {
+      return Result.failVoid
     }
     const streamed = RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema : undefined
-    // Every way a call can fail, as `Rpc.exitSchema` decodes it: the declared
-    // error, the stream's error and each middleware's error.
-    const errors = [
-      rpc.errorSchema,
-      ...(streamed === undefined ? [] : [streamed.error]),
-      ...Array.map(Array.fromIterable(rpc.middlewares), (middleware) => middleware.error)
-    ]
-    out.push({
+    return Result.succeed({
       tag,
       description: Context.getOrUndefined(rpc.annotations, OpenRpc.Description),
       annotations: rpc.annotations,
       fields: fieldsOf(rpc.payloadSchema.ast),
       payload: codec(rpc.payloadSchema.ast),
       success: codec(streamed === undefined ? rpc.successSchema.ast : streamed.success.ast),
-      error: codec(Schema.Union(errors).ast),
+      // Every way a call can fail: the declared error, the stream's error and each middleware's error.
+      error: codec(Rpc.exitSchema(rpc).error.ast),
       stream: streamed !== undefined
     })
-  }
-  return out
-}
+  })
 
 /** Erases a flat client's types. Safe because every caller passes a tag and payload from the same group. */
 export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<Rpcs, E>): Call =>

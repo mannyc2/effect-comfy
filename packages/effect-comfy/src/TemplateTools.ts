@@ -29,15 +29,16 @@
 import { Array, Effect, Layer, Option, Record, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
-import type { RpcClientError } from "effect/rpc"
+import { Rpc, type RpcClientError } from "effect/rpc"
 import { ComfyClient } from "./ComfyClient.ts"
+import * as ComfyRpcs from "./ComfyRpcs.ts"
 import * as ComfySchema from "./ComfySchema.ts"
-import * as EditorWorkflow from "./EditorWorkflow.ts"
+import type * as EditorWorkflow from "./EditorWorkflow.ts"
 import { DefinitionError } from "./internal/erasedRpc.ts"
 import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as RpcGuards from "./RpcGuards.ts"
-import * as Template from "./Template.ts"
+import type * as Template from "./Template.ts"
 
 /**
  * A template to expose, and the name of its tool.
@@ -66,16 +67,7 @@ export type DescribeError =
   | RpcClientError.RpcClientError
 
 // What `RunTemplate` can fail with through a host, its token check included.
-const Failure = Schema.Union([
-  Template.TemplateInvalid,
-  EditorWorkflow.ConversionFailed,
-  ComfySchema.WorkflowNotFound,
-  ComfySchema.ComfyRequestError,
-  ComfySchema.PromptValidationError,
-  ComfySchema.RunFailed,
-  ComfySchema.RunInterrupted,
-  RpcGuards.Unauthorized
-])
+const Failure = Schema.Union([Rpc.exitSchema(ComfyRpcs.RunTemplate).error, RpcGuards.Unauthorized])
 const Success = streamSummary(ComfySchema.RunEvent)
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
 

@@ -51,13 +51,13 @@ import { Argument, type CliError, Command, Flag } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
 import { Base64Url } from "effect/encoding"
 import { type HttpClient, HttpRouter, HttpServer } from "effect/http"
-import type { RpcClientError, RpcGroup } from "effect/rpc"
+import { Rpc, type RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import {
   ComfyClient,
   ComfyConnection,
   ComfyHost,
-  type ComfyRpcs,
+  ComfyRpcs,
   ComfySchema,
   EditorWorkflow,
   NodeCodegen,
@@ -179,16 +179,7 @@ export const layer: Layer.Layer<
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
 // What `run` can fail with, the host's token check included.
-const RunError = Schema.Union([
-  ComfySchema.ComfyRequestError,
-  ComfySchema.PromptValidationError,
-  ComfySchema.RunFailed,
-  ComfySchema.RunInterrupted,
-  Template.TemplateInvalid,
-  EditorWorkflow.ConversionFailed,
-  ComfySchema.WorkflowNotFound,
-  RpcGuards.Unauthorized
-])
+const RunError = Schema.Union([Rpc.exitSchema(ComfyRpcs.RunTemplate).error, RpcGuards.Unauthorized])
 const RunErrorJson = Schema.fromJsonString(Schema.toCodecJson(RunError), { space: 2 })
 const isRunError = Schema.is(RunError)
 const decodeImage = Schema.decodeUnknownOption(ComfySchema.ImageRef)
