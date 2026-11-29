@@ -37,8 +37,21 @@ export class ComfyClient extends Context.Service<
 >()("effect-comfy/ComfyClient") {}
 
 /**
- * Calls ComfyUI directly. Needs an `HttpClient` and a
- * `Socket.WebSocketConstructor` from the platform.
+ * Calls ComfyUI in this process through the provided `ComfyConnection`. Use it
+ * to share one connection (one WebSocket, one client id) between the client
+ * and other users of the connection, such as a `ComfyHost`.
+ *
+ * @since 0.0.0
+ * @category layers
+ */
+export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> = Layer.effect(
+  ComfyClient,
+  RpcTest.makeClient(ComfyRpcs, { flatten: true })
+).pipe(Layer.provide(ComfyHandlers.layer))
+
+/**
+ * Calls ComfyUI directly, over a connection of its own. Needs an `HttpClient`
+ * and a `Socket.WebSocketConstructor` from the platform.
  *
  * @since 0.0.0
  * @category layers
@@ -46,10 +59,7 @@ export class ComfyClient extends Context.Service<
 export const layer = (
   options: ComfyConnection.Options
 ): Layer.Layer<ComfyClient, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
-  Layer.effect(ComfyClient, RpcTest.makeClient(ComfyRpcs, { flatten: true })).pipe(
-    Layer.provide(ComfyHandlers.layer),
-    Layer.provide(ComfyConnection.layer(options))
-  )
+  layerFromConnection.pipe(Layer.provide(ComfyConnection.layer(options)))
 
 /**
  * @since 0.0.0

@@ -15,6 +15,7 @@ import {
   Predicate,
   Queue,
   Redacted,
+  Ref,
   Schedule,
   Schema,
   Sink,
@@ -23,18 +24,13 @@ import {
   String
 } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { RpcTest } from "effect/rpc"
 import { TestClock, TestConsole } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyHandlers, ComfyRpcs, RpcCli } from "effect-comfy"
+import { ComfyClient, ComfyConnection, ComfyRpcs, RpcCli } from "effect-comfy"
 import * as FakeComfy from "../../../packages/effect-comfy/test/FakeComfy.ts"
 import * as Cli from "../src/Cli.ts"
 
 // The client calls the handlers in-process, over the fake's connection.
-const Client = Layer.effect(ComfyClient.ComfyClient, RpcTest.makeClient(ComfyRpcs.ComfyRpcs, { flatten: true })).pipe(
-  Layer.provide(ComfyHandlers.layer)
-)
-
-const Env = Client.pipe(
+const Env = ComfyClient.layerFromConnection.pipe(
   Layer.provideMerge(FakeComfy.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto))
 )
@@ -214,6 +210,19 @@ layer(Layer.mergeAll(FakeComfy.layer, NodeServices.layer, TestConsole.layer, Sec
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
       assert.include(yield* statsThrough({ COMFYUI_URL: baseUrl.href }), "RTX 4090")
     })
+  )
+
+  it.effect("gives the client and serve one connection", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const fake = yield* FakeComfy.Fake
+      const context = yield* Layer.build(Cli.layer).pipe(withConfig({ COMFYUI_URL: baseUrl.href }))
+      const comfyClient = Context.get(context, ComfyClient.ComfyClient)
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      yield* comfyClient("QueuePrompt", { workflow: {} })
+      const posts = yield* Ref.get(fake.posts)
+      assert.deepInclude(posts.at(-1)?.body, { client_id: connection.clientId })
+    }).pipe(Effect.scoped)
   )
 
   it.effect("calls the host at COMFY_HOST_URL with COMFY_HOST_TOKEN", () =>

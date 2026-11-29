@@ -23,7 +23,10 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
 // -----------------------------------------------------------------------------
 
 /**
- * The request reached ComfyUI but failed, or its answer could not be read.
+ * ComfyUI could not be reached, answered with an error status, or sent an
+ * answer that could not be read. `status` is the HTTP status when ComfyUI
+ * answered at all, so a caller can tell a missing resource (404) from a
+ * server that is down.
  *
  * @since 0.0.0
  * @category errors
@@ -31,7 +34,8 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
 export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { readonly brand: unique symbol }>()(
   "ComfyRequestError",
   {
-    message: Schema.String
+    message: Schema.String,
+    status: Schema.optional(Schema.Int)
   }
 ) {}
 

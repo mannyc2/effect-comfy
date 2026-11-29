@@ -41,6 +41,8 @@ program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
 
 `ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
 (`comfy serve`), so the code above does not change when ComfyUI moves behind a host.
+`ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
+share one connection with a `ComfyHost` in the same process.
 
 ## License
 

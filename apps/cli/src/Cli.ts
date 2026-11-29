@@ -102,8 +102,15 @@ const comfyUrl = Config.URL("COMFYUI_URL").pipe(Config.withDefault(new URL("http
 
 const hostToken = Config.option(Config.Redacted("COMFY_HOST_TOKEN"))
 
+const settings = Config.all({
+  baseUrl: comfyUrl,
+  host: Config.option(Config.URL("COMFY_HOST_URL")),
+  token: hostToken
+})
+
 /**
  * `ComfyClient` and `ComfyConnection` from the environment variables above.
+ * Talking to ComfyUI directly, the client and `serve` share one connection.
  * Nothing connects until a command makes a call.
  *
  * @since 0.0.0
@@ -114,15 +121,16 @@ export const layer: Layer.Layer<
   Config.ConfigError,
   HttpClient.HttpClient | Socket.WebSocketConstructor
 > = Layer.unwrap(
-  Effect.gen(function* () {
-    const baseUrl = yield* comfyUrl
-    const host = yield* Config.option(Config.URL("COMFY_HOST_URL"))
-    const token = yield* hostToken
-    const client = Option.match(host, {
-      onNone: () => ComfyClient.layer({ baseUrl }),
+  Effect.map(settings, ({ baseUrl, host, token }) => {
+    const client: Layer.Layer<
+      ComfyClient.ComfyClient,
+      never,
+      ComfyConnection.ComfyConnection | Socket.WebSocketConstructor
+    > = Option.match(host, {
+      onNone: () => ComfyClient.layerFromConnection,
       onSome: (url) => ComfyClient.layerRemote({ url: url.href, token: Option.getOrUndefined(token) })
     })
-    return Layer.merge(client, ComfyConnection.layer({ baseUrl }))
+    return client.pipe(Layer.provideMerge(ComfyConnection.layer({ baseUrl })))
   })
 )
 
@@ -187,7 +195,7 @@ const runCommand = Command.make(
       // anything else is left for `runMain` to report.
       Effect.catchIf(isRunError, (error) =>
         Schema.encodeEffect(RunErrorJson)(error).pipe(
-          Effect.flatMap(Console.error),
+          Effect.flatMap((json) => Console.error(json)),
           Effect.andThen(Effect.fail(new RpcCli.ProcedureFailed({ tag: "Run" })))
         )
       )

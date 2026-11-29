@@ -32,7 +32,6 @@ import {
   Schema,
   Stream
 } from "effect"
-import { SecureRandom } from "effect/crypto"
 import { type HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import { ComfyConnection } from "./ComfyConnection.ts"
@@ -54,6 +53,7 @@ import {
   SystemStats,
   type Workflow
 } from "./ComfyRpcs.ts"
+import { secureRandom } from "./internal/random.ts"
 
 // -----------------------------------------------------------------------------
 // ComfyUI's wire shapes
@@ -112,17 +112,21 @@ const RawUploaded = Schema.Struct({
 type Finished = typeof HistoryEntry.Type
 type QueueValue = typeof Queue.Type
 
-const requestError = (cause: { readonly message: string }) => new ComfyRequestError({ message: cause.message })
+// Keeps the HTTP status, when there was a response, so callers can tell a 404 from an outage.
+const requestError = (cause: {
+  readonly message: string
+  readonly response?: { readonly status: number } | undefined
+}) => new ComfyRequestError({ message: cause.message, status: cause.response?.status })
 
 // The request may have reached ComfyUI before the connection failed.
 const isOutcomeUnknown = (error: HttpClientError.HttpClientError) => Predicate.isTagged(error.reason, "TransportError")
 
-const defaultRandom = SecureRandom.make(SecureRandom.randomBytesUnsafe)
-
 const decodeJson =
   <S extends Schema.Codec<unknown, unknown>>(schema: S) =>
   (response: HttpClientResponse.HttpClientResponse) =>
-    HttpClientResponse.schemaBodyJson(schema)(response).pipe(Effect.mapError(requestError))
+    HttpClientResponse.schemaBodyJson(schema)(response).pipe(
+      Effect.mapError((error) => new ComfyRequestError({ message: error.message, status: response.status }))
+    )
 
 const undefinedIfNull = <A>(value: A | null | undefined): A | undefined => value ?? undefined
 
@@ -235,7 +239,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const connection = yield* ComfyConnection
     const http = connection.http
-    const random = Option.getOrElse(yield* Effect.serviceOption(SecureRandom.SecureRandom), () => defaultRandom)
+    const random = yield* secureRandom
 
     const execute = (request: HttpClientRequest.HttpClientRequest) =>
       http.execute(request).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.mapError(requestError))
@@ -325,9 +329,7 @@ export const layer: Layer.Layer<
         if (Option.isSome(finished)) {
           return { promptId, number: finished.value.number }
         }
-        return yield* post(body).pipe(
-          Effect.mapError((e) => (Predicate.isTagged(e, "HttpClientError") ? requestError(e) : e))
-        )
+        return yield* post(body).pipe(Effect.catchTag("HttpClientError", (error) => Effect.fail(requestError(error))))
       })
       return yield* post(body).pipe(
         Effect.catchTag("HttpClientError", (error) =>
@@ -410,13 +412,14 @@ export const layer: Layer.Layer<
       })
     }
 
-    // Reads the subscription a batch at a time (everything buffered), so a
+    // A subscription stream pulls everything buffered as one chunk, so each
     // step knows whether newer events are waiting.
     const follow = (
       subscription: PubSub.Subscription<ServerEvent>,
       prompt: Followed
     ): Stream.Stream<RunEvent, ComfyRequestError | RunFailed | RunInterrupted> =>
-      Stream.fromEffectRepeat(PubSub.takeAll(subscription)).pipe(
+      Stream.fromSubscription(subscription).pipe(
+        Stream.chunks,
         Stream.mapEffect((batch) =>
           Effect.map(
             Effect.forEach(batch, (event, i) => step(prompt, event, i === batch.length - 1)),
@@ -496,7 +499,13 @@ export const layer: Layer.Layer<
       ListModelFolders: () => getJson("/models", Schema.Array(Schema.String)),
       ListModels: ({ folder }) =>
         getJson(`/models/${encodeURIComponent(folder)}`, Schema.Array(Schema.String)).pipe(
-          Effect.mapError(() => new ComfyRequestError({ message: `ComfyUI has no model folder named "${folder}"` }))
+          Effect.catchIf(
+            (error) => error.status === 404,
+            () =>
+              Effect.fail(
+                new ComfyRequestError({ message: `ComfyUI has no model folder named "${folder}"`, status: 404 })
+              )
+          )
         ),
       ListEmbeddings: () => getJson("/embeddings", Schema.Array(Schema.String)),
       QueuePrompt: queuePrompt,

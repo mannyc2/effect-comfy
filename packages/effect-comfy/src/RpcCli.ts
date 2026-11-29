@@ -214,10 +214,10 @@ const procedureCommand = <EH, RH>(
       }
       const options = headers === undefined ? undefined : { headers: yield* headers }
       return yield* callStream(call, procedure.tag, payload, options).pipe(
-        Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), Console.log)),
+        Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
         Effect.catch((error) =>
           isDeclaredError(error)
-            ? Effect.flatMap(encodeError(error), Console.error).pipe(
+            ? Effect.flatMap(encodeError(error), (json) => Console.error(json)).pipe(
                 Effect.andThen(Effect.fail(new ProcedureFailed({ tag: procedure.tag })))
               )
             : Effect.die(error)

@@ -201,9 +201,11 @@ The contract decides the operations; the client keeps its plain service API.
 - `ComfyHandlers`: `ComfyRpcs.toLayer`, one handler per procedure, over `ComfyConnection`.
 - `ComfyClient` (service): its shape is derived from the contract,
   `RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostRpcs>>`, so signatures are never written
-  twice. Two layers provide it:
+  twice. Three layers provide it:
   - `ComfyClient.layer`: the handlers in-process (`RpcTest.makeClient`), talking to ComfyUI
     directly. This is what most library users want.
+  - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
+    so the client and a `ComfyHost` share one WebSocket and client id (what `comfy` does).
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`).

@@ -12,11 +12,11 @@
  * @since 0.0.0
  */
 import { Context, Duration, Effect, Latch, Layer, Option, PubSub, Schedule, Scope, String } from "effect"
-import { SecureRandom } from "effect/crypto"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
 import { ComfyRequestError } from "./ComfyRpcs.ts"
+import { secureRandom } from "./internal/random.ts"
 
 /**
  * @since 0.0.0
@@ -51,8 +51,6 @@ export class ComfyConnection extends Context.Service<
   }
 >()("effect-comfy/ComfyConnection") {}
 
-const defaultRandom = SecureRandom.make(SecureRandom.randomBytesUnsafe)
-
 const trimSlash = String.replace(/\/+$/, "")
 
 const webSocketUrl = (baseUrl: URL, clientId: string): string => {
@@ -62,8 +60,12 @@ const webSocketUrl = (baseUrl: URL, clientId: string): string => {
   return url.href
 }
 
-// Reconnect quickly at first, then every five seconds, for as long as the layer lives.
-const reconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")])
+// Reconnect quickly at first, then about every five seconds, for as long as the
+// layer lives. The jitter keeps many clients from reconnecting in step after
+// ComfyUI restarts.
+const reconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]).pipe(
+  Schedule.jittered
+)
 
 /**
  * @since 0.0.0
@@ -75,7 +77,7 @@ export const layer = (
   Layer.effect(
     ComfyConnection,
     Effect.gen(function* () {
-      const random = Option.getOrElse(yield* Effect.serviceOption(SecureRandom.SecureRandom), () => defaultRandom)
+      const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const base = trimSlash(options.baseUrl.href)
       const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
@@ -83,6 +85,10 @@ export const layer = (
       const constructor = yield* Socket.WebSocketConstructor
       const scope = yield* Scope.Scope
 
+      // Unbounded on purpose: a stream that misses an event can miss how its
+      // prompt ended, and a bounded hub would let one slow reader stall the
+      // socket for every other. Each subscription lives only as long as the
+      // stream reading it.
       const pubsub = yield* PubSub.unbounded<ServerEvent>()
       const connected = yield* Latch.make(false)
       const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
@@ -108,6 +114,7 @@ export const layer = (
         Effect.scoped,
         Effect.ensuring(connected.close),
         Effect.tapError((error) => Effect.logDebug("ComfyUI WebSocket closed; reconnecting", error)),
+        Effect.annotateLogs({ comfyui: base, clientId }),
         Effect.provideService(Socket.WebSocketConstructor, constructor)
       )
 

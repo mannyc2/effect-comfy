@@ -88,6 +88,7 @@ function describeDecode() {
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress_state","data":{"nodes":{}}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame("not json")))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress","data":{"value":"half"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame(new Uint8Array([0, 0, 0, 3, 0, 0]))))
       })
     )
@@ -133,7 +134,9 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       assert.deepStrictEqual(yield* comfy("ListModelFolders", undefined), ["checkpoints", "loras", "vae"])
       assert.strictEqual((yield* comfy("ListModels", { folder: "checkpoints" })).length, 2)
       const missing = yield* comfy("ListModels", { folder: "nope" }).pipe(Effect.flip)
+      assert.instanceOf(missing, ComfyRpcs.ComfyRequestError)
       assert.strictEqual(missing.message, 'ComfyUI has no model folder named "nope"')
+      assert.strictEqual(missing.status, 404)
       assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
     }).pipe(Effect.scoped)
   )
@@ -168,6 +171,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
         Effect.flip
       )
       assert.instanceOf(missing, ComfyRpcs.ComfyRequestError)
+      assert.strictEqual(missing.status, 404)
       const uploaded = yield* comfy("UploadImage", {
         image: new Uint8Array([1, 2, 3]),
         filename: "cat.png",
