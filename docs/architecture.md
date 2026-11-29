@@ -163,7 +163,11 @@ How the handlers do it:
 
 - `ComfyConnection` owns one WebSocket (`effect/socket`) per client id, opened on first use. It
   decodes frames with `Schema`, publishes them on a `PubSub`, and reconnects with backoff (100 ms
-  doubling, at most 5 s), publishing `Connected` each time.
+  doubling, at most 5 s), publishing `Connected` each time. The `connectTimeout` and `reconnect`
+  options of `ComfyConnection.layer` change both.
+- Each retry has one owner: `ComfyConnection` reconnects the socket, queueing posts again only
+  after a lost answer (below), and a remote `ComfyClient` retries its RPC socket's transient
+  errors. Nothing else retries, so a caller that wraps a call in `Effect.retry` owns that retry.
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.

@@ -9,6 +9,13 @@
  * client id queued it, so every prompt queued through this connection carries
  * `clientId`.
  *
+ * Retries have one owner each. This module reconnects the WebSocket
+ * (`reconnect`); queueing a workflow posts it a second time only when the
+ * first answer was lost and the queue and history do not have it; a remote
+ * `ComfyClient` retries its RPC socket's transient errors. Nothing else
+ * retries, so a caller that adds `Effect.retry` around a call owns that
+ * retry.
+ *
  * @since 0.0.0
  */
 import {
@@ -43,6 +50,13 @@ export interface Options {
   readonly clientId?: string | undefined
   /** How long `events` waits for the WebSocket to connect. Defaults to 10 seconds. */
   readonly connectTimeout?: Duration.Input | undefined
+  /**
+   * When to try the WebSocket again after it fails to connect. Defaults to
+   * quickly at first, then about every five seconds, with jitter. A
+   * connection that was up starts the schedule over. When the schedule ends,
+   * the socket stays closed until the next `events` call.
+   */
+  readonly reconnect?: Schedule.Schedule<unknown> | undefined
   /**
    * The user whose saved workflows to read, on a ComfyUI started with
    * `--multi-user`: an id from its user list. Sent as the `comfy-user` header
@@ -87,10 +101,10 @@ const webSocketUrl = (baseUrl: URL, clientId: string): string => {
   return url.href
 }
 
-// After a connection fails, try again quickly at first, then about every five
-// seconds. The jitter keeps many clients from reconnecting in step after
-// ComfyUI restarts. A connection that was up starts the schedule over.
-const reconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]).pipe(
+// The defaults of `connectTimeout` and `reconnect`. The jitter keeps many
+// clients from reconnecting in step after ComfyUI restarts.
+const defaultConnectTimeout = Duration.seconds(10)
+const defaultReconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]).pipe(
   Schedule.jittered
 )
 
@@ -151,10 +165,10 @@ export const layer = (
       // The socket reconnects for as long as the layer lives. The handle
       // forgets a fiber that ended, so the next `events` starts a new one.
       const socketFiber = yield* FiberHandle.make()
-      const keepConnected = Effect.forever(Effect.retry(connectOnce, reconnect))
+      const keepConnected = Effect.forever(Effect.retry(connectOnce, options.reconnect ?? defaultReconnect))
       const start = FiberHandle.run(socketFiber, keepConnected, { onlyIfMissing: true })
 
-      const timeout = options.connectTimeout ?? Duration.seconds(10)
+      const timeout = options.connectTimeout ?? defaultConnectTimeout
       const events = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(pubsub)
         yield* start

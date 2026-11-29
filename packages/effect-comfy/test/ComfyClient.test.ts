@@ -7,17 +7,21 @@ import {
   Exit,
   Fiber,
   Layer,
+  MutableRef,
   Option,
   Order,
   PubSub,
   Queue,
   Record,
   Ref,
+  Schedule,
   Schema,
   Stream
 } from "effect"
-import { HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientRequest } from "effect/http"
 import { RpcTest } from "effect/rpc"
+import { Socket } from "effect/socket"
+import { TestClock } from "effect/testing"
 import {
   ComfyClient,
   ComfyConnection,
@@ -107,6 +111,69 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       }
       // Every new socket asks for preview metadata again.
       assert.strictEqual((yield* Queue.takeN(fake.hellos, 3)).length, 3)
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A server that refuses every WebSocket, counting the attempts, and has no REST API.
+const refusingServer = (options: Partial<ComfyConnection.Options>) =>
+  Effect.gen(function* () {
+    const attempts = MutableRef.make(0)
+    const refused: Socket.WebSocketLike = {
+      readyState: 3,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      close: () => undefined,
+      send: () => undefined
+    }
+    const services = yield* Layer.build(
+      ComfyConnection.layer({ baseUrl: new URL("http://comfy.invalid"), ...options }).pipe(
+        Layer.provide(Layer.succeed(HttpClient.HttpClient)(HttpClient.make(() => Effect.die("no REST API")))),
+        Layer.provide(
+          Layer.succeed(Socket.WebSocketConstructor)(() => {
+            MutableRef.increment(attempts)
+            return refused
+          })
+        )
+      )
+    )
+    return {
+      connection: Context.get(services, ComfyConnection.ComfyConnection),
+      attempts: Effect.sync(() => MutableRef.get(attempts))
+    }
+  })
+
+layer(Layer.empty)("ComfyConnection settings", (it) => {
+  it.effect("tries the WebSocket again on its schedule, and stops waiting after the connect timeout", () =>
+    Effect.gen(function* () {
+      const server = yield* refusingServer({ connectTimeout: "3 seconds", reconnect: Schedule.spaced("1 second") })
+      const events = yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      yield* TestClock.adjust("2500 millis")
+      assert.strictEqual(yield* server.attempts, 3)
+      yield* TestClock.adjust("1 second")
+      const exit = yield* Fiber.await(events)
+      assert.deepStrictEqual(
+        exit,
+        Exit.fail(
+          new ComfySchema.ComfyRequestError({
+            message: "could not connect to ComfyUI's WebSocket at http://comfy.invalid"
+          })
+        )
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("stays closed when the reconnect schedule ends, until the next events call", () =>
+    Effect.gen(function* () {
+      const server = yield* refusingServer({ connectTimeout: "1 second", reconnect: Schedule.recurs(1) })
+      const first = yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      yield* TestClock.adjust("10 seconds")
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(first)))
+      assert.strictEqual(yield* server.attempts, 2)
+      const second = yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      yield* TestClock.adjust("10 seconds")
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(second)))
+      assert.strictEqual(yield* server.attempts, 4)
     }).pipe(Effect.scoped)
   )
 })
