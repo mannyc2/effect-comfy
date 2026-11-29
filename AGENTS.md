@@ -29,14 +29,14 @@ publishing.
 ## Commands
 
 ```sh
-bun run bootstrap # install + clone upstream sources
-bun run sources   # clone/update repos/ (idempotent; --full for history)
-bun run typecheck # tsc (TS 7, patched by @effect/tsgo)
-bun run lint      # oxlint (type-aware, Effect rules) + oxfmt --check
-bun run fix       # autofix lint + format
-bun run test      # vitest (not `bun test`, which is Bun's own runner)
-bun run build     # emit dist/ from src/
-bun run check     # typecheck + lint + test + build (the gate CI and the hook run)
+bun install            # install + patch the Effect language service + git hook
+bun run sources:update # move repos/effect to the pinned effect version (git subtree pull)
+bun run typecheck      # tsc (TS 7, patched by @effect/tsgo)
+bun run lint           # oxlint (type-aware, Effect rules) + oxfmt --check
+bun run fix            # autofix lint + format
+bun run test           # vitest (not `bun test`, which is Bun's own runner)
+bun run build          # emit dist/ from src/
+bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
 ```
 
 `bun install` runs `prepare`, which patches TypeScript and oxlint with the Effect
@@ -51,8 +51,8 @@ src/                 public modules, one namespace per file (PascalCase, Effect 
   internal/          (when needed) private implementation, never exported from index.ts
 test/                vitest tests, `<Module>.test.ts`, mirroring src/
 scripts/             repo scripts (shell or TS run directly by Node)
-  setup-sources.sh   clones upstream source into repos/
-repos/               gitignored read-only clones of upstream repos
+  update-sources.sh  updates the repos/effect subtree
+repos/               vendored upstream source (git subtree, read-only)
 alchemy.run.ts       release stack (npm publish + GitHub Release)
 ```
 
@@ -63,8 +63,9 @@ alchemy.run.ts       release stack (npm publish + GitHub Release)
 
 ## Vendored repositories
 
-This project keeps upstream source under @repos/ (run `bun run sources` once; it clones each
-repo at the version pinned in package.json and is gitignored).
+This project vendors external repositories under @repos/ with `git subtree --squash`.
+@repos/effect is pinned to the `effect@<version>` tag matching package.json; after bumping
+`effect`, run `bun run sources:update` (one squashed commit, clean working tree required).
 
 - Use vendored repositories as read-only reference material when working with related libraries.
 - Prefer examples and patterns from the vendored source over generated guesses or web search

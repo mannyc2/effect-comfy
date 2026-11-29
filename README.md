@@ -32,13 +32,13 @@ program.pipe(Effect.provide(ComfyClient.layer({ baseUrl: new URL("http://127.0.0
 Requires [Bun](https://bun.sh) 1.4.5 or newer and Node 22.19 or newer.
 
 ```sh
-bun run bootstrap # install, patch the Effect language service, clone Effect source
-bun run check     # typecheck, lint, test, build
+bun install     # also patches TypeScript and oxlint with the Effect language service
+bun run check   # typecheck, lint, test, build
 ```
 
-`bun run sources` clones the Effect repo, at the version this package pins, into the gitignored
-`repos/` folder so you (and coding agents) can read Effect's real source. It is safe to
-re-run.
+Effect's source, at the version this package pins, is vendored in `repos/effect` (a squashed
+`git subtree`) so you and coding agents can read it. After bumping `effect`, run
+`bun run sources:update`.
 
 Conventions, tooling and the release process are in [AGENTS.md](./AGENTS.md).
 
