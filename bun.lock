@@ -22,6 +22,18 @@
         "vitest": "5.1.2",
       },
     },
+    "apps/cli": {
+      "name": "effect-comfy-cli",
+      "version": "0.0.0",
+      "bin": {
+        "comfy": "./dist/main.js",
+      },
+      "dependencies": {
+        "@effect/platform-node": "4.1.7",
+        "effect": "4.1.7",
+        "effect-comfy": "workspace:*",
+      },
+    },
     "packages/effect-comfy": {
       "name": "effect-comfy",
       "version": "0.0.0",
@@ -276,6 +288,8 @@
     "effect": ["effect@4.1.7", "", {}, "sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing=="],
 
     "effect-comfy": ["effect-comfy@workspace:packages/effect-comfy"],
+
+    "effect-comfy-cli": ["effect-comfy-cli@workspace:apps/cli"],
 
     "es-module-lexer": ["es-module-lexer@2.3.2", "", {}, "sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw=="],
 

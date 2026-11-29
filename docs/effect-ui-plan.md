@@ -282,11 +282,12 @@ frontend too.
 ## Milestones
 
 1. **Done:** contract, handlers, derived CLI and MCP (PR #2).
-2. **Client and contract:** real `ComfyClient.layer` and `layerRemote`; the full procedure list;
-   `WatchPrompt`, `QueueStatus`, `Run`; `PromptState` and `QueueState` reducers; reactivity keys.
-   Tested against a fake ComfyUI, like the PoC.
-3. **Host:** `RpcServer` over WebSocket at `/rpc`, auth, image and preview routes; runnable with
-   Bun. Still no Effect UI.
+2. **Client and contract, mostly done:** real `ComfyClient.layer` and `layerRemote`; the full
+   procedure list; `WatchPrompt`, `QueueStatus`, `Run`; tested against a fake ComfyUI. Left: the
+   `PromptState` and `QueueState` reducers and reactivity keys, which the console needs first.
+3. **Host, mostly done:** `RpcServer` over WebSocket at `/rpc` with the bearer token, run by
+   `comfy serve` (Node or Bun). Left: the image and preview routes (browsers cannot send the
+   token header on `<img>`; `GetImage` works over RPC meanwhile). Still no Effect UI.
 4. **Spike (needs your yes to install snapshots):** `apps/console` with the System page and a live
    queue. Answers: helper typing, hydration of our schemas, one `HttpRouter` for pages and RPC,
    lint override shape. Outcome: go or no-go for Effect UI, and helper or hand-written queries.

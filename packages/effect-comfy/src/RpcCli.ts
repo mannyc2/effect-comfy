@@ -229,23 +229,27 @@ const procedureCommand = <EH, RH>(
 }
 
 /**
- * Builds a command with one subcommand per procedure in `expose`, calling them
- * through `client`.
+ * @since 0.0.0
+ * @category models
+ */
+export interface Options<Rpcs extends Rpc.Any, E, EH, RH> {
+  readonly client: RpcClient.RpcClient.Flat<Rpcs, E>
+  /** The procedures that get a subcommand. */
+  readonly expose: ReadonlyArray<Rpcs["_tag"]>
+  /** Headers sent with every call, such as `authorization` for a remote host. */
+  readonly headers?: Effect.Effect<Headers.Input, EH, RH> | undefined
+}
+
+/**
+ * One command per procedure in `expose`, calling them through `client`. Use
+ * this to put the derived commands beside hand-written ones under one root.
  *
  * @since 0.0.0
  * @category constructors
  */
-export const make = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
+export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
   group: RpcGroup.RpcGroup<Rpcs>,
-  options: {
-    readonly name: string
-    readonly description?: string | undefined
-    readonly client: RpcClient.RpcClient.Flat<Rpcs, E>
-    /** The procedures that get a subcommand. */
-    readonly expose: ReadonlyArray<Rpcs["_tag"]>
-    /** Headers sent with every call, such as `authorization` for a remote host. */
-    readonly headers?: Effect.Effect<Headers.Input, EH, RH> | undefined
-  }
+  options: Options<Rpcs, E, EH, RH>
 ) => {
   const call = erase(options.client)
   const problems: Array<string> = []
@@ -264,10 +268,23 @@ export const make = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
   const definitions: Effect.Effect<void> = Array.isArrayNonEmpty(problems)
     ? Effect.die(new DefinitionError({ problems }))
     : Effect.void
-  const root = Command.make(options.name).pipe(
-    Command.withSubcommands(
-      Array.map(selected, (procedure) => procedureCommand(call, procedure, options.headers, definitions))
-    )
-  )
+  return Array.map(selected, (procedure) => procedureCommand(call, procedure, options.headers, definitions))
+}
+
+/**
+ * Builds a command with one subcommand per procedure in `expose`, calling them
+ * through `client`.
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export const make = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  options: Options<Rpcs, E, EH, RH> & {
+    readonly name: string
+    readonly description?: string | undefined
+  }
+) => {
+  const root = Command.make(options.name).pipe(Command.withSubcommands(subcommands(group, options)))
   return options.description === undefined ? root : Command.withDescription(root, options.description)
 }

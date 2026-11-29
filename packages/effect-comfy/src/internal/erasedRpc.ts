@@ -70,7 +70,8 @@ export interface CallOptions {
 const isRpcWithProps = (u: unknown): u is Rpc.AnyWithProps =>
   Predicate.hasProperty(u, "payloadSchema") &&
   Predicate.hasProperty(u, "successSchema") &&
-  Predicate.hasProperty(u, "errorSchema")
+  Predicate.hasProperty(u, "errorSchema") &&
+  Predicate.hasProperty(u, "middlewares")
 
 const fieldsOf = (ast: SchemaAST.AST): ReadonlyArray<Field> | undefined => {
   if (SchemaAST.isVoid(ast)) {
@@ -96,6 +97,13 @@ export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>)
       continue
     }
     const streamed = RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema : undefined
+    // Every way a call can fail, as `Rpc.exitSchema` decodes it: the declared
+    // error, the stream's error and each middleware's error.
+    const errors = [
+      rpc.errorSchema,
+      ...(streamed === undefined ? [] : [streamed.error]),
+      ...Array.map(Array.fromIterable(rpc.middlewares), (middleware) => middleware.error)
+    ]
     out.push({
       tag,
       description: Context.getOrUndefined(rpc.annotations, OpenRpc.Description),
@@ -103,7 +111,7 @@ export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>)
       fields: fieldsOf(rpc.payloadSchema.ast),
       payload: codec(rpc.payloadSchema.ast),
       success: codec(streamed === undefined ? rpc.successSchema.ast : streamed.success.ast),
-      error: codec(streamed === undefined ? rpc.errorSchema.ast : Schema.Union([rpc.errorSchema, streamed.error]).ast),
+      error: codec(Schema.Union(errors).ast),
       stream: streamed !== undefined
     })
   }

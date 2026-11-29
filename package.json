@@ -23,6 +23,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "bun run typecheck && bun run lint && bun run test && bun run build",
+    "comfy": "bun --conditions=@effect-comfy/source apps/cli/src/main.ts",
     "release:plan": "alchemy plan alchemy.run.ts",
     "release": "alchemy deploy alchemy.run.ts --yes"
   },

@@ -2,7 +2,7 @@
 
 A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](https://effect.website).
 
-> Early days: the package is a placeholder while the client is built. Nothing is published yet.
+> Early days: nothing is published yet.
 
 ## Packages
 
@@ -11,6 +11,21 @@ A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](
 | `effect-comfy` | [packages/effect-comfy](./packages/effect-comfy) | not published yet |
 
 Usage is in the package's [README](./packages/effect-comfy/README.md).
+
+## The `comfy` command
+
+`apps/cli` is a private workspace app for now. From a checkout:
+
+```sh
+bun run comfy --help
+bun run comfy get-queue
+bun run comfy run workflow.json --out ./images   # a workflow exported with Export (API)
+bun run comfy mcp                                # MCP tools over stdio
+bun run comfy serve                              # RPC host on ws://127.0.0.1:8189/rpc
+```
+
+`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server. With `COMFY_HOST_URL` and
+`COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
 
 ## Development
 

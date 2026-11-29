@@ -190,6 +190,16 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       assert.isTrue(Predicate.isString(line) && String.includes("RTX 4090")(line))
     }).pipe(Effect.scoped)
   )
+
+  it.effect("prints an error from the server's middleware like a declared one", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(Guarded, { name: "comfy", client: yield* guardedClient, expose: ["GetSystemStats"] })
+      const error = yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"]).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const [line] = yield* TestConsole.errorLines
+      assert.isTrue(Predicate.isString(line) && String.includes('"Unauthorized"')(line))
+    }).pipe(Effect.scoped)
+  )
 })
 
 // A field that would become a flag the CLI already uses.

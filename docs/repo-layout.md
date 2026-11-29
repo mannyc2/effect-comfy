@@ -1,7 +1,8 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
-Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3); `apps/`,
-the `/cli` and `/mcp` subpaths and the second published package come with their milestones. Answers "are we following Effect's folder conventions, and how
+Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
+`apps/cli` (the `comfy` command, private for now) is the first app. The `/cli` and `/mcp` subpaths
+and the second published package come with their milestones. Answers "are we following Effect's folder conventions, and how
 should we split apps and packages?"
 
 Evidence: the vendored Effect monorepo at `repos/effect` (effect@4.1.7), the `Effect-TS/ui`
