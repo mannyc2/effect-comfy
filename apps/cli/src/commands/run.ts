@@ -5,7 +5,6 @@
 import { Array, Console, Effect, FileSystem, Option, Path, type PlatformError, Record, Schema, Stream } from "effect"
 import { Command, Flag } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
-import type { RpcClientError } from "effect/rpc"
 import type { RpcCli } from "effect-comfy/cli"
 import { type PngMetadata, Template } from "effect-comfy/workflow"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
@@ -14,16 +13,6 @@ import { readTemplate, workflowArgument } from "../internal/workflows.ts"
 
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
-const decodeImage = Schema.decodeUnknownOption(ComfySchema.ImageRef)
-
-/** Every image in a prompt's outputs. */
-const images = (outputs: Readonly<Record<string, ComfySchema.NodeOutput>>) =>
-  Array.getSomes(
-    Array.map(
-      Array.flatMap(Record.values(outputs), (output) => output["images"] ?? []),
-      (image) => decodeImage(image)
-    )
-  )
 
 /**
  * The command. A declared error is printed as JSON; the rest are what reading
@@ -31,11 +20,7 @@ const images = (outputs: Readonly<Record<string, ComfySchema.NodeOutput>>) =>
  */
 export const run: Subcommand<
   "run",
-  | PngMetadata.InvalidPng
-  | Schema.SchemaError
-  | PlatformError.PlatformError
-  | RpcClientError.RpcClientError
-  | RpcCli.ProcedureFailed,
+  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "run",
@@ -89,10 +74,9 @@ export const run: Subcommand<
     const { api, settings, source } = yield* readTemplate(input.workflow, input.settings)
 
     if (input.params) {
-      const description = yield* Effect.catchIf(
-        comfy("DescribeTemplate", { source, settings }),
-        (error) => isDeclared(error),
-        (error) => printDeclared(error, "DescribeTemplate")
+      // Every error DescribeTemplate declares is printed.
+      const description = yield* comfy("DescribeTemplate", { source, settings }).pipe(
+        Effect.catch((error) => printDeclared(error, "DescribeTemplate"))
       )
       return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
     }
@@ -148,7 +132,9 @@ export const run: Subcommand<
         Effect.gen(function* () {
           yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(event))
           if (Option.isSome(out) && ComfySchema.RunEvent.guards.Succeeded(event)) {
-            yield* Effect.forEach(images(event.outputs), (image) => save(out.value, image), { discard: true })
+            yield* Effect.forEach(ComfySchema.imagesOf(event.outputs), (image) => save(out.value, image), {
+              discard: true
+            })
           }
         })
       ),

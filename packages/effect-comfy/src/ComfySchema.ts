@@ -8,7 +8,8 @@
  *
  * @since 0.0.0
  */
-import { Array, Schema, String } from "effect"
+import { Array, Effect, Option, Record, Schema, Stream, String } from "effect"
+import { secureRandom } from "./internal/random.ts"
 
 // -----------------------------------------------------------------------------
 // Identifiers
@@ -33,6 +34,7 @@ export type PromptId = typeof PromptId.Type
  * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,
  * hyphenated form. Choosing it before sending makes queueing safe to retry,
  * since a lost answer can be checked against the queue and history by id.
+ * `randomPromptId` makes one.
  *
  * @since 0.0.0
  * @category identifiers
@@ -41,6 +43,18 @@ export const NewPromptId = Schema.String.check(
   Schema.isUUID(),
   Schema.isLowercased({ message: "a prompt id must be a lowercase UUID" })
 ).pipe(Schema.brand("PromptId"))
+
+/**
+ * A new prompt id: a random UUID, from the provided `SecureRandom` or else
+ * the runtime's Web Crypto. Pass it to `Run` or `QueuePrompt` to know the id
+ * before the prompt is queued, such as to watch it from elsewhere.
+ *
+ * @since 0.0.0
+ * @category identifiers
+ */
+export const randomPromptId: Effect.Effect<PromptId> = Effect.flatMap(secureRandom, (random) =>
+  Effect.map(random.uuidV4(), (uuid) => NewPromptId.make(uuid))
+)
 
 // A relative path whose parts are names: no empty part, no `.` or `..`, no
 // backslash. ComfyUI refuses paths outside the user's folder too, but this
@@ -64,8 +78,13 @@ const isWorkflowFile = Schema.makeFilter<string>(
  * A saved workflow's path, relative to the `workflows` folder of the user's
  * data, such as `portraits/fox.json`: a `.json` file, as the editor saves
  * them, and not hidden, so the editor's own files are out of reach. Branded,
- * so a path reaches ComfyUI only once it has been checked
- * (`WorkflowPath.makeUnsafe("portraits/fox.json")`).
+ * so a path reaches ComfyUI only once it has been checked.
+ *
+ * As with every Effect schema, `WorkflowPath.make("portraits/fox.json")`
+ * throws on a path that fails the checks, so keep it for paths written in
+ * the code. Check a path from elsewhere with `WorkflowPath.makeEffect`, which
+ * fails with the issue, `WorkflowPath.makeOption`, or
+ * `Schema.decodeUnknownEffect(WorkflowPath)`.
  *
  * @since 0.0.0
  * @category identifiers
@@ -193,6 +212,26 @@ export type NodeOutput = typeof NodeOutput.Type
 export const Outputs = Schema.Record(Schema.String, NodeOutput)
 
 /**
+ * @since 0.0.0
+ * @category models
+ */
+export type Outputs = typeof Outputs.Type
+
+const decodeImage = Schema.decodeUnknownOption(ImageRef)
+
+/**
+ * Every image in a prompt's outputs, in node order: the `images` entries
+ * that are `ImageRef`s. Fetch one with `GetImage`.
+ *
+ * @since 0.0.0
+ * @category utils
+ */
+export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
+  Array.flatMap(Record.values(outputs), (output) =>
+    Array.getSomes(Array.map(output["images"] ?? [], (image) => decodeImage(image)))
+  )
+
+/**
  * One prompt in the queue: its id, and the number that orders it. Queueing a
  * workflow returns one.
  *
@@ -316,6 +355,29 @@ export const RunEvent = Schema.TaggedUnion({
  * @category models
  */
 export type RunEvent = typeof RunEvent.Type
+
+/**
+ * Runs a prompt's events to the end and returns its outputs, from the
+ * `Succeeded` event that ends a `Run`, `RunTemplate` or `WatchPrompt`
+ * stream. The stream's errors pass through; a stream that ends without
+ * `Succeeded`, such as one cut short with `Stream.take`, is a defect.
+ *
+ * ```ts
+ * const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
+ * const images = ComfySchema.imagesOf(outputs)
+ * ```
+ *
+ * @since 0.0.0
+ * @category utils
+ */
+export const outputsOf = <E, R>(events: Stream.Stream<RunEvent, E, R>): Effect.Effect<Outputs, E, R> =>
+  Effect.flatMap(
+    Stream.runLast(Stream.filter(events, RunEvent.guards.Succeeded)),
+    Option.match({
+      onNone: () => Effect.die("The run ended without a Succeeded event"),
+      onSome: (succeeded) => Effect.succeed(succeeded.outputs)
+    })
+  )
 
 /**
  * A saved workflow. `modified` is when its file last changed.

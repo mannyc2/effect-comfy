@@ -6,6 +6,9 @@ The list should only shrink.
 
 - `apps/cli/src/main.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the composition root picks Node's HTTP server
 - `apps/cli/test/Cli.test.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
+- `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: without asQueue, a streaming procedure returns a stream, and asQueue is only accepted for streaming procedures
+- `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: every procedure declares ComfyRequestError, which is all fromHost adds; the rest of the result is the host client's own
+- `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads of the same group
 - `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable effecttsgo/any-unknown-in-error-context`: erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group

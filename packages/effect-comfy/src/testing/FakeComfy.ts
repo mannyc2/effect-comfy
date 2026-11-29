@@ -12,8 +12,14 @@
  * - `Fails`: a node raises (`execution_error`).
  * - `Interrupted`: the prompt is interrupted (`execution_interrupted`).
  * - `Waits`: the prompt stays queued until the test calls `release`.
+ * - `Busy`: the prompt starts, then runs until the test calls `release`
+ *   (and succeeds) or ComfyUI is asked to interrupt it.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400.
  * - anything else: the prompt succeeds.
+ *
+ * `POST /interrupt` interrupts the running prompt (only the one named, when
+ * the body names one, as ComfyUI does), and `POST /queue` deletes pending
+ * prompts or clears them all, so they never run.
  *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, and serves a
@@ -31,6 +37,7 @@
 import {
   Array,
   Context,
+  Deferred,
   Effect,
   Latch,
   Layer,
@@ -54,6 +61,7 @@ import {
   HttpServerResponse
 } from "effect/http"
 import { Socket } from "effect/socket"
+import type * as ComfySchema from "../ComfySchema.ts"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
@@ -88,7 +96,7 @@ export const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9])
  * @since 0.0.0
  * @category fixtures
  */
-export const outputImage = { filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }
+export const outputImage: ComfySchema.ImageRef = { filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }
 
 /**
  * What `GET /system_stats` sends.
@@ -216,10 +224,13 @@ interface Job {
 
 const AnyJson = Schema.fromJsonString(Schema.Unknown)
 
-const HistoryChange = Schema.Struct({
+// A `POST /queue` or `POST /history` body: ids to delete, or everything.
+const Deletion = Schema.Struct({
   delete: Schema.optional(Schema.Array(Schema.String)),
   clear: Schema.optional(Schema.Boolean)
 })
+
+const InterruptBody = Schema.Struct({ prompt_id: Schema.optional(Schema.String) })
 
 const PromptBody = Schema.fromJsonString(
   Schema.Struct({
@@ -273,6 +284,8 @@ interface State {
   readonly sockets: Ref.Ref<ReadonlyArray<{ readonly clientId: string; readonly writer: Socket.Writer }>>
   readonly counter: Ref.Ref<number>
   readonly jobs: Queue.Queue<Job>
+  /** Ends the running `Busy` prompt as interrupted. */
+  readonly interrupt: Ref.Ref<Option.Option<Deferred.Deferred<void>>>
 }
 
 class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testing/FakeComfy/FakeState") {}
@@ -285,7 +298,8 @@ const FakeLayer = Layer.effectContext(
       prompts: yield* Ref.make<Prompts>({ running: [], pending: [], history: {} }),
       sockets: yield* Ref.make<ReadonlyArray<{ readonly clientId: string; readonly writer: Socket.Writer }>>([]),
       counter: yield* Ref.make(0),
-      jobs: yield* Queue.unbounded<Job>()
+      jobs: yield* Queue.unbounded<Job>(),
+      interrupt: yield* Ref.make(Option.none<Deferred.Deferred<void>>())
     }
     const released = yield* Latch.make(false)
 
@@ -308,11 +322,22 @@ const FakeLayer = Layer.effectContext(
         if (String.includes("Waits")(job.text)) {
           yield* released.await
         }
-        yield* Ref.update(state.prompts, (prompts) => ({
-          ...prompts,
-          pending: Array.filter(prompts.pending, (j) => j.promptId !== job.promptId),
-          running: [job]
-        }))
+        // A prompt deleted from the queue while it waited does not run.
+        const starts = yield* Ref.modify(state.prompts, (prompts) =>
+          Array.some(prompts.pending, (j) => j.promptId === job.promptId)
+            ? [
+                true,
+                {
+                  ...prompts,
+                  pending: Array.filter(prompts.pending, (j) => j.promptId !== job.promptId),
+                  running: [job]
+                }
+              ]
+            : [false, prompts]
+        )
+        if (!starts) {
+          return
+        }
         const send = (message: string | Uint8Array) => sendTo(job.clientId, message)
         const promptId = job.promptId
         const timestamp = 1_764_000_000_000
@@ -323,6 +348,20 @@ const FakeLayer = Layer.effectContext(
         yield* record("execution_start", { prompt_id: promptId, timestamp })
         yield* record("execution_cached", { nodes: ["4"], prompt_id: promptId, timestamp })
         yield* send(frame("executing", { node: "3", display_node: "3", prompt_id: promptId }))
+
+        // Whether the prompt runs until something interrupts it, then is interrupted.
+        const busy = Effect.gen(function* () {
+          const stop = yield* Deferred.make<void>()
+          yield* Ref.set(state.interrupt, Option.some(stop))
+          const stopped = yield* Effect.raceFirst(
+            Effect.as(Deferred.await(stop), true),
+            Effect.as(released.await, false)
+          )
+          yield* Ref.set(state.interrupt, Option.none())
+          return stopped
+        })
+        const interrupted =
+          String.includes("Interrupted")(job.text) || (String.includes("Busy")(job.text) && (yield* busy))
 
         let status: { status_str: string; completed: boolean }
         let outputs: Record<string, unknown> = {}
@@ -340,7 +379,7 @@ const FakeLayer = Layer.effectContext(
             timestamp
           })
           status = { status_str: "error", completed: false }
-        } else if (String.includes("Interrupted")(job.text)) {
+        } else if (interrupted) {
           yield* record("execution_interrupted", {
             prompt_id: promptId,
             node_id: "3",
@@ -633,8 +672,49 @@ const Routes = Layer.mergeAll(
       })
     })
   ),
-  HttpRouter.add("POST", "/queue", Effect.as(recordPost("/queue"), json({}))),
-  HttpRouter.add("POST", "/interrupt", Effect.as(recordPost("/interrupt"), json({}))),
+  HttpRouter.add(
+    "POST",
+    "/queue",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const body = yield* Effect.flatMap(recordPost("/queue"), (posted) =>
+        Schema.decodeUnknownEffect(Deletion)(posted)
+      ).pipe(Effect.orDie)
+      // As ComfyUI does: only pending prompts go, and unknown ids are skipped.
+      const remaining = remainingIn(
+        yield* Ref.updateAndGet(state.prompts, (prompts) => ({
+          ...prompts,
+          pending:
+            body.clear === true
+              ? []
+              : Array.filter(prompts.pending, (job) => !Array.contains(body.delete ?? [], job.promptId))
+        }))
+      )
+      const sockets = yield* Ref.get(state.sockets)
+      yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(statusFrame(remaining))), {
+        discard: true
+      })
+      return json({})
+    })
+  ),
+  HttpRouter.add(
+    "POST",
+    "/interrupt",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const body = yield* Effect.flatMap(recordPost("/interrupt"), (posted) =>
+        Schema.decodeUnknownEffect(InterruptBody)(posted)
+      ).pipe(Effect.orDie)
+      const { running } = yield* Ref.get(state.prompts)
+      // As ComfyUI does: a prompt id that is not running interrupts nothing.
+      const targeted = body.prompt_id === undefined || Array.some(running, (job) => job.promptId === body.prompt_id)
+      const stop = yield* Ref.get(state.interrupt)
+      if (targeted && Option.isSome(stop)) {
+        yield* Deferred.succeed(stop.value, undefined)
+      }
+      return json({})
+    })
+  ),
   HttpRouter.add("POST", "/free", Effect.as(recordPost("/free"), json({}))),
   HttpRouter.add(
     "POST",
@@ -642,7 +722,7 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const state = yield* FakeState
       const body = yield* Effect.flatMap(recordPost("/history"), (posted) =>
-        Schema.decodeUnknownEffect(HistoryChange)(posted)
+        Schema.decodeUnknownEffect(Deletion)(posted)
       ).pipe(Effect.orDie)
       // As ComfyUI does: ids it does not have are skipped.
       yield* Ref.update(state.prompts, (prompts) => ({

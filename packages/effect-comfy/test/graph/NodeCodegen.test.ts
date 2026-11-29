@@ -66,7 +66,7 @@ describe("NodeCodegen", () => {
       )
       assert.include(
         declarationOf(source, "KSampler"),
-        "seed: Graph.int({ default: 0, min: 0, max: 18446744073709552000, control: true })"
+        "seed: Graph.int({ default: 0, min: 0, max: 18446744073709551616, control: true })"
       )
       assert.include(declarationOf(source, "CheckpointLoaderSimple"), "ckpt_name: Graph.file()")
       assert.include(declarationOf(source, "LoadImage"), 'image: Graph.file({ upload: "image" })')

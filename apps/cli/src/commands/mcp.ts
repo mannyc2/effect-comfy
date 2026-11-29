@@ -6,7 +6,7 @@ import { type Cause, Effect, Layer, Option, type PlatformError, type Schema } fr
 import { McpProtocol, McpServer } from "effect/ai"
 import { Argument, Command } from "effect/cli"
 import type { RpcGroup } from "effect/rpc"
-import { ComfyClient, ComfyHost } from "effect-comfy"
+import { ComfyClient, ComfyRpcs } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
 import type { PngMetadata } from "effect-comfy/workflow"
 import type { Subcommand } from "../internal/subcommand.ts"
@@ -18,7 +18,7 @@ import { readTemplate, workflowArgument } from "../internal/workflows.ts"
  */
 export const mcp = (options: {
   readonly version: string
-  readonly tools: ReadonlyArray<RpcGroup.Rpcs<typeof ComfyHost.HostRpcs>["_tag"]>
+  readonly tools: ReadonlyArray<RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]>
 }): Subcommand<
   "mcp",
   | PngMetadata.InvalidPng
@@ -47,7 +47,7 @@ export const mcp = (options: {
           // Built before the server reads its first request, so every tool
           // is listed from the start.
           registrations: Layer.mergeAll(
-            RpcMcp.layer(ComfyHost.HostRpcs, {
+            RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
               client: Effect.service(ComfyClient.ComfyClient),
               expose: options.tools
             }),

@@ -100,6 +100,15 @@ const isFileList = (combo: Extract<InputSpec, { readonly _tag: "Combo" }>): bool
   !Array.isReadonlyArrayNonEmpty(combo.options) ||
   Array.some(combo.options, (choice) => looksLikeFile(choice))
 
+// A whole number past 2^53 is written as the exact value it holds. The
+// shortest text that reads back as it, which is what `literal` writes, has
+// digits it does not hold: ComfyUI's largest seed, 2^64 - 1, arrives from
+// JSON as 2^64, which `literal` writes as 18446744073709552000.
+const valueLiteral = (value: string | number | boolean): string =>
+  Predicate.isNumber(value) && Number.isInteger(value) && !Number.isSafeInteger(value)
+    ? BigInt(value).toString()
+    : literal(value)
+
 type Field = readonly [name: string, value: string | number | boolean | undefined]
 
 const isSet = (field: Field): field is readonly [string, string | number | boolean] => field[1] !== undefined
@@ -110,7 +119,7 @@ const optionsArgument = (fields: ReadonlyArray<Field>): ReadonlyArray<string> =>
   return Array.isReadonlyArrayNonEmpty(set)
     ? [
         `{ ${Array.join(
-          Array.map(set, ([key, value]) => `${key}: ${literal(value)}`),
+          Array.map(set, ([key, value]) => `${key}: ${valueLiteral(value)}`),
           ", "
         )} }`
       ]
@@ -157,7 +166,7 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
         ? call(graph, "file", optionsArgument([["upload", combo.upload]]))
         : call(graph, "combo", [
             `[${Array.join(
-              Array.map(combo.options, (choice) => literal(choice)),
+              Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
             // The editor starts a choice at its default, or else at the first choice.

@@ -167,8 +167,16 @@ How the handlers do it:
   doubling, at most 5 s), publishing `Connected` each time. The `connectTimeout` and `reconnect`
   options of `ComfyConnection.layer` change both.
 - Each retry has one owner: `ComfyConnection` reconnects the socket, queueing posts again only
-  after a lost answer (below), and a remote `ComfyClient` retries its RPC socket's transient
-  errors. Nothing else retries, so a caller that wraps a call in `Effect.retry` owns that retry.
+  after a lost answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing the
+  calls made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries, so
+  a caller that wraps a call in `Effect.retry` owns that retry.
+- A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
+  or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
+  `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
+  address and a host does not pass it to its callers.
+- `Run` owns the prompt it queues: when its stream stops before the prompt ends, a finalizer
+  takes the prompt off the queue (`POST /queue` with `delete`) or, once it runs, interrupts it
+  (`POST /interrupt` with its `prompt_id`). `WatchPrompt` leaves the prompt alone.
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
@@ -205,13 +213,15 @@ The contract decides the operations; the client keeps its plain service API.
   server, and the event `PubSub`.
 - `ComfyHandlers`: `ComfyRpcs.toLayer`, one handler per procedure, over `ComfyConnection`.
 - `ComfyClient` (service): its shape is derived from the contract,
-  `RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostRpcs>>`, so signatures are never written
-  twice. Three layers provide it:
+  `RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof ComfyRpcs>>`, so signatures are never written
+  twice, and every layer fails only with the declared errors. Three layers provide it:
   - `ComfyClient.layer`: the handlers in-process (`RpcTest.makeClient`), talking to ComfyUI
     directly. This is what most library users want.
   - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
     so the client and a `ComfyHost` share one WebSocket and client id (what `comfy` does).
-  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`.
+  - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
+    only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
+    a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`).
 - `RpcCli` (`effect-comfy/cli`), `RpcMcp` (`effect-comfy/mcp`): the generic adapters. They could

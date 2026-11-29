@@ -11,8 +11,13 @@
  * which ComfyUI writes before it reports the prompt finished. History is
  * checked again whenever the queue changes or the socket reconnects, so a
  * prompt whose events were missed still ends.
+ *
+ * A prompt `run` queued belongs to its stream: when the stream stops before
+ * the prompt ends (interrupted, taken from, or failed), the prompt is taken
+ * off the queue, or interrupted if it already runs. A prompt `watch` follows
+ * is left alone.
  */
-import { Array, Context, Effect, Layer, Option, PubSub, Stream } from "effect"
+import { Array, Context, Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect"
 import { HttpBody, HttpClientResponse } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
@@ -68,6 +73,17 @@ export class Prompts extends Context.Service<
   }
 >()("effect-comfy/internal/Prompts") {}
 
+// How long cancelling a prompt may take before it is given up, so a stream
+// over a ComfyUI that stopped answering still ends.
+const cancelTimeout = Duration.seconds(10)
+
+const holds = (entries: ReadonlyArray<QueueEntry>, promptId: PromptId): boolean =>
+  Array.some(entries, (entry) => entry.promptId === promptId)
+
+// A step is a result: an event, or how the run failed.
+const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E | RunFailed | RunInterrupted> =>
+  Stream.mapEffect(steps, (step) => Effect.fromResult(step))
+
 // Drops the events already buffered.
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
@@ -76,7 +92,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
   Prompts,
   Effect.gen(function* () {
     const connection = yield* ComfyConnection
-    const { getJson, raw } = yield* ComfyHttp
+    const { getJson, postJson, raw } = yield* ComfyHttp
     const random = yield* secureRandom
 
     const rawQueue = getJson("/queue", Wire.RawQueue)
@@ -115,8 +131,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       })
     })
 
-    const queuePrompt = Effect.fn("Prompts.queuePrompt")(function* (queueing: Queueing) {
-      const promptId = queueing.promptId ?? PromptId.make(yield* random.uuidV4())
+    const queueAs = Effect.fnUntraced(function* (promptId: PromptId, queueing: Queueing) {
       const body = {
         prompt: queueing.workflow,
         front: queueing.front,
@@ -134,14 +149,40 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         if (Option.isSome(done)) {
           return QueueEntry.make({ promptId, number: done.value.number })
         }
-        return yield* post(body).pipe(Effect.catchTag("HttpClientError", (error) => Effect.fail(requestError(error))))
+        return yield* post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
       })
       return yield* post(body).pipe(
-        Effect.catchTag("HttpClientError", (error) =>
-          isOutcomeUnknown(error) ? retry : Effect.fail(requestError(error))
-        )
+        Effect.catchTag("HttpClientError", (error) => (isOutcomeUnknown(error) ? retry : requestError(error)))
       )
     })
+
+    const newPromptId = Effect.map(random.uuidV4(), (uuid) => PromptId.make(uuid))
+
+    const queuePrompt = Effect.fn("Prompts.queuePrompt")(function* (queueing: Queueing) {
+      return yield* queueAs(queueing.promptId ?? (yield* newPromptId), queueing)
+    })
+
+    const queue = Effect.map(rawQueue, (answer) => Wire.toQueue(answer))
+
+    // Takes a prompt off the queue, or interrupts it if it runs. Interrupting
+    // only a prompt seen running keeps an older ComfyUI, which ignores the id
+    // and interrupts whatever runs, off other prompts.
+    const cancel = (promptId: PromptId) =>
+      Effect.gen(function* () {
+        const before = yield* queue
+        if (holds(before.pending, promptId)) {
+          yield* postJson("/queue", { delete: [promptId] })
+        }
+        // It may have started between the read and the delete.
+        const now = holds(before.pending, promptId) ? yield* queue : before
+        if (holds(now.running, promptId)) {
+          yield* postJson("/interrupt", { prompt_id: promptId })
+        }
+      }).pipe(
+        Effect.interruptible,
+        Effect.timeout(cancelTimeout),
+        Effect.ignore({ log: "Warn", message: `Could not cancel the prompt ${promptId}` })
+      )
 
     // What a reaction asks for: the steps to emit, after reading the history if need be.
     const perform = (promptId: PromptId, reaction: Reaction) =>
@@ -153,11 +194,12 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       })
 
     // A subscription stream pulls everything buffered as one chunk, so each
-    // reaction knows whether newer events are waiting.
+    // reaction knows whether newer events are waiting. The last step is how
+    // the prompt ended.
     const follow = (
       subscription: PubSub.Subscription<ServerEvent>,
       prompt: Followed
-    ): Stream.Stream<RunEvent, ComfyRequestError | RunFailed | RunInterrupted> =>
+    ): Stream.Stream<Step, ComfyRequestError> =>
       Stream.fromSubscription(subscription).pipe(
         Stream.chunks,
         Stream.mapEffect((batch) =>
@@ -167,8 +209,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           )
         ),
         Stream.flattenIterable,
-        Stream.takeUntil((step) => isLast(step)),
-        Stream.mapEffect((step) => Effect.fromResult(step))
+        Stream.takeUntil((step) => isLast(step))
       )
 
     const run = (running: Running) =>
@@ -178,12 +219,20 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           // came before: the queue and history read after it are newer.
           const subscription = yield* connection.events
           yield* drain(subscription)
-          const entry = yield* queuePrompt(running)
-          return follow(subscription, {
-            promptId: entry.promptId,
-            previews: running.previews ?? false,
-            own: true
-          }).pipe(Stream.prepend([RunEvent.cases.Queued.make(entry)]))
+          const promptId = running.promptId ?? (yield* newPromptId)
+          // Whether the prompt is over, or was never queued, so there is nothing to cancel.
+          const settled = yield* Ref.make(false)
+          yield* Effect.addFinalizer(() =>
+            Effect.flatMap(Ref.get(settled), (over) => (over ? Effect.void : cancel(promptId)))
+          )
+          const entry = yield* queueAs(promptId, running).pipe(
+            Effect.tapErrorTag("PromptValidationError", () => Ref.set(settled, true))
+          )
+          return follow(subscription, { promptId, previews: running.previews ?? false, own: true }).pipe(
+            Stream.tap((step) => (isLast(step) ? Ref.set(settled, true) : Effect.void)),
+            toEvents,
+            Stream.prepend([RunEvent.cases.Queued.make(entry)])
+          )
         })
       )
 
@@ -198,6 +247,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           if (Option.isSome(inQueue)) {
             const { entry, own } = inQueue.value
             return follow(subscription, { promptId, previews: watching.previews ?? false, own }).pipe(
+              toEvents,
               Stream.prepend([RunEvent.cases.Queued.make(entry)])
             )
           }
@@ -208,8 +258,6 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           return yield* new PromptNotFound({ promptId })
         })
       )
-
-    const queue = Effect.map(rawQueue, (answer) => Wire.toQueue(answer))
 
     const queueStatus = Stream.unwrap(
       Effect.map(connection.events, (subscription) => {

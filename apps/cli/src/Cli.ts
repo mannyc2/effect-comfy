@@ -33,9 +33,9 @@ import { type Cause, type Config, Effect, Layer, Option, type PlatformError, typ
 import { type CliError, Command } from "effect/cli"
 import type { SecureRandom } from "effect/crypto"
 import type { HttpClient, HttpServer } from "effect/http"
-import type { RpcClientError, RpcGroup } from "effect/rpc"
+import type { RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, type ComfyError, ComfyHost, type ComfyRpcs, type RpcGuards } from "effect-comfy"
+import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { codegen } from "./commands/codegen.ts"
@@ -173,8 +173,6 @@ export type Failure<E> =
   | Cause.IllegalArgumentError
   | PlatformError.PlatformError
   | Schema.SchemaError
-  | RpcClientError.RpcClientError
-  | RpcGuards.Unauthorized
   | RpcCli.DefinitionError
   | RpcCli.InvalidFlag
   | RpcCli.InvalidInput
@@ -215,7 +213,7 @@ export const run =
         Command.make("comfy").pipe(
           Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
           Command.withSubcommands([
-            ...RpcCli.subcommands(ComfyHost.HostRpcs, { client, expose: commands }),
+            ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
             runCommand,
             mcp({ version: options.version, tools }),
             Serve.serve(options.server),
