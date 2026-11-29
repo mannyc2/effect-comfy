@@ -62,7 +62,7 @@ packages/
       internal/      (when needed) private implementation, never exported from index.ts
     test/            vitest tests, `<Module>.test.ts`, mirroring src/
 apps/                (none yet) CLI binary, web console, terminal app
-docs/                design notes (architecture.md, effect-ui-plan.md, repo-layout.md, workflows.md)
+docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
 repos/               vendored upstream source (git subtree, read-only)
@@ -93,6 +93,9 @@ This project vendors external repositories under @repos/ with `git subtree --squ
   results.
 - Do not edit files under @repos/ unless explicitly asked.
 - Do not import from @repos/; code keeps importing from normal package dependencies.
+
+`docs/effect-audit.md` records, for every module Effect exports, whether this repo uses it and why
+not; update its line when you adopt or drop a module.
 
 When writing Effect code, always read @repos/effect/LLMS.md first, then inspect @repos/effect/
 for idiomatic usage, tests, module structure and API design. Treat it as the source of truth for
