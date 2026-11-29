@@ -284,7 +284,7 @@ export const layer: Layer.Layer<
       )
 
     const post = Effect.fnUntraced(function* (body: {
-      readonly prompt: typeof Workflow.Type
+      readonly prompt: Workflow
       readonly front: boolean | undefined
       readonly prompt_id: string
       readonly client_id: string
@@ -308,7 +308,7 @@ export const layer: Layer.Layer<
     })
 
     const queuePrompt = Effect.fnUntraced(function* (payload: {
-      readonly workflow: typeof Workflow.Type
+      readonly workflow: Workflow
       readonly front?: boolean | undefined
       readonly promptId?: string | undefined
     }): Effect.fn.Return<typeof QueuedPrompt.Type, ComfyRequestError | PromptValidationError> {
@@ -432,7 +432,7 @@ export const layer: Layer.Layer<
       )
 
     const run = (payload: {
-      readonly workflow: typeof Workflow.Type
+      readonly workflow: Workflow
       readonly front?: boolean | undefined
       readonly promptId?: string | undefined
       readonly previews?: boolean | undefined

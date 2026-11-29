@@ -1,0 +1,373 @@
+/**
+ * ComfyUI's node definitions (`GET /object_info`) in one shape.
+ *
+ * ComfyUI describes each input as a loose `[type, options]` pair whose form
+ * depends on the node's age: a choice list is `[["a", "b"], options]` in
+ * older nodes and `["COMBO", { options: ["a", "b"] }]` in newer ones, and
+ * nodes written against the V3 API send `null` for every unset option. This
+ * module reads all of them into an `InputSpec`, so templates, the editor
+ * converter and codegen never look at the raw pairs.
+ *
+ * Everything here is pure.
+ *
+ * @since 0.0.0
+ */
+import { Array, Option, Predicate, Record, Schema, String } from "effect"
+import type { NodeDefinition } from "./ComfyRpcs.ts"
+
+// -----------------------------------------------------------------------------
+// Models
+// -----------------------------------------------------------------------------
+
+/**
+ * A value in a choice list. Most are strings; a few nodes list numbers.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Choice = Schema.Union([Schema.String, Schema.Finite])
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Choice = typeof Choice.Type
+
+/**
+ * Which kind of file a choice input can upload, from the editor's
+ * `image_upload`, `video_upload` and `audio_upload` options.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Upload = Schema.Literals(["image", "video", "audio"])
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Upload = typeof Upload.Type
+
+const Bound = Schema.optional(Schema.Finite)
+
+/**
+ * What one input takes.
+ *
+ * - `Link`: a connection from another node's output of one of `types`
+ *   (`"*"` takes any type).
+ * - `Int`, `Float`, `String`, `Boolean`, `Combo`: a value. `control` is true
+ *   when the editor shows a "control after generate" widget after it, which
+ *   is what marks a seed.
+ * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
+ *   `group.field`. It takes no value of its own.
+ * - `Opaque`: a spec this module cannot read. It takes no value.
+ *
+ * Input types that are not one of the value types are links: ComfyUI cannot
+ * tell a custom widget type from a custom link type, and neither can we.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const InputSpec = Schema.TaggedUnion({
+  Link: { types: Schema.Array(Schema.String) },
+  Int: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
+  Float: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
+  String: { default: Schema.optional(Schema.String), multiline: Schema.Boolean },
+  Boolean: { default: Schema.optional(Schema.Boolean) },
+  Combo: {
+    options: Schema.Array(Choice),
+    default: Schema.optional(Choice),
+    upload: Schema.optional(Upload),
+    control: Schema.Boolean
+  },
+  Dynamic: { type: Schema.String },
+  Opaque: { type: Schema.String }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type InputSpec = typeof InputSpec.Type
+
+/**
+ * One input of a node class. `forceInput` means the editor shows it as a
+ * socket, never a widget, although its type takes a value.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const InputSlot = Schema.Struct({
+  name: Schema.String,
+  required: Schema.Boolean,
+  forceInput: Schema.Boolean,
+  tooltip: Schema.optional(Schema.String),
+  spec: InputSpec
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type InputSlot = typeof InputSlot.Type
+
+/**
+ * One output of a node class. `isList` means it emits a list that ComfyUI
+ * runs the next node once per item of.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const OutputSlot = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
+  isList: Schema.Boolean
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type OutputSlot = typeof OutputSlot.Type
+
+/**
+ * A node class. `inputs` are in the order the editor builds them: required,
+ * then optional, each in ComfyUI's `input_order`. `hidden` names the inputs
+ * ComfyUI fills itself, such as `prompt` and `extra_pnginfo`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const NodeSpec = Schema.Struct({
+  classType: Schema.String,
+  displayName: Schema.String,
+  module: Schema.String,
+  outputNode: Schema.Boolean,
+  inputs: Schema.Array(InputSlot),
+  hidden: Schema.Array(Schema.String),
+  outputs: Schema.Array(OutputSlot)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type NodeSpec = typeof NodeSpec.Type
+
+// -----------------------------------------------------------------------------
+// Reading ComfyUI's definitions
+// -----------------------------------------------------------------------------
+
+const Nullable = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema))
+
+const RawOptions = Schema.Struct({
+  default: Schema.optional(Schema.Unknown),
+  min: Nullable(Schema.Finite),
+  max: Nullable(Schema.Finite),
+  step: Nullable(Schema.Finite),
+  control_after_generate: Nullable(Schema.Union([Schema.Boolean, Schema.String])),
+  forceInput: Nullable(Schema.Boolean),
+  multiline: Nullable(Schema.Boolean),
+  options: Nullable(Schema.Array(Choice)),
+  image_upload: Nullable(Schema.Boolean),
+  video_upload: Nullable(Schema.Boolean),
+  audio_upload: Nullable(Schema.Boolean),
+  tooltip: Nullable(Schema.String)
+})
+
+type RawOptions = typeof RawOptions.Type
+
+const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
+
+const decodeRawInput = Schema.decodeUnknownOption(
+  Schema.Union([Schema.Tuple([RawHead, RawOptions]), Schema.Tuple([RawHead])])
+)
+
+const decodeHeadType = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]))
+
+const decodeFinite = Schema.decodeUnknownOption(Schema.Finite)
+const decodeString = Schema.decodeUnknownOption(Schema.String)
+const decodeBoolean = Schema.decodeUnknownOption(Schema.Boolean)
+const decodeChoice = Schema.decodeUnknownOption(Choice)
+
+// ComfyUI's dynamic V3 input types. `COMFY_MATCHTYPE_V3` is not one: it is a
+// link whose type follows another input's.
+const dynamicTypes: ReadonlyArray<string> = [
+  "COMFY_AUTOGROW_V3",
+  "COMFY_DYNAMICCOMBO_V3",
+  "COMFY_DYNAMICSLOT_V3",
+  "COMFY_DYNAMICGROUP_V3"
+]
+
+// The editor adds a "control after generate" widget when the option is set
+// to anything but `false`, and to an INT named `seed` or `noise_seed` unless
+// the option says `false`.
+const hasControl = (options: RawOptions, seedName: boolean): boolean =>
+  Predicate.isNotNullish(options.control_after_generate) ? options.control_after_generate !== false : seedName
+
+const uploadOf = (options: RawOptions): Upload | undefined =>
+  Option.getOrUndefined(Array.findFirst(Upload.literals, (kind) => options[`${kind}_upload`] === true))
+
+const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
+  if (!Predicate.isString(head)) {
+    return comboOf(head, options)
+  }
+  const bounds = {
+    min: options.min ?? undefined,
+    max: options.max ?? undefined,
+    step: options.step ?? undefined
+  }
+  switch (head) {
+    case "INT":
+      return InputSpec.cases.Int.make({
+        default: Option.getOrUndefined(decodeFinite(options.default)),
+        ...bounds,
+        control: hasControl(options, name === "seed" || name === "noise_seed")
+      })
+    case "FLOAT":
+      return InputSpec.cases.Float.make({
+        default: Option.getOrUndefined(decodeFinite(options.default)),
+        ...bounds,
+        control: hasControl(options, false)
+      })
+    case "STRING":
+      return InputSpec.cases.String.make({
+        default: Option.getOrUndefined(decodeString(options.default)),
+        multiline: options.multiline === true
+      })
+    case "BOOLEAN":
+      return InputSpec.cases.Boolean.make({ default: Option.getOrUndefined(decodeBoolean(options.default)) })
+    case "COMBO":
+      return comboOf(options.options ?? [], options)
+    default:
+      return Array.contains(dynamicTypes, head)
+        ? InputSpec.cases.Dynamic.make({ type: head })
+        : InputSpec.cases.Link.make({ types: Array.map(String.split(head, ","), String.trim) })
+  }
+}
+
+const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
+  InputSpec.cases.Combo.make({
+    options,
+    default: Option.getOrUndefined(decodeChoice(raw.default)),
+    upload: uploadOf(raw),
+    control: hasControl(raw, false)
+  })
+
+/**
+ * Reads one raw input spec, such as `["INT", { "min": 1 }]`. A spec it cannot
+ * read becomes `Opaque`, so one odd custom node does not hide the rest.
+ *
+ * @since 0.0.0
+ * @category decoding
+ */
+export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
+  Option.match(decodeRawInput(raw), {
+    onNone: () => ({
+      name,
+      required,
+      forceInput: false,
+      spec: InputSpec.cases.Opaque.make({
+        type: Option.match(decodeHeadType(raw), { onNone: () => "unknown", onSome: ([type]) => type })
+      })
+    }),
+    onSome: ([head, options = {}]) => ({
+      name,
+      required,
+      forceInput: options.forceInput === true,
+      tooltip: options.tooltip ?? undefined,
+      spec: specOf(name, head, options)
+    })
+  })
+
+// The names in `order` that the group has, then the group's other names.
+const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<string> | null | undefined) =>
+  Array.dedupe(
+    Array.appendAll(
+      Array.filter(order ?? [], (name) => Record.has(group, name)),
+      Record.keys(group)
+    )
+  )
+
+/**
+ * Reads one node class from `GET /object_info`.
+ *
+ * @since 0.0.0
+ * @category decoding
+ */
+export const fromDefinition = (classType: string, definition: NodeDefinition): NodeSpec => {
+  const required = definition.input.required ?? {}
+  const optional = definition.input.optional ?? {}
+  return {
+    classType,
+    displayName: definition.display_name ?? definition.name,
+    module: definition.python_module ?? "nodes",
+    outputNode: definition.output_node === true,
+    inputs: Array.appendAll(
+      Array.map(ordered(required, definition.input_order?.required), (name) => inputSlot(name, required[name], true)),
+      Array.map(ordered(optional, definition.input_order?.optional), (name) => inputSlot(name, optional[name], false))
+    ),
+    hidden: Record.keys(definition.input.hidden ?? {}),
+    outputs: Array.map(definition.output, (raw, index) => {
+      const type = Predicate.isString(raw) ? raw : "COMBO"
+      return {
+        name: definition.output_name?.[index] ?? type,
+        type,
+        isList: definition.output_is_list?.[index] ?? false
+      }
+    })
+  }
+}
+
+/**
+ * Reads every node class in a `GET /object_info` answer.
+ *
+ * @since 0.0.0
+ * @category decoding
+ */
+export const fromObjectInfo = (objectInfo: Readonly<Record<string, NodeDefinition>>): Record<string, NodeSpec> =>
+  Record.map(objectInfo, (definition, classType) => fromDefinition(classType, definition))
+
+// -----------------------------------------------------------------------------
+// Values
+// -----------------------------------------------------------------------------
+
+const bounded = (
+  schema: Schema.Codec<number>,
+  spec: { readonly min?: number | undefined; readonly max?: number | undefined }
+): Schema.Codec<number> => {
+  const min = Predicate.isUndefined(spec.min) ? schema : schema.check(Schema.isGreaterThanOrEqualTo(spec.min))
+  return Predicate.isUndefined(spec.max) ? min : min.check(Schema.isLessThanOrEqualTo(spec.max))
+}
+
+/**
+ * The schema a value for this input must pass, the same checks ComfyUI makes
+ * when it validates a prompt: an integer or a finite number within `min` and
+ * `max`, a string, a boolean, or one of a choice list. `None` when the input
+ * takes no value (a link, a dynamic or an unreadable input).
+ *
+ * The integer check also rejects integers beyond 2^53, which JavaScript
+ * cannot hold exactly.
+ *
+ * @since 0.0.0
+ * @category values
+ */
+export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown, unknown>> =>
+  InputSpec.match(spec, {
+    Int: (int) => Option.some<Schema.Codec<unknown, unknown>>(bounded(Schema.Int, int)),
+    Float: (float) => Option.some<Schema.Codec<unknown, unknown>>(bounded(Schema.Finite, float)),
+    String: () => Option.some<Schema.Codec<unknown, unknown>>(Schema.String),
+    Boolean: () => Option.some<Schema.Codec<unknown, unknown>>(Schema.Boolean),
+    Combo: (combo) => Option.some<Schema.Codec<unknown, unknown>>(Schema.Literals(combo.options)),
+    Link: () => Option.none(),
+    Dynamic: () => Option.none(),
+    Opaque: () => Option.none()
+  })
+
+/**
+ * Whether the input takes a value, so a template can set it.
+ *
+ * @since 0.0.0
+ * @category values
+ */
+export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))

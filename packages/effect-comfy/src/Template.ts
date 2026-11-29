@@ -1,0 +1,638 @@
+/**
+ * Templates: a workflow in ComfyUI's API format whose inputs can be named and
+ * set, checked against the server's node definitions.
+ *
+ * `make` reads a workflow with the `NodeSpec`s of the classes it uses and
+ * lists its parameters: every input that takes a value, whether or not it is
+ * declared. Optional `Settings` add names, descriptions and defaults on top.
+ * `apply` sets values and returns a workflow ready to queue. Both report
+ * every problem at once in one `TemplateInvalid`, before anything reaches
+ * ComfyUI, which would silently ignore an input name its node does not
+ * declare.
+ *
+ * A parameter answers to its address, `<nodeId>.<input>` (`"6.text"`), to
+ * `<title>.<input>` (`"Positive.text"`) when one node has that title, and to
+ * the names its settings give it. Names are matched whole, so titles and
+ * inputs may contain dots.
+ *
+ * Everything here is pure, except that `apply` draws seeds from `Random` when
+ * asked to.
+ *
+ * @since 0.0.0
+ */
+import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, SchemaIssue, String } from "effect"
+import type { Workflow } from "./ComfyRpcs.ts"
+import * as NodeSpec from "./NodeSpec.ts"
+
+// -----------------------------------------------------------------------------
+// Settings
+// -----------------------------------------------------------------------------
+
+/**
+ * The key under a saved workflow's `extra` that holds its `Settings`.
+ * ComfyUI's editor keeps it and ignores it.
+ *
+ * @since 0.0.0
+ * @category settings
+ */
+export const settingsKey = "effect-comfy"
+
+/**
+ * One declared parameter: the input it sets (an address or `title.input`),
+ * and optionally a description and a default that replaces the workflow's
+ * value.
+ *
+ * @since 0.0.0
+ * @category settings
+ */
+export const ParameterSettings = Schema.Struct({
+  input: Schema.String,
+  description: Schema.optional(Schema.String),
+  default: Schema.optional(Schema.Unknown)
+})
+
+/**
+ * Names, descriptions and defaults for a template's inputs. They never limit
+ * what can be set: every input that takes a value stays settable by its
+ * address.
+ *
+ * @since 0.0.0
+ * @category settings
+ */
+export const Settings = Schema.Struct({
+  description: Schema.optional(Schema.String),
+  params: Schema.optional(Schema.Record(Schema.String, ParameterSettings))
+})
+
+/**
+ * @since 0.0.0
+ * @category settings
+ */
+export type Settings = typeof Settings.Type
+
+// -----------------------------------------------------------------------------
+// Models
+// -----------------------------------------------------------------------------
+
+const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
+
+/**
+ * One node of an API-format workflow. Keys besides `class_type`, `inputs` and
+ * `_meta.title` are kept as they are.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const ApiNode = Schema.StructWithRest(
+  Schema.Struct({
+    class_type: Schema.String,
+    inputs: Schema.Record(Schema.String, Schema.Unknown),
+    _meta: Schema.optional(Schema.StructWithRest(Schema.Struct({ title: Schema.optional(Schema.String) }), Rest))
+  }),
+  Rest
+)
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type ApiNode = typeof ApiNode.Type
+
+/**
+ * An input a template can set.
+ *
+ * - `address`: `<node>.<input>`, always unique.
+ * - `names`: the other names it answers to: `<title>.<input>` when its node's
+ *   title is unique, and the names its settings give it.
+ * - `value`: its value in the workflow (or its settings default), absent when
+ *   the workflow leaves an optional input out.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Parameter = Schema.Struct({
+  address: Schema.String,
+  node: Schema.String,
+  input: Schema.String,
+  classType: Schema.String,
+  title: Schema.optional(Schema.String),
+  names: Schema.Array(Schema.String),
+  description: Schema.optional(Schema.String),
+  required: Schema.Boolean,
+  value: Schema.optional(Schema.Unknown),
+  spec: NodeSpec.InputSpec
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Parameter = typeof Parameter.Type
+
+/**
+ * A node whose class is an output node (it saves or shows a result).
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const OutputNode = Schema.Struct({
+  node: Schema.String,
+  classType: Schema.String,
+  title: Schema.optional(Schema.String)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type OutputNode = typeof OutputNode.Type
+
+/**
+ * A checked workflow with its parameters and output nodes. `workflow`
+ * already holds the settings' defaults.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Template = Schema.Struct({
+  workflow: Schema.Record(Schema.String, ApiNode),
+  description: Schema.optional(Schema.String),
+  parameters: Schema.Array(Parameter),
+  outputs: Schema.Array(OutputNode)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Template = typeof Template.Type
+
+// -----------------------------------------------------------------------------
+// Errors
+// -----------------------------------------------------------------------------
+
+/**
+ * One thing wrong with a template or with the values given to it.
+ *
+ * - `EditorFormat`: the file is the editor's format (File → Save), not the API
+ *   format (Export (API)).
+ * - `MalformedNode`: a top-level entry is not a node.
+ * - `UnknownNodeClass`: the server has no such class (a missing custom node).
+ * - `UnknownInput`: the node sets an input its class does not declare.
+ * - `UnknownName`: a name matches no input.
+ * - `AmbiguousName`: a name matches several inputs, listed in `candidates`.
+ * - `NotSettable`: the input is connected to another node, or takes a
+ *   connection rather than a value.
+ * - `BadValue`: the value fails the input's checks.
+ * - `Conflict`: several names set the same input.
+ * - `MissingValue`: a required input has no value.
+ *
+ * `name` is the name as the caller or the settings wrote it.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export const Problem = Schema.TaggedUnion({
+  EditorFormat: {},
+  MalformedNode: { node: Schema.String, message: Schema.String },
+  UnknownNodeClass: { node: Schema.String, classType: Schema.String },
+  UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  UnknownName: { name: Schema.String },
+  AmbiguousName: { name: Schema.String, candidates: Schema.Array(Schema.String) },
+  NotSettable: { name: Schema.String, address: Schema.String, reason: Schema.String },
+  BadValue: { name: Schema.String, address: Schema.String, message: Schema.String },
+  Conflict: { address: Schema.String, names: Schema.Array(Schema.String) },
+  MissingValue: { address: Schema.String }
+})
+
+/**
+ * @since 0.0.0
+ * @category errors
+ */
+export type Problem = typeof Problem.Type
+
+/**
+ * One sentence about a problem.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export const describeProblem: (problem: Problem) => string = Problem.match({
+  EditorFormat: () =>
+    "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)).",
+  MalformedNode: ({ message, node }) => `Node ${node} is not a ComfyUI node: ${message}`,
+  UnknownNodeClass: ({ classType, node }) =>
+    `Node ${node} is a ${classType}, which this server does not have (is a custom node missing?)`,
+  UnknownInput: ({ classType, input, node }) =>
+    `Node ${node} sets "${input}", which ${classType} does not have; ComfyUI would ignore it`,
+  UnknownName: ({ name }) => `"${name}" names no input of this workflow`,
+  AmbiguousName: ({ candidates, name }) => `"${name}" could mean ${Array.join(candidates, " or ")}`,
+  NotSettable: ({ address, name, reason }) => `"${name}" (${address}) cannot be set: ${reason}`,
+  BadValue: ({ address, message, name }) => `"${name}" (${address}): ${message}`,
+  Conflict: ({ address, names }) => `${address} is set more than once, by ${Array.join(names, " and ")}`,
+  MissingValue: ({ address }) => `${address} is required and has no value`
+})
+
+/**
+ * A template, or the values given to it, cannot be used. `problems` lists
+ * every problem found, so they can all be fixed in one pass.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid, { readonly brand: unique symbol }>()(
+  "TemplateInvalid",
+  { problems: Schema.NonEmptyArray(Problem) }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return Array.join(Array.map(this.problems, describeProblem), "\n")
+  }
+}
+
+const failIfAny = (problems: ReadonlyArray<Problem>): Effect.Effect<void, TemplateInvalid> =>
+  Array.isReadonlyArrayNonEmpty(problems) ? Effect.fail(new TemplateInvalid({ problems })) : Effect.void
+
+// -----------------------------------------------------------------------------
+// Reading a workflow
+// -----------------------------------------------------------------------------
+
+const Link = Schema.Tuple([Schema.String, Schema.Finite])
+
+const isLink = Schema.is(Link)
+
+const isEditorFormat = Schema.is(
+  Schema.Struct({ nodes: Schema.Array(Schema.Unknown), links: Schema.Array(Schema.Unknown) })
+)
+
+const decodeNode = Schema.decodeUnknownResult(ApiNode)
+
+const formatIssue = (issue: SchemaIssue.Issue): string => SchemaIssue.makeFormatterDefault()(issue)
+
+const address = (node: string, input: string) => `${node}.${input}`
+
+// `_meta` is ComfyUI's key, read in this one place.
+// oxlint-disable-next-line no-underscore-dangle -- ComfyUI's own field name
+const titleOf = (apiNode: ApiNode): string | undefined => apiNode._meta?.title
+
+// An input the workflow sets but its class does not declare. A class with a
+// dynamic input accepts the dotted names that input expands into.
+const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
+  !Array.some(spec.inputs, (slot) => slot.name === input) &&
+  !Array.contains(spec.hidden, input) &&
+  !Array.some(
+    spec.inputs,
+    (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(`${slot.name}.`)(input)
+  )
+
+const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, Problem> =>
+  Option.match(NodeSpec.valueSchema(parameter.spec), {
+    onNone: () =>
+      Result.fail(Problem.cases.NotSettable.make({ name, address: parameter.address, reason: "it takes no value" })),
+    onSome: (schema) =>
+      Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) =>
+        Problem.cases.BadValue.make({ name, address: parameter.address, message: formatIssue(error.issue) })
+      )
+  })
+
+// One input a name can mean.
+interface Target {
+  readonly address: string
+  readonly node: string
+  readonly input: string
+}
+
+const targetOf = (node: string, input: string): Target => ({ address: address(node, input), node, input })
+
+// Every name an input answers to, mapped to the inputs it could mean:
+// addresses, `title.input` (also for titles shared by several nodes, so
+// using one is reported as ambiguous), and the parameters' own names.
+const nameIndex = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  parameters: ReadonlyArray<Parameter>
+): Record<string, ReadonlyArray<Target>> => {
+  const fromWorkflow = Array.flatMap(Record.toEntries(workflow), ([node, apiNode]) =>
+    Array.flatMap(Record.keys(apiNode.inputs), (input) => {
+      const title = titleOf(apiNode)
+      const target = targetOf(node, input)
+      return Predicate.isUndefined(title)
+        ? [[target.address, target] as const]
+        : [[target.address, target] as const, [address(title, input), target] as const]
+    })
+  )
+  const fromParameters = Array.flatMap(parameters, (parameter) =>
+    Array.map(
+      [parameter.address, ...parameter.names],
+      (name) => [name, targetOf(parameter.node, parameter.input)] as const
+    )
+  )
+  return Record.map(
+    Array.groupBy([...fromWorkflow, ...fromParameters], ([name]) => name),
+    (group) =>
+      Array.dedupeWith(
+        Array.map(group, ([, target]) => target),
+        (a, b) => a.address === b.address
+      )
+  )
+}
+
+// What a name refers to: one parameter, or the problem with it.
+const resolve = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  index: Readonly<Record<string, ReadonlyArray<Target>>>,
+  parameters: ReadonlyArray<Parameter>,
+  name: string
+): Result.Result<Parameter, Problem> => {
+  const candidates = index[name] ?? []
+  const [target] = candidates
+  if (Predicate.isUndefined(target)) {
+    return Result.fail(Problem.cases.UnknownName.make({ name }))
+  }
+  if (candidates.length > 1) {
+    return Result.fail(
+      Problem.cases.AmbiguousName.make({ name, candidates: Array.map(candidates, (each) => each.address) })
+    )
+  }
+  return Option.match(
+    Array.findFirst(parameters, (parameter) => parameter.address === target.address),
+    {
+      onSome: Result.succeed,
+      onNone: () => {
+        const value = workflow[target.node]?.inputs[target.input]
+        return Result.fail(
+          Problem.cases.NotSettable.make({
+            name,
+            address: target.address,
+            reason: isLink(value) ? `it is connected to node ${value[0]}` : "it takes a connection, not a value"
+          })
+        )
+      }
+    }
+  )
+}
+
+// The node's settable inputs, or the problems with the node.
+const parametersOf = (
+  node: string,
+  apiNode: ApiNode,
+  spec: NodeSpec.NodeSpec,
+  uniqueTitle: boolean
+): { readonly parameters: ReadonlyArray<Parameter>; readonly problems: ReadonlyArray<Problem> } => {
+  const title = titleOf(apiNode)
+  return {
+    problems: Array.filterMap(Record.keys(apiNode.inputs), (input) =>
+      isUndeclared(spec, input)
+        ? Result.succeed(Problem.cases.UnknownInput.make({ node, classType: apiNode.class_type, input }))
+        : Result.failVoid
+    ),
+    parameters: Array.filterMap(spec.inputs, (slot) => {
+      const value = apiNode.inputs[slot.name]
+      if (!NodeSpec.takesValue(slot.spec) || Array.isArray(value)) {
+        return Result.failVoid
+      }
+      return Result.succeed<Parameter>({
+        address: address(node, slot.name),
+        node,
+        input: slot.name,
+        classType: apiNode.class_type,
+        title,
+        names: uniqueTitle && Predicate.isNotUndefined(title) ? [address(title, slot.name)] : [],
+        required: slot.required,
+        value,
+        spec: slot.spec
+      })
+    })
+  }
+}
+
+// Sets inputs on a copy of the workflow.
+/** Reports every input that more than one name gives a value. */
+const conflictsOf = (values: ReadonlyArray<{ readonly name: string; readonly parameter: Parameter }>): Array<Problem> =>
+  Array.filterMap(Record.toEntries(Array.groupBy(values, ({ parameter }) => parameter.address)), ([target, group]) =>
+    group.length > 1
+      ? Result.succeed(Problem.cases.Conflict.make({ address: target, names: Array.map(group, ({ name }) => name) }))
+      : Result.failVoid
+  )
+
+const withValues = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  values: ReadonlyArray<{ readonly parameter: Parameter; readonly value: unknown }>
+): Record<string, ApiNode> =>
+  Record.map(workflow, (apiNode, node) => {
+    const own = Array.filter(values, ({ parameter }) => parameter.node === node)
+    return Array.isReadonlyArrayNonEmpty(own)
+      ? {
+          ...apiNode,
+          inputs: {
+            ...apiNode.inputs,
+            ...Record.fromEntries(Array.map(own, ({ parameter, value }) => [parameter.input, value] as const))
+          }
+        }
+      : apiNode
+  })
+
+// -----------------------------------------------------------------------------
+// Constructors
+// -----------------------------------------------------------------------------
+
+/**
+ * The class types a workflow uses, to know which `NodeSpec`s `make` needs.
+ * Entries that are not nodes are skipped; `make` reports them.
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export const classTypes = (workflow: Workflow): ReadonlyArray<string> =>
+  Array.dedupe(
+    Array.filterMap(Record.values(workflow), (entry) => Result.map(decodeNode(entry), (node) => node.class_type))
+  )
+
+/**
+ * Checks a workflow against the node classes in `specs` and lists its
+ * parameters and output nodes.
+ *
+ * It fails with every problem it finds: entries that are not nodes, classes
+ * missing from `specs`, inputs a class does not declare, current values that
+ * fail their input's checks (such as a model file the server does not have),
+ * and settings that name no input, a connected input, or an input another
+ * name already means.
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export const make: (
+  workflow: Workflow,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  settings?: Settings
+) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings) {
+  if (isEditorFormat(workflow)) {
+    return yield* new TemplateInvalid({ problems: [Problem.cases.EditorFormat.make({})] })
+  }
+  const decoded = Array.map(Record.toEntries(workflow), ([node, entry]) =>
+    Result.mapBoth(decodeNode(entry), {
+      onFailure: (error) => Problem.cases.MalformedNode.make({ node, message: formatIssue(error.issue) }),
+      onSuccess: (apiNode) => [node, apiNode] as const
+    })
+  )
+  const nodes = Record.fromEntries(Array.getSuccesses(decoded))
+  const titles = Array.filter(
+    Array.map(Record.values(nodes), (apiNode) => titleOf(apiNode)),
+    Predicate.isNotUndefined
+  )
+  const titleCounts = Record.map(
+    Array.groupBy(titles, (title) => title),
+    Array.length
+  )
+  const read = Array.map(Record.toEntries(nodes), ([node, apiNode]) =>
+    Option.match(Record.get(specs, apiNode.class_type), {
+      onNone: () => ({
+        parameters: [],
+        problems: [Problem.cases.UnknownNodeClass.make({ node, classType: apiNode.class_type })]
+      }),
+      onSome: (spec) => parametersOf(node, apiNode, spec, titleCounts[titleOf(apiNode) ?? ""] === 1)
+    })
+  )
+  const found = Array.flatMap(read, ({ parameters }) => parameters)
+  const index = nameIndex(nodes, found)
+
+  // Each declared name must mean exactly one settable input, must not
+  // already mean another one, and its default must pass the input's checks.
+  const declared = Array.map(Record.toEntries(settings?.params ?? {}), ([name, declaration]) =>
+    Result.flatMap(resolve(nodes, index, found, declaration.input), (parameter) => {
+      const others = Array.filterMap(index[name] ?? [], (target) =>
+        target.address === parameter.address ? Result.failVoid : Result.succeed(target.address)
+      )
+      if (Array.isReadonlyArrayNonEmpty(others)) {
+        return Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: [parameter.address, ...others] }))
+      }
+      const defaultValue = Predicate.hasProperty(declaration, "default")
+        ? Result.map(decodeValue(parameter, name, declaration.default), Option.some)
+        : Result.succeed(Option.none<unknown>())
+      return Result.map(defaultValue, (value) => ({ name, declaration, parameter, value }))
+    })
+  )
+  const declarations = Array.getSuccesses(declared)
+  const defaults = Array.filterMap(declarations, ({ name, parameter, value }) =>
+    Option.match(value, {
+      onNone: () => Result.failVoid,
+      onSome: (given) => Result.succeed({ name, parameter, value: given })
+    })
+  )
+  // Two declared defaults for one input leave no way to tell which is meant.
+  const conflicts = conflictsOf(defaults)
+  const defaultOf = (parameter: Parameter) =>
+    Array.findFirst(defaults, (entry) =>
+      entry.parameter.address === parameter.address ? Option.some(entry.value) : Option.none()
+    )
+  const parameters = Array.map(found, (parameter): Parameter => {
+    const own = Array.filter(declarations, (entry) => entry.parameter.address === parameter.address)
+    return {
+      ...parameter,
+      names: Array.appendAll(
+        parameter.names,
+        Array.map(own, ({ name }) => name)
+      ),
+      description: Option.getOrUndefined(
+        Array.findFirst(own, ({ declaration }) => Option.fromUndefinedOr(declaration.description))
+      ),
+      value: Option.getOrElse(defaultOf(parameter), () => parameter.value)
+    }
+  })
+  // A value in the workflow is checked unless a declared default replaces it.
+  const badValues = Array.filterMap(found, (parameter) =>
+    Predicate.isUndefined(parameter.value) || Option.isSome(defaultOf(parameter))
+      ? Result.failVoid
+      : Result.flip(decodeValue(parameter, parameter.address, parameter.value))
+  )
+  yield* failIfAny([
+    ...Array.getFailures(decoded),
+    ...Array.flatMap(read, ({ problems }) => problems),
+    ...Array.getFailures(declared),
+    ...conflicts,
+    ...badValues
+  ])
+  return {
+    workflow: withValues(nodes, defaults),
+    description: settings?.description,
+    parameters,
+    outputs: Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>
+      specs[apiNode.class_type]?.outputNode === true
+        ? Result.succeed({ node, classType: apiNode.class_type, title: titleOf(apiNode) })
+        : Result.failVoid
+    )
+  }
+})
+
+// -----------------------------------------------------------------------------
+// Applying values
+// -----------------------------------------------------------------------------
+
+/**
+ * How `apply` treats inputs the caller does not set.
+ *
+ * - `randomizeSeeds`: draw a new value from `Random` for every seed (an
+ *   integer input with a "control after generate" widget) that `values`
+ *   does not set, within its range and below 2^53. Off by default, so a
+ *   template runs as saved.
+ *
+ * @since 0.0.0
+ * @category applying
+ */
+export interface ApplyOptions {
+  readonly randomizeSeeds?: boolean | undefined
+}
+
+// A seed is an integer input with a "control after generate" widget.
+const seedSpec = (parameter: Parameter) =>
+  NodeSpec.InputSpec.guards.Int(parameter.spec) && parameter.spec.control
+    ? Result.succeed(parameter.spec)
+    : Result.failVoid
+
+const randomSeed = (spec: { readonly min?: number | undefined; readonly max?: number | undefined }) =>
+  Random.nextIntBetween(spec.min ?? 0, Math.min(spec.max ?? Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER))
+
+/**
+ * Sets values by name and returns the workflow to queue. The template is not
+ * changed.
+ *
+ * Each value is checked against its input; it fails with every problem it
+ * finds: names that match no input or several, connected inputs, values that
+ * fail their checks, two names for one input, and required inputs left
+ * without a value.
+ *
+ * @since 0.0.0
+ * @category applying
+ */
+export const apply: (
+  template: Template,
+  values: Readonly<Record<string, unknown>>,
+  options?: ApplyOptions
+) => Effect.Effect<Record<string, ApiNode>, TemplateInvalid> = Effect.fnUntraced(function* (template, values, options) {
+  const index = nameIndex(template.workflow, template.parameters)
+  const given = Array.map(Record.toEntries(values), ([name, value]) =>
+    Result.flatMap(resolve(template.workflow, index, template.parameters, name), (parameter) =>
+      Result.map(decodeValue(parameter, name, value), (decoded) => ({ name, parameter, value: decoded }))
+    )
+  )
+  const set = Array.getSuccesses(given)
+  const conflicts = conflictsOf(set)
+  const isSet = (parameter: Parameter) => Array.some(set, (entry) => entry.parameter.address === parameter.address)
+  const seeds =
+    options?.randomizeSeeds === true
+      ? yield* Effect.forEach(
+          Array.filterMap(template.parameters, (parameter) =>
+            isSet(parameter) ? Result.failVoid : Result.map(seedSpec(parameter), (spec) => ({ parameter, spec }))
+          ),
+          ({ parameter, spec }) => Effect.map(randomSeed(spec), (value) => ({ parameter, value }))
+        )
+      : []
+  const missing = Array.filterMap(template.parameters, (parameter) =>
+    parameter.required && Predicate.isUndefined(parameter.value) && !isSet(parameter)
+      ? Result.succeed(Problem.cases.MissingValue.make({ address: parameter.address }))
+      : Result.failVoid
+  )
+  yield* failIfAny([...Array.getFailures(given), ...conflicts, ...missing])
+  return withValues(template.workflow, [...seeds, ...set])
+})

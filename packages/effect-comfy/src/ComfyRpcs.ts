@@ -132,8 +132,9 @@ export const SystemStats = Schema.Struct({
 /**
  * One node class from `GET /object_info`, keeping ComfyUI's field names.
  * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
- * `[choices, options]`), passed through unchanged. Keys not listed here are
- * dropped.
+ * `[choices, options]`), passed through unchanged; `NodeSpec` reads them.
+ * Nodes written against ComfyUI's V3 API send `null` for unset fields, so
+ * every optional field also accepts `null`. Keys not listed here are dropped.
  *
  * @since 0.0.0
  * @category models
@@ -143,15 +144,31 @@ export const NodeDefinition = Schema.Struct({
   display_name: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
   category: Schema.optional(Schema.NullOr(Schema.String)),
-  output_node: Schema.optional(Schema.Boolean),
+  python_module: Schema.optional(Schema.NullOr(Schema.String)),
+  output_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
   input: Schema.Struct({
-    required: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-    optional: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-    hidden: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+    required: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+    optional: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+    hidden: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)))
   }),
+  input_order: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        required: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+        optional: Schema.optional(Schema.NullOr(Schema.Array(Schema.String)))
+      })
+    )
+  ),
   output: Schema.Array(Schema.Unknown),
-  output_name: Schema.optional(Schema.Array(Schema.String))
+  output_name: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.Boolean)))
 })
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type NodeDefinition = typeof NodeDefinition.Type
 
 /**
  * A workflow in ComfyUI's API format: node id to `{ class_type, inputs }`.
@@ -161,6 +178,12 @@ export const NodeDefinition = Schema.Struct({
  * @category models
  */
 export const Workflow = Schema.Record(Schema.String, Schema.Unknown)
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Workflow = typeof Workflow.Type
 
 /**
  * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,

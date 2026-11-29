@@ -31,6 +31,11 @@ export * as ComfyRpcs from "./ComfyRpcs.ts"
 /**
  * @since 0.0.0
  */
+export * as NodeSpec from "./NodeSpec.ts"
+
+/**
+ * @since 0.0.0
+ */
 export * as RpcCli from "./RpcCli.ts"
 
 /**
@@ -42,3 +47,8 @@ export * as RpcGuards from "./RpcGuards.ts"
  * @since 0.0.0
  */
 export * as RpcMcp from "./RpcMcp.ts"
+
+/**
+ * @since 0.0.0
+ */
+export * as Template from "./Template.ts"
