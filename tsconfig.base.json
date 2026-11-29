@@ -47,7 +47,8 @@
           "effect/Graph",
           "effect/Arbitrary",
           "@effect/platform-node"
-        ]
+        ],
+        "allowedExperimentalApis": ["effect/Codegen"]
       }
     ]
   }

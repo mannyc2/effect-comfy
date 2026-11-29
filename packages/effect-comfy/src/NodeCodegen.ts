@@ -19,7 +19,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Hash, Option, Order, Predicate, Record, Schema, String } from "effect"
+import { Array, Codegen, Option, Order, Predicate, Record, Schema, String } from "effect"
 import { InputSpec, type InputSlot, type NodeSpec } from "./NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -106,15 +106,11 @@ const reservedNames: ReadonlyArray<string> = [
   metadataName
 ]
 
-const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(name)
+// What JavaScript takes as an identifier, as Codegen.propertyKey reads it:
+// zero-width joiners (U+200C, U+200D) may follow the first character.
+const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u.test(name)
 
-// oxlint-disable-next-line effecttsgo/schema-sync -- encoding a string as JSON cannot fail
-const encodeString = Schema.encodeSync(Schema.fromJsonString(Schema.String))
-
-const literal = (value: string | number | boolean): string =>
-  Predicate.isString(value) ? encodeString(value) : `${value}`
-
-const propertyKey = (name: string): string => (isIdentifier(name) ? name : literal(name))
+const { literal, propertyKey } = Codegen
 
 // Indents every line after the first, for nesting a multi-line item.
 const indent = String.replaceAll("\n", "\n  ")
@@ -235,7 +231,19 @@ const exportName = (classType: string, taken: Readonly<Record<string, true>>): s
   return free(1)
 }
 
-const hashOf = (text: string): string => String.padStart(8, "0")((Hash.string(text) >>> 0).toString(16))
+// Effect's `Hash.string` as of 4.1 (djb2 over UTF-16 units, last to first,
+// then `Hash.optimize`), kept here because generated files record it: a
+// change in Effect's in-memory hash must not mark every file out of date.
+const fingerprint = (text: string): number => {
+  const hash = Array.reduceRight(
+    Array.getSomes(Array.makeBy(text.length, (i) => String.charCodeAt(text, i))),
+    5381,
+    (h, unit) => Math.imul(h, 33) ^ unit
+  )
+  return (hash & 0xbfffffff) | ((hash >>> 1) & 0x40000000)
+}
+
+const hashOf = (text: string): string => String.padStart(8, "0")((fingerprint(text) >>> 0).toString(16))
 
 // Identifiers first, so a class whose name is one keeps it and a made-up
 // name never takes another class's real one; then by name.
@@ -311,8 +319,10 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // Checking
 // -----------------------------------------------------------------------------
 
-const hashesBlock = /hashes:\s*\{((?:\s*(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/u
-const hashEntry = /("(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\s*:\s*"([0-9a-f]{8})"/gu
+// A key is an identifier, a string, or `["__proto__"]`, as Codegen.propertyKey writes them.
+const hashesBlock =
+  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/u
+const hashEntry = /\[?("(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"([0-9a-f]{8})"/gu
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
 
 /**

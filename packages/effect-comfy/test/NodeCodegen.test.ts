@@ -125,6 +125,30 @@ describe("NodeCodegen", () => {
     )
   })
 
+  it("writes an input and a class named __proto__ as keys, not as the prototype", () => {
+    // An object literal would set the prototype; fromEntries makes an own key.
+    const generated = NodeCodegen.generate(
+      Record.fromEntries([
+        [
+          "__proto__",
+          spec("__proto__", {
+            inputs: [
+              {
+                name: "__proto__",
+                required: true,
+                forceInput: false,
+                spec: NodeSpec.InputSpec.cases.Opaque.make({ type: "WEIRD" })
+              }
+            ]
+          })
+        ]
+      ])
+    )
+    assert.include(generated.source, '["__proto__"]: Graph.opaque("WEIRD")')
+    assert.deepStrictEqual(Record.keys(generated.hashes), ["__proto__"])
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
+  })
+
   it.effect("reads back the hashes it records, however the module is formatted", () =>
     Effect.gen(function* () {
       const generated = NodeCodegen.generate({ ...(yield* specs), "Image Save|pysssss": spec("Image Save|pysssss") })

@@ -21,7 +21,6 @@ The list should only shrink.
 - `apps/cli/test/Cli.test.ts`, `oxlint-disable-next-line effecttsgo/unstable-api-usage`: reads the saved image
 - `apps/cli/test/Cli.test.ts`, `oxlint-disable-next-line effecttsgo/unstable-api-usage`: the test reads and edits the generated file
 - `packages/effect-comfy/src/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
-- `packages/effect-comfy/src/NodeCodegen.ts`, `oxlint-disable-next-line effecttsgo/schema-sync`: encoding a string as JSON cannot fail
 - `packages/effect-comfy/src/RpcMcp.ts`, `oxlint-disable effecttsgo/any-unknown-in-error-context`: erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema
 - `packages/effect-comfy/src/Template.ts`, `oxlint-disable-next-line no-underscore-dangle`: ComfyUI's own field name
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable effecttsgo/any-unknown-in-error-context`: erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema
