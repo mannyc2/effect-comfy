@@ -47,6 +47,7 @@
  * @since 0.0.0
  */
 import { Array, Context, Effect, Option, Predicate, Record, Result, Schema, SchemaIssue, String } from "effect"
+import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as Template from "./Template.ts"
 
@@ -236,9 +237,7 @@ export type EditorWorkflow = typeof EditorWorkflow.Type
  * @since 0.0.0
  * @category guards
  */
-export const isEditorFormat: (workflow: unknown) => boolean = Schema.is(
-  Schema.Struct({ nodes: Schema.Array(Schema.Unknown) })
-)
+export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFormat
 
 // -----------------------------------------------------------------------------
 // Errors

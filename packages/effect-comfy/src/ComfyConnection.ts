@@ -11,7 +11,21 @@
  *
  * @since 0.0.0
  */
-import { Context, Duration, Effect, Latch, Layer, Option, PubSub, Ref, Schedule, Scope, String } from "effect"
+import {
+  Array,
+  Context,
+  Duration,
+  Effect,
+  FiberHandle,
+  Latch,
+  Layer,
+  Number,
+  PubSub,
+  Ref,
+  Schedule,
+  type Scope,
+  String
+} from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
@@ -73,9 +87,9 @@ const webSocketUrl = (baseUrl: URL, clientId: string): string => {
   return url.href
 }
 
-// Reconnect quickly at first, then about every five seconds, for as long as the
-// layer lives. The jitter keeps many clients from reconnecting in step after
-// ComfyUI restarts.
+// After a connection fails, try again quickly at first, then about every five
+// seconds. The jitter keeps many clients from reconnecting in step after
+// ComfyUI restarts. A connection that was up starts the schedule over.
 const reconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]).pipe(
   Schedule.jittered
 )
@@ -99,7 +113,6 @@ export const layer = (
         user === undefined ? relative : HttpClient.mapRequest(relative, HttpClientRequest.setHeader("comfy-user", user))
       const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId))
       const constructor = yield* Socket.WebSocketConstructor
-      const scope = yield* Scope.Scope
 
       // Unbounded on purpose: a stream that misses an event can miss how its
       // prompt ended, and a bounded hub would let one slow reader stall the
@@ -109,13 +122,10 @@ export const layer = (
       const connected = yield* Latch.make(false)
       const connects = yield* Ref.make(0)
       const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
-        Effect.forEach(frames, (frame) =>
-          Option.match(decodeFrame(frame), {
-            onNone: () => Effect.void,
-            onSome: (event) => PubSub.publish(pubsub, event)
-          })
-        )
+        PubSub.publishAll(pubsub, Array.getSomes(Array.map(frames, decodeFrame)))
 
+      // Fails when the socket cannot connect; succeeds when a connection
+      // that was up closes.
       const connectOnce = Effect.gen(function* () {
         const socket = yield* makeSocket
         const writer = yield* socket.writer
@@ -124,20 +134,26 @@ export const layer = (
         // ComfyUI answers a connection with a status message.
         const first = yield* reader.pull
         yield* connected.open
-        yield* Ref.update(connects, (n) => n + 1)
+        yield* Ref.update(connects, Number.increment)
         yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
         yield* publish(first)
-        return yield* Effect.forever(Effect.flatMap(reader.pull, publish))
+        yield* Effect.forever(Effect.flatMap(reader.pull, publish)).pipe(
+          Effect.catch((error) => Effect.logDebug("ComfyUI WebSocket closed; reconnecting", error))
+        )
       }).pipe(
         Effect.scoped,
         Effect.ensuring(connected.close),
-        Effect.tapError((error) => Effect.logDebug("ComfyUI WebSocket closed; reconnecting", error)),
+        Effect.tapError((error) => Effect.logDebug("Could not connect to ComfyUI's WebSocket; retrying", error)),
         Effect.annotateLogs({ comfyui: base, clientId }),
         Effect.provideService(Socket.WebSocketConstructor, constructor)
       )
 
+      // The socket reconnects for as long as the layer lives. The handle
+      // forgets a fiber that ended, so the next `events` starts a new one.
+      const socketFiber = yield* FiberHandle.make()
       // oxlint-disable-next-line effect/noUnboundedRetry -- the socket should reconnect for as long as the layer lives
-      const start = yield* Effect.cached(Effect.forkIn(Effect.retry(connectOnce, reconnect), scope))
+      const keepConnected = Effect.forever(Effect.retry(connectOnce, reconnect))
+      const start = FiberHandle.run(socketFiber, keepConnected, { onlyIfMissing: true })
 
       const timeout = options.connectTimeout ?? Duration.seconds(10)
       const events = Effect.gen(function* () {

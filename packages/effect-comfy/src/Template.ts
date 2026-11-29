@@ -22,6 +22,7 @@
  */
 import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, SchemaIssue, String } from "effect"
 import type { Workflow } from "./ComfySchema.ts"
+import { isEditorFormat } from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -305,10 +306,6 @@ const failIfAny = (problems: ReadonlyArray<Problem>): Effect.Effect<void, Templa
 const Link = Schema.Tuple([Schema.String, Schema.Finite])
 
 const isLink = Schema.is(Link)
-
-const isEditorFormat = Schema.is(
-  Schema.Struct({ nodes: Schema.Array(Schema.Unknown), links: Schema.Array(Schema.Unknown) })
-)
 
 const decodeNode = Schema.decodeUnknownResult(ApiNode)
 

@@ -115,10 +115,15 @@ layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
 })
 
 // A procedure that dies with a message that must not reach the caller.
-class BoomRpcs extends RpcGroup.make(Rpc.make("Boom")).middleware(RpcGuards.HideDefects) {}
+class BoomRpcs extends RpcGroup.make(Rpc.make("Boom"), Rpc.make("BoomWhileInterrupted")).middleware(
+  RpcGuards.HideDefects
+) {}
+
+const secret = new Error("could not read /home/tim/secrets.json")
 
 const BoomHandlers = BoomRpcs.toLayer({
-  Boom: () => Effect.die(new Error("could not read /home/tim/secrets.json"))
+  Boom: () => Effect.die(secret),
+  BoomWhileInterrupted: () => Effect.failCause(Cause.combine(Cause.die(secret), Cause.interrupt()))
 })
 
 layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefects", (it) => {
@@ -129,6 +134,17 @@ layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefe
       assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
       if (Exit.isFailure(exit)) {
         assert.strictEqual(Cause.squash(exit.cause), "Internal error")
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("hides a defect that came with an interruption", () =>
+    Effect.gen(function* () {
+      const boom = yield* RpcTest.makeClient(BoomRpcs, { flatten: true })
+      const exit = yield* boom("BoomWhileInterrupted", undefined).pipe(Effect.exit)
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      if (Exit.isFailure(exit)) {
+        assert.notInclude(Cause.pretty(exit.cause), "secrets.json")
       }
     }).pipe(Effect.scoped)
   )

@@ -20,7 +20,8 @@
  *
  * @since 0.0.0
  */
-import { Cause, Effect, Layer, Option, Redacted, Schema, String } from "effect"
+import { Cause, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Digest, Mac } from "effect/crypto"
 import { Headers } from "effect/http"
 import { RpcMiddleware } from "effect/rpc"
 
@@ -45,30 +46,34 @@ export class BearerToken extends RpcMiddleware.Service<BearerToken>()("effect-co
   error: Unauthorized
 }) {}
 
-// Compares in time that depends only on the lengths, not on where they differ.
-const sameText = (a: string, b: string): boolean => {
-  let difference = a.length ^ b.length
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const code = (text: string) => Option.getOrElse(String.charCodeAt(text, i), () => 0)
-    difference |= code(a) ^ code(b)
-  }
-  return difference === 0
-}
+const utf8 = new TextEncoder()
 
 /**
  * Accepts calls that carry `token`.
+ *
+ * The header and the expected value are compared as SHA-256 digests, which
+ * always have the same length, in time that does not depend on where they
+ * differ, so timing tells a caller neither the token nor its length.
  *
  * @since 0.0.0
  * @category layers
  */
 export const layerBearerToken = (token: Redacted.Redacted): Layer.Layer<BearerToken> =>
-  Layer.succeed(BearerToken, (effect, { headers }) => {
-    const expected = `Bearer ${Redacted.value(token)}`
-    const given = Option.getOrElse(Headers.get(headers, "authorization"), () => "")
-    return sameText(given, expected)
-      ? effect
-      : Effect.fail(new Unauthorized({ message: "missing or wrong bearer token" }))
-  })
+  Layer.effect(
+    BearerToken,
+    Effect.gen(function* () {
+      const { digest } = yield* Digest.Digest
+      const sha256 = (text: string) => digest(Digest.sha256, utf8.encode(text))
+      const expected = yield* sha256(`Bearer ${Redacted.value(token)}`)
+      return BearerToken.of((effect, { headers }) =>
+        Effect.flatMap(sha256(Option.getOrElse(Headers.get(headers, "authorization"), () => "")), (given) =>
+          Mac.timingSafeEqual(given, expected)
+            ? effect
+            : Effect.fail(new Unauthorized({ message: "missing or wrong bearer token" }))
+        )
+      )
+    })
+  ).pipe(Layer.provide(Digest.layerWebCrypto))
 
 /**
  * Replaces a defect's message with "Internal error" before it is sent.
@@ -88,7 +93,8 @@ export class HideDefects extends RpcMiddleware.Service<HideDefects>()("effect-co
 export const layerHideDefects: Layer.Layer<HideDefects> = Layer.succeed(HideDefects, (effect) =>
   Effect.catchCauseIf(
     effect,
-    (cause) => Cause.hasDies(cause) && !Cause.hasInterrupts(cause),
+    // A cause can hold a defect beside an interruption; its message stays hidden too.
+    Cause.hasDies,
     (cause) =>
       Effect.andThen(Effect.logError("An RPC handler failed with a defect", cause), Effect.die("Internal error"))
   )

@@ -18,7 +18,6 @@ import {
 } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { RpcTest } from "effect/rpc"
-import { TestClock } from "effect/testing"
 import {
   ComfyClient,
   ComfyConnection,
@@ -92,23 +91,23 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("reconnects when the server closes the socket", () =>
+  it.effect("reconnects at once each time the server closes a socket that was up", () =>
     Effect.gen(function* () {
       const fake = yield* FakeComfy.Fake
       const connection = yield* ComfyConnection.ComfyConnection
       const events = yield* connection.events
       yield* PubSub.take(events)
       yield* PubSub.take(events)
-      yield* fake.dropSockets
-      const again = yield* PubSub.take(events)
-      assert.deepStrictEqual(again, ComfyEvents.ServerEvent.cases.Connected.make({}))
-      // The new socket asks for preview metadata again.
-      assert.strictEqual((yield* Queue.takeN(fake.hellos, 2)).length, 2)
-    }).pipe(
-      // The live clock, since the reconnect waits a real backoff.
-      TestClock.withLive,
-      Effect.scoped
-    )
+      // The test clock never moves, so each reconnect happens without a backoff.
+      for (const connects of [2, 3]) {
+        yield* fake.dropSockets
+        assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+        yield* PubSub.take(events)
+        assert.strictEqual(yield* connection.connects, connects)
+      }
+      // Every new socket asks for preview metadata again.
+      assert.strictEqual((yield* Queue.takeN(fake.hellos, 3)).length, 3)
+    }).pipe(Effect.scoped)
   )
 })
 

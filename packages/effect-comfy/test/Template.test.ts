@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Random, Schema } from "effect"
-import { ComfySchema, NodeSpec, Template } from "../src/index.ts"
+import { ComfySchema, EditorWorkflow, NodeSpec, Template } from "../src/index.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
 import { txt2img } from "./fixtures/workflows.ts"
 
@@ -95,10 +95,12 @@ describe("Template.make", () => {
     })
   )
 
-  it.effect("recognizes the editor's format", () =>
+  it.effect("recognizes the editor's format, as EditorWorkflow does, also without links", () =>
     Effect.gen(function* () {
-      const problems = yield* problemsOf(make({ nodes: [], links: [], version: 0.4 }))
-      assert.deepStrictEqual(problems, [{ _tag: "EditorFormat" }])
+      for (const workflow of [{ nodes: [], links: [], version: 0.4 }, { nodes: [] }]) {
+        assert.isTrue(EditorWorkflow.isEditorFormat(workflow))
+        assert.deepStrictEqual(yield* problemsOf(make(workflow)), [{ _tag: "EditorFormat" }])
+      }
     })
   )
 
