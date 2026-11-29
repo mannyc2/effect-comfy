@@ -572,6 +572,7 @@ export type Failure<E> =
   | RpcCli.DefinitionError
   | RpcCli.InvalidFlag
   | RpcCli.InvalidInput
+  | RpcCli.ConfirmationRequired
   | RpcCli.ProcedureFailed
   | ComfySchema.ComfyRequestError
   | ComfySchema.PromptValidationError

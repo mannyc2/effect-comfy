@@ -23,7 +23,7 @@ bun run comfy run workflow.json --out ./images   # a workflow saved or exported 
 bun run comfy run saved:portraits/fox.json       # a workflow saved in ComfyUI
 bun run comfy run gallery:default                # a template from ComfyUI's gallery
 bun run comfy list-workflows                     # the workflows saved in ComfyUI
-bun run comfy move-workflow --from fox.json --to portraits/fox.json
+bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --yes on commands that change data
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change

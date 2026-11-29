@@ -13,6 +13,10 @@
  *   object, and flags given as well override its fields. The result is decoded
  *   with the procedure's own payload schema before anything is sent, so the
  *   CLI rejects what the server would reject.
+ * - A procedure that can change or delete data (`Tool.Destructive`, which
+ *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
+ *   reading MCP clients give those hints) runs only with `--yes`. Without it
+ *   the command fails with `ConfirmationRequired` and sends nothing.
  * - `headers` runs before every call, so a CLI talking to a remote host can
  *   send a token (from `Config`) to the host's RPC middleware.
  * - The result is printed as JSON; a streaming procedure prints one JSON line
@@ -28,7 +32,8 @@
  *
  * @since 0.0.0
  */
-import { Array, Console, Effect, Option, pipe, Runtime, Schema, SchemaAST, Stream, String } from "effect"
+import { Array, Console, Context, Effect, Option, pipe, Runtime, Schema, SchemaAST, Stream, String } from "effect"
+import { Tool } from "effect/ai"
 import { Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
@@ -95,6 +100,25 @@ export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly br
 ) {}
 
 /**
+ * A command that can change or delete data on the server was run without
+ * `--yes`. Nothing was sent.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequired, { readonly brand: unique symbol }>()(
+  "ConfirmationRequired",
+  { command: Schema.String }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `${this.command} can change or delete data on the server. Run it again with --yes to go ahead.`
+  }
+}
+
+/**
  * @since 0.0.0
  * @category utils
  */
@@ -113,10 +137,14 @@ const isPlainLeaf = (ast: SchemaAST.AST): boolean =>
     Array.every(ast.types, (member) => SchemaAST.isUndefined(member) || isPlainLeaf(member)))
 
 /** Flags every command has, or that the Effect CLI reads before any command. */
-const RESERVED_FLAGS = new Set(["json", "help", "version", "wizard", "completions", "log-level"])
+const RESERVED_FLAGS = new Set(["json", "yes", "help", "version", "wizard", "completions", "log-level"])
 
 // The config key of the `--json` flag; no payload field can be named this.
 const JSON_KEY = "~json"
+
+// Read as MCP reads the hints: `destructiveHint` only means something on a tool that is not read-only.
+const needsConfirmation = (procedure: Procedure): boolean =>
+  !Context.get(procedure.annotations, Tool.Readonly) && Context.get(procedure.annotations, Tool.Destructive)
 
 const parseJson: (input: string) => Effect.Effect<unknown, Schema.SchemaError> = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown)
@@ -175,6 +203,14 @@ const procedureCommand = <EH, RH>(
       Flag.optional
     )
   }
+  const confirmation: Record<string, Flag.Flag<boolean>> = needsConfirmation(procedure)
+    ? {
+        yes: Flag.Boolean("yes").pipe(
+          Flag.withDescription("Go ahead with the change; without it nothing is sent."),
+          Flag.withDefault(false)
+        )
+      }
+    : {}
   const name = kebabCase(procedure.tag)
   const readers = new Map(Array.map(fields, (field) => [field.name, flagReader(field.schema)] as const))
   const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.payload))
@@ -184,8 +220,8 @@ const procedureCommand = <EH, RH>(
 
   const command = Command.make(
     name,
-    flags,
-    Effect.fnUntraced(function* (input) {
+    { payload: flags, confirmation },
+    Effect.fnUntraced(function* ({ confirmation: confirmed, payload: input }) {
       yield* definitions
       let payload: unknown = undefined
       if (procedure.fields !== undefined) {
@@ -211,6 +247,9 @@ const procedureCommand = <EH, RH>(
         payload = yield* decodePayload(encoded).pipe(
           Effect.mapError((error) => new InvalidInput({ command: name, message: error.message }))
         )
+      }
+      if (confirmed["yes"] === false) {
+        return yield* new ConfirmationRequired({ command: name })
       }
       const options = headers === undefined ? undefined : { headers: yield* headers }
       return yield* callStream(call, procedure.tag, payload, options).pipe(

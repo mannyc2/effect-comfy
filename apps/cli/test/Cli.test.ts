@@ -311,9 +311,9 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("lists, saves, moves and deletes saved workflows, and lists the gallery", () =>
     Effect.gen(function* () {
-      yield* comfy(["save-workflow", "--path", "new.json", "--workflow", '{"nodes":[]}'])
-      yield* comfy(["move-workflow", "--from", "new.json", "--to", "kept/new.json"])
-      yield* comfy(["delete-workflow", "--path", "api/upscale.json"])
+      yield* comfy(["save-workflow", "--path", "new.json", "--workflow", '{"nodes":[]}', "--yes"])
+      yield* comfy(["move-workflow", "--from", "new.json", "--to", "kept/new.json", "--yes"])
+      yield* comfy(["delete-workflow", "--path", "api/upscale.json", "--yes"])
       yield* comfy(["list-workflows"])
       yield* comfy(["list-templates"])
       const lines = yield* stdoutLines

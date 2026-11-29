@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Cause, Effect, Exit, Layer, Predicate, Queue, Ref, Runtime, Schema, Stream, String } from "effect"
-import { McpProtocol, McpTest } from "effect/ai"
+import { McpProtocol, McpTest, Tool } from "effect/ai"
 import { Command } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
@@ -39,7 +39,7 @@ const sentBodies = Effect.gen(function* () {
   )
 })
 
-const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemStats" | "QueuePrompt">) =>
+const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemStats" | "QueuePrompt" | "Interrupt">) =>
   Effect.gen(function* () {
     const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, { name: "comfy", client: yield* client, expose })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
@@ -181,6 +181,28 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       assert.strictEqual(error[Runtime.errorReported], false)
       const [line] = yield* TestConsole.errorLines
       assert.isTrue(Predicate.isString(line) && String.includes("PromptValidationError")(line))
+    })
+  )
+
+  it.effect("runs a procedure that can change data only with --yes", () =>
+    Effect.gen(function* () {
+      const { posts } = yield* FakeComfy.Fake
+      const interrupts = Effect.map(
+        Ref.get(posts),
+        Array.filter((post) => post.path === "/interrupt")
+      )
+      const error = yield* runCli(["interrupt"], ["Interrupt"]).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ConfirmationRequired)
+      assert.strictEqual(
+        error.message,
+        "interrupt can change or delete data on the server. Run it again with --yes to go ahead."
+      )
+      assert.deepStrictEqual(yield* interrupts, [])
+      yield* runCli(["interrupt", "--yes"], ["Interrupt"])
+      assert.strictEqual((yield* interrupts).length, 1)
+      // A read-only procedure has no --yes to give.
+      yield* runCli(["get-system-stats"], ["GetSystemStats"])
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runCli(["get-system-stats", "--yes"], ["GetSystemStats"]))))
     })
   )
 
@@ -350,7 +372,7 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
 // Streaming procedures go through the same adapters: the CLI prints one line per
 // element, MCP sends progress and returns the count and last element.
 class CountRpcs extends RpcGroup.make(
-  Rpc.make("Count", { payload: { to: Schema.Int }, success: Schema.Int, stream: true })
+  Rpc.make("Count", { payload: { to: Schema.Int }, success: Schema.Int, stream: true }).annotate(Tool.Readonly, true)
 ) {}
 
 const CountHandlers = CountRpcs.toLayer({
