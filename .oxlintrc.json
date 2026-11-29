@@ -14,7 +14,7 @@
   "options": {
     "typeAware": true
   },
-  "ignorePatterns": ["dist/**", "node_modules/**", "repos/**"],
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "repos/**"],
   "rules": {
     "no-console": "error",
     "import/no-cycle": "error",
@@ -58,6 +58,22 @@
     "effect/noRunCollectOnUnboundedStream": "error"
   },
   "overrides": [
+    {
+      "files": ["packages/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              }
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": ["scripts/**", "*.config.ts", "alchemy.run.ts"],
       "rules": {

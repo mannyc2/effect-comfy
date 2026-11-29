@@ -1,0 +1,41 @@
+{
+  "name": "effect-comfy",
+  "version": "0.0.0",
+  "description": "A ComfyUI client built on Effect",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-comfy.git",
+    "directory": "packages/effect-comfy"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "src/**/*.ts"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@effect-comfy/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -b tsconfig.json"
+  },
+  "peerDependencies": {
+    "effect": "^4.1.7"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

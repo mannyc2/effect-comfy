@@ -1,37 +1,22 @@
 {
-  "name": "effect-comfy",
-  "version": "0.0.0",
-  "description": "A ComfyUI client built on Effect",
+  "name": "effect-comfy-workspace",
+  "private": true,
+  "description": "Workspace root for effect-comfy: published packages in packages/, apps in apps/",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mannyc2/effect-comfy.git"
   },
-  "files": [
-    "dist/**/*.js",
-    "dist/**/*.js.map",
-    "dist/**/*.d.ts",
-    "dist/**/*.d.ts.map",
-    "src/**/*.ts"
+  "workspaces": [
+    "packages/*",
+    "apps/*"
   ],
   "type": "module",
-  "sideEffects": false,
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./package.json": "./package.json"
-  },
-  "publishConfig": {
-    "access": "public",
-    "provenance": true
-  },
   "scripts": {
     "prepare": "effect-tsgo patch --oxlint && (git rev-parse --git-dir >/dev/null 2>&1 && lefthook install || true)",
     "sources:update": "./scripts/update-sources.sh",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "build": "bun run --filter './packages/*' build",
+    "typecheck": "tsc -b tsconfig.json",
     "lint": "oxlint --type-aware --disable-nested-config --deny-warnings && oxfmt --check .",
     "fix": "oxlint --type-aware --disable-nested-config --fix && oxfmt .",
     "format": "oxfmt .",
@@ -57,9 +42,6 @@
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
-  },
-  "peerDependencies": {
-    "effect": "^4.1.7"
   },
   "engines": {
     "node": ">=22.19.0"
