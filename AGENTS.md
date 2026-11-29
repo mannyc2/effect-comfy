@@ -49,6 +49,7 @@ Do not bypass the hook with `--no-verify`; fix what it reports.
 src/                 public modules, one namespace per file (PascalCase, Effect style)
   index.ts           barrel: `export * as Module from "./Module.ts"`
   internal/          (when needed) private implementation, never exported from index.ts
+docs/                design notes (start with architecture.md: one RPC contract, many surfaces)
 test/                vitest tests, `<Module>.test.ts`, mirroring src/
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree

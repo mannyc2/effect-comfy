@@ -1,0 +1,98 @@
+/**
+ * An untyped view of an RPC group and its client, for adapters (CLI, MCP)
+ * that walk every procedure at runtime. The typed API stays on the public
+ * side; adapters re-check everything they read with `Schema`.
+ */
+/* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
+import { Context, type Effect, Predicate, Schema, SchemaAST, Stream } from "effect"
+import { OpenRpc, type Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
+
+/**
+ * A schema as the adapters use it, rebuilt from the procedure's AST. Adapters
+ * support procedures whose schemas need no services to encode or decode,
+ * which covers plain data schemas.
+ */
+export type Codec = Schema.Codec<unknown, unknown>
+
+const codec = (ast: SchemaAST.AST): Codec => Schema.make<Codec>(ast)
+
+/** A payload field. */
+export interface Field {
+  readonly name: string
+  readonly schema: Codec
+  readonly optional: boolean
+}
+
+/** A procedure as the adapters see it. */
+export interface Procedure {
+  readonly tag: string
+  readonly description: string | undefined
+  readonly annotations: Context.Context<never>
+  /** `undefined` when the procedure takes no payload. */
+  readonly fields: ReadonlyArray<Field> | undefined
+  readonly payload: Codec
+  /** For a streaming procedure, the schema of one element. */
+  readonly success: Codec
+  readonly error: Codec
+  readonly stream: boolean
+}
+
+/**
+ * A client call with the types erased. Its error is `unknown` on purpose: the
+ * adapters check it against the procedure's error schema at runtime.
+ */
+export type Call = (tag: string, payload: unknown) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
+
+const isRpcWithProps = (u: unknown): u is Rpc.AnyWithProps =>
+  Predicate.hasProperty(u, "payloadSchema") &&
+  Predicate.hasProperty(u, "successSchema") &&
+  Predicate.hasProperty(u, "errorSchema")
+
+const fieldsOf = (ast: SchemaAST.AST): ReadonlyArray<Field> | undefined => {
+  if (SchemaAST.isVoid(ast)) {
+    return undefined
+  }
+  if (!SchemaAST.isObjects(ast)) {
+    return []
+  }
+  const fields: Array<Field> = []
+  for (const property of ast.propertySignatures) {
+    if (Predicate.isString(property.name)) {
+      fields.push({ name: property.name, schema: codec(property.type), optional: SchemaAST.isOptional(property.type) })
+    }
+  }
+  return fields
+}
+
+/** Lists the procedures of a group with their schemas. */
+export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>): ReadonlyArray<Procedure> => {
+  const out: Array<Procedure> = []
+  for (const [tag, rpc] of group.requests) {
+    if (!isRpcWithProps(rpc)) {
+      continue
+    }
+    const streamed = RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema : undefined
+    out.push({
+      tag,
+      description: Context.getOrUndefined(rpc.annotations, OpenRpc.Description),
+      annotations: rpc.annotations,
+      fields: fieldsOf(rpc.payloadSchema.ast),
+      payload: codec(rpc.payloadSchema.ast),
+      success: codec(streamed === undefined ? rpc.successSchema.ast : streamed.success.ast),
+      error: codec(streamed === undefined ? rpc.errorSchema.ast : Schema.Union([rpc.errorSchema, streamed.error]).ast),
+      stream: streamed !== undefined
+    })
+  }
+  return out
+}
+
+/** Erases a flat client's types. Safe because every caller passes a tag and payload from the same group. */
+export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<Rpcs, E>): Call =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads taken from the same group
+  client as unknown as Call
+
+/** Runs a call as a stream: a unary procedure yields one element. */
+export const callStream = (call: Call, tag: string, payload: unknown): Stream.Stream<unknown, unknown> => {
+  const result = call(tag, payload)
+  return Stream.isStream(result) ? result : Stream.fromEffect(result)
+}

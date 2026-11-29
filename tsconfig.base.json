@@ -27,7 +27,15 @@
         "name": "@effect/language-service",
         "diagnostics": false,
         "namespaceImportPackages": ["effect", "@effect/*"],
-        "allowedUnstableApis": ["@effect/vitest"]
+        "allowedUnstableApis": [
+          "@effect/vitest",
+          "effect/rpc",
+          "effect/http",
+          "effect/cli",
+          "effect/ai",
+          "effect/testing",
+          "@effect/platform-node"
+        ]
       }
     ]
   }
