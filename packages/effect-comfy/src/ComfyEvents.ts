@@ -23,6 +23,14 @@ import { Option, Predicate, Schema, SchemaGetter } from "effect"
 import { NodeOutput, PromptId } from "./ComfySchema.ts"
 import { NullAsMissing } from "./internal/nullAsMissing.ts"
 
+// The node that raised, as ComfyUI reports it.
+const raised = {
+  promptId: PromptId,
+  nodeId: Schema.optional(Schema.String),
+  nodeType: Schema.optional(Schema.String),
+  message: Schema.String
+}
+
 /**
  * @since 0.0.0
  * @category models
@@ -47,19 +55,8 @@ export const ServerEvent = Schema.TaggedUnion({
   },
   Executed: { promptId: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) },
   ExecutionSuccess: { promptId: PromptId },
-  ExecutionError: {
-    promptId: PromptId,
-    nodeId: Schema.optional(Schema.String),
-    nodeType: Schema.optional(Schema.String),
-    exceptionType: Schema.String,
-    message: Schema.String
-  },
-  ExecutionBlocked: {
-    promptId: PromptId,
-    nodeId: Schema.optional(Schema.String),
-    nodeType: Schema.optional(Schema.String),
-    message: Schema.String
-  },
+  ExecutionError: { ...raised, exceptionType: Schema.String },
+  ExecutionBlocked: raised,
   ExecutionInterrupted: { promptId: PromptId, nodeId: Schema.optional(Schema.String) }
 })
 

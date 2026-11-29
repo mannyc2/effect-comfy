@@ -2,7 +2,7 @@
  * ComfyUI's HTTP shapes, and how they become the contract's values. Pure:
  * `ComfyHandlers` does the requests, this module reads their bodies.
  */
-import { Array, DateTime, Equivalence, Option, Order, Record, Result, Schema, String } from "effect"
+import { Array, DateTime, Effect, Equivalence, Option, Order, Record, Result, Schema, String } from "effect"
 import {
   GalleryEntry,
   type GalleryName,
@@ -86,7 +86,8 @@ export const sameQueue: Equivalence.Equivalence<Queue> = Equivalence.Struct({ ru
 
 const RawHistoryItem = Schema.Struct({
   prompt: QueueItem,
-  outputs: Schema.optional(Schema.Record(Schema.String, NodeOutput)),
+  // A prompt that failed before any node ran has no outputs.
+  outputs: Schema.Record(Schema.String, NodeOutput).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   status: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -111,7 +112,7 @@ const decodeExecutionError = Schema.decodeUnknownOption(RawExecutionError)
 
 const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
   const [number, promptId] = raw.prompt
-  const outputs = raw.outputs ?? {}
+  const { outputs } = raw
   if (raw.status?.status_str === "success") {
     return HistoryEntry.cases.Succeeded.make({ promptId, number, outputs })
   }

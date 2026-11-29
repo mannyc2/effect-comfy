@@ -429,6 +429,9 @@ export const Queue = Schema.Struct({
  */
 export type Queue = typeof Queue.Type
 
+// What the history holds for every prompt that finished, however it ended.
+const finished = { promptId: PromptId, number: Schema.Finite, outputs: Outputs }
+
 /**
  * A finished prompt from `GET /history`, by how it ended. `outputs` holds what
  * the nodes that ran produced, also when the prompt did not succeed.
@@ -441,14 +444,9 @@ export type Queue = typeof Queue.Type
  * @category models
  */
 export const HistoryEntry = Schema.TaggedUnion({
-  Succeeded: { promptId: PromptId, number: Schema.Finite, outputs: Outputs },
-  Failed: { promptId: PromptId, number: Schema.Finite, outputs: Outputs, ...failure },
-  Interrupted: {
-    promptId: PromptId,
-    number: Schema.Finite,
-    outputs: Outputs,
-    nodeId: Schema.optional(Schema.String)
-  }
+  Succeeded: finished,
+  Failed: { ...finished, ...failure },
+  Interrupted: { ...finished, nodeId: Schema.optional(Schema.String) }
 })
 
 /**
