@@ -172,6 +172,11 @@ interface Job {
 
 const AnyJson = Schema.fromJsonString(Schema.Unknown)
 
+const HistoryChange = Schema.Struct({
+  delete: Schema.optional(Schema.Array(Schema.String)),
+  clear: Schema.optional(Schema.Boolean)
+})
+
 const PromptBody = Schema.fromJsonString(
   Schema.Struct({
     prompt: Schema.Unknown,
@@ -576,7 +581,21 @@ const Routes = Layer.mergeAll(
   HttpRouter.add("POST", "/queue", Effect.as(recordPost("/queue"), json({}))),
   HttpRouter.add("POST", "/interrupt", Effect.as(recordPost("/interrupt"), json({}))),
   HttpRouter.add("POST", "/free", Effect.as(recordPost("/free"), json({}))),
-  HttpRouter.add("POST", "/history", Effect.as(recordPost("/history"), json({}))),
+  HttpRouter.add(
+    "POST",
+    "/history",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const body = yield* Effect.flatMap(recordPost("/history"), Schema.decodeUnknownEffect(HistoryChange)).pipe(
+        Effect.orDie
+      )
+      // As ComfyUI does: ids it does not have are skipped.
+      yield* Ref.update(state.history, (history) =>
+        body.clear === true ? {} : Array.reduce(body.delete ?? [], history, (rest, id) => Record.remove(rest, id))
+      )
+      return json({})
+    })
+  ),
   HttpRouter.add(
     "GET",
     "/history",
@@ -595,8 +614,8 @@ const Routes = Layer.mergeAll(
       const state = yield* FakeState
       const { promptId } = yield* HttpRouter.params
       const history = yield* Ref.get(state.history)
-      const entry = promptId === undefined ? undefined : history[promptId]
-      return json(entry === undefined || promptId === undefined ? {} : { [promptId]: entry })
+      const entry = promptId === undefined ? Option.none() : Record.get(history, promptId)
+      return json(Option.isSome(entry) && promptId !== undefined ? { [promptId]: entry.value } : {})
     })
   ),
   HttpRouter.add(

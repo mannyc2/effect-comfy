@@ -238,7 +238,9 @@ export const GetHistory = Rpc.make("GetHistory", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `POST /history { delete }`.
+ * `POST /history { delete }`. Deleting is a postcondition: ComfyUI skips ids
+ * it does not have, so a prompt already gone, or deleted twice, is not an
+ * error.
  *
  * @since 0.0.0
  * @category rpcs
@@ -247,7 +249,10 @@ export const DeleteHistory = Rpc.make("DeleteHistory", {
   payload: { promptIds: Schema.Array(PromptId) },
   error: ComfyRequestError
 })
-  .annotate(OpenRpc.Description, "Delete prompts from the history. Their output files stay on disk.")
+  .annotate(
+    OpenRpc.Description,
+    "Delete prompts from the history. Ids not in the history are skipped. Their output files stay on disk."
+  )
   .annotate(Tool.Destructive, true)
 
 /**
@@ -455,7 +460,9 @@ export const MoveWorkflow = Rpc.make("MoveWorkflow", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `DELETE /userdata/workflows%2F{path}`.
+ * `DELETE /userdata/workflows%2F{path}`. A path with no workflow fails with
+ * `WorkflowNotFound`, also when it was just deleted: a caller who mistyped
+ * the path learns that nothing was deleted. Catch it to delete idempotently.
  *
  * @since 0.0.0
  * @category rpcs
@@ -464,7 +471,10 @@ export const DeleteWorkflow = Rpc.make("DeleteWorkflow", {
   payload: { path: workflowPath("A path from ListWorkflows") },
   error: Schema.Union([WorkflowNotFound, ComfyRequestError])
 })
-  .annotate(OpenRpc.Description, "Delete a saved workflow. It cannot be undone.")
+  .annotate(
+    OpenRpc.Description,
+    "Delete a saved workflow. It cannot be undone. Fails with WorkflowNotFound when there is no workflow at the path."
+  )
   .annotate(Tool.Destructive, true)
 
 /**

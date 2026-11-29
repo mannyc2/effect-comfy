@@ -352,6 +352,20 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("deletes a prompt from the history, and deleting it again succeeds", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const failed = expectError(
+        ComfySchema.RunInterrupted,
+        yield* Stream.runCollect(comfy("Run", { workflow: workflow("Interrupted") })).pipe(Effect.flip)
+      )
+      assert.lengthOf(yield* comfy("GetHistory", { promptId: failed.promptId }), 1)
+      yield* comfy("DeleteHistory", { promptIds: [failed.promptId] })
+      yield* comfy("DeleteHistory", { promptIds: [failed.promptId] })
+      assert.deepStrictEqual(yield* comfy("GetHistory", { promptId: failed.promptId }), [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("fails with RunInterrupted when the prompt is interrupted", () =>
     Effect.gen(function* () {
       const comfy = yield* client
