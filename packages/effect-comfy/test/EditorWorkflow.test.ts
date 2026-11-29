@@ -86,6 +86,37 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("follows a chain of reroutes of any length, and reports reroutes that loop", () =>
+    Effect.gen(function* () {
+      // Reroutes 10..309, each fed by the one before; link n feeds node n.
+      const chain = Array.makeBy(300, (i) => ({
+        id: 10 + i,
+        type: "Reroute",
+        inputs: [{ name: "", type: "*", link: 10 + i }]
+      }))
+      const chainLinks = Array.makeBy(300, (i) => [10 + i, i === 0 ? 1 : 9 + i, 0, 10 + i, 0, "*"])
+      const long = yield* convert(loadThenSave(chain, [...chainLinks, [9, 309, 0, 9, 0, "IMAGE"]]))
+      assert.deepStrictEqual(long, { "1": loaded, "9": saved(["1", 0]) })
+
+      const problems = yield* problemsOf(
+        loadThenSave(
+          [
+            { id: 2, type: "Reroute", inputs: [{ name: "", type: "*", link: 3 }] },
+            { id: 3, type: "Reroute", inputs: [{ name: "", type: "*", link: 2 }] }
+          ],
+          [
+            [2, 2, 0, 3, 0, "*"],
+            [3, 3, 0, 2, 0, "*"],
+            [9, 3, 0, 9, 0, "IMAGE"]
+          ]
+        )
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "Unresolved", node: "9", input: "images", reason: "its links form a loop" }
+      ])
+    })
+  )
+
   it.effect("puts a PrimitiveNode's value into the widget it feeds", () =>
     Effect.gen(function* () {
       const api = yield* convert({

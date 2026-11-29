@@ -46,7 +46,21 @@
  *
  * @since 0.0.0
  */
-import { Array, Context, Effect, Option, Predicate, Record, Result, Schema, SchemaIssue, String } from "effect"
+import {
+  Array,
+  Context,
+  Data,
+  Effect,
+  Graph,
+  HashSet,
+  Option,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  SchemaIssue,
+  String
+} from "effect"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as Template from "./Template.ts"
@@ -461,7 +475,7 @@ export const VirtualNodes = Context.Reference<Readonly<Record<string, VirtualNod
 )
 
 // -----------------------------------------------------------------------------
-// Reading the graph
+// Flattening into one graph
 // -----------------------------------------------------------------------------
 
 // The ids LiteGraph gives a subgraph's input and output sides.
@@ -471,10 +485,8 @@ const SUBGRAPH_OUTPUT = "-20"
 const MUTED = 2
 const BYPASSED = 4
 
-// Deeper than any real chain of reroutes and subgraphs; past it, links loop.
-const MAX_DEPTH = 256
-
-interface Edge {
+// A link as the editor saved it, by the ids of its ends.
+interface SavedLink {
   readonly origin: string
   readonly originSlot: number
   readonly target: string
@@ -483,11 +495,11 @@ interface Edge {
 
 const isTupleLink = Schema.is(TupleLink)
 
-const edgeOf = (link: Link): readonly [string, Edge] =>
+const savedLink = (link: Link): readonly [number, SavedLink] =>
   isTupleLink(link)
-    ? [`${link[0]}`, { origin: `${link[1]}`, originSlot: link[2], target: `${link[3]}`, targetSlot: link[4] }]
+    ? [link[0], { origin: `${link[1]}`, originSlot: link[2], target: `${link[3]}`, targetSlot: link[4] }]
     : [
-        `${link.id}`,
+        link.id,
         {
           origin: `${link.origin_id}`,
           originSlot: link.origin_slot,
@@ -496,25 +508,8 @@ const edgeOf = (link: Link): readonly [string, Edge] =>
         }
       ]
 
-interface Graph {
-  readonly nodes: ReadonlyArray<Node>
-  readonly byId: Readonly<Record<string, Node>>
-  readonly edges: Readonly<Record<string, Edge>>
-}
-
-const graphOf = (nodes: ReadonlyArray<Node>, links: ReadonlyArray<Link> | undefined): Graph => ({
-  nodes,
-  byId: Record.fromEntries(Array.map(nodes, (node) => [`${node.id}`, node] as const)),
-  edges: Record.fromEntries(Array.map(links ?? [], edgeOf))
-})
-
-interface Definition {
-  readonly subgraph: Subgraph
-  readonly graph: Graph
-  // For each subgraph input, whether it has a promoted widget: it feeds an
-  // inner widget. The instance saves one value per such input, in order.
-  readonly promoted: ReadonlyArray<boolean>
-}
+const linksById = (links: ReadonlyArray<Link> | undefined): ReadonlyMap<number, SavedLink> =>
+  new Map(Array.map(links ?? [], savedLink))
 
 const decodeDefinitions = Schema.decodeUnknownOption(Definitions)
 
@@ -524,22 +519,6 @@ const subgraphsOf = (definitions: typeof Definitions.Type | undefined): Readonly
   Array.flatMap(definitions?.subgraphs ?? [], (subgraph) =>
     Array.prepend(subgraphsOf(Option.getOrUndefined(decodeDefinitions(subgraph["definitions"]))), subgraph)
   )
-
-const definitionOf = (subgraph: Subgraph): Definition => {
-  const graph = graphOf(subgraph.nodes, subgraph.links)
-  const feedsWidget = (edge: Edge) =>
-    Predicate.isNotUndefined(graph.byId[edge.target]?.inputs?.[edge.targetSlot]?.widget)
-  return {
-    subgraph,
-    graph,
-    promoted: Array.map(subgraph.inputs ?? [], (_, index) =>
-      Array.some(
-        Record.values(graph.edges),
-        (edge) => edge.origin === SUBGRAPH_INPUT && edge.originSlot === index && feedsWidget(edge)
-      )
-    )
-  }
-}
 
 /**
  * Every class a workflow uses, in its subgraphs too, without the subgraph
@@ -565,6 +544,169 @@ export const classTypes = (editor: EditorWorkflow): ReadonlyArray<string> => {
   )
 }
 
+// The nodes of one graph (the root, or one subgraph instance's definition),
+// for the editor-only handlers, which look up their siblings by id.
+interface Siblings {
+  readonly nodes: ReadonlyArray<Node>
+  readonly vertices: ReadonlyMap<string, Graph.NodeIndex>
+}
+
+/**
+ * A vertex of the flattened workflow, its edges being the saved links.
+ *
+ * - `Node`: an editor node at execution id `id`; an edge into it ends at
+ *   the index of the input in `node.inputs`, as the editor numbers slots.
+ * - `SubgraphInputs`: a subgraph instance's inputs side. Edges into it end at
+ *   the instance's input index, like a node's; subgraph input `k` reads the
+ *   instance input `inputs[k]`, or the instance's promoted widget value
+ *   `promoted[k]` when that input is not linked.
+ * - `SubgraphOutputs`: the instance's outputs side, whose output `k` passes
+ *   on what the definition links to its output `k`.
+ */
+type Vertex = Data.TaggedEnum<{
+  Node: { readonly id: string; readonly node: Node; readonly siblings: Siblings }
+  SubgraphInputs: {
+    readonly inputs: ReadonlyArray<number | undefined>
+    readonly promoted: ReadonlyArray<Option.Option<unknown>>
+  }
+  SubgraphOutputs: {}
+}>
+
+const Vertex = Data.taggedEnum<Vertex>()
+
+// Which output of the source feeds which input of the target.
+interface Wire {
+  readonly originSlot: number
+  readonly targetSlot: number
+}
+
+type Flat = Graph.DirectedGraph<Vertex, Wire>
+
+// A link to add once every vertex exists, since it can point forward.
+interface Pending {
+  readonly sources: ReadonlyMap<string, Graph.NodeIndex>
+  readonly origin: string
+  readonly originSlot: number
+  readonly target: Graph.NodeIndex
+  readonly targetSlot: number
+}
+
+// For each subgraph input, the instance input it reads, by name and else by
+// position, as the editor matches them.
+const instanceInputs = (subgraph: Subgraph, instance: Node): ReadonlyArray<number | undefined> =>
+  Array.map(subgraph.inputs ?? [], (input, slot) =>
+    Option.getOrUndefined(
+      Option.orElse(
+        Array.findFirstIndex(instance.inputs ?? [], (candidate) => candidate.name === input.name),
+        () => (slot < (instance.inputs?.length ?? 0) ? Option.some(slot) : Option.none())
+      )
+    )
+  )
+
+// The instance's value for each subgraph input that feeds an inner widget
+// (a promoted widget), when the instance input it reads is not linked. The
+// instance saves one value per promoted input, in order.
+const promotedValues = (
+  subgraph: Subgraph,
+  instance: Node,
+  inputs: ReadonlyArray<number | undefined>
+): ReadonlyArray<Option.Option<unknown>> => {
+  const links = Array.fromIterable(linksById(subgraph.links).values())
+  const feedsWidget = (link: SavedLink) =>
+    Array.some(
+      subgraph.nodes,
+      (node) => `${node.id}` === link.target && Predicate.isNotUndefined(node.inputs?.[link.targetSlot]?.widget)
+    )
+  const promoted = Array.map(subgraph.inputs ?? [], (_, slot) =>
+    Array.some(links, (link) => link.origin === SUBGRAPH_INPUT && link.originSlot === slot && feedsWidget(link))
+  )
+  const values = isList(instance.widgets_values) ? instance.widgets_values : []
+  return Array.map(promoted, (isPromoted, slot) => {
+    const input = inputs[slot]
+    const linked = input !== undefined && Predicate.isNotNullish(instance.inputs?.[input]?.link)
+    return isPromoted && !linked
+      ? Array.get(values, Array.filter(Array.take(promoted, slot), Boolean).length)
+      : Option.none()
+  })
+}
+
+/**
+ * Reads the root graph and, in place of each subgraph instance, its
+ * definition's nodes, into one Effect `Graph`, keeping the editor's node
+ * order. Muted and bypassed nodes stay in, so the links through them can be
+ * followed as the editor does.
+ */
+const flatten = (editor: EditorWorkflow, definitions: Readonly<Record<string, Subgraph>>): Flat =>
+  Graph.directed<Vertex, Wire>((mutable) => {
+    const pending: Array<Pending> = []
+    const addScope = (
+      nodes: ReadonlyArray<Node>,
+      links: ReadonlyMap<number, SavedLink>,
+      path: ReadonlyArray<string>,
+      boundary: { readonly inputs: Graph.NodeIndex; readonly outputs: Graph.NodeIndex } | undefined
+    ): void => {
+      // Where an edge from a node of this graph starts, and where one into it ends.
+      const sources = new Map<string, Graph.NodeIndex>()
+      const targets = new Map<string, Graph.NodeIndex>()
+      const siblings: Siblings = { nodes, vertices: targets }
+      if (boundary !== undefined) {
+        sources.set(SUBGRAPH_INPUT, boundary.inputs)
+      }
+      for (const node of nodes) {
+        const id = `${node.id}`
+        const definition = definitions[node.type]
+        if (definition !== undefined && node.mode !== MUTED && node.mode !== BYPASSED) {
+          const inputs = instanceInputs(definition, node)
+          const inner = {
+            inputs: Graph.addNode(
+              mutable,
+              Vertex.SubgraphInputs({ inputs, promoted: promotedValues(definition, node, inputs) })
+            ),
+            outputs: Graph.addNode(mutable, Vertex.SubgraphOutputs())
+          }
+          addScope(definition.nodes, linksById(definition.links), [...path, id], inner)
+          targets.set(id, inner.inputs)
+          sources.set(id, inner.outputs)
+        } else {
+          const vertex = Graph.addNode(mutable, Vertex.Node({ id: Array.join([...path, id], ":"), node, siblings }))
+          targets.set(id, vertex)
+          sources.set(id, vertex)
+        }
+      }
+      // A node's input follows the link it names; a link that names no
+      // input, as editors leave behind, is not followed.
+      for (const node of nodes) {
+        const target = targets.get(`${node.id}`)
+        for (const [targetSlot, input] of (node.inputs ?? []).entries()) {
+          const link = Predicate.isNotNullish(input.link) ? links.get(input.link) : undefined
+          if (target !== undefined && link !== undefined) {
+            pending.push({ sources, origin: link.origin, originSlot: link.originSlot, target, targetSlot })
+          }
+        }
+      }
+      if (boundary !== undefined) {
+        for (const link of links.values()) {
+          if (link.target === SUBGRAPH_OUTPUT) {
+            pending.push({
+              sources,
+              origin: link.origin,
+              originSlot: link.originSlot,
+              target: boundary.outputs,
+              targetSlot: link.targetSlot
+            })
+          }
+        }
+      }
+    }
+    addScope(editor.nodes, linksById(editor.links), [], undefined)
+    for (const { origin, originSlot, sources, target, targetSlot } of pending) {
+      const source = sources.get(origin)
+      if (source !== undefined) {
+        Graph.addEdge(mutable, source, target, { originSlot, targetSlot })
+      }
+    }
+  })
+
 // -----------------------------------------------------------------------------
 // Following links
 // -----------------------------------------------------------------------------
@@ -581,20 +723,11 @@ type Source = typeof Source.Type
 
 const noSource: Source = Source.cases.Nothing.make({})
 
-// One graph being converted: the root, or a subgraph instance's definition.
-interface Scope {
-  readonly path: ReadonlyArray<string>
-  readonly graph: Graph
-  readonly host?: { readonly node: Node; readonly definition: Definition; readonly scope: Scope } | undefined
-}
-
-interface Context {
+interface Conversion {
   readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
   readonly virtual: Readonly<Record<string, VirtualNode>>
-  readonly definitions: Readonly<Record<string, Definition>>
+  readonly graph: Flat
 }
-
-const executionId = (scope: Scope, node: NodeId) => Array.join([...scope.path, `${node}`], ":")
 
 const typeName = (type: unknown): string => (Predicate.isString(type) ? type : "")
 
@@ -610,119 +743,105 @@ const fits = (a: string, b: string): boolean =>
   )
 
 // The input of a bypassed node that stands in for its output `slot`, read
-// by an input of type `type`.
-const bypassInput = (node: Node, slot: number, type: string): Option.Option<InputSlot> => {
+// by an input of type `type`: its index in the node's inputs.
+const bypassInput = (node: Node, slot: number, type: string): Option.Option<number> => {
   const inputs = node.inputs ?? []
-  const same = Array.get(inputs, slot)
+  const same = Option.map(Array.get(inputs, slot), () => slot)
   if (isAny(type)) {
-    return Option.orElse(same, () => Array.get(inputs, 0))
+    return Option.orElse(same, () => (Array.isReadonlyArrayNonEmpty(inputs) ? Option.some(0) : Option.none()))
   }
   const output = typeName(node.outputs?.[slot]?.type)
   const fitsBoth = (input: InputSlot) => fits(typeName(input.type), output) && fits(typeName(input.type), type)
-  return Option.filter(same, fitsBoth).pipe(
-    Option.orElse(() => Array.findFirst(inputs, (input) => typeName(input.type) === type)),
-    Option.orElse(() => Array.findFirst(inputs, fitsBoth))
+  return Option.filter(same, (index) => fitsBoth(inputs[index] ?? { name: "" })).pipe(
+    Option.orElse(() => Array.findFirstIndex(inputs, (input) => typeName(input.type) === type)),
+    Option.orElse(() => Array.findFirstIndex(inputs, fitsBoth))
   )
 }
 
-const instanceScope = (scope: Scope, node: Node, definition: Definition): Scope => ({
-  path: [...scope.path, `${node.id}`],
-  graph: definition.graph,
-  host: { node, definition, scope }
-})
-
-const followInput = (
-  context: Context,
-  scope: Scope,
-  input: InputSlot | undefined,
-  type: string,
-  depth: number
-): Source => (Predicate.isNotNullish(input?.link) ? followLink(context, scope, input.link, type, depth + 1) : noSource)
-
-const followLink = (context: Context, scope: Scope, link: number, type: string, depth: number): Source => {
-  const edge = scope.graph.edges[`${link}`]
-  return edge === undefined ? noSource : followOutput(context, scope, edge.origin, edge.originSlot, type, depth)
-}
-
-// What output `slot` of node `origin` gives an input of type `type`.
-const followOutput = (
-  context: Context,
-  scope: Scope,
-  origin: string,
+// What feeds input `slot` of `vertex`, for an input of type `type`. `seen`
+// holds the outputs already followed: meeting one again means the links loop.
+const feeding = (
+  conversion: Conversion,
+  vertex: Graph.NodeIndex,
   slot: number,
   type: string,
-  depth: number
+  seen: HashSet.HashSet<string>
+): Source =>
+  Option.match(
+    Array.findFirst(Graph.incomingEdges(conversion.graph, vertex), (index) =>
+      Option.exists(Graph.getEdge(conversion.graph, index), (edge) => edge.data.targetSlot === slot)
+    ).pipe(Option.flatMap((index) => Graph.getEdge(conversion.graph, index))),
+    {
+      onNone: () => noSource,
+      onSome: (edge) => following(conversion, edge.source, edge.data.originSlot, type, seen)
+    }
+  )
+
+// What output `slot` of `vertex` gives an input of type `type`.
+const following = (
+  conversion: Conversion,
+  vertex: Graph.NodeIndex,
+  slot: number,
+  type: string,
+  seen: HashSet.HashSet<string>
 ): Source => {
-  if (depth > MAX_DEPTH) {
+  const key = `${vertex}:${slot}`
+  if (HashSet.has(seen, key)) {
     return Source.cases.Failed.make({ reason: "its links form a loop" })
   }
-  if (origin === SUBGRAPH_INPUT) {
-    return followSubgraphInput(context, scope, slot, type, depth)
-  }
-  const node = scope.graph.byId[origin]
-  if (node === undefined || node.mode === MUTED) {
+  const next = HashSet.add(seen, key)
+  return Option.match(Graph.getNode(conversion.graph, vertex), {
+    onNone: () => noSource,
+    onSome: Vertex.$match({
+      SubgraphOutputs: () => feeding(conversion, vertex, slot, type, next),
+      SubgraphInputs: ({ inputs, promoted }) => {
+        const input = inputs[slot]
+        const fed = input === undefined ? noSource : feeding(conversion, vertex, input, type, next)
+        return Source.guards.Nothing(fed)
+          ? Option.match(promoted[slot] ?? Option.none(), {
+              onNone: () => fed,
+              onSome: (value) => Source.cases.Value.make({ value })
+            })
+          : fed
+      },
+      Node: (node) => followingNode(conversion, vertex, node, slot, type, next)
+    })
+  })
+}
+
+const followingNode = (
+  conversion: Conversion,
+  vertex: Graph.NodeIndex,
+  { id, node, siblings }: Data.TaggedEnum.Value<Vertex, "Node">,
+  slot: number,
+  type: string,
+  seen: HashSet.HashSet<string>
+): Source => {
+  if (node.mode === MUTED) {
     return noSource
   }
   if (node.mode === BYPASSED) {
     return Option.match(bypassInput(node, slot, type), {
       onNone: () => noSource,
-      onSome: (input) => followInput(context, scope, input, type, depth)
+      onSome: (input) => feeding(conversion, vertex, input, type, seen)
     })
   }
-  if (Record.has(context.specs, node.type)) {
-    return Source.cases.Output.make({ node: executionId(scope, node.id), slot })
+  if (Record.has(conversion.specs, node.type)) {
+    return Source.cases.Output.make({ node: id, slot })
   }
-  const definition = context.definitions[node.type]
-  if (definition !== undefined) {
-    const inner = instanceScope(scope, node, definition)
-    const edge = Array.findFirst(
-      Record.values(definition.graph.edges),
-      (e) => e.target === SUBGRAPH_OUTPUT && e.targetSlot === slot
-    )
-    return Option.match(edge, {
-      onNone: () => noSource,
-      onSome: (e) => followOutput(context, inner, e.origin, e.originSlot, type, depth + 1)
-    })
-  }
-  const handler = context.virtual[node.type]
+  const handler = Option.getOrUndefined(Record.get(conversion.virtual, node.type))
   if (handler === undefined) {
     // The node itself is reported as an unknown class.
     return noSource
   }
-  return Resolution.match(handler(node, slot, scope.graph.nodes), {
-    Follow: (follow) =>
-      followInput(context, scope, scope.graph.byId[`${follow.node}`]?.inputs?.[follow.input], type, depth),
+  return Resolution.match(handler(node, slot, siblings.nodes), {
+    Follow: (follow) => {
+      const target = siblings.vertices.get(`${follow.node}`)
+      return target === undefined ? noSource : feeding(conversion, target, follow.input, type, seen)
+    },
     Value: ({ value }) => Source.cases.Value.make({ value }),
     Nothing: () => noSource,
     Unresolved: ({ reason }) => Source.cases.Failed.make({ reason })
-  })
-}
-
-// An inner input fed by the subgraph's input `slot`: what feeds the
-// instance's matching input, or the instance's promoted widget value.
-const followSubgraphInput = (context: Context, scope: Scope, slot: number, type: string, depth: number): Source => {
-  const host = scope.host
-  if (host === undefined) {
-    return noSource
-  }
-  const name = host.definition.subgraph.inputs?.[slot]?.name
-  const input = Option.getOrUndefined(
-    Option.orElse(
-      Array.findFirst(host.node.inputs ?? [], (candidate) => candidate.name === name),
-      () => Array.get(host.node.inputs ?? [], slot)
-    )
-  )
-  if (Predicate.isNotNullish(input?.link)) {
-    return followInput(context, host.scope, input, type, depth)
-  }
-  const promoted = host.definition.promoted
-  if (promoted[slot] !== true || !isList(host.node.widgets_values)) {
-    return noSource
-  }
-  const index = Array.filter(Array.take(promoted, slot), Boolean).length
-  return Option.match(Array.get(host.node.widgets_values, index), {
-    onNone: () => noSource,
-    onSome: (value) => Source.cases.Value.make({ value })
   })
 }
 
@@ -876,11 +995,16 @@ const slotType = (input: InputSlot | undefined, slot: NodeSpec.InputSlot): strin
       })
 
 // One real node, with its inputs resolved.
-const convertNode = (context: Context, scope: Scope, node: Node, spec: NodeSpec.NodeSpec): Converted => {
-  const id = executionId(scope, node.id)
+const convertNode = (
+  conversion: Conversion,
+  vertex: Graph.NodeIndex,
+  { id, node }: Data.TaggedEnum.Value<Vertex, "Node">,
+  spec: NodeSpec.NodeSpec
+): Converted => {
   const widgets = widgetValues(node, id, spec)
   const saved = Result.getOrElse(widgets, () => ({}))
-  const editorInput = (name: string) => Array.findFirst(node.inputs ?? [], (input) => input.name === name)
+  const editorInputs = node.inputs ?? []
+  const feedingInput = (index: number, type: string) => feeding(conversion, vertex, index, type, HashSet.empty())
   const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
     Option.match(queueTimeReason(slot, raw), {
       onNone: () => Result.succeed(wrapList(raw)),
@@ -888,8 +1012,12 @@ const convertNode = (context: Context, scope: Scope, node: Node, spec: NodeSpec.
     })
   const fromWidget = (slot: NodeSpec.InputSlot) => Option.map(Record.get(saved, slot.name), (raw) => value(slot, raw))
   const inputs = Array.filterMap(spec.inputs, (slot) => {
-    const input = Option.getOrUndefined(editorInput(slot.name))
-    const resolved = Source.match(followInput(context, scope, input, slotType(input, slot), 0), {
+    const index = Array.findFirstIndex(editorInputs, (input) => input.name === slot.name)
+    const source = Option.match(index, {
+      onNone: () => noSource,
+      onSome: (i) => feedingInput(i, slotType(editorInputs[i], slot))
+    })
+    const resolved = Source.match(source, {
       Output: ({ node: origin, slot: originSlot }) => Option.some(Result.succeed<unknown>([origin, originSlot])),
       Value: ({ value: given }) => Option.some(value(slot, given)),
       Nothing: () => fromWidget(slot),
@@ -903,10 +1031,10 @@ const convertNode = (context: Context, scope: Scope, node: Node, spec: NodeSpec.
   })
   // Inputs a dynamic input expanded into, such as `values.value0`, are linked
   // sockets the class does not list.
-  const dynamic = Array.filterMap(node.inputs ?? [], (input) =>
+  const dynamic = Array.filterMap(editorInputs, (input, index) =>
     Array.some(spec.inputs, (slot) => slot.name === input.name)
       ? Result.failVoid
-      : Source.match(followInput(context, scope, input, typeName(input.type), 0), {
+      : Source.match(feedingInput(index, typeName(input.type)), {
           Output: ({ node: origin, slot }) => Result.succeed(Result.succeed([input.name, [origin, slot]] as const)),
           Value: ({ value: given }) => Result.succeed(Result.succeed([input.name, wrapList(given)] as const)),
           Nothing: () => Result.failVoid,
@@ -931,27 +1059,25 @@ const convertNode = (context: Context, scope: Scope, node: Node, spec: NodeSpec.
   )
 }
 
-const convertGraph = (context: Context, scope: Scope): Converted => {
-  const parts = Array.map(scope.graph.nodes, (node): Converted => {
-    if (node.mode === MUTED || node.mode === BYPASSED) {
-      return converted([], [])
-    }
-    const definition = context.definitions[node.type]
-    if (definition !== undefined) {
-      return convertGraph(context, instanceScope(scope, node, definition))
-    }
-    const spec = context.specs[node.type]
-    if (spec !== undefined) {
-      return convertNode(context, scope, node, spec)
-    }
-    if (Record.has(context.virtual, node.type)) {
-      return converted([], [])
-    }
-    return converted(
-      [],
-      [Problem.cases.UnknownNodeClass.make({ node: executionId(scope, node.id), classType: node.type })]
-    )
-  })
+// Every node the editor would queue, in its order: not muted or bypassed, not
+// editor-only, and not a subgraph instance, whose inner nodes stand in for it.
+const convertGraph = (conversion: Conversion): Converted => {
+  const parts = Array.map(Array.fromIterable(Graph.entries(Graph.nodes(conversion.graph))), ([vertex, data]) =>
+    Vertex.$match(data, {
+      SubgraphInputs: () => converted([], []),
+      SubgraphOutputs: () => converted([], []),
+      Node: (found): Converted => {
+        const { id, node } = found
+        if (node.mode === MUTED || node.mode === BYPASSED || Record.has(conversion.virtual, node.type)) {
+          return converted([], [])
+        }
+        return Option.match(Record.get(conversion.specs, node.type), {
+          onNone: () => converted([], [Problem.cases.UnknownNodeClass.make({ node: id, classType: node.type })]),
+          onSome: (spec) => convertNode(conversion, vertex, found, spec)
+        })
+      }
+    })
+  )
   return converted(
     Array.flatMap(parts, (part) => part.nodes),
     Array.flatMap(parts, (part) => part.problems)
@@ -981,14 +1107,10 @@ export const toApi = Effect.fnUntraced(function* (
   if (usesGroupNodes(editor)) {
     return yield* new ConversionFailed({ problems: [Problem.cases.GroupNodes.make({})] })
   }
-  const context: Context = {
-    specs,
-    virtual: yield* VirtualNodes,
-    definitions: Record.fromEntries(
-      Array.map(subgraphsOf(editor.definitions), (subgraph) => [subgraph.id, definitionOf(subgraph)] as const)
-    )
-  }
-  const result = convertGraph(context, { path: [], graph: graphOf(editor.nodes, editor.links) })
+  const definitions = Record.fromEntries(
+    Array.map(subgraphsOf(editor.definitions), (subgraph) => [subgraph.id, subgraph] as const)
+  )
+  const result = convertGraph({ specs, virtual: yield* VirtualNodes, graph: flatten(editor, definitions) })
   if (Array.isReadonlyArrayNonEmpty(result.problems)) {
     return yield* new ConversionFailed({ problems: result.problems })
   }
