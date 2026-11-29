@@ -20,7 +20,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Brand, Effect, Option, Predicate, Random, Record, Result, Schema, String } from "effect"
+import { Array, Brand, Effect, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import type { Workflow } from "./ComfySchema.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Format from "./internal/format.ts"
@@ -669,8 +669,14 @@ const seedSpec = (parameter: Parameter) =>
     ? Result.succeed(parameter.spec)
     : Result.failVoid
 
+// ComfyUI's seeds go up to 2^64 - 1, past what a JavaScript number holds exactly.
+const toSafeInteger = Order.clamp(Order.Number)({
+  minimum: Number.MIN_SAFE_INTEGER,
+  maximum: Number.MAX_SAFE_INTEGER
+})
+
 const randomSeed = (spec: { readonly min?: number | undefined; readonly max?: number | undefined }) =>
-  Random.nextIntBetween(spec.min ?? 0, Math.min(spec.max ?? Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER))
+  Random.nextIntBetween(toSafeInteger(spec.min ?? 0), toSafeInteger(spec.max ?? Number.MAX_SAFE_INTEGER))
 
 /**
  * Sets values by name and returns the workflow to queue. The template is not

@@ -616,7 +616,7 @@ const Routes = Layer.mergeAll(
       const params = yield* HttpServerRequest.ParsedSearchParams
       const history = Record.toEntries((yield* Ref.get(state.prompts)).history)
       const max = Predicate.isString(params.max_items) ? Number(params.max_items) : history.length
-      return json(Record.fromEntries(history.slice(Math.max(0, history.length - max))))
+      return json(Record.fromEntries(Array.takeRight(history, max)))
     })
   ),
   HttpRouter.add(
