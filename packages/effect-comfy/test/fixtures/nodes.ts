@@ -9,14 +9,17 @@ export const CLIPTextEncode = Graph.node("CLIPTextEncode", {
   title: "CLIP Text Encode (Prompt)",
   inputs: {
     text: Graph.string(),
+    /** Fixture text: the text encoder. */
     clip: Graph.link("CLIP")
   },
   outputs: [["CONDITIONING", "CONDITIONING"]]
 })
 
+/** Fixture text: reads a checkpoint file. */
 export const CheckpointLoaderSimple = Graph.node("CheckpointLoaderSimple", {
   title: "Load Checkpoint",
   inputs: {
+    /** Fixture text: which checkpoint file. */
     ckpt_name: Graph.file()
   },
   outputs: [
@@ -51,6 +54,7 @@ export const ImageScaleBy = Graph.node("ImageScaleBy", {
     image: Graph.link("IMAGE"),
     upscale_method: Graph.combo(["nearest-exact", "bilinear", "area"], { default: "bilinear" }),
     scale_by: Graph.float({ default: 1, min: 0.01, max: 8 }),
+    /** Fixture text: an optional mask. */
     mask: Graph.optional(Graph.link("MASK")),
     sharpen: Graph.optional(Graph.boolean({ default: false }))
   },
@@ -109,11 +113,11 @@ export const VAEDecode = Graph.node("VAEDecode", {
 export const generatedFrom = {
   comfyui: "0.46.0",
   hashes: {
-    CLIPTextEncode: "c110b8cf",
-    CheckpointLoaderSimple: "e3149d0e",
+    CLIPTextEncode: "305b58d7",
+    CheckpointLoaderSimple: "2ed33873",
     EmptyLatentImage: "e0d4bcea",
     ExampleDynamic: "f3530cc0",
-    ImageScaleBy: "3eb9e978",
+    ImageScaleBy: "1dd42b45",
     KSampler: "10b74597",
     LoadImage: "2f4940a4",
     SaveImage: "1ba87cbe",

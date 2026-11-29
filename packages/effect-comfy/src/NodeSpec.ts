@@ -136,7 +136,8 @@ export type OutputSlot = typeof OutputSlot.Type
 /**
  * A node class. `inputs` are in the order the editor builds them: required,
  * then optional, each in ComfyUI's `input_order`. `hidden` names the inputs
- * ComfyUI fills itself, such as `prompt` and `extra_pnginfo`.
+ * ComfyUI fills itself, such as `prompt` and `extra_pnginfo`. `description`
+ * is the class's own description, when the server gives one.
  *
  * @since 0.0.0
  * @category models
@@ -144,6 +145,7 @@ export type OutputSlot = typeof OutputSlot.Type
 export const NodeSpec = Schema.Struct({
   classType: Schema.String,
   displayName: Schema.String,
+  description: Schema.optional(Schema.String),
   module: Schema.String,
   outputNode: Schema.Boolean,
   inputs: Schema.Array(InputSlot),
@@ -314,6 +316,7 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
   return {
     classType,
     displayName: definition.display_name ?? definition.name,
+    description: definition.description ?? undefined,
     module: definition.python_module ?? "nodes",
     outputNode: definition.output_node === true,
     inputs: Array.appendAll(

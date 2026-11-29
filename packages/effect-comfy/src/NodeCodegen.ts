@@ -14,7 +14,9 @@
  *
  * Choice lists that list server files are typed as any string (`Graph.file`):
  * a list with an upload option, an empty list, or one whose choices look like
- * file names. Descriptions and tooltips are not copied.
+ * file names. A class's description and an input's tooltip become doc
+ * comments, so an editor shows them on hover; they come from the server
+ * the module is generated from.
  *
  * Everything here is pure: `generate` builds its `Codegen.Module` and
  * prints it in one call.
@@ -79,6 +81,14 @@ const lines = (open: string, close: string, items: ReadonlyArray<Fragment | unde
 const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{", "}", items)
 
 const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
+
+// A lone surrogate, which Python's strings allow, cannot be written as UTF-8.
+const wellFormed = String.replaceAll(/\p{Surrogate}/gu, "\uFFFD")
+
+// The server's text as a doc comment above `fragment`, or nothing when there is
+// none. `docComment` escapes `*/`, so no text can end the comment early.
+const documented = (text: string | undefined, fragment: Fragment): Fragment =>
+  code`${docComment(wellFormed(text ?? ""))}${fragment}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
 // `.png`), or has a folder in it; sampler and scheduler names do neither.
@@ -178,7 +188,10 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
   )
   return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
-    property("inputs", block(Array.map(spec.inputs, (slot) => property(slot.name, inputCode(graph, slot))))),
+    property(
+      "inputs",
+      block(Array.map(spec.inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
+    ),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
   ])})`
@@ -225,7 +238,7 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
   const metadata = module.declare(metadataName, { exact: true })
   const nodes = Array.map(Array.sort(Record.values(specs), declarationOrder), (spec) => {
     const binding = module.declare(spec.classType)
-    const declaration = code`export const ${binding} = ${nodeCode(graph, spec)}`
+    const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
     module.define(binding, [declaration])
     return { classType: spec.classType, binding, declaration }
   })
@@ -272,8 +285,9 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // -----------------------------------------------------------------------------
 
 // A key is an identifier, a string, or `["__proto__"]`, as Codegen.propertyKey writes them.
+// Global so the last block is the one read: a doc comment above could quote one.
 const hashesBlock =
-  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/u
+  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/gu
 const hashEntry = /\[?("(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"([0-9a-f]{8})"/gu
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
 
@@ -285,7 +299,7 @@ const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
  * @category checking
  */
 export const recordedHashes = (source: string): Option.Option<Record<string, string>> =>
-  Option.map(Option.fromNullishOr(hashesBlock.exec(source)), ([, body = ""]) =>
+  Option.map(Array.last(Array.fromIterable(String.matchAll(hashesBlock)(source))), ([, body = ""]) =>
     Record.fromEntries(
       Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, key = "", hash = ""]) => [
         String.startsWith('"')(key) ? Option.getOrElse(decodeQuoted(key), () => key) : key,

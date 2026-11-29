@@ -53,6 +53,7 @@ describe("NodeCodegen", () => {
     image: Graph.link("IMAGE"),
     upscale_method: Graph.combo(["nearest-exact", "bilinear", "area"], { default: "bilinear" }),
     scale_by: Graph.float({ default: 1, min: 0.01, max: 8 }),
+    /** Fixture text: an optional mask. */
     mask: Graph.optional(Graph.link("MASK")),
     sharpen: Graph.optional(Graph.boolean({ default: false }))
   },
@@ -131,6 +132,38 @@ describe("NodeCodegen", () => {
     assert.include(source, 'import { Graph as Graph1 } from "effect-comfy"')
     assert.include(source, 'export const Graph = Graph1.node("Graph"')
     assert.notInclude(source, "export {")
+  })
+
+  it("writes a description and a tooltip as doc comments, which no text can end early", () => {
+    const quoted = 'Ends here */ and quotes hashes: { Fake: "00000000" }'
+    const generated = NodeCodegen.generate({
+      Doc: spec("Doc", {
+        description: `${quoted}\nSecond line`,
+        inputs: [
+          {
+            name: "steps",
+            required: true,
+            forceInput: false,
+            tooltip: "How many steps\ud800",
+            spec: NodeSpec.InputSpec.cases.Int.make({ default: 20, control: false })
+          }
+        ]
+      })
+    })
+    assert.include(
+      generated.source,
+      `/**
+ * Ends here *\\/ and quotes hashes: { Fake: "00000000" }
+ * Second line
+ */
+export const Doc = Graph.node("Doc", {`
+    )
+    assert.include(
+      generated.source,
+      `    /** How many steps\ufffd */
+    steps: Graph.int({ default: 20 })`
+    )
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
   })
 
   it("writes an input and a class named __proto__ as keys, not as the prototype", () => {

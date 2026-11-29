@@ -10,7 +10,7 @@ export const objectInfo: Record<string, unknown> = {
   CheckpointLoaderSimple: {
     name: "CheckpointLoaderSimple",
     display_name: "Load Checkpoint",
-    description: "Loads a diffusion model checkpoint.",
+    description: "Fixture text: reads a checkpoint file.",
     category: "loaders",
     python_module: "nodes",
     output_node: false,
@@ -18,7 +18,7 @@ export const objectInfo: Record<string, unknown> = {
       required: {
         ckpt_name: [
           ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"],
-          { tooltip: "The name of the checkpoint (model) to load." }
+          { tooltip: "Fixture text: which checkpoint file." }
         ]
       }
     },
@@ -36,7 +36,7 @@ export const objectInfo: Record<string, unknown> = {
     input: {
       required: {
         text: ["STRING", { multiline: true, dynamicPrompts: true }],
-        clip: ["CLIP", { tooltip: "The CLIP model used for encoding the text." }]
+        clip: ["CLIP", { tooltip: "Fixture text: the text encoder." }]
       }
     },
     input_order: { required: ["text", "clip"] },
@@ -163,7 +163,7 @@ export const objectInfo: Record<string, unknown> = {
         scale_by: ["FLOAT", { default: 1, min: 0.01, max: 8, step: 0.01, tooltip: null, display: "number" }]
       },
       optional: {
-        mask: ["MASK", { tooltip: "Optional", lazy: null, rawLink: null }],
+        mask: ["MASK", { tooltip: "Fixture text: an optional mask.", lazy: null, rawLink: null }],
         sharpen: ["BOOLEAN", { default: false }]
       },
       hidden: { unique_id: ["UNIQUE_ID"] }

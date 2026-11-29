@@ -394,7 +394,8 @@ comfy codegen --out test/nodes.ts --import ../src/index.ts   # where `Graph` com
 
 It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
 the classes with `NodeSpec`, and writes one module (`NodeCodegen.generate`): one `Graph.node` per
-class, in plain data. The module is generated code the caller commits. `--module` keeps the classes
+class, in plain data, with the class's description and each input's tooltip as doc comments so
+an editor shows them on hover. The module is generated code the caller commits. `--module` keeps the classes
 of the `python_module`s named: an exact name (`nodes`), a dotted prefix (`comfy_extras`), or a
 custom node package's folder (`comfyui-kjnodes` for `custom_nodes.comfyui-kjnodes`).
 
@@ -618,8 +619,10 @@ Still to check before the step that needs it:
 
 - that the editor keeps `extra["effect-comfy"]` through a load and save (step 3);
 - that shipping types generated from ComfyUI's node definitions is compatible with ComfyUI's
-  GPL-3.0 licence (step 5, before `effect-comfy/nodes`). The generated files hold names, types,
-  ranges and choices, never descriptions or tooltips.
+  GPL-3.0 licence (step 5, before `effect-comfy/nodes`). Files that `comfy codegen` writes carry
+  each class's description and each input's tooltip as doc comments, read from the user's own
+  server into the user's own project; a shipped `effect-comfy/nodes` would carry ComfyUI's text,
+  which is part of this question. The repository's fixtures use made-up text.
 
 ## Prior art
 
