@@ -322,8 +322,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`.
   and `/history/{id}` and post again only when the id is in neither.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's two layers and the host.
 - `src/Graph.ts`, `src/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
-  (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` writes plain strings rather than using
-  Effect's `Codegen`, which is experimental.
+  (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
+  `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
 - `apps/cli`: `comfy`, with the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (prints a made-up
   token unless `COMFY_HOST_TOKEN` sets one). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`

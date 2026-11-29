@@ -2,9 +2,10 @@
  * Writes a server's node classes as a TypeScript module of `Graph` nodes,
  * which `comfy codegen` saves for `Graph.build` to use.
  *
- * The module is plain data, one `Graph.node` per class, exported under the
- * class name (made an identifier when it is not one, and also exported under
- * its real name, so `Nodes["Image Save|pysssss"]` works). It ends with
+ * The module is plain data, one `Graph.node` per class, built with Effect's
+ * `Codegen.Module`. Each class is exported under its name, made an identifier
+ * when it is not one or is taken (and then also exported under its real name,
+ * so `Nodes["Image Save|pysssss"]` works). It ends with
  * `generatedFrom`: the ComfyUI version, and a short hash per class of what
  * was written for it. `drift` compares those hashes with a server's, which
  * is how `comfy codegen --check` tells when the file is out of date. Server
@@ -15,7 +16,8 @@
  * a list with an upload option, an empty list, or one whose choices look like
  * file names. Descriptions and tooltips are not copied.
  *
- * Everything here is pure.
+ * Everything here is pure: `generate` builds its `Codegen.Module` and
+ * prints it in one call.
  *
  * @since 0.0.0
  */
@@ -50,90 +52,33 @@ export interface Generated {
 
 const metadataName = "generatedFrom"
 
-// Names a class's export can never take: JavaScript's reserved words, and the
-// module's own two names.
-const reservedNames: ReadonlyArray<string> = [
-  "await",
-  "break",
-  "case",
-  "catch",
-  "class",
-  "const",
-  "continue",
-  "debugger",
-  "default",
-  "delete",
-  "do",
-  "else",
-  "enum",
-  "export",
-  "extends",
-  "false",
-  "finally",
-  "for",
-  "function",
-  "if",
-  "implements",
-  "import",
-  "in",
-  "instanceof",
-  "interface",
-  "let",
-  "new",
-  "null",
-  "package",
-  "private",
-  "protected",
-  "public",
-  "return",
-  "static",
-  "super",
-  "switch",
-  "this",
-  "throw",
-  "true",
-  "try",
-  "typeof",
-  "var",
-  "void",
-  "while",
-  "with",
-  "yield",
-  "arguments",
-  "eval",
-  "undefined",
-  "Graph",
-  metadataName
-]
-
 // What JavaScript takes as an identifier, as Codegen.propertyKey reads it:
 // zero-width joiners (U+200C, U+200D) may follow the first character.
-const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u.test(name)
+const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$‌‍\p{ID_Continue}]*$/u.test(name)
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.
 const isExportName = (name: string): boolean => !/\p{Surrogate}/u.test(name)
 
-const { literal, propertyKey } = Codegen
+const { code, docComment, indent, join, literal, propertyKey } = Codegen
 
-// Indents every line after the first, for nesting a multi-line item.
-const indent = String.replaceAll("\n", "\n  ")
+type Fragment = Codegen.Fragment
 
 // `open` and `close` around the items, one per line, leaving out `undefined` ones.
-const lines = (open: string, close: string, items: ReadonlyArray<string | undefined>): string => {
+const lines = (open: string, close: string, items: ReadonlyArray<Fragment | undefined>): Fragment => {
   const present = Array.filter(items, (item) => Predicate.isNotUndefined(item))
   return Array.isReadonlyArrayNonEmpty(present)
-    ? `${open}\n  ${Array.join(
+    ? code`${open}\n  ${join(
         Array.map(present, (item) => indent(item)),
         ",\n  "
       )}\n${close}`
-    : `${open}${close}`
+    : code`${open}${close}`
 }
 
 // `{ ... }` with one item per line, leaving out `undefined` ones, or `{}`.
-const block = (items: ReadonlyArray<string | undefined>): string => lines("{", "}", items)
+const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{", "}", items)
 
-const property = (name: string, value: string): string => `${propertyKey(name)}: ${value}`
+const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
 // `.png`), or has a folder in it; sampler and scheduler names do neither.
@@ -164,10 +109,15 @@ const optionsArgument = (fields: ReadonlyArray<Field>): ReadonlyArray<string> =>
 
 type NumberSpec = Extract<InputSpec, { readonly _tag: "Int" | "Float" }>
 
-const call = (name: string, args: ReadonlyArray<string>): string => `Graph.${name}(${Array.join(args, ", ")})`
+// The module's `Graph` import, bound to whatever name the module gives it.
+type GraphImport = Codegen.Binding
 
-const numberCall = (name: string, slot: InputSlot, spec: NumberSpec): string =>
+const call = (graph: GraphImport, name: string, args: ReadonlyArray<Fragment>): Fragment =>
+  code`${graph}.${name}(${join(args, ", ")})`
+
+const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: NumberSpec): Fragment =>
   call(
+    graph,
     name,
     optionsArgument([
       // A value input shown as a socket has no widget, so the editor sends no default.
@@ -179,27 +129,35 @@ const numberCall = (name: string, slot: InputSlot, spec: NumberSpec): string =>
   )
 
 // One input, as the `Graph` constructor call that describes it.
-const inputCode = (slot: InputSlot): string => {
+const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
   const fallback = <A>(value: A | undefined) => (slot.forceInput ? undefined : value)
   const value = InputSpec.match(slot.spec, {
-    Link: ({ types }) => call("link", Array.map(types, literal)),
-    Int: (int) => numberCall("int", slot, int),
-    Float: (float) => numberCall("float", slot, float),
-    String: (text) => call("string", optionsArgument([["default", fallback(text.default)]])),
-    Boolean: (flag) => call("boolean", optionsArgument([["default", fallback(flag.default)]])),
+    Link: ({ types }) =>
+      call(
+        graph,
+        "link",
+        Array.map(types, (type) => literal(type))
+      ),
+    Int: (int) => numberCall(graph, "int", slot, int),
+    Float: (float) => numberCall(graph, "float", slot, float),
+    String: (text) => call(graph, "string", optionsArgument([["default", fallback(text.default)]])),
+    Boolean: (flag) => call(graph, "boolean", optionsArgument([["default", fallback(flag.default)]])),
     Combo: (combo) =>
       isFileList(combo)
-        ? call("file", optionsArgument([["upload", combo.upload]]))
-        : call("combo", [
-            `[${Array.join(Array.map(combo.options, literal), ", ")}]`,
+        ? call(graph, "file", optionsArgument([["upload", combo.upload]]))
+        : call(graph, "combo", [
+            `[${Array.join(
+              Array.map(combo.options, (choice) => literal(choice)),
+              ", "
+            )}]`,
             // The editor starts a choice at its default, or else at the first choice.
             ...optionsArgument([["default", fallback(combo.default ?? combo.options[0])]])
           ]),
-    Dynamic: ({ type }) => call("dynamic", [literal(type)]),
-    Opaque: ({ type }) => call("opaque", [literal(type)])
+    Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
+    Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
   })
   // A dynamic input can already be left out.
-  return slot.required || InputSpec.guards.Dynamic(slot.spec) ? value : call("optional", [value])
+  return slot.required || InputSpec.guards.Dynamic(slot.spec) ? value : call(graph, "optional", [value])
 }
 
 const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
@@ -212,30 +170,18 @@ const outputNames = (spec: NodeSpec): ReadonlyArray<string> =>
       : outputName(output)
   )
 
-const nodeCode = (spec: NodeSpec): string => {
+const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
   const outputs = Array.zipWith(
     outputNames(spec),
     spec.outputs,
     (name, output) => `[${literal(name)}, ${literal(output.type)}]`
   )
-  return `Graph.node(${literal(spec.classType)}, ${block([
+  return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
-    property("inputs", block(Array.map(spec.inputs, (slot) => property(slot.name, inputCode(slot))))),
+    property("inputs", block(Array.map(spec.inputs, (slot) => property(slot.name, inputCode(graph, slot))))),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
   ])})`
-}
-
-// The class name as an identifier: other characters become `_`, and a name
-// already taken gets a number.
-const exportName = (classType: string, taken: Readonly<Record<string, true>>): string => {
-  const sanitized = String.replaceAll(/[^$\p{ID_Continue}]/gu, "_")(classType)
-  const base = /^[$_\p{ID_Start}]/u.test(sanitized) ? sanitized : `_${sanitized}`
-  const free = (n: number): string => {
-    const candidate = n === 1 ? base : `${base}${n}`
-    return Record.has(taken, candidate) ? free(n + 1) : candidate
-  }
-  return free(1)
 }
 
 // Effect's `Hash.string` as of 4.1 (djb2 over UTF-16 units, last to first,
@@ -252,81 +198,73 @@ const fingerprint = (text: string): number => {
 
 const hashOf = (text: string): string => String.padStart(8, "0")((fingerprint(text) >>> 0).toString(16))
 
-// Identifiers first, so a class whose name is one keeps it and a made-up
-// name never takes another class's real one; then by name.
+// The module declares names in this order, each taking the first free one:
+// identifiers first, so a class whose name is one keeps it and a made-up name
+// never takes another class's real one; then by name.
 const declarationOrder = Order.combine(
   Order.mapInput(Order.Boolean, (spec: NodeSpec) => !isIdentifier(spec.classType)),
   Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 )
 
+const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
+
 /**
  * Writes `specs` as a module of `Graph` nodes.
+ *
+ * The module is built with Effect's `Codegen.Module`, which gives each class
+ * its export name (made an identifier, with a number added when it is taken
+ * or reserved) and the `Graph` import its own (`Graph1` when a class takes
+ * `Graph`).
  *
  * @since 0.0.0
  * @category writing
  */
 export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Options = {}): Generated => {
-  const reserved = Record.fromEntries(Array.map(reservedNames, (name) => [name, true] as const))
-  // Each class takes the first free name, so the names taken so far are the state.
-  const [, declarations] = Array.mapAccum(
-    Array.sort(Record.values(specs), declarationOrder),
-    reserved,
-    (taken, spec) => {
-      const name = exportName(spec.classType, taken)
-      return [
-        Record.set(taken, name, true as const),
-        { classType: spec.classType, name, code: `export const ${name} = ${nodeCode(spec)}` }
-      ]
-    }
-  )
+  const module = new Codegen.Module()
+  const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy", "Graph")
+  const metadata = module.declare(metadataName, { exact: true })
+  const nodes = Array.map(Array.sort(Record.values(specs), declarationOrder), (spec) => {
+    const binding = module.declare(spec.classType)
+    const declaration = code`export const ${binding} = ${nodeCode(graph, spec)}`
+    module.define(binding, [declaration])
+    return { classType: spec.classType, binding, declaration }
+  })
+  // The declarations as the module prints them, which is what each class's hash is of.
+  const { roots } = module.finalize(Array.map(nodes, ({ declaration }) => declaration))
   const hashes = Record.fromEntries(
     Array.sort(
-      Array.map(declarations, ({ classType, code }) => [classType, hashOf(code)] as const),
-      Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
+      Array.zipWith(nodes, roots, ({ classType }, text) => [classType, hashOf(text)] as const),
+      byClassType
     )
   )
   const renamed = Array.filter(
-    declarations,
-    ({ classType, name }) => name !== classType && classType !== metadataName && isExportName(classType)
+    nodes,
+    ({ binding, classType }) => binding.name !== classType && classType !== metadataName && isExportName(classType)
   )
-  const sections = [
-    [
-      "/**",
-      " * ComfyUI's node classes as `Graph` nodes, written by `comfy codegen`.",
-      " * Run it again rather than editing this file.",
-      " */",
-      `import { Graph } from ${literal(options.importFrom ?? "effect-comfy")}`
-    ],
-    ...Array.map(declarations, ({ code }) => [code]),
-    ...(Array.isReadonlyArrayNonEmpty(renamed)
-      ? [
-          [
-            "// The classes exported above under another name, under their real names.",
-            `export ${block(Array.map(renamed, ({ classType, name }) => `${name} as ${literal(classType)}`))}`
-          ]
-        ]
-      : []),
-    [
-      "/**",
-      " * What this file was generated from. `comfy codegen --check` compares the",
-      " * hashes with the server's node classes.",
-      " */",
-      `export const ${metadataName} = ${block([
-        options.comfyui === undefined ? undefined : property("comfyui", literal(options.comfyui)),
-        property(
-          "hashes",
-          block(Array.map(Record.toEntries(hashes), ([classType, hash]) => property(classType, literal(hash))))
-        )
-      ])}`
-    ]
-  ]
-  return {
-    source: `${Array.join(
-      Array.map(sections, (section) => Array.join(section, "\n")),
-      "\n\n"
-    )}\n`,
-    hashes
+  if (Array.isReadonlyArrayNonEmpty(renamed)) {
+    module.add(
+      code`// The classes exported above under another name, under their real names.\nexport ${block(
+        Array.map(renamed, ({ binding, classType }) => code`${binding} as ${literal(classType)}`)
+      )}`
+    )
   }
+  module.add(
+    code`${docComment([
+      "What this file was generated from. `comfy codegen --check` compares the",
+      "hashes with the server's node classes."
+    ])}export const ${metadata} = ${block([
+      options.comfyui === undefined ? undefined : property("comfyui", literal(options.comfyui)),
+      property(
+        "hashes",
+        block(Array.map(Record.toEntries(hashes), ([classType, hash]) => property(classType, literal(hash))))
+      )
+    ])}`
+  )
+  const header = docComment([
+    "ComfyUI's node classes as `Graph` nodes, written by `comfy codegen`.",
+    "Run it again rather than editing this file."
+  ])
+  return { source: `${header}\n${module.print()}`, hashes }
 }
 
 // -----------------------------------------------------------------------------

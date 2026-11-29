@@ -2,6 +2,7 @@
  * ComfyUI's node classes as `Graph` nodes, written by `comfy codegen`.
  * Run it again rather than editing this file.
  */
+
 import { Graph } from "../../src/index.ts"
 
 export const CLIPTextEncode = Graph.node("CLIPTextEncode", {

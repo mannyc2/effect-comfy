@@ -111,20 +111,26 @@ describe("NodeCodegen", () => {
       "Image Save|pysssss": spec("Image Save|pysssss"),
       Image_Save_pysssss: spec("Image_Save_pysssss"),
       delete: spec("delete"),
-      Graph: spec("Graph")
+      generatedFrom: spec("generatedFrom")
     })
     assert.include(source, 'export const Image_Save_pysssss = Graph.node("Image_Save_pysssss"')
-    assert.include(source, 'export const Image_Save_pysssss2 = Graph.node("Image Save|pysssss"')
-    assert.include(source, 'export const delete2 = Graph.node("delete"')
-    assert.include(source, 'export const Graph2 = Graph.node("Graph"')
+    assert.include(source, 'export const Image_Save_pysssss1 = Graph.node("Image Save|pysssss"')
+    assert.include(source, 'export const delete1 = Graph.node("delete"')
+    assert.include(source, 'export const generatedFrom1 = Graph.node("generatedFrom"')
     assert.include(
       source,
       `export {
-  Graph2 as "Graph",
-  delete2 as "delete",
-  Image_Save_pysssss2 as "Image Save|pysssss"
+  delete1 as "delete",
+  Image_Save_pysssss1 as "Image Save|pysssss"
 }`
     )
+  })
+
+  it("keeps a class named Graph under its own name, and imports Graph under another", () => {
+    const { source } = NodeCodegen.generate({ Graph: spec("Graph") })
+    assert.include(source, 'import { Graph as Graph1 } from "effect-comfy"')
+    assert.include(source, 'export const Graph = Graph1.node("Graph"')
+    assert.notInclude(source, "export {")
   })
 
   it("writes an input and a class named __proto__ as keys, not as the prototype", () => {
