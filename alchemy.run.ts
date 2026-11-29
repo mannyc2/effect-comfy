@@ -13,11 +13,11 @@ import * as Alchemy from "alchemy"
 import * as Command from "alchemy/Command"
 import * as Output from "alchemy/Output"
 import * as RemovalPolicy from "alchemy/RemovalPolicy"
-import { Config, Effect, Layer, Schema } from "effect"
-import { readFileSync } from "node:fs"
+import { Config, Effect, Layer, String } from "effect"
+import pkg from "./package.json" with { type: "json" }
 
-const PackageJson = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
-const pkg = Schema.decodeSync(PackageJson)(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
+const owner = "mannyc2"
+const repository = "effect-comfy"
 const tag = `v${pkg.version}`
 
 export default Alchemy.Stack(
@@ -27,10 +27,6 @@ export default Alchemy.Stack(
     state: Alchemy.localState()
   },
   Effect.gen(function* () {
-    const [owner = "mannyc2", repository = "effect-comfy"] = (yield* Config.String("GITHUB_REPOSITORY").pipe(
-      Config.withDefault("mannyc2/effect-comfy")
-    )).split("/")
-
     const publish = yield* Command.Exec("npm-publish", {
       command: `npm view ${pkg.name}@${pkg.version} version >/dev/null 2>&1 || npm publish`,
       shell: true,
@@ -44,7 +40,7 @@ export default Alchemy.Stack(
       name: Output.map(publish.hash, () => tag),
       targetCommitish: yield* Config.String("GITHUB_SHA").pipe(Config.withDefault("main")),
       generateReleaseNotes: true,
-      prerelease: pkg.version.includes("-")
+      prerelease: String.includes("-")(pkg.version)
     }).pipe(RemovalPolicy.retain())
 
     return { tag: release.tagName, url: release.htmlUrl }

@@ -98,8 +98,11 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 
 ## Lint and type rules
 
-- Effect rules run in oxlint through the `effecttsgo` plugin (`@effect/tsgo`'s `recommended`
-  preset, with the stricter overrides in `.oxlintrc.json`). The tsconfig plugin has
+- Effect rules run in oxlint through the `effecttsgo` plugin, using `@effect/tsgo`'s
+  `recommended` and `effect-native` presets (the latter flags globals and natives that have an
+  Effect equivalent: `fetch`, `Date`, `console`, `JSON`, `node:*` imports, `process.env`, ...).
+  `scripts/oxlint/effect-tests.ts` adds the one rule Effect doesn't ship: no `Effect.run*` or
+  `ManagedRuntime.make` in test files. The tsconfig plugin has
   `"diagnostics": false` so the same findings are not reported twice; the editor shows them through
   the oxlint extension.
 - Lint warnings fail the gate (`--deny-warnings`). To silence one occurrence, use
