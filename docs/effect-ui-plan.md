@@ -186,7 +186,7 @@ The two snippets above are the same every time: copy the procedure's payload, su
 schemas, and call the client by tag. A helper can do it:
 
 ```ts
-// apps/console-data/src/RpcQuery.ts (sketch)
+// packages/console-data/src/RpcQuery.ts (sketch)
 export const query =
   <Self>() =>
   <R extends Rpc.Any>(rpc: R, options: { readonly staleTime: Duration.Input }) =>
@@ -217,26 +217,17 @@ on purpose: if Effect UI ships its own RPC integration, we delete it.
 
 ## Repository layout
 
-The published library stays where it is, with `effect` as its only peer dependency. Nothing
-published depends on Effect UI. The apps are private Bun workspaces:
-
-```
-package.json            the library (published) and the workspace root
-src/                    library: ComfyRpcs, ComfyClient, ComfyHandlers, RpcCli, RpcMcp
-apps/
-  console-data/         private: PromptState and QueueState folds, queries, commands, tags
-  console/              private: web components and pages, entry.client.ts, entry.server.ts
-                        (the host: pages + /rpc + /images + /previews), vite.config.ts
-  tui/                  private: OpenTUI views over console-data, main.ts (Bun)
-```
-
-`console-data` is the shared layer: it imports the library and `@effect/ui` (not `/html`), so both
-the web console and the terminal app use it. Inside each app we follow Effect UI's guide: `domain/`,
-`queries/`, `components/`, `pages/`, `routes.ts`.
+The full layout is in [repo-layout.md](repo-layout.md). For the apps it means: the library in
+`packages/effect-comfy` never depends on Effect UI; `packages/console-data` (private) holds the
+`PromptState` and `QueueState` folds, queries, commands and tags; `apps/console` (private) holds the
+web components, pages and the server entry (pages, `/rpc`, `/images`, `/previews`); `apps/tui`
+(private) holds the OpenTUI views. `console-data` imports the library and `@effect/ui` (not `/html`),
+so both apps use it. Inside each app we follow Effect UI's guide: `domain/`, `queries/`,
+`components/`, `pages/`, `routes.ts`.
 
 Tooling changes this implies, each needing your agreement:
 
-- `workspaces: ["apps/*"]` in the root `package.json`, and `bun run check` covering the apps.
+- Bun workspaces as in repo-layout.md, and `bun run check` covering the apps.
 - An oxlint override scoped to `apps/*/src/entry.*.ts` and `apps/tui/src/main.ts`: entry files
   touch `document` and parse the hydration state, which the `effect-native` rules flag.
 - Effect UI pinned by snapshot URL with one commit SHA across its packages, as its README says.
@@ -301,8 +292,7 @@ frontend too.
 
 1. May the apps install Effect UI from pkg.pr.new snapshots, pinned to a commit? Milestone 4 needs
    it; milestones 2 and 3 don't.
-2. Repo shape: keep the library at the root and add `apps/*` workspaces (proposed), or move the
-   library into `packages/` now?
+2. Repo shape: see the recommendation and its timing in repo-layout.md.
 3. Which app first after the spike: the web console or the terminal app?
 4. Host auth: one shared token is enough for a home GPU box; anything more (users, per-user
    queues) changes the host's design.

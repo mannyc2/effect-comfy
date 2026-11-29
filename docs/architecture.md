@@ -180,6 +180,8 @@ is where a host earns its keep beyond what ComfyUI's own REST API already offers
 
 ## Recommended layout
 
+This section is about modules. For folders and packages, see [repo-layout.md](repo-layout.md).
+
 The contract decides the operations; the client keeps its plain service API.
 
 - `ComfyRpcs` (contract): schemas, errors, `Rpc.make` definitions, annotations. No I/O.
