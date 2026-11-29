@@ -68,13 +68,16 @@ export const react = (prompt: Followed, event: ServerEvent, latest: boolean): Re
     ExecutionStart: (e) => (ours(e.promptId) ? emit(RunEvent.cases.Started.make({ promptId })) : skip),
     ExecutionCached: (e) =>
       ours(e.promptId) && e.nodes.length > 0 ? emit(RunEvent.cases.Cached.make({ promptId, nodes: e.nodes })) : skip,
+    // `node: null` comes after ComfyUI wrote the history. Without a prompt
+    // id it could be this prompt's end, so the history says.
     Executing: (e) =>
-      !ours(e.promptId)
-        ? skip
-        : // `node: null` comes after ComfyUI wrote the history.
-          e.node === null
+      e.node === null
+        ? e.promptId === undefined || ours(e.promptId)
           ? readHistory
-          : emit(RunEvent.cases.Executing.make({ promptId, node: e.node })),
+          : skip
+        : ours(e.promptId)
+          ? emit(RunEvent.cases.Executing.make({ promptId, node: e.node }))
+          : skip,
     Progress: (e) =>
       ours(e.promptId)
         ? emit(RunEvent.cases.Progress.make({ promptId, node: e.node, value: e.value, max: e.max }))
