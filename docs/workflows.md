@@ -220,7 +220,7 @@ can also use:
 - `<title>.<input>`, such as `Positive.text`, when exactly one node has that title. With two, the
   call fails with the candidates. It never sets both (comfy_api_simplified sets every match, which
   hides mistakes).
-- An alias from the template's manifest, such as `prompt` for `6.text`.
+- A name from the template's settings, such as `prompt` for `6.text`.
 
 Titles and input names can contain dots (dynamic V3 inputs are named `group.field`), so an
 address is resolved against the workflow, not split by syntax: every split point is tried, and
@@ -230,34 +230,36 @@ Node ids break whenever a workflow is re-exported, which is why the docs and exa
 titles: rename the nodes you want to set in the editor ("Positive", "Seed"), export, and the
 names survive edits.
 
-### The manifest (optional)
-
-A small file beside the workflow, `portrait.json` plus `portrait.template.json`:
+### Template settings (optional)
 
 ```json
 {
   "description": "Portrait in a fixed style",
   "params": {
     "prompt": { "input": "Positive.text", "description": "What to draw" },
-    "seed": { "input": "KSampler.seed" },
-    "steps": { "input": "KSampler.steps", "max": 40 }
-  },
-  "outputs": ["Save Image"]
+    "steps": { "input": "KSampler.steps", "default": 30 }
+  }
 }
 ```
 
-It gives aliases and descriptions, narrows ranges, and, when `params` is present, limits which
-inputs callers may set. Without a manifest every settable input is a parameter, addressed by id
-or title. Decoded with `Schema`; no logic lives in it.
+Settings add names, descriptions and defaults on top of the workflow. They never limit what can
+be set: every input is settable by its address, and every value is checked against the server's
+`/object_info` whether or not it is declared. They are decoded with `Schema`; no logic lives in
+them.
+
+Where they live depends on the format. An editor-format workflow keeps them under one key,
+`extra["effect-comfy"]`, which ComfyUI keeps and ignores. In the API format every top-level key is
+a node, so there is no room: settings travel beside the workflow, as the `settings` field of the
+procedures below, and in the CLI as `portrait.template.json` next to `portrait.json`.
 
 ### Checking a template
 
-`Template.describe(workflow, specs, manifest?)` is pure and returns either the template's
+`Template.describe(workflow, specs, settings?)` is pure and returns either the template's
 parameters or **one** error listing **every** problem, so a broken template is fixed in one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
 - an input name the class doesn't declare (the silent-drop case);
-- a manifest entry that names no input, an ambiguous title, or a link input;
+- a settings entry that names no input, an ambiguous title, or a linked input;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
   server).
 
@@ -278,8 +280,8 @@ new workflow; a bad value is a `TemplateInvalid` with `BadValue`, before anythin
 Three inputs need more than a value:
 
 - **Seeds.** An `Int` with `control_after_generate` is a seed. API format doesn't record whether
-  the editor would have randomized it, so the default is to keep the file's value;
-  `randomizeSeeds: true` draws new ones with Effect's `Random`, so tests can fix them. JavaScript
+  the editor would have randomized it, so the default is to keep the file's value, which keeps
+  runs reproducible; `randomizeSeeds: true` (`--randomize-seeds` in the CLI) draws new ones with Effect's `Random`, so tests can fix them. JavaScript
   numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn seeds stay
   below 2^53. A larger seed already in a file has lost precision when the JSON was parsed.
 - **Uploads.** A combo with `image_upload` (LoadImage's `image`) also accepts bytes. The handler
@@ -291,7 +293,7 @@ The procedures, beside `Run` in `ComfyRpcs`:
 
 ```ts
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
-  payload: { source: TemplateSource, manifest: Schema.optional(Manifest) },
+  payload: { source: TemplateSource, settings: Schema.optional(TemplateSettings) },
   success: TemplateDescription, // parameters and outputs
   error: Schema.Union([TemplateInvalid, ComfyRequestError])
 }).annotate(Tool.Readonly, true)
@@ -299,7 +301,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
 export const RunTemplate = Rpc.make("RunTemplate", {
   payload: {
     source: TemplateSource,
-    manifest: Schema.optional(Manifest),
+    settings: Schema.optional(TemplateSettings),
     params: Schema.Record(Schema.String, Schema.Unknown), // address or alias to value
     uploads: Schema.optional(Schema.Record(Schema.String, Upload)), // address to { filename, bytes }
     randomizeSeeds: Schema.optional(Schema.Boolean),
@@ -350,8 +352,9 @@ service.
   sees `portrait({ prompt, seed })` instead of a workflow. `McpServer.registerToolkit` can run
   after startup and sends `tools/list_changed` on the long-lived transports (stdio and
   `layerHttp`); request-scoped HTTP servers send no list changes, so templates added there show
-  up on the next session. Per-template tools require a manifest with `params`, to keep each tool
-  to a few inputs. A streaming tool returns `{ count, last }`, so the agent gets `Succeeded` and
+  up on the next session. Per-template tools are opt-in, chosen like the other tools through the
+  `expose` list, and derived from `DescribeTemplate`: a template with declared `params` shows those
+  as the tool's inputs, one without shows every settable input. A streaming tool returns `{ count, last }`, so the agent gets `Succeeded` and
   its outputs.
 - **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
   `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
@@ -372,7 +375,9 @@ comfy codegen --out src/comfy-nodes.ts --module nodes --module comfyui-kjnodes
 
 It reads `/object_info` through `GetObjectInfo`, decodes it with `NodeSpec`, and writes one module
 of plain data: per class, its input specs and outputs. The module is generated code the caller
-commits; the package ships no node types (see the open questions).
+commits for custom nodes. Types for ComfyUI's core nodes ship as the subpath `effect-comfy/nodes`,
+generated by the same command against a pinned ComfyUI version that the file records; users
+regenerate per server for anything else.
 
 ```ts
 // generated
@@ -455,8 +460,8 @@ version.
   (versions 0.4 and 1, unknown keys kept), and `SaveWorkflow` sends it back as JSON.
 - These are about workflows, not a general user-data API: the editor keeps settings and other
   files in the same folder, and an agent with a `DeleteUserData` tool could remove them.
-- For `--multi-user` servers, `ComfyConnection.layer` would take a `user` option and send
-  `comfy-user` on every request. Not in the first version (see the open questions).
+- For `--multi-user` servers, `ComfyConnection.layer` takes an optional `user` and sends it as the
+  `comfy-user` header on user-data calls.
 
 ### Converting the editor format to the API format
 
@@ -478,8 +483,9 @@ It needs `NodeSpec`s for every class in the file, and:
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
    when it serializes.
-3. **Virtual nodes.** Follow `Reroute` through its input. Push `PrimitiveNode`'s value into the
-   widgets it feeds. Skip `Note` and `MarkdownNote`. Native reroutes are drawing only.
+3. **Virtual nodes.** Nodes that only exist in the editor go through a registry of handlers (below):
+   `Reroute` is followed through its input, `PrimitiveNode`'s value is pushed into the widgets it
+   feeds, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only.
 4. **Modes.** Drop muted nodes (mode 2); their consumers lose that input. Drop bypassed nodes
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
    match, else the first exact type match, else the first compatible one.
@@ -492,10 +498,15 @@ Not supported in the first version, each reported by name:
 
 - legacy group nodes (`extra.groupNodes`): the editor converts them to subgraphs on load, so
   opening and saving the workflow fixes it;
-- third-party virtual nodes such as KJNodes' Get/Set, which only work through their own
-  JavaScript;
 - values the editor computes at queue time: `{a|b}` choices in `dynamicPrompts` strings,
   `%date%` in `filename_prefix`, and widgets with custom serialization (3D, webcam).
+
+**Virtual node handlers.** A handler says how one editor-only class resolves: which input an output
+reads from, or that the node disappears. The handlers are a `Context.Reference` with the built-ins
+as its default (Reroute, PrimitiveNode, Note, MarkdownNote, and KJNodes' `GetNode` and `SetNode`,
+which pair by their name widget), so a caller adds one for another custom node by providing a
+layer, not by editing the converter. A class that is neither on the server nor in the registry
+still fails by name.
 
 `ConversionFailed` lists every unsupported node with its id, title and reason. comfy-cli's
 converter logs and skips nodes it can't convert, and the result then fails or, worse, runs a
@@ -512,10 +523,10 @@ accepts editor-format files. The gallery is `GET /templates/index.json` and `/te
 (ComfyUI's own), plus `GET /api/workflow_templates` and `/api/workflow_templates/{module}/{id}.json`
 (custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both.
 
-### Manifests for saved workflows
+### Template settings in saved workflows
 
-The editor keeps unknown keys under `extra`, so a saved workflow can carry its manifest as
-`extra["effect-comfy"]` and need no sidecar file. Whether the editor keeps that key through a load
+The editor keeps unknown keys under `extra`, so a saved workflow carries its settings as
+`extra["effect-comfy"]` and needs no file beside it. Whether the editor keeps that key through a load
 and save needs checking in a real editor **(inferred from the schema's `passthrough`)**.
 
 ## Recommended build order
@@ -538,23 +549,31 @@ saves nothing. And templates and saved workflows serve every surface (CLI, MCP, 
 workflows people already make in the editor, while the builder serves only people writing new
 graphs in TypeScript. If that is the main use, steps 3 to 5 can swap.
 
-## Open questions
+## Decisions
 
-1. **Naming.** Lead with titles and an optional sidecar manifest, as above? Or require a manifest
-   for every template, so nothing is settable unless declared?
-2. **Seeds.** Keep the file's seed by default (reproducible), or randomize by default (what the
-   editor does for `randomize` seeds)?
-3. **Converter scope.** Are subgraphs needed in the first version (they are the most work)? Is
-   KJNodes' Get/Set common enough in your workflows to support?
-4. **Codegen output.** Commit generated types per project only, or also ship types for stock
-   ComfyUI nodes in the package as `effect-comfy/nodes`? The latter is convenient but ties a
-   release to a ComfyUI version.
-5. **Multi-user.** Does any server you use run with `--multi-user`, so the `comfy-user` header is
-   needed now?
-6. **Writing into ComfyUI's files.** Is storing our manifest in a saved workflow's `extra`
-   acceptable, or should our metadata stay out of ComfyUI's files?
-7. **Per-template MCP tools.** Are they worth it beside the generic `DescribeTemplate` and
-   `RunTemplate`, given that they need a manifest for each template?
+The design questions were settled on these lines: be ambitious, but never at the cost of
+maintainability, readability or Effect's conventions.
+
+1. **Naming.** Every input is settable by default and always validated against `/object_info`.
+   Declared settings add names, aliases, defaults and descriptions on top.
+2. **Seeds.** Kept as in the file by default, so runs are reproducible; `randomizeSeeds` and
+   `--randomize-seeds` opt in to new ones.
+3. **Converter scope.** Subgraphs are in the first version. Editor-only nodes go through the
+   handler registry, with KJNodes' Get/Set as a built-in handler; unknown nodes fail by name.
+4. **Node types.** Types for ComfyUI's core nodes ship as `effect-comfy/nodes`, generated by
+   `comfy codegen` against a pinned ComfyUI version recorded in the file. Users regenerate per
+   server for custom nodes.
+5. **Multi-user.** An optional `user` on the connection, sent as `comfy-user` on user-data calls.
+6. **Settings in ComfyUI's files.** Under one namespaced key, `extra["effect-comfy"]`, which
+   ComfyUI keeps and ignores.
+7. **Per-template MCP tools.** Yes, opt-in through the `expose` list, derived from
+   `DescribeTemplate`.
+
+Still to check before the step that needs it:
+
+- that the editor keeps `extra["effect-comfy"]` through a load and save (step 3);
+- that shipping types generated from ComfyUI's node definitions is compatible with ComfyUI's
+  GPL-3.0 licence (step 5).
 
 ## Prior art
 
