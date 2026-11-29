@@ -15,32 +15,34 @@ import { Schema } from "effect"
 import { Tool } from "effect/ai"
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
 import {
-  ComfyRequestError,
   FolderType,
   GalleryEntry,
   HistoryEntry,
   ImageRef,
   NewPromptId,
-  ObjectInfo,
   PromptId,
-  PromptNotFound,
-  PromptValidationError,
   Queue,
   QueueEntry,
   RunEvent,
-  RunFailed,
-  RunInterrupted,
   SystemStats,
   TemplateSource,
   Upload,
-  Workflow,
   WorkflowEntry,
-  WorkflowExists,
-  WorkflowNotFound,
   WorkflowPath
 } from "./ComfySchema.ts"
-import * as EditorWorkflow from "./EditorWorkflow.ts"
-import * as Template from "./Template.ts"
+import {
+  ComfyRequestError,
+  PromptNotFound,
+  PromptValidationError,
+  RunFailed,
+  RunInterrupted,
+  WorkflowExists,
+  WorkflowNotFound
+} from "./ComfyError.ts"
+import { ObjectInfo } from "./workflow/NodeSpec.ts"
+import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
+import * as Template from "./workflow/Template.ts"
 
 const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
 
@@ -134,7 +136,7 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
  */
 export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
-    workflow: Workflow,
+    workflow: ApiWorkflow,
     front: Schema.optional(Schema.Boolean),
     promptId: Schema.optional(NewPromptId).annotate({
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
@@ -316,7 +318,7 @@ const queueing = {
  * @category rpcs
  */
 export const Run = Rpc.make("Run", {
-  payload: { workflow: Workflow, ...queueing },
+  payload: { workflow: ApiWorkflow, ...queueing },
   success: RunEvent,
   error: RunErrors,
   stream: true

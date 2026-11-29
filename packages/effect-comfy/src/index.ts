@@ -1,4 +1,14 @@
 /**
+ * A ComfyUI client: the connection, the operations as RPCs, and their
+ * handlers. The workflow formats are in `effect-comfy/workflow`, the typed
+ * builder in `effect-comfy/graph`, the CLI and MCP surfaces in
+ * `effect-comfy/cli` and `effect-comfy/mcp`, and a fake ComfyUI for tests in
+ * `effect-comfy/testing`.
+ *
+ * @since 0.0.0
+ */
+
+/**
  * @since 0.0.0
  */
 export * as ComfyClient from "./ComfyClient.ts"
@@ -7,6 +17,13 @@ export * as ComfyClient from "./ComfyClient.ts"
  * @since 0.0.0
  */
 export * as ComfyConnection from "./ComfyConnection.ts"
+
+/**
+ * The errors ComfyUI operations fail with.
+ *
+ * @since 0.0.0
+ */
+export * as ComfyError from "./ComfyError.ts"
 
 /**
  * @since 0.0.0
@@ -29,68 +46,13 @@ export * as ComfyHost from "./ComfyHost.ts"
 export * as ComfyRpcs from "./ComfyRpcs.ts"
 
 /**
- * The values ComfyUI operations take and return, and the errors they fail
- * with.
+ * The values ComfyUI operations take and return.
  *
  * @since 0.0.0
  */
 export * as ComfySchema from "./ComfySchema.ts"
 
 /**
- * ComfyUI's editor format (File > Save, the workflow browser, the template
- * gallery) and its conversion to the API format.
- *
- * @since 0.0.0
- */
-export * as EditorWorkflow from "./EditorWorkflow.ts"
-
-/**
- * A typed builder for API-format workflows, over node classes that
- * `NodeCodegen` generates.
- *
- * @since 0.0.0
- */
-export * as Graph from "./Graph.ts"
-
-/**
- * Writes a server's node classes as a module of `Graph` nodes, for
- * `comfy codegen`.
- *
- * @since 0.0.0
- */
-export * as NodeCodegen from "./NodeCodegen.ts"
-
-/**
- * @since 0.0.0
- */
-export * as NodeSpec from "./NodeSpec.ts"
-
-/**
- * @since 0.0.0
- */
-export * as PngMetadata from "./PngMetadata.ts"
-
-/**
- * @since 0.0.0
- */
-export * as RpcCli from "./RpcCli.ts"
-
-/**
  * @since 0.0.0
  */
 export * as RpcGuards from "./RpcGuards.ts"
-
-/**
- * @since 0.0.0
- */
-export * as RpcMcp from "./RpcMcp.ts"
-
-/**
- * @since 0.0.0
- */
-export * as Template from "./Template.ts"
-
-/**
- * @since 0.0.0
- */
-export * as TemplateTools from "./TemplateTools.ts"

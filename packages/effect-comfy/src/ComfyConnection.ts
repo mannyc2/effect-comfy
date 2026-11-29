@@ -36,7 +36,7 @@ import {
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
-import { ComfyRequestError } from "./ComfySchema.ts"
+import { ComfyRequestError } from "./ComfyError.ts"
 import { secureRandom } from "./internal/random.ts"
 
 /**

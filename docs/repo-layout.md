@@ -1,9 +1,10 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, private for now) is the first app. The `/cli` and `/mcp` subpaths
-and the second published package come with their milestones. Answers "are we following Effect's folder conventions, and how
-should we split apps and packages?"
+`apps/cli` (the `comfy` command, private for now) is the first app. The library is split into six
+entry points (see "The library's entry points" below); the second published package comes with its
+milestone. Answers "are we following Effect's folder conventions, and how should we split apps
+and packages?"
 
 Evidence: the vendored Effect monorepo at `repos/effect` (effect@4.1.7), the `Effect-TS/ui`
 repository (commit `1b89db4`), and ratstack's guidance (ratstack.sh: its README, AGENTS.md and the "structure Effect by domain"
@@ -98,11 +99,14 @@ lefthook.yml  scripts/  docs/  repos/      as today
 packages/
   effect-comfy/           npm "effect-comfy"; peer dependency: effect only
     src/
-      index.ts            ComfyRpcs, ComfyClient, ComfyHandlers, ...
-      cli/index.ts        "effect-comfy/cli": RpcCli and the comfy command tree
-      mcp/index.ts        "effect-comfy/mcp": RpcMcp and the comfy toolkit
+      index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
+      workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
+      graph/index.ts      "effect-comfy/graph": Graph and NodeCodegen
+      cli/index.ts        "effect-comfy/cli": RpcCli
+      mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
+      testing/index.ts    "effect-comfy/testing": FakeComfy and Samples
       internal/
-    test/
+    test/                 mirrors src/ (test/workflow/, test/graph/, ...)
   console-data/           private: Effect UI queries, commands, PromptState (effect-ui-plan.md)
 
 apps/                     composition roots: wire layers to a platform and run
@@ -120,11 +124,13 @@ Why this shape:
   with subcommands (`comfy run`, `comfy mcp`, `comfy serve`) beats three packages that each wire
   the same layers. It sits in `apps/` because it is a composition root, as ratstack's `apps/cli`
   is, even though it is published.
-- **Libraries flat, apps by domain.** `packages/effect-comfy` keeps Effect's flat PascalCase
-  modules. Apps follow ratstack and Effect UI's guide: `domain/`, `queries/`, `components/`,
-  `pages/`, `platform/`, `main.ts`.
-- **`RpcCli` and `RpcMcp` stay in the library for now.** They work for any `RpcGroup` and could be
-  their own package, but nobody else uses them yet. Extracting them later is a move, not a rewrite.
+- **Libraries by entry point, apps by domain.** `packages/effect-comfy` keeps Effect's PascalCase
+  modules, flat within each entry point. Apps follow ratstack and Effect UI's guide: `domain/`,
+  `queries/`, `components/`, `pages/`, `platform/`, `main.ts`; `apps/cli` has `commands/`, one
+  file per hand-written command.
+- **`RpcCli` and `RpcMcp` stay in the library for now**, as `effect-comfy/cli` and
+  `effect-comfy/mcp`. They work for any `RpcGroup` and could be their own package, but nobody else
+  uses them yet. Extracting them later is a move, not a rewrite.
 - **`apps/` rather than `examples/`.** Effect's examples demonstrate packages; ours are products.
   `console-data` is in `packages/` because two apps share it, but stays private while Effect UI is
   not on npm.
@@ -164,10 +170,42 @@ Done: the library moved to `packages/effect-comfy`; the root became a private Bu
 a lint rule that stops `packages/**` importing from `apps/`; Alchemy publishing from the package
 folder.
 
-Left for later, each with the work that needs it: the `effect-comfy/cli` and `effect-comfy/mcp`
-subpaths (when the contract is final), `apps/cli` and its trusted-publisher setup on npm,
+Left for later, each with the work that needs it: publishing `apps/cli` and its trusted-publisher
+setup on npm,
 `packages/console-data` and the Effect UI apps, a lint override for app entry files, and Vite's
 `resolve.conditions` once an app imports a package by name.
+
+## The library's entry points
+
+Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
+folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
+code, workflow tooling, tests) made every user see every module, and let anything import
+anything. The library now has six entry points, chosen by what each one needs:
+
+| Entry point             | Modules                                                                                                                              | Needs                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `RpcGuards` | HTTP, sockets, RPC                          |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                               | `Schema` only                               |
+| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                               | `workflow`                                  |
+| `effect-comfy/cli`      | `RpcCli`                                                                                                                             | `effect/cli`, any `RpcGroup`                |
+| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                            | `effect/ai`; the client for `TemplateTools` |
+| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                               | the client, an `HttpServer`                 |
+
+- **Dependencies go one way.** `workflow` imports nothing above it, `graph` and the client only
+  `workflow`, and `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
+  `TemplateTools` uses the client). Nothing in `src/` imports `testing`. Lint enforces
+  each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
+  stay usable in a browser bundle or a build script with no network code.
+- **Errors have their own module.** `ComfyError` holds the errors the procedures declare, so code
+  that handles them needs neither the contract nor `ComfySchema`'s data types.
+- **`testing` ships.** `FakeComfy` (a fake ComfyUI on the caller's `HttpServer`) and `Samples`
+  (the node classes, workflows and PNGs it serves) let a library user test against ComfyUI's real
+  message order without a GPU, as `effect/testing` does for Effect.
+- **Apps import entry points only.** A lint rule stops `apps/**` from reaching into
+  `packages/**` by path.
+- **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converter in
+  one module: the converter needs the schema's private classes as values, so splitting it would
+  need a re-export layer that hides the docs.
 
 ## Trade-offs
 

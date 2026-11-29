@@ -3,7 +3,7 @@
  * Run it again rather than editing this file.
  */
 
-import { Graph } from "../../src/index.ts"
+import { Graph } from "../../src/graph/index.ts"
 
 export const CLIPTextEncode = Graph.node("CLIPTextEncode", {
   title: "CLIP Text Encode (Prompt)",

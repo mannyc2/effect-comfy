@@ -50,14 +50,15 @@ comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in th
 
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
 inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
-never replacing one unless asked to. `EditorWorkflow.toApi` converts the editor's format to the API format in your own code, given the
-classes' `NodeSpec`s.
+never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)
+converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s.
 
 `Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
 from your server. The compiler checks every link and fixed choice; the server checks the rest when
 the workflow runs.
 
 ```ts
+import { Graph } from "effect-comfy/graph"
 import * as Nodes from "./nodes.ts" // comfy codegen --out src/nodes.ts
 
 const workflow = Graph.build((graph) => {
@@ -76,6 +77,20 @@ comfy("Run", { workflow })
 (`comfy serve`), so the code above does not change when ComfyUI moves behind a host.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
+
+## Entry points
+
+| Import                  | What it holds                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                     |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template` |
+| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                   |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                          |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                     |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, and `Samples`, the data it serves                                |
+
+`effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
+browser bundle or a build script.
 
 ## License
 

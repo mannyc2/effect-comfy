@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes Node's createServer
 import { createServer } from "node:http"
-import { NodeHttpServer, NodeServices } from "@effect/platform-node"
+import { NodeHttpServer, NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -27,16 +27,26 @@ import {
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfySchema, RpcCli, Template } from "effect-comfy"
-import * as FakeComfy from "../../../packages/effect-comfy/test/FakeComfy.ts"
-import { png, text } from "../../../packages/effect-comfy/test/fixtures/png.ts"
-import { txt2imgEditor } from "../../../packages/effect-comfy/test/fixtures/editor.ts"
-import { txt2img } from "../../../packages/effect-comfy/test/fixtures/workflows.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
+import { RpcCli } from "effect-comfy/cli"
+import { FakeComfy, Samples } from "effect-comfy/testing"
+import { ApiWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
+
+// The fake ComfyUI on Node's HTTP server, listening on a free port, with
+// Node's WebSocket for the host's clients, which send headers.
+const Fake = FakeComfy.layer.pipe(
+  Layer.provideMerge(
+    Layer.merge(
+      NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
+      NodeSocket.layerWebSocketConstructor
+    )
+  )
+)
 
 // The client calls the handlers in-process, over the fake's connection.
 const Env = ComfyClient.layerFromConnection.pipe(
-  Layer.provideMerge(FakeComfy.layer),
+  Layer.provideMerge(Fake),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto))
 )
 
@@ -49,7 +59,7 @@ const withConfig = (config: Record<string, string>) =>
   Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
 
 const parseEvent = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
-const parseRunFailed = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunFailed)))
+const parseRunFailed = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(ComfyError.RunFailed)))
 
 const workflow = (classType: string) => ({
   "3": { class_type: classType, inputs: { seed: 1 } },
@@ -89,7 +99,7 @@ const workflowFile = Effect.fnUntraced(function* (classType: string) {
   return { directory, file: file("workflow.json") }
 })
 
-const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, Template.ApiNode) })
+const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
 
 // The inputs of a node in the last prompt queued.
 const queuedInputs = (node: string) =>
@@ -266,7 +276,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("run sets values by name, reading each as its input's type", () =>
     Effect.gen(function* () {
-      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2img) })
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
       yield* comfy(["run", file("txt2img.json"), "--set", "Positive.text=007", "--set", "3.steps=25"])
       const sampler = yield* queuedInputs("3")
       assert.strictEqual(sampler["steps"], 25)
@@ -279,7 +289,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("run --params lists the inputs and runs nothing", () =>
     Effect.gen(function* () {
-      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2img) })
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
       yield* comfy(["run", file("txt2img.json"), "--params"])
       const description = yield* parseDescription(Array.join(yield* stdoutLines, "\n"))
       assert.include(
@@ -293,7 +303,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("run converts a file in the editor format, and reads saved and gallery workflows", () =>
     Effect.gen(function* () {
-      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2imgEditor) })
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2imgEditor) })
       yield* comfy(["run", file("txt2img.json"), "--set", "Positive.text=a fox"])
       assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
 
@@ -352,7 +362,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     Effect.gen(function* () {
       const settings: Template.Settings = { params: { prompt: { input: "Positive.text" } } }
       const { file } = yield* writeFiles({
-        "fox.png": png(text("prompt", yield* toJson(txt2img))),
+        "fox.png": Samples.png(Samples.pngText("prompt", yield* toJson(Samples.txt2img))),
         "fox.template.json": yield* toJson(settings)
       })
       yield* comfy(["run", file("fox.png"), "--set", "prompt=a fox"])
@@ -362,7 +372,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("run prints every problem with the values to stderr and queues nothing", () =>
     Effect.gen(function* () {
-      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2img) })
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
       const error = yield* comfy(["run", file("txt2img.json"), "--set", "3.steps=0", "--set", "Nowhere.x=1"]).pipe(
         Effect.flip
       )
@@ -389,7 +399,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         params: { prompt: { input: "Positive.text", description: "What to draw" }, steps: { input: "3.steps" } }
       }
       const { file } = yield* writeFiles({
-        "draw.json": yield* toJson(txt2img),
+        "draw.json": yield* toJson(Samples.txt2img),
         "draw.template.json": yield* toJson(settings)
       })
       const listed = yield* mcpAnswer(["mcp", file("draw.json")], { jsonrpc: "2.0", id: 2, method: "tools/list" })
@@ -434,7 +444,7 @@ const statsThrough = (config: Record<string, string>) =>
     return line ?? ""
   }).pipe(Effect.scoped)
 
-layer(Layer.mergeAll(FakeComfy.layer, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
+layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
   buildPerTest: true
 })("Cli.layer", (it) => {
   it.effect("calls ComfyUI at COMFYUI_URL", () =>

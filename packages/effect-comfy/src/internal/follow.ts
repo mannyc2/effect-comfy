@@ -5,7 +5,8 @@
  */
 import { Data, Result } from "effect"
 import { ServerEvent } from "../ComfyEvents.ts"
-import { HistoryEntry, type PromptId, RunEvent, RunFailed, RunInterrupted } from "../ComfySchema.ts"
+import { HistoryEntry, type PromptId, RunEvent } from "../ComfySchema.ts"
+import { RunFailed, RunInterrupted } from "../ComfyError.ts"
 
 /**
  * What following a prompt yields: an event, or how the prompt failed. A

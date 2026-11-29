@@ -17,13 +17,15 @@ import { Effect, Layer, Schema } from "effect"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "./ComfyConnection.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
-import { ComfyRequestError, ObjectInfo, SystemStats } from "./ComfySchema.ts"
-import * as EditorWorkflow from "./EditorWorkflow.ts"
+import { SystemStats } from "./ComfySchema.ts"
+import { ComfyRequestError } from "./ComfyError.ts"
+import { ObjectInfo } from "./workflow/NodeSpec.ts"
+import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Prompts from "./internal/prompts.ts"
 import * as Templates from "./internal/templates.ts"
-import * as Template from "./Template.ts"
+import * as Template from "./workflow/Template.ts"
 
 const Names = Schema.Array(Schema.String)
 

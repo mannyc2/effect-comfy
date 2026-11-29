@@ -58,10 +58,16 @@ vitest.config.ts     one vitest project per package or app (each has its own vit
 packages/
   effect-comfy/      the library, published to npm as `effect-comfy`
     src/             public modules, one namespace per file (PascalCase, Effect style)
-      index.ts       barrel: `export * as Module from "./Module.ts"`
-      internal/      (when needed) private implementation, never exported from index.ts
-    test/            vitest tests, `<Module>.test.ts`, mirroring src/
-apps/                (none yet) CLI binary, web console, terminal app
+      index.ts       barrel for "effect-comfy": `export * as Module from "./Module.ts"`
+      internal/      private implementation, never exported from a barrel
+      workflow/      "effect-comfy/workflow": the two workflow formats, node specs, templates
+      graph/         "effect-comfy/graph": the typed builder and its code generator
+      cli/  mcp/     "effect-comfy/cli", "effect-comfy/mcp": any RpcGroup as commands or tools
+      testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
+    test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
+apps/
+  cli/               the `comfy` binary (private for now)
+    src/             main.ts (platform), Cli.ts (the command tree), commands/, internal/
 docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
@@ -77,6 +83,13 @@ alchemy.run.ts       release stack (npm publish + GitHub Release)
 - Something becomes its own package only when it brings runtime dependencies a library user must
   not be forced to install (a platform, a UI framework). Otherwise it is a module or subpath of an
   existing package, the way `effect/rpc` lives in `effect`.
+- A subpath is a folder under `src/` with an `index.ts` barrel and its own entry in `exports`
+  (`"./workflow": { "@effect-comfy/source": "./src/workflow/index.ts", ... }`), the way
+  `effect/rpc` is `src/rpc/index.ts`. Private code of one subpath lives in its own `internal/`.
+- Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it;
+  `graph` and the root (the client) use `workflow`; `cli`, `mcp` and `testing` sit on top. No
+  other code in `src/` imports `testing`. Apps import a package by its entry points
+  (`effect-comfy/workflow`), never by a path into it.
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 - Each public module carries JSDoc with `@since` and `@category`.
 - A module does one job and is easy to delete: adding a feature is a new file plus one line

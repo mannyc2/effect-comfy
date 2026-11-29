@@ -4,19 +4,9 @@
  */
 import { Array, Context, Effect, Layer, Schema } from "effect"
 import { HttpBody } from "effect/http"
-import {
-  ComfyRequestError,
-  type FolderType,
-  type GalleryEntry,
-  type GalleryName,
-  type ImageRef,
-  Workflow,
-  type WorkflowEntry,
-  WorkflowExists,
-  WorkflowNotFound,
-  type WorkflowPath
-} from "../ComfySchema.ts"
-import type * as EditorWorkflow from "../EditorWorkflow.ts"
+import type { FolderType, GalleryEntry, GalleryName, ImageRef, WorkflowEntry, WorkflowPath } from "../ComfySchema.ts"
+import { ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
+import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ComfyHttp, decodeJson, errorByStatus, isNotFound } from "./http.ts"
 import * as Wire from "./wire.ts"
 
@@ -55,7 +45,7 @@ export class Files extends Context.Service<
     readonly readGallery: (
       name: GalleryName,
       module: GalleryName | undefined
-    ) => Effect.Effect<Workflow, ComfyRequestError>
+    ) => Effect.Effect<typeof Wire.AnyWorkflow.Type, ComfyRequestError>
   }
 >()("effect-comfy/internal/Files") {}
 
@@ -164,7 +154,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     )
 
     const readGallery = (name: GalleryName, module: GalleryName | undefined) =>
-      getJson(Wire.galleryUrl(name, module), Workflow).pipe(
+      getJson(Wire.galleryUrl(name, module), Wire.AnyWorkflow).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           errorByStatus(error, {
             404: () =>

@@ -16,19 +16,15 @@ import { Array, Context, Effect, Layer, Option, PubSub, Stream } from "effect"
 import { HttpBody, HttpClientResponse } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
+import { type HistoryEntry, PromptId, type Queue, QueueEntry, RunEvent } from "../ComfySchema.ts"
 import {
   type ComfyRequestError,
-  type HistoryEntry,
-  PromptId,
   PromptNotFound,
   PromptValidationError,
-  type Queue,
-  QueueEntry,
-  RunEvent,
   type RunFailed,
-  type RunInterrupted,
-  type Workflow
-} from "../ComfySchema.ts"
+  type RunInterrupted
+} from "../ComfyError.ts"
+import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
 import { ComfyHttp, decodeJson, isOutcomeUnknown, requestError } from "./http.ts"
 import { secureRandom } from "./random.ts"
@@ -39,7 +35,7 @@ import * as Wire from "./wire.ts"
  * on, instead of every output node.
  */
 export interface Queueing {
-  readonly workflow: Workflow
+  readonly workflow: ApiWorkflow
   readonly front?: boolean | undefined
   readonly promptId?: PromptId | undefined
   readonly outputs?: ReadonlyArray<string> | undefined
@@ -98,7 +94,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       )
 
     const post = Effect.fnUntraced(function* (body: {
-      readonly prompt: Workflow
+      readonly prompt: ApiWorkflow
       readonly front: boolean | undefined
       readonly prompt_id: PromptId
       readonly client_id: string

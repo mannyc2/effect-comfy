@@ -64,7 +64,7 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       // A namespace of a workspace package, through its barrel.
       code:
         imports +
-        'import { PngMetadata } from "effect-comfy"\nEffect.flatMap(Effect.succeed(new Uint8Array()), PngMetadata.workflow)',
+        'import { PngMetadata } from "effect-comfy/workflow"\nEffect.flatMap(Effect.succeed(new Uint8Array()), PngMetadata.workflow)',
       errors: [{ message: /PngMetadata\.workflow point-free/ }]
     },
     {

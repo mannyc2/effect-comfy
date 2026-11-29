@@ -4,13 +4,15 @@
  */
 import { assert, describe, it } from "@effect/vitest"
 import { Arbitrary, Array, Effect, Exit, Option, Order, Record, Result, Schema } from "effect"
-import { ComfyEvents, ComfySchema, NodeCodegen, NodeSpec, Template } from "../src/index.ts"
+import { ComfyEvents, ComfySchema } from "../src/index.ts"
+import { NodeCodegen } from "../src/graph/index.ts"
+import { NodeSpec, Template } from "../src/workflow/index.ts"
 import { Reaction, react } from "../src/internal/follow.ts"
 import * as Wire from "../src/internal/wire.ts"
-import { objectInfo } from "./fixtures/objectInfo.ts"
+import { objectInfo } from "../src/testing/Samples.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
-const nodeSpecs = Schema.decodeUnknownEffect(ComfySchema.ObjectInfo)(objectInfo).pipe(
+const nodeSpecs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
   Effect.map(NodeSpec.fromObjectInfo),
   Effect.orDie
 )
@@ -147,7 +149,7 @@ const load = (source: string) =>
     Effect.orDie
   )
 
-const importFrom = new URL("../src/index.ts", import.meta.url).href
+const importFrom = new URL("../src/graph/index.ts", import.meta.url).href
 
 // A class is exported under its real name too, unless that is the metadata's
 // name or not one a module can export (a lone surrogate).

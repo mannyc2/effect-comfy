@@ -15,14 +15,14 @@
  * function given its first arguments, a call of a curried arrow in the same
  * file, a lower-case export of one of Effect's modules, an export of one of
  * this repo's files that is an arrow, an `Effect.fn` or typed as a function
- * (also through a workspace package's barrel, `import { Template } from
- * "effect-comfy"`), and `Number`, `Boolean` and the like.
+ * (also through a workspace package's entry points, `import { Template } from
+ * "effect-comfy/workflow"`), and `Number`, `Boolean` and the like.
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule resolves the files a module imports from
 import { dirname, join, resolve } from "node:path"
-import { Array, Match, Option, Predicate, Result, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
 
 /** An ESTree node as oxlint hands it over. */
 interface AstNode {
@@ -148,29 +148,56 @@ const effectExport = (imported: Import): unknown => {
   return imported.name === "*" ? module : property(module, imported.name)
 }
 
-/** The name in a workspace package's `package.json`. */
-const packageName = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ name: Schema.String })))
-
 /**
- * The namespaces each workspace package's barrel exports, by package name:
- * `export * as Template from "./Template.ts"` in `packages/effect-comfy/src/index.ts`
- * maps `effect-comfy` and `Template` to that file.
+ * A workspace package's `package.json`: its name, and the barrel of each
+ * entry point under the `@effect-comfy/source` condition.
  */
+const manifestOf = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.String,
+      exports: Schema.Record(
+        Schema.String,
+        Schema.Union([Schema.String, Schema.Struct({ "@effect-comfy/source": Schema.optional(Schema.String) })])
+      )
+    })
+  )
+)
+
 const packagesDir = resolve(import.meta.dirname, "../../packages")
-const barrels: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
-  Array.filterMap(readdirSync(packagesDir), (folder) => {
-    const manifest = join(packagesDir, folder, "package.json")
-    const barrel = join(packagesDir, folder, "src", "index.ts")
-    if (!existsSync(manifest) || !existsSync(barrel)) {
-      return Result.failVoid
-    }
-    const namespaces = Array.map(
+
+/** The namespaces a barrel exports, by name: `export * as Template from "./Template.ts"`. */
+const namespacesOf = (barrel: string): ReadonlyMap<string, string> =>
+  new Map(
+    Array.map(
       Array.fromIterable(String.matchAll(/^export \* as (\w+) from "(\.\/[^"]+)"/gm)(readFileSync(barrel, "utf8"))),
       (match) => [match[1] ?? "", resolve(dirname(barrel), match[2] ?? "")] as const
     )
-    return Option.match(packageName(readFileSync(manifest, "utf8")), {
-      onNone: () => Result.failVoid,
-      onSome: ({ name }) => Result.succeed([name, new Map(namespaces)] as const)
+  )
+
+/**
+ * The namespaces each entry point of a workspace package exports, by import
+ * path: `export * as Template from "./Template.ts"` in
+ * `packages/effect-comfy/src/workflow/index.ts` maps `effect-comfy/workflow`
+ * and `Template` to that file.
+ */
+const barrels: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
+  Array.flatMap(readdirSync(packagesDir), (folder) => {
+    const manifest = join(packagesDir, folder, "package.json")
+    if (!existsSync(manifest)) {
+      return []
+    }
+    return Option.match(manifestOf(readFileSync(manifest, "utf8")), {
+      onNone: () => [],
+      onSome: ({ name, exports }) =>
+        Array.filterMap(Record.toEntries(exports), ([subpath, target]) =>
+          Predicate.isString(target) || target["@effect-comfy/source"] === undefined
+            ? Result.failVoid
+            : Result.succeed([
+                subpath === "." ? name : `${name}${String.slice(1)(subpath)}`,
+                namespacesOf(join(packagesDir, folder, target["@effect-comfy/source"]))
+              ] as const)
+        )
     })
   })
 )
@@ -249,7 +276,7 @@ const noPointFree = {
     /**
      * The file of this repo's module that `imported` names as a namespace:
      * `import * as Template from "./Template.ts"`, or `import { Template } from
-     * "effect-comfy"` through the package's barrel.
+     * "effect-comfy/workflow"` through one of the package's entry points.
      */
     const namespaceFileOf = (imported: Import): Option.Option<string> =>
       isRepoFile(imported.from)

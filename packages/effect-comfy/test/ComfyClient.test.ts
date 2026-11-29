@@ -24,17 +24,18 @@ import { TestClock } from "effect/testing"
 import {
   ComfyClient,
   ComfyConnection,
+  ComfyError,
   ComfyEvents,
   ComfyHandlers,
   ComfySchema,
-  Graph,
-  RpcGuards,
-  Template
+  RpcGuards
 } from "../src/index.ts"
-import * as FakeComfy from "./FakeComfy.ts"
-import { txt2imgEditor } from "./fixtures/editor.ts"
+import { Graph } from "../src/graph/index.ts"
+import { ApiWorkflow, Template } from "../src/workflow/index.ts"
+import { FakeComfy } from "../src/testing/index.ts"
+import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
+import { FakeComfyNode } from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
-import { txt2img, upscale } from "./fixtures/workflows.ts"
 
 // Test fixtures only.
 // oxlint-disable-next-line effecttsgo/global-json -- the values are literals in this file
@@ -45,9 +46,7 @@ const expectError = <S extends Schema.Top>(schema: S, value: unknown): S["Type"]
   Schema.is(schema)(value) ? value : assert.fail(`unexpected error: ${toJson(value)}`)
 
 // The in-process client the library ships, over the fake ComfyUI.
-const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(
-  Layer.provideMerge(FakeComfy.layer)
-)
+const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
 
 const client = ComfyClient.ComfyClient
 
@@ -161,7 +160,7 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       assert.deepStrictEqual(
         exit,
         Exit.fail(
-          new ComfySchema.ComfyRequestError({
+          new ComfyError.ComfyRequestError({
             message: "could not connect to ComfyUI's WebSocket at http://comfy.invalid"
           })
         )
@@ -250,7 +249,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       assert.deepStrictEqual(yield* comfy("ListModelFolders", undefined), ["checkpoints", "loras", "vae"])
       assert.strictEqual((yield* comfy("ListModels", { folder: "checkpoints" })).length, 2)
       const missing = yield* comfy("ListModels", { folder: "nope" }).pipe(Effect.flip)
-      assert.instanceOf(missing, ComfySchema.ComfyRequestError)
+      assert.instanceOf(missing, ComfyError.ComfyRequestError)
       assert.strictEqual(missing.message, 'ComfyUI has no model folder named "nope"')
       assert.strictEqual(missing.status, 404)
       assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
@@ -286,7 +285,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       const missing = yield* comfy("GetImage", { filename: "nope.png", subfolder: "", type: "output" }).pipe(
         Effect.flip
       )
-      assert.instanceOf(missing, ComfySchema.ComfyRequestError)
+      assert.instanceOf(missing, ComfyError.ComfyRequestError)
       assert.strictEqual(missing.status, 404)
       const uploaded = yield* comfy("UploadImage", {
         image: new Uint8Array([1, 2, 3]),
@@ -314,7 +313,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const error = yield* comfy("QueuePrompt", { workflow: workflow("BadNode") }).pipe(Effect.flip)
-      const failed = expectError(ComfySchema.PromptValidationError, error)
+      const failed = expectError(ComfyError.PromptValidationError, error)
       assert.strictEqual(failed.errorType, "prompt_outputs_failed_validation")
       assert.deepStrictEqual(Record.keys(failed.nodeErrors), ["9"])
     }).pipe(Effect.scoped)
@@ -362,7 +361,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Fails") })).pipe(Effect.flip)
-      const failed = expectError(ComfySchema.RunFailed, error)
+      const failed = expectError(ComfyError.RunFailed, error)
       assert.strictEqual(failed.nodeId, "3")
       assert.strictEqual(failed.nodeType, "KSampler")
       assert.strictEqual(failed.exceptionType, "torch.OutOfMemoryError")
@@ -376,7 +375,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const failed = expectError(
-        ComfySchema.RunInterrupted,
+        ComfyError.RunInterrupted,
         yield* Stream.runCollect(comfy("Run", { workflow: workflow("Interrupted") })).pipe(Effect.flip)
       )
       assert.lengthOf(yield* comfy("GetHistory", { promptId: failed.promptId }), 1)
@@ -390,7 +389,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Interrupted") })).pipe(Effect.flip)
-      const failed = expectError(ComfySchema.RunInterrupted, error)
+      const failed = expectError(ComfyError.RunInterrupted, error)
       assert.strictEqual(failed.nodeId, "3")
       const [entry] = yield* comfy("GetHistory", { promptId: failed.promptId })
       assert.isTrue(ComfySchema.HistoryEntry.guards.Interrupted(entry))
@@ -401,7 +400,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("BadNode") })).pipe(Effect.flip)
-      assert.instanceOf(error, ComfySchema.PromptValidationError)
+      assert.instanceOf(error, ComfyError.PromptValidationError)
     }).pipe(Effect.scoped)
   )
 })
@@ -459,7 +458,7 @@ layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
       const promptId = ran[0]?.promptId ?? assert.fail("no events")
       assert.deepStrictEqual(tags(yield* Stream.runCollect(comfy("WatchPrompt", { promptId }))), ["Succeeded"])
       const unknown = yield* Stream.runCollect(comfy("WatchPrompt", { promptId: promptIdOf("nope") })).pipe(Effect.flip)
-      assert.instanceOf(unknown, ComfySchema.PromptNotFound)
+      assert.instanceOf(unknown, ComfyError.PromptNotFound)
     }).pipe(Effect.scoped)
   )
 })
@@ -487,7 +486,7 @@ const remote = (token: typeof FakeComfy.token | undefined) =>
     Effect.map(Context.get(ComfyClient.ComfyClient))
   )
 
-layer(FakeComfy.layer, { buildPerTest: true })("ComfyHost", (it) => {
+layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
   it.effect("serves the procedures and streams to a remote client with the token", () =>
     Effect.gen(function* () {
       const comfy = yield* remote(FakeComfy.token)
@@ -524,7 +523,7 @@ layer(FakeComfy.layer, { buildPerTest: true })("ComfyHost", (it) => {
 })
 
 const PostedPrompt = Schema.Struct({
-  prompt: Schema.Record(Schema.String, Template.ApiNode),
+  prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode),
   partial_execution_targets: Schema.optional(Schema.Array(Schema.String))
 })
 
@@ -533,7 +532,7 @@ const lastPrompt = Effect.flatMap(posted("/prompt"), (bodies) =>
   Effect.orDie(Schema.decodeUnknownEffect(PostedPrompt)(bodies.at(-1)))
 )
 
-const inline = (source: ComfySchema.Workflow) => ComfySchema.TemplateSource.cases.Inline.make({ workflow: source })
+const inline = (source: ApiWorkflow.ApiWorkflow) => ComfySchema.TemplateSource.cases.Inline.make({ workflow: source })
 
 const problemsOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.map(Effect.flip(effect), (error) => expectError(Template.TemplateInvalid, error).problems)
@@ -691,7 +690,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       const editor = yield* comfy("GetWorkflow", { path: workflowPath("txt2img.json") })
       assert.deepStrictEqual(editor.extra, { "effect-comfy": FakeComfy.savedSettings })
       const missing = yield* Effect.flip(comfy("GetWorkflow", { path: workflowPath("missing.json") }))
-      assert.deepStrictEqual(missing, new ComfySchema.WorkflowNotFound({ path: workflowPath("missing.json") }))
+      assert.deepStrictEqual(missing, new ComfyError.WorkflowNotFound({ path: workflowPath("missing.json") }))
     }).pipe(Effect.scoped)
   )
 
@@ -742,7 +741,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       assert.strictEqual((yield* lastPrompt).prompt["6"]?.inputs["text"], "a fox")
 
       const unknown = yield* Effect.flip(Stream.runDrain(comfy("RunTemplate", { source: fromGallery("nope") })))
-      assert.include(expectError(ComfySchema.ComfyRequestError, unknown).message, 'no workflow named "nope"')
+      assert.include(expectError(ComfyError.ComfyRequestError, unknown).message, 'no workflow named "nope"')
     }).pipe(Effect.scoped)
   )
 
@@ -758,7 +757,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       const taken = yield* Effect.flip(
         comfy("SaveWorkflow", { path: workflowPath("copies/fox.json"), workflow: { nodes: [] } })
       )
-      assert.deepStrictEqual(taken, new ComfySchema.WorkflowExists({ path: workflowPath("copies/fox.json") }))
+      assert.deepStrictEqual(taken, new ComfyError.WorkflowExists({ path: workflowPath("copies/fox.json") }))
       yield* comfy("SaveWorkflow", { path: workflowPath("copies/fox.json"), workflow: { nodes: [] }, overwrite: true })
       assert.deepStrictEqual(yield* comfy("GetWorkflow", { path: workflowPath("copies/fox.json") }), { nodes: [] })
     }).pipe(Effect.scoped)
@@ -778,17 +777,17 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       const taken = yield* Effect.flip(
         comfy("MoveWorkflow", { from: workflowPath("archive/txt2img.json"), to: workflowPath("api/upscale.json") })
       )
-      assert.deepStrictEqual(taken, new ComfySchema.WorkflowExists({ path: workflowPath("api/upscale.json") }))
+      assert.deepStrictEqual(taken, new ComfyError.WorkflowExists({ path: workflowPath("api/upscale.json") }))
       const gone = yield* Effect.flip(
         comfy("MoveWorkflow", { from: workflowPath("txt2img.json"), to: workflowPath("b.json") })
       )
-      assert.deepStrictEqual(gone, new ComfySchema.WorkflowNotFound({ path: workflowPath("txt2img.json") }))
+      assert.deepStrictEqual(gone, new ComfyError.WorkflowNotFound({ path: workflowPath("txt2img.json") }))
 
       yield* comfy("DeleteWorkflow", { path: workflowPath("archive/txt2img.json") })
       const deleted = yield* Effect.flip(comfy("GetWorkflow", { path: workflowPath("archive/txt2img.json") }))
-      assert.deepStrictEqual(deleted, new ComfySchema.WorkflowNotFound({ path: workflowPath("archive/txt2img.json") }))
+      assert.deepStrictEqual(deleted, new ComfyError.WorkflowNotFound({ path: workflowPath("archive/txt2img.json") }))
       const again = yield* Effect.flip(comfy("DeleteWorkflow", { path: workflowPath("archive/txt2img.json") }))
-      assert.deepStrictEqual(again, new ComfySchema.WorkflowNotFound({ path: workflowPath("archive/txt2img.json") }))
+      assert.deepStrictEqual(again, new ComfyError.WorkflowNotFound({ path: workflowPath("archive/txt2img.json") }))
     }).pipe(Effect.scoped)
   )
 

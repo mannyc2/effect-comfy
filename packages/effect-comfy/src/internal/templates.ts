@@ -9,10 +9,12 @@ import { Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Stream, 
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type * as ComfyRpcs from "../ComfyRpcs.ts"
-import { type ComfyRequestError, ObjectInfo, TemplateSource, Workflow, type WorkflowNotFound } from "../ComfySchema.ts"
-import * as EditorWorkflow from "../EditorWorkflow.ts"
-import * as NodeSpec from "../NodeSpec.ts"
-import * as Template from "../Template.ts"
+import { TemplateSource } from "../ComfySchema.ts"
+import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
+import { ObjectInfo } from "../workflow/NodeSpec.ts"
+import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
+import * as NodeSpec from "../workflow/NodeSpec.ts"
+import * as Template from "../workflow/Template.ts"
 import { Files } from "./files.ts"
 import { ComfyHttp } from "./http.ts"
 import { Prompts } from "./prompts.ts"
@@ -92,7 +94,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
     const fetchSource = (source: TemplateSource) =>
       TemplateSource.match(source, {
         Inline: ({ workflow }) => Effect.succeed(workflow),
-        Saved: ({ path }) => files.readWorkflow(path, Workflow),
+        Saved: ({ path }) => files.readWorkflow(path, Wire.AnyWorkflow),
         Gallery: ({ module, name }) => files.readGallery(name, module)
       })
 

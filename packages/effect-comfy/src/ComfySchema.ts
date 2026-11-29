@@ -1,9 +1,9 @@
 /**
- * The values ComfyUI operations take and return, and the errors they fail
- * with: the vocabulary `ComfyRpcs` is written in.
+ * The values ComfyUI operations take and return: the vocabulary `ComfyRpcs`
+ * is written in, with the errors in `ComfyError`.
  *
  * Field names follow ComfyUI where a value is ComfyUI's own document passed
- * through (`SystemStats`, `NodeDefinition`, node outputs), and camelCase where
+ * through (`SystemStats`, node outputs), and camelCase where
  * the contract shapes the value itself.
  *
  * @since 0.0.0
@@ -94,137 +94,6 @@ export const GalleryName = Schema.String.check(isRelativePath).pipe(Schema.brand
 export type GalleryName = typeof GalleryName.Type
 
 // -----------------------------------------------------------------------------
-// Errors
-// -----------------------------------------------------------------------------
-
-/**
- * ComfyUI could not be reached, answered with an error status, or sent an
- * answer that could not be read. `status` is the HTTP status when ComfyUI
- * answered at all, so a caller can tell a missing resource (404) from a
- * server that is down.
- *
- * @since 0.0.0
- * @category errors
- */
-export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { readonly brand: unique symbol }>()(
-  "ComfyRequestError",
-  {
-    message: Schema.String,
-    status: Schema.optional(Schema.Int)
-  }
-) {}
-
-/**
- * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is
- * ComfyUI's code (`prompt_outputs_failed_validation`, `missing_node_type`,
- * `invalid_prompt_id`, ...), and `nodeErrors` its per-node report, keyed by
- * node id.
- *
- * @since 0.0.0
- * @category errors
- */
-export class PromptValidationError extends Schema.TaggedError<
-  PromptValidationError,
-  { readonly brand: unique symbol }
->()("PromptValidationError", {
-  message: Schema.String,
-  errorType: Schema.String,
-  nodeErrors: Schema.Record(Schema.String, Schema.Unknown)
-}) {}
-
-/**
- * ComfyUI has no queued, running or finished prompt with this id.
- *
- * @since 0.0.0
- * @category errors
- */
-export class PromptNotFound extends Schema.TaggedError<PromptNotFound, { readonly brand: unique symbol }>()(
-  "PromptNotFound",
-  { promptId: PromptId }
-) {
-  /**
-   * @since 0.0.0
-   */
-  override get message(): string {
-    return `ComfyUI has no queued, running or finished prompt with the id ${this.promptId}`
-  }
-}
-
-// What ComfyUI reports about a node that raised.
-const failure = {
-  nodeId: Schema.optional(Schema.String),
-  nodeType: Schema.optional(Schema.String),
-  exceptionType: Schema.optional(Schema.String),
-  message: Schema.String
-}
-
-/**
- * A node raised while the prompt ran. The fields are ComfyUI's report.
- *
- * @since 0.0.0
- * @category errors
- */
-export class RunFailed extends Schema.TaggedError<RunFailed, { readonly brand: unique symbol }>()("RunFailed", {
-  promptId: PromptId,
-  ...failure
-}) {}
-
-/**
- * The prompt was interrupted before it finished.
- *
- * @since 0.0.0
- * @category errors
- */
-export class RunInterrupted extends Schema.TaggedError<RunInterrupted, { readonly brand: unique symbol }>()(
-  "RunInterrupted",
-  { promptId: PromptId, nodeId: Schema.optional(Schema.String) }
-) {
-  /**
-   * @since 0.0.0
-   */
-  override get message(): string {
-    return `The prompt ${this.promptId} was interrupted`
-  }
-}
-
-/**
- * No saved workflow has this path.
- *
- * @since 0.0.0
- * @category errors
- */
-export class WorkflowNotFound extends Schema.TaggedError<WorkflowNotFound, { readonly brand: unique symbol }>()(
-  "WorkflowNotFound",
-  { path: WorkflowPath }
-) {
-  /**
-   * @since 0.0.0
-   */
-  override get message(): string {
-    return `No saved workflow is at "${this.path}"`
-  }
-}
-
-/**
- * A saved workflow already has this path, and the call did not ask to
- * replace it.
- *
- * @since 0.0.0
- * @category errors
- */
-export class WorkflowExists extends Schema.TaggedError<WorkflowExists, { readonly brand: unique symbol }>()(
-  "WorkflowExists",
-  { path: WorkflowPath }
-) {
-  /**
-   * @since 0.0.0
-   */
-  override get message(): string {
-    return `A saved workflow is already at "${this.path}"; set overwrite to replace it`
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Models
 // -----------------------------------------------------------------------------
 
@@ -265,76 +134,6 @@ export const SystemStats = Schema.Struct({
  * @category models
  */
 export type SystemStats = typeof SystemStats.Type
-
-/**
- * One node class from `GET /object_info`, keeping ComfyUI's field names.
- * Each input spec is ComfyUI's `[type, options]` pair (or, for a choice list,
- * `[choices, options]`), passed through unchanged; `NodeSpec` reads them.
- * Nodes written against ComfyUI's V3 API send `null` for unset fields, so
- * every optional field also accepts `null`. Keys not listed here are dropped.
- *
- * @since 0.0.0
- * @category models
- */
-export const NodeDefinition = Schema.Struct({
-  name: Schema.String,
-  display_name: Schema.optional(Schema.NullOr(Schema.String)),
-  description: Schema.optional(Schema.NullOr(Schema.String)),
-  category: Schema.optional(Schema.NullOr(Schema.String)),
-  python_module: Schema.optional(Schema.NullOr(Schema.String)),
-  output_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
-  input: Schema.Struct({
-    required: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-    optional: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
-    hidden: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)))
-  }),
-  input_order: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        required: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-        optional: Schema.optional(Schema.NullOr(Schema.Array(Schema.String)))
-      })
-    )
-  ),
-  output: Schema.Array(Schema.Unknown),
-  output_name: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.Boolean)))
-})
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type NodeDefinition = typeof NodeDefinition.Type
-
-/**
- * The body of `GET /object_info`: node class to its definition.
- *
- * @since 0.0.0
- * @category models
- */
-export const ObjectInfo = Schema.Record(Schema.String, NodeDefinition)
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type ObjectInfo = typeof ObjectInfo.Type
-
-/**
- * A workflow in ComfyUI's API format: node id to `{ class_type, inputs }`.
- * Kept open on purpose; ComfyUI validates it.
- *
- * @since 0.0.0
- * @category models
- */
-export const Workflow = Schema.Record(Schema.String, Schema.Unknown)
-
-/**
- * @since 0.0.0
- * @category models
- */
-export type Workflow = typeof Workflow.Type
 
 /**
  * One of ComfyUI's file folders: where uploads go (`input`), where outputs
@@ -429,6 +228,25 @@ export const Queue = Schema.Struct({
  */
 export type Queue = typeof Queue.Type
 
+/**
+ * What ComfyUI reports about a node that raised.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const NodeFailure = Schema.Struct({
+  nodeId: Schema.optional(Schema.String),
+  nodeType: Schema.optional(Schema.String),
+  exceptionType: Schema.optional(Schema.String),
+  message: Schema.String
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type NodeFailure = typeof NodeFailure.Type
+
 // What the history holds for every prompt that finished, however it ended.
 const finished = { promptId: PromptId, number: Schema.Finite, outputs: Outputs }
 
@@ -445,7 +263,7 @@ const finished = { promptId: PromptId, number: Schema.Finite, outputs: Outputs }
  */
 export const HistoryEntry = Schema.TaggedUnion({
   Succeeded: finished,
-  Failed: { ...finished, ...failure },
+  Failed: { ...finished, ...NodeFailure.fields },
   Interrupted: { ...finished, nodeId: Schema.optional(Schema.String) }
 })
 
@@ -560,7 +378,7 @@ export type GalleryEntry = typeof GalleryEntry.Type
  * @category models
  */
 export const TemplateSource = Schema.TaggedUnion({
-  Inline: { workflow: Workflow },
+  Inline: { workflow: Schema.Record(Schema.String, Schema.Unknown) },
   Saved: { path: WorkflowPath },
   Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
 })

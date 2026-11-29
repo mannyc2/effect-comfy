@@ -1,0 +1,356 @@
+/**
+ * Derives a CLI from an RPC group: one subcommand per exposed procedure, one
+ * flag per payload field.
+ *
+ * - Only the procedures listed in `expose` get a subcommand, so a new
+ *   procedure reaches the command line only when someone adds it there.
+ * - Command names are the procedure tags in kebab case (`GetSystemStats` becomes
+ *   `get-system-stats`), and their help text is the `OpenRpc.Description`
+ *   annotation.
+ * - A field whose type is a string, number, boolean or literal takes its value
+ *   as a plain string (`--max-items 10`). Any other field takes JSON
+ *   (`--workflow '{"3": {...}}'`). `--json` takes the whole payload as one
+ *   object, and flags given as well override its fields. The result is decoded
+ *   with the procedure's own payload schema before anything is sent, so the
+ *   CLI rejects what the server would reject.
+ * - A procedure that can change or delete data (`Tool.Destructive`, which
+ *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
+ *   reading MCP clients give those hints) runs only with `--yes`. Without it
+ *   the command fails with `ConfirmationRequired` and sends nothing.
+ * - `headers` runs before every call, so a CLI talking to a remote host can
+ *   send a token (from `Config`) to the host's RPC middleware.
+ * - The result is printed as JSON; a streaming procedure prints one JSON line
+ *   per element. A declared error, or an error from the server's middleware, is
+ *   printed as JSON to stderr and fails the command with `ProcedureFailed`,
+ *   which `runMain` does not print again.
+ * - Names the CLI cannot use (a procedure missing from the group, a field whose
+ *   flag the CLI reserves, two flags or commands with one name) make every
+ *   command die with a `DefinitionError`.
+ *
+ * The CLI calls procedures through any flat client for the group, so the same
+ * commands can run the handlers in-process or talk to a remote host.
+ *
+ * @since 0.0.0
+ */
+import {
+  Array,
+  Console,
+  Context,
+  Effect,
+  Option,
+  Record,
+  Result,
+  Runtime,
+  Schema,
+  SchemaAST,
+  Stream,
+  String
+} from "effect"
+import { Tool } from "effect/ai"
+import { Command, Flag } from "effect/cli"
+import type { Headers } from "effect/http"
+import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
+import {
+  type Call,
+  callStream,
+  clashes,
+  type Codec,
+  DefinitionError,
+  erase,
+  exposed,
+  type Procedure,
+  procedures
+} from "../internal/erasedRpc.ts"
+
+export {
+  /**
+   * @since 0.0.0
+   * @category errors
+   */
+  DefinitionError
+} from "../internal/erasedRpc.ts"
+
+/**
+ * A procedure answered with one of its declared errors, or its middleware
+ * refused the call. The error itself has already been printed to stderr, so
+ * `runMain` exits with code 1 and prints nothing more.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class ProcedureFailed extends Schema.TaggedError<ProcedureFailed, { readonly brand: unique symbol }>()(
+  "ProcedureFailed",
+  { tag: Schema.String }
+) {
+  override readonly [Runtime.errorReported] = false
+}
+
+/**
+ * A flag's value could not be read: a plain value its schema rejects, or text
+ * that is not JSON where JSON is expected.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class InvalidFlag extends Schema.TaggedError<InvalidFlag, { readonly brand: unique symbol }>()("InvalidFlag", {
+  flag: Schema.String,
+  message: Schema.String
+}) {}
+
+/**
+ * The payload built from `--json` and the flags does not match the
+ * procedure's payload schema, for example because a required field is missing.
+ * Nothing was sent.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly brand: unique symbol }>()(
+  "InvalidInput",
+  {
+    command: Schema.String,
+    message: Schema.String
+  }
+) {}
+
+/**
+ * A command that can change or delete data on the server was run without
+ * `--yes`. Nothing was sent.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequired, { readonly brand: unique symbol }>()(
+  "ConfirmationRequired",
+  { command: Schema.String }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `${this.command} can change or delete data on the server. Run it again with --yes to go ahead.`
+  }
+}
+
+// Command and flag names: `GetSystemStats` is `get-system-stats`, `promptId` is `--prompt-id`.
+const kebabCase = String.kebabCase
+
+const isPlainLeaf = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isString(ast) ||
+  SchemaAST.isNumber(ast) ||
+  SchemaAST.isBoolean(ast) ||
+  SchemaAST.isLiteral(ast) ||
+  SchemaAST.isEnum(ast) ||
+  SchemaAST.isTemplateLiteral(ast) ||
+  (SchemaAST.isUnion(ast) &&
+    Array.some(ast.types, (member) => isPlainLeaf(member)) &&
+    Array.every(ast.types, (member) => SchemaAST.isUndefined(member) || isPlainLeaf(member)))
+
+/** Flags every command has, or that the Effect CLI reads before any command. */
+const RESERVED_FLAGS = new Set(["json", "yes", "help", "version", "wizard", "completions", "log-level"])
+
+// The config key of the `--json` flag; no payload field can be named this.
+const JSON_KEY = "~json"
+
+// Read as MCP reads the hints: `destructiveHint` only means something on a tool that is not read-only.
+const needsConfirmation = (procedure: Procedure): boolean =>
+  !Context.get(procedure.annotations, Tool.Readonly) && Context.get(procedure.annotations, Tool.Destructive)
+
+const parseJson: (input: string) => Effect.Effect<unknown, Schema.SchemaError> = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Unknown)
+)
+const parseJsonObject = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
+
+// Reads one flag into the JSON form of its field, so that it can be merged
+// with `--json` and the whole payload decoded once.
+const flagReader = (field: Codec): ((input: string) => Effect.Effect<unknown, Schema.SchemaError>) => {
+  if (!isPlainLeaf(field.ast)) {
+    return parseJson
+  }
+  const decode = Schema.decodeUnknownEffect(Schema.toCodecStringTree(field))
+  const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(field))
+  return (input) => Effect.flatMap(decode(input), (value) => encode(value))
+}
+
+const jsonEncoder = (
+  schema: Codec,
+  space: number | undefined
+): ((value: unknown) => Effect.Effect<string, Schema.SchemaError>) =>
+  Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(schema), { space }))
+
+/** What is wrong with the flag names of one procedure. */
+const flagProblems = (procedure: Procedure): ReadonlyArray<string> => {
+  const flags = Array.map(procedure.fields ?? [], (field) => ({ field: field.name, flag: kebabCase(field.name) }))
+  return [
+    ...Array.filterMap(flags, ({ field, flag }) =>
+      RESERVED_FLAGS.has(flag)
+        ? Result.succeed(`${procedure.tag}: field "${field}" would be --${flag}, which the CLI reserves`)
+        : Result.failVoid
+    ),
+    ...clashes(
+      flags,
+      ({ flag }) => flag,
+      (earlier, later, flag) =>
+        `${procedure.tag}: fields "${earlier.field}" and "${later.field}" would both be --${flag}`
+    )
+  ]
+}
+
+const procedureCommand = <EH, RH>(
+  call: Call,
+  procedure: Procedure,
+  headers: Effect.Effect<Headers.Input, EH, RH> | undefined,
+  definitions: Effect.Effect<void>
+) => {
+  // One reader per field, under the field's name; `--json` takes the whole payload.
+  const readers = Array.map(procedure.fields ?? [], (field) => ({
+    field: field.name,
+    flag: kebabCase(field.name),
+    read: flagReader(field.schema)
+  }))
+  const flags: Record<string, Flag.Flag<Option.Option<string>>> = Record.fromEntries([
+    ...Array.map(
+      procedure.fields ?? [],
+      (field) =>
+        [
+          field.name,
+          Flag.String(kebabCase(field.name)).pipe(
+            Flag.withDescription(isPlainLeaf(field.schema.ast) ? field.name : `${field.name} (JSON)`),
+            Flag.optional
+          )
+        ] as const
+    ),
+    ...(procedure.fields === undefined
+      ? []
+      : [
+          [
+            JSON_KEY,
+            Flag.String("json").pipe(
+              Flag.withDescription("The whole payload as one JSON object. Flags given as well override its fields."),
+              Flag.optional
+            )
+          ] as const
+        ])
+  ])
+  const confirmation: Record<string, Flag.Flag<boolean>> = needsConfirmation(procedure)
+    ? {
+        yes: Flag.Boolean("yes").pipe(
+          Flag.withDescription("Go ahead with the change; without it nothing is sent."),
+          Flag.withDefault(false)
+        )
+      }
+    : {}
+  const name = kebabCase(procedure.tag)
+  const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.payload))
+  const encodeSuccess = jsonEncoder(procedure.success, procedure.stream ? undefined : 2)
+  const encodeError = jsonEncoder(procedure.error, 2)
+  const isDeclaredError = Schema.is(procedure.error)
+
+  // The `--json` object, with each flag given replacing its field, decoded as the payload.
+  const readPayload = Effect.fnUntraced(function* (input: Readonly<Record<string, Option.Option<string>>>) {
+    const fromJson = yield* Option.match(Option.flatten(Record.get(input, JSON_KEY)), {
+      onNone: () => Effect.succeed({}),
+      onSome: (json) =>
+        parseJsonObject(json).pipe(
+          Effect.mapError((error) => new InvalidFlag({ flag: "json", message: error.message }))
+        )
+    })
+    const fromFlags = yield* Effect.forEach(readers, ({ field, flag, read }) =>
+      Option.match(Option.flatten(Record.get(input, field)), {
+        onNone: () => Effect.succeedNone,
+        onSome: (raw) =>
+          read(raw).pipe(
+            Effect.map((value) => Option.some([field, value] as const)),
+            Effect.mapError((error) => new InvalidFlag({ flag, message: error.message }))
+          )
+      })
+    )
+    return yield* decodePayload({ ...fromJson, ...Record.fromEntries(Array.getSomes(fromFlags)) }).pipe(
+      Effect.mapError((error) => new InvalidInput({ command: name, message: error.message }))
+    )
+  })
+
+  const command = Command.make(
+    name,
+    { payload: flags, confirmation },
+    Effect.fnUntraced(function* ({ confirmation: confirmed, payload: input }) {
+      yield* definitions
+      const payload = procedure.fields === undefined ? undefined : yield* readPayload(input)
+      if (confirmed["yes"] === false) {
+        return yield* new ConfirmationRequired({ command: name })
+      }
+      const options = headers === undefined ? undefined : { headers: yield* headers }
+      return yield* callStream(call, procedure.tag, payload, options).pipe(
+        Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
+        Effect.catch((error) =>
+          isDeclaredError(error)
+            ? Effect.gen(function* () {
+                yield* Console.error(yield* encodeError(error))
+                return yield* new ProcedureFailed({ tag: procedure.tag })
+              })
+            : Effect.die(error)
+        )
+      )
+    })
+  )
+  return procedure.description === undefined ? command : Command.withDescription(command, procedure.description)
+}
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export interface Options<Rpcs extends Rpc.Any, E, EH, RH> {
+  readonly client: RpcClient.RpcClient.Flat<Rpcs, E>
+  /** The procedures that get a subcommand. */
+  readonly expose: ReadonlyArray<Rpcs["_tag"]>
+  /** Headers sent with every call, such as `authorization` for a remote host. */
+  readonly headers?: Effect.Effect<Headers.Input, EH, RH> | undefined
+}
+
+/**
+ * One command per procedure in `expose`, calling them through `client`. Use
+ * this to put the derived commands beside hand-written ones under one root.
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  options: Options<Rpcs, E, EH, RH>
+) => {
+  const call = erase(options.client)
+  const { selected, problems: unknown } = exposed(procedures(group), options.expose)
+  const problems = [
+    ...unknown,
+    ...Array.flatMap(selected, (procedure) => flagProblems(procedure)),
+    ...clashes(
+      selected,
+      (procedure) => kebabCase(procedure.tag),
+      (earlier, later, name) => `"${earlier.tag}" and "${later.tag}" would both be the command ${name}`
+    )
+  ]
+  // The error type adds the procedure's declared error, checked at runtime.
+  const definitions: Effect.Effect<void> = Array.isArrayNonEmpty(problems)
+    ? Effect.die(new DefinitionError({ problems }))
+    : Effect.void
+  return Array.map(selected, (procedure) => procedureCommand(call, procedure, options.headers, definitions))
+}
+
+/**
+ * Builds a command with one subcommand per procedure in `expose`, calling them
+ * through `client`.
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export const make = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  options: Options<Rpcs, E, EH, RH> & {
+    readonly name: string
+    readonly description?: string | undefined
+  }
+) => {
+  const root = Command.make(options.name).pipe(Command.withSubcommands(subcommands(group, options)))
+  return options.description === undefined ? root : Command.withDescription(root, options.description)
+}

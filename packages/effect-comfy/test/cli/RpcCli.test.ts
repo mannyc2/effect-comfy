@@ -1,0 +1,159 @@
+import { NodeServices } from "@effect/platform-node"
+import { assert, layer } from "@effect/vitest"
+import { Array, Cause, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Command } from "effect/cli"
+import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+import { TestConsole } from "effect/testing"
+import { ComfyRpcs } from "../../src/index.ts"
+import { RpcCli } from "../../src/cli/index.ts"
+import { FakeComfy } from "../../src/testing/index.ts"
+import {
+  authorization,
+  client,
+  CountHandlers,
+  CountRpcs,
+  countClient,
+  Env,
+  Guarded,
+  guardedClient,
+  generatedId,
+  parseJson,
+  promptId,
+  sentBodies,
+  workflow,
+  workflowJson
+} from "../ComfyRpcEnv.ts"
+
+const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemStats" | "QueuePrompt" | "Interrupt">) =>
+  Effect.gen(function* () {
+    const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, { name: "comfy", client: yield* client, expose })
+    yield* Command.runWith(cli, { version: "0.0.0" })(args)
+  }).pipe(Effect.scoped)
+
+const both = ["GetSystemStats", "QueuePrompt"] as const
+
+layer(Env, { buildPerTest: true })("RpcCli", (it) => {
+  it.effect("derives a subcommand and flags from each procedure", () =>
+    Effect.gen(function* () {
+      yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front", "true"], both)
+      const [line] = yield* TestConsole.logLines
+      assert.deepStrictEqual(yield* parseJson(line), { promptId: generatedId, number: 0 })
+      assert.deepStrictEqual(yield* sentBodies, [
+        { prompt: workflow, front: true, prompt_id: generatedId, client_id: generatedId }
+      ])
+    })
+  )
+
+  it.effect("takes the payload as --json, with flags overriding its fields", () =>
+    Effect.gen(function* () {
+      const json = `{"workflow":${workflowJson},"front":false,"promptId":"${promptId}"}`
+      yield* runCli(["queue-prompt", "--json", json, "--front", "true"], both)
+      assert.deepStrictEqual(yield* sentBodies, [
+        { prompt: workflow, front: true, prompt_id: promptId, client_id: generatedId }
+      ])
+    })
+  )
+
+  it.effect("prints a declared error to stderr and fails without printing it again", () =>
+    Effect.gen(function* () {
+      const error = yield* runCli(["queue-prompt", "--workflow", '{"9":{"class_type":"BadNode"}}'], both).pipe(
+        Effect.flip
+      )
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.strictEqual(error[Runtime.errorReported], false)
+      const [line] = yield* TestConsole.errorLines
+      assert.isTrue(Predicate.isString(line) && String.includes("PromptValidationError")(line))
+    })
+  )
+
+  it.effect("runs a procedure that can change data only with --yes", () =>
+    Effect.gen(function* () {
+      const { posts } = yield* FakeComfy.Fake
+      const interrupts = Effect.map(
+        Ref.get(posts),
+        Array.filter((post) => post.path === "/interrupt")
+      )
+      const error = yield* runCli(["interrupt"], ["Interrupt"]).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ConfirmationRequired)
+      assert.strictEqual(
+        error.message,
+        "interrupt can change or delete data on the server. Run it again with --yes to go ahead."
+      )
+      assert.deepStrictEqual(yield* interrupts, [])
+      yield* runCli(["interrupt", "--yes"], ["Interrupt"])
+      assert.strictEqual((yield* interrupts).length, 1)
+      // A read-only procedure has no --yes to give.
+      yield* runCli(["get-system-stats"], ["GetSystemStats"])
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runCli(["get-system-stats", "--yes"], ["GetSystemStats"]))))
+    })
+  )
+
+  it.effect("only adds subcommands for the exposed procedures", () =>
+    Effect.gen(function* () {
+      yield* runCli(["--help"], ["GetSystemStats"])
+      const help = Array.join(
+        Array.filter(yield* TestConsole.logLines, (line) => Predicate.isString(line)),
+        "\n"
+      )
+      assert.isTrue(String.includes("get-system-stats")(help))
+      assert.isFalse(String.includes("queue-prompt")(help))
+    })
+  )
+
+  it.effect("sends its headers option with every call", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(Guarded, {
+        name: "comfy",
+        client: yield* guardedClient,
+        expose: ["GetSystemStats"],
+        headers: Effect.succeed(authorization)
+      })
+      yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"])
+      const [line] = yield* TestConsole.logLines
+      assert.isTrue(Predicate.isString(line) && String.includes("RTX 4090")(line))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("prints an error from the server's middleware like a declared one", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(Guarded, { name: "comfy", client: yield* guardedClient, expose: ["GetSystemStats"] })
+      const error = yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"]).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const [line] = yield* TestConsole.errorLines
+      assert.isTrue(Predicate.isString(line) && String.includes('"Unauthorized"')(line))
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A field that would become a flag the CLI already uses.
+class HelpRpcs extends RpcGroup.make(Rpc.make("Show", { payload: { help: Schema.String } })) {}
+
+layer(Layer.mergeAll(HelpRpcs.toLayer({ Show: () => Effect.void }), NodeServices.layer, TestConsole.layer))(
+  "RpcCli definitions",
+  (it) => {
+    it.effect("dies with a DefinitionError when a flag is reserved", () =>
+      Effect.gen(function* () {
+        const cli = RpcCli.make(HelpRpcs, {
+          name: "show",
+          client: yield* RpcTest.makeClient(HelpRpcs, { flatten: true }),
+          expose: ["Show"]
+        })
+        const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
+        assert.isTrue(Exit.isFailure(exit))
+        const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+        assert.instanceOf(error, RpcCli.DefinitionError)
+        assert.deepStrictEqual(error.problems, ['Show: field "help" would be --help, which the CLI reserves'])
+      }).pipe(Effect.scoped)
+    )
+  }
+)
+
+layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("streaming procedures", (it) => {
+  it.effect("print one line per element in the CLI", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(CountRpcs, { name: "count", client: yield* countClient, expose: ["Count"] })
+      yield* Command.runWith(cli, { version: "0.0.0" })(["count", "--to", "3"])
+      assert.deepStrictEqual(yield* TestConsole.logLines, ["1", "2", "3"])
+    }).pipe(Effect.scoped)
+  )
+})

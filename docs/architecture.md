@@ -214,8 +214,8 @@ The contract decides the operations; the client keeps its plain service API.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`).
-- `RpcCli`, `RpcMcp`: the generic adapters. They could later move to their own package, since they
-  work for any `RpcGroup`.
+- `RpcCli` (`effect-comfy/cli`), `RpcMcp` (`effect-comfy/mcp`): the generic adapters. They could
+  later move to their own package, since they work for any `RpcGroup`.
 - One binary, `comfy` in `apps/cli`, with `@effect/platform-node`: the derived subcommands, `run`,
   `mcp` and `serve`. It is a private workspace package for now, so the library keeps `effect` as
   its only peer dependency.
@@ -308,13 +308,16 @@ Workflow templates, saved workflows and a typed builder are designed in
 [workflows.md](workflows.md), and built (its steps 1 to 5), except shipping core node types as
 `effect-comfy/nodes`.
 
-Paths are under `packages/effect-comfy/` unless they start with `apps/`.
+Paths are under `packages/effect-comfy/` unless they start with `apps/`. The root modules are the
+`effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
+`effect-comfy/graph`).
 
 - `src/ComfyRpcs.ts`: 27 procedures (the table above, without `GetQueueRemaining`, plus
   `ListModelFolders`, `Run`, `WatchPrompt` and `QueueStatus`, and the template and saved
   workflow procedures in [workflows.md](workflows.md)), annotated with
   `OpenRpc.Description` and MCP hints. `QueuePrompt` and `Run` take an optional `promptId`, a
   lowercase UUID (`PromptId`).
+- `src/ComfyError.ts`: the errors the procedures declare.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages and the connection, as
   "How the handlers do it" describes.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket. `QueuePrompt`
@@ -322,14 +325,18 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`.
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
   and `/history/{id}` and post again only when the id is in neither.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's two layers and the host.
-- `src/Graph.ts`, `src/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
+- `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
+  editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
+  `Template`.
+- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
-- `apps/cli`: `comfy`, with the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
+- `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
+  module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (prints a made-up
   token unless `COMFY_HOST_TOKEN` sets one). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead.
-- `src/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
+- `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front true`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
   flags override its fields. A reserved flag (`json`, `help`, `version`, `wizard`, `completions`,
@@ -338,7 +345,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`.
   `Runtime.errorReported` to `false`. `headers` runs before every call. `RpcCli.subcommands` gives
   the same commands without a root, to sit beside hand-written ones. An error from the server's
   middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP).
-- `src/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in
+- `src/mcp/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in
   `expose` as MCP tools. A tool is named after its procedure tag, with any character outside
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
   one group). A name over 64 characters, two tools with one name, or an `expose` entry the group
@@ -351,25 +358,21 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`.
   them with `ComfyRpcs.middleware(...)`. `ComfyHandlers.layer` serves the guarded group too,
   because handlers are keyed by tag, and `RpcTest.makeClient` runs the middleware in-process, so
   the CLI and MCP don't go around it.
-- `test/FakeComfy.ts`: a fake ComfyUI on a real HTTP server, sending ComfyUI's WebSocket messages
-  in ComfyUI's order and shapes, and serving the host at `/rpc`.
+- `src/testing/FakeComfy.ts` (`effect-comfy/testing`): a fake ComfyUI on the caller's HTTP server,
+  sending ComfyUI's WebSocket messages in ComfyUI's order and shapes, and serving the host at
+  `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
   previews, a prompt another client queued), the reconnect, and the host with and without the
   token.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
   `serve` with a made-up and a configured token, `mcp` over stdio, and `Cli.layer` both ways.
-- `test/RpcSurfaces.test.ts`: against the fake ComfyUI, checks:
-  - the in-process client, a caller's prompt id, and the `PromptId` check;
-  - both retry cases (queued before the connection failed: one POST; lost in transit: a second
-    POST with the same id);
-  - the bearer token check in-process, through the CLI's `headers` and through MCP's;
-  - that `HideDefects` replaces a defect's message;
-  - the CLI (flags, `--json` with an override, declared error and its marker, `expose`, a reserved
-    flag);
-  - the MCP tools (listing, `expose`, hints, success, error result, a cleaned name, `{ value }`,
-    name clashes);
-  - a streaming procedure through the CLI (one line per element) and MCP (progress
-    notifications).
+- `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
+  `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
+  and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost
+  in transit: a second POST with the same id); the bearer token check in-process and through the
+  CLI's and MCP's `headers`; `HideDefects`; the CLI's flags, `--json`, declared errors, `expose`
+  and reserved flags; the MCP tools (listing, hints, results, cleaned names, clashes); and a
+  streaming procedure through both.
 
 Not built yet: the WebSocket client and `Run`, binary results in the CLI and MCP, the host and
 browser wiring, and the binaries.

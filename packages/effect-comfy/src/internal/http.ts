@@ -13,7 +13,7 @@ import {
   type UrlParams
 } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
-import { ComfyRequestError } from "../ComfySchema.ts"
+import { ComfyRequestError } from "../ComfyError.ts"
 
 /** A failed request as a `ComfyRequestError`, with the status when ComfyUI answered at all. */
 export const requestError = (cause: {

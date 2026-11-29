@@ -17,6 +17,12 @@ import {
 } from "../ComfySchema.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
 
+/**
+ * A saved or gallery workflow, in either format, read as a JSON object; the
+ * formats are told apart afterwards.
+ */
+export const AnyWorkflow = Schema.Record(Schema.String, Schema.Unknown)
+
 // -----------------------------------------------------------------------------
 // Prompts and the queue
 // -----------------------------------------------------------------------------

@@ -136,7 +136,7 @@ know which inputs are widgets and in what order, codegen to write types. So the 
 decoder from `/object_info` to a normalized form, used by all three:
 
 ```ts
-// packages/effect-comfy/src/NodeSpec.ts (sketch)
+// packages/effect-comfy/src/workflow/NodeSpec.ts (sketch)
 export type InputSpec =
   | { readonly _tag: "Link"; readonly types: ReadonlyArray<string> } // "*" for any
   | {
@@ -389,7 +389,7 @@ applies to its output unchanged.
 COMFYUI_URL=http://gpu:8188 comfy codegen --out src/comfy-nodes.ts
 comfy codegen --out src/comfy-nodes.ts --check        # fail if the server's nodes changed
 comfy codegen --out src/comfy-nodes.ts --module nodes --module comfyui-kjnodes
-comfy codegen --out test/nodes.ts --import ../src/index.ts   # where `Graph` comes from
+comfy codegen --out test/nodes.ts --import ../src/graph/index.ts   # where `Graph` comes from
 ```
 
 It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
@@ -401,6 +401,8 @@ custom node package's folder (`comfyui-kjnodes` for `custom_nodes.comfyui-kjnode
 
 ```ts
 // generated
+import { Graph } from "effect-comfy/graph"
+
 export const KSampler = Graph.node("KSampler", {
   inputs: {
     model: Graph.link("MODEL"),
@@ -511,7 +513,7 @@ Running a saved workflow, a gallery template or an editor-format file needs what
 `graphToPrompt` does, without a browser. It is a pure function:
 
 ```ts
-EditorWorkflow.toApi(editor, specs): Effect<Workflow, ConversionFailed>
+EditorWorkflow.toApi(editor, specs): Effect<ApiWorkflow, ConversionFailed>
 ```
 
 It needs `NodeSpec`s for every class in the file, and:
@@ -557,7 +559,7 @@ different graph; we refuse instead.
 **Testing.** Pairs of workflows, one in each format, covering each case above (control widgets,
 upload, Primitive, Reroute, mute, bypass, subgraph, nested subgraph, version 1 links,
 `widgets_values_named`), converted against the committed `/object_info` fixture and compared, plus
-one test per refusal. The pairs in `test/fixtures/editor.ts` are written by hand from the editor's
+one test per refusal. The pairs in `Samples` (`effect-comfy/testing`) are written by hand from the editor's
 behaviour; replacing them with Save and Export (API) of the same graphs from a real ComfyUI is
 still to do. The frontend's code and test fixtures are GPL-3.0 and comfy-cli's converter is GPL
 too, so we implement from their behaviour and make our own fixtures, without copying.
