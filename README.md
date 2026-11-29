@@ -27,6 +27,7 @@ bun run comfy move-workflow --from fox.json --to portraits/fox.json
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
+bun run comfy codegen --out src/nodes.ts         # the server's node classes, for Graph.build
 bun run comfy mcp                                # MCP tools over stdio
 bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
 bun run comfy serve                              # RPC host on ws://127.0.0.1:8189/rpc

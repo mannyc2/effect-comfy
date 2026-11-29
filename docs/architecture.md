@@ -300,8 +300,8 @@ Effect UI helper):
 ## What is built
 
 Workflow templates, saved workflows and a typed builder are designed in
-[workflows.md](workflows.md). Templates and saved workflows are built (its steps 1 to 4); the
-builder is not yet.
+[workflows.md](workflows.md), and built (its steps 1 to 5), except shipping core node types as
+`effect-comfy/nodes`.
 
 Paths are under `packages/effect-comfy/` unless they start with `apps/`.
 
@@ -317,8 +317,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`.
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
   and `/history/{id}` and post again only when the id is in neither.
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's two layers and the host.
+- `src/Graph.ts`, `src/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
+  (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` writes plain strings rather than using
+  Effect's `Codegen`, which is experimental.
 - `apps/cli`: `comfy`, with the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the output images saved), `comfy mcp` (stdio) and `comfy serve` (prints a made-up
+  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (prints a made-up
   token unless `COMFY_HOST_TOKEN` sets one). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead.
 - `src/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives

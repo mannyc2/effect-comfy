@@ -1,0 +1,165 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Array, Effect, Option, Record, Schema, String } from "effect"
+import { ComfyRpcs, NodeCodegen, NodeSpec } from "../src/index.ts"
+import { generatedFrom } from "./fixtures/nodes.ts"
+import { objectInfo } from "./fixtures/objectInfo.ts"
+
+// The fixture is known to decode; a failure there is a broken test, not a result.
+const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ComfyRpcs.NodeDefinition))(objectInfo).pipe(
+  Effect.map(NodeSpec.fromObjectInfo),
+  Effect.orDie
+)
+
+const spec = (classType: string, fields: Partial<NodeSpec.NodeSpec> = {}): NodeSpec.NodeSpec => ({
+  classType,
+  displayName: classType,
+  module: "nodes",
+  outputNode: false,
+  inputs: [],
+  hidden: [],
+  outputs: [],
+  ...fields
+})
+
+// The generated declaration of one class: the module puts a blank line between them.
+const declarationOf = (source: string, classType: string) =>
+  Option.getOrElse(
+    Array.findFirst(String.split("\n\n")(source), String.includes(`Graph.node("${classType}"`)),
+    () => ""
+  )
+
+describe("NodeCodegen", () => {
+  it.effect("wrote fixtures/nodes.ts, which the Graph tests use, from fixtures/objectInfo.ts", () =>
+    Effect.gen(function* () {
+      // If this fails after a change to the generator, write the module again
+      // with NodeCodegen.generate(specs, { importFrom: "../../src/index.ts", comfyui: "0.46.0" }).
+      const generated = NodeCodegen.generate(yield* specs, { importFrom: "../../src/index.ts", comfyui: "0.46.0" })
+      assert.deepStrictEqual(generatedFrom.hashes, generated.hashes)
+      assert.strictEqual(generatedFrom.comfyui, "0.46.0")
+    })
+  )
+
+  it.effect("writes links, values, fixed choices, server files and optional inputs", () =>
+    Effect.gen(function* () {
+      const { source } = NodeCodegen.generate(yield* specs)
+      assert.include(source, 'import { Graph } from "effect-comfy"')
+      assert.strictEqual(
+        declarationOf(source, "ImageScaleBy"),
+        `export const ImageScaleBy = Graph.node("ImageScaleBy", {
+  title: "Upscale Image By",
+  inputs: {
+    image: Graph.link("IMAGE"),
+    upscale_method: Graph.combo(["nearest-exact", "bilinear", "area"], { default: "bilinear" }),
+    scale_by: Graph.float({ default: 1, min: 0.01, max: 8 }),
+    mask: Graph.optional(Graph.link("MASK")),
+    sharpen: Graph.optional(Graph.boolean({ default: false }))
+  },
+  outputs: [["IMAGE", "IMAGE"]]
+})`
+      )
+      assert.include(
+        declarationOf(source, "KSampler"),
+        "seed: Graph.int({ default: 0, min: 0, max: 18446744073709552000, control: true })"
+      )
+      assert.include(declarationOf(source, "CheckpointLoaderSimple"), "ckpt_name: Graph.file()")
+      assert.include(declarationOf(source, "LoadImage"), 'image: Graph.file({ upload: "image" })')
+      assert.include(declarationOf(source, "ExampleDynamic"), 'values: Graph.dynamic("COMFY_AUTOGROW_V3")')
+      assert.include(declarationOf(source, "ExampleDynamic"), 'either: Graph.link("IMAGE", "MASK")')
+    })
+  )
+
+  it("gives a value shown as a socket no default, and repeated output names their slot", () => {
+    const { source } = NodeCodegen.generate({
+      Pick: spec("Pick", {
+        inputs: [
+          {
+            name: "count",
+            required: true,
+            forceInput: true,
+            spec: NodeSpec.InputSpec.cases.Int.make({ default: 3, control: false })
+          },
+          {
+            name: "extra key",
+            required: false,
+            forceInput: false,
+            spec: NodeSpec.InputSpec.cases.Opaque.make({ type: "WEIRD" })
+          }
+        ],
+        outputs: [
+          { name: "IMAGE", type: "IMAGE", isList: false },
+          { name: "IMAGE", type: "IMAGE", isList: false },
+          { name: "", type: "MASK", isList: false }
+        ]
+      })
+    })
+    assert.include(source, "count: Graph.int(),")
+    assert.include(source, '"extra key": Graph.optional(Graph.opaque("WEIRD"))')
+    assert.include(
+      source,
+      `outputs: [
+    ["IMAGE", "IMAGE"],
+    ["IMAGE_1", "IMAGE"],
+    ["MASK", "MASK"]
+  ]`
+    )
+  })
+
+  it("exports a class whose name cannot be one under another, and under its own name too", () => {
+    const { source } = NodeCodegen.generate({
+      "Image Save|pysssss": spec("Image Save|pysssss"),
+      Image_Save_pysssss: spec("Image_Save_pysssss"),
+      delete: spec("delete"),
+      Graph: spec("Graph")
+    })
+    assert.include(source, 'export const Image_Save_pysssss = Graph.node("Image_Save_pysssss"')
+    assert.include(source, 'export const Image_Save_pysssss2 = Graph.node("Image Save|pysssss"')
+    assert.include(source, 'export const delete2 = Graph.node("delete"')
+    assert.include(source, 'export const Graph2 = Graph.node("Graph"')
+    assert.include(
+      source,
+      `export {
+  Graph2 as "Graph",
+  delete2 as "delete",
+  Image_Save_pysssss2 as "Image Save|pysssss"
+}`
+    )
+  })
+
+  it.effect("reads back the hashes it records, however the module is formatted", () =>
+    Effect.gen(function* () {
+      const generated = NodeCodegen.generate({ ...(yield* specs), "Image Save|pysssss": spec("Image Save|pysssss") })
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
+      const oneLine = String.replaceAll(/\n\s*/g, " ")(generated.source)
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(oneLine), Option.some(generated.hashes))
+      assert.deepStrictEqual(NodeCodegen.recordedHashes("export const x = 1"), Option.none())
+    })
+  )
+
+  it("tells which classes changed, were added and were removed", () => {
+    const drift = NodeCodegen.drift(
+      { A: "00000001", B: "00000002", C: "00000003" },
+      { A: "00000001", B: "0000000f", D: "00000004" }
+    )
+    assert.deepStrictEqual(drift, { changed: ["B"], added: ["D"], removed: ["C"] })
+    assert.isFalse(NodeCodegen.isUpToDate(drift))
+    assert.isTrue(NodeCodegen.isUpToDate(NodeCodegen.drift({ A: "00000001" }, { A: "00000001" })))
+    assert.strictEqual(
+      new NodeCodegen.Outdated({ file: "nodes.ts", ...drift }).message,
+      "nodes.ts is out of date (changed: B; new on the server: D; gone from the server: C); run comfy codegen again"
+    )
+  })
+
+  it("keeps the classes of the modules named", () => {
+    const all = {
+      Core: spec("Core", { module: "nodes" }),
+      Extra: spec("Extra", { module: "comfy_extras.nodes_upscale_model" }),
+      Kj: spec("Kj", { module: "custom_nodes.comfyui-kjnodes" }),
+      Other: spec("Other", { module: "custom_nodes.comfyui-kjnodes-fork" })
+    }
+    assert.deepStrictEqual(Record.keys(NodeCodegen.selectModules(all, ["comfy_extras", "comfyui-kjnodes"])), [
+      "Extra",
+      "Kj"
+    ])
+    assert.deepStrictEqual(Record.keys(NodeCodegen.selectModules(all, [])), ["Core", "Extra", "Kj", "Other"])
+  })
+})

@@ -25,11 +25,13 @@ import {
   ComfyEvents,
   ComfyHandlers,
   ComfyRpcs,
+  Graph,
   RpcGuards,
   Template
 } from "../src/index.ts"
 import * as FakeComfy from "./FakeComfy.ts"
 import { txt2imgEditor } from "./fixtures/editor.ts"
+import * as Nodes from "./fixtures/nodes.ts"
 import { txt2img, upscale } from "./fixtures/workflows.ts"
 
 // Test fixtures only.
@@ -464,6 +466,21 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       assert.deepStrictEqual(problems, [
         { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
         { _tag: "UnknownName", name: "Prompt.text" }
+      ])
+    }).pipe(Effect.scoped)
+  )
+  it.effect("checks a workflow built with Graph like any other, ranges and server files included", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const built = Graph.build((graph) => {
+        const photo = graph.add(Nodes.LoadImage, { image: "bird.png" }, { title: "Photo" })
+        const scaled = graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: 100 })
+        graph.add(Nodes.SaveImage, { images: scaled, filename_prefix: "big" })
+      })
+      const problems = yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) }))
+      assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
+        '"1.image" (1.image): Expected "cat.png" | "dog.png"',
+        '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8'
       ])
     }).pipe(Effect.scoped)
   )

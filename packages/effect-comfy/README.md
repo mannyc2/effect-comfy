@@ -53,6 +53,25 @@ inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manag
 never replacing one unless asked to. `EditorWorkflow.toApi` converts the editor's format to the API format in your own code, given the
 classes' `NodeSpec`s.
 
+`Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
+from your server. The compiler checks every link and fixed choice; the server checks the rest when
+the workflow runs.
+
+```ts
+import * as Nodes from "./nodes.ts" // comfy codegen --out src/nodes.ts
+
+const workflow = Graph.build((graph) => {
+  const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+  const positive = graph.add(Nodes.CLIPTextEncode, { text: "a fox in the snow", clip: checkpoint.CLIP })
+  const negative = graph.add(Nodes.CLIPTextEncode, { text: "blurry", clip: checkpoint.CLIP })
+  const latent = graph.add(Nodes.EmptyLatentImage, { width: 768 })
+  const sampled = graph.add(Nodes.KSampler, { model: checkpoint.MODEL, positive, negative, latent_image: latent })
+  graph.add(Nodes.SaveImage, { images: graph.add(Nodes.VAEDecode, { samples: sampled, vae: checkpoint.VAE }) })
+})
+
+comfy("Run", { workflow })
+```
+
 `ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
 (`comfy serve`), so the code above does not change when ComfyUI moves behind a host.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can

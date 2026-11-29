@@ -324,6 +324,29 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("codegen writes the server's node classes, and --check fails once they change", () =>
+    Effect.gen(function* () {
+      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test reads and edits the generated file
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({})
+      const out = file("nodes.ts")
+      yield* comfy(["codegen", "--out", out, "--module", "nodes"])
+      const source = yield* fs.readFileString(out)
+      assert.include(source, 'export const KSampler = Graph.node("KSampler", {')
+      assert.include(source, 'comfyui: "0.3.40"')
+      assert.notInclude(source, "ExampleDynamic")
+      yield* comfy(["codegen", "--out", out, "--module", "nodes", "--check"])
+
+      yield* fs.writeFileString(out, String.replace(/KSampler: "[0-9a-f]{8}"/, 'KSampler: "00000000"')(source))
+      const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--check"]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.strictEqual(
+        Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")),
+        `${out} is out of date (changed: KSampler; new on the server: ExampleDynamic, ImageScaleBy); run comfy codegen again`
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run reads the workflow in a PNG and the settings beside it", () =>
     Effect.gen(function* () {
       const settings: Template.Settings = { params: { prompt: { input: "Positive.text" } } }

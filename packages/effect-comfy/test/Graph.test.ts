@@ -1,0 +1,139 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Graph } from "../src/index.ts"
+import * as Nodes from "./fixtures/nodes.ts"
+
+describe("Graph.build", () => {
+  it("builds the default workflow as Export (API) writes it", () => {
+    const workflow = Graph.build((graph) => {
+      const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "v1-5-pruned-emaonly.safetensors" })
+      const positive = graph.add(
+        Nodes.CLIPTextEncode,
+        { text: "a cat in a hat", clip: checkpoint.CLIP },
+        { title: "Positive" }
+      )
+      const negative = graph.add(Nodes.CLIPTextEncode, { text: "blurry", clip: checkpoint.CLIP }, { title: "Negative" })
+      const latent = graph.add(Nodes.EmptyLatentImage, {})
+      const sampled = graph.add(Nodes.KSampler, {
+        model: checkpoint.MODEL,
+        seed: 156680208700286,
+        positive,
+        negative,
+        latent_image: latent
+      })
+      graph.add(Nodes.SaveImage, { images: graph.add(Nodes.VAEDecode, { samples: sampled, vae: checkpoint.VAE }) })
+    })
+    // txt2img's nodes, numbered in the order they were added.
+    assert.deepStrictEqual(workflow, {
+      "1": {
+        class_type: "CheckpointLoaderSimple",
+        inputs: { ckpt_name: "v1-5-pruned-emaonly.safetensors" },
+        _meta: { title: "Load Checkpoint" }
+      },
+      "2": {
+        class_type: "CLIPTextEncode",
+        inputs: { text: "a cat in a hat", clip: ["1", 1] },
+        _meta: { title: "Positive" }
+      },
+      "3": { class_type: "CLIPTextEncode", inputs: { text: "blurry", clip: ["1", 1] }, _meta: { title: "Negative" } },
+      "4": {
+        class_type: "EmptyLatentImage",
+        inputs: { width: 512, height: 512, batch_size: 1 },
+        _meta: { title: "Empty Latent Image" }
+      },
+      "5": {
+        class_type: "KSampler",
+        inputs: {
+          seed: 156680208700286,
+          steps: 20,
+          cfg: 8,
+          sampler_name: "euler",
+          scheduler: "normal",
+          denoise: 1,
+          model: ["1", 0],
+          positive: ["2", 0],
+          negative: ["3", 0],
+          latent_image: ["4", 0]
+        },
+        _meta: { title: "KSampler" }
+      },
+      "6": { class_type: "VAEDecode", inputs: { samples: ["5", 0], vae: ["1", 2] }, _meta: { title: "VAE Decode" } },
+      "7": {
+        class_type: "SaveImage",
+        inputs: { filename_prefix: "ComfyUI", images: ["6", 0] },
+        _meta: { title: "Save Image" }
+      }
+    })
+  })
+
+  it("sends defaults for inputs left out or given as undefined, and leaves out optional ones without one", () => {
+    const workflow = Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: undefined, upscale_method: "area" })
+    })
+    assert.deepStrictEqual(workflow["2"], {
+      class_type: "ImageScaleBy",
+      inputs: { image: ["1", 0], upscale_method: "area", scale_by: 1, sharpen: false },
+      _meta: { title: "Upscale Image By" }
+    })
+  })
+
+  it("links any output to an input of type *, and either output to one of IMAGE,MASK", () => {
+    const workflow = Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      graph.add(Nodes.ExampleDynamic, {
+        either: photo.MASK,
+        anything: photo.IMAGE,
+        "values.value0": photo.IMAGE,
+        "values.value1": 3
+      })
+    })
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      either: ["1", 1],
+      anything: ["1", 0],
+      "values.value0": ["1", 0],
+      "values.value1": 3
+    })
+  })
+
+  it("adds a class without types by name, its outputs by slot", () => {
+    const workflow = Graph.build((graph) => {
+      const upscaled = graph.node("ImageUpscaleWithModel", { scale: 2 }, { title: "Upscale" })
+      graph.add(Nodes.SaveImage, { images: upscaled.output(0), filename_prefix: "big" })
+    })
+    assert.deepStrictEqual(workflow, {
+      "1": { class_type: "ImageUpscaleWithModel", inputs: { scale: 2 }, _meta: { title: "Upscale" } },
+      "2": {
+        class_type: "SaveImage",
+        inputs: { images: ["1", 0], filename_prefix: "big" },
+        _meta: { title: "Save Image" }
+      }
+    })
+  })
+
+  it("takes an output where a value goes", () => {
+    const workflow = Graph.build((graph) => {
+      const seed = graph.node("RandomSeed", {}).output(0)
+      graph.add(Nodes.EmptyLatentImage, { width: seed })
+    })
+    assert.deepStrictEqual(workflow["2"]?.inputs["width"], ["1", 0])
+  })
+})
+
+// Never run: each line is checked by the compiler.
+export const typeErrors = () =>
+  Graph.build((graph) => {
+    const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "model.safetensors" })
+    const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+    // @ts-expect-error a MODEL output does not go where CLIP goes
+    graph.add(Nodes.CLIPTextEncode, { text: "a cat", clip: checkpoint.MODEL })
+    // @ts-expect-error `text` has no default, so it must be given
+    graph.add(Nodes.CLIPTextEncode, { clip: checkpoint.CLIP })
+    // @ts-expect-error not one of the sampler names
+    graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, upscale_method: "lanczos" })
+    // @ts-expect-error a class with two outputs is not itself an output
+    graph.add(Nodes.ImageScaleBy, { image: photo })
+    // @ts-expect-error ImageScaleBy has no input called scale
+    graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale: 2 })
+    // @ts-expect-error a number does not go where text goes
+    graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: 1 })
+  })

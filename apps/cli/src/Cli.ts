@@ -15,6 +15,8 @@
  *   over stdio, plus one tool per workflow given (as `run` takes them),
  *   named after its file.
  * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
+ * - `comfy codegen --out <file>`: writes the server's node classes as a
+ *   module of `Graph` nodes; `--check` fails when the file is out of date.
  *
  * Where the calls go is configuration, read by `layer`:
  *
@@ -57,6 +59,8 @@ import {
   ComfyHost,
   ComfyRpcs,
   EditorWorkflow,
+  NodeCodegen,
+  NodeSpec,
   PngMetadata,
   RpcCli,
   RpcGuards,
@@ -431,6 +435,60 @@ const mcp = (version: string) =>
     })
   ).pipe(Command.withDescription("Serve ComfyUI as MCP tools over stdin and stdout."))
 
+const codegen = Command.make(
+  "codegen",
+  {
+    out: Flag.File("out").pipe(Flag.withDescription("The TypeScript file to write, or with --check to compare")),
+    check: Flag.Boolean("check").pipe(
+      Flag.withDescription("Write nothing; fail if the server's node classes no longer match the file"),
+      Flag.withDefault(false)
+    ),
+    module: Flag.String("module").pipe(
+      Flag.withDescription(
+        "Only the classes of this Python module or custom node, such as nodes, comfy_extras or comfyui-kjnodes; repeat for more"
+      ),
+      Flag.atLeast(0)
+    ),
+    importFrom: Flag.String("import").pipe(
+      Flag.withDescription("Where the file imports Graph from"),
+      Flag.withDefault("effect-comfy")
+    )
+  },
+  Effect.fnUntraced(
+    function* (input) {
+      const comfy = yield* ComfyClient.ComfyClient
+      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads and writes the generated file
+      const fs = yield* FileSystem.FileSystem
+      const definitions = yield* comfy("GetObjectInfo", {})
+      const { comfyui_version } = (yield* comfy("GetSystemStats", undefined)).system
+      const generated = NodeCodegen.generate(
+        NodeCodegen.selectModules(NodeSpec.fromObjectInfo(definitions), input.module),
+        {
+          importFrom: input.importFrom,
+          ...(comfyui_version === undefined ? {} : { comfyui: comfyui_version })
+        }
+      )
+      const classes = Record.size(generated.hashes)
+      if (!input.check) {
+        yield* fs.writeFileString(input.out, generated.source)
+        return yield* Console.error(`wrote ${classes} node classes to ${input.out}`)
+      }
+      const recorded = NodeCodegen.recordedHashes(yield* fs.readFileString(input.out))
+      const changes = NodeCodegen.drift(
+        Option.getOrElse(recorded, () => ({})),
+        generated.hashes
+      )
+      if (!NodeCodegen.isUpToDate(changes)) {
+        const outdated = new NodeCodegen.Outdated({ file: input.out, ...changes })
+        yield* Console.error(outdated.message)
+        return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+      }
+      return yield* Console.error(`${input.out} matches the server's ${classes} node classes`)
+    },
+    (effect) => printDeclaredError(effect, "codegen")
+  )
+).pipe(Command.withDescription("Write the server's node classes as TypeScript, for Graph.build."))
+
 /**
  * Where `comfy serve` listens.
  *
@@ -552,7 +610,8 @@ export const run =
             ...RpcCli.subcommands(ComfyHost.HostRpcs, { client, expose: commands }),
             runCommand,
             mcp(options.version),
-            serve(options.server)
+            serve(options.server),
+            codegen
           ])
         ),
         { version: options.version }
