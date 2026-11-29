@@ -138,7 +138,16 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   hand-picked set of its rules (`effect/*` in `.oxlintrc.json`): no `Effect.run*` or
   `ManagedRuntime.make` in tests, no mocks, fixed waits or lifecycle hooks in tests, no
   `throw`/`try`/silent catch-alls, no module-level mutable state, no unbounded concurrency or
-  retry. Its full preset is stricter (no comments, no ternaries); add more rules one at a time.
+  retry, no `Effect.Do`/`Effect.bind` and no directly nested `Effect.gen`. Its full preset is
+  stricter (no comments, no ternaries); add more rules one at a time.
+- The repo's own rules live in `scripts/lint/plugin.ts`, tested in `scripts/lint/plugin.test.ts`.
+  `effect-comfy/no-point-free` asks for a lambda, `Effect.map((x) => f(x))`, wherever a known
+  function would be passed point-free, `Effect.map(f)`, and forbids `flow`: a function passed
+  point-free gets every argument the caller passes and loses its generics. The arguments of
+  `pipe` stay point-free. Without types the rule cannot see every function (a call that returns
+  one, say), so write lambdas whether or not it complains.
+- Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
+  `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has
   `"diagnostics": false` so the same findings are not reported twice; the editor shows them through
   the oxlint extension.
