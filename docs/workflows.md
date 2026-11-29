@@ -463,17 +463,21 @@ version.
 
 ### Procedures over user data
 
-| Procedure        | Route                                          | Annotation      | Errors                               |
-| ---------------- | ---------------------------------------------- | --------------- | ------------------------------------ |
-| `ListWorkflows`  | `GET /v2/userdata?path=workflows`              | readonly        | `ComfyRequestError`                  |
-| `GetWorkflow`    | `GET /userdata/workflows%2F{path}`             | readonly        | `WorkflowNotFound`                   |
-| `SaveWorkflow`   | `POST /userdata/workflows%2F{path}?overwrite=` | not destructive | `WorkflowExists`                     |
-| `MoveWorkflow`   | `POST /userdata/.../move/...?overwrite=`       | destructive     | `WorkflowNotFound`, `WorkflowExists` |
-| `DeleteWorkflow` | `DELETE /userdata/workflows%2F{path}`          | destructive     | `WorkflowNotFound`                   |
+| Procedure        | Route                                          | Annotation  | Errors                               |
+| ---------------- | ---------------------------------------------- | ----------- | ------------------------------------ |
+| `ListWorkflows`  | `GET /v2/userdata?path=workflows`              | readonly    | `ComfyRequestError`                  |
+| `GetWorkflow`    | `GET /userdata/workflows%2F{path}`             | readonly    | `WorkflowNotFound`                   |
+| `SaveWorkflow`   | `POST /userdata/workflows%2F{path}?overwrite=` | destructive | `WorkflowExists`                     |
+| `MoveWorkflow`   | `POST /userdata/.../move/...?overwrite=`       | destructive | `WorkflowNotFound`, `WorkflowExists` |
+| `DeleteWorkflow` | `DELETE /userdata/workflows%2F{path}`          | destructive | `WorkflowNotFound`                   |
 
 - Paths are relative to `workflows/` and encoded as one segment (`/` as `%2F`, `%` as `%25`).
-  The handler refuses `..` and absolute paths before sending, so the error is ours and typed.
-- `SaveWorkflow` defaults to `overwrite: false`, and `MoveWorkflow` likewise.
+  `WorkflowPath` refuses `..`, absolute paths, files other than `.json`, and hidden files and
+  folders before anything is sent, so the error is ours and typed and the editor's own files
+  (its bookmarks in `.index.json`) are out of reach. `ListWorkflows` lists only paths it accepts.
+- `SaveWorkflow` and `MoveWorkflow` default to `overwrite: false`, where ComfyUI defaults to
+  `true`. Both are marked destructive because `overwrite: true` replaces a file; an MCP
+  annotation covers the whole tool, not one call. ComfyUI makes missing folders.
 - `GetWorkflow` returns the editor format, decoded with a loose `EditorWorkflow` schema
   (versions 0.4 and 1, unknown keys kept), and `SaveWorkflow` sends it back as JSON.
 - These are about workflows, not a general user-data API: the editor keeps settings and other
@@ -562,7 +566,7 @@ and save needs checking in a real editor **(inferred from the schema's `passthro
 3. **Saved workflows, read-only, and the converter.** `ListWorkflows`, `GetWorkflow`,
    `EditorWorkflow.toApi` with its fixture pairs, then the `Saved` and `Gallery` sources and
    `ListTemplates`. Done.
-4. **Saved workflow writes.** `SaveWorkflow`, `MoveWorkflow`, `DeleteWorkflow`.
+4. **Saved workflow writes.** `SaveWorkflow`, `MoveWorkflow`, `DeleteWorkflow`. Done.
 5. **`comfy codegen` and the builder,** on top of `NodeSpec` and the layer 1 check.
 
 The builder comes last, not second, for two reasons. It depends on everything in step 1 (it is

@@ -15,8 +15,9 @@
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400.
  * - anything else: the prompt succeeds.
  *
- * It also serves the user's saved workflows (`savedWorkflows`) and a template
- * gallery (`gallery`), as ComfyUI's user data and template routes do.
+ * It also keeps the user's saved workflows (starting with `savedWorkflows`),
+ * which the user data routes read and write as ComfyUI's do, and serves a
+ * template gallery (`gallery`).
  *
  * The same server also serves `ComfyHost` at `/rpc`, with the token `token`,
  * backed by a `ComfyConnection` to the fake itself.
@@ -193,6 +194,8 @@ export class Fake extends Context.Service<
     readonly hellos: Queue.Queue<string>
     /** The class of every `GET /object_info/{class}`, in order. */
     readonly classRequests: Ref.Ref<ReadonlyArray<string>>
+    /** The user's data files, by path in the user's folder (`workflows/a.json`). */
+    readonly files: Ref.Ref<Readonly<Record<string, unknown>>>
     /** The `comfy-user` header of each user data request, `""` when absent. */
     readonly users: Ref.Ref<ReadonlyArray<string>>
     /** The raw multipart body of the last upload. */
@@ -338,6 +341,7 @@ const FakeLayer = Layer.effectContext(
       posts,
       hellos: yield* Queue.unbounded<string>(),
       classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
+      files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
       users: yield* Ref.make<ReadonlyArray<string>>([]),
       upload: yield* Ref.make(""),
       release: released.open,
@@ -370,13 +374,33 @@ const recordUser = Effect.gen(function* () {
 
 // `GET /v2/userdata?path=workflows`: every file and folder under it, with
 // paths relative to the user's folder.
-const userFiles = Array.flatMap(Record.keys(savedWorkflows), (path) => {
-  const [folders, name] = Array.unappend(String.split(path, "/"))
-  return [
-    ...Array.map(folders, (folder) => ({ name: folder, path: `workflows/${folder}`, type: "directory" })),
-    { name, path: `workflows/${path}`, type: "file", size: 100, modified: savedAt }
-  ]
-})
+const listing = (files: Readonly<Record<string, unknown>>) =>
+  Array.flatMap(
+    Array.filter(Record.keys(files), (path) => String.startsWith("workflows/")(path)),
+    (path: string) => {
+      const [folders, name] = Array.unappend(String.split(path, "/"))
+      return [
+        ...Array.map(Array.drop(folders, 1), (folder) => ({
+          name: folder,
+          path: `workflows/${folder}`,
+          type: "directory"
+        })),
+        { name, path, type: "file", size: 100, modified: savedAt }
+      ]
+    }
+  )
+
+// What a write answers with `full_info=true`, `modified` in milliseconds.
+const fileInfo = (path: string) => json({ path, size: 100, modified: savedAt * 1000, created: savedAt * 1000 })
+
+// A user data path parameter, which the client sends as one encoded segment.
+const userPath = (name: "file" | "dest") =>
+  Effect.map(HttpRouter.params, (params) => decodeURIComponent(params[name] ?? ""))
+
+// ComfyUI overwrites unless told `overwrite=false`.
+const overwrites = Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.overwrite !== "false")
+
+const conflict = HttpServerResponse.text("File already exists", { status: 409 })
 
 const Routes = Layer.mergeAll(
   HttpRouter.add("GET", "/system_stats", json(systemStats)),
@@ -408,7 +432,8 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       yield* recordUser
       const params = yield* HttpServerRequest.ParsedSearchParams
-      return params.path === "workflows" ? json(userFiles) : json({ error: "not found" }, 404)
+      const files = yield* Ref.get((yield* Fake).files)
+      return params.path === "workflows" ? json(listing(files)) : json({ error: "not found" }, 404)
     })
   ),
   HttpRouter.add(
@@ -416,10 +441,58 @@ const Routes = Layer.mergeAll(
     "/userdata/:file",
     Effect.gen(function* () {
       yield* recordUser
-      const { file = "" } = yield* HttpRouter.params
-      const path = decodeURIComponent(file)
-      const saved = String.startsWith("workflows/")(path) ? savedWorkflows[String.slice(10)(path)] : undefined
-      return saved === undefined ? json({}, 404) : json(saved)
+      const path = yield* userPath("file")
+      const files = yield* Ref.get((yield* Fake).files)
+      return Option.match(Record.get(files, path), { onNone: () => json({}, 404), onSome: json })
+    })
+  ),
+  HttpRouter.add(
+    "POST",
+    "/userdata/:file",
+    Effect.gen(function* () {
+      yield* recordUser
+      const path = yield* userPath("file")
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const { files } = yield* Fake
+      if (!(yield* overwrites) && Record.has(yield* Ref.get(files), path)) {
+        return conflict
+      }
+      const body = yield* Effect.flatMap(request.text, Schema.decodeUnknownEffect(AnyJson)).pipe(Effect.orDie)
+      yield* Ref.update(files, Record.set(path, body))
+      return fileInfo(path)
+    })
+  ),
+  HttpRouter.add(
+    "POST",
+    "/userdata/:file/move/:dest",
+    Effect.gen(function* () {
+      yield* recordUser
+      const from = yield* userPath("file")
+      const to = yield* userPath("dest")
+      const { files } = yield* Fake
+      const current = yield* Ref.get(files)
+      if (!Record.has(current, from)) {
+        return json({}, 404)
+      }
+      if (!(yield* overwrites) && Record.has(current, to)) {
+        return conflict
+      }
+      yield* Ref.set(files, Record.set(Record.remove(current, from), to, current[from]))
+      return fileInfo(to)
+    })
+  ),
+  HttpRouter.add(
+    "DELETE",
+    "/userdata/:file",
+    Effect.gen(function* () {
+      yield* recordUser
+      const path = yield* userPath("file")
+      const { files } = yield* Fake
+      if (!Record.has(yield* Ref.get(files), path)) {
+        return json({}, 404)
+      }
+      yield* Ref.update(files, Record.remove(path))
+      return HttpServerResponse.empty({ status: 204 })
     })
   ),
   HttpRouter.add("GET", "/templates/index.json", json(gallery.index)),

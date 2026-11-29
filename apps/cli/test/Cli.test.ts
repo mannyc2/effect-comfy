@@ -309,12 +309,17 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("lists saved workflows and the gallery", () =>
+  it.effect("lists, saves, moves and deletes saved workflows, and lists the gallery", () =>
     Effect.gen(function* () {
+      yield* comfy(["save-workflow", "--path", "new.json", "--workflow", '{"nodes":[]}'])
+      yield* comfy(["move-workflow", "--from", "new.json", "--to", "kept/new.json"])
+      yield* comfy(["delete-workflow", "--path", "api/upscale.json"])
       yield* comfy(["list-workflows"])
       yield* comfy(["list-templates"])
-      const [workflows = "", templates = ""] = yield* stdoutLines
-      assert.include(workflows, "api/upscale.json")
+      const lines = yield* stdoutLines
+      const [workflows = "", templates = ""] = Array.takeRight(lines, 2)
+      assert.include(workflows, "kept/new.json")
+      assert.notInclude(workflows, "api/upscale.json")
       assert.include(templates, "scale-photo")
     }).pipe(Effect.scoped)
   )

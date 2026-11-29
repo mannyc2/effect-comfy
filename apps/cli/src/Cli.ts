@@ -94,6 +94,9 @@ export const commands = [
   "QueueStatus",
   "ListWorkflows",
   "GetWorkflow",
+  "SaveWorkflow",
+  "MoveWorkflow",
+  "DeleteWorkflow",
   "ListTemplates"
 ] as const satisfies ReadonlyArray<Tag>
 
@@ -125,6 +128,9 @@ export const tools = [
   "RunTemplate",
   "ListWorkflows",
   "GetWorkflow",
+  "SaveWorkflow",
+  "MoveWorkflow",
+  "DeleteWorkflow",
   "ListTemplates"
 ] as const satisfies ReadonlyArray<Tag>
 

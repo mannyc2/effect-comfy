@@ -113,6 +113,25 @@ export class WorkflowNotFound extends Schema.TaggedError<WorkflowNotFound, { rea
   }
 }
 
+/**
+ * A saved workflow already has this path, and the call did not ask to
+ * replace it.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class WorkflowExists extends Schema.TaggedError<WorkflowExists, { readonly brand: unique symbol }>()(
+  "WorkflowExists",
+  { path: Schema.String }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `A saved workflow is already at "${this.path}"; set overwrite to replace it`
+  }
+}
+
 // -----------------------------------------------------------------------------
 // Models
 // -----------------------------------------------------------------------------
@@ -355,14 +374,23 @@ const isRelativePath = Schema.makeFilter<string>(
     "a relative path such as portraits/fox.json, without empty, . or .. parts"
 )
 
+// The files the editor lists as workflows: `.json`, not hidden. It keeps its
+// own files, such as its bookmarks in `.index.json`, hidden in the same folder.
+const isWorkflowFile = Schema.makeFilter<string>(
+  (path) =>
+    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), String.startsWith("."))) ||
+    "a .json file, with no part starting with ."
+)
+
 /**
  * A saved workflow's path, relative to the `workflows` folder of the user's
- * data, such as `portraits/fox.json`.
+ * data, such as `portraits/fox.json`: a `.json` file, as the editor saves
+ * them, and not hidden, so the editor's own files are out of reach.
  *
  * @since 0.0.0
  * @category models
  */
-export const WorkflowPath = Schema.String.check(isRelativePath)
+export const WorkflowPath = Schema.String.check(isRelativePath, isWorkflowFile)
 
 /**
  * A saved workflow. `modified` is when its file last changed.
@@ -774,6 +802,12 @@ export const RunTemplate = Rpc.make("RunTemplate", {
   )
   .annotate(Tool.Destructive, false)
 
+const workflowPath = (description: string) => WorkflowPath.annotate({ description })
+
+const overwrite = Schema.optional(Schema.Boolean).annotate({
+  description: "Replace a workflow already at that path; when left out, a workflow there is an error"
+})
+
 /**
  * `GET /v2/userdata?path=workflows`, the workflow files only.
  *
@@ -794,12 +828,69 @@ export const ListWorkflows = Rpc.make("ListWorkflows", {
  * @category rpcs
  */
 export const GetWorkflow = Rpc.make("GetWorkflow", {
-  payload: { path: WorkflowPath.annotate({ description: "A path from ListWorkflows, such as portraits/fox.json" }) },
+  payload: { path: workflowPath("A path from ListWorkflows, such as portraits/fox.json") },
   success: EditorWorkflow.EditorWorkflow,
   error: Schema.Union([WorkflowNotFound, ComfyRequestError])
 })
   .annotate(OpenRpc.Description, "Read a workflow saved in ComfyUI, in the editor's format.")
   .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /userdata/workflows%2F{path}?overwrite=`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const SaveWorkflow = Rpc.make("SaveWorkflow", {
+  payload: {
+    path: workflowPath("Where to save it, such as portraits/fox.json; missing folders are made"),
+    workflow: EditorWorkflow.EditorWorkflow.annotate({
+      description: "The workflow in the editor's format, as GetWorkflow returns it"
+    }),
+    overwrite
+  },
+  success: WorkflowEntry,
+  error: Schema.Union([WorkflowExists, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Save a workflow in the editor's format where ComfyUI's workflow browser lists it. It replaces a saved workflow only when overwrite is true."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `POST /userdata/workflows%2F{from}/move/workflows%2F{to}?overwrite=`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const MoveWorkflow = Rpc.make("MoveWorkflow", {
+  payload: {
+    from: workflowPath("A path from ListWorkflows"),
+    to: workflowPath("The new path; missing folders are made"),
+    overwrite
+  },
+  success: WorkflowEntry,
+  error: Schema.Union([WorkflowNotFound, WorkflowExists, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Rename or move a saved workflow. It replaces a workflow at the new path only when overwrite is true."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `DELETE /userdata/workflows%2F{path}`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const DeleteWorkflow = Rpc.make("DeleteWorkflow", {
+  payload: { path: workflowPath("A path from ListWorkflows") },
+  error: Schema.Union([WorkflowNotFound, ComfyRequestError])
+})
+  .annotate(OpenRpc.Description, "Delete a saved workflow. It cannot be undone.")
+  .annotate(Tool.Destructive, true)
 
 /**
  * `GET /templates/index.json` and `GET /api/workflow_templates`.
@@ -881,5 +972,8 @@ export class ComfyRpcs extends RpcGroup.make(
   RunTemplate,
   ListWorkflows,
   GetWorkflow,
+  SaveWorkflow,
+  MoveWorkflow,
+  DeleteWorkflow,
   ListTemplates
 ) {}

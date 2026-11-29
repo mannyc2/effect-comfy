@@ -49,7 +49,8 @@ comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in th
 ```
 
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
-inputs. `EditorWorkflow.toApi` converts the editor's format to the API format in your own code, given the
+inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
+never replacing one unless asked to. `EditorWorkflow.toApi` converts the editor's format to the API format in your own code, given the
 classes' `NodeSpec`s.
 
 `ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`

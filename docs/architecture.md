@@ -299,13 +299,15 @@ Effect UI helper):
 
 ## What is built
 
-Workflow templates, a typed builder and saved workflows are designed in
-[workflows.md](workflows.md); none of that is built yet.
+Workflow templates, saved workflows and a typed builder are designed in
+[workflows.md](workflows.md). Templates and saved workflows are built (its steps 1 to 4); the
+builder is not yet.
 
 Paths are under `packages/effect-comfy/` unless they start with `apps/`.
 
-- `src/ComfyRpcs.ts`: 19 procedures (the table above, without `GetQueueRemaining`, plus
-  `ListModelFolders`, `Run`, `WatchPrompt` and `QueueStatus`), annotated with
+- `src/ComfyRpcs.ts`: 27 procedures (the table above, without `GetQueueRemaining`, plus
+  `ListModelFolders`, `Run`, `WatchPrompt` and `QueueStatus`, and the template and saved
+  workflow procedures in [workflows.md](workflows.md)), annotated with
   `OpenRpc.Description` and MCP hints. `QueuePrompt` and `Run` take an optional `promptId`, a
   lowercase UUID (`PromptId`).
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages and the connection, as

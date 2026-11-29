@@ -570,7 +570,6 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       assert.deepStrictEqual(editor.extra, { "effect-comfy": FakeComfy.savedSettings })
       const missing = yield* Effect.flip(comfy("GetWorkflow", { path: "missing.json" }))
       assert.deepStrictEqual(missing, new ComfyRpcs.WorkflowNotFound({ path: "missing.json" }))
-      assert.isFalse(Schema.is(ComfyRpcs.WorkflowPath)("../secrets.json"))
     }).pipe(Effect.scoped)
   )
 
@@ -623,6 +622,52 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       assert.include(expectError(ComfyRpcs.ComfyRequestError, unknown).message, 'no workflow named "nope"')
     }).pipe(Effect.scoped)
   )
+
+  it.effect("saves a workflow, refusing to replace one unless asked", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const { files } = yield* FakeComfy.Fake
+      const original = yield* comfy("GetWorkflow", { path: "txt2img.json" })
+      const entry = yield* comfy("SaveWorkflow", { path: "copies/fox.json", workflow: original })
+      assert.strictEqual(entry.path, "copies/fox.json")
+      assert.deepStrictEqual(Record.get(yield* Ref.get(files), "workflows/copies/fox.json"), Option.some(original))
+
+      const taken = yield* Effect.flip(comfy("SaveWorkflow", { path: "copies/fox.json", workflow: { nodes: [] } }))
+      assert.deepStrictEqual(taken, new ComfyRpcs.WorkflowExists({ path: "copies/fox.json" }))
+      yield* comfy("SaveWorkflow", { path: "copies/fox.json", workflow: { nodes: [] }, overwrite: true })
+      assert.deepStrictEqual(yield* comfy("GetWorkflow", { path: "copies/fox.json" }), { nodes: [] })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("moves and deletes saved workflows", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const moved = yield* comfy("MoveWorkflow", { from: "txt2img.json", to: "archive/txt2img.json" })
+      assert.strictEqual(moved.path, "archive/txt2img.json")
+      const paths = Array.map(yield* comfy("ListWorkflows", undefined), (entry) => entry.path)
+      assert.deepStrictEqual(paths, ["api/upscale.json", "archive/txt2img.json"])
+
+      const taken = yield* Effect.flip(comfy("MoveWorkflow", { from: "archive/txt2img.json", to: "api/upscale.json" }))
+      assert.deepStrictEqual(taken, new ComfyRpcs.WorkflowExists({ path: "api/upscale.json" }))
+      const gone = yield* Effect.flip(comfy("MoveWorkflow", { from: "txt2img.json", to: "b.json" }))
+      assert.deepStrictEqual(gone, new ComfyRpcs.WorkflowNotFound({ path: "txt2img.json" }))
+
+      yield* comfy("DeleteWorkflow", { path: "archive/txt2img.json" })
+      const deleted = yield* Effect.flip(comfy("GetWorkflow", { path: "archive/txt2img.json" }))
+      assert.deepStrictEqual(deleted, new ComfyRpcs.WorkflowNotFound({ path: "archive/txt2img.json" }))
+      const again = yield* Effect.flip(comfy("DeleteWorkflow", { path: "archive/txt2img.json" }))
+      assert.deepStrictEqual(again, new ComfyRpcs.WorkflowNotFound({ path: "archive/txt2img.json" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it("names only workflow files, keeping the editor's hidden files out of reach", () => {
+    const isPath = Schema.is(ComfyRpcs.WorkflowPath)
+    assert.isTrue(isPath("portraits/fox.json"))
+    assert.isFalse(isPath("../secrets.json"))
+    assert.isFalse(isPath(".index.json"))
+    assert.isFalse(isPath(".hidden/fox.json"))
+    assert.isFalse(isPath("notes.txt"))
+  })
 
   it.effect("names the user on every request when one is set", () =>
     Effect.gen(function* () {

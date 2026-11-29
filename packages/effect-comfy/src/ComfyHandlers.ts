@@ -67,7 +67,9 @@ import {
   type Upload,
   Workflow,
   type WorkflowEntry,
-  WorkflowNotFound
+  WorkflowExists,
+  WorkflowNotFound,
+  WorkflowPath
 } from "./ComfyRpcs.ts"
 import * as EditorWorkflow from "./EditorWorkflow.ts"
 import { secureRandom } from "./internal/random.ts"
@@ -286,22 +288,40 @@ const SPEC_CAPACITY = 4096
 const uploadedName = (ref: typeof ImageRef.Type) =>
   ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
 
-// Where the editor saves workflows in a user's folder, and the file it keeps
-// its bookmarks in there.
+// Where the editor saves workflows in a user's folder.
 const WORKFLOWS = "workflows/"
-const BOOKMARKS = ".index.json"
 
-const toWorkflowEntry = (file: typeof RawUserFile.Type): Result.Result<typeof WorkflowEntry.Type, void> =>
-  file.type === "file" &&
-  String.startsWith(WORKFLOWS)(file.path) &&
-  String.endsWith(".json")(file.name) &&
-  file.name !== BOOKMARKS
+const isWorkflowPath = Schema.is(WorkflowPath)
+
+// The files a `WorkflowPath` can name, so every path listed can be read,
+// moved and deleted: no folders, the editor's hidden files, or other files.
+const toWorkflowEntry = (file: typeof RawUserFile.Type): Result.Result<typeof WorkflowEntry.Type, void> => {
+  const path = String.slice(WORKFLOWS.length)(file.path)
+  return file.type === "file" && String.startsWith(WORKFLOWS)(file.path) && isWorkflowPath(path)
     ? Result.succeed({
-        path: String.slice(WORKFLOWS.length)(file.path),
+        path,
         size: file.size,
         modified: file.modified === undefined ? undefined : DateTime.makeUnsafe(Math.round(file.modified * 1000))
       })
     : Result.failVoid
+}
+
+// ComfyUI's own default is to overwrite; ours is not to.
+const writeParams = (overwrite: boolean | undefined) => ({
+  overwrite: overwrite === true ? "true" : "false",
+  full_info: "true"
+})
+
+// What `POST /userdata/...?full_info=true` answers, `modified` in milliseconds.
+const RawFileInfo = Schema.Struct({ size: Schema.Finite, modified: Schema.Finite })
+
+const savedEntry =
+  (path: string) =>
+  (info: typeof RawFileInfo.Type): typeof WorkflowEntry.Type => ({
+    path,
+    size: info.size,
+    modified: DateTime.makeUnsafe(info.modified)
+  })
 
 const toGalleryEntries = (
   index: typeof RawGalleryIndex.Type,
@@ -316,6 +336,14 @@ const toGalleryEntries = (
 const userFile = (path: string) => `/userdata/${encodeURIComponent(path)}`
 
 const isNotFound = (error: ComfyRequestError) => error.status === 404
+
+// Replaces a failed request with the error its status stands for.
+const errorByStatus =
+  <E>(errors: Readonly<Partial<Record<number, () => E>>>) =>
+  (error: ComfyRequestError): Effect.Effect<never, ComfyRequestError | E> => {
+    const make = error.status === undefined ? undefined : errors[error.status]
+    return Effect.fail(make === undefined ? error : make())
+  }
 
 // Drops the events already buffered.
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
@@ -658,6 +686,52 @@ export const layer: Layer.Layer<
         Effect.catchIf(isNotFound, () => Effect.fail(new WorkflowNotFound({ path })))
       )
 
+    const saveWorkflow = (payload: {
+      readonly path: string
+      readonly workflow: EditorWorkflow.EditorWorkflow
+      readonly overwrite?: boolean | undefined
+    }) =>
+      execute(
+        HttpClientRequest.bodyJsonUnsafe(
+          HttpClientRequest.post(userFile(`${WORKFLOWS}${payload.path}`), {
+            urlParams: writeParams(payload.overwrite)
+          }),
+          payload.workflow
+        )
+      ).pipe(
+        Effect.flatMap(decodeJson(RawFileInfo)),
+        Effect.map(savedEntry(payload.path)),
+        Effect.catchTag("ComfyRequestError", errorByStatus({ 409: () => new WorkflowExists({ path: payload.path }) }))
+      )
+
+    const moveWorkflow = (payload: {
+      readonly from: string
+      readonly to: string
+      readonly overwrite?: boolean | undefined
+    }) =>
+      execute(
+        HttpClientRequest.post(
+          `${userFile(`${WORKFLOWS}${payload.from}`)}/move/${encodeURIComponent(`${WORKFLOWS}${payload.to}`)}`,
+          { urlParams: writeParams(payload.overwrite) }
+        )
+      ).pipe(
+        Effect.flatMap(decodeJson(RawFileInfo)),
+        Effect.map(savedEntry(payload.to)),
+        Effect.catchTag(
+          "ComfyRequestError",
+          errorByStatus<WorkflowNotFound | WorkflowExists>({
+            404: () => new WorkflowNotFound({ path: payload.from }),
+            409: () => new WorkflowExists({ path: payload.to })
+          })
+        )
+      )
+
+    const deleteWorkflow = (path: string) =>
+      execute(HttpClientRequest.delete(userFile(`${WORKFLOWS}${path}`))).pipe(
+        Effect.asVoid,
+        Effect.catchTag("ComfyRequestError", errorByStatus({ 404: () => new WorkflowNotFound({ path }) }))
+      )
+
     const readGallery = (name: string, module: string | undefined) =>
       getJson(
         module === undefined
@@ -823,6 +897,9 @@ export const layer: Layer.Layer<
       RunTemplate: runTemplate,
       ListWorkflows: () => listWorkflows,
       GetWorkflow: ({ path }) => readWorkflow(path, EditorWorkflow.EditorWorkflow),
+      SaveWorkflow: saveWorkflow,
+      MoveWorkflow: moveWorkflow,
+      DeleteWorkflow: ({ path }) => deleteWorkflow(path),
       ListTemplates: () => listTemplates
     })
   })
