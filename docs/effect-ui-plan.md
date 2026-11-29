@@ -215,6 +215,14 @@ Decision: **write the first queries by hand, and add the helper once three of th
 (the repo's "when a pattern shows up twice" rule, applied to boilerplate). The helper stays small
 on purpose: if Effect UI ships its own RPC integration, we delete it.
 
+Prior art: Alchemy's `@alchemy.run/domain/EffectUI` already derives one `Command.Service` per
+command, one query per query and one `Query.StreamService` per view from an API definition, with
+per-command `invalidates`, `optimistic` and `writes` options in one config object. When we write
+the helper, copy that shape (see "What we take from Alchemy" in
+[architecture.md](architecture.md#what-we-take-from-alchemy)). It pins a different Effect UI snapshot
+(`9d672ab`) from the commit this plan read; compare the two before the spike. Its paged queries use
+`Query.InfiniteService`, which our commit also has and which fits `/history` paging.
+
 ## Repository layout
 
 The full layout is in [repo-layout.md](repo-layout.md). For the apps it means: the library in

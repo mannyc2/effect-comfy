@@ -204,6 +204,87 @@ The PoC takes one shortcut: `ComfyHandlers` calls ComfyUI with `HttpClient` dire
 `ComfyClient` is still the placeholder from the foundation PR. Moving that code into
 `ComfyClient.layer` is the first step of the real client.
 
+## What we take from Alchemy
+
+Sources: `alchemy` 2.0.0-beta.87 (already our release tool, so its source is in `node_modules`)
+and `alchemy-run/alchemy` at `449ba5c` (November 28, 2026): the `apis/` and `domain/` docs, and
+`packages/domain/src/{Api,Cli,Ai,Http,EffectUI}.ts`.
+
+**What Alchemy does.** It has three ways to call a service. Plain functions that return an `Effect`
+or `Stream` serve internal calls, typed by the class and with no schema. Effect RPC (`RpcGroup`)
+serves trust boundaries with TypeScript callers. Effect `HttpApi` serves everyone else. Both
+schema'd kinds compile to an `HttpEffect` (`RpcServer.toHttpEffect`, `HttpRouter.toHttpEffect`)
+that the host returns as its `fetch`. A host is the only file that names a platform; the schema,
+domain types, handlers and client files don't. `@alchemy.run/domain` is the closest thing to our
+design. A `Domain.Api` lists what one kind of client may reach, and from that one value it derives a
+typed client (HTTP, WebSocket or in-process), `toCli`, `toToolkit` and `toMcp`, `toHttpApi` with an
+OpenAPI document, and `DomainEffectUI.make`, all on `effect/rpc`. That is our "one contract, many
+surfaces" idea, built by a team shipping it, so the direction holds. The details below are where
+it is ahead of our PoC.
+
+**Borrow:**
+
+1. **An `expose` list per surface.** `toCli`, `toMcp` and `toHttpApi` publish only the calls you
+   list, and naming a call the API lacks is a type error. Our adapters publish every procedure.
+   `RpcMcp.layer` should take an `expose` list before the contract grows `Interrupt`, `Free` or
+   `DeleteHistory`, so an agent gets those only on purpose. Alchemy also gives each audience its own
+   API over one model (customer and support). For us that is a smaller `RpcGroup` per audience,
+   once the host has auth.
+2. **Per-call `headers` on the adapters.** Each adapter takes an `Effect` that builds the headers
+   for every call. A CLI reads a token from config. The MCP tools default to the headers of the
+   current `HttpServerRequest`, so an MCP client's token reaches the host's auth middleware. This
+   is the client half of the `RpcMiddleware` auth noted under Caveats.
+3. **In-process calls still run the middleware.** `clientInProcess` serves the API in the same
+   process with every entry's middleware. A trusted caller, like a webhook, provides its own
+   middleware layer to that client only. Our in-process CLI and MCP should go through the host's
+   middleware, not around it.
+4. **CLI details.**
+   - `--json` takes the whole payload, and flags override its fields.
+   - The CLI refuses at build time a field whose flag is reserved (`json`, `help`, `version`,
+     `wizard`, `completions`, `log-level`) or two fields that kebab-case to the same flag.
+   - A rejection goes to stderr and exits 1 through an error whose `Runtime.errorReported` marker
+     is `false`, so `runMain` doesn't print it a second time. Our `ProcedureFailed` should do the
+     same.
+5. **MCP details.**
+   - Tool names are `<api>_<name>_<op>`, limited to `[A-Za-z0-9_-]`. A name over 64 characters, or
+     a duplicate, fails the layer.
+   - A success that isn't an object comes back as `{ value }`, because MCP's structured output must
+     be an object. `GetQueue` and the model lists will need this.
+   - Hints come from the kind of call: reads are read-only and idempotent, writes destructive. We
+     annotate each procedure by hand, which is fine while the contract is small.
+   - Alchemy leaves streams out of the tools. We keep progress notifications, because `Run` is the
+     operation people want.
+6. **Retry-safe writes.** A Domain command carries a client-made id, and a failure whose outcome is
+   unknown returns that id so the retry can't apply the write twice. ComfyUI's `POST /prompt` now
+   takes a client-chosen `prompt_id` (a lowercase UUID, in `server.py` on ComfyUI's main branch).
+   So `QueuePrompt` should take an optional `promptId` that the client fills from `Random`. After
+   an unknown outcome, look for that id in the queue and history before posting again.
+7. **No error text on the wire.** Alchemy's `Http.safeHttpEffect` answers a failure with Effect's
+   `causeResponse` and logs the cause on the server. Effect RPC encodes a defect's name and
+   message to the caller (`Schema.Defect`, no stack by default). A host reachable beyond
+   localhost should give its procedures a defect schema that drops the message, or catch defects
+   in middleware.
+8. **The Effect UI adapter's shape**, for the helper that [effect-ui-plan.md](effect-ui-plan.md)
+   defers: services derived per call, with per-command `invalidates`, `optimistic` and `writes` in
+   one config object.
+
+**Leave:**
+
+- **Schemaless RPC.** It suits calls between services you deploy together. Our handlers sit on
+  ComfyUI, an external server whose answers we parse anyway, and a schema decode costs nothing
+  next to an image generation.
+- **`toHttpApi` for now.** `OpenRpc.fromRpcGroup` already describes the contract for non-TypeScript
+  clients, and ComfyUI has its own REST API. Derive an `HttpApi` (errors with `httpApiStatus`) only
+  when someone needs `curl`-friendly endpoints.
+- **Alchemy's own wire protocol** (`/__rpc__/` and the envelopes in its `Rpc.ts`). It belongs to
+  its bindings; we use Effect RPC's.
+- **Its hosts** (Worker and Lambda classes, the Construction phase). Our host is a long-running
+  Node or Bun process. Alchemy stays the release tool, though it could deploy the host to Fly,
+  Railway or Hetzner later.
+- **A dependency on `@alchemy.run/domain`.** Its API sits over a domain-driven model (commands,
+  aggregates, views), not an arbitrary `RpcGroup`, and it is in beta. Its `Cli.ts` and `Ai.ts`
+  are good references for our adapters (Apache-2.0).
+
 ## Proof of concept
 
 All paths are under `packages/effect-comfy/`.
