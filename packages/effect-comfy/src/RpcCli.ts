@@ -39,7 +39,6 @@ import {
   Effect,
   Option,
   Record,
-  pipe,
   Result,
   Runtime,
   Schema,
@@ -133,12 +132,8 @@ export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequire
   }
 }
 
-/**
- * @since 0.0.0
- * @category utils
- */
-export const kebabCase = (name: string): string =>
-  pipe(name, String.replace(/([a-z0-9])([A-Z])/g, "$1-$2"), String.replace(/[_\s]+/g, "-"), String.toLowerCase)
+// Command and flag names: `GetSystemStats` is `get-system-stats`, `promptId` is `--prompt-id`.
+const kebabCase = String.kebabCase
 
 const isPlainLeaf = (ast: SchemaAST.AST): boolean =>
   SchemaAST.isString(ast) ||
