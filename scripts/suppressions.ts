@@ -8,7 +8,6 @@
  *
  *   node scripts/suppressions.ts [--write]
  */
-/* oxlint-disable effecttsgo/unstable-api-usage -- FileSystem, Path and Stdio read the sources and write the ledger */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Array, Console, Effect, FileSystem, Order, Path, Result, Stdio, String } from "effect"
 

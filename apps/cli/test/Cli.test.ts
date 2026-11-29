@@ -68,9 +68,7 @@ const decodeToolsListed = Schema.decodeUnknownOption(ToolsListed)
 
 /** Writes files in a temporary directory, which also takes the outputs. */
 const writeFiles = Effect.fnUntraced(function* (files: Record<string, string | Uint8Array>) {
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test writes workflow files
   const fs = yield* FileSystem.FileSystem
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test writes workflow files
   const path = yield* Path.Path
   const directory = yield* fs.makeTempDirectoryScoped()
   yield* Effect.forEach(
@@ -166,7 +164,6 @@ const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, requ
   const stdin = Stream.fromIterable(
     yield* Effect.forEach(messages, (message) => Effect.map(toJson(message), (line) => `${line}\n`))
   ).pipe(Stream.encodeText, Stream.concat(Stream.never))
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the MCP server's stdin and stdout
   const stdio = Stdio.make({
     args: Effect.succeed([]),
     stdin,
@@ -176,10 +173,7 @@ const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, requ
       ),
     stderr: () => Sink.drain
   })
-  const fiber = yield* Effect.forkScoped(
-    // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the MCP server's stdin and stdout
-    comfy(args).pipe(Effect.provideService(Stdio.Stdio, stdio))
-  )
+  const fiber = yield* Effect.forkScoped(comfy(args).pipe(Effect.provideService(Stdio.Stdio, stdio)))
   const answer = yield* Stream.fromQueue(output).pipe(
     Stream.splitLines,
     Stream.filter((line) => String.includes(`"id":2`)(line)),
@@ -206,9 +200,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const events = yield* Effect.forEach(yield* stdoutLines, (line) => parseEvent(line))
       assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(events.at(-1)))
       assert.isTrue(Array.some(events, ComfySchema.RunEvent.guards.Progress))
-      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads the saved image
       const fs = yield* FileSystem.FileSystem
-      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads the saved image
       const path = yield* Path.Path
       const saved = path.join(directory, FakeComfy.outputImage.filename)
       assert.deepStrictEqual(yield* fs.readFile(saved), FakeComfy.imageBytes)
@@ -326,7 +318,6 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("codegen writes the server's node classes, and --check fails once they change", () =>
     Effect.gen(function* () {
-      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the test reads and edits the generated file
       const fs = yield* FileSystem.FileSystem
       const { file } = yield* writeFiles({})
       const out = file("nodes.ts")

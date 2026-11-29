@@ -46,6 +46,10 @@
           "effect/testing",
           "effect/Graph",
           "effect/Arbitrary",
+          "effect/FileSystem",
+          "effect/Path",
+          "effect/PlatformError",
+          "effect/Stdio",
           "@effect/platform-node"
         ],
         "allowedExperimentalApis": ["effect/Codegen"]

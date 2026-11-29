@@ -25,7 +25,6 @@ const Platform = Layer.mergeAll(
 
 const comfy = Cli.run({ version, server: ({ port, host }) => NodeHttpServer.layer(createServer, { port, host }) })
 
-// oxlint-disable-next-line effecttsgo/unstable-api-usage -- Stdio holds the process arguments
 Stdio.Stdio.pipe(
   Effect.flatMap((stdio) => stdio.args),
   Effect.flatMap(comfy),

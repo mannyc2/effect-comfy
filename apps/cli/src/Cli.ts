@@ -227,9 +227,7 @@ const images = (outputs: Readonly<Record<string, ComfySchema.NodeOutput>>) =>
  * which `run` can queue as it is.
  */
 const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFile: Option.Option<string>) {
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads the workflow and its settings
   const fs = yield* FileSystem.FileSystem
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- finds the settings beside the workflow
   const path = yield* Path.Path
   const readSettings = (file: Option.Option<string>) =>
     Option.match(file, {
@@ -328,9 +326,7 @@ const runCommand = Command.make(
   },
   Effect.fnUntraced(function* (input) {
     const comfy = yield* ComfyClient.ComfyClient
-    // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads uploads and saves the images
     const fs = yield* FileSystem.FileSystem
-    // oxlint-disable-next-line effecttsgo/unstable-api-usage -- names uploads and saved images
     const path = yield* Path.Path
 
     const { api, settings, source } = yield* readTemplate(input.workflow, input.settings)
@@ -449,7 +445,6 @@ const codegen = Command.make(
   Effect.fnUntraced(
     function* (input) {
       const comfy = yield* ComfyClient.ComfyClient
-      // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads and writes the generated file
       const fs = yield* FileSystem.FileSystem
       const definitions = yield* comfy("GetObjectInfo", {})
       const { comfyui_version } = (yield* comfy("GetSystemStats", undefined)).system
@@ -555,7 +550,6 @@ export type Failure<E> =
   | CliError.CliError
   | Config.ConfigError
   | Cause.IllegalArgumentError
-  // oxlint-disable-next-line effecttsgo/unstable-api-usage -- what saving an image with --out can fail with
   | PlatformError.PlatformError
   | Schema.SchemaError
   | RpcClientError.RpcClientError
