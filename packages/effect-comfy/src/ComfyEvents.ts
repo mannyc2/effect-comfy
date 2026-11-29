@@ -21,6 +21,7 @@
  */
 import { Option, Predicate, Schema, SchemaGetter } from "effect"
 import { NodeOutput, PromptId } from "./ComfySchema.ts"
+import { NullAsMissing } from "./internal/nullAsMissing.ts"
 
 /**
  * @since 0.0.0
@@ -79,8 +80,6 @@ export const featureFlags = '{"type":"feature_flags","data":{"supports_preview_m
 
 // The exception type of an `ExecutionBlocker`'s message, which does not end the run.
 const BLOCKED = "ExecutionBlocked"
-
-const orUndefined = (value: string | null | undefined): string | undefined => value ?? undefined
 
 // One kind of text message, `{ type, data }`, decoded into its `ServerEvent`.
 // Events are only read from ComfyUI, never sent, so encoding is forbidden.
@@ -145,8 +144,8 @@ const TextFrame = Schema.fromJsonString(
       "execution_error",
       Schema.Struct({
         prompt_id: PromptId,
-        node_id: Schema.optional(Schema.NullOr(Schema.String)),
-        node_type: Schema.optional(Schema.NullOr(Schema.String)),
+        node_id: NullAsMissing(Schema.String),
+        node_type: NullAsMissing(Schema.String),
         exception_type: Schema.String,
         exception_message: Schema.String
       }),
@@ -154,23 +153,22 @@ const TextFrame = Schema.fromJsonString(
         data.exception_type === BLOCKED
           ? ServerEvent.cases.ExecutionBlocked.make({
               promptId: data.prompt_id,
-              nodeId: orUndefined(data.node_id),
-              nodeType: orUndefined(data.node_type),
+              nodeId: data.node_id,
+              nodeType: data.node_type,
               message: data.exception_message
             })
           : ServerEvent.cases.ExecutionError.make({
               promptId: data.prompt_id,
-              nodeId: orUndefined(data.node_id),
-              nodeType: orUndefined(data.node_type),
+              nodeId: data.node_id,
+              nodeType: data.node_type,
               exceptionType: data.exception_type,
               message: data.exception_message
             })
     ),
     message(
       "execution_interrupted",
-      Schema.Struct({ prompt_id: PromptId, node_id: Schema.optional(Schema.NullOr(Schema.String)) }),
-      (data) =>
-        ServerEvent.cases.ExecutionInterrupted.make({ promptId: data.prompt_id, nodeId: orUndefined(data.node_id) })
+      Schema.Struct({ prompt_id: PromptId, node_id: NullAsMissing(Schema.String) }),
+      (data) => ServerEvent.cases.ExecutionInterrupted.make({ promptId: data.prompt_id, nodeId: data.node_id })
     )
   ])
 )

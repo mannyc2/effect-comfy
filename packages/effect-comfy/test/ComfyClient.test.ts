@@ -219,6 +219,20 @@ function describeDecode() {
         assert.isTrue(Option.isSome(event) && ComfyEvents.ServerEvent.guards.ExecutionBlocked(event.value))
       })
     )
+
+    it.effect("reads a null node id as no node id", () =>
+      Effect.sync(() => {
+        const event = ComfyEvents.decodeFrame(
+          toJson({ type: "execution_interrupted", data: { prompt_id: "p", node_id: null } })
+        )
+        assert.deepStrictEqual(
+          event,
+          Option.some(
+            ComfyEvents.ServerEvent.cases.ExecutionInterrupted.make({ promptId: promptIdOf("p"), nodeId: undefined })
+          )
+        )
+      })
+    )
   })
 }
 

@@ -14,6 +14,7 @@
  */
 import { Array, Match, Option, Predicate, Record, Schema, String } from "effect"
 import type { NodeDefinition } from "./ComfySchema.ts"
+import { NullAsMissing } from "./internal/nullAsMissing.ts"
 
 // -----------------------------------------------------------------------------
 // Models
@@ -160,24 +161,22 @@ export type NodeSpec = typeof NodeSpec.Type
 // Reading ComfyUI's definitions
 // -----------------------------------------------------------------------------
 
-const Nullable = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema))
-
 const RawOptions = Schema.Struct({
   default: Schema.optional(Schema.Unknown),
-  min: Nullable(Schema.Finite),
-  max: Nullable(Schema.Finite),
-  step: Nullable(Schema.Finite),
-  control_after_generate: Nullable(Schema.Union([Schema.Boolean, Schema.String])),
-  forceInput: Nullable(Schema.Boolean),
-  defaultInput: Nullable(Schema.Boolean),
-  dynamicPrompts: Nullable(Schema.Boolean),
-  multiline: Nullable(Schema.Boolean),
-  options: Nullable(Schema.Array(Choice)),
-  image_upload: Nullable(Schema.Boolean),
-  video_upload: Nullable(Schema.Boolean),
-  animated_image_upload: Nullable(Schema.Boolean),
-  audio_upload: Nullable(Schema.Boolean),
-  tooltip: Nullable(Schema.String)
+  min: NullAsMissing(Schema.Finite),
+  max: NullAsMissing(Schema.Finite),
+  step: NullAsMissing(Schema.Finite),
+  control_after_generate: NullAsMissing(Schema.Union([Schema.Boolean, Schema.String])),
+  forceInput: NullAsMissing(Schema.Boolean),
+  defaultInput: NullAsMissing(Schema.Boolean),
+  dynamicPrompts: NullAsMissing(Schema.Boolean),
+  multiline: NullAsMissing(Schema.Boolean),
+  options: NullAsMissing(Schema.Array(Choice)),
+  image_upload: NullAsMissing(Schema.Boolean),
+  video_upload: NullAsMissing(Schema.Boolean),
+  animated_image_upload: NullAsMissing(Schema.Boolean),
+  audio_upload: NullAsMissing(Schema.Boolean),
+  tooltip: NullAsMissing(Schema.String)
 })
 
 type RawOptions = typeof RawOptions.Type
@@ -218,9 +217,9 @@ const uploadOf = (options: RawOptions): Upload | undefined =>
 
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   const bounds = {
-    min: options.min ?? undefined,
-    max: options.max ?? undefined,
-    step: options.step ?? undefined
+    min: options.min,
+    max: options.max,
+    step: options.step
   }
   return Match.value(head).pipe(
     Match.withReturnType<InputSpec>(),
@@ -289,7 +288,7 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
       name,
       required,
       forceInput: options.forceInput === true || (!required && options.defaultInput === true),
-      tooltip: options.tooltip ?? undefined,
+      tooltip: options.tooltip,
       spec: specOf(name, head, options)
     })
   })

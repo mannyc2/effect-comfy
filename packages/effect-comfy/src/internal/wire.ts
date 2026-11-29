@@ -15,6 +15,7 @@ import {
   type WorkflowEntry,
   WorkflowPath
 } from "../ComfySchema.ts"
+import { NullAsMissing } from "./nullAsMissing.ts"
 
 // -----------------------------------------------------------------------------
 // Prompts and the queue
@@ -100,15 +101,13 @@ const RawHistoryItem = Schema.Struct({
 export const RawHistory = Schema.Record(Schema.String, RawHistoryItem)
 
 const RawExecutionError = Schema.Struct({
-  node_id: Schema.optional(Schema.NullOr(Schema.String)),
-  node_type: Schema.optional(Schema.NullOr(Schema.String)),
+  node_id: NullAsMissing(Schema.String),
+  node_type: NullAsMissing(Schema.String),
   exception_type: Schema.optional(Schema.String),
   exception_message: Schema.optional(Schema.String)
 })
 
 const decodeExecutionError = Schema.decodeUnknownOption(RawExecutionError)
-
-const orUndefined = <A>(value: A | null | undefined): A | undefined => value ?? undefined
 
 const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
   const [number, promptId] = raw.prompt
@@ -126,7 +125,7 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
       promptId,
       number,
       outputs,
-      nodeId: orUndefined(interrupted.value.node_id)
+      nodeId: interrupted.value.node_id
     })
   }
   const error = Option.getOrElse(message("execution_error"), (): typeof RawExecutionError.Type => ({}))
@@ -134,8 +133,8 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
     promptId,
     number,
     outputs,
-    nodeId: orUndefined(error.node_id),
-    nodeType: orUndefined(error.node_type),
+    nodeId: error.node_id,
+    nodeType: error.node_type,
     exceptionType: error.exception_type,
     message: error.exception_message ?? "ComfyUI reported the prompt as failed"
   })
