@@ -149,19 +149,19 @@ Arbitrary, Codegen, FileSystem, Path, PlatformError and Stdio were approved for 
 
 ## `effect/rpc`
 
-| Module                       | Status  | Notes                                                                                                                                                                                   |
-| ---------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rpc                          | applied | Error unions come from `Rpc.exitSchema(rpc).error` (procedure fields, MCP template tools, the CLI's `run`) instead of three hand-kept lists; `Rpc.isRpc` replaces a hand-written guard. |
-| RpcGroup                     | used    | `ComfyRpcs` and `HostRpcs`.                                                                                                                                                             |
-| RpcSchema                    | used    | `isStreamSchema`; `getStreamSchemas` is not public in 4.1.7.                                                                                                                            |
-| RpcClient                    | open    | `RpcClient.withHeaders` could replace the `CallOptions` parameter the adapters thread. Waits because it changes the erased `Call` shape every adapter shares; worth its own change.     |
-| RpcClientError               | used    | Connection failures surface as defects in MCP, as `McpServer` expects.                                                                                                                  |
-| RpcServer                    | used    | Host over HTTP and WebSocket.                                                                                                                                                           |
-| RpcMiddleware                | used    | `RpcGuards` (bearer token, hidden defects). The token is compared as SHA-256 digests with `Mac.timingSafeEqual`, which leaks neither its content nor its length.                        |
-| RpcSerialization             | open    | JSON is hard-wired in the host and remote client; letting the caller provide it would allow `layerSchemaBinary` for images. A feature, not cleanup.                                     |
-| RpcTest                      | used    | Backs the in-process client. Owner's call whether production code may depend on a module named for tests (the alternative is the ten lines of `makeNoSerialization` it wraps).          |
-| OpenRpc                      | used    | Descriptions for CLI help and MCP tools.                                                                                                                                                |
-| RpcMessage, RpcWorker, Utils | no      | Transport internals; no workers.                                                                                                                                                        |
+| Module                       | Status  | Notes                                                                                                                                                                                                         |
+| ---------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rpc                          | applied | Error unions come from `Rpc.exitSchema(rpc).error` (procedure fields, MCP template tools, the CLI's `run`) instead of three hand-kept lists; `Rpc.isRpc` replaces a hand-written guard.                       |
+| RpcGroup                     | used    | `ComfyRpcs` and `HostRpcs`.                                                                                                                                                                                   |
+| RpcSchema                    | used    | `isStreamSchema`; `getStreamSchemas` is not public in 4.1.7.                                                                                                                                                  |
+| RpcClient                    | open    | `RpcClient.withHeaders` could replace the `CallOptions` parameter the adapters thread. Waits because it changes the erased `Call` shape every adapter shares; worth its own change.                           |
+| RpcClientError               | used    | Connection failures surface as defects in MCP, as `McpServer` expects.                                                                                                                                        |
+| RpcServer                    | used    | Host over HTTP and WebSocket.                                                                                                                                                                                 |
+| RpcMiddleware                | used    | `RpcGuards` (bearer token, hidden defects). The token is compared as SHA-256 digests with `Mac.timingSafeEqual`, which leaks neither its content nor its length.                                              |
+| RpcSerialization             | open    | JSON is hard-wired in the host and remote client; letting the caller provide it would allow `layerSchemaBinary` for images. A feature, not cleanup.                                                           |
+| RpcTest                      | applied | Tests only. The in-process client no longer uses it: `internal/inProcess.ts` wires `RpcServer` and `RpcClient.makeNoSerialization` together itself, and the client tests now run through that shipped client. |
+| OpenRpc                      | used    | Descriptions for CLI help and MCP tools.                                                                                                                                                                      |
+| RpcMessage, RpcWorker, Utils | no      | Transport internals; no workers.                                                                                                                                                                              |
 
 ## `effect/http`
 

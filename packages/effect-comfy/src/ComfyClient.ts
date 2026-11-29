@@ -20,11 +20,12 @@
  */
 import { Context, Layer, Redacted } from "effect"
 import type { HttpClient } from "effect/http"
-import { RpcClient, type RpcClientError, type RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
+import { RpcClient, type RpcClientError, type RpcGroup, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
+import * as InProcess from "./internal/inProcess.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 
 /**
@@ -46,7 +47,7 @@ export class ComfyClient extends Context.Service<
  */
 export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnection.ComfyConnection> = Layer.effect(
   ComfyClient,
-  RpcTest.makeClient(ComfyRpcs, { flatten: true })
+  InProcess.makeClient(ComfyRpcs)
 ).pipe(Layer.provide(ComfyHandlers.layer))
 
 /**

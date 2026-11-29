@@ -19,7 +19,6 @@ import {
   Stream
 } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
-import { RpcTest } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import {
@@ -27,7 +26,6 @@ import {
   ComfyConnection,
   ComfyEvents,
   ComfyHandlers,
-  ComfyRpcs,
   ComfySchema,
   Graph,
   RpcGuards,
@@ -46,9 +44,12 @@ const toJson = (value: unknown): string => JSON.stringify(value)
 const expectError = <S extends Schema.Top>(schema: S, value: unknown): S["Type"] =>
   Schema.is(schema)(value) ? value : assert.fail(`unexpected error: ${toJson(value)}`)
 
-const Env = ComfyHandlers.layer.pipe(Layer.provideMerge(FakeComfy.layer))
+// The in-process client the library ships, over the fake ComfyUI.
+const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(
+  Layer.provideMerge(FakeComfy.layer)
+)
 
-const client = RpcTest.makeClient(ComfyRpcs.ComfyRpcs, { flatten: true })
+const client = ComfyClient.ComfyClient
 
 const promptIdOf = (id: string) => ComfySchema.PromptId.make(id)
 const workflowPath = (path: string) => ComfySchema.WorkflowPath.make(path)

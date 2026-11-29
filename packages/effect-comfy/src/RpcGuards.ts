@@ -4,7 +4,7 @@
  * - `BearerToken` checks the `authorization: Bearer <token>` header of every
  *   call and fails with `Unauthorized` otherwise. The CLI and MCP adapters send
  *   that header through their `headers` option (MCP forwards the agent's by
- *   default), and the in-process client (`RpcTest.makeClient`) runs the same
+ *   default), and the in-process client (`ComfyClient.layerFromConnection`) runs the same
  *   middleware, so no caller goes around it.
  * - `HideDefects` keeps defect messages off the wire: it logs a defect with
  *   its full cause on the server and sends the caller "Internal error". Effect

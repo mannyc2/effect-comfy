@@ -3,8 +3,8 @@
  * procedures, the WebSocket for `Run`, `WatchPrompt` and `QueueStatus`.
  *
  * The layer needs a `ComfyConnection`. Provide it to `RpcServer` to host the
- * operations, or to `RpcTest.makeClient` to call them in-process (that is
- * what `ComfyClient.layer` does).
+ * operations; `ComfyClient.layerFromConnection` uses it to call them
+ * in-process.
  *
  * Queueing is safe to retry: a workflow sent with a prompt id (the caller's,
  * or a fresh UUID) is queued once, even when the answer to `POST /prompt` is
