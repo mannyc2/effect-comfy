@@ -32,7 +32,20 @@
  *
  * @since 0.0.0
  */
-import { Array, Console, Context, Effect, Option, pipe, Runtime, Schema, SchemaAST, Stream, String } from "effect"
+import {
+  Array,
+  Console,
+  Context,
+  Effect,
+  Option,
+  pipe,
+  Result,
+  Runtime,
+  Schema,
+  SchemaAST,
+  Stream,
+  String
+} from "effect"
 import { Tool } from "effect/ai"
 import { Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
@@ -40,6 +53,7 @@ import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
 import {
   type Call,
   callStream,
+  clashes,
   type Codec,
   DefinitionError,
   erase,
@@ -168,19 +182,22 @@ const jsonEncoder = (
 ): ((value: unknown) => Effect.Effect<string, Schema.SchemaError>) =>
   Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(schema), { space }))
 
-/** Checks the flag names of one procedure, adding what is wrong to `problems`. */
-const checkFlags = (procedure: Procedure, problems: Array<string>): void => {
-  const taken = new Map<string, string>()
-  for (const field of procedure.fields ?? []) {
-    const flag = kebabCase(field.name)
-    const other = taken.get(flag)
-    if (RESERVED_FLAGS.has(flag)) {
-      problems.push(`${procedure.tag}: field "${field.name}" would be --${flag}, which the CLI reserves`)
-    } else if (other !== undefined) {
-      problems.push(`${procedure.tag}: fields "${other}" and "${field.name}" would both be --${flag}`)
-    }
-    taken.set(flag, field.name)
-  }
+/** What is wrong with the flag names of one procedure. */
+const flagProblems = (procedure: Procedure): ReadonlyArray<string> => {
+  const flags = Array.map(procedure.fields ?? [], (field) => ({ field: field.name, flag: kebabCase(field.name) }))
+  return [
+    ...Array.filterMap(flags, ({ field, flag }) =>
+      RESERVED_FLAGS.has(flag)
+        ? Result.succeed(`${procedure.tag}: field "${field}" would be --${flag}, which the CLI reserves`)
+        : Result.failVoid
+    ),
+    ...clashes(
+      flags,
+      ({ flag }) => flag,
+      (earlier, later, flag) =>
+        `${procedure.tag}: fields "${earlier.field}" and "${later.field}" would both be --${flag}`
+    )
+  ]
 }
 
 const procedureCommand = <EH, RH>(
@@ -291,18 +308,16 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
   options: Options<Rpcs, E, EH, RH>
 ) => {
   const call = erase(options.client)
-  const problems: Array<string> = []
-  const selected = exposed(procedures(group), options.expose, problems)
-  const commands = new Map<string, string>()
-  for (const procedure of selected) {
-    checkFlags(procedure, problems)
-    const name = kebabCase(procedure.tag)
-    const other = commands.get(name)
-    if (other !== undefined) {
-      problems.push(`"${other}" and "${procedure.tag}" would both be the command ${name}`)
-    }
-    commands.set(name, procedure.tag)
-  }
+  const { selected, problems: unknown } = exposed(procedures(group), options.expose)
+  const problems = [
+    ...unknown,
+    ...Array.flatMap(selected, flagProblems),
+    ...clashes(
+      selected,
+      (procedure) => kebabCase(procedure.tag),
+      (earlier, later, name) => `"${earlier.tag}" and "${later.tag}" would both be the command ${name}`
+    )
+  ]
   // The error type adds the procedure's declared error, checked at runtime.
   const definitions: Effect.Effect<void> = Array.isArrayNonEmpty(problems)
     ? Effect.die(new DefinitionError({ problems }))

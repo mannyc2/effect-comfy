@@ -4,7 +4,7 @@
  * side; adapters re-check everything they read with `Schema`.
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Context, type Effect, Predicate, Schema, SchemaAST, Stream } from "effect"
+import { Array, Context, type Effect, Predicate, Record, Schema, SchemaAST, Stream } from "effect"
 import type { Headers } from "effect/http"
 import { OpenRpc, type Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
 
@@ -124,23 +124,35 @@ export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<
   client as unknown as Call
 
 /**
- * The procedures named in `expose`, in group order. A name the group does not
- * have is added to `problems`.
+ * The procedures named in `expose`, in group order, and a problem for each
+ * name the group does not have.
  */
 export const exposed = (
   all: ReadonlyArray<Procedure>,
-  expose: ReadonlyArray<string>,
-  problems: Array<string>
-): ReadonlyArray<Procedure> => {
-  const tags = new Set(Array.map(all, (procedure) => procedure.tag))
-  for (const tag of expose) {
-    if (!tags.has(tag)) {
-      problems.push(`"${tag}" is not a procedure of the group`)
-    }
-  }
-  const wanted = new Set(expose)
-  return Array.filter(all, (procedure) => wanted.has(procedure.tag))
-}
+  expose: ReadonlyArray<string>
+): { readonly selected: ReadonlyArray<Procedure>; readonly problems: ReadonlyArray<string> } => ({
+  selected: Array.filter(all, (procedure) => Array.contains(expose, procedure.tag)),
+  problems: Array.map(
+    Array.difference(
+      expose,
+      Array.map(all, (procedure) => procedure.tag)
+    ),
+    (tag) => `"${tag}" is not a procedure of the group`
+  )
+})
+
+/**
+ * A problem for each item that would take the same name as an item before
+ * it, naming the two, as `describe` words it.
+ */
+export const clashes = <A>(
+  items: ReadonlyArray<A>,
+  nameOf: (item: A) => string,
+  describe: (earlier: A, later: A, name: string) => string
+): ReadonlyArray<string> =>
+  Array.flatMap(Record.toEntries(Array.groupBy(items, nameOf)), ([name, group]) =>
+    Array.map(Array.zip(group, Array.drop(group, 1)), ([earlier, later]) => describe(earlier, later, name))
+  )
 
 /** Runs a call as a stream: a unary procedure yields one element. */
 export const callStream = (

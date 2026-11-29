@@ -7,6 +7,7 @@ import { SecureRandom } from "effect/crypto"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
 import { ComfyHandlers, ComfyRpcs, ComfySchema, RpcCli, RpcGuards, RpcMcp } from "../src/index.ts"
+import { clashes } from "../src/internal/erasedRpc.ts"
 import * as FakeComfy from "./FakeComfy.ts"
 
 // Zero bytes make the generated ids predictable: the prompt id, and the
@@ -240,6 +241,15 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   )
 })
 
+layer(Layer.empty)("clashes", (it) => {
+  it.effect("names each item with the one before it that takes the same name", () =>
+    Effect.sync(() => {
+      const problems = clashes(["a", "B", "b", "A", "c"], String.toLowerCase, (x, y, name) => `${x}+${y}=${name}`)
+      assert.deepStrictEqual(problems, ["a+A=a", "B+b=b"])
+    })
+  )
+})
+
 // A field that would become a flag the CLI already uses.
 class HelpRpcs extends RpcGroup.make(Rpc.make("Show", { payload: { help: Schema.String } })) {}
 
@@ -255,9 +265,9 @@ layer(Layer.mergeAll(HelpRpcs.toLayer({ Show: () => Effect.void }), NodeServices
         })
         const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
         assert.isTrue(Exit.isFailure(exit))
-        if (Exit.isFailure(exit)) {
-          assert.instanceOf(Cause.squash(exit.cause), RpcCli.DefinitionError)
-        }
+        const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+        assert.instanceOf(error, RpcCli.DefinitionError)
+        assert.deepStrictEqual(error.problems, ['Show: field "help" would be --help, which the CLI reserves'])
       }).pipe(Effect.scoped)
     )
   }
@@ -360,11 +370,20 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
   it.effect("fails with a DefinitionError for clashing, long or unknown names", () =>
     Effect.gen(function* () {
       const clash = yield* connect(["models.list", "models_list"]).pipe(Effect.flip)
-      assert.instanceOf(clash, RpcMcp.DefinitionError)
+      assert.deepStrictEqual(
+        clash,
+        new RpcMcp.DefinitionError({ problems: ['"models.list" and "models_list" would both be the tool models_list'] })
+      )
       const long = yield* connect([longTag]).pipe(Effect.flip)
-      assert.instanceOf(long, RpcMcp.DefinitionError)
+      assert.deepStrictEqual(
+        long,
+        new RpcMcp.DefinitionError({ problems: [`tool name "${longTag}" is longer than 64 characters`] })
+      )
       const unknown = yield* connect(["Nope"]).pipe(Effect.flip)
-      assert.instanceOf(unknown, RpcMcp.DefinitionError)
+      assert.deepStrictEqual(
+        unknown,
+        new RpcMcp.DefinitionError({ problems: ['"Nope" is not a procedure of the group'] })
+      )
     }).pipe(Effect.scoped)
   )
 })

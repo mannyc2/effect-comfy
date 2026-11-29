@@ -3,9 +3,10 @@
  * and how a streaming tool reports. `RpcMcp` uses it for procedures and
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
-import { Effect, Option, Predicate, Ref, Schema, Stream, String } from "effect"
+import { Array, Effect, Option, Predicate, Ref, Result, Schema, Stream, String } from "effect"
 import { McpSchema, type McpServer } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
+import { clashes } from "./erasedRpc.ts"
 
 /**
  * The tool name for a procedure tag or template name: characters other than
@@ -15,6 +16,26 @@ export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]
 
 /** The longest tool name MCP clients and model providers accept. */
 export const MAX_TOOL_NAME = 64
+
+/**
+ * What is wrong with the tool names of `names` (procedure tags or template
+ * names): a name too long, or two names that become one tool.
+ */
+export const toolNameProblems = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const tools = Array.map(names, (name) => ({ name, tool: toolName(name) }))
+  return [
+    ...Array.filterMap(tools, ({ tool }) =>
+      tool.length > MAX_TOOL_NAME
+        ? Result.succeed(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
+        : Result.failVoid
+    ),
+    ...clashes(
+      tools,
+      ({ tool }) => tool,
+      (earlier, later, tool) => `"${earlier.name}" and "${later.name}" would both be the tool ${tool}`
+    )
+  ]
+}
 
 /** The `authorization` header of the MCP request, when it came over HTTP. */
 export const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(

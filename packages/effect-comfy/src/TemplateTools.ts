@@ -34,7 +34,7 @@ import { ComfyClient } from "./ComfyClient.ts"
 import * as ComfySchema from "./ComfySchema.ts"
 import * as EditorWorkflow from "./EditorWorkflow.ts"
 import { DefinitionError } from "./internal/erasedRpc.ts"
-import { MAX_TOOL_NAME, requestHeaders, streamSummary, summarize, toolName } from "./internal/mcpTools.ts"
+import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as RpcGuards from "./RpcGuards.ts"
 import * as Template from "./Template.ts"
@@ -127,22 +127,6 @@ const toolDescription = (name: string, description: Template.Description) =>
   description.description ??
   `Runs the ComfyUI workflow "${name}" and returns its last event, with the output images when it succeeds.`
 
-const checkNames = (templates: ReadonlyArray<TemplateTool>, reserved: ReadonlyArray<string>) => {
-  const problems: Array<string> = []
-  const taken = new Map<string, string>(Array.map(reserved, (name) => [toolName(name), name] as const))
-  for (const { name } of templates) {
-    const tool = toolName(name)
-    const other = taken.get(tool)
-    if (tool.length > MAX_TOOL_NAME) {
-      problems.push(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
-    } else if (other !== undefined) {
-      problems.push(`"${other}" and "${name}" would both be the tool ${tool}`)
-    }
-    taken.set(tool, name)
-  }
-  return problems
-}
-
 /**
  * Registers one MCP tool per template, calling `DescribeTemplate` and
  * `RunTemplate` through the `ComfyClient`. Merge the layer into an
@@ -165,8 +149,8 @@ export const layer = <RH = never>(
 ): Layer.Layer<never, DefinitionError | DescribeError, McpServer.McpServer | ComfyClient | RH> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const problems = checkNames(templates, options?.reserved ?? [])
-      if (Array.isArrayNonEmpty(problems)) {
+      const problems = toolNameProblems([...(options?.reserved ?? []), ...Array.map(templates, ({ name }) => name)])
+      if (Array.isReadonlyArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }
       const comfy = yield* ComfyClient

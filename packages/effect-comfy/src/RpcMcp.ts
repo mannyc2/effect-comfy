@@ -45,7 +45,7 @@ import {
   type Procedure,
   procedures
 } from "./internal/erasedRpc.ts"
-import { MAX_TOOL_NAME, requestHeaders, streamSummary, summarize, toolName } from "./internal/mcpTools.ts"
+import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
 
 export {
   /**
@@ -138,19 +138,8 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
 ): Layer.Layer<never, DefinitionError, McpServer.McpServer | Exclude<R, Scope.Scope> | RH> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const problems: Array<string> = []
-      const selected = exposed(procedures(group), options.expose, problems)
-      const names = new Map<string, string>()
-      for (const procedure of selected) {
-        const name = toolName(procedure.tag)
-        const other = names.get(name)
-        if (name.length > MAX_TOOL_NAME) {
-          problems.push(`tool name "${name}" is longer than ${MAX_TOOL_NAME} characters`)
-        } else if (other !== undefined) {
-          problems.push(`"${other}" and "${procedure.tag}" would both be the tool ${name}`)
-        }
-        names.set(name, procedure.tag)
-      }
+      const { selected, problems: unknown } = exposed(procedures(group), options.expose)
+      const problems = [...unknown, ...toolNameProblems(Array.map(selected, (procedure) => procedure.tag))]
       if (Array.isArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }
