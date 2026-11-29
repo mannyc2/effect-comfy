@@ -20,7 +20,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Option, Predicate, Random, Record, Result, Schema, String } from "effect"
+import { Array, Brand, Effect, Option, Predicate, Random, Record, Result, Schema, String } from "effect"
 import type { Workflow } from "./ComfySchema.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Format from "./internal/format.ts"
@@ -325,7 +325,15 @@ const isLink = Schema.is(Link)
 
 const decodeNode = Schema.decodeUnknownResult(ApiNode)
 
-const address = (node: string, input: string) => `${node}.${input}`
+// `<node>.<input>`: the one name that always means one input. A `title.input`
+// name has the same shape, so the brand keeps the two apart.
+type Address = string & Brand.Brand<"Address">
+const Address = Brand.nominal<Address>()
+
+const addressOf = (node: string, input: string): Address => Address(`${node}.${input}`)
+
+// `title.input`, which several nodes can share.
+const titledName = (title: string, input: string): string => `${title}.${input}`
 
 // `_meta` is ComfyUI's key, read in this one place.
 // oxlint-disable-next-line no-underscore-dangle -- ComfyUI's own field name
@@ -353,12 +361,12 @@ const decodeValue = (parameter: Parameter, name: string, value: unknown): Result
 
 // One input a name can mean.
 interface Target {
-  readonly address: string
+  readonly address: Address
   readonly node: string
   readonly input: string
 }
 
-const targetOf = (node: string, input: string): Target => ({ address: address(node, input), node, input })
+const targetOf = (node: string, input: string): Target => ({ address: addressOf(node, input), node, input })
 
 // Every name an input answers to, mapped to the inputs it could mean:
 // addresses, `title.input` (also for titles shared by several nodes, so
@@ -373,7 +381,7 @@ const nameIndex = (
       const target = targetOf(node, input)
       return Predicate.isUndefined(title)
         ? [[target.address, target] as const]
-        : [[target.address, target] as const, [address(title, input), target] as const]
+        : [[target.address, target] as const, [titledName(title, input), target] as const]
     })
   )
   const fromParameters = Array.flatMap(parameters, (parameter) =>
@@ -447,12 +455,12 @@ const parametersOf = (
         return Result.failVoid
       }
       return Result.succeed<Parameter>({
-        address: address(node, slot.name),
+        address: addressOf(node, slot.name),
         node,
         input: slot.name,
         classType: apiNode.class_type,
         title,
-        names: uniqueTitle && Predicate.isNotUndefined(title) ? [address(title, slot.name)] : [],
+        names: uniqueTitle && Predicate.isNotUndefined(title) ? [titledName(title, slot.name)] : [],
         required: slot.required,
         value,
         spec: slot.spec
