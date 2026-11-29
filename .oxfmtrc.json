@@ -5,5 +5,5 @@
   "singleQuote": false,
   "trailingComma": "none",
   "arrowParens": "always",
-  "ignorePatterns": ["dist/**", ".agent_sources/**", "bun.lock"]
+  "ignorePatterns": ["dist/**", "repos/**", "bun.lock"]
 }

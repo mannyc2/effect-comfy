@@ -14,7 +14,7 @@
   "options": {
     "typeAware": true
   },
-  "ignorePatterns": ["dist/**", "node_modules/**", ".agent_sources/**"],
+  "ignorePatterns": ["dist/**", "node_modules/**", "repos/**"],
   "rules": {
     "no-console": "error",
     "import/no-cycle": "error",

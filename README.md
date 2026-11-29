@@ -37,7 +37,7 @@ bun run check     # typecheck, lint, test, build
 ```
 
 `bun run sources` clones the Effect repo, at the version this package pins, into the gitignored
-`.agent_sources/` folder so you (and coding agents) can read Effect's real source. It is safe to
+`repos/` folder so you (and coding agents) can read Effect's real source. It is safe to
 re-run.
 
 Conventions, tooling and the release process are in [AGENTS.md](./AGENTS.md).

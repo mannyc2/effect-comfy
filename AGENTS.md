@@ -30,7 +30,7 @@ publishing.
 
 ```sh
 bun run bootstrap # install + clone upstream sources
-bun run sources   # clone/update .agent_sources (idempotent; --full for history)
+bun run sources   # clone/update repos/ (idempotent; --full for history)
 bun run typecheck # tsc (TS 7, patched by @effect/tsgo)
 bun run lint      # oxlint (type-aware, Effect rules) + oxfmt --check
 bun run fix       # autofix lint + format
@@ -51,8 +51,8 @@ src/                 public modules, one namespace per file (PascalCase, Effect 
   internal/          (when needed) private implementation, never exported from index.ts
 test/                vitest tests, `<Module>.test.ts`, mirroring src/
 scripts/             repo scripts (shell or TS run directly by Node)
-  setup-sources.sh   clones upstream source into .agent_sources/
-.agent_sources/      gitignored read-only clones of upstream repos
+  setup-sources.sh   clones upstream source into repos/
+repos/               gitignored read-only clones of upstream repos
 alchemy.run.ts       release stack (npm publish + GitHub Release)
 ```
 
@@ -61,12 +61,20 @@ alchemy.run.ts       release stack (npm publish + GitHub Release)
 - A module does one job and is easy to delete: adding a feature is a new file plus one line
   in `index.ts`.
 
-## Reading Effect source
+## Vendored repositories
 
-Run `bun run sources` once. Effect's source, at the exact version pinned in package.json, is then in
-`.agent_sources/github.com/Effect-TS/effect`. Before writing Effect code, read
-`node_modules/effect/AGENTS.md` (ships with the installed version) and look up real APIs in the
-clone rather than guessing. Effect 4 lives in `Effect-TS/effect`; `effect-smol` is archived.
+This project keeps upstream source under @repos/ (run `bun run sources` once; it clones each
+repo at the version pinned in package.json and is gitignored).
+
+- Use vendored repositories as read-only reference material when working with related libraries.
+- Prefer examples and patterns from the vendored source over generated guesses or web search
+  results.
+- Do not edit files under @repos/ unless explicitly asked.
+- Do not import from @repos/; code keeps importing from normal package dependencies.
+
+When writing Effect code, always read @repos/effect/LLMS.md first, then inspect @repos/effect/
+for idiomatic usage, tests, module structure and API design. Treat it as the source of truth for
+Effect patterns. Effect 4 lives in `Effect-TS/effect`; `effect-smol` is archived.
 
 ## Effect conventions
 

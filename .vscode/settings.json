@@ -3,5 +3,15 @@
   "js/ts.experimental.useTsgo": true,
   "oxc.typeAware": true,
   "editor.defaultFormatter": "oxc.oxc-vscode",
-  "editor.formatOnSave": true
+  "editor.formatOnSave": true,
+  "files.exclude": {
+    "repos/*/**": true
+  },
+  "files.watcherExclude": {
+    "repos/**": true
+  },
+  "search.exclude": {
+    "repos/**": true
+  },
+  "typescript.preferences.autoImportFileExcludePatterns": ["repos/**"]
 }

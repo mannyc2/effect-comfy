@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clone upstream source into .agent_sources/ (gitignored) so humans and agents
+# Clone upstream source into repos/ (gitignored) so humans and agents
 # can read the exact code this repo depends on.
 #
 # Usage:
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="${ROOT}/.agent_sources"
+DEST="${ROOT}/repos"
 DEPTH_ARGS=(--depth 1)
 if [[ "${1:-}" == "--full" ]]; then
   DEPTH_ARGS=()
@@ -26,7 +26,7 @@ pin() {
 # sync <owner> <repo> <ref>
 sync() {
   local owner="$1" repo="$2" ref="$3"
-  local dir="${DEST}/github.com/${owner}/${repo}"
+  local dir="${DEST}/${repo}"
   local url="https://github.com/${owner}/${repo}.git"
 
   if [[ -d "${dir}/.git" ]]; then
