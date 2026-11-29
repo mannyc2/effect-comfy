@@ -10,7 +10,9 @@ A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](
 | -------------- | ------------------------------------------------ | ----------------- |
 | `effect-comfy` | [packages/effect-comfy](./packages/effect-comfy) | not published yet |
 
-Usage is in the package's [README](./packages/effect-comfy/README.md).
+Usage is in the package's [README](./packages/effect-comfy/README.md), and runnable
+[examples](./examples/README.md) cover the common tasks, from a first image to testing your own
+code against a fake ComfyUI.
 
 ## The `comfy` command
 

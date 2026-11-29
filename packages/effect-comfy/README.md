@@ -92,6 +92,13 @@ share one connection with a `ComfyHost` in the same process.
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
 
+## Examples
+
+The repository's [examples](https://github.com/mannyc2/effect-comfy/tree/main/examples) are
+single-file programs for the common tasks: generating an image, running saved workflows, building
+one with `Graph`, sharing a server, MCP tools, your own CLI, and testing your code against
+`FakeComfy`.
+
 ## License
 
 MIT
