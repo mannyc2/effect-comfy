@@ -29,6 +29,14 @@ export * as ComfyHost from "./ComfyHost.ts"
 export * as ComfyRpcs from "./ComfyRpcs.ts"
 
 /**
+ * ComfyUI's editor format (File > Save, the workflow browser, the template
+ * gallery) and its conversion to the API format.
+ *
+ * @since 0.0.0
+ */
+export * as EditorWorkflow from "./EditorWorkflow.ts"
+
+/**
  * @since 0.0.0
  */
 export * as NodeSpec from "./NodeSpec.ts"

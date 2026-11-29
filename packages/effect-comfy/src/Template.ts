@@ -149,13 +149,15 @@ export type OutputNode = typeof OutputNode.Type
 
 /**
  * A checked workflow with its parameters and output nodes. `workflow`
- * already holds the settings' defaults.
+ * already holds the settings' defaults, and `settings` are the settings it
+ * was made with.
  *
  * @since 0.0.0
  * @category models
  */
 export const Template = Schema.Struct({
   workflow: Schema.Record(Schema.String, ApiNode),
+  settings: Schema.optional(Settings),
   description: Schema.optional(Schema.String),
   parameters: Schema.Array(Parameter),
   outputs: Schema.Array(OutputNode)
@@ -169,12 +171,14 @@ export type Template = typeof Template.Type
 
 /**
  * What a caller needs to set a template's values and read its results: the
- * template without its workflow, which the caller already has.
+ * template without its workflow. `settings` are the ones the template was
+ * made with, given or read from a saved workflow.
  *
  * @since 0.0.0
  * @category models
  */
 export const Description = Schema.Struct({
+  settings: Schema.optional(Settings),
   description: Schema.optional(Schema.String),
   parameters: Schema.Array(Parameter),
   outputs: Schema.Array(OutputNode)
@@ -191,6 +195,7 @@ export type Description = typeof Description.Type
  * @category models
  */
 export const describe = (template: Template): Description => ({
+  settings: template.settings,
   description: template.description,
   parameters: template.parameters,
   outputs: template.outputs
@@ -204,7 +209,8 @@ export const describe = (template: Template): Description => ({
  * One thing wrong with a template or with the values given to it.
  *
  * - `EditorFormat`: the file is the editor's format (File → Save), not the API
- *   format (Export (API)).
+ *   format (Export (API)). `EditorWorkflow.toApi` converts it.
+ * - `BadSettings`: the settings a saved workflow carries are not readable.
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node).
  * - `UnknownInput`: the node sets an input its class does not declare.
@@ -225,6 +231,7 @@ export const describe = (template: Template): Description => ({
  */
 export const Problem = Schema.TaggedUnion({
   EditorFormat: {},
+  BadSettings: { message: Schema.String },
   MalformedNode: { node: Schema.String, message: Schema.String },
   UnknownNodeClass: { node: Schema.String, classType: Schema.String },
   UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
@@ -252,7 +259,8 @@ export type Problem = typeof Problem.Type
  */
 export const describeProblem: (problem: Problem) => string = Problem.match({
   EditorFormat: () =>
-    "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)).",
+    "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi.",
+  BadSettings: ({ message }) => `The workflow's ${settingsKey} settings cannot be read: ${message}`,
   MalformedNode: ({ message, node }) => `Node ${node} is not a ComfyUI node: ${message}`,
   UnknownNodeClass: ({ classType, node }) =>
     `Node ${node} is a ${classType}, which this server does not have (is a custom node missing?)`,
@@ -590,6 +598,7 @@ export const make: (
   ])
   return {
     workflow: withValues(nodes, defaults),
+    settings,
     description: settings?.description,
     parameters,
     outputs: Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>

@@ -59,7 +59,9 @@ export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnectio
 export const layer = (
   options: ComfyConnection.Options
 ): Layer.Layer<ComfyClient, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
-  layerFromConnection.pipe(Layer.provide(ComfyConnection.layer(options)))
+  // Fresh, so a client built with other options in the same program does not
+  // reuse the handlers memoized for the first one, and with them its server.
+  Layer.fresh(layerFromConnection).pipe(Layer.provide(ComfyConnection.layer(options)))
 
 /**
  * @since 0.0.0

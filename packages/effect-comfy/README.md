@@ -39,6 +39,19 @@ const Comfy = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:8188") }).p
 program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
 ```
 
+`RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
+saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
+
+```ts
+const portrait = ComfyRpcs.TemplateSource.cases.Saved.make({ path: "portraits/fox.json" })
+
+comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in the snow" } })
+```
+
+`ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
+inputs. `EditorWorkflow.toApi` converts the editor's format to the API format in your own code, given the
+classes' `NodeSpec`s.
+
 `ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
 (`comfy serve`), so the code above does not change when ComfyUI moves behind a host.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can

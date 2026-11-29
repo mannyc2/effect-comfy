@@ -157,7 +157,10 @@ describe("NodeSpec", () => {
         NodeSpec.fromText(NodeSpec.InputSpec.cases.Combo.make({ options: [1, 2], control: false }), "2"),
         2
       )
-      assert.strictEqual(NodeSpec.fromText(NodeSpec.InputSpec.cases.String.make({ multiline: true }), "007"), "007")
+      assert.strictEqual(
+        NodeSpec.fromText(NodeSpec.InputSpec.cases.String.make({ multiline: true, dynamicPrompts: false }), "007"),
+        "007"
+      )
     })
   )
 })

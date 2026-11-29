@@ -1,5 +1,21 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Record, Ref, Schema, Stream } from "effect"
+import {
+  Array,
+  Context,
+  DateTime,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Order,
+  PubSub,
+  Queue,
+  Record,
+  Ref,
+  Schema,
+  Stream
+} from "effect"
 import { HttpClientRequest } from "effect/http"
 import { RpcTest } from "effect/rpc"
 import { TestClock } from "effect/testing"
@@ -13,6 +29,7 @@ import {
   Template
 } from "../src/index.ts"
 import * as FakeComfy from "./FakeComfy.ts"
+import { txt2imgEditor } from "./fixtures/editor.ts"
 import { txt2img, upscale } from "./fixtures/workflows.ts"
 
 // Test fixtures only.
@@ -520,6 +537,102 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       ])
       assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
       assert.deepStrictEqual(yield* posted("/prompt"), [])
+    }).pipe(Effect.scoped)
+  )
+})
+
+const saved = (path: string) => ComfyRpcs.TemplateSource.cases.Saved.make({ path })
+const fromGallery = (name: string, module?: string) => ComfyRpcs.TemplateSource.cases.Gallery.make({ name, module })
+
+layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (it) => {
+  it.effect("lists the user's workflows, leaving out the editor's bookmarks and other files", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const entries = yield* comfy("ListWorkflows", undefined)
+      assert.deepStrictEqual(
+        Array.map(entries, (entry) => [
+          entry.path,
+          entry.size,
+          Option.map(Option.fromUndefinedOr(entry.modified), DateTime.toEpochMillis)
+        ]),
+        [
+          ["txt2img.json", 100, Option.some(1_764_000_000_250)],
+          ["api/upscale.json", 100, Option.some(1_764_000_000_250)]
+        ]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reads a saved workflow, and names the path it cannot find", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const editor = yield* comfy("GetWorkflow", { path: "txt2img.json" })
+      assert.deepStrictEqual(editor.extra, { "effect-comfy": FakeComfy.savedSettings })
+      const missing = yield* Effect.flip(comfy("GetWorkflow", { path: "missing.json" }))
+      assert.deepStrictEqual(missing, new ComfyRpcs.WorkflowNotFound({ path: "missing.json" }))
+      assert.isFalse(Schema.is(ComfyRpcs.WorkflowPath)("../secrets.json"))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("lists ComfyUI's templates and the custom nodes' templates", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      assert.deepStrictEqual(yield* comfy("ListTemplates", undefined), [
+        {
+          name: "default",
+          group: "Basics",
+          title: "Image Generation",
+          description: "Make a picture",
+          mediaType: "image"
+        },
+        { name: "scale-photo", module: "comfyui-scaler" }
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("describes a saved workflow in the editor format with the settings it carries", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const description = yield* comfy("DescribeTemplate", { source: saved("txt2img.json") })
+      assert.deepStrictEqual(description.settings, FakeComfy.savedSettings)
+      const prompt = Array.findFirst(description.parameters, (parameter) => parameter.address === "6.text")
+      assert.deepStrictEqual(
+        Option.map(prompt, (parameter) => parameter.names),
+        Option.some(["Positive.text", "prompt"])
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs saved, gallery and inline workflows in the editor format, converted", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      yield* Stream.runDrain(comfy("RunTemplate", { source: saved("txt2img.json"), params: { prompt: "a dog" } }))
+      const fromSaved = (yield* lastPrompt).prompt
+      assert.strictEqual(fromSaved["6"]?.inputs["text"], "a dog")
+      assert.strictEqual(fromSaved["3"]?.inputs["seed"], 156680208700286)
+
+      yield* Stream.runDrain(comfy("RunTemplate", { source: fromGallery("scale-photo", "comfyui-scaler") }))
+      assert.deepStrictEqual(Array.sort(Record.keys((yield* lastPrompt).prompt), Order.String), ["1", "2:1", "3"])
+
+      yield* Stream.runDrain(
+        comfy("RunTemplate", { source: inline(txt2imgEditor), params: { "Positive.text": "a fox" } })
+      )
+      assert.strictEqual((yield* lastPrompt).prompt["6"]?.inputs["text"], "a fox")
+
+      const unknown = yield* Effect.flip(Stream.runDrain(comfy("RunTemplate", { source: fromGallery("nope") })))
+      assert.include(expectError(ComfyRpcs.ComfyRequestError, unknown).message, 'no workflow named "nope"')
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("names the user on every request when one is set", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const context = yield* Layer.build(ComfyClient.layer({ baseUrl, user: "alice" }))
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      yield* comfy("ListWorkflows", undefined)
+      yield* comfy("GetWorkflow", { path: "txt2img.json" })
+      yield* (yield* client)("ListWorkflows", undefined)
+      assert.deepStrictEqual(yield* Ref.get((yield* FakeComfy.Fake).users), ["alice", "alice", ""])
     }).pipe(Effect.scoped)
   )
 })

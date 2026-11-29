@@ -57,7 +57,8 @@ const Bound = Schema.optional(Schema.Finite)
  *   (`"*"` takes any type).
  * - `Int`, `Float`, `String`, `Boolean`, `Combo`: a value. `control` is true
  *   when the editor shows a "control after generate" widget after it, which
- *   is what marks a seed.
+ *   is what marks a seed. `dynamicPrompts` means the editor rewrites the
+ *   text when it queues it: it picks one of each `{a|b}` and drops comments.
  * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
  *   `group.field`. It takes no value of its own.
  * - `Opaque`: a spec this module cannot read. It takes no value.
@@ -72,7 +73,7 @@ export const InputSpec = Schema.TaggedUnion({
   Link: { types: Schema.Array(Schema.String) },
   Int: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
   Float: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
-  String: { default: Schema.optional(Schema.String), multiline: Schema.Boolean },
+  String: { default: Schema.optional(Schema.String), multiline: Schema.Boolean, dynamicPrompts: Schema.Boolean },
   Boolean: { default: Schema.optional(Schema.Boolean) },
   Combo: {
     options: Schema.Array(Choice),
@@ -92,7 +93,8 @@ export type InputSpec = typeof InputSpec.Type
 
 /**
  * One input of a node class. `forceInput` means the editor shows it as a
- * socket, never a widget, although its type takes a value.
+ * socket, never a widget, although its type takes a value; an optional
+ * input with `defaultInput` is shown the same way.
  *
  * @since 0.0.0
  * @category models
@@ -167,10 +169,13 @@ const RawOptions = Schema.Struct({
   step: Nullable(Schema.Finite),
   control_after_generate: Nullable(Schema.Union([Schema.Boolean, Schema.String])),
   forceInput: Nullable(Schema.Boolean),
+  defaultInput: Nullable(Schema.Boolean),
+  dynamicPrompts: Nullable(Schema.Boolean),
   multiline: Nullable(Schema.Boolean),
   options: Nullable(Schema.Array(Choice)),
   image_upload: Nullable(Schema.Boolean),
   video_upload: Nullable(Schema.Boolean),
+  animated_image_upload: Nullable(Schema.Boolean),
   audio_upload: Nullable(Schema.Boolean),
   tooltip: Nullable(Schema.String)
 })
@@ -205,8 +210,11 @@ const dynamicTypes: ReadonlyArray<string> = [
 const hasControl = (options: RawOptions, seedName: boolean): boolean =>
   Predicate.isNotNullish(options.control_after_generate) ? options.control_after_generate !== false : seedName
 
+// An animated image uploads like any other image.
 const uploadOf = (options: RawOptions): Upload | undefined =>
-  Option.getOrUndefined(Array.findFirst(Upload.literals, (kind) => options[`${kind}_upload`] === true))
+  options.animated_image_upload === true
+    ? "image"
+    : Option.getOrUndefined(Array.findFirst(Upload.literals, (kind) => options[`${kind}_upload`] === true))
 
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   if (!Predicate.isString(head)) {
@@ -233,7 +241,8 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
     case "STRING":
       return InputSpec.cases.String.make({
         default: Option.getOrUndefined(decodeString(options.default)),
-        multiline: options.multiline === true
+        multiline: options.multiline === true,
+        dynamicPrompts: options.dynamicPrompts === true
       })
     case "BOOLEAN":
       return InputSpec.cases.Boolean.make({ default: Option.getOrUndefined(decodeBoolean(options.default)) })
@@ -274,7 +283,7 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
     onSome: ([head, options = {}]) => ({
       name,
       required,
-      forceInput: options.forceInput === true,
+      forceInput: options.forceInput === true || (!required && options.defaultInput === true),
       tooltip: options.tooltip ?? undefined,
       spec: specOf(name, head, options)
     })

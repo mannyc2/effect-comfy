@@ -32,6 +32,7 @@ import type { Headers } from "effect/http"
 import type { RpcClientError } from "effect/rpc"
 import { ComfyClient } from "./ComfyClient.ts"
 import * as ComfyRpcs from "./ComfyRpcs.ts"
+import * as EditorWorkflow from "./EditorWorkflow.ts"
 import { DefinitionError } from "./internal/erasedRpc.ts"
 import { MAX_TOOL_NAME, requestHeaders, streamSummary, summarize, toolName } from "./internal/mcpTools.ts"
 import * as NodeSpec from "./NodeSpec.ts"
@@ -58,6 +59,8 @@ export interface TemplateTool {
  */
 export type DescribeError =
   | Template.TemplateInvalid
+  | EditorWorkflow.ConversionFailed
+  | ComfyRpcs.WorkflowNotFound
   | ComfyRpcs.ComfyRequestError
   | RpcGuards.Unauthorized
   | RpcClientError.RpcClientError
@@ -65,6 +68,8 @@ export type DescribeError =
 // What `RunTemplate` can fail with through a host, its token check included.
 const Failure = Schema.Union([
   Template.TemplateInvalid,
+  EditorWorkflow.ConversionFailed,
+  ComfyRpcs.WorkflowNotFound,
   ComfyRpcs.ComfyRequestError,
   ComfyRpcs.PromptValidationError,
   ComfyRpcs.RunFailed,
@@ -93,14 +98,14 @@ const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
   })
 
 /**
- * The input fields of a template's tool: the declared names when the
+ * The input fields of a template's tool: the declared names when its
  * settings declare any, otherwise every settable input.
  *
  * @since 0.0.0
  * @category tools
  */
-export const fields = (description: Template.Description, settings?: Template.Settings): Record<string, Field> => {
-  const declared = Record.keys(settings?.params ?? {})
+export const fields = (description: Template.Description): Record<string, Field> => {
+  const declared = Record.keys(description.settings?.params ?? {})
   const named = Array.isReadonlyArrayNonEmpty(declared)
     ? Array.getSomes(
         Array.map(declared, (name) =>
@@ -181,7 +186,7 @@ export const layer = <RH = never>(
       const tools = Array.map(described, ({ description, template }) =>
         Tool.make(toolName(template.name), {
           description: toolDescription(template.name, description),
-          parameters: Schema.Struct(fields(description, template.settings)),
+          parameters: Schema.Struct(fields(description)),
           success: Success,
           failure: Failure,
           dependencies: [McpSchema.McpRequestContext]

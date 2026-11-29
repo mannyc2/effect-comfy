@@ -29,6 +29,13 @@ export interface Options {
   readonly clientId?: string | undefined
   /** How long `events` waits for the WebSocket to connect. Defaults to 10 seconds. */
   readonly connectTimeout?: Duration.Input | undefined
+  /**
+   * The user whose saved workflows to read, on a ComfyUI started with
+   * `--multi-user`: an id from its user list. Sent as the `comfy-user` header
+   * with every request; ComfyUI reads it only for user data, and ignores it
+   * without `--multi-user`.
+   */
+  readonly user?: string | undefined
 }
 
 /**
@@ -86,7 +93,10 @@ export const layer = (
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const base = trimSlash(options.baseUrl.href)
-      const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
+      const relative = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
+      const user = options.user
+      const http =
+        user === undefined ? relative : HttpClient.mapRequest(relative, HttpClientRequest.setHeader("comfy-user", user))
       const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId))
       const constructor = yield* Socket.WebSocketConstructor
       const scope = yield* Scope.Scope

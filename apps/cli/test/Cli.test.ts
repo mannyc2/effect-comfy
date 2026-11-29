@@ -29,6 +29,7 @@ import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyRpcs, RpcCli, Template } from "effect-comfy"
 import * as FakeComfy from "../../../packages/effect-comfy/test/FakeComfy.ts"
 import { png, text } from "../../../packages/effect-comfy/test/fixtures/png.ts"
+import { txt2imgEditor } from "../../../packages/effect-comfy/test/fixtures/editor.ts"
 import { txt2img } from "../../../packages/effect-comfy/test/fixtures/workflows.ts"
 import * as Cli from "../src/Cli.ts"
 
@@ -285,6 +286,36 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       )
       const { posts } = yield* FakeComfy.Fake
       assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/prompt"))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run converts a file in the editor format, and reads saved and gallery workflows", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(txt2imgEditor) })
+      yield* comfy(["run", file("txt2img.json"), "--set", "Positive.text=a fox"])
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
+
+      // The saved workflow names its input "prompt" in its settings.
+      yield* comfy(["run", "saved:txt2img.json", "--set", "prompt=an owl"])
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "an owl")
+
+      yield* comfy(["run", "gallery:comfyui-scaler/scale-photo"])
+      assert.deepStrictEqual(yield* queuedInputs("2:1"), {
+        image: ["1", 0],
+        upscale_method: "area",
+        scale_by: 3,
+        sharpen: false
+      })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("lists saved workflows and the gallery", () =>
+    Effect.gen(function* () {
+      yield* comfy(["list-workflows"])
+      yield* comfy(["list-templates"])
+      const [workflows = "", templates = ""] = yield* stdoutLines
+      assert.include(workflows, "api/upscale.json")
+      assert.include(templates, "scale-photo")
     }).pipe(Effect.scoped)
   )
 

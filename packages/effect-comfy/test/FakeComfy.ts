@@ -15,6 +15,9 @@
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400.
  * - anything else: the prompt succeeds.
  *
+ * It also serves the user's saved workflows (`savedWorkflows`) and a template
+ * gallery (`gallery`), as ComfyUI's user data and template routes do.
+ *
  * The same server also serves `ComfyHost` at `/rpc`, with the token `token`,
  * backed by a `ComfyConnection` to the fake itself.
  */
@@ -48,7 +51,9 @@ import {
 } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyConnection, ComfyHost } from "../src/index.ts"
+import { subgraphEditor, txt2imgEditor } from "./fixtures/editor.ts"
 import { objectInfo } from "./fixtures/objectInfo.ts"
+import { upscale } from "./fixtures/workflows.ts"
 
 /** The host's bearer token. */
 export const token = Redacted.make("s3cret")
@@ -87,6 +92,41 @@ export const systemStats = {
 
 /** The node classes the fake has, as `GET /object_info` sends them. */
 export { objectInfo }
+
+/** The settings `txt2img.json` carries under `extra`. */
+export const savedSettings = { description: "A picture from a prompt", params: { prompt: { input: "Positive.text" } } }
+
+/**
+ * The files in the user's `workflows` folder, by path: one in the editor
+ * format with template settings, one in the API format in a subfolder, the
+ * editor's bookmarks, and a file that is not a workflow.
+ */
+export const savedWorkflows: Readonly<Record<string, unknown>> = {
+  "txt2img.json": { ...txt2imgEditor, extra: { "effect-comfy": savedSettings } },
+  "api/upscale.json": upscale,
+  ".index.json": { favorites: [] },
+  "notes.txt": "not a workflow"
+}
+
+/** When every saved workflow last changed, in seconds, as ComfyUI sends it. */
+export const savedAt = 1_764_000_000.25
+
+/** ComfyUI's template gallery, and one custom node's templates. */
+export const gallery: {
+  readonly index: ReadonlyArray<unknown>
+  readonly custom: Readonly<Record<string, ReadonlyArray<string>>>
+  /** Each workflow, by its path under `/templates` or `/api/workflow_templates`. */
+  readonly workflows: Readonly<Record<string, unknown>>
+} = {
+  index: [
+    {
+      title: "Basics",
+      templates: [{ name: "default", title: "Image Generation", description: "Make a picture", mediaType: "image" }]
+    }
+  ],
+  custom: { "comfyui-scaler": ["scale-photo"] },
+  workflows: { "default.json": txt2imgEditor, "comfyui-scaler/scale-photo.json": subgraphEditor }
+}
 
 // The fixtures are plain values this file controls, so stringifying cannot throw.
 // oxlint-disable-next-line effecttsgo/global-json -- see above
@@ -153,6 +193,8 @@ export class Fake extends Context.Service<
     readonly hellos: Queue.Queue<string>
     /** The class of every `GET /object_info/{class}`, in order. */
     readonly classRequests: Ref.Ref<ReadonlyArray<string>>
+    /** The `comfy-user` header of each user data request, `""` when absent. */
+    readonly users: Ref.Ref<ReadonlyArray<string>>
     /** The raw multipart body of the last upload. */
     readonly upload: Ref.Ref<string>
     /** Lets prompts with a `Waits` node run. */
@@ -296,6 +338,7 @@ const FakeLayer = Layer.effectContext(
       posts,
       hellos: yield* Queue.unbounded<string>(),
       classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
+      users: yield* Ref.make<ReadonlyArray<string>>([]),
       upload: yield* Ref.make(""),
       release: released.open,
       dropSockets: Effect.gen(function* () {
@@ -317,6 +360,23 @@ const recordPost = (path: string) =>
     yield* Ref.update(fake.posts, (all) => [...all, { path, body }])
     return body
   })
+
+// Notes the `comfy-user` header of a user data request.
+const recordUser = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest
+  const fake = yield* Fake
+  yield* Ref.update(fake.users, (all) => [...all, request.headers["comfy-user"] ?? ""])
+})
+
+// `GET /v2/userdata?path=workflows`: every file and folder under it, with
+// paths relative to the user's folder.
+const userFiles = Array.flatMap(Record.keys(savedWorkflows), (path) => {
+  const [folders, name] = Array.unappend(String.split(path, "/"))
+  return [
+    ...Array.map(folders, (folder) => ({ name: folder, path: `workflows/${folder}`, type: "directory" })),
+    { name, path: `workflows/${path}`, type: "file", size: 100, modified: savedAt }
+  ]
+})
 
 const Routes = Layer.mergeAll(
   HttpRouter.add("GET", "/system_stats", json(systemStats)),
@@ -342,6 +402,44 @@ const Routes = Layer.mergeAll(
     )
   ),
   HttpRouter.add("GET", "/embeddings", json(["easynegative"])),
+  HttpRouter.add(
+    "GET",
+    "/v2/userdata",
+    Effect.gen(function* () {
+      yield* recordUser
+      const params = yield* HttpServerRequest.ParsedSearchParams
+      return params.path === "workflows" ? json(userFiles) : json({ error: "not found" }, 404)
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/userdata/:file",
+    Effect.gen(function* () {
+      yield* recordUser
+      const { file = "" } = yield* HttpRouter.params
+      const path = decodeURIComponent(file)
+      const saved = String.startsWith("workflows/")(path) ? savedWorkflows[String.slice(10)(path)] : undefined
+      return saved === undefined ? json({}, 404) : json(saved)
+    })
+  ),
+  HttpRouter.add("GET", "/templates/index.json", json(gallery.index)),
+  HttpRouter.add(
+    "GET",
+    "/templates/:file",
+    Effect.map(HttpRouter.params, ({ file = "" }) => {
+      const workflow = Record.get(gallery.workflows, file)
+      return Option.match(workflow, { onNone: () => json({}, 404), onSome: json })
+    })
+  ),
+  HttpRouter.add("GET", "/api/workflow_templates", json(gallery.custom)),
+  HttpRouter.add(
+    "GET",
+    "/api/workflow_templates/:module/:file",
+    Effect.map(HttpRouter.params, ({ file = "", module = "" }) => {
+      const workflow = Record.get(gallery.workflows, `${module}/${file}`)
+      return Option.match(workflow, { onNone: () => json({}, 404), onSome: json })
+    })
+  ),
   HttpRouter.add(
     "POST",
     "/prompt",

@@ -3,13 +3,17 @@
  *
  * - One subcommand per procedure in `commands`, derived by `RpcCli`
  *   (`comfy get-queue`, `comfy watch-prompt --prompt-id ...`), printing JSON.
- * - `comfy run <workflow>`: queues a workflow file (API format, or a PNG that
- *   ComfyUI saved), prints one JSON line per event, and with `--out` saves
- *   the output images. `--set`, `--upload`, `--only` and `--randomize-seeds`
- *   run it as a template, checking every value against the server first;
- *   `--params` lists what can be set.
+ * - `comfy run <workflow>`: queues a workflow, prints one JSON line per
+ *   event, and with `--out` saves the output images. The workflow is a file
+ *   (API format, the editor's format, or a PNG that ComfyUI saved), a
+ *   workflow saved in ComfyUI (`saved:portraits/fox.json`), or one from its
+ *   template gallery (`gallery:<name>`, `gallery:<custom node>/<name>`).
+ *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
+ *   template, checking every value against the server first; `--params`
+ *   lists what can be set.
  * - `comfy mcp [templates...]`: the procedures in `tools` as an MCP server
- *   over stdio, plus one tool per workflow file given, named after the file.
+ *   over stdio, plus one tool per workflow given (as `run` takes them),
+ *   named after its file.
  * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
  *
  * Where the calls go is configuration, read by `layer`:
@@ -18,6 +22,8 @@
  * - `COMFY_HOST_URL`: when set, every command except `serve` talks to this
  *   `comfy serve` host (`ws://host:8189/rpc`) instead of ComfyUI.
  * - `COMFY_HOST_TOKEN`: the host's token, for both sides.
+ * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
+ *   started with `--multi-user`.
  *
  * @since 0.0.0
  */
@@ -50,6 +56,7 @@ import {
   ComfyConnection,
   ComfyHost,
   ComfyRpcs,
+  EditorWorkflow,
   PngMetadata,
   RpcCli,
   RpcGuards,
@@ -84,7 +91,10 @@ export const commands = [
   "DeleteHistory",
   "ClearHistory",
   "WatchPrompt",
-  "QueueStatus"
+  "QueueStatus",
+  "ListWorkflows",
+  "GetWorkflow",
+  "ListTemplates"
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
@@ -112,7 +122,10 @@ export const tools = [
   "Run",
   "WatchPrompt",
   "DescribeTemplate",
-  "RunTemplate"
+  "RunTemplate",
+  "ListWorkflows",
+  "GetWorkflow",
+  "ListTemplates"
 ] as const satisfies ReadonlyArray<Tag>
 
 const comfyUrl = Config.URL("COMFYUI_URL").pipe(Config.withDefault(new URL("http://127.0.0.1:8188")))
@@ -122,7 +135,8 @@ const hostToken = Config.option(Config.Redacted("COMFY_HOST_TOKEN"))
 const endpoints = Config.all({
   baseUrl: comfyUrl,
   host: Config.option(Config.URL("COMFY_HOST_URL")),
-  token: hostToken
+  token: hostToken,
+  user: Config.option(Config.String("COMFYUI_USER"))
 })
 
 /**
@@ -138,7 +152,7 @@ export const layer: Layer.Layer<
   Config.ConfigError,
   HttpClient.HttpClient | Socket.WebSocketConstructor
 > = Layer.unwrap(
-  Effect.map(endpoints, ({ baseUrl, host, token }) => {
+  Effect.map(endpoints, ({ baseUrl, host, token, user }) => {
     const client: Layer.Layer<
       ComfyClient.ComfyClient,
       never,
@@ -147,7 +161,7 @@ export const layer: Layer.Layer<
       onNone: () => ComfyClient.layerFromConnection,
       onSome: (url) => ComfyClient.layerRemote({ url: url.href, token: Option.getOrUndefined(token) })
     })
-    return client.pipe(Layer.provideMerge(ComfyConnection.layer({ baseUrl })))
+    return client.pipe(Layer.provideMerge(ComfyConnection.layer({ baseUrl, user: Option.getOrUndefined(user) })))
   })
 )
 
@@ -160,12 +174,20 @@ const RunError = Schema.Union([
   ComfyRpcs.RunFailed,
   ComfyRpcs.RunInterrupted,
   Template.TemplateInvalid,
+  EditorWorkflow.ConversionFailed,
+  ComfyRpcs.WorkflowNotFound,
   RpcGuards.Unauthorized
 ])
 const RunErrorJson = Schema.fromJsonString(Schema.toCodecJson(RunError), { space: 2 })
 const isRunError = Schema.is(RunError)
 const decodeImage = Schema.decodeUnknownOption(ComfyRpcs.ImageRef)
 const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ComfyRpcs.Workflow))
+const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfyRpcs.WorkflowPath)
+const decodeGalleryName = Schema.decodeUnknownEffect(ComfyRpcs.GalleryName)
+
+// `saved:<path>`, and `gallery:<name>` or `gallery:<custom node>/<name>`.
+const savedReference = /^saved:(.*)$/s
+const galleryReference = /^gallery:(?:([^/]*)\/)?(.*)$/s
 const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template.Settings))
 
 // A declared error is printed as JSON, like the derived commands do;
@@ -188,46 +210,82 @@ const images = (outputs: Readonly<Record<string, typeof ComfyRpcs.NodeOutput.Typ
   )
 
 /**
- * A workflow file, its source for the template procedures, and its settings:
- * the file given, or `<name>.template.json` beside the workflow when there is
- * one. A `.png` file is read as an image ComfyUI saved, which holds its
- * workflow.
+ * A workflow as `run` and `mcp` take it, its name, its source for the
+ * template procedures, and its settings.
+ *
+ * - `saved:<path>`: a workflow saved in ComfyUI.
+ * - `gallery:<name>` or `gallery:<custom node>/<name>`: one from the
+ *   template gallery.
+ * - Anything else is a file: JSON in either format, or a PNG that ComfyUI
+ *   saved, which holds its workflow.
+ *
+ * Settings are the file given, or for a file `<name>.template.json` beside
+ * it when there is one; without either, a workflow in the editor's format
+ * uses its own. `api` is the workflow when it is a file in the API format,
+ * which `run` can queue as it is.
  */
-const readTemplate = Effect.fnUntraced(function* (file: string, settingsFile: Option.Option<string>) {
+const readTemplate = Effect.fnUntraced(function* (reference: string, settingsFile: Option.Option<string>) {
   // oxlint-disable-next-line effecttsgo/unstable-api-usage -- reads the workflow and its settings
   const fs = yield* FileSystem.FileSystem
   // oxlint-disable-next-line effecttsgo/unstable-api-usage -- finds the settings beside the workflow
   const path = yield* Path.Path
-  const extension = path.extname(file)
+  const readSettings = (file: Option.Option<string>) =>
+    Option.match(file, {
+      onNone: () => Effect.undefined,
+      onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), decodeSettings)
+    })
+  const saved = String.match(savedReference)(reference)
+  if (Option.isSome(saved)) {
+    const file = yield* decodeWorkflowPath(saved.value[1])
+    return {
+      name: path.basename(file, path.extname(file)),
+      source: ComfyRpcs.TemplateSource.cases.Saved.make({ path: file }),
+      settings: yield* readSettings(settingsFile),
+      api: Option.none<ComfyRpcs.Workflow>()
+    }
+  }
+  const gallery = String.match(galleryReference)(reference)
+  if (Option.isSome(gallery)) {
+    const [, module, name] = gallery.value
+    const source = ComfyRpcs.TemplateSource.cases.Gallery.make({
+      name: yield* decodeGalleryName(name),
+      module: module === undefined ? undefined : yield* decodeGalleryName(module)
+    })
+    return {
+      name: source.name,
+      source,
+      settings: yield* readSettings(settingsFile),
+      api: Option.none<ComfyRpcs.Workflow>()
+    }
+  }
+  const extension = path.extname(reference)
   const workflow =
     String.toLowerCase(extension) === ".png"
-      ? yield* Effect.flatMap(fs.readFile(file), PngMetadata.workflow)
-      : yield* Effect.flatMap(fs.readFileString(file), decodeWorkflow)
-  const beside = path.join(path.dirname(file), `${path.basename(file, extension)}.template.json`)
+      ? yield* Effect.flatMap(fs.readFile(reference), PngMetadata.workflow)
+      : yield* Effect.flatMap(fs.readFileString(reference), decodeWorkflow)
+  const beside = path.join(path.dirname(reference), `${path.basename(reference, extension)}.template.json`)
   const found = Option.isSome(settingsFile)
     ? settingsFile
     : (yield* fs.exists(beside))
       ? Option.some(beside)
       : Option.none<string>()
-  const settings = yield* Option.match(found, {
-    onNone: () => Effect.undefined,
-    onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), decodeSettings)
-  })
   return {
-    name: path.basename(file, extension),
-    workflow,
+    name: path.basename(reference, extension),
     source: ComfyRpcs.TemplateSource.cases.Inline.make({ workflow }),
-    settings
+    settings: yield* readSettings(found),
+    api: EditorWorkflow.isEditorFormat(workflow) ? Option.none() : Option.some(workflow)
   }
 })
+
+const workflowArgument = (name: string, description: string) =>
+  Argument.String(name).pipe(Argument.withDescription(description))
 
 const runCommand = Command.make(
   "run",
   {
-    workflow: Argument.File("workflow", { mustExist: true }).pipe(
-      Argument.withDescription(
-        "A workflow in ComfyUI's API format (Workflow > Export (API)), or a PNG that ComfyUI saved, which holds one"
-      )
+    workflow: workflowArgument(
+      "workflow",
+      "A workflow file (either format, or a PNG that ComfyUI saved), saved:<path> for one saved in ComfyUI, or gallery:<name> for one from its template gallery"
     ),
     set: Flag.KeyValuePair("set").pipe(
       Flag.withDescription(
@@ -273,7 +331,7 @@ const runCommand = Command.make(
     // oxlint-disable-next-line effecttsgo/unstable-api-usage -- names uploads and saved images
     const path = yield* Path.Path
 
-    const { settings, source, workflow } = yield* readTemplate(input.workflow, input.settings)
+    const { api, settings, source } = yield* readTemplate(input.workflow, input.settings)
 
     if (input.params) {
       const description = yield* printDeclaredError(comfy("DescribeTemplate", { source, settings }), "DescribeTemplate")
@@ -285,39 +343,46 @@ const runCommand = Command.make(
       yield* fs.writeFile(file, yield* comfy("GetImage", image))
       yield* Console.error(`saved ${file}`)
     })
-    // A plain run sends the workflow as it is; any template flag checks it
-    // against the server first, which also rejects inputs ComfyUI would ignore.
-    const asTemplate =
-      Option.isSome(input.set) ||
-      Option.isSome(input.upload) ||
-      Array.isReadonlyArrayNonEmpty(input.only) ||
-      input.randomizeSeeds ||
-      settings !== undefined
-    const events = asTemplate
-      ? Stream.unwrap(
-          Effect.gen(function* () {
-            const texts = Option.getOrElse(input.set, () => ({}))
-            // Typed values are read by their input's type, which the server knows.
-            const params = Record.isEmptyRecord(texts)
-              ? {}
-              : Template.valuesFromText((yield* comfy("DescribeTemplate", { source, settings })).parameters, texts)
-            const uploads = yield* Effect.forEach(
-              Record.toEntries(Option.getOrElse(input.upload, () => ({}))),
-              ([name, file]) =>
-                Effect.map(fs.readFile(file), (bytes) => [name, { filename: path.basename(file), bytes }] as const)
-            )
-            return comfy("RunTemplate", {
-              source,
-              settings,
-              params,
-              uploads: Record.fromEntries(uploads),
-              randomizeSeeds: input.randomizeSeeds,
-              outputs: Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined,
-              front: input.front
-            })
-          })
+    // A plain run sends an API-format file as it is; anything else, and any
+    // template flag, goes through the server's template check, which also
+    // rejects inputs ComfyUI would ignore.
+    const plain = Option.filter(
+      api,
+      () =>
+        Option.isNone(input.set) &&
+        Option.isNone(input.upload) &&
+        !Array.isReadonlyArrayNonEmpty(input.only) &&
+        !input.randomizeSeeds &&
+        settings === undefined
+    )
+    const asTemplate = Option.isNone(plain)
+    const runTemplate = Stream.unwrap(
+      Effect.gen(function* () {
+        const texts = Option.getOrElse(input.set, () => ({}))
+        // Typed values are read by their input's type, which the server knows.
+        const params = Record.isEmptyRecord(texts)
+          ? {}
+          : Template.valuesFromText((yield* comfy("DescribeTemplate", { source, settings })).parameters, texts)
+        const uploads = yield* Effect.forEach(
+          Record.toEntries(Option.getOrElse(input.upload, () => ({}))),
+          ([name, file]) =>
+            Effect.map(fs.readFile(file), (bytes) => [name, { filename: path.basename(file), bytes }] as const)
         )
-      : comfy("Run", { workflow, front: input.front })
+        return comfy("RunTemplate", {
+          source,
+          settings,
+          params,
+          uploads: Record.fromEntries(uploads),
+          randomizeSeeds: input.randomizeSeeds,
+          outputs: Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined,
+          front: input.front
+        })
+      })
+    )
+    const events = Option.match(plain, {
+      onNone: () => runTemplate,
+      onSome: (workflow) => comfy("Run", { workflow, front: input.front })
+    })
     const { out } = input
     return yield* events.pipe(
       Stream.runForEach((event) =>
@@ -337,12 +402,10 @@ const mcp = (version: string) =>
   Command.make(
     "mcp",
     {
-      templates: Argument.File("template", { mustExist: true }).pipe(
-        Argument.withDescription(
-          "Also serve this workflow (API format, or a PNG ComfyUI saved) as a tool named after the file, taking its inputs; repeat for more"
-        ),
-        Argument.atLeast(0)
-      )
+      templates: workflowArgument(
+        "template",
+        "Also serve this workflow (as run takes it) as a tool named after its file, taking its inputs; repeat for more"
+      ).pipe(Argument.atLeast(0))
     },
     Effect.fnUntraced(function* ({ templates }) {
       const read = yield* Effect.forEach(templates, (file) => readTemplate(file, Option.none()))
@@ -450,6 +513,8 @@ export type Failure<E> =
   | ComfyRpcs.RunFailed
   | ComfyRpcs.RunInterrupted
   | Template.TemplateInvalid
+  | EditorWorkflow.ConversionFailed
+  | ComfyRpcs.WorkflowNotFound
   | PngMetadata.InvalidPng
 
 /**

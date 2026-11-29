@@ -19,7 +19,10 @@ Usage is in the package's [README](./packages/effect-comfy/README.md).
 ```sh
 bun run comfy --help
 bun run comfy get-queue
-bun run comfy run workflow.json --out ./images   # a workflow exported with Export (API)
+bun run comfy run workflow.json --out ./images   # a workflow saved or exported from ComfyUI
+bun run comfy run saved:portraits/fox.json       # a workflow saved in ComfyUI
+bun run comfy run gallery:default                # a template from ComfyUI's gallery
+bun run comfy list-workflows                     # the workflows saved in ComfyUI
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
@@ -28,7 +31,8 @@ bun run comfy mcp portrait.json                  # plus a portrait tool taking i
 bun run comfy serve                              # RPC host on ws://127.0.0.1:8189/rpc
 ```
 
-`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server. With `COMFY_HOST_URL` and
+`COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server, and `COMFYUI_USER` the
+user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
 `COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
 
 ## Development

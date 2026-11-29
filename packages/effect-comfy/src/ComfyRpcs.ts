@@ -14,9 +14,10 @@
  *
  * @since 0.0.0
  */
-import { Schema } from "effect"
+import { Array, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
+import * as EditorWorkflow from "./EditorWorkflow.ts"
 import * as Template from "./Template.ts"
 
 // -----------------------------------------------------------------------------
@@ -93,6 +94,24 @@ export class RunInterrupted extends Schema.TaggedError<RunInterrupted, { readonl
   "RunInterrupted",
   { promptId: Schema.String, nodeId: Schema.optional(Schema.String) }
 ) {}
+
+/**
+ * No saved workflow has this path.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class WorkflowNotFound extends Schema.TaggedError<WorkflowNotFound, { readonly brand: unique symbol }>()(
+  "WorkflowNotFound",
+  { path: Schema.String }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `No saved workflow is at "${this.path}"`
+  }
+}
 
 // -----------------------------------------------------------------------------
 // Models
@@ -326,16 +345,81 @@ export const RunEvent = Schema.TaggedUnion({
  */
 export type RunEvent = typeof RunEvent.Type
 
+// A relative path whose parts are names: no empty part, no `.` or `..`, no
+// backslash. ComfyUI refuses paths outside the user's folder too, but this
+// makes the mistake ours and typed.
+const isRelativePath = Schema.makeFilter<string>(
+  (path) =>
+    (!String.includes("\\")(path) &&
+      Array.every(String.split(path, "/"), (part) => part !== "" && part !== "." && part !== "..")) ||
+    "a relative path such as portraits/fox.json, without empty, . or .. parts"
+)
+
 /**
- * Where a template's workflow comes from. `Inline` carries an API-format
- * workflow; saved workflows and ComfyUI's template gallery come later as
- * further cases.
+ * A saved workflow's path, relative to the `workflows` folder of the user's
+ * data, such as `portraits/fox.json`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const WorkflowPath = Schema.String.check(isRelativePath)
+
+/**
+ * A saved workflow. `modified` is when its file last changed.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const WorkflowEntry = Schema.Struct({
+  path: Schema.String,
+  size: Schema.optional(Schema.Finite),
+  modified: Schema.optional(Schema.DateTimeUtc)
+})
+
+/**
+ * A workflow in ComfyUI's template gallery. `module` is the custom node that
+ * ships it, absent for ComfyUI's own templates, which come in groups such as
+ * "Basics".
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const GalleryEntry = Schema.Struct({
+  name: Schema.String,
+  module: Schema.optional(Schema.String),
+  group: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  description: Schema.optional(Schema.String),
+  mediaType: Schema.optional(Schema.String)
+})
+
+/**
+ * A name in the template gallery: a workflow's, or a custom node's.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const GalleryName = Schema.String.check(isRelativePath)
+
+/**
+ * Where a template's workflow comes from.
+ *
+ * - `Inline`: a workflow the caller sends, in either format.
+ * - `Saved`: a workflow saved in ComfyUI, by its path under `workflows`.
+ * - `Gallery`: a workflow from ComfyUI's template gallery, by its name, and
+ *   its `module` for one a custom node ships.
+ *
+ * A workflow in the editor's format is converted with
+ * `EditorWorkflow.toApi`, and its settings come from the workflow when the
+ * call gives none.
  *
  * @since 0.0.0
  * @category models
  */
 export const TemplateSource = Schema.TaggedUnion({
-  Inline: { workflow: Workflow }
+  Inline: { workflow: Workflow },
+  Saved: { path: WorkflowPath },
+  Gallery: { name: GalleryName, module: Schema.optional(GalleryName) }
 })
 
 /**
@@ -356,6 +440,14 @@ export const Upload = Schema.Struct({
 })
 
 const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
+
+// Why a template could not be loaded.
+const TemplateErrors = [
+  Template.TemplateInvalid,
+  EditorWorkflow.ConversionFailed,
+  WorkflowNotFound,
+  ComfyRequestError
+] as const
 
 const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, RunInterrupted])
 
@@ -639,11 +731,11 @@ const templatePayload = {
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   payload: templatePayload,
   success: Template.Description,
-  error: Schema.Union([Template.TemplateInvalid, ComfyRequestError])
+  error: Schema.Union(TemplateErrors)
 })
   .annotate(
     OpenRpc.Description,
-    "Check a workflow (ComfyUI API format) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once."
+    "Check a workflow (given, saved in ComfyUI, or from its template gallery) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once."
   )
   .annotate(Tool.Readonly, true)
 
@@ -673,7 +765,7 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
   },
   success: RunEvent,
-  error: Schema.Union([Template.TemplateInvalid, ...RunErrors.members]),
+  error: Schema.Union([...TemplateErrors, PromptValidationError, RunFailed, RunInterrupted]),
   stream: true
 })
   .annotate(
@@ -681,6 +773,49 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     "Set inputs of a workflow by name, check every value against the server, then queue it and follow it to the end as Run does."
   )
   .annotate(Tool.Destructive, false)
+
+/**
+ * `GET /v2/userdata?path=workflows`, the workflow files only.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListWorkflows = Rpc.make("ListWorkflows", {
+  success: Schema.Array(WorkflowEntry),
+  error: ComfyRequestError
+})
+  .annotate(OpenRpc.Description, "List the workflows saved in ComfyUI, by their path under the workflows folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /userdata/workflows%2F{path}`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const GetWorkflow = Rpc.make("GetWorkflow", {
+  payload: { path: WorkflowPath.annotate({ description: "A path from ListWorkflows, such as portraits/fox.json" }) },
+  success: EditorWorkflow.EditorWorkflow,
+  error: Schema.Union([WorkflowNotFound, ComfyRequestError])
+})
+  .annotate(OpenRpc.Description, "Read a workflow saved in ComfyUI, in the editor's format.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /templates/index.json` and `GET /api/workflow_templates`.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const ListTemplates = Rpc.make("ListTemplates", {
+  success: Schema.Array(GalleryEntry),
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "List the workflows in ComfyUI's template gallery: its own, and the examples custom nodes ship."
+  )
+  .annotate(Tool.Readonly, true)
 
 /**
  * Follow a prompt that is already queued, running or finished, without
@@ -743,5 +878,8 @@ export class ComfyRpcs extends RpcGroup.make(
   WatchPrompt,
   QueueStatus,
   DescribeTemplate,
-  RunTemplate
+  RunTemplate,
+  ListWorkflows,
+  GetWorkflow,
+  ListTemplates
 ) {}

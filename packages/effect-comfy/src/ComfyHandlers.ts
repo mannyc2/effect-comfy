@@ -26,6 +26,7 @@
 import {
   Array,
   Cache,
+  DateTime,
   Duration,
   Effect,
   Equivalence,
@@ -37,8 +38,10 @@ import {
   PubSub,
   Record,
   Ref,
+  Result,
   Schema,
-  Stream
+  Stream,
+  String
 } from "effect"
 import { type HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import type { Rpc, RpcGroup } from "effect/rpc"
@@ -47,6 +50,7 @@ import { ServerEvent } from "./ComfyEvents.ts"
 import {
   ComfyRequestError,
   ComfyRpcs,
+  type GalleryEntry,
   type HistoryEntry,
   ImageRef,
   NodeDefinition,
@@ -59,10 +63,13 @@ import {
   RunFailed,
   RunInterrupted,
   SystemStats,
-  type TemplateSource,
+  TemplateSource,
   type Upload,
-  type Workflow
+  Workflow,
+  type WorkflowEntry,
+  WorkflowNotFound
 } from "./ComfyRpcs.ts"
+import * as EditorWorkflow from "./EditorWorkflow.ts"
 import { secureRandom } from "./internal/random.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as Template from "./Template.ts"
@@ -110,6 +117,34 @@ const RawExecutionError = Schema.Struct({
   exception_type: Schema.optional(Schema.String),
   exception_message: Schema.optional(Schema.String)
 })
+
+// An entry of `GET /v2/userdata`: `path` is relative to the user's folder,
+// `modified` in seconds.
+const RawUserFile = Schema.Struct({
+  name: Schema.String,
+  path: Schema.String,
+  type: Schema.Literals(["file", "directory"]),
+  size: Schema.optional(Schema.Finite),
+  modified: Schema.optional(Schema.Finite)
+})
+
+// `GET /templates/index.json`: ComfyUI's templates, in groups.
+const RawGalleryIndex = Schema.Array(
+  Schema.Struct({
+    title: Schema.optional(Schema.String),
+    templates: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        title: Schema.optional(Schema.String),
+        description: Schema.optional(Schema.String),
+        mediaType: Schema.optional(Schema.String)
+      })
+    )
+  })
+)
+
+// `GET /api/workflow_templates`: custom node folder to workflow names.
+const RawCustomTemplates = Schema.Record(Schema.String, Schema.Array(Schema.String))
 
 const RawUploaded = Schema.Struct({
   name: Schema.String,
@@ -250,6 +285,37 @@ const SPEC_CAPACITY = 4096
 // The value an input takes for an uploaded file: its path in the input folder.
 const uploadedName = (ref: typeof ImageRef.Type) =>
   ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
+
+// Where the editor saves workflows in a user's folder, and the file it keeps
+// its bookmarks in there.
+const WORKFLOWS = "workflows/"
+const BOOKMARKS = ".index.json"
+
+const toWorkflowEntry = (file: typeof RawUserFile.Type): Result.Result<typeof WorkflowEntry.Type, void> =>
+  file.type === "file" &&
+  String.startsWith(WORKFLOWS)(file.path) &&
+  String.endsWith(".json")(file.name) &&
+  file.name !== BOOKMARKS
+    ? Result.succeed({
+        path: String.slice(WORKFLOWS.length)(file.path),
+        size: file.size,
+        modified: file.modified === undefined ? undefined : DateTime.makeUnsafe(Math.round(file.modified * 1000))
+      })
+    : Result.failVoid
+
+const toGalleryEntries = (
+  index: typeof RawGalleryIndex.Type,
+  custom: typeof RawCustomTemplates.Type
+): ReadonlyArray<typeof GalleryEntry.Type> => [
+  ...Array.flatMap(index, (group) => Array.map(group.templates, (template) => ({ ...template, group: group.title }))),
+  ...Array.flatMap(Record.toEntries(custom), ([module, names]) => Array.map(names, (name) => ({ name, module })))
+]
+
+// The address of a file in the user's folder: one path segment, so `/` is
+// sent as `%2F`.
+const userFile = (path: string) => `/userdata/${encodeURIComponent(path)}`
+
+const isNotFound = (error: ComfyRequestError) => error.status === 404
 
 // Drops the events already buffered.
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
@@ -576,12 +642,81 @@ export const layer: Layer.Layer<
       return Record.fromEntries(Array.getSomes(found))
     })
 
+    // ---------------------------------------------------------------------
+    // Saved workflows and the template gallery
+    // ---------------------------------------------------------------------
+
+    const listWorkflows = getJson("/v2/userdata", Schema.Array(RawUserFile), { path: "workflows" }).pipe(
+      Effect.map(Array.filterMap(toWorkflowEntry)),
+      // ComfyUI answers 404 while the user has no workflows folder.
+      Effect.catchIf(isNotFound, () => Effect.succeed([]))
+    )
+
+    const readWorkflow = <S extends Schema.Codec<unknown, unknown>>(path: string, schema: S) =>
+      execute(HttpClientRequest.get(userFile(`${WORKFLOWS}${path}`))).pipe(
+        Effect.flatMap(decodeJson(schema)),
+        Effect.catchIf(isNotFound, () => Effect.fail(new WorkflowNotFound({ path })))
+      )
+
+    const readGallery = (name: string, module: string | undefined) =>
+      getJson(
+        module === undefined
+          ? `/templates/${encodeURIComponent(name)}.json`
+          : `/api/workflow_templates/${encodeURIComponent(module)}/${encodeURIComponent(name)}.json`,
+        Workflow
+      ).pipe(
+        Effect.catchIf(isNotFound, () =>
+          Effect.fail(
+            new ComfyRequestError({
+              message: `ComfyUI's template gallery has no workflow named "${name}"${module === undefined ? "" : ` from ${module}`}`,
+              status: 404
+            })
+          )
+        )
+      )
+
+    const listTemplates = Effect.all(
+      [
+        // Servers without the templates package have no index.
+        Effect.catchIf(getJson("/templates/index.json", RawGalleryIndex), isNotFound, () => Effect.succeed([])),
+        Effect.catchIf(getJson("/api/workflow_templates", RawCustomTemplates), isNotFound, () => Effect.succeed({}))
+      ],
+      { concurrency: 2 }
+    ).pipe(Effect.map(([index, custom]) => toGalleryEntries(index, custom)))
+
+    // ---------------------------------------------------------------------
+    // Templates
+    // ---------------------------------------------------------------------
+
+    // Handlers for editor-only nodes, as provided when the layer was built.
+    const virtualNodes = yield* EditorWorkflow.VirtualNodes
+
+    const fetchSource = TemplateSource.match({
+      Inline: ({ workflow }) => Effect.succeed(workflow),
+      Saved: ({ path }) => readWorkflow(path, Workflow),
+      Gallery: ({ module, name }) => readGallery(name, module)
+    })
+
+    // A workflow in the editor's format is converted, and carries its own
+    // settings, used when the call gives none.
     const loadTemplate = Effect.fnUntraced(function* (
       source: TemplateSource,
       settings: Template.Settings | undefined
-    ): Effect.fn.Return<Template.Template, Template.TemplateInvalid | ComfyRequestError> {
-      const workflow = source.workflow
-      return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings)
+    ): Effect.fn.Return<
+      Template.Template,
+      Template.TemplateInvalid | EditorWorkflow.ConversionFailed | WorkflowNotFound | ComfyRequestError
+    > {
+      const workflow = yield* fetchSource(source)
+      if (!EditorWorkflow.isEditorFormat(workflow)) {
+        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings)
+      }
+      const editor = yield* EditorWorkflow.decode(workflow)
+      const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
+      const converted = yield* EditorWorkflow.toApi(editor, specs).pipe(
+        Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes)
+      )
+      const own = settings === undefined ? Option.getOrUndefined(yield* EditorWorkflow.settings(editor)) : settings
+      return yield* Template.make(converted, specs, own)
     })
 
     const runTemplate = (payload: {
@@ -685,7 +820,10 @@ export const layer: Layer.Layer<
       WatchPrompt: watchPrompt,
       QueueStatus: () => queueStatus,
       DescribeTemplate: ({ settings, source }) => Effect.map(loadTemplate(source, settings), Template.describe),
-      RunTemplate: runTemplate
+      RunTemplate: runTemplate,
+      ListWorkflows: () => listWorkflows,
+      GetWorkflow: ({ path }) => readWorkflow(path, EditorWorkflow.EditorWorkflow),
+      ListTemplates: () => listTemplates
     })
   })
 )

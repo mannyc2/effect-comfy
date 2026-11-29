@@ -200,17 +200,16 @@ opens in the editor and runs unchanged.
 
 ```ts
 TemplateSource = TaggedUnion({
-  Inline: { workflow: Workflow }, // API format, from a file or the caller
-  Saved: { path: String }, // layer 3: workflows/<path> in user data, converted
-  Gallery: { id: String } // layer 3: a ComfyUI template, converted
+  Inline: { workflow: Workflow }, // either format, from a file or the caller
+  Saved: { path: WorkflowPath }, // workflows/<path> in user data
+  Gallery: { name: GalleryName, module: optional(GalleryName) } // a gallery template
 })
 ```
 
-The CLI reads files itself and sends `Inline`: a `.json` in API format, or a PNG, whose `prompt`
+The CLI reads files itself and sends `Inline`: a `.json` in either format, or a PNG, whose `prompt`
 chunk already is API format, so `comfy run output.png --set seed=7` reruns a result without any
-conversion. An editor-format `.json` gets a clear error ("this is the editor's format; export it
-with Export (API), or save it in ComfyUI and use `saved:<name>`") until layer 3's converter
-exists, then it is converted.
+conversion. `saved:<path>` and `gallery:[<module>/]<name>` send the other two sources. The server
+converts editor-format workflows, so every surface gets the same result.
 
 ### Naming inputs
 
@@ -480,7 +479,8 @@ version.
 - These are about workflows, not a general user-data API: the editor keeps settings and other
   files in the same folder, and an agent with a `DeleteUserData` tool could remove them.
 - For `--multi-user` servers, `ComfyConnection.layer` takes an optional `user` and sends it as the
-  `comfy-user` header on user-data calls.
+  `comfy-user` header with every request (ComfyUI reads it only on user-data routes); the CLI
+  reads it from `COMFYUI_USER`.
 
 ### Converting the editor format to the API format
 
@@ -531,16 +531,19 @@ still fails by name.
 converter logs and skips nodes it can't convert, and the result then fails or, worse, runs a
 different graph; we refuse instead.
 
-**Testing.** Pairs of files exported from a real ComfyUI, the editor's Save and Export (API) of
-the same graph, one pair per case above (control widgets, upload, Primitive, Reroute, mute,
-bypass, subgraph, nested subgraph), with the `/object_info` of that server. The test converts and
-compares. The frontend's code and test fixtures are GPL-3.0 and comfy-cli's converter is GPL too,
-so we implement from their behaviour and make our own fixtures, without copying.
+**Testing.** Pairs of workflows, one in each format, covering each case above (control widgets,
+upload, Primitive, Reroute, mute, bypass, subgraph, nested subgraph, version 1 links,
+`widgets_values_named`), converted against the committed `/object_info` fixture and compared, plus
+one test per refusal. The pairs in `test/fixtures/editor.ts` are written by hand from the editor's
+behaviour; replacing them with Save and Export (API) of the same graphs from a real ComfyUI is
+still to do. The frontend's code and test fixtures are GPL-3.0 and comfy-cli's converter is GPL
+too, so we implement from their behaviour and make our own fixtures, without copying.
 
 With the converter, `TemplateSource.Saved` and `TemplateSource.Gallery` work, and `comfy run`
-accepts editor-format files. The gallery is `GET /templates/index.json` and `/templates/{id}.json`
-(ComfyUI's own), plus `GET /api/workflow_templates` and `/api/workflow_templates/{module}/{id}.json`
-(custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both.
+accepts editor-format files. The gallery is `GET /templates/index.json` and `/templates/{name}.json`
+(ComfyUI's own), plus `GET /api/workflow_templates` and `/api/workflow_templates/{module}/{name}.json`
+(custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both; a
+server without the templates package has an empty gallery.
 
 ### Template settings in saved workflows
 
@@ -552,13 +555,13 @@ and save needs checking in a real editor **(inferred from the schema's `passthro
 
 1. **`NodeSpec` and the template core.** The decoder, parameter schemas, address resolution,
    `describe` and `apply`, all pure, tested against a committed `/object_info` fixture. Widen
-   `NodeDefinition` to the fields above.
+   `NodeDefinition` to the fields above. Done.
 2. **Templates everywhere.** `DescribeTemplate` and `RunTemplate` with the per-class spec cache,
    uploads and seeds; `comfy run --set/--upload/--params`; PNG `prompt` chunks; then
-   `comfy mcp portrait.json`.
+   `comfy mcp portrait.json`. Done.
 3. **Saved workflows, read-only, and the converter.** `ListWorkflows`, `GetWorkflow`,
    `EditorWorkflow.toApi` with its fixture pairs, then the `Saved` and `Gallery` sources and
-   `ListTemplates`.
+   `ListTemplates`. Done.
 4. **Saved workflow writes.** `SaveWorkflow`, `MoveWorkflow`, `DeleteWorkflow`.
 5. **`comfy codegen` and the builder,** on top of `NodeSpec` and the layer 1 check.
 
@@ -582,7 +585,7 @@ maintainability, readability or Effect's conventions.
 4. **Node types.** Types for ComfyUI's core nodes ship as `effect-comfy/nodes`, generated by
    `comfy codegen` against a pinned ComfyUI version recorded in the file. Users regenerate per
    server for custom nodes.
-5. **Multi-user.** An optional `user` on the connection, sent as `comfy-user` on user-data calls.
+5. **Multi-user.** An optional `user` on the connection, sent as `comfy-user` with every request.
 6. **Settings in ComfyUI's files.** Under one namespaced key, `extra["effect-comfy"]`, which
    ComfyUI keeps and ignores.
 7. **Per-template MCP tools.** Yes, opt-in by naming the workflow files (`comfy mcp a.json`),
