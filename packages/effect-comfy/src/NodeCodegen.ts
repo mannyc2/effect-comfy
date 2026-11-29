@@ -320,7 +320,13 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
       ])}`
     ]
   ]
-  return { source: `${Array.join(Array.map(sections, Array.join("\n")), "\n\n")}\n`, hashes }
+  return {
+    source: `${Array.join(
+      Array.map(sections, (section) => Array.join(section, "\n")),
+      "\n\n"
+    )}\n`,
+    hashes
+  }
 }
 
 // -----------------------------------------------------------------------------

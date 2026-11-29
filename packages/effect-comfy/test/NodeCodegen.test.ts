@@ -24,7 +24,9 @@ const spec = (classType: string, fields: Partial<NodeSpec.NodeSpec> = {}): NodeS
 // The generated declaration of one class: the module puts a blank line between them.
 const declarationOf = (source: string, classType: string) =>
   Option.getOrElse(
-    Array.findFirst(String.split("\n\n")(source), String.includes(`Graph.node("${classType}"`)),
+    Array.findFirst(String.split(source, "\n\n"), (declaration) =>
+      String.includes(`Graph.node("${classType}"`)(declaration)
+    ),
     () => ""
   )
 

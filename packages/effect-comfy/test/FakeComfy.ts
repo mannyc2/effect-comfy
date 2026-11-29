@@ -367,7 +367,7 @@ const recordPost = (path: string) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const fake = yield* Fake
-    const body = yield* Effect.flatMap(request.text, Schema.decodeUnknownEffect(AnyJson)).pipe(Effect.orDie)
+    const body = yield* Effect.flatMap(request.text, (text) => Schema.decodeEffect(AnyJson)(text)).pipe(Effect.orDie)
     yield* Ref.update(fake.posts, (all) => [...all, { path, body }])
     return body
   })
@@ -464,7 +464,7 @@ const Routes = Layer.mergeAll(
       if (!(yield* overwrites) && Record.has(yield* Ref.get(files), path)) {
         return conflict
       }
-      const body = yield* Effect.flatMap(request.text, Schema.decodeUnknownEffect(AnyJson)).pipe(Effect.orDie)
+      const body = yield* Effect.flatMap(request.text, (text) => Schema.decodeEffect(AnyJson)(text)).pipe(Effect.orDie)
       yield* Ref.update(files, Record.set(path, body))
       return fileInfo(path)
     })
@@ -589,9 +589,9 @@ const Routes = Layer.mergeAll(
     "/history",
     Effect.gen(function* () {
       const state = yield* FakeState
-      const body = yield* Effect.flatMap(recordPost("/history"), Schema.decodeUnknownEffect(HistoryChange)).pipe(
-        Effect.orDie
-      )
+      const body = yield* Effect.flatMap(recordPost("/history"), (posted) =>
+        Schema.decodeUnknownEffect(HistoryChange)(posted)
+      ).pipe(Effect.orDie)
       // As ComfyUI does: ids it does not have are skipped.
       yield* Ref.update(state.prompts, (prompts) => ({
         ...prompts,

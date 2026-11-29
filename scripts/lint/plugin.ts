@@ -11,7 +11,8 @@
  *
  * Without types, the rule knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
- * decoder or a curried `String` function, a call of a curried arrow in the same
+ * decoder or a curried `String` function, a curried `String` or `Schema`
+ * function given its first arguments, a call of a curried arrow in the same
  * file, a lower-case export of one of Effect's modules, an export of one of
  * this repo's files that is an arrow, an `Effect.fn` or typed as a function,
  * and `Number`, `Boolean` and the like.
@@ -87,9 +88,22 @@ const effectModules: Readonly<Record<string, unknown>> = {
   "effect/testing": await import("effect/testing")
 }
 
-/** The Effect functions a `const` can be built with that give back a function. */
-const makesFunction =
-  /^(?:fn|fnUntraced|dual|decode\w*|encode\w*|is|asserts|validate\w*|replace\w*|includes|startsWith|endsWith)$/
+/**
+ * The Effect functions, by module, that take their data last only, so a call
+ * with their other arguments gives back a function: `String.startsWith(".")`,
+ * `Schema.is(schema)`.
+ */
+const curried: Readonly<Record<string, RegExp>> = {
+  String: /^(?:replace|replaceAll|includes|startsWith|endsWith|match|matchAll|padStart|padEnd|repeat|slice)$/,
+  Schema: /^(?:decode\w*|encode\w*|is|asserts)$/
+}
+
+/** The Effect functions, by module, a `const` can be built with that give back a function. */
+const makesFunction: Readonly<Record<string, RegExp>> = {
+  ...curried,
+  Effect: /^(?:fn|fnUntraced)$/,
+  Function: /^dual$/
+}
 
 /** Globals that code passes point-free most often, `Array.map(xs, Number)`. */
 const globalFunctions: ReadonlyArray<string> = [
@@ -185,7 +199,7 @@ const nameOf = (node: Node): string => {
     case "Identifier":
       return node.name ?? ""
     case "CallExpression":
-      return `${node.callee?.name ?? ""}(...)`
+      return `${nameOf(node.callee ?? node)}(...)`
     default:
       return `${node.object?.name ?? ""}.${node.property?.name ?? ""}`
   }
@@ -235,6 +249,22 @@ const noPointFree = {
     const isEffectImport = (node: Node | undefined): boolean =>
       node?.type === "Identifier" && Option.exists(importOf(node), (imported) => isEffect(imported.from))
 
+    /** The Effect module `node` names: `Effect` for `import { Effect } from "effect"` or `import * as Effect from "effect/Effect"`. */
+    const effectModuleOf = (node: Node | undefined): Option.Option<string> =>
+      node?.type === "Identifier"
+        ? Option.flatMap(
+            Option.filter(importOf(node), (imported) => isEffect(imported.from)),
+            (imported) =>
+              imported.name === "*" ? Array.last(String.split(imported.from, "/")) : Option.some(imported.name)
+          )
+        : Option.none()
+
+    /** Whether `callee`, `Module.name`, is one of the Effect functions in `table`. */
+    const isListed = (table: Readonly<Record<string, RegExp>>, callee: Node | undefined): boolean =>
+      Option.exists(effectModuleOf(callee?.object), (module) =>
+        Option.exists(memberName(callee), (name) => table[module]?.test(name) === true)
+      )
+
     /** Whether an imported name is a function. */
     const importIsFunction = (imported: Import): boolean =>
       isEffect(imported.from)
@@ -252,12 +282,9 @@ const noPointFree = {
       const callee = init.callee
       // `Effect.fn("name")(function* () {})`
       if (callee?.type === "CallExpression") {
-        return (
-          isEffectImport(callee.callee?.object) &&
-          Option.exists(memberName(callee.callee), (name) => name === "fn" || name === "fnUntraced")
-        )
+        return isListed({ Effect: /^(?:fn|fnUntraced)$/ }, callee.callee)
       }
-      return isEffectImport(callee?.object) && Option.exists(memberName(callee), (name) => makesFunction.test(name))
+      return isListed(makesFunction, callee)
     }
 
     /** Whether `id` names a function: declared as one here, or imported as one. */
@@ -292,15 +319,28 @@ const noPointFree = {
         )
       })
 
-    /** Whether `call` calls an arrow of this file's that is curried, `(a) => (b) => ...`, and so gives back a function. */
-    const callIsCurried = (call: Node): boolean =>
-      call.callee?.type === "Identifier" &&
-      Option.exists(definitionOf(call.callee), (definition) => {
-        const init = definition.type === "Variable" ? read(definition.node)?.init : undefined
-        return (
-          init?.type === "ArrowFunctionExpression" && isNode(init.body) && init.body.type === "ArrowFunctionExpression"
-        )
-      })
+    /**
+     * Whether `call` gives back a function: a curried Effect function given its
+     * first arguments, `String.startsWith(".")`, `Schema.is(schema)`, or an
+     * arrow of this file's that is curried, `(a) => (b) => ...`.
+     */
+    const callIsCurried = (call: Node): boolean => {
+      const callee = call.callee
+      if (callee?.type === "MemberExpression") {
+        return isListed(curried, callee)
+      }
+      return (
+        callee?.type === "Identifier" &&
+        Option.exists(definitionOf(callee), (definition) => {
+          const init = definition.type === "Variable" ? read(definition.node)?.init : undefined
+          return (
+            init?.type === "ArrowFunctionExpression" &&
+            isNode(init.body) &&
+            init.body.type === "ArrowFunctionExpression"
+          )
+        })
+      )
+    }
 
     const isFunction = (node: Node): boolean => {
       switch (node.type) {

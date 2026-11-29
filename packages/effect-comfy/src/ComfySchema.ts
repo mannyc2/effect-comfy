@@ -56,7 +56,7 @@ const isRelativePath = Schema.makeFilter<string>(
 // own files, such as its bookmarks in `.index.json`, hidden in the same folder.
 const isWorkflowFile = Schema.makeFilter<string>(
   (path) =>
-    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), String.startsWith("."))) ||
+    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), (part) => String.startsWith(".")(part))) ||
     "a .json file, with no part starting with ."
 )
 

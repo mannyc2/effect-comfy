@@ -25,6 +25,7 @@ import {
   String
 } from "effect"
 import { SecureRandom } from "effect/crypto"
+import { FetchHttpClient, HttpClient } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfySchema, RpcCli, Template } from "effect-comfy"
 import * as FakeComfy from "../../../packages/effect-comfy/test/FakeComfy.ts"
@@ -220,7 +221,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("serve makes up a token, prints it, and serves the procedures", () =>
+  it.effect("serve makes up a token, prints it, serves the procedures, and frees its port when interrupted", () =>
     Effect.gen(function* () {
       const fiber = yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({})))
       const line = yield* awaitStderr(/^comfy serve: RPC at (\S+), token (\S+) /)
@@ -229,7 +230,15 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make(token) }))
       const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
       assert.strictEqual(stats.system.os, "posix")
+      // Any answer means the port is open; a refused connection, that it is closed.
+      const http = Context.get(yield* Layer.build(FetchHttpClient.layer), HttpClient.HttpClient)
+      const listening = http.get(String.replace(/^ws/, "http")(url)).pipe(
+        Effect.as(true),
+        Effect.catchTag("HttpClientError", () => Effect.succeed(false))
+      )
+      assert.isTrue(yield* listening)
       yield* Fiber.interrupt(fiber)
+      assert.isFalse(yield* listening)
     }).pipe(Effect.scoped)
   )
 

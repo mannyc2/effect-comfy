@@ -142,7 +142,10 @@ const Metadata = Schema.Struct({ hashes: Schema.Record(Schema.String, Schema.Str
 const load = (source: string) =>
   Effect.promise(
     (): Promise<unknown> => import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(source)}`)
-  ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(GeneratedModule)), Effect.orDie)
+  ).pipe(
+    Effect.flatMap((module) => Schema.decodeUnknownEffect(GeneratedModule)(module)),
+    Effect.orDie
+  )
 
 const importFrom = new URL("../src/index.ts", import.meta.url).href
 
@@ -181,7 +184,9 @@ describe("NodeCodegen", () => {
             )
           }
           if (exportedAs(spec.classType)) {
-            const named = Option.flatMap(Record.get(exports, spec.classType), Schema.decodeUnknownOption(GeneratedNode))
+            const named = Option.flatMap(Record.get(exports, spec.classType), (value) =>
+              Schema.decodeUnknownOption(GeneratedNode)(value)
+            )
             assert.deepStrictEqual(
               Option.map(named, (found) => found.classType),
               Option.some(spec.classType)

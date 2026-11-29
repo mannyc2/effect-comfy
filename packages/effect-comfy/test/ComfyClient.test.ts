@@ -129,9 +129,14 @@ const refusingServer = (options: Partial<ComfyConnection.Options>) =>
     }
     const services = yield* Layer.build(
       ComfyConnection.layer({ baseUrl: new URL("http://comfy.invalid"), ...options }).pipe(
-        Layer.provide(Layer.succeed(HttpClient.HttpClient)(HttpClient.make(() => Effect.die("no REST API")))),
         Layer.provide(
-          Layer.succeed(Socket.WebSocketConstructor)(() => {
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no REST API"))
+          )
+        ),
+        Layer.provide(
+          Layer.succeed(Socket.WebSocketConstructor, () => {
             MutableRef.increment(attempts)
             return refused
           })

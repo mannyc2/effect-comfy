@@ -40,14 +40,14 @@ export const toolNameProblems = (names: ReadonlyArray<string>): ReadonlyArray<st
 /** The `authorization` header of the MCP request, when it came over HTTP. */
 export const requestHeaders: Effect.Effect<Headers.Input> = Effect.map(
   Effect.serviceOption(HttpServerRequest.HttpServerRequest),
-  Option.match({
-    onNone: () => ({}),
-    onSome: (request) =>
-      Option.match(Headers.get(request.headers, "authorization"), {
+  (request) =>
+    Option.match(
+      Option.flatMap(request, (http) => Headers.get(http.headers, "authorization")),
+      {
         onNone: () => ({}),
         onSome: (authorization) => ({ authorization })
-      })
-  })
+      }
+    )
 )
 
 /** What a streaming tool returns: how many elements arrived and the last one. */
