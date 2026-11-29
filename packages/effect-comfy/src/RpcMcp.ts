@@ -32,7 +32,7 @@
  * @since 0.0.0
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Effect, Layer, Schema, SchemaAST, type Scope, Stream } from "effect"
+import { Array, Effect, Layer, Record, Schema, SchemaAST, type Scope, Stream } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
@@ -153,10 +153,9 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
       const call = erase(yield* options.client)
       const server = yield* McpServer.McpServer
       const toolkit = Toolkit.make(...Array.map(selected, (procedure) => toTool(procedure)))
-      const handlers: Record<string, Handler> = {}
-      for (const procedure of selected) {
-        handlers[toolName(procedure.tag)] = handlerFor(call, procedure, server, headers)
-      }
+      const handlers: Record<string, Handler> = Record.fromEntries(
+        Array.map(selected, (procedure) => [toolName(procedure.tag), handlerFor(call, procedure, server, headers)])
+      )
       return McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer(handlers)))
     })
   )

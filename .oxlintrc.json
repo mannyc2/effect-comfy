@@ -65,6 +65,9 @@
     "effect/noUnboundedConcurrency": "error",
     "effect/noUnboundedRetry": "error",
     "effect/noRunCollectOnUnboundedStream": "error",
+    "effect/noEffectDo": "error",
+    "effect/noEffectBind": "error",
+    "effect/noNestedEffectGen": "error",
     "effect-comfy/no-point-free": "error"
   },
   "overrides": [

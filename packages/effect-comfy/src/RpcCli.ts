@@ -284,9 +284,10 @@ const procedureCommand = <EH, RH>(
         Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
         Effect.catch((error) =>
           isDeclaredError(error)
-            ? Effect.flatMap(encodeError(error), (json) => Console.error(json)).pipe(
-                Effect.andThen(Effect.fail(new ProcedureFailed({ tag: procedure.tag })))
-              )
+            ? Effect.gen(function* () {
+                yield* Console.error(yield* encodeError(error))
+                return yield* new ProcedureFailed({ tag: procedure.tag })
+              })
             : Effect.die(error)
         )
       )

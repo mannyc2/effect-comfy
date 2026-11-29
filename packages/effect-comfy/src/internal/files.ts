@@ -144,23 +144,24 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
       )
 
     // Servers without the templates package have neither list.
-    const listGallery = Effect.all(
-      [
-        getJson("/templates/index.json", Wire.RawGalleryIndex).pipe(
-          Effect.catchIf(
-            (error) => isNotFound(error),
-            () => Effect.succeed([])
-          )
-        ),
-        getJson("/api/workflow_templates", Wire.RawCustomTemplates).pipe(
-          Effect.catchIf(
-            (error) => isNotFound(error),
-            () => Effect.succeed({})
-          )
-        )
-      ],
-      { concurrency: 2 }
-    ).pipe(Effect.map(([index, custom]) => Wire.toGalleryEntries(index, custom)))
+    const galleryIndex = getJson("/templates/index.json", Wire.RawGalleryIndex).pipe(
+      Effect.catchIf(
+        (error) => isNotFound(error),
+        () => Effect.succeed([])
+      )
+    )
+    const customTemplates = getJson("/api/workflow_templates", Wire.RawCustomTemplates).pipe(
+      Effect.catchIf(
+        (error) => isNotFound(error),
+        () => Effect.succeed({})
+      )
+    )
+    const listGallery = Effect.zipWith(
+      galleryIndex,
+      customTemplates,
+      (index, custom) => Wire.toGalleryEntries(index, custom),
+      { concurrent: true }
+    )
 
     const readGallery = (name: GalleryName, module: GalleryName | undefined) =>
       getJson(Wire.galleryUrl(name, module), Workflow).pipe(

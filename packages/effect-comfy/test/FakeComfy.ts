@@ -247,7 +247,8 @@ const FakeLayer = Layer.effectContext(
         const sockets = yield* Ref.get(state.sockets)
         yield* Effect.forEach(
           Array.filter(sockets, (socket) => clientId === undefined || socket.clientId === clientId),
-          (socket) => Effect.ignore(socket.writer.write(message))
+          (socket) => Effect.ignore(socket.writer.write(message)),
+          { discard: true }
         )
       })
 
@@ -354,7 +355,9 @@ const FakeLayer = Layer.effectContext(
       release: released.open,
       dropSockets: Effect.gen(function* () {
         const sockets = yield* Ref.getAndSet(state.sockets, [])
-        yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(new Socket.CloseEvent(1001))))
+        yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(new Socket.CloseEvent(1001))), {
+          discard: true
+        })
       })
     })
     return Context.make(Fake, fake).pipe(Context.add(FakeState, state))
@@ -564,7 +567,9 @@ const Routes = Layer.mergeAll(
       )
       yield* Queue.offer(state.jobs, job)
       const sockets = yield* Ref.get(state.sockets)
-      yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(statusFrame(remaining))))
+      yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(statusFrame(remaining))), {
+        discard: true
+      })
       return json({ prompt_id: job.promptId, number: job.number, node_errors: {} })
     })
   ),
