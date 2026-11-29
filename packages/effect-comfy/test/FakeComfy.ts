@@ -48,6 +48,7 @@ import {
 } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyConnection, ComfyHost } from "../src/index.ts"
+import { objectInfo } from "./fixtures/objectInfo.ts"
 
 /** The host's bearer token. */
 export const token = Redacted.make("s3cret")
@@ -84,30 +85,8 @@ export const systemStats = {
   ]
 }
 
-export const objectInfo = {
-  KSampler: {
-    input: {
-      required: {
-        model: ["MODEL", { tooltip: "The model used for denoising the input latent." }],
-        seed: ["INT", { default: 0, min: 0, max: 1125899906842624, control_after_generate: true }],
-        sampler_name: [["euler", "dpmpp_2m"], {}]
-      }
-    },
-    input_order: { required: ["model", "seed", "sampler_name"] },
-    output: ["LATENT"],
-    output_is_list: [false],
-    output_name: ["LATENT"],
-    name: "KSampler",
-    display_name: "KSampler",
-    description: "Uses the provided model to denoise the latent image.",
-    python_module: "nodes",
-    category: "sampling",
-    output_node: false,
-    deprecated: false,
-    experimental: false,
-    api_node: false
-  }
-}
+/** The node classes the fake has, as `GET /object_info` sends them. */
+export { objectInfo }
 
 // The fixtures are plain values this file controls, so stringifying cannot throw.
 // oxlint-disable-next-line effecttsgo/global-json -- see above
@@ -172,6 +151,8 @@ export class Fake extends Context.Service<
     readonly posts: Ref.Ref<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>
     /** The first text message of each WebSocket client, in order. */
     readonly hellos: Queue.Queue<string>
+    /** The class of every `GET /object_info/{class}`, in order. */
+    readonly classRequests: Ref.Ref<ReadonlyArray<string>>
     /** The raw multipart body of the last upload. */
     readonly upload: Ref.Ref<string>
     /** Lets prompts with a `Waits` node run. */
@@ -314,6 +295,7 @@ const FakeLayer = Layer.effectContext(
     const fake = Fake.of({
       posts,
       hellos: yield* Queue.unbounded<string>(),
+      classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
       upload: yield* Ref.make(""),
       release: released.open,
       dropSockets: Effect.gen(function* () {
@@ -342,9 +324,14 @@ const Routes = Layer.mergeAll(
   HttpRouter.add(
     "GET",
     "/object_info/:nodeClass",
-    Effect.map(HttpRouter.params, ({ nodeClass }) =>
-      json(nodeClass === "KSampler" ? { KSampler: objectInfo.KSampler } : {})
-    )
+    Effect.gen(function* () {
+      const { nodeClass = "" } = yield* HttpRouter.params
+      const fake = yield* Fake
+      yield* Ref.update(fake.classRequests, (all) => [...all, nodeClass])
+      const definition = objectInfo[nodeClass]
+      // ComfyUI answers a class it does not have with an empty object.
+      return json(definition === undefined ? {} : { [nodeClass]: definition })
+    })
   ),
   HttpRouter.add("GET", "/models", json(["checkpoints", "loras", "vae"])),
   HttpRouter.add(

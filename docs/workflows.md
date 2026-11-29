@@ -254,28 +254,33 @@ procedures below, and in the CLI as `portrait.template.json` next to `portrait.j
 
 ### Checking a template
 
-`Template.describe(workflow, specs, settings?)` is pure and returns either the template's
-parameters or **one** error listing **every** problem, so a broken template is fixed in one pass:
+`Template.make(workflow, specs, settings?)` needs no server: given the node specs, it returns
+either the template or **one** error listing **every** problem, so a broken template is fixed in
+one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
 - an input name the class doesn't declare (the silent-drop case);
-- a settings entry that names no input, an ambiguous title, or a linked input;
+- a settings entry that names no input, an ambiguous title, or a linked input, or a default that
+  fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
   server).
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
-  problems: Schema.Array(TemplateProblem) // TaggedUnion: UnknownNodeClass, UnknownInput, Ambiguous, NotSettable, BadValue
+  problems: Schema.NonEmptyArray(Problem) // TaggedUnion, one sentence each from describeProblem
 }) {}
 ```
 
-Each parameter it describes carries its address, title, class, current value (the default), its
-`InputSpec` and its JSON Schema. Outputs are the workflow's output nodes, with id and title.
+Each parameter carries its address, the other names it answers to, its title, class, current
+value (the default) and its `InputSpec`, from which `NodeSpec.valueSchema` gives the schema a value
+must pass. Outputs are the workflow's output nodes, with id and title. `Template.describe` drops
+the workflow, which the caller already has, and is what `DescribeTemplate` returns.
 
 ### Setting values and running
 
-`Template.apply(template, params)` decodes each value with that parameter's schema and returns a
-new workflow; a bad value is a `TemplateInvalid` with `BadValue`, before anything is queued.
+`Template.apply(template, params, options?)` decodes each value with that parameter's schema and
+returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, before anything is
+queued.
 
 Three inputs need more than a value:
 
@@ -285,16 +290,19 @@ Three inputs need more than a value:
   numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn seeds stay
   below 2^53. A larger seed already in a file has lost precision when the JSON was parsed.
 - **Uploads.** A combo with `image_upload` (LoadImage's `image`) also accepts bytes. The handler
-  uploads them with `UploadImage` and sets the name the server answers with.
-- **Outputs.** `outputs: [address]` maps to `partial_execution_targets`, so a template with a
-  preview branch and a final save can run only the save.
+  first checks every value with the given file names standing in, so nothing is uploaded for a
+  run that would be rejected. Then it uploads the files and sets the names the server answers
+  with (`apply`'s `uploaded` option), skipping the choice list, which was read before the upload.
+- **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
+  `partial_execution_targets`, so a template with a preview branch and a final save can run only
+  the save.
 
 The procedures, beside `Run` in `ComfyRpcs`:
 
 ```ts
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   payload: { source: TemplateSource, settings: Schema.optional(TemplateSettings) },
-  success: TemplateDescription, // parameters and outputs
+  success: Template.Description, // parameters and outputs
   error: Schema.Union([TemplateInvalid, ComfyRequestError])
 }).annotate(Tool.Readonly, true)
 
@@ -302,8 +310,8 @@ export const RunTemplate = Rpc.make("RunTemplate", {
   payload: {
     source: TemplateSource,
     settings: Schema.optional(TemplateSettings),
-    params: Schema.Record(Schema.String, Schema.Unknown), // address or alias to value
-    uploads: Schema.optional(Schema.Record(Schema.String, Upload)), // address to { filename, bytes }
+    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)), // any name to value
+    uploads: Schema.optional(Schema.Record(Schema.String, Upload)), // any name to { filename, bytes }
     randomizeSeeds: Schema.optional(Schema.Boolean),
     outputs: Schema.optional(Schema.Array(Schema.String)),
     front: Schema.optional(Schema.Boolean),
@@ -323,10 +331,11 @@ titles with the outputs `DescribeTemplate` returns.
 ### Node definitions, cached
 
 The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
-class, not the whole `/object_info` (which is large and lists every model file), cache them for
-the connection's life, and clear the cache on every `Connected` event, because a restarted server
-may have new custom nodes or models. The cache is a `Cache` inside `ComfyHandlers`, not a new
-service.
+class, not the whole `/object_info` (which is large and lists every model file), and cache them
+in a `Cache` inside `ComfyHandlers`, not a new service. A class the server lacks is cached as
+absent; a failed fetch is not cached. The cache starts over when the WebSocket has reconnected
+since it was filled (`ComfyConnection.connects` counts connections without opening the socket),
+because a restarted server may have new custom nodes or models.
 
 ### On each surface
 

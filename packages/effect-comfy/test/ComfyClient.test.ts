@@ -3,8 +3,17 @@ import { Array, Context, Effect, Exit, Fiber, Layer, Option, PubSub, Queue, Reco
 import { HttpClientRequest } from "effect/http"
 import { RpcTest } from "effect/rpc"
 import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyEvents, ComfyHandlers, ComfyRpcs, RpcGuards } from "../src/index.ts"
+import {
+  ComfyClient,
+  ComfyConnection,
+  ComfyEvents,
+  ComfyHandlers,
+  ComfyRpcs,
+  RpcGuards,
+  Template
+} from "../src/index.ts"
 import * as FakeComfy from "./FakeComfy.ts"
+import { txt2img, upscale } from "./fixtures/workflows.ts"
 
 // Test fixtures only.
 // oxlint-disable-next-line effecttsgo/global-json -- the values are literals in this file
@@ -390,6 +399,127 @@ layer(FakeComfy.layer, { buildPerTest: true })("ComfyHost", (it) => {
       const context = yield* Layer.build(ComfyClient.layer({ baseUrl }))
       const comfy = Context.get(context, ComfyClient.ComfyClient)
       assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
+    }).pipe(Effect.scoped)
+  )
+})
+
+const PostedPrompt = Schema.Struct({
+  prompt: Schema.Record(Schema.String, Template.ApiNode),
+  partial_execution_targets: Schema.optional(Schema.Array(Schema.String))
+})
+
+// The body of the last prompt posted.
+const lastPrompt = Effect.flatMap(posted("/prompt"), (bodies) =>
+  Effect.orDie(Schema.decodeUnknownEffect(PostedPrompt)(bodies.at(-1)))
+)
+
+const inline = (source: ComfyRpcs.Workflow) => ComfyRpcs.TemplateSource.cases.Inline.make({ workflow: source })
+
+const problemsOf = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.map(Effect.flip(effect), (error) => expectError(Template.TemplateInvalid, error).problems)
+
+layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
+  it.effect("lists the parameters and outputs, fetching each class once until the socket reconnects", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const { classRequests } = yield* FakeComfy.Fake
+      const description = yield* comfy("DescribeTemplate", { source: inline(txt2img) })
+      assert.strictEqual(description.parameters.length, 13)
+      assert.deepStrictEqual(description.outputs, [{ node: "9", classType: "SaveImage", title: "Save Image" }])
+      yield* comfy("DescribeTemplate", { source: inline(txt2img) })
+      assert.strictEqual((yield* Ref.get(classRequests)).length, 6)
+
+      yield* (yield* ComfyConnection.ComfyConnection).events
+      yield* comfy("DescribeTemplate", { source: inline(txt2img) })
+      assert.strictEqual((yield* Ref.get(classRequests)).length, 12)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reports classes the server does not have with the other problems", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const problems = yield* problemsOf(
+        comfy("DescribeTemplate", {
+          source: inline({ ...txt2img, "10": { class_type: "UpscaleModelLoader", inputs: {} } }),
+          settings: { params: { prompt: { input: "Prompt.text" } } }
+        })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
+        { _tag: "UnknownName", name: "Prompt.text" }
+      ])
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
+  it.effect("sets values by name, then runs the workflow as Run does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const events = yield* Stream.runCollect(
+        comfy("RunTemplate", {
+          source: inline(txt2img),
+          settings: { params: { prompt: { input: "Positive.text" } } },
+          params: { prompt: "a dog", "KSampler.steps": 12 }
+        })
+      )
+      assert.strictEqual(tags(events).at(-1), "Succeeded")
+      const { partial_execution_targets, prompt } = yield* lastPrompt
+      assert.strictEqual(prompt["6"]?.inputs["text"], "a dog")
+      assert.strictEqual(prompt["3"]?.inputs["steps"], 12)
+      assert.strictEqual(prompt["3"]?.inputs["seed"], 156680208700286)
+      assert.isUndefined(partial_execution_targets)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs only the outputs asked for, by title or id", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      yield* Stream.runDrain(comfy("RunTemplate", { source: inline(upscale), outputs: ["Big", "4"] }))
+      assert.deepStrictEqual((yield* lastPrompt).partial_execution_targets, ["3", "4"])
+      const problems = yield* problemsOf(
+        Stream.runDrain(comfy("RunTemplate", { source: inline(upscale), outputs: ["Upscale"] }))
+      )
+      assert.deepStrictEqual(problems, [{ _tag: "UnknownOutput", name: "Upscale" }])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("uploads files for inputs that take them, and sets the names the server gives", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const bytes = new Uint8Array([1, 2, 3])
+      yield* Stream.runDrain(
+        comfy("RunTemplate", {
+          source: inline(upscale),
+          uploads: { "Photo.image": { filename: "new.png", bytes } }
+        })
+      )
+      assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "new.png")
+      assert.include(yield* Ref.get((yield* FakeComfy.Fake).upload), 'filename="new.png"')
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks every value and file before uploading or queueing anything", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const problems = yield* problemsOf(
+        Stream.runDrain(
+          comfy("RunTemplate", {
+            source: inline(upscale),
+            params: { "Upscale.scale_by": 100 },
+            uploads: {
+              "Photo.image": { filename: "a.png", bytes: new Uint8Array([1]) },
+              "Upscale.upscale_method": { filename: "b.png", bytes: new Uint8Array([2]) }
+            }
+          })
+        )
+      )
+      assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
+        '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8',
+        '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file'
+      ])
+      assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
+      assert.deepStrictEqual(yield* posted("/prompt"), [])
     }).pipe(Effect.scoped)
   )
 })

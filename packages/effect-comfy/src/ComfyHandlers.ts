@@ -17,18 +17,26 @@
  * again whenever the queue changes or the socket reconnects, so a prompt
  * whose events were missed still ends.
  *
+ * Templates are checked against the node classes they use, fetched one class
+ * at a time from `GET /object_info/{class}` and cached until the socket
+ * reconnects, since a restarted server may have other custom nodes or models.
+ *
  * @since 0.0.0
  */
 import {
   Array,
+  Cache,
+  Duration,
   Effect,
   Equivalence,
+  Exit,
   type Layer,
   Option,
   Order,
   Predicate,
   PubSub,
   Record,
+  Ref,
   Schema,
   Stream
 } from "effect"
@@ -51,9 +59,13 @@ import {
   RunFailed,
   RunInterrupted,
   SystemStats,
+  type TemplateSource,
+  type Upload,
   type Workflow
 } from "./ComfyRpcs.ts"
 import { secureRandom } from "./internal/random.ts"
+import * as NodeSpec from "./NodeSpec.ts"
+import * as Template from "./Template.ts"
 
 // -----------------------------------------------------------------------------
 // ComfyUI's wire shapes
@@ -220,6 +232,25 @@ interface Followed {
   readonly own: boolean
 }
 
+// What `queuePrompt` and `run` take. `outputs` are node ids to run, with what
+// they depend on, instead of every output node.
+interface Queueing {
+  readonly workflow: Workflow
+  readonly front?: boolean | undefined
+  readonly promptId?: string | undefined
+  readonly outputs?: ReadonlyArray<string> | undefined
+}
+
+// How many node classes are fetched at once for a template.
+const SPEC_CONCURRENCY = 8
+
+// More node classes than any server has, so the cache never evicts in use.
+const SPEC_CAPACITY = 4096
+
+// The value an input takes for an uploaded file: its path in the input folder.
+const uploadedName = (ref: typeof ImageRef.Type) =>
+  ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
+
 // Drops the events already buffered.
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
@@ -288,6 +319,7 @@ export const layer: Layer.Layer<
       readonly front: boolean | undefined
       readonly prompt_id: string
       readonly client_id: string
+      readonly partial_execution_targets: ReadonlyArray<string> | undefined
     }): Effect.fn.Return<
       typeof QueuedPrompt.Type,
       HttpClientError.HttpClientError | ComfyRequestError | PromptValidationError
@@ -307,18 +339,17 @@ export const layer: Layer.Layer<
       return { promptId: accepted.prompt_id, number: accepted.number }
     })
 
-    const queuePrompt = Effect.fnUntraced(function* (payload: {
-      readonly workflow: Workflow
-      readonly front?: boolean | undefined
-      readonly promptId?: string | undefined
-    }): Effect.fn.Return<typeof QueuedPrompt.Type, ComfyRequestError | PromptValidationError> {
+    const queuePrompt = Effect.fnUntraced(function* (
+      payload: Queueing
+    ): Effect.fn.Return<typeof QueuedPrompt.Type, ComfyRequestError | PromptValidationError> {
       const promptId = payload.promptId ?? (yield* random.uuidV4())
       const body = {
         prompt: payload.workflow,
         front: payload.front,
         prompt_id: promptId,
         // Prompt events go only to the socket with this client id.
-        client_id: connection.clientId
+        client_id: connection.clientId,
+        partial_execution_targets: payload.outputs
       }
       const retry = Effect.gen(function* () {
         const queued = yield* findQueued(promptId)
@@ -431,12 +462,7 @@ export const layer: Layer.Layer<
         Stream.mapEffect(toEffect)
       )
 
-    const run = (payload: {
-      readonly workflow: Workflow
-      readonly front?: boolean | undefined
-      readonly promptId?: string | undefined
-      readonly previews?: boolean | undefined
-    }) =>
+    const run = (payload: Queueing & { readonly previews?: boolean | undefined }) =>
       Stream.unwrap(
         Effect.gen(function* () {
           // Subscribe before queueing, so no event is missed, and drop what
@@ -484,6 +510,125 @@ export const layer: Layer.Layer<
         return Stream.concat(Stream.fromEffect(getQueue), changes).pipe(Stream.changesWith(sameQueue))
       })
     )
+
+    // ---------------------------------------------------------------------
+    // Files
+    // ---------------------------------------------------------------------
+
+    const uploadImage = (upload: {
+      readonly image: Uint8Array
+      readonly filename: string
+      readonly subfolder?: string | undefined
+      readonly type?: "input" | "temp" | "output" | undefined
+      readonly overwrite?: boolean | undefined
+    }) =>
+      execute(
+        HttpClientRequest.bodyFormDataRecord(HttpClientRequest.post("/upload/image"), {
+          image: new File([upload.image.slice()], upload.filename),
+          type: upload.type ?? "input",
+          subfolder: upload.subfolder,
+          overwrite: upload.overwrite === true ? "true" : undefined
+        })
+      ).pipe(
+        Effect.flatMap(decodeJson(RawUploaded)),
+        Effect.map((uploaded) =>
+          ImageRef.make({ filename: uploaded.name, subfolder: uploaded.subfolder, type: uploaded.type })
+        )
+      )
+
+    // ---------------------------------------------------------------------
+    // Templates
+    // ---------------------------------------------------------------------
+
+    // A class the server does not have is absent, not an error: the template
+    // check reports it with the rest. Failures are not kept.
+    const specCache = yield* Cache.makeWith(
+      (classType: string) =>
+        Effect.map(
+          getJson(`/object_info/${encodeURIComponent(classType)}`, Schema.Record(Schema.String, NodeDefinition)),
+          (definitions) =>
+            Option.map(Option.fromUndefinedOr(definitions[classType]), (definition) =>
+              NodeSpec.fromDefinition(classType, definition)
+            )
+        ),
+      {
+        capacity: SPEC_CAPACITY,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)
+      }
+    )
+    const cachedAt = yield* Ref.make(0)
+
+    const specsFor = Effect.fnUntraced(function* (classTypes: ReadonlyArray<string>) {
+      // A reconnect may mean a restarted server with other nodes or models.
+      const connects = yield* connection.connects
+      if ((yield* Ref.getAndSet(cachedAt, connects)) !== connects) {
+        yield* Cache.invalidateAll(specCache)
+      }
+      const found = yield* Effect.forEach(
+        classTypes,
+        (classType) =>
+          Effect.map(
+            Cache.get(specCache, classType),
+            Option.map((spec) => [classType, spec] as const)
+          ),
+        { concurrency: SPEC_CONCURRENCY }
+      )
+      return Record.fromEntries(Array.getSomes(found))
+    })
+
+    const loadTemplate = Effect.fnUntraced(function* (
+      source: TemplateSource,
+      settings: Template.Settings | undefined
+    ): Effect.fn.Return<Template.Template, Template.TemplateInvalid | ComfyRequestError> {
+      const workflow = source.workflow
+      return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings)
+    })
+
+    const runTemplate = (payload: {
+      readonly source: TemplateSource
+      readonly settings?: Template.Settings | undefined
+      readonly params?: Readonly<Record<string, unknown>> | undefined
+      readonly uploads?: Readonly<Record<string, typeof Upload.Type>> | undefined
+      readonly randomizeSeeds?: boolean | undefined
+      readonly outputs?: ReadonlyArray<string> | undefined
+      readonly front?: boolean | undefined
+      readonly promptId?: string | undefined
+      readonly previews?: boolean | undefined
+    }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const template = yield* loadTemplate(payload.source, payload.settings)
+          const params = payload.params ?? {}
+          const uploads = payload.uploads ?? {}
+          const outputs =
+            payload.outputs === undefined ? undefined : yield* Template.outputNodes(template, payload.outputs)
+          // Check every value before any file reaches the server, with the
+          // given file names standing in for the names the server will choose.
+          yield* Template.apply(template, params, {
+            uploaded: Record.map(uploads, (upload) => upload.filename)
+          })
+          const uploaded = yield* Effect.forEach(
+            Record.toEntries(uploads),
+            ([name, upload]) =>
+              Effect.map(
+                uploadImage({ image: upload.bytes, filename: upload.filename }),
+                (ref) => [name, uploadedName(ref)] as const
+              ),
+            { concurrency: SPEC_CONCURRENCY }
+          )
+          const workflow = yield* Template.apply(template, params, {
+            randomizeSeeds: payload.randomizeSeeds,
+            uploaded: Record.fromEntries(uploaded)
+          })
+          return run({
+            workflow,
+            front: payload.front,
+            promptId: payload.promptId,
+            previews: payload.previews,
+            outputs
+          })
+        })
+      )
 
     // ---------------------------------------------------------------------
     // One-shot procedures
@@ -535,23 +680,12 @@ export const layer: Layer.Layer<
           Effect.flatMap((response) => Effect.mapError(response.arrayBuffer, requestError)),
           Effect.map((buffer) => new Uint8Array(buffer))
         ),
-      UploadImage: ({ image, filename, subfolder, type, overwrite }) =>
-        execute(
-          HttpClientRequest.bodyFormDataRecord(HttpClientRequest.post("/upload/image"), {
-            image: new File([image.slice()], filename),
-            type: type ?? "input",
-            subfolder,
-            overwrite: overwrite === true ? "true" : undefined
-          })
-        ).pipe(
-          Effect.flatMap(decodeJson(RawUploaded)),
-          Effect.map((uploaded) =>
-            ImageRef.make({ filename: uploaded.name, subfolder: uploaded.subfolder, type: uploaded.type })
-          )
-        ),
+      UploadImage: uploadImage,
       Run: run,
       WatchPrompt: watchPrompt,
-      QueueStatus: () => queueStatus
+      QueueStatus: () => queueStatus,
+      DescribeTemplate: ({ settings, source }) => Effect.map(loadTemplate(source, settings), Template.describe),
+      RunTemplate: runTemplate
     })
   })
 )

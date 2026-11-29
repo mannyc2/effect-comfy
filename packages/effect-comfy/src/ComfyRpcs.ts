@@ -17,6 +17,7 @@
 import { Schema } from "effect"
 import { Tool } from "effect/ai"
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
+import * as Template from "./Template.ts"
 
 // -----------------------------------------------------------------------------
 // Errors
@@ -325,6 +326,35 @@ export const RunEvent = Schema.TaggedUnion({
  */
 export type RunEvent = typeof RunEvent.Type
 
+/**
+ * Where a template's workflow comes from. `Inline` carries an API-format
+ * workflow; saved workflows and ComfyUI's template gallery come later as
+ * further cases.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const TemplateSource = Schema.TaggedUnion({
+  Inline: { workflow: Workflow }
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type TemplateSource = typeof TemplateSource.Type
+
+/**
+ * A file to upload for an input that takes one, such as LoadImage's `image`.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Upload = Schema.Struct({
+  filename: Schema.String,
+  bytes: Schema.Uint8Array
+})
+
 const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
 
 const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, RunInterrupted])
@@ -592,6 +622,66 @@ export const Run = Rpc.make("Run", {
   .annotate(OpenRpc.Description, "Queue a workflow and follow it to the end: its progress, then every node's output.")
   .annotate(Tool.Destructive, false)
 
+const templatePayload = {
+  source: TemplateSource,
+  settings: Schema.optional(Template.Settings).annotate({
+    description: "Names, descriptions and defaults for some inputs. Every input stays settable by its address."
+  })
+}
+
+/**
+ * Check a workflow against the server's node classes and list what can be set
+ * in it, without queueing anything.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const DescribeTemplate = Rpc.make("DescribeTemplate", {
+  payload: templatePayload,
+  success: Template.Description,
+  error: Schema.Union([Template.TemplateInvalid, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Check a workflow (ComfyUI API format) against the server and list every input that can be set, with its type, range, choices and current value, and the output nodes. Reports every problem at once."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * Set a template's values, upload its files, then run it as `Run` does.
+ *
+ * @since 0.0.0
+ * @category rpcs
+ */
+export const RunTemplate = Rpc.make("RunTemplate", {
+  payload: {
+    ...templatePayload,
+    params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+      description: 'Values by input name: an address ("6.text"), a title ("Positive.text") or a name from settings'
+    }),
+    uploads: Schema.optional(Schema.Record(Schema.String, Upload)).annotate({
+      description: "Files to upload, by the name of the input each one is for"
+    }),
+    randomizeSeeds: Schema.optional(Schema.Boolean).annotate({
+      description: "Draw new values for the seeds that params leaves out"
+    }),
+    outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "Run only these output nodes (by id or title) and what they depend on"
+    }),
+    front: Schema.optional(Schema.Boolean),
+    promptId: Schema.optional(PromptId),
+    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+  },
+  success: RunEvent,
+  error: Schema.Union([Template.TemplateInvalid, ...RunErrors.members]),
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Set inputs of a workflow by name, check every value against the server, then queue it and follow it to the end as Run does."
+  )
+  .annotate(Tool.Destructive, false)
+
 /**
  * Follow a prompt that is already queued, running or finished, without
  * queueing anything.
@@ -651,5 +741,7 @@ export class ComfyRpcs extends RpcGroup.make(
   UploadImage,
   Run,
   WatchPrompt,
-  QueueStatus
+  QueueStatus,
+  DescribeTemplate,
+  RunTemplate
 ) {}

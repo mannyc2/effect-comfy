@@ -167,6 +167,35 @@ export const Template = Schema.Struct({
  */
 export type Template = typeof Template.Type
 
+/**
+ * What a caller needs to set a template's values and read its results: the
+ * template without its workflow, which the caller already has.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const Description = Schema.Struct({
+  description: Schema.optional(Schema.String),
+  parameters: Schema.Array(Parameter),
+  outputs: Schema.Array(OutputNode)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type Description = typeof Description.Type
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export const describe = (template: Template): Description => ({
+  description: template.description,
+  parameters: template.parameters,
+  outputs: template.outputs
+})
+
 // -----------------------------------------------------------------------------
 // Errors
 // -----------------------------------------------------------------------------
@@ -186,6 +215,8 @@ export type Template = typeof Template.Type
  * - `BadValue`: the value fails the input's checks.
  * - `Conflict`: several names set the same input.
  * - `MissingValue`: a required input has no value.
+ * - `NotUploadable`: a file was given for an input that does not take uploads.
+ * - `UnknownOutput`: a name matches no output node.
  *
  * `name` is the name as the caller or the settings wrote it.
  *
@@ -202,7 +233,9 @@ export const Problem = Schema.TaggedUnion({
   NotSettable: { name: Schema.String, address: Schema.String, reason: Schema.String },
   BadValue: { name: Schema.String, address: Schema.String, message: Schema.String },
   Conflict: { address: Schema.String, names: Schema.Array(Schema.String) },
-  MissingValue: { address: Schema.String }
+  MissingValue: { address: Schema.String },
+  NotUploadable: { name: Schema.String, address: Schema.String },
+  UnknownOutput: { name: Schema.String }
 })
 
 /**
@@ -230,7 +263,9 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
   NotSettable: ({ address, name, reason }) => `"${name}" (${address}) cannot be set: ${reason}`,
   BadValue: ({ address, message, name }) => `"${name}" (${address}): ${message}`,
   Conflict: ({ address, names }) => `${address} is set more than once, by ${Array.join(names, " and ")}`,
-  MissingValue: ({ address }) => `${address} is required and has no value`
+  MissingValue: ({ address }) => `${address} is required and has no value`,
+  NotUploadable: ({ address, name }) => `"${name}" (${address}) does not take an uploaded file`,
+  UnknownOutput: ({ name }) => `"${name}" names no output node of this workflow`
 })
 
 /**
@@ -576,13 +611,21 @@ export const make: (
  *   integer input with a "control after generate" widget) that `values`
  *   does not set, within its range and below 2^53. Off by default, so a
  *   template runs as saved.
+ * - `uploaded`: file names the server gave uploaded files, by the name of
+ *   the input each one is for. Only inputs that take uploads (such as
+ *   LoadImage's `image`) accept them, and their choice list is not checked,
+ *   since it was read before the upload.
  *
  * @since 0.0.0
  * @category applying
  */
 export interface ApplyOptions {
   readonly randomizeSeeds?: boolean | undefined
+  readonly uploaded?: Readonly<Record<string, string>> | undefined
 }
+
+const takesUpload = (parameter: Parameter): boolean =>
+  NodeSpec.InputSpec.guards.Combo(parameter.spec) && parameter.spec.upload !== undefined
 
 // A seed is an integer input with a "control after generate" widget.
 const seedSpec = (parameter: Parameter) =>
@@ -616,7 +659,14 @@ export const apply: (
       Result.map(decodeValue(parameter, name, value), (decoded) => ({ name, parameter, value: decoded }))
     )
   )
-  const set = Array.getSuccesses(given)
+  const files = Array.map(Record.toEntries(options?.uploaded ?? {}), ([name, file]) =>
+    Result.flatMap(resolve(template.workflow, index, template.parameters, name), (parameter) =>
+      takesUpload(parameter)
+        ? Result.succeed({ name, parameter, value: file })
+        : Result.fail(Problem.cases.NotUploadable.make({ name, address: parameter.address }))
+    )
+  )
+  const set = [...Array.getSuccesses(given), ...Array.getSuccesses(files)]
   const conflicts = conflictsOf(set)
   const isSet = (parameter: Parameter) => Array.some(set, (entry) => entry.parameter.address === parameter.address)
   const seeds =
@@ -633,6 +683,35 @@ export const apply: (
       ? Result.succeed(Problem.cases.MissingValue.make({ address: parameter.address }))
       : Result.failVoid
   )
-  yield* failIfAny([...Array.getFailures(given), ...conflicts, ...missing])
+  yield* failIfAny([...Array.getFailures(given), ...Array.getFailures(files), ...conflicts, ...missing])
   return withValues(template.workflow, [...seeds, ...set])
 })
+
+const outputNode = (template: Template, name: string): Result.Result<string, Problem> => {
+  if (Array.some(template.outputs, (output) => output.node === name)) {
+    return Result.succeed(name)
+  }
+  const titled = Array.filter(template.outputs, (output) => output.title === name)
+  if (!Array.isReadonlyArrayNonEmpty(titled)) {
+    return Result.fail(Problem.cases.UnknownOutput.make({ name }))
+  }
+  return titled.length === 1
+    ? Result.succeed(titled[0].node)
+    : Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: Array.map(titled, (output) => output.node) }))
+}
+
+/**
+ * The node ids of the output nodes named by id or by title, for running only
+ * those outputs and what they depend on. It fails with every name that
+ * matches no output node, or several.
+ *
+ * @since 0.0.0
+ * @category applying
+ */
+export const outputNodes = (
+  template: Template,
+  names: ReadonlyArray<string>
+): Effect.Effect<ReadonlyArray<string>, TemplateInvalid> => {
+  const found = Array.map(names, (name) => outputNode(template, name))
+  return Effect.as(failIfAny(Array.getFailures(found)), Array.dedupe(Array.getSuccesses(found)))
+}

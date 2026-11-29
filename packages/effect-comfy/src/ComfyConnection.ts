@@ -11,7 +11,7 @@
  *
  * @since 0.0.0
  */
-import { Context, Duration, Effect, Latch, Layer, Option, PubSub, Schedule, Scope, String } from "effect"
+import { Context, Duration, Effect, Latch, Layer, Option, PubSub, Ref, Schedule, Scope, String } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
@@ -48,6 +48,12 @@ export class ComfyConnection extends Context.Service<
      * until the WebSocket is connected.
      */
     readonly events: Effect.Effect<PubSub.Subscription<ServerEvent>, ComfyRequestError, Scope.Scope>
+    /**
+     * How many times the WebSocket has connected. A change means ComfyUI may
+     * have restarted, with other custom nodes or models. Reading it does not
+     * open the socket.
+     */
+    readonly connects: Effect.Effect<number>
   }
 >()("effect-comfy/ComfyConnection") {}
 
@@ -91,6 +97,7 @@ export const layer = (
       // stream reading it.
       const pubsub = yield* PubSub.unbounded<ServerEvent>()
       const connected = yield* Latch.make(false)
+      const connects = yield* Ref.make(0)
       const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
         Effect.forEach(frames, (frame) =>
           Option.match(decodeFrame(frame), {
@@ -107,6 +114,7 @@ export const layer = (
         // ComfyUI answers a connection with a status message.
         const first = yield* reader.pull
         yield* connected.open
+        yield* Ref.update(connects, (n) => n + 1)
         yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
         yield* publish(first)
         return yield* Effect.forever(Effect.flatMap(reader.pull, publish))
@@ -135,6 +143,6 @@ export const layer = (
         return subscription
       })
 
-      return ComfyConnection.of({ baseUrl: options.baseUrl, clientId, http, events })
+      return ComfyConnection.of({ baseUrl: options.baseUrl, clientId, http, events, connects: Ref.get(connects) })
     })
   )
