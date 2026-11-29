@@ -1,0 +1,10 @@
+pre-commit:
+  parallel: true
+  commands:
+    typecheck:
+      run: bun run typecheck
+    lint:
+      glob: "*.{ts,json,md,yml,yaml}"
+      run: bun run lint
+    test:
+      run: bun run test

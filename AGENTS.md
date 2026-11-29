@@ -1,0 +1,135 @@
+# AGENTS.md
+
+Rules for anyone (human or agent) changing this repo. `CLAUDE.md` points here.
+
+## What this is
+
+`effect-comfy`: a TypeScript client for [ComfyUI](https://github.com/comfyanonymous/ComfyUI),
+built on Effect 4 and published to npm as a single ESM package.
+
+## Stack (pinned exactly in package.json)
+
+| Tool                              | Version           | Role                                                          |
+| --------------------------------- | ----------------- | ------------------------------------------------------------- |
+| `effect`                          | 4.1.7             | Runtime (peer dependency `^4.1.7`)                            |
+| `typescript`                      | 7.0.2             | Native compiler (tsgo)                                        |
+| `@effect/tsgo`                    | 0.74.1            | Effect language service for TS 7, and Effect rules for oxlint |
+| `oxlint` + `oxlint-tsgolint`      | 1.95.0 / 7.0.2009 | Type-aware linting                                            |
+| `oxfmt`                           | 0.80.0            | Formatting                                                    |
+| `vitest` + `@effect/vitest`       | 5.1.2 / 4.1.7     | Tests                                                         |
+| `alchemy` + `@alchemy.run/github` | 2.0.0-beta.87     | Release stack                                                 |
+| `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
+| `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
+| Bun                               | 1.4.5             | Package manager and script runner                             |
+
+Node: the published package supports Node `>=22.19`. Development uses Bun; tsc, oxlint and vitest
+still run on Node underneath, and CI uses Node 24 (`.nvmrc`) so `npm publish` can use trusted
+publishing.
+
+## Commands
+
+```sh
+bun install            # install + patch the Effect language service + git hook
+bun run sources:update # move repos/effect to the pinned effect version (git subtree pull)
+bun run typecheck      # tsc (TS 7, patched by @effect/tsgo)
+bun run lint           # oxlint (type-aware, Effect rules) + oxfmt --check
+bun run fix            # autofix lint + format
+bun run test           # vitest (not `bun test`, which is Bun's own runner)
+bun run build          # emit dist/ from src/
+bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
+```
+
+`bun install` runs `prepare`, which patches TypeScript and oxlint with the Effect
+language service (`effect-tsgo patch --oxlint`) and installs the lefthook pre-commit hook.
+Do not bypass the hook with `--no-verify`; fix what it reports.
+
+## Layout
+
+```
+src/                 public modules, one namespace per file (PascalCase, Effect style)
+  index.ts           barrel: `export * as Module from "./Module.ts"`
+  internal/          (when needed) private implementation, never exported from index.ts
+test/                vitest tests, `<Module>.test.ts`, mirroring src/
+scripts/             repo scripts (shell or TS run directly by Node)
+  update-sources.sh  updates the repos/effect subtree
+repos/               vendored upstream source (git subtree, read-only)
+alchemy.run.ts       release stack (npm publish + GitHub Release)
+```
+
+- Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
+- Each public module carries JSDoc with `@since` and `@category`.
+- A module does one job and is easy to delete: adding a feature is a new file plus one line
+  in `index.ts`.
+
+## Vendored repositories
+
+This project vendors external repositories under @repos/ with `git subtree --squash`.
+@repos/effect is pinned to the `effect@<version>` tag matching package.json; after bumping
+`effect`, run `bun run sources:update` (one squashed commit, clean working tree required).
+
+- Use vendored repositories as read-only reference material when working with related libraries.
+- Prefer examples and patterns from the vendored source over generated guesses or web search
+  results.
+- Do not edit files under @repos/ unless explicitly asked.
+- Do not import from @repos/; code keeps importing from normal package dependencies.
+
+When writing Effect code, always read @repos/effect/LLMS.md first, then inspect @repos/effect/
+for idiomatic usage, tests, module structure and API design. Treat it as the source of truth for
+Effect patterns. Effect 4 lives in `Effect-TS/effect`; `effect-smol` is archived.
+
+## Effect conventions
+
+- Services: `class X extends Context.Service<X, Shape>()("effect-comfy/X")`, with layers as
+  module-level `layer` constructors. Configure behaviour by which layer is provided, not by
+  string flags.
+- Errors: `Schema.TaggedError` classes; handle with `Effect.catchTag`. No `throw`, no `try/catch`
+  inside `Effect.gen`.
+- Parse every external input (HTTP, WebSocket, JSON) with `Schema`; no type assertions.
+- Use Effect's `HttpClient` (`effect/http`), `Clock`, `Random` and `Console`, never the globals
+  (`fetch`, `Date`, `Math.random`, `console`, timers). The lint rules enforce this.
+- Tests use `it.effect` / `layer(...)` from `@effect/vitest`. Running an Effect by hand
+  (`Effect.runPromise`, `ManagedRuntime.make`) in a test is a lint error.
+- Unstable Effect APIs (e.g. `effect/http`) must be allowed by name in `allowedUnstableApis` in
+  `tsconfig.base.json`, so each one is a visible decision.
+
+### Design patterns
+
+Patterns from Harry Solovay's talk "Advanced Effect Design Patterns" (Effect Miami 3,
+<https://www.youtube.com/watch?v=_tSGby_q890>) that apply to a client library. These come from
+secondhand notes on the talk, not its transcript; check the talk before treating them as settled.
+
+- **Configure with layers.** Callers pick behaviour by providing a `Layer` (e.g. a ComfyUI
+  server, a mock server), not by passing implementation names.
+- **Optional services.** Code that can work without a service reads it with
+  `Effect.serviceOption`, so the provided layers are the configuration.
+- **Errors that describe themselves.** Every failure a caller can cause is a tagged error that
+  carries what the caller needs to act on it.
+
+## Lint and type rules
+
+- Effect rules run in oxlint through the `effecttsgo` plugin, using `@effect/tsgo`'s
+  `recommended` and `effect-native` presets (the latter flags globals and natives that have an
+  Effect equivalent: `fetch`, `Date`, `console`, `JSON`, `node:*` imports, `process.env`, ...).
+  The community plugin [`oxlint-plugin-effect`](https://github.com/cevr/effect-oxlint) adds a
+  hand-picked set of its rules (`effect/*` in `.oxlintrc.json`): no `Effect.run*` or
+  `ManagedRuntime.make` in tests, no mocks, fixed waits or lifecycle hooks in tests, no
+  `throw`/`try`/silent catch-alls, no module-level mutable state, no unbounded concurrency or
+  retry. Its full preset is stricter (no comments, no ternaries); add more rules one at a time.
+  The tsconfig plugin has
+  `"diagnostics": false` so the same findings are not reported twice; the editor shows them through
+  the oxlint extension.
+- Lint warnings fail the gate (`--deny-warnings`). To silence one occurrence, use
+  `// oxlint-disable-next-line <rule> -- <reason>`; never loosen `.oxlintrc.json` or
+  `tsconfig.base.json` to get a change through without the owner agreeing.
+- When a bad pattern shows up twice, add a lint rule for it before cleaning it up.
+
+## Releasing
+
+1. Bump the version in a PR: `npm version <patch|minor|major> --no-git-tag-version`.
+2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
+   It runs `bun run check`, then `alchemy.run.ts`: `npm publish` (skipped if npm already has that
+   version), then the `v<version>` tag and GitHub Release with generated notes.
+3. `bun run release:plan` previews the stack locally without changing anything.
+
+npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets.
+Alchemy is in beta; pin it exactly and read its changelog before bumping.
