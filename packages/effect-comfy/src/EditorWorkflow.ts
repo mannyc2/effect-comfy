@@ -624,9 +624,7 @@ const promotedValues = (
   return Array.map(promoted, (isPromoted, slot) => {
     const input = inputs[slot]
     const linked = input !== undefined && Predicate.isNotNullish(instance.inputs?.[input]?.link)
-    return isPromoted && !linked
-      ? Array.get(values, Array.filter(Array.take(promoted, slot), Boolean).length)
-      : Option.none()
+    return isPromoted && !linked ? Array.get(values, Array.countBy(Array.take(promoted, slot), Boolean)) : Option.none()
   })
 }
 
@@ -1042,15 +1040,15 @@ const convertNode = (
             Result.succeed(Result.fail(Problem.cases.Unresolved.make({ node: id, input: input.name, reason })))
         })
   )
-  const all = [...inputs, ...dynamic]
-  const problems = [...(Result.isFailure(widgets) ? [widgets.failure] : []), ...Array.getFailures(all)]
+  const [resolved, unresolved] = Array.separate([...inputs, ...dynamic])
+  const problems = [...(Result.isFailure(widgets) ? [widgets.failure] : []), ...unresolved]
   return converted(
     [
       [
         id,
         {
           class_type: spec.classType,
-          inputs: Record.fromEntries(Array.getSuccesses(all)),
+          inputs: Record.fromEntries(resolved),
           _meta: { title: node.title ?? spec.displayName }
         }
       ]

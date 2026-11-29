@@ -264,20 +264,18 @@ const declarationOrder = Order.combine(
  */
 export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Options = {}): Generated => {
   const reserved = Record.fromEntries(Array.map(reservedNames, (name) => [name, true] as const))
-  const declarations = Array.reduce(
+  // Each class takes the first free name, so the names taken so far are the state.
+  const [, declarations] = Array.mapAccum(
     Array.sort(Record.values(specs), declarationOrder),
-    {
-      taken: reserved,
-      done: Array.empty<{ readonly classType: string; readonly name: string; readonly code: string }>()
-    },
-    ({ taken, done }, spec) => {
+    reserved,
+    (taken, spec) => {
       const name = exportName(spec.classType, taken)
-      return {
-        taken: Record.set(taken, name, true as const),
-        done: Array.append(done, { classType: spec.classType, name, code: `export const ${name} = ${nodeCode(spec)}` })
-      }
+      return [
+        Record.set(taken, name, true as const),
+        { classType: spec.classType, name, code: `export const ${name} = ${nodeCode(spec)}` }
+      ]
     }
-  ).done
+  )
   const hashes = Record.fromEntries(
     Array.sort(
       Array.map(declarations, ({ classType, code }) => [classType, hashOf(code)] as const),
@@ -371,15 +369,18 @@ const sortedNames = (names: ReadonlyArray<string>) => Array.sort(names, Order.St
  * @since 0.0.0
  * @category checking
  */
-export const drift = (recorded: Readonly<Record<string, string>>, current: Readonly<Record<string, string>>): Drift => {
-  return {
-    changed: sortedNames(
-      Array.filter(Record.keys(current), (name) => Record.has(recorded, name) && recorded[name] !== current[name])
-    ),
-    added: sortedNames(Array.filter(Record.keys(current), (name) => !Record.has(recorded, name))),
-    removed: sortedNames(Array.filter(Record.keys(recorded), (name) => !Record.has(current, name)))
-  }
-}
+export const drift = (
+  recorded: Readonly<Record<string, string>>,
+  current: Readonly<Record<string, string>>
+): Drift => ({
+  changed: sortedNames(
+    Array.filter(Record.keys(current), (name) =>
+      Option.exists(Record.get(recorded, name), (hash) => hash !== current[name])
+    )
+  ),
+  added: sortedNames(Array.difference(Record.keys(current), Record.keys(recorded))),
+  removed: sortedNames(Array.difference(Record.keys(recorded), Record.keys(current)))
+})
 
 /**
  * A generated module no longer matches the server's node classes.

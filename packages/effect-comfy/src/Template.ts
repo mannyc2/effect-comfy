@@ -533,7 +533,8 @@ export const make: (
       onSuccess: (apiNode) => [node, apiNode] as const
     })
   )
-  const nodes = Record.fromEntries(Array.getSuccesses(decoded))
+  const [entries, malformed] = Array.separate(decoded)
+  const nodes = Record.fromEntries(entries)
   const titles = Array.filter(
     Array.map(Record.values(nodes), (apiNode) => titleOf(apiNode)),
     Predicate.isNotUndefined
@@ -575,7 +576,7 @@ export const make: (
       return Result.map(defaultValue, (value) => ({ name, declaration, parameter, value }))
     })
   )
-  const declarations = Array.getSuccesses(declared)
+  const [declarations, badDeclarations] = Array.separate(declared)
   const defaults = Array.filterMap(declarations, ({ name, parameter, value }) =>
     Option.match(value, {
       onNone: () => Result.failVoid,
@@ -609,10 +610,10 @@ export const make: (
       : Result.flip(decodeValue(parameter, parameter.address, parameter.value))
   )
   yield* failIfAny([
-    ...Array.getFailures(decoded),
+    ...malformed,
     ...Array.flatMap(read, ({ problems }) => problems),
     ...linkProblems,
-    ...Array.getFailures(declared),
+    ...badDeclarations,
     ...conflicts,
     ...badValues
   ])
@@ -695,7 +696,7 @@ export const apply: (
         : Result.fail(Problem.cases.NotUploadable.make({ name, address: parameter.address }))
     )
   )
-  const set = [...Array.getSuccesses(given), ...Array.getSuccesses(files)]
+  const [set, unknown] = Array.separate([...given, ...files])
   const conflicts = conflictsOf(set)
   const isSet = (parameter: Parameter) => Array.some(set, (entry) => entry.parameter.address === parameter.address)
   const seeds =
@@ -712,7 +713,7 @@ export const apply: (
       ? Result.succeed(Problem.cases.MissingValue.make({ address: parameter.address }))
       : Result.failVoid
   )
-  yield* failIfAny([...Array.getFailures(given), ...Array.getFailures(files), ...conflicts, ...missing])
+  yield* failIfAny([...unknown, ...conflicts, ...missing])
   return withValues(template.workflow, [...seeds, ...set])
 })
 
@@ -763,6 +764,6 @@ export const outputNodes = (
   template: Template,
   names: ReadonlyArray<string>
 ): Effect.Effect<ReadonlyArray<string>, TemplateInvalid> => {
-  const found = Array.map(names, (name) => outputNode(template, name))
-  return Effect.as(failIfAny(Array.getFailures(found)), Array.dedupe(Array.getSuccesses(found)))
+  const [found, unknown] = Array.separate(Array.map(names, (name) => outputNode(template, name)))
+  return Effect.as(failIfAny(unknown), Array.dedupe(found))
 }
