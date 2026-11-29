@@ -5,7 +5,7 @@
     "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
   ],
   "plugins": ["typescript", "import", "unicorn", "oxc", "promise", "node", "vitest"],
-  "jsPlugins": ["./scripts/oxlint/effect-tests.ts"],
+  "jsPlugins": ["oxlint-plugin-effect/plugin"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -41,7 +41,21 @@
       }
     ],
     "unicorn/throw-new-error": "off",
-    "effect-tests/no-manual-runtime": "error"
+    "effect/noEffectRunInTests": "error",
+    "effect/noPromiseChainsInTests": "error",
+    "effect/noFixedWaitInTests": "error",
+    "effect/noModuleMocks": "error",
+    "effect/noTestGlobals": "error",
+    "effect/noTestLifecycleHooks": "error",
+    "effect/noAliasTestLayer": "error",
+    "effect/noThrowStatement": "error",
+    "effect/noTryCatch": "error",
+    "effect/noSilentCatchAll": "error",
+    "effect/noModuleLevelMutableState": "error",
+    "effect/noEagerAcquire": "error",
+    "effect/noUnboundedConcurrency": "error",
+    "effect/noUnboundedRetry": "error",
+    "effect/noRunCollectOnUnboundedStream": "error"
   },
   "overrides": [
     {

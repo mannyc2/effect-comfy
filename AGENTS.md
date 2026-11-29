@@ -18,6 +18,7 @@ built on Effect 4 and published to npm as a single ESM package.
 | `oxfmt`                           | 0.80.0            | Formatting                                                    |
 | `vitest` + `@effect/vitest`       | 5.1.2 / 4.1.7     | Tests                                                         |
 | `alchemy` + `@alchemy.run/github` | 2.0.0-beta.87     | Release stack                                                 |
+| `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
 | `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
 | Bun                               | 1.4.5             | Package manager and script runner                             |
 
@@ -51,7 +52,6 @@ src/                 public modules, one namespace per file (PascalCase, Effect 
 test/                vitest tests, `<Module>.test.ts`, mirroring src/
 scripts/             repo scripts (shell or TS run directly by Node)
   setup-sources.sh   clones upstream source into .agent_sources/
-  oxlint/            custom oxlint JS plugins
 .agent_sources/      gitignored read-only clones of upstream repos
 alchemy.run.ts       release stack (npm publish + GitHub Release)
 ```
@@ -101,8 +101,12 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 - Effect rules run in oxlint through the `effecttsgo` plugin, using `@effect/tsgo`'s
   `recommended` and `effect-native` presets (the latter flags globals and natives that have an
   Effect equivalent: `fetch`, `Date`, `console`, `JSON`, `node:*` imports, `process.env`, ...).
-  `scripts/oxlint/effect-tests.ts` adds the one rule Effect doesn't ship: no `Effect.run*` or
-  `ManagedRuntime.make` in test files. The tsconfig plugin has
+  The community plugin [`oxlint-plugin-effect`](https://github.com/cevr/effect-oxlint) adds a
+  hand-picked set of its rules (`effect/*` in `.oxlintrc.json`): no `Effect.run*` or
+  `ManagedRuntime.make` in tests, no mocks, fixed waits or lifecycle hooks in tests, no
+  `throw`/`try`/silent catch-alls, no module-level mutable state, no unbounded concurrency or
+  retry. Its full preset is stricter (no comments, no ternaries); add more rules one at a time.
+  The tsconfig plugin has
   `"diagnostics": false` so the same findings are not reported twice; the editor shows them through
   the oxlint extension.
 - Lint warnings fail the gate (`--deny-warnings`). To silence one occurrence, use
