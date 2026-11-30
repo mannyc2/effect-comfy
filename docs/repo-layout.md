@@ -159,8 +159,8 @@ Why this shape:
 - **Gate:** `bun run check` stays the one command for the hook and CI. Apps that depend on Effect
   UI snapshots run in a separate CI job that does not block releases, until Effect UI is on npm.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.
-- **Release:** keep Alchemy. `alchemy.run.ts` loops over non-private workspace packages: `npm publish` from
-  each package folder when npm lacks that version, then one GitHub Release. Version both packages
+- **Release:** keep Alchemy. `alchemy.run.ts` loops over non-private workspace packages: `bun pm pack` and
+  `npm publish` of the tarball when npm lacks that version, then one GitHub Release. Version both packages
   in lockstep while there are two; switch to Changesets if they start to move independently. Each
   new npm package needs its own trusted-publisher setup on npmjs.com (a step only the owner can
   do).
