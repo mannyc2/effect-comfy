@@ -16,7 +16,7 @@
   "scripts": {
     "prepare": "effect-tsgo patch --oxlint && (git rev-parse --git-dir >/dev/null 2>&1 && lefthook install || true)",
     "sources:update": "./scripts/update-sources.sh",
-    "build": "bun run --filter './packages/*' build",
+    "build": "bun run --filter './packages/*' build && bun run --filter './apps/cli' build",
     "typecheck": "tsc -b tsconfig.json",
     "lint": "oxlint --type-aware --disable-nested-config --deny-warnings --report-unused-disable-directives-severity=error && oxfmt --check . && node scripts/suppressions.ts",
     "fix": "node scripts/suppressions.ts --write; oxlint --type-aware --disable-nested-config --fix && oxfmt .",

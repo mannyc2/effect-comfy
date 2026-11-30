@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, private for now) is the first app. The library is split into six
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into six
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -173,8 +173,9 @@ Done: the library moved to `packages/effect-comfy`; the root became a private Bu
 a lint rule that stops `packages/**` importing from `apps/`; Alchemy publishing from the package
 folder.
 
-Left for later, each with the work that needs it: publishing `apps/cli` and its trusted-publisher
-setup on npm,
+`apps/cli` is published as `effect-comfy-cli`, with its own trusted publisher on npm.
+
+Left for later, each with the work that needs it:
 `packages/console-data` and the Effect UI apps, a lint override for app entry files, and Vite's
 `resolve.conditions` once an app imports a package by name.
 

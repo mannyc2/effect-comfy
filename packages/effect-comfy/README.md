@@ -2,7 +2,7 @@
 
 A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](https://effect.website).
 
-> Early days: nothing is published yet, and the API may change.
+> Early days: the API may change.
 
 ## Install
 
