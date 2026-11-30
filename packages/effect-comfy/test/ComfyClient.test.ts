@@ -1,11 +1,13 @@
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Cause,
   Context,
   DateTime,
   Effect,
   Exit,
   Fiber,
+  Formatter,
   Layer,
   MutableRef,
   Option,
@@ -13,10 +15,12 @@ import {
   PubSub,
   Queue,
   Record,
+  Redacted,
   Ref,
   Schedule,
   Schema,
-  Stream
+  Stream,
+  String
 } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
@@ -589,6 +593,18 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("refuses a wrong token without repeating it in the error", () =>
+    Effect.gen(function* () {
+      const wrong = "wrong-token-7f3a91"
+      const comfy = yield* remote(Redacted.make(wrong))
+      const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      assert.instanceOf(error.reason, ComfyError.ErrorStatus)
+      for (const text of [error.message, Formatter.format(error), Cause.pretty(Cause.fail(error))]) {
+        assert.isFalse(String.includes(wrong)(text), text)
+      }
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("fails a call with ComfyUnreachable when no host answers, and a stream too", () =>
     Effect.gen(function* () {
       const context = yield* Layer.build(ComfyClient.layerRemote({ url: "ws://127.0.0.1:1/rpc" }))
@@ -666,8 +682,8 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       })
       const problems = yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) }))
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"1.image" (1.image): Expected "cat.png" | "dog.png"',
-        '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8'
+        '"1.image" (1.image): Expected "cat.png" | "dog.png". Give it a value the input takes.',
+        '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.'
       ])
     }).pipe(Effect.scoped)
   )
@@ -736,7 +752,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         )
       )
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8',
+        '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.',
         '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file. Upload to an image input, or give this one a value.'
       ])
       assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")

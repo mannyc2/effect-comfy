@@ -15,6 +15,7 @@ import {
   type WorkflowEntry,
   WorkflowPath
 } from "../ComfySchema.ts"
+import { pathPart } from "./http.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
 
 /**
@@ -180,11 +181,11 @@ const WORKFLOWS = "workflows/"
  * The address of a saved workflow. The user-data routes take the path as one
  * segment, so `/` is sent as `%2F`.
  */
-export const workflowUrl = (path: WorkflowPath): string => `/userdata/${encodeURIComponent(`${WORKFLOWS}${path}`)}`
+export const workflowUrl = (path: WorkflowPath): string => `/userdata/${pathPart(`${WORKFLOWS}${path}`)}`
 
 /** The address that moves a saved workflow. */
 export const moveUrl = (from: WorkflowPath, to: WorkflowPath): string =>
-  `${workflowUrl(from)}/move/${encodeURIComponent(`${WORKFLOWS}${to}`)}`
+  `${workflowUrl(from)}/move/${pathPart(`${WORKFLOWS}${to}`)}`
 
 /** The query of a write: ComfyUI's own default is to overwrite; ours is not to. */
 export const writeParams = (overwrite: boolean | undefined) => ({
@@ -271,5 +272,5 @@ export const toGalleryEntries = (
 /** The address of a workflow in the gallery. */
 export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): string =>
   module === undefined
-    ? `/templates/${encodeURIComponent(name)}.json`
-    : `/api/workflow_templates/${encodeURIComponent(module)}/${encodeURIComponent(name)}.json`
+    ? `/templates/${pathPart(name)}.json`
+    : `/api/workflow_templates/${pathPart(module)}/${pathPart(name)}.json`

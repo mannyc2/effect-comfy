@@ -1,0 +1,91 @@
+/**
+ * The versions the docs name, checked against the ones the package files pin,
+ * so a bump that forgets a doc fails the gate instead of misleading the next
+ * reader.
+ */
+import { NodeServices } from "@effect/platform-node"
+import { assert, layer } from "@effect/vitest"
+import { Array, Effect, FileSystem, Option, Record, Schema, String } from "effect"
+
+const Manifest = Schema.fromJsonString(
+  Schema.Struct({
+    devDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    packageManager: Schema.optional(Schema.String),
+    engines: Schema.optional(Schema.Struct({ node: Schema.String }))
+  })
+)
+
+const read = Effect.fnUntraced(function* (path: string) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* fs.readFileString(path)
+})
+
+const manifest = Effect.fnUntraced(function* (path: string) {
+  return yield* Schema.decodeEffect(Manifest)(yield* read(path))
+})
+
+const matches = (text: string, pattern: RegExp) => Array.fromIterable(String.matchAll(pattern)(text))
+
+// The Markdown files a reader sees: the repo's and each package's, and the design notes.
+const docs = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const notes = Array.map(
+    Array.filter(yield* fs.readDirectory("docs"), (name) => String.endsWith(".md")(name)),
+    (name) => `docs/${name}`
+  )
+  return ["AGENTS.md", "README.md", "packages/effect-comfy/README.md", "apps/cli/README.md", ...notes]
+})
+
+layer(NodeServices.layer)("docs", (it) => {
+  it.effect("name the versions the package files pin", () =>
+    Effect.gen(function* () {
+      const root = yield* manifest("package.json")
+      const library = yield* manifest("packages/effect-comfy/package.json")
+      const pins = root.devDependencies ?? {}
+      const effect = Record.get(pins, "effect")
+      assert.isTrue(Option.isSome(effect))
+      const bun = String.replace("bun@", "")(root.packageManager ?? "")
+      const node = String.replace(">=", "")(root.engines?.node ?? "")
+      const peer = String.replace("^", "")(library.peerDependencies?.["effect"] ?? "")
+
+      // AGENTS.md's stack table: each backticked tool against its pin.
+      const agents = yield* read("AGENTS.md")
+      const table = String.split(String.split(agents, "## Stack")[1] ?? "", "\n\n")[1] ?? ""
+      const rows = Array.drop(String.split(table, "\n"), 2)
+      assert.isAbove(rows.length, 5)
+      for (const row of rows) {
+        const [, tools = "", versions = ""] = Array.map(String.split(row, "|"), (cell) => String.trim(cell))
+        const names = Array.map(matches(tools, /`([^`]+)`/g), (match) => match[1] ?? "")
+        const named = String.split(versions, " / ")
+        if (tools === "Bun") {
+          assert.strictEqual(versions, bun, "Bun in AGENTS.md")
+          continue
+        }
+        // One version for the row, or one for each tool.
+        assert.include([1, names.length], named.length, row)
+        Array.forEach(names, (name, index) => {
+          assert.strictEqual(named.length === 1 ? named[0] : named[index], pins[name], `${name} in AGENTS.md`)
+        })
+      }
+      assert.include(agents, `peer dependency \`^${peer}\``)
+      assert.include(agents, `Node \`>=${String.replace(/\.0$/, "")(node)}\``)
+
+      // Every `effect@x.y.z` in the docs, and what they say users need.
+      for (const path of yield* docs) {
+        const exists = yield* Effect.flatMap(FileSystem.FileSystem, (fs) => fs.exists(path))
+        if (!exists) {
+          continue
+        }
+        const text = yield* read(path)
+        for (const match of matches(text, /effect@(\d+\.\d+\.\d+)/g)) {
+          assert.strictEqual(match[1], Option.getOrUndefined(effect), `${match[0]} in ${path}`)
+        }
+      }
+      assert.include(yield* read("packages/effect-comfy/README.md"), `\`effect\` (${peer} or newer`)
+      const readme = yield* read("README.md")
+      assert.include(readme, `Bun](https://bun.sh) ${bun} or newer`)
+      assert.include(readme, `Node ${String.replace(/\.0$/, "")(node)} or newer`)
+    })
+  )
+})

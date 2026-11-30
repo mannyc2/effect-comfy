@@ -259,7 +259,7 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
     `"${name}" could mean ${Array.join(candidates, " or ")}. Use one of those addresses instead.`,
   NotSettable: ({ address, name, reason }) =>
     `"${name}" (${address}) cannot be set: ${reason}. Set an input that takes a value instead.`,
-  BadValue: ({ address, message, name }) => `"${name}" (${address}): ${message}`,
+  BadValue: ({ address, message, name }) => `"${name}" (${address}): ${message}. Give it a value the input takes.`,
   Conflict: ({ address, names }) =>
     `${address} is set more than once, by ${Array.join(names, " and ")}. Keep one of them.`,
   MissingValue: ({ address }) => `${address} is required and has no value. Give it one by its address or a name.`,

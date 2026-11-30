@@ -243,9 +243,9 @@ describe("EditorWorkflow.toApi", () => {
       })
       assert.deepStrictEqual(Array.map(problems, EditorWorkflow.describeProblem), [
         "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
-        "Node 2 (EmptyLatentImage) saved 2 widget values where its class has 3; open it in ComfyUI and save it again",
-        "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send",
-        "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send",
+        "Node 2 (EmptyLatentImage) saved 2 widget values where its class has 3. Open it in ComfyUI and save it again.",
+        "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send.",
+        "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send.",
         'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
       ])
     })
@@ -285,6 +285,57 @@ describe("EditorWorkflow.toApi", () => {
       assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
     })
   )
+})
+
+describe("EditorWorkflow.describeProblem", () => {
+  // Keyed by tag, so a new kind of problem does not type-check until its text is pinned here.
+  const examples: {
+    readonly [Tag in EditorWorkflow.Problem["_tag"]]: readonly [EditorWorkflow.Problem, string]
+  } = {
+    Malformed: [
+      EditorWorkflow.Problem.cases.Malformed.make({ message: 'Missing key at ["nodes"]' }),
+      'This is not a workflow in ComfyUI\'s editor format: Missing key at ["nodes"]. Save it from ComfyUI again (File > Save).'
+    ],
+    GroupNodes: [
+      EditorWorkflow.Problem.cases.GroupNodes.make({}),
+      "This workflow uses legacy group nodes. Open it in ComfyUI and save it again to turn them into subgraphs."
+    ],
+    UnknownNodeClass: [
+      EditorWorkflow.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "UpscaleModelLoader" }),
+      "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1."
+    ],
+    WidgetsMismatch: [
+      EditorWorkflow.Problem.cases.WidgetsMismatch.make({
+        node: "2",
+        classType: "EmptyLatentImage",
+        expected: 3,
+        actual: 2
+      }),
+      "Node 2 (EmptyLatentImage) saved 2 widget values where its class has 3. Open it in ComfyUI and save it again."
+    ],
+    QueueTimeValue: [
+      EditorWorkflow.Problem.cases.QueueTimeValue.make({
+        node: "4",
+        input: "filename_prefix",
+        reason: "the editor fills in %…% patterns here when it queues; write the prefix it should send"
+      }),
+      "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send."
+    ],
+    Unresolved: [
+      EditorWorkflow.Problem.cases.Unresolved.make({
+        node: "6",
+        input: "images",
+        reason: 'no SetNode is named "missing"'
+      }),
+      'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+    ]
+  }
+
+  it("says what is wrong and how to fix it, for every kind of problem", () => {
+    for (const [problem, text] of Record.values(examples)) {
+      assert.strictEqual(EditorWorkflow.describeProblem(problem), text)
+    }
+  })
 })
 
 describe("EditorWorkflow", () => {

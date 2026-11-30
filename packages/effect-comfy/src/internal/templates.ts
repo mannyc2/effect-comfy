@@ -16,7 +16,7 @@ import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
 import { Files } from "./files.ts"
-import { ComfyHttp } from "./http.ts"
+import { ComfyHttp, pathPart } from "./http.ts"
 import { Prompts } from "./prompts.ts"
 import * as Wire from "./wire.ts"
 
@@ -66,7 +66,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
     // check reports it with the rest. Failures are not kept.
     const specCache = yield* Cache.makeWith(
       (classType: string) =>
-        Effect.map(getJson(`/object_info/${encodeURIComponent(classType)}`, ObjectInfo), (info) =>
+        Effect.map(getJson(`/object_info/${pathPart(classType)}`, ObjectInfo), (info) =>
           Option.map(Record.get(info, classType), (definition) => NodeSpec.fromDefinition(classType, definition))
         ),
       {

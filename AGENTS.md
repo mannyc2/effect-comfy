@@ -72,6 +72,7 @@ examples/            runnable examples for library users, each tested against Fa
 docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
+  docs-pins.test.ts  fails when a doc names a version the package files do not pin
 repos/               vendored upstream source (git subtree, read-only)
 alchemy.run.ts       release stack (npm publish + GitHub Release)
 alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main, `npm` environment)
@@ -95,7 +96,11 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 - Each public module carries JSDoc with `@since` and `@category`.
 - A module does one job and is easy to delete: adding a feature is a new file plus one line
-  in `index.ts`.
+  in `index.ts`. `docs/repo-layout.md` lists what to delete to remove each optional subpath; keep
+  that list true when a subpath gains a user.
+- When ComfyUI changes a format the library reads (a saved workflow, `/history`, `/object_info`),
+  add a file ComfyUI really exported in the new version as a new sample or fixture, next to the old
+  ones, rather than editing an old one. Each format still in use keeps a test that reads it.
 
 ## Vendored repositories
 

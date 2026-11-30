@@ -209,7 +209,7 @@ No line below is "no" for stability alone.
 | ------------------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------- |
 | Mac                                                                                              | applied | `timingSafeEqual` on SHA-256 digests of the given and expected header.                |
 | Digest                                                                                           | applied | Hashes both sides to a fixed length before comparing, so the compare leaks no length. |
-| SecureRandom                                                                                     | used    | Prompt, client and serve-token ids.                                                   |
+| SecureRandom                                                                                     | used    | Prompt and client ids.                                                                |
 | Aead, Cipher, CryptoError, Kdf, KeyAgreement, KeyFormat, KeyWrap, Password, Signature, WebCrypto | no      | No encryption, keys or passwords.                                                     |
 
 ## `effect/socket`, `effect/encoding`, `effect/testing`
@@ -218,7 +218,7 @@ No line below is "no" for stability alone.
 | -------------------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------- |
 | socket/Socket                                                                                                        | used    | ComfyUI's event WebSocket. `Socket.toStream` is binary-only and ComfyUI mixes text and binary, so the reader stays. |
 | socket/SocketServer, DatagramSocket                                                                                  | no      | `HttpRouter` hosts the WebSocket; no UDP.                                                                           |
-| encoding/Base64Url                                                                                                   | used    | The serve token.                                                                                                    |
+| encoding/Base64Url                                                                                                   | no      | `comfy serve` takes its token from `COMFY_HOST_TOKEN` and makes none up.                                            |
 | encoding/Ndjson, Jsonc                                                                                               | no      | One `Console.log` per element already writes NDJSON; comments in template files would be a feature, not cleanup.    |
 | encoding (others: Base, Csv, EncodingError, Hex, Ini, Json, JsonArray, SchemaBinary, Sse, Tar, Toml, Xml, Yaml, Zip) | no      | No such formats.                                                                                                    |
 | testing/TestClock                                                                                                    | applied | Reconnect tests advance the clock instead of waiting; CLI tests that poll real I/O keep `withLive`.                 |

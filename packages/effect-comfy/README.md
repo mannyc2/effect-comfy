@@ -119,6 +119,21 @@ share one connection with a `ComfyHost` in the same process.
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
 
+## What it promises
+
+Each promise a caller relies on, and the tests that check it. A row without a test is a gap to close.
+
+| Promise                                                                                                                         | Checked by                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Retrying a call with the same prompt id never queues the prompt twice, however requests fail                                    | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyRpcs.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyRpcs.test.ts)                 |
+| A server that is down, one that refused, and one whose answer changed are different errors, and none names the server's address | [http.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/http.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                   |
+| A host refuses calls without its token, and its errors never repeat a wrong one                                                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                  |
+| A host never sends a defect's message to its callers                                                                            | [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                                                                                                                                           |
+| An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it   | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts) |
+| A run reports the end of its prompt, and stopping it early interrupts or dequeues the prompt                                    | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                |
+| MCP tools return a declared failure as an error result (`isError`)                                                              | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                             |
+| A run still ends when its socket drops while the prompt finishes                                                                | not yet proven                                                                                                                                                                                                                                                |
+
 ## Examples
 
 The repository's [examples](https://github.com/mannyc2/effect-comfy/tree/main/examples) are
