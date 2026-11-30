@@ -66,7 +66,7 @@ packages/
       testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
     test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
 apps/
-  cli/               the `comfy` binary (private for now)
+  cli/               the `comfy` binary, published to npm as `effect-comfy-cli`
     src/             main.ts (platform), Cli.ts (the command tree), commands/, internal/
 examples/            runnable examples for library users, each tested against FakeComfy (README.md)
 docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
@@ -183,7 +183,7 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 ## Releasing
 
 1. Bump the version in a PR:
-   `npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy`.
+   `npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy --workspace apps/cli`.
    Published packages share one version; bump them together.
 2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
    It runs `bun run check`, then `alchemy.run.ts`: every workspace package that is not `private` is
@@ -195,8 +195,9 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets. Each
 published package needs its own trusted publisher on npmjs.com, which only the owner can set up.
 npm only accepts a trusted publisher for a package that already exists, so a package's first
-version is published by hand from the owner's npm login. Making an app public (dropping
-`"private": true`) also means adding it to the root `build` script, which builds only `packages/*`.
+version is published by hand from the owner's npm login. Making another app public (dropping
+`"private": true`) also means adding it to the root `build` script, which builds `packages/*` and
+`apps/cli`.
 Alchemy is in beta; pin it exactly and read its changelog before bumping.
 
 ### Repository settings

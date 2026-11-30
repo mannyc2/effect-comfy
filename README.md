@@ -2,13 +2,14 @@
 
 A [ComfyUI](https://github.com/comfyanonymous/ComfyUI) client built on [Effect](https://effect.website).
 
-> Early days: nothing is published yet.
+> Early days: the API may change.
 
 ## Packages
 
-| Package        | Folder                                           | npm               |
-| -------------- | ------------------------------------------------ | ----------------- |
-| `effect-comfy` | [packages/effect-comfy](./packages/effect-comfy) | not published yet |
+| Package            | Folder                                           | npm                                                                |
+| ------------------ | ------------------------------------------------ | ------------------------------------------------------------------ |
+| `effect-comfy`     | [packages/effect-comfy](./packages/effect-comfy) | [effect-comfy](https://www.npmjs.com/package/effect-comfy)         |
+| `effect-comfy-cli` | [apps/cli](./apps/cli)                           | [effect-comfy-cli](https://www.npmjs.com/package/effect-comfy-cli) |
 
 Usage is in the package's [README](./packages/effect-comfy/README.md), and runnable
 [examples](./examples/README.md) cover the common tasks, from a first image to testing your own
@@ -16,7 +17,8 @@ code against a fake ComfyUI.
 
 ## The `comfy` command
 
-`apps/cli` is a private workspace app for now. From a checkout:
+`apps/cli` is published to npm as `effect-comfy-cli`, which installs the `comfy` command
+(`npm install --global effect-comfy-cli`). From a checkout, `bun run comfy` runs it from source:
 
 ```sh
 bun run comfy --help

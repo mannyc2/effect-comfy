@@ -12,7 +12,7 @@
  * the provenance set in each package's `publishConfig` still apply.
  *
  * Bump the version in a normal PR first
- * (`npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy`).
+ * (`npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy --workspace apps/cli`).
  * npm auth uses trusted publishing (OIDC) from the workflow, so there is no npm token. A package's
  * first version is published by hand: npm only accepts a trusted publisher for a package it has.
  */

@@ -1,13 +1,27 @@
 {
   "name": "effect-comfy-cli",
   "version": "0.0.0",
-  "private": true,
   "description": "The comfy command: ComfyUI from the terminal, as an MCP server, or behind an RPC host",
   "license": "MIT",
-  "bin": {
-    "comfy": "./dist/main.js"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mannyc2/effect-comfy.git",
+    "directory": "apps/cli"
   },
+  "bin": {
+    "comfy": "dist/main.js"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map"
+  ],
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "rm -rf dist && tsc -b tsconfig.json"
   },
