@@ -74,6 +74,7 @@ scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
 repos/               vendored upstream source (git subtree, read-only)
 alchemy.run.ts       release stack (npm publish + GitHub Release)
+alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main, `npm` environment)
 ```
 
 - A new package is a folder under `packages/` with `package.json`, `tsconfig.json`
@@ -186,4 +187,19 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 
 npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets. Each
 published package needs its own trusted publisher on npmjs.com, which only the owner can set up.
+npm only accepts a trusted publisher for a package that already exists, so a package's first
+version is published by hand from the owner's npm login.
 Alchemy is in beta; pin it exactly and read its changelog before bumping.
+
+### Repository settings
+
+`alchemy.repo.ts` holds the GitHub settings the release relies on: merged branches are deleted, the
+default branch requires CI's `check` job and refuses force pushes and deletion, and the `npm`
+environment waits for the owner's approval and only runs from `main`. Change a setting there, not in
+the GitHub UI. The owner applies it from their machine, since a workflow token cannot change
+repository settings:
+
+```sh
+GITHUB_TOKEN=$(gh auth token) bun run repo:plan    # preview
+GITHUB_TOKEN=$(gh auth token) bun run repo:deploy  # apply
+```

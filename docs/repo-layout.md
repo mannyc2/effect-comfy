@@ -94,6 +94,7 @@ tsconfig.json             references every package's src and tests (tsc -b)
 vitest.config.ts          test.projects: packages/*, apps/*
 .oxlintrc.json            one config; overrides for apps/*/src/entry.* files
 alchemy.run.ts            publishes every non-private workspace package
+alchemy.repo.ts           GitHub settings: branch cleanup, ruleset on main, `npm` environment
 lefthook.yml  scripts/  docs/  repos/      as today
 
 packages/
