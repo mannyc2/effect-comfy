@@ -1,13 +1,10 @@
 /**
  * `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
  */
-import { Config, Console, Effect, Layer, Option, Redacted, String } from "effect"
+import { Config, Console, Effect, Layer, String } from "effect"
 import { Command, Flag } from "effect/cli"
-import { SecureRandom } from "effect/crypto"
-import { Base64Url } from "effect/encoding"
 import { HttpRouter, HttpServer } from "effect/http"
 import { type ComfyConnection, ComfyHost } from "effect-comfy"
-import { hostToken } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 
 /** Where `comfy serve` listens. */
@@ -17,12 +14,20 @@ export interface Address {
 }
 
 /**
+ * What `serve` prints when `COMFY_HOST_TOKEN` is unset. It never makes a
+ * token up: one printed to the terminal ends up in scrollback and logs.
+ */
+export const missingToken =
+  "comfy serve: set COMFY_HOST_TOKEN to the token callers must send, for example COMFY_HOST_TOKEN=$(openssl rand -base64 32)"
+
+/**
  * The command, listening with the platform's HTTP server. It serves the
- * provided connection, and makes up a token when none is configured.
+ * provided connection behind the token in `COMFY_HOST_TOKEN`, and never
+ * prints the token.
  */
 export const serve = <E>(
   server: (address: Address) => Layer.Layer<HttpServer.HttpServer, E>
-): Subcommand<"serve", E | Config.ConfigError, ComfyConnection.ComfyConnection | SecureRandom.SecureRandom> =>
+): Subcommand<"serve", E | Config.ConfigError, ComfyConnection.ComfyConnection> =>
   Command.make(
     "serve",
     {
@@ -37,20 +42,11 @@ export const serve = <E>(
       )
     },
     Effect.fnUntraced(function* ({ port, listen }) {
-      const configured = yield* hostToken
-      const random = yield* SecureRandom.SecureRandom
-      const token = Option.isSome(configured)
-        ? configured.value
-        : Redacted.make(Base64Url.encode(yield* random.randomBytes(32)))
+      const token = yield* Config.Redacted("COMFY_HOST_TOKEN").pipe(Effect.tapError(() => Console.error(missingToken)))
       const announce = Layer.effectDiscard(
-        HttpServer.addressFormattedWith((address) => {
-          const url = `${String.replace(/^http/, "ws")(address)}/rpc`
-          return Console.error(
-            Option.isSome(configured)
-              ? `comfy serve: RPC at ${url}`
-              : `comfy serve: RPC at ${url}, token ${Redacted.value(token)} (set COMFY_HOST_TOKEN to choose one)`
-          )
-        })
+        HttpServer.addressFormattedWith((address) =>
+          Console.error(`comfy serve: RPC at ${String.replace(/^http/, "ws")(address)}/rpc`)
+        )
       )
       return yield* Layer.launch(
         announce.pipe(

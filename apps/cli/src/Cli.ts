@@ -23,7 +23,8 @@
  * - `COMFYUI_URL` (default `http://127.0.0.1:8188`): the ComfyUI server.
  * - `COMFY_HOST_URL`: when set, every command except `serve` talks to this
  *   `comfy serve` host (`ws://host:8189/rpc`) instead of ComfyUI.
- * - `COMFY_HOST_TOKEN`: the host's token, for both sides.
+ * - `COMFY_HOST_TOKEN`: the host's token, for both sides. `serve` needs it,
+ *   and never prints it.
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
@@ -31,7 +32,6 @@
  */
 import { type Cause, type Config, Effect, Layer, Option, type PlatformError, type Schema } from "effect"
 import { type CliError, Command } from "effect/cli"
-import type { SecureRandom } from "effect/crypto"
 import type { HttpClient, HttpServer } from "effect/http"
 import type { RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
@@ -148,17 +148,13 @@ export const layer: Layer.Layer<
 )
 
 /**
- * What the command needs: the client and connection (`layer`), the platform's
- * CLI services, and `SecureRandom` for the token `comfy serve` makes up.
+ * What the command needs: the client and connection (`layer`) and the
+ * platform's CLI services.
  *
  * @since 0.0.0
  * @category models
  */
-export type Requirements =
-  | ComfyClient.ComfyClient
-  | ComfyConnection.ComfyConnection
-  | SecureRandom.SecureRandom
-  | Command.Environment
+export type Requirements = ComfyClient.ComfyClient | ComfyConnection.ComfyConnection | Command.Environment
 
 /**
  * Every way a command can fail. `E` is the HTTP server's error, for `serve`.

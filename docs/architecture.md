@@ -345,8 +345,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (prints a made-up
-  token unless `COMFY_HOST_TOKEN` sets one). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
+  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (requires
+  `COMFY_HOST_TOKEN` and never prints it). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead.
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front true`, one
@@ -377,7 +377,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   previews, a prompt another client queued), the reconnect, and the host with and without the
   token.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
-  `serve` with a made-up and a configured token, `mcp` over stdio, and `Cli.layer` both ways.
+  `serve` without a token and with one, `mcp` over stdio, and `Cli.layer` both ways.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
   `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost

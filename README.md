@@ -32,12 +32,14 @@ bun run comfy run workflow.json --params         # what --set can change
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, for Graph.build
 bun run comfy mcp                                # MCP tools over stdio
 bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
-bun run comfy serve                              # RPC host on ws://127.0.0.1:8189/rpc
+COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:8189/rpc
 ```
 
 `COMFYUI_URL` (default `http://127.0.0.1:8188`) picks the ComfyUI server, and `COMFYUI_USER` the
 user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
 `COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
+`serve` needs `COMFY_HOST_TOKEN` too (for example `export COMFY_HOST_TOKEN=$(openssl rand -base64 32)`),
+and never prints it.
 
 ## Development
 
