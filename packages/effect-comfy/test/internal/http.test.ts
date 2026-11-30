@@ -1,0 +1,67 @@
+import { assert, describe, it } from "@effect/vitest"
+import { Context, Effect, Layer, Schema, String } from "effect"
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
+import { Socket } from "effect/socket"
+import { ComfyConnection, ComfyError } from "../../src/index.ts"
+import * as ComfyHttp from "../../src/internal/http.ts"
+
+// One answer for each way a request can end: read, refused with a status,
+// unreadable, of another shape, or never answered.
+const server = HttpClient.make((request) => {
+  const path = new URL(request.url).pathname
+  if (path === "/down") {
+    return Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED comfy.test" })
+      })
+    )
+  }
+  const answers: Readonly<Record<string, Response>> = {
+    "/good": Response.json({ count: 1 }),
+    "/busy": Response.json({ error: "busy" }, { status: 503 }),
+    "/garbled": new Response("<html>not json", { headers: { "content-type": "application/json" } }),
+    "/shape": Response.json({ count: "one" })
+  }
+  return Effect.succeed(HttpClientResponse.fromWeb(request, answers[path] ?? new Response(null, { status: 404 })))
+})
+
+const http = Effect.map(
+  Layer.build(
+    ComfyHttp.layer.pipe(
+      Layer.provide(ComfyConnection.layer({ baseUrl: new URL("http://comfy.test") })),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, server)),
+      Layer.provide(Socket.layerWebSocketConstructorGlobal)
+    )
+  ),
+  (context) => Context.get(context, ComfyHttp.ComfyHttp)
+)
+
+const Count = Schema.Struct({ count: Schema.Int })
+
+describe("ComfyHttp", () => {
+  it.effect("tells a server that is down, one that refused, and one whose answer changed apart", () =>
+    Effect.gen(function* () {
+      const { getJson } = yield* http
+      assert.deepStrictEqual(yield* getJson("/good", Count), { count: 1 })
+      const failed = (path: string) => Effect.flip(getJson(path, Count))
+
+      const down = yield* failed("/down")
+      assert.instanceOf(down.reason, ComfyError.ComfyUnreachable)
+      const busy = yield* failed("/busy")
+      assert.deepStrictEqual(
+        busy.reason,
+        new ComfyError.ErrorStatus({ status: 503, message: "ComfyUI answered with status 503" })
+      )
+      const garbled = yield* failed("/garbled")
+      assert.instanceOf(garbled.reason, ComfyError.InvalidAnswer)
+      const shape = yield* failed("/shape")
+      assert.instanceOf(shape.reason, ComfyError.InvalidAnswer)
+      assert.strictEqual(shape.status, 200)
+
+      // No message names the server, so a host can pass them on.
+      for (const error of [down, busy, garbled, shape]) {
+        assert.isFalse(String.includes("comfy.test")(error.message), error.message)
+      }
+    }).pipe(Effect.scoped)
+  )
+})
