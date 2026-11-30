@@ -44,7 +44,7 @@ const publishedPackages = Effect.gen(function* () {
   const manifests = yield* Effect.forEach(workspace.workspaces, (pattern) => fs.glob(`${pattern}/package.json`))
   const packages = yield* Effect.forEach(Array.flatten(manifests), (file) =>
     Effect.map(
-      Effect.flatMap(fs.readFileString(file), (text) => Schema.decodeUnknownEffect(PackageJson)(text)),
+      Effect.flatMap(fs.readFileString(file), (text) => Schema.decodeEffect(PackageJson)(text)),
       (manifest) => ({ ...manifest, directory: path.resolve(path.dirname(file)) })
     )
   )
@@ -54,13 +54,16 @@ const publishedPackages = Effect.gen(function* () {
 /** Publishes one package unless npm already has its version. */
 const publishCommand = (manifest: { readonly name: string; readonly version: string }, tarballs: string) => {
   const spec = `${manifest.name}@${manifest.version}`
-  return [
-    `if [ "$(npm view ${spec} version 2>/dev/null)" = "${manifest.version}" ]; then`,
-    `  echo "${spec} is already on npm, skipped"`,
-    "else",
-    `  npm publish "$(bun pm pack --quiet --destination '${tarballs}')"`,
-    "fi"
-  ].join("\n")
+  return Array.join(
+    [
+      `if [ "$(npm view ${spec} version 2>/dev/null)" = "${manifest.version}" ]; then`,
+      `  echo "${spec} is already on npm, skipped"`,
+      "else",
+      `  npm publish "$(bun pm pack --quiet --destination '${tarballs}')"`,
+      "fi"
+    ],
+    "\n"
+  )
 }
 
 export default Alchemy.Stack(
