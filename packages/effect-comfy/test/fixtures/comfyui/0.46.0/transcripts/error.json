@@ -1,0 +1,225 @@
+{
+  "scenario": "error",
+  "description": "A node raises while it runs: RegexReplace on a pattern that does not compile.",
+  "clientId": "fixtures-error",
+  "prompts": {
+    "00000000-0000-4000-8000-000000000003": {
+      "1": {
+        "class_type": "RegexReplace",
+        "inputs": {
+          "string": "effect-comfy",
+          "regex_pattern": "(",
+          "replace": "",
+          "case_insensitive": true,
+          "multiline": false,
+          "dotall": false,
+          "count": 0
+        }
+      },
+      "2": {
+        "class_type": "PreviewAny",
+        "inputs": {
+          "source": ["1", 0]
+        }
+      }
+    }
+  },
+  "frames": [
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        },
+        "sid": "fixtures-error"
+      }
+    },
+    {
+      "type": "feature_flags",
+      "data": {
+        "show_signin_button": false,
+        "enable_telemetry": false,
+        "partner_run_gate_enabled": true,
+        "partner_node_token": true,
+        "local_web_sso": true,
+        "supports_preview_metadata": true,
+        "supports_model_type_tags": true,
+        "max_upload_size": 104857600,
+        "extension": {
+          "manager": {
+            "supports_v4": true
+          }
+        },
+        "node_replacements": true,
+        "assets": false,
+        "deploy_to_cloud": false
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "execution_start",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000003",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "execution_cached",
+      "data": {
+        "nodes": [],
+        "prompt_id": "00000000-0000-4000-8000-000000000003",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000003",
+        "nodes": {
+          "1": {
+            "value": 0,
+            "max": 1,
+            "state": "running",
+            "node_id": "1",
+            "prompt_id": "00000000-0000-4000-8000-000000000003",
+            "display_node_id": "1",
+            "parent_node_id": null,
+            "real_node_id": "1"
+          }
+        }
+      }
+    },
+    {
+      "type": "executing",
+      "data": {
+        "node": "1",
+        "display_node": "1",
+        "prompt_id": "00000000-0000-4000-8000-000000000003"
+      }
+    },
+    {
+      "type": "execution_error",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000003",
+        "node_id": "1",
+        "node_type": "RegexReplace",
+        "executed": [],
+        "exception_message": "missing ), unterminated subpattern at position 0\n",
+        "exception_type": "re.error",
+        "traceback": [
+          "  File \"/comfyui/execution.py\", line 568, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/comfyui/execution.py\", line 353, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/comfyui/execution.py\", line 327, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n",
+          "  File \"/comfyui/execution.py\", line 315, in process_inputs\n    result = f(**inputs)\n             ^^^^^^^^^^^\n",
+          "  File \"/comfyui/comfy_api/internal/__init__.py\", line 149, in wrapped_func\n    return method(locked_class, **inputs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/comfyui/comfy_api/latest/_io.py\", line 2219, in EXECUTE_NORMALIZED\n    to_return = cls.execute(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/comfyui/comfy_extras/nodes_string.py\", line 406, in execute\n    result = re.sub(regex_pattern, replace, string, count=count, flags=flags)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/usr/local/lib/python3.12/re/__init__.py\", line 186, in sub\n    return _compile(pattern, flags).sub(repl, string, count)\n           ^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/usr/local/lib/python3.12/re/__init__.py\", line 307, in _compile\n    p = _compiler.compile(pattern, flags)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/usr/local/lib/python3.12/re/_compiler.py\", line 750, in compile\n    p = _parser.parse(p, flags)\n        ^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 979, in parse\n    p = _parse_sub(source, state, flags & SRE_FLAG_VERBOSE, 0)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 460, in _parse_sub\n    itemsappend(_parse(source, state, verbose, nested + 1,\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+          "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 864, in _parse\n    raise source.error(\"missing ), unterminated subpattern\",\n"
+        ],
+        "current_inputs": {
+          "string": ["effect-comfy"],
+          "regex_pattern": ["("],
+          "replace": [""],
+          "case_insensitive": [true],
+          "multiline": [false],
+          "dotall": [false],
+          "count": [0]
+        },
+        "current_outputs": ["1", "2"],
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "executing",
+      "data": {
+        "node": null,
+        "prompt_id": "00000000-0000-4000-8000-000000000003"
+      }
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "queue 00000000-0000-4000-8000-000000000003",
+      "request": {
+        "method": "POST",
+        "url": "/prompt",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt": {
+              "1": {
+                "class_type": "RegexReplace",
+                "inputs": {
+                  "string": "effect-comfy",
+                  "regex_pattern": "(",
+                  "replace": "",
+                  "case_insensitive": true,
+                  "multiline": false,
+                  "dotall": false,
+                  "count": 0
+                }
+              },
+              "2": {
+                "class_type": "PreviewAny",
+                "inputs": {
+                  "source": ["1", 0]
+                }
+              }
+            },
+            "prompt_id": "00000000-0000-4000-8000-000000000003",
+            "client_id": "fixtures-error",
+            "extra_data": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt_id": "00000000-0000-4000-8000-000000000003",
+            "number": 2,
+            "node_errors": {}
+          }
+        }
+      }
+    }
+  ]
+}

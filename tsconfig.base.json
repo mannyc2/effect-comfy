@@ -36,7 +36,7 @@
         "diagnostics": false,
         "namespaceImportPackages": ["effect", "@effect/*"],
         "allowedUnstableApis": ["effect", "@effect/vitest", "@effect/platform-node"],
-        "allowedExperimentalApis": ["effect/Codegen"]
+        "allowedExperimentalApis": ["effect/Codegen", "effect/encoding/Zip"]
       }
     ]
   }

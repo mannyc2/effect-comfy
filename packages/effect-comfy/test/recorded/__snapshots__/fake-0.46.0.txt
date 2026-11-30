@@ -1,0 +1,69 @@
+ComfyUI 0.46.0
+requests: 42 of 57 the same
+scenarios: 3 of 4 the same
+
+== requests
+a saved image: ComfyUI 200 bytes, fake 404 empty
+queue info: same
+queue: same
+features: same
+one node class: ComfyUI 200 json object, fake 200 json {}
+an unknown node class: same
+model folders: same
+an empty model folder: ComfyUI 200 json [], fake 200 json list
+an unknown model folder: same
+embeddings: ComfyUI 200 json [], fake 200 json list
+custom node templates: ComfyUI 200 json {}, fake 200 json object
+users: same
+settings: same
+reject an unknown node class: ComfyUI 400 json object, fake 200 json object
+reject no output node: ComfyUI 400 json object, fake 200 json object
+reject values out of range or not among the choices: ComfyUI 400 json object, fake 200 json object
+reject a required input missing: ComfyUI 400 json object, fake 200 json object
+reject a link to a node that is not there: ComfyUI 400 json object, fake 200 json object
+history of the success prompt: ComfyUI 200 json object, fake 200 json {}
+history of the cached prompt: ComfyUI 200 json object, fake 200 json {}
+history of the failing prompt: ComfyUI 200 json object, fake 200 json {}
+history of the interrupted prompt: ComfyUI 200 json object, fake 200 json {}
+history of the deleted prompt: same
+history of an unknown prompt: same
+the latest history entry: same
+a missing image: same
+an image outside the output folder: same
+an unknown folder type: same
+workflows before any are saved: ComfyUI 404 text, fake 200 json list
+save a workflow: same
+save over it without overwrite: same
+save one in a subfolder, without full_info: same
+save one whose name has a percent escape: same
+read a workflow: same
+read a missing workflow: same
+read outside the user folder: same
+read through an encoded dot-dot: same
+list workflows: same
+list workflows, names only: same
+list workflows (v2): same
+move a workflow: same
+move onto an existing workflow without overwrite: same
+move a missing workflow: same
+delete a workflow: same
+delete a missing workflow: same
+upload an image: same
+upload it again: same
+upload it again, overwriting: same
+upload into a subfolder: same
+the uploaded image: same
+LoadImage after the uploads: same
+delete an unknown prompt from the queue: same
+clear the queue: same
+interrupt a prompt that is not running: same
+interrupt whatever runs: same
+delete an unknown history entry: same
+free memory: same
+
+== scenarios
+success:
+  fake only: binary:4()
+cached: same
+error: same
+interrupt: same

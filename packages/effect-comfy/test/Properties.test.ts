@@ -303,6 +303,24 @@ const PathPart = Schema.Union([
   Schema.String
 ])
 
+const encodes = Option.liftThrowable((text: string) => encodeURIComponent(text))
+
+// Path parts with what a URL escapes, and what ComfyUI decodes twice. Text
+// with a lone surrogate is no file name, and no URL can carry it.
+const EscapePart = Schema.Union([
+  Schema.Literals(["%", "%41", "100%", "%2F", "%25", "a b", "#x", "?q", "ü", "+"]),
+  Schema.String.check(Schema.makeFilter((text: string) => Option.isSome(encodes(text)) || "well-formed text"))
+])
+
+const unquote = Option.liftThrowable((text: string) => decodeURIComponent(text))
+
+// As ComfyUI reads a user data path: its router decodes the segment after
+// `/userdata/`, and `user_manager.py` decodes a path with a `%` in it once more.
+const comfyUserPath = (url: string): Option.Option<string> =>
+  Option.flatMap(unquote(String.slice("/userdata/".length)(url)), (once) =>
+    String.includes("%")(once) ? unquote(once) : Option.some(once)
+  )
+
 describe("WorkflowPath", () => {
   // Planted bug: the check for hidden parts looked only at the file name, so .hidden/fox.json passed.
   it.prop(
@@ -319,6 +337,21 @@ describe("WorkflowPath", () => {
         String.endsWith(".json")(path)
       return Option.isSome(ComfySchema.WorkflowPath.makeOption(path)) === expected
     },
+    { arbitrary: { runs: 500 } }
+  )
+
+  // Planted bug: `%` escaped once, as for any URL, so ComfyUI saved a%41.json as aA.json
+  // (recorded from ComfyUI 0.46.0 in test/recorded).
+  it.prop(
+    "addresses every workflow path so that ComfyUI reads back that path, `%` included",
+    { parts: Schema.NonEmptyArray(EscapePart).check(Schema.isMaxLength(3)) },
+    ({ parts }) =>
+      Option.match(ComfySchema.WorkflowPath.makeOption(`${Array.join(parts, "/")}.json`), {
+        onNone: () => true,
+        onSome: (path) =>
+          Option.contains(comfyUserPath(Wire.workflowUrl(path)), `workflows/${path}`) &&
+          Option.contains(comfyUserPath(String.split(Wire.moveUrl(path, path), "/move/")[0] ?? ""), `workflows/${path}`)
+      }),
     { arbitrary: { runs: 500 } }
   )
 })

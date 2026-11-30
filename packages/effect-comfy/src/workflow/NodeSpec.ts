@@ -51,7 +51,8 @@ export const NodeDefinition = Schema.Struct({
   ),
   output: Schema.Array(Schema.Unknown),
   output_name: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.Boolean)))
+  // ComfyUI 0.46 sends `null` for an output whose node does not say (`[null]`).
+  output_is_list: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Boolean))))
 })
 
 /**
@@ -110,6 +111,26 @@ export type Upload = typeof Upload.Type
 const Bound = Schema.optional(Schema.Finite)
 
 /**
+ * One choice of a DynamicCombo input: its key, and the inputs choosing it
+ * adds, as ComfyUI defines them (raw, so a choice can hold another
+ * DynamicCombo). `optionInputs` reads them.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const DynamicOption = Schema.Struct({
+  key: Schema.String,
+  required: Schema.Record(Schema.String, Schema.Unknown),
+  optional: Schema.Record(Schema.String, Schema.Unknown)
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type DynamicOption = typeof DynamicOption.Type
+
+/**
  * What one input takes.
  *
  * - `Link`: a connection from another node's output of one of `types`
@@ -119,11 +140,15 @@ const Bound = Schema.optional(Schema.Finite)
  *   is what marks a seed. `dynamicPrompts` means the editor rewrites the
  *   text when it queues it: it picks one of each `{a|b}` and drops comments.
  * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
- *   `group.field`. It takes no value of its own.
+ *   `group.field`. A DynamicCombo (`COMFY_DYNAMICCOMBO_V3`) has `options`:
+ *   it takes one of their keys, and the inputs of the option it holds
+ *   follow it, named under it (`format.codec`, see `optionInputs`). The
+ *   other dynamic types take no value of their own.
  * - `Opaque`: a spec this module cannot read. It takes no value.
  *
  * Input types that are not one of the value types are links: ComfyUI cannot
  * tell a custom widget type from a custom link type, and neither can we.
+ * `EditorWorkflow` reads such a widget's value from what a node saved.
  *
  * @since 0.0.0
  * @category models
@@ -140,7 +165,7 @@ export const InputSpec = Schema.TaggedUnion({
     upload: Schema.optional(Upload),
     control: Schema.Boolean
   },
-  Dynamic: { type: Schema.String },
+  Dynamic: { type: Schema.String, options: Schema.optional(Schema.Array(DynamicOption)) },
   Opaque: { type: Schema.String }
 })
 
@@ -236,7 +261,8 @@ const RawOptions = Schema.Struct({
   video_upload: NullAsMissing(Schema.Boolean),
   animated_image_upload: NullAsMissing(Schema.Boolean),
   audio_upload: NullAsMissing(Schema.Boolean),
-  tooltip: NullAsMissing(Schema.String)
+  tooltip: NullAsMissing(Schema.String),
+  widgetType: NullAsMissing(Schema.String)
 })
 
 type RawOptions = typeof RawOptions.Type
@@ -245,6 +271,27 @@ const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
 
 const decodeRawInput = Schema.decodeUnknownOption(
   Schema.Union([Schema.Tuple([RawHead, RawOptions]), Schema.Tuple([RawHead])])
+)
+
+const RawGroup = NullAsMissing(Schema.Record(Schema.String, Schema.Unknown))
+
+// `["COMFY_DYNAMICCOMBO_V3", { options: [{ key, inputs: { required, optional } }] }]`.
+const decodeRawDynamicCombo = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Literal("COMFY_DYNAMICCOMBO_V3"),
+      Schema.Struct({
+        options: Schema.Array(
+          Schema.Struct({
+            key: Schema.String,
+            inputs: NullAsMissing(Schema.Struct({ required: RawGroup, optional: RawGroup }))
+          })
+        ),
+        tooltip: NullAsMissing(Schema.String)
+      })
+    ]),
+    [Schema.Unknown]
+  )
 )
 
 const decodeHeadType = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]))
@@ -281,7 +328,10 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
     max: options.max,
     step: options.step
   }
-  return Match.value(head).pipe(
+  // An input of several types, such as `FLOAT,INT`, is shown as the widget
+  // `widgetType` names.
+  const shown = Predicate.isString(head) && options.widgetType !== undefined ? options.widgetType : head
+  return Match.value(shown).pipe(
     Match.withReturnType<InputSpec>(),
     Match.when("INT", () =>
       InputSpec.cases.Int.make({
@@ -335,6 +385,52 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
  * @category decoding
  */
 export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
+  Option.match(decodeRawDynamicCombo(raw), {
+    onSome: ([type, { options, tooltip }]) => ({
+      name,
+      required,
+      forceInput: false,
+      tooltip,
+      spec: InputSpec.cases.Dynamic.make({
+        type,
+        options: Array.map(options, (option) => ({
+          key: option.key,
+          required: option.inputs?.required ?? {},
+          optional: option.inputs?.optional ?? {}
+        }))
+      })
+    }),
+    onNone: () => plainInputSlot(name, raw, required)
+  })
+
+/**
+ * The inputs a DynamicCombo adds when it holds `key`, each named under it
+ * (`format` holding `auto` adds `format.codec`): the option's required
+ * inputs, then its optional ones. Any other input, or a key that is not one
+ * of its options, adds none.
+ *
+ * @since 0.0.0
+ * @category decoding
+ */
+export const optionInputs = (slot: InputSlot, key: unknown): ReadonlyArray<InputSlot> =>
+  InputSpec.guards.Dynamic(slot.spec)
+    ? Option.match(
+        Array.findFirst(slot.spec.options ?? [], (option) => option.key === key),
+        {
+          onNone: () => [],
+          onSome: (option) => [
+            ...Array.map(Record.toEntries(option.required), ([name, raw]) =>
+              inputSlot(`${slot.name}.${name}`, raw, true)
+            ),
+            ...Array.map(Record.toEntries(option.optional), ([name, raw]) =>
+              inputSlot(`${slot.name}.${name}`, raw, false)
+            )
+          ]
+        }
+      )
+    : []
+
+const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
   Option.match(decodeRawInput(raw), {
     onNone: () => ({
       name,
@@ -434,7 +530,10 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     Boolean: () => Option.some<Schema.Codec<unknown, unknown>>(Schema.Boolean),
     Combo: (combo) => Option.some<Schema.Codec<unknown, unknown>>(Schema.Literals(combo.options)),
     Link: () => Option.none(),
-    Dynamic: () => Option.none(),
+    Dynamic: ({ options }) =>
+      options === undefined
+        ? Option.none()
+        : Option.some<Schema.Codec<unknown, unknown>>(Schema.Literals(Array.map(options, (option) => option.key))),
     Opaque: () => Option.none()
   })
 

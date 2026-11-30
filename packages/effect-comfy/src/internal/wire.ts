@@ -178,14 +178,19 @@ export const uploadedName = (ref: ImageRef): string =>
 const WORKFLOWS = "workflows/"
 
 /**
- * The address of a saved workflow. The user-data routes take the path as one
- * segment, so `/` is sent as `%2F`.
+ * One user-data path as the segment ComfyUI reads back as that path. The
+ * routes take the path as one segment, so `/` is sent as `%2F`; and ComfyUI
+ * decodes a path that still holds a `%` a second time (`user_manager.py`), so
+ * a `%` is encoded twice, or `a%41.json` would be stored as `aA.json`.
  */
-export const workflowUrl = (path: WorkflowPath): string => `/userdata/${pathPart(`${WORKFLOWS}${path}`)}`
+const userDataSegment = (path: WorkflowPath): string => pathPart(String.replaceAll("%", "%25")(`${WORKFLOWS}${path}`))
+
+/** The address of a saved workflow. */
+export const workflowUrl = (path: WorkflowPath): string => `/userdata/${userDataSegment(path)}`
 
 /** The address that moves a saved workflow. */
 export const moveUrl = (from: WorkflowPath, to: WorkflowPath): string =>
-  `${workflowUrl(from)}/move/${pathPart(`${WORKFLOWS}${to}`)}`
+  `${workflowUrl(from)}/move/${userDataSegment(to)}`
 
 /** The query of a write: ComfyUI's own default is to overwrite; ours is not to. */
 export const writeParams = (overwrite: boolean | undefined) => ({

@@ -836,7 +836,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       assert.strictEqual(fromSaved["3"]?.inputs["seed"], 156680208700286)
 
       yield* Stream.runDrain(comfy("RunTemplate", { source: fromGallery("scale-photo", "comfyui-scaler") }))
-      assert.deepStrictEqual(Array.sort(Record.keys((yield* lastPrompt).prompt), Order.String), ["1", "2:1", "3"])
+      assert.deepStrictEqual(Array.sort(Record.keys((yield* lastPrompt).prompt), Order.String), ["1", "2:4", "3"])
 
       yield* Stream.runDrain(
         comfy("RunTemplate", { source: inline(txt2imgEditor), params: { "Positive.text": "a fox" } })

@@ -1,0 +1,3780 @@
+[
+  {
+    "name": "a saved image",
+    "request": {
+      "method": "GET",
+      "url": "/view?filename=fixture_00001_.png&type=output&subfolder="
+    },
+    "response": {
+      "status": 200,
+      "contentType": "image/png",
+      "body": {
+        "_tag": "Bytes",
+        "size": 4318,
+        "file": "fixture_00001_.png"
+      }
+    }
+  },
+  {
+    "name": "queue info",
+    "request": {
+      "method": "GET",
+      "url": "/prompt"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "queue",
+    "request": {
+      "method": "GET",
+      "url": "/queue"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "queue_running": [],
+          "queue_pending": []
+        }
+      }
+    }
+  },
+  {
+    "name": "features",
+    "request": {
+      "method": "GET",
+      "url": "/features"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "show_signin_button": false,
+          "enable_telemetry": false,
+          "partner_run_gate_enabled": true,
+          "partner_node_token": true,
+          "local_web_sso": true,
+          "supports_preview_metadata": true,
+          "supports_model_type_tags": true,
+          "max_upload_size": 104857600,
+          "extension": {
+            "manager": {
+              "supports_v4": true
+            }
+          },
+          "node_replacements": true,
+          "assets": false,
+          "deploy_to_cloud": false
+        }
+      }
+    }
+  },
+  {
+    "name": "one node class",
+    "request": {
+      "method": "GET",
+      "url": "/object_info/EmptyImage"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "EmptyImage": {
+            "input": {
+              "required": {
+                "width": [
+                  "INT",
+                  {
+                    "default": 512,
+                    "min": 1,
+                    "max": 16384,
+                    "step": 1
+                  }
+                ],
+                "height": [
+                  "INT",
+                  {
+                    "default": 512,
+                    "min": 1,
+                    "max": 16384,
+                    "step": 1
+                  }
+                ],
+                "batch_size": [
+                  "INT",
+                  {
+                    "default": 1,
+                    "min": 1,
+                    "max": 4096
+                  }
+                ],
+                "color": [
+                  "INT",
+                  {
+                    "default": 0,
+                    "min": 0,
+                    "max": 16777215,
+                    "step": 1,
+                    "display": "color"
+                  }
+                ]
+              }
+            },
+            "input_order": {
+              "required": ["width", "height", "batch_size", "color"]
+            },
+            "is_input_list": false,
+            "output": ["IMAGE"],
+            "output_is_list": [false],
+            "output_name": ["IMAGE"],
+            "name": "EmptyImage",
+            "display_name": "Empty Image",
+            "description": "",
+            "python_module": "nodes",
+            "category": "image",
+            "output_node": false,
+            "has_intermediate_output": false,
+            "search_aliases": []
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "an unknown node class",
+    "request": {
+      "method": "GET",
+      "url": "/object_info/NoSuchNode"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "model folders",
+    "request": {
+      "method": "GET",
+      "url": "/models"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": [
+          "checkpoints",
+          "configs",
+          "loras",
+          "vae",
+          "text_encoders",
+          "diffusion_models",
+          "clip_vision",
+          "style_models",
+          "embeddings",
+          "diffusers",
+          "vae_approx",
+          "controlnet",
+          "gligen",
+          "upscale_models",
+          "latent_upscale_models",
+          "custom_nodes",
+          "datasets",
+          "hypernetworks",
+          "photomaker",
+          "classifiers",
+          "model_patches",
+          "audio_encoders",
+          "background_removal",
+          "frame_interpolation",
+          "geometry_estimation",
+          "optical_flow",
+          "detection"
+        ]
+      }
+    }
+  },
+  {
+    "name": "an empty model folder",
+    "request": {
+      "method": "GET",
+      "url": "/models/checkpoints"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": []
+      }
+    }
+  },
+  {
+    "name": "an unknown model folder",
+    "request": {
+      "method": "GET",
+      "url": "/models/no_such_folder"
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "embeddings",
+    "request": {
+      "method": "GET",
+      "url": "/embeddings"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": []
+      }
+    }
+  },
+  {
+    "name": "custom node templates",
+    "request": {
+      "method": "GET",
+      "url": "/api/workflow_templates"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "users",
+    "request": {
+      "method": "GET",
+      "url": "/users"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "storage": "server",
+          "migrated": true
+        }
+      }
+    }
+  },
+  {
+    "name": "settings",
+    "request": {
+      "method": "GET",
+      "url": "/settings"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "Comfy.InstalledVersion": "1.59.6",
+          "Comfy.TutorialCompleted": true,
+          "Comfy.Templates.SortBy": "popular"
+        }
+      }
+    }
+  },
+  {
+    "name": "reject an unknown node class",
+    "request": {
+      "method": "POST",
+      "url": "/prompt",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "prompt": {
+            "1": {
+              "class_type": "NoSuchNode",
+              "inputs": {}
+            }
+          },
+          "client_id": "fixtures-rejected"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "type": "missing_node_type",
+            "message": "Node 'NoSuchNode' not found. The custom node may not be installed.",
+            "details": "Node ID '#1'",
+            "extra_info": {
+              "node_id": "1",
+              "class_type": "NoSuchNode",
+              "node_title": "NoSuchNode"
+            }
+          },
+          "node_errors": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "reject no output node",
+    "request": {
+      "method": "POST",
+      "url": "/prompt",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "prompt": {
+            "1": {
+              "class_type": "EmptyImage",
+              "inputs": {
+                "width": 64,
+                "height": 64,
+                "batch_size": 4,
+                "color": 12599328
+              }
+            }
+          },
+          "client_id": "fixtures-rejected"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "type": "prompt_no_outputs",
+            "message": "Prompt has no outputs",
+            "details": "",
+            "extra_info": {}
+          },
+          "node_errors": {}
+        }
+      }
+    }
+  },
+  {
+    "name": "reject values out of range or not among the choices",
+    "request": {
+      "method": "POST",
+      "url": "/prompt",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "prompt": {
+            "1": {
+              "class_type": "EmptyImage",
+              "inputs": {
+                "width": 0,
+                "height": 64,
+                "batch_size": 1,
+                "color": 0
+              }
+            },
+            "2": {
+              "class_type": "EmptyImage",
+              "inputs": {
+                "width": 8,
+                "height": 8,
+                "batch_size": 1,
+                "color": 2121920
+              }
+            },
+            "3": {
+              "class_type": "ColorTransfer",
+              "inputs": {
+                "image_target": ["1", 0],
+                "image_ref": ["2", 0],
+                "method": "nope",
+                "source_stats": "nope",
+                "source_stats.target_index": 0,
+                "strength": 0.5
+              }
+            },
+            "4": {
+              "class_type": "SaveImage",
+              "inputs": {
+                "images": ["3", 0],
+                "filename_prefix": "fixture"
+              }
+            }
+          },
+          "client_id": "fixtures-rejected"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "type": "prompt_outputs_failed_validation",
+            "message": "Prompt outputs failed validation",
+            "details": "",
+            "extra_info": {}
+          },
+          "node_errors": {
+            "1": {
+              "errors": [
+                {
+                  "type": "value_smaller_than_min",
+                  "message": "Value 0 smaller than min of 1",
+                  "details": "width",
+                  "extra_info": {
+                    "input_name": "width",
+                    "input_config": [
+                      "INT",
+                      {
+                        "default": 512,
+                        "min": 1,
+                        "max": 16384,
+                        "step": 1
+                      }
+                    ],
+                    "received_value": 0
+                  }
+                }
+              ],
+              "dependent_outputs": ["4"],
+              "class_type": "EmptyImage"
+            },
+            "3": {
+              "errors": [
+                {
+                  "type": "value_not_in_list",
+                  "message": "Value not in list",
+                  "details": "method: 'nope' not in ['reinhard_lab', 'mkl_lab', 'histogram']",
+                  "extra_info": {
+                    "input_name": "method",
+                    "input_config": [
+                      "COMBO",
+                      {
+                        "multiselect": false,
+                        "options": ["reinhard_lab", "mkl_lab", "histogram"]
+                      }
+                    ],
+                    "received_value": "nope"
+                  }
+                }
+              ],
+              "dependent_outputs": ["4"],
+              "class_type": "ColorTransfer"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "reject a required input missing",
+    "request": {
+      "method": "POST",
+      "url": "/prompt",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "prompt": {
+            "1": {
+              "class_type": "SaveImage",
+              "inputs": {
+                "filename_prefix": "missing"
+              }
+            }
+          },
+          "client_id": "fixtures-rejected"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "type": "prompt_outputs_failed_validation",
+            "message": "Prompt outputs failed validation",
+            "details": "Required input is missing: images",
+            "extra_info": {}
+          },
+          "node_errors": {
+            "1": {
+              "errors": [
+                {
+                  "type": "required_input_missing",
+                  "message": "Required input is missing",
+                  "details": "images",
+                  "extra_info": {
+                    "input_name": "images"
+                  }
+                }
+              ],
+              "dependent_outputs": ["1"],
+              "class_type": "SaveImage"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "reject a link to a node that is not there",
+    "request": {
+      "method": "POST",
+      "url": "/prompt",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "prompt": {
+            "1": {
+              "class_type": "SaveImage",
+              "inputs": {
+                "images": ["99", 0],
+                "filename_prefix": "dangling"
+              }
+            }
+          },
+          "client_id": "fixtures-rejected"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "type": "prompt_outputs_failed_validation",
+            "message": "Prompt outputs failed validation",
+            "details": "Exception when validating node: '99'",
+            "extra_info": {}
+          },
+          "node_errors": {
+            "1": {
+              "errors": [
+                {
+                  "type": "exception_during_validation",
+                  "message": "Exception when validating node",
+                  "details": "'99'",
+                  "extra_info": {
+                    "exception_type": "KeyError",
+                    "traceback": [
+                      "  File \"/comfyui/execution.py\", line 1242, in validate_prompt\n    m = await validate_inputs(prompt_id, prompt, o, validated)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/comfyui/execution.py\", line 975, in validate_inputs\n    o_class_type = prompt[o_id]['class_type']\n                   ~~~~~~^^^^^^\n"
+                    ]
+                  }
+                }
+              ],
+              "dependent_outputs": ["1"],
+              "class_type": "SaveImage"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "history of the success prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000001": {
+            "prompt": [
+              0,
+              "00000000-0000-4000-8000-000000000001",
+              {
+                "1": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 64,
+                    "height": 64,
+                    "batch_size": 4,
+                    "color": 12599328
+                  }
+                },
+                "2": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 8,
+                    "height": 8,
+                    "batch_size": 1,
+                    "color": 2121920
+                  }
+                },
+                "3": {
+                  "class_type": "ColorTransfer",
+                  "inputs": {
+                    "image_target": ["1", 0],
+                    "image_ref": ["2", 0],
+                    "method": "histogram",
+                    "source_stats": "target_frame",
+                    "source_stats.target_index": 0,
+                    "strength": 0.5
+                  }
+                },
+                "4": {
+                  "class_type": "SaveImage",
+                  "inputs": {
+                    "images": ["3", 0],
+                    "filename_prefix": "fixture"
+                  }
+                }
+              },
+              {
+                "extra_pnginfo": {
+                  "workflow": {
+                    "id": "00000000-0000-4000-9000-000000000001",
+                    "revision": 0,
+                    "last_node_id": 4,
+                    "last_link_id": 3,
+                    "nodes": [
+                      {
+                        "id": 1,
+                        "type": "EmptyImage",
+                        "pos": [100, 130],
+                        "size": [270, 130],
+                        "flags": {},
+                        "order": 0,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "width",
+                            "name": "width",
+                            "type": "INT",
+                            "widget": {
+                              "name": "width"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "height",
+                            "name": "height",
+                            "type": "INT",
+                            "widget": {
+                              "name": "height"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "batch_size",
+                            "name": "batch_size",
+                            "type": "INT",
+                            "widget": {
+                              "name": "batch_size"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "color",
+                            "name": "color",
+                            "type": "INT",
+                            "widget": {
+                              "name": "color"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "IMAGE",
+                            "name": "IMAGE",
+                            "type": "IMAGE",
+                            "links": [1]
+                          }
+                        ],
+                        "properties": {
+                          "Node name for S&R": "EmptyImage"
+                        },
+                        "widgets_values": [64, 64, 4, 12599328],
+                        "widgets_values_named": {
+                          "width": 64,
+                          "height": 64,
+                          "batch_size": 4,
+                          "color": 12599328
+                        }
+                      },
+                      {
+                        "id": 2,
+                        "type": "EmptyImage",
+                        "pos": [100, 390],
+                        "size": [270, 130],
+                        "flags": {},
+                        "order": 1,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "width",
+                            "name": "width",
+                            "type": "INT",
+                            "widget": {
+                              "name": "width"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "height",
+                            "name": "height",
+                            "type": "INT",
+                            "widget": {
+                              "name": "height"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "batch_size",
+                            "name": "batch_size",
+                            "type": "INT",
+                            "widget": {
+                              "name": "batch_size"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "color",
+                            "name": "color",
+                            "type": "INT",
+                            "widget": {
+                              "name": "color"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "IMAGE",
+                            "name": "IMAGE",
+                            "type": "IMAGE",
+                            "links": [2]
+                          }
+                        ],
+                        "properties": {
+                          "Node name for S&R": "EmptyImage"
+                        },
+                        "widgets_values": [8, 8, 1, 2121920],
+                        "widgets_values_named": {
+                          "width": 8,
+                          "height": 8,
+                          "batch_size": 1,
+                          "color": 2121920
+                        }
+                      },
+                      {
+                        "id": 3,
+                        "type": "ColorTransfer",
+                        "pos": [470, 130],
+                        "size": [270, 150],
+                        "flags": {},
+                        "order": 2,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "image_target",
+                            "name": "image_target",
+                            "type": "IMAGE",
+                            "link": 1
+                          },
+                          {
+                            "localized_name": "image_ref",
+                            "name": "image_ref",
+                            "type": "IMAGE",
+                            "link": 2
+                          },
+                          {
+                            "localized_name": "method",
+                            "name": "method",
+                            "type": "COMBO",
+                            "widget": {
+                              "name": "method"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "source_stats",
+                            "name": "source_stats",
+                            "type": "COMFY_DYNAMICCOMBO_V3",
+                            "widget": {
+                              "name": "source_stats"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "target_index",
+                            "name": "source_stats.target_index",
+                            "type": "INT",
+                            "widget": {
+                              "name": "source_stats.target_index"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "strength",
+                            "name": "strength",
+                            "type": "FLOAT",
+                            "widget": {
+                              "name": "strength"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "image",
+                            "name": "image",
+                            "type": "IMAGE",
+                            "links": [3]
+                          }
+                        ],
+                        "properties": {
+                          "Node name for S&R": "ColorTransfer"
+                        },
+                        "widgets_values": ["histogram", "target_frame", 0, 0.5],
+                        "widgets_values_named": {
+                          "method": "histogram",
+                          "source_stats": "target_frame",
+                          "source_stats.target_index": 0,
+                          "strength": 0.5
+                        }
+                      },
+                      {
+                        "id": 4,
+                        "type": "SaveImage",
+                        "pos": [840, 130],
+                        "size": [270, 58],
+                        "flags": {},
+                        "order": 3,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "images",
+                            "name": "images",
+                            "type": "IMAGE",
+                            "link": 3
+                          },
+                          {
+                            "localized_name": "filename_prefix",
+                            "name": "filename_prefix",
+                            "type": "STRING",
+                            "widget": {
+                              "name": "filename_prefix"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "images",
+                            "name": "images",
+                            "type": "IMAGE",
+                            "links": null
+                          }
+                        ],
+                        "properties": {},
+                        "widgets_values": ["fixture"],
+                        "widgets_values_named": {
+                          "filename_prefix": "fixture"
+                        }
+                      }
+                    ],
+                    "links": [
+                      [1, 1, 0, 3, 0, "IMAGE"],
+                      [2, 2, 0, 3, 1, "IMAGE"],
+                      [3, 3, 0, 4, 0, "IMAGE"]
+                    ],
+                    "groups": [],
+                    "config": {},
+                    "extra": {
+                      "ds": {
+                        "scale": 1,
+                        "offset": [0, 0]
+                      }
+                    },
+                    "version": 0.4
+                  }
+                },
+                "client_id": "fixtures-success",
+                "workflow_metadata": {
+                  "workflow_id": "00000000-0000-4000-9000-000000000001"
+                },
+                "create_time": 1764000000000
+              },
+              ["4"]
+            ],
+            "outputs": {
+              "4": {
+                "images": [
+                  {
+                    "filename": "fixture_00001_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  },
+                  {
+                    "filename": "fixture_00002_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  },
+                  {
+                    "filename": "fixture_00003_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  },
+                  {
+                    "filename": "fixture_00004_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  }
+                ]
+              }
+            },
+            "status": {
+              "status_str": "success",
+              "completed": true,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000001",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": [],
+                    "prompt_id": "00000000-0000-4000-8000-000000000001",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_success",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000001",
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {
+              "4": {
+                "node_id": "4",
+                "display_node": "4",
+                "parent_node": null,
+                "real_node_id": "4"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "history of the cached prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000002"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000002": {
+            "prompt": [
+              1,
+              "00000000-0000-4000-8000-000000000002",
+              {
+                "1": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 64,
+                    "height": 64,
+                    "batch_size": 4,
+                    "color": 12599328
+                  }
+                },
+                "2": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 8,
+                    "height": 8,
+                    "batch_size": 1,
+                    "color": 2121920
+                  }
+                },
+                "3": {
+                  "class_type": "ColorTransfer",
+                  "inputs": {
+                    "image_target": ["1", 0],
+                    "image_ref": ["2", 0],
+                    "method": "histogram",
+                    "source_stats": "target_frame",
+                    "source_stats.target_index": 0,
+                    "strength": 0.5
+                  }
+                },
+                "4": {
+                  "class_type": "SaveImage",
+                  "inputs": {
+                    "images": ["3", 0],
+                    "filename_prefix": "fixture"
+                  }
+                }
+              },
+              {
+                "extra_pnginfo": {
+                  "workflow": {
+                    "id": "00000000-0000-4000-9000-000000000001",
+                    "revision": 0,
+                    "last_node_id": 4,
+                    "last_link_id": 3,
+                    "nodes": [
+                      {
+                        "id": 1,
+                        "type": "EmptyImage",
+                        "pos": [100, 130],
+                        "size": [270, 130],
+                        "flags": {},
+                        "order": 0,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "width",
+                            "name": "width",
+                            "type": "INT",
+                            "widget": {
+                              "name": "width"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "height",
+                            "name": "height",
+                            "type": "INT",
+                            "widget": {
+                              "name": "height"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "batch_size",
+                            "name": "batch_size",
+                            "type": "INT",
+                            "widget": {
+                              "name": "batch_size"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "color",
+                            "name": "color",
+                            "type": "INT",
+                            "widget": {
+                              "name": "color"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "IMAGE",
+                            "name": "IMAGE",
+                            "type": "IMAGE",
+                            "links": [1]
+                          }
+                        ],
+                        "properties": {
+                          "Node name for S&R": "EmptyImage"
+                        },
+                        "widgets_values": [64, 64, 4, 12599328],
+                        "widgets_values_named": {
+                          "width": 64,
+                          "height": 64,
+                          "batch_size": 4,
+                          "color": 12599328
+                        }
+                      },
+                      {
+                        "id": 2,
+                        "type": "EmptyImage",
+                        "pos": [100, 390],
+                        "size": [270, 130],
+                        "flags": {},
+                        "order": 1,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "width",
+                            "name": "width",
+                            "type": "INT",
+                            "widget": {
+                              "name": "width"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "height",
+                            "name": "height",
+                            "type": "INT",
+                            "widget": {
+                              "name": "height"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "batch_size",
+                            "name": "batch_size",
+                            "type": "INT",
+                            "widget": {
+                              "name": "batch_size"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "color",
+                            "name": "color",
+                            "type": "INT",
+                            "widget": {
+                              "name": "color"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "IMAGE",
+                            "name": "IMAGE",
+                            "type": "IMAGE",
+                            "links": [2]
+                          }
+                        ],
+                        "properties": {
+                          "Node name for S&R": "EmptyImage"
+                        },
+                        "widgets_values": [8, 8, 1, 2121920],
+                        "widgets_values_named": {
+                          "width": 8,
+                          "height": 8,
+                          "batch_size": 1,
+                          "color": 2121920
+                        }
+                      },
+                      {
+                        "id": 3,
+                        "type": "ColorTransfer",
+                        "pos": [470, 130],
+                        "size": [270, 150],
+                        "flags": {},
+                        "order": 2,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "image_target",
+                            "name": "image_target",
+                            "type": "IMAGE",
+                            "link": 1
+                          },
+                          {
+                            "localized_name": "image_ref",
+                            "name": "image_ref",
+                            "type": "IMAGE",
+                            "link": 2
+                          },
+                          {
+                            "localized_name": "method",
+                            "name": "method",
+                            "type": "COMBO",
+                            "widget": {
+                              "name": "method"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "source_stats",
+                            "name": "source_stats",
+                            "type": "COMFY_DYNAMICCOMBO_V3",
+                            "widget": {
+                              "name": "source_stats"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "target_index",
+                            "name": "source_stats.target_index",
+                            "type": "INT",
+                            "widget": {
+                              "name": "source_stats.target_index"
+                            },
+                            "link": null
+                          },
+                          {
+                            "localized_name": "strength",
+                            "name": "strength",
+                            "type": "FLOAT",
+                            "widget": {
+                              "name": "strength"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "image",
+                            "name": "image",
+                            "type": "IMAGE",
+                            "links": [3]
+                          }
+                        ],
+                        "properties": {
+                          "Node name for S&R": "ColorTransfer"
+                        },
+                        "widgets_values": ["histogram", "target_frame", 0, 0.5],
+                        "widgets_values_named": {
+                          "method": "histogram",
+                          "source_stats": "target_frame",
+                          "source_stats.target_index": 0,
+                          "strength": 0.5
+                        }
+                      },
+                      {
+                        "id": 4,
+                        "type": "SaveImage",
+                        "pos": [840, 130],
+                        "size": [270, 58],
+                        "flags": {},
+                        "order": 3,
+                        "mode": 0,
+                        "inputs": [
+                          {
+                            "localized_name": "images",
+                            "name": "images",
+                            "type": "IMAGE",
+                            "link": 3
+                          },
+                          {
+                            "localized_name": "filename_prefix",
+                            "name": "filename_prefix",
+                            "type": "STRING",
+                            "widget": {
+                              "name": "filename_prefix"
+                            },
+                            "link": null
+                          }
+                        ],
+                        "outputs": [
+                          {
+                            "localized_name": "images",
+                            "name": "images",
+                            "type": "IMAGE",
+                            "links": null
+                          }
+                        ],
+                        "properties": {},
+                        "widgets_values": ["fixture"],
+                        "widgets_values_named": {
+                          "filename_prefix": "fixture"
+                        }
+                      }
+                    ],
+                    "links": [
+                      [1, 1, 0, 3, 0, "IMAGE"],
+                      [2, 2, 0, 3, 1, "IMAGE"],
+                      [3, 3, 0, 4, 0, "IMAGE"]
+                    ],
+                    "groups": [],
+                    "config": {},
+                    "extra": {
+                      "ds": {
+                        "scale": 1,
+                        "offset": [0, 0]
+                      }
+                    },
+                    "version": 0.4
+                  }
+                },
+                "client_id": "fixtures-cached",
+                "workflow_metadata": {
+                  "workflow_id": "00000000-0000-4000-9000-000000000001"
+                },
+                "create_time": 1764000000000
+              },
+              ["4"]
+            ],
+            "outputs": {
+              "4": {
+                "images": [
+                  {
+                    "filename": "fixture_00001_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  },
+                  {
+                    "filename": "fixture_00002_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  },
+                  {
+                    "filename": "fixture_00003_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  },
+                  {
+                    "filename": "fixture_00004_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    }
+                  }
+                ]
+              }
+            },
+            "status": {
+              "status_str": "success",
+              "completed": true,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000002",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": ["1", "2", "3", "4"],
+                    "prompt_id": "00000000-0000-4000-8000-000000000002",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_success",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000002",
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {
+              "4": {
+                "node_id": "4",
+                "display_node": "4",
+                "parent_node": null,
+                "real_node_id": "4"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "history of the failing prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000003"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000003": {
+            "prompt": [
+              2,
+              "00000000-0000-4000-8000-000000000003",
+              {
+                "1": {
+                  "class_type": "RegexReplace",
+                  "inputs": {
+                    "string": "effect-comfy",
+                    "regex_pattern": "(",
+                    "replace": "",
+                    "case_insensitive": true,
+                    "multiline": false,
+                    "dotall": false,
+                    "count": 0
+                  }
+                },
+                "2": {
+                  "class_type": "PreviewAny",
+                  "inputs": {
+                    "source": ["1", 0]
+                  }
+                }
+              },
+              {
+                "client_id": "fixtures-error",
+                "create_time": 1764000000000
+              },
+              ["2"]
+            ],
+            "outputs": {},
+            "status": {
+              "status_str": "error",
+              "completed": false,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000003",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": [],
+                    "prompt_id": "00000000-0000-4000-8000-000000000003",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_error",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000003",
+                    "node_id": "1",
+                    "node_type": "RegexReplace",
+                    "executed": [],
+                    "exception_message": "missing ), unterminated subpattern at position 0\n",
+                    "exception_type": "re.error",
+                    "traceback": [
+                      "  File \"/comfyui/execution.py\", line 568, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/comfyui/execution.py\", line 353, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/comfyui/execution.py\", line 327, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n",
+                      "  File \"/comfyui/execution.py\", line 315, in process_inputs\n    result = f(**inputs)\n             ^^^^^^^^^^^\n",
+                      "  File \"/comfyui/comfy_api/internal/__init__.py\", line 149, in wrapped_func\n    return method(locked_class, **inputs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/comfyui/comfy_api/latest/_io.py\", line 2219, in EXECUTE_NORMALIZED\n    to_return = cls.execute(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/comfyui/comfy_extras/nodes_string.py\", line 406, in execute\n    result = re.sub(regex_pattern, replace, string, count=count, flags=flags)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/usr/local/lib/python3.12/re/__init__.py\", line 186, in sub\n    return _compile(pattern, flags).sub(repl, string, count)\n           ^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/usr/local/lib/python3.12/re/__init__.py\", line 307, in _compile\n    p = _compiler.compile(pattern, flags)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/usr/local/lib/python3.12/re/_compiler.py\", line 750, in compile\n    p = _parser.parse(p, flags)\n        ^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 979, in parse\n    p = _parse_sub(source, state, flags & SRE_FLAG_VERBOSE, 0)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 460, in _parse_sub\n    itemsappend(_parse(source, state, verbose, nested + 1,\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                      "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 864, in _parse\n    raise source.error(\"missing ), unterminated subpattern\",\n"
+                    ],
+                    "current_inputs": {
+                      "string": ["effect-comfy"],
+                      "regex_pattern": ["("],
+                      "replace": [""],
+                      "case_insensitive": [true],
+                      "multiline": [false],
+                      "dotall": [false],
+                      "count": [0]
+                    },
+                    "current_outputs": ["1", "2"],
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "history of the interrupted prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000004"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000004": {
+            "prompt": [
+              3,
+              "00000000-0000-4000-8000-000000000004",
+              {
+                "1": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 512,
+                    "height": 512,
+                    "batch_size": 96,
+                    "color": 12599328
+                  }
+                },
+                "2": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 8,
+                    "height": 8,
+                    "batch_size": 1,
+                    "color": 2121920
+                  }
+                },
+                "3": {
+                  "class_type": "ColorTransfer",
+                  "inputs": {
+                    "image_target": ["1", 0],
+                    "image_ref": ["2", 0],
+                    "method": "mkl_lab",
+                    "source_stats": "target_frame",
+                    "source_stats.target_index": 0,
+                    "strength": 0.5
+                  }
+                },
+                "4": {
+                  "class_type": "SaveImage",
+                  "inputs": {
+                    "images": ["3", 0],
+                    "filename_prefix": "interrupted"
+                  }
+                }
+              },
+              {
+                "client_id": "fixtures-interrupt",
+                "create_time": 1764000000000
+              },
+              ["4"]
+            ],
+            "outputs": {},
+            "status": {
+              "status_str": "error",
+              "completed": false,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000004",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": ["2"],
+                    "prompt_id": "00000000-0000-4000-8000-000000000004",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_interrupted",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000004",
+                    "node_id": "3",
+                    "node_type": "ColorTransfer",
+                    "executed": ["1"],
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "history of the deleted prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000005"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "history of an unknown prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/unknown"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {}
+      }
+    }
+  },
+  {
+    "name": "the latest history entry",
+    "request": {
+      "method": "GET",
+      "url": "/history?max_items=1"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000004": {
+            "prompt": [
+              3,
+              "00000000-0000-4000-8000-000000000004",
+              {
+                "1": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 512,
+                    "height": 512,
+                    "batch_size": 96,
+                    "color": 12599328
+                  }
+                },
+                "2": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 8,
+                    "height": 8,
+                    "batch_size": 1,
+                    "color": 2121920
+                  }
+                },
+                "3": {
+                  "class_type": "ColorTransfer",
+                  "inputs": {
+                    "image_target": ["1", 0],
+                    "image_ref": ["2", 0],
+                    "method": "mkl_lab",
+                    "source_stats": "target_frame",
+                    "source_stats.target_index": 0,
+                    "strength": 0.5
+                  }
+                },
+                "4": {
+                  "class_type": "SaveImage",
+                  "inputs": {
+                    "images": ["3", 0],
+                    "filename_prefix": "interrupted"
+                  }
+                }
+              },
+              {
+                "client_id": "fixtures-interrupt",
+                "create_time": 1764000000000
+              },
+              ["4"]
+            ],
+            "outputs": {},
+            "status": {
+              "status_str": "error",
+              "completed": false,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000004",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": ["2"],
+                    "prompt_id": "00000000-0000-4000-8000-000000000004",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_interrupted",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000004",
+                    "node_id": "3",
+                    "node_type": "ColorTransfer",
+                    "executed": ["1"],
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a missing image",
+    "request": {
+      "method": "GET",
+      "url": "/view?filename=missing.png&type=output&subfolder="
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "an image outside the output folder",
+    "request": {
+      "method": "GET",
+      "url": "/view?filename=..%2F..%2Fmain.py&type=output"
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "an unknown folder type",
+    "request": {
+      "method": "GET",
+      "url": "/view?filename=fixture_00001_.png&type=nowhere"
+    },
+    "response": {
+      "status": 400,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "workflows before any are saved",
+    "request": {
+      "method": "GET",
+      "url": "/v2/userdata?path=workflows"
+    },
+    "response": {
+      "status": 404,
+      "contentType": "text/plain",
+      "body": {
+        "_tag": "Text",
+        "value": "Requested path not found"
+      }
+    }
+  },
+  {
+    "name": "save a workflow",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Ffixture.json?overwrite=true&full_info=true",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-9000-000000000001",
+          "revision": 0,
+          "last_node_id": 4,
+          "last_link_id": 3,
+          "nodes": [
+            {
+              "id": 1,
+              "type": "EmptyImage",
+              "pos": [100, 130],
+              "size": [270, 130],
+              "flags": {},
+              "order": 0,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [1]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [64, 64, 4, 12599328],
+              "widgets_values_named": {
+                "width": 64,
+                "height": 64,
+                "batch_size": 4,
+                "color": 12599328
+              }
+            },
+            {
+              "id": 2,
+              "type": "EmptyImage",
+              "pos": [100, 390],
+              "size": [270, 130],
+              "flags": {},
+              "order": 1,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [2]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [8, 8, 1, 2121920],
+              "widgets_values_named": {
+                "width": 8,
+                "height": 8,
+                "batch_size": 1,
+                "color": 2121920
+              }
+            },
+            {
+              "id": 3,
+              "type": "ColorTransfer",
+              "pos": [470, 130],
+              "size": [270, 150],
+              "flags": {},
+              "order": 2,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "image_target",
+                  "name": "image_target",
+                  "type": "IMAGE",
+                  "link": 1
+                },
+                {
+                  "localized_name": "image_ref",
+                  "name": "image_ref",
+                  "type": "IMAGE",
+                  "link": 2
+                },
+                {
+                  "localized_name": "method",
+                  "name": "method",
+                  "type": "COMBO",
+                  "widget": {
+                    "name": "method"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "source_stats",
+                  "name": "source_stats",
+                  "type": "COMFY_DYNAMICCOMBO_V3",
+                  "widget": {
+                    "name": "source_stats"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "target_index",
+                  "name": "source_stats.target_index",
+                  "type": "INT",
+                  "widget": {
+                    "name": "source_stats.target_index"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "strength",
+                  "name": "strength",
+                  "type": "FLOAT",
+                  "widget": {
+                    "name": "strength"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "image",
+                  "name": "image",
+                  "type": "IMAGE",
+                  "links": [3]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "ColorTransfer"
+              },
+              "widgets_values": ["histogram", "target_frame", 0, 0.5],
+              "widgets_values_named": {
+                "method": "histogram",
+                "source_stats": "target_frame",
+                "source_stats.target_index": 0,
+                "strength": 0.5
+              }
+            },
+            {
+              "id": 4,
+              "type": "SaveImage",
+              "pos": [840, 130],
+              "size": [270, 58],
+              "flags": {},
+              "order": 3,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "link": 3
+                },
+                {
+                  "localized_name": "filename_prefix",
+                  "name": "filename_prefix",
+                  "type": "STRING",
+                  "widget": {
+                    "name": "filename_prefix"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "links": null
+                }
+              ],
+              "properties": {},
+              "widgets_values": ["fixture"],
+              "widgets_values_named": {
+                "filename_prefix": "fixture"
+              }
+            }
+          ],
+          "links": [
+            [1, 1, 0, 3, 0, "IMAGE"],
+            [2, 2, 0, 3, 1, "IMAGE"],
+            [3, 3, 0, 4, 0, "IMAGE"]
+          ],
+          "groups": [],
+          "config": {},
+          "extra": {
+            "ds": {
+              "scale": 1,
+              "offset": [0, 0]
+            }
+          },
+          "version": 0.4
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "path": "workflows/fixture.json",
+          "size": 3238,
+          "modified": 1764000000000,
+          "created": 1764000000000
+        }
+      }
+    }
+  },
+  {
+    "name": "save over it without overwrite",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Ffixture.json?overwrite=false",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-9000-000000000001",
+          "revision": 0,
+          "last_node_id": 4,
+          "last_link_id": 3,
+          "nodes": [
+            {
+              "id": 1,
+              "type": "EmptyImage",
+              "pos": [100, 130],
+              "size": [270, 130],
+              "flags": {},
+              "order": 0,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [1]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [64, 64, 4, 12599328],
+              "widgets_values_named": {
+                "width": 64,
+                "height": 64,
+                "batch_size": 4,
+                "color": 12599328
+              }
+            },
+            {
+              "id": 2,
+              "type": "EmptyImage",
+              "pos": [100, 390],
+              "size": [270, 130],
+              "flags": {},
+              "order": 1,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [2]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [8, 8, 1, 2121920],
+              "widgets_values_named": {
+                "width": 8,
+                "height": 8,
+                "batch_size": 1,
+                "color": 2121920
+              }
+            },
+            {
+              "id": 3,
+              "type": "ColorTransfer",
+              "pos": [470, 130],
+              "size": [270, 150],
+              "flags": {},
+              "order": 2,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "image_target",
+                  "name": "image_target",
+                  "type": "IMAGE",
+                  "link": 1
+                },
+                {
+                  "localized_name": "image_ref",
+                  "name": "image_ref",
+                  "type": "IMAGE",
+                  "link": 2
+                },
+                {
+                  "localized_name": "method",
+                  "name": "method",
+                  "type": "COMBO",
+                  "widget": {
+                    "name": "method"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "source_stats",
+                  "name": "source_stats",
+                  "type": "COMFY_DYNAMICCOMBO_V3",
+                  "widget": {
+                    "name": "source_stats"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "target_index",
+                  "name": "source_stats.target_index",
+                  "type": "INT",
+                  "widget": {
+                    "name": "source_stats.target_index"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "strength",
+                  "name": "strength",
+                  "type": "FLOAT",
+                  "widget": {
+                    "name": "strength"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "image",
+                  "name": "image",
+                  "type": "IMAGE",
+                  "links": [3]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "ColorTransfer"
+              },
+              "widgets_values": ["histogram", "target_frame", 0, 0.5],
+              "widgets_values_named": {
+                "method": "histogram",
+                "source_stats": "target_frame",
+                "source_stats.target_index": 0,
+                "strength": 0.5
+              }
+            },
+            {
+              "id": 4,
+              "type": "SaveImage",
+              "pos": [840, 130],
+              "size": [270, 58],
+              "flags": {},
+              "order": 3,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "link": 3
+                },
+                {
+                  "localized_name": "filename_prefix",
+                  "name": "filename_prefix",
+                  "type": "STRING",
+                  "widget": {
+                    "name": "filename_prefix"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "links": null
+                }
+              ],
+              "properties": {},
+              "widgets_values": ["fixture"],
+              "widgets_values_named": {
+                "filename_prefix": "fixture"
+              }
+            }
+          ],
+          "links": [
+            [1, 1, 0, 3, 0, "IMAGE"],
+            [2, 2, 0, 3, 1, "IMAGE"],
+            [3, 3, 0, 4, 0, "IMAGE"]
+          ],
+          "groups": [],
+          "config": {},
+          "extra": {
+            "ds": {
+              "scale": 1,
+              "offset": [0, 0]
+            }
+          },
+          "version": 0.4
+        }
+      }
+    },
+    "response": {
+      "status": 409,
+      "contentType": "text/plain",
+      "body": {
+        "_tag": "Text",
+        "value": "File already exists"
+      }
+    }
+  },
+  {
+    "name": "save one in a subfolder, without full_info",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Fsub%2Fnested.json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-9000-000000000001",
+          "revision": 0,
+          "last_node_id": 4,
+          "last_link_id": 3,
+          "nodes": [
+            {
+              "id": 1,
+              "type": "EmptyImage",
+              "pos": [100, 130],
+              "size": [270, 130],
+              "flags": {},
+              "order": 0,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [1]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [64, 64, 4, 12599328],
+              "widgets_values_named": {
+                "width": 64,
+                "height": 64,
+                "batch_size": 4,
+                "color": 12599328
+              }
+            },
+            {
+              "id": 2,
+              "type": "EmptyImage",
+              "pos": [100, 390],
+              "size": [270, 130],
+              "flags": {},
+              "order": 1,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [2]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [8, 8, 1, 2121920],
+              "widgets_values_named": {
+                "width": 8,
+                "height": 8,
+                "batch_size": 1,
+                "color": 2121920
+              }
+            },
+            {
+              "id": 3,
+              "type": "ColorTransfer",
+              "pos": [470, 130],
+              "size": [270, 150],
+              "flags": {},
+              "order": 2,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "image_target",
+                  "name": "image_target",
+                  "type": "IMAGE",
+                  "link": 1
+                },
+                {
+                  "localized_name": "image_ref",
+                  "name": "image_ref",
+                  "type": "IMAGE",
+                  "link": 2
+                },
+                {
+                  "localized_name": "method",
+                  "name": "method",
+                  "type": "COMBO",
+                  "widget": {
+                    "name": "method"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "source_stats",
+                  "name": "source_stats",
+                  "type": "COMFY_DYNAMICCOMBO_V3",
+                  "widget": {
+                    "name": "source_stats"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "target_index",
+                  "name": "source_stats.target_index",
+                  "type": "INT",
+                  "widget": {
+                    "name": "source_stats.target_index"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "strength",
+                  "name": "strength",
+                  "type": "FLOAT",
+                  "widget": {
+                    "name": "strength"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "image",
+                  "name": "image",
+                  "type": "IMAGE",
+                  "links": [3]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "ColorTransfer"
+              },
+              "widgets_values": ["histogram", "target_frame", 0, 0.5],
+              "widgets_values_named": {
+                "method": "histogram",
+                "source_stats": "target_frame",
+                "source_stats.target_index": 0,
+                "strength": 0.5
+              }
+            },
+            {
+              "id": 4,
+              "type": "SaveImage",
+              "pos": [840, 130],
+              "size": [270, 58],
+              "flags": {},
+              "order": 3,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "link": 3
+                },
+                {
+                  "localized_name": "filename_prefix",
+                  "name": "filename_prefix",
+                  "type": "STRING",
+                  "widget": {
+                    "name": "filename_prefix"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "links": null
+                }
+              ],
+              "properties": {},
+              "widgets_values": ["fixture"],
+              "widgets_values_named": {
+                "filename_prefix": "fixture"
+              }
+            }
+          ],
+          "links": [
+            [1, 1, 0, 3, 0, "IMAGE"],
+            [2, 2, 0, 3, 1, "IMAGE"],
+            [3, 3, 0, 4, 0, "IMAGE"]
+          ],
+          "groups": [],
+          "config": {},
+          "extra": {
+            "ds": {
+              "scale": 1,
+              "offset": [0, 0]
+            }
+          },
+          "version": 0.4
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": "workflows/sub/nested.json"
+      }
+    }
+  },
+  {
+    "name": "save one whose name has a percent escape",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Fa%2541.json?full_info=true",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-9000-000000000001",
+          "revision": 0,
+          "last_node_id": 4,
+          "last_link_id": 3,
+          "nodes": [
+            {
+              "id": 1,
+              "type": "EmptyImage",
+              "pos": [100, 130],
+              "size": [270, 130],
+              "flags": {},
+              "order": 0,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [1]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [64, 64, 4, 12599328],
+              "widgets_values_named": {
+                "width": 64,
+                "height": 64,
+                "batch_size": 4,
+                "color": 12599328
+              }
+            },
+            {
+              "id": 2,
+              "type": "EmptyImage",
+              "pos": [100, 390],
+              "size": [270, 130],
+              "flags": {},
+              "order": 1,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [2]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [8, 8, 1, 2121920],
+              "widgets_values_named": {
+                "width": 8,
+                "height": 8,
+                "batch_size": 1,
+                "color": 2121920
+              }
+            },
+            {
+              "id": 3,
+              "type": "ColorTransfer",
+              "pos": [470, 130],
+              "size": [270, 150],
+              "flags": {},
+              "order": 2,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "image_target",
+                  "name": "image_target",
+                  "type": "IMAGE",
+                  "link": 1
+                },
+                {
+                  "localized_name": "image_ref",
+                  "name": "image_ref",
+                  "type": "IMAGE",
+                  "link": 2
+                },
+                {
+                  "localized_name": "method",
+                  "name": "method",
+                  "type": "COMBO",
+                  "widget": {
+                    "name": "method"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "source_stats",
+                  "name": "source_stats",
+                  "type": "COMFY_DYNAMICCOMBO_V3",
+                  "widget": {
+                    "name": "source_stats"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "target_index",
+                  "name": "source_stats.target_index",
+                  "type": "INT",
+                  "widget": {
+                    "name": "source_stats.target_index"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "strength",
+                  "name": "strength",
+                  "type": "FLOAT",
+                  "widget": {
+                    "name": "strength"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "image",
+                  "name": "image",
+                  "type": "IMAGE",
+                  "links": [3]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "ColorTransfer"
+              },
+              "widgets_values": ["histogram", "target_frame", 0, 0.5],
+              "widgets_values_named": {
+                "method": "histogram",
+                "source_stats": "target_frame",
+                "source_stats.target_index": 0,
+                "strength": 0.5
+              }
+            },
+            {
+              "id": 4,
+              "type": "SaveImage",
+              "pos": [840, 130],
+              "size": [270, 58],
+              "flags": {},
+              "order": 3,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "link": 3
+                },
+                {
+                  "localized_name": "filename_prefix",
+                  "name": "filename_prefix",
+                  "type": "STRING",
+                  "widget": {
+                    "name": "filename_prefix"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "links": null
+                }
+              ],
+              "properties": {},
+              "widgets_values": ["fixture"],
+              "widgets_values_named": {
+                "filename_prefix": "fixture"
+              }
+            }
+          ],
+          "links": [
+            [1, 1, 0, 3, 0, "IMAGE"],
+            [2, 2, 0, 3, 1, "IMAGE"],
+            [3, 3, 0, 4, 0, "IMAGE"]
+          ],
+          "groups": [],
+          "config": {},
+          "extra": {
+            "ds": {
+              "scale": 1,
+              "offset": [0, 0]
+            }
+          },
+          "version": 0.4
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "path": "workflows/aA.json",
+          "size": 3238,
+          "modified": 1764000000000,
+          "created": 1764000000000
+        }
+      }
+    }
+  },
+  {
+    "name": "read a workflow",
+    "request": {
+      "method": "GET",
+      "url": "/userdata/workflows%2Ffixture.json"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-9000-000000000001",
+          "revision": 0,
+          "last_node_id": 4,
+          "last_link_id": 3,
+          "nodes": [
+            {
+              "id": 1,
+              "type": "EmptyImage",
+              "pos": [100, 130],
+              "size": [270, 130],
+              "flags": {},
+              "order": 0,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [1]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [64, 64, 4, 12599328],
+              "widgets_values_named": {
+                "width": 64,
+                "height": 64,
+                "batch_size": 4,
+                "color": 12599328
+              }
+            },
+            {
+              "id": 2,
+              "type": "EmptyImage",
+              "pos": [100, 390],
+              "size": [270, 130],
+              "flags": {},
+              "order": 1,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "width",
+                  "name": "width",
+                  "type": "INT",
+                  "widget": {
+                    "name": "width"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "height",
+                  "name": "height",
+                  "type": "INT",
+                  "widget": {
+                    "name": "height"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "batch_size",
+                  "name": "batch_size",
+                  "type": "INT",
+                  "widget": {
+                    "name": "batch_size"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "color",
+                  "name": "color",
+                  "type": "INT",
+                  "widget": {
+                    "name": "color"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "IMAGE",
+                  "name": "IMAGE",
+                  "type": "IMAGE",
+                  "links": [2]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "EmptyImage"
+              },
+              "widgets_values": [8, 8, 1, 2121920],
+              "widgets_values_named": {
+                "width": 8,
+                "height": 8,
+                "batch_size": 1,
+                "color": 2121920
+              }
+            },
+            {
+              "id": 3,
+              "type": "ColorTransfer",
+              "pos": [470, 130],
+              "size": [270, 150],
+              "flags": {},
+              "order": 2,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "image_target",
+                  "name": "image_target",
+                  "type": "IMAGE",
+                  "link": 1
+                },
+                {
+                  "localized_name": "image_ref",
+                  "name": "image_ref",
+                  "type": "IMAGE",
+                  "link": 2
+                },
+                {
+                  "localized_name": "method",
+                  "name": "method",
+                  "type": "COMBO",
+                  "widget": {
+                    "name": "method"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "source_stats",
+                  "name": "source_stats",
+                  "type": "COMFY_DYNAMICCOMBO_V3",
+                  "widget": {
+                    "name": "source_stats"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "target_index",
+                  "name": "source_stats.target_index",
+                  "type": "INT",
+                  "widget": {
+                    "name": "source_stats.target_index"
+                  },
+                  "link": null
+                },
+                {
+                  "localized_name": "strength",
+                  "name": "strength",
+                  "type": "FLOAT",
+                  "widget": {
+                    "name": "strength"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "image",
+                  "name": "image",
+                  "type": "IMAGE",
+                  "links": [3]
+                }
+              ],
+              "properties": {
+                "Node name for S&R": "ColorTransfer"
+              },
+              "widgets_values": ["histogram", "target_frame", 0, 0.5],
+              "widgets_values_named": {
+                "method": "histogram",
+                "source_stats": "target_frame",
+                "source_stats.target_index": 0,
+                "strength": 0.5
+              }
+            },
+            {
+              "id": 4,
+              "type": "SaveImage",
+              "pos": [840, 130],
+              "size": [270, 58],
+              "flags": {},
+              "order": 3,
+              "mode": 0,
+              "inputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "link": 3
+                },
+                {
+                  "localized_name": "filename_prefix",
+                  "name": "filename_prefix",
+                  "type": "STRING",
+                  "widget": {
+                    "name": "filename_prefix"
+                  },
+                  "link": null
+                }
+              ],
+              "outputs": [
+                {
+                  "localized_name": "images",
+                  "name": "images",
+                  "type": "IMAGE",
+                  "links": null
+                }
+              ],
+              "properties": {},
+              "widgets_values": ["fixture"],
+              "widgets_values_named": {
+                "filename_prefix": "fixture"
+              }
+            }
+          ],
+          "links": [
+            [1, 1, 0, 3, 0, "IMAGE"],
+            [2, 2, 0, 3, 1, "IMAGE"],
+            [3, 3, 0, 4, 0, "IMAGE"]
+          ],
+          "groups": [],
+          "config": {},
+          "extra": {
+            "ds": {
+              "scale": 1,
+              "offset": [0, 0]
+            }
+          },
+          "version": 0.4
+        }
+      }
+    }
+  },
+  {
+    "name": "read a missing workflow",
+    "request": {
+      "method": "GET",
+      "url": "/userdata/workflows%2Fmissing.json"
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "read outside the user folder",
+    "request": {
+      "method": "GET",
+      "url": "/userdata/..%2Fcomfy.settings.json"
+    },
+    "response": {
+      "status": 403,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "read through an encoded dot-dot",
+    "request": {
+      "method": "GET",
+      "url": "/userdata/workflows%2F%252e%252e%2F%252e%252e%2Fcomfy.settings.json"
+    },
+    "response": {
+      "status": 403,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "list workflows",
+    "request": {
+      "method": "GET",
+      "url": "/userdata?dir=workflows&recurse=true&split=false&full_info=true"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": [
+          {
+            "path": "aA.json",
+            "size": 3238,
+            "modified": 1764000000000,
+            "created": 1764000000000
+          },
+          {
+            "path": "fixture.json",
+            "size": 3238,
+            "modified": 1764000000000,
+            "created": 1764000000000
+          },
+          {
+            "path": "sub/nested.json",
+            "size": 3238,
+            "modified": 1764000000000,
+            "created": 1764000000000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "list workflows, names only",
+    "request": {
+      "method": "GET",
+      "url": "/userdata?dir=workflows&recurse=true"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": ["aA.json", "fixture.json", "sub/nested.json"]
+      }
+    }
+  },
+  {
+    "name": "list workflows (v2)",
+    "request": {
+      "method": "GET",
+      "url": "/v2/userdata?path=workflows"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": [
+          {
+            "name": "sub",
+            "path": "workflows/sub",
+            "type": "directory"
+          },
+          {
+            "name": "aA.json",
+            "path": "workflows/aA.json",
+            "type": "file",
+            "size": 3238,
+            "modified": 1764000000.5
+          },
+          {
+            "name": "fixture.json",
+            "path": "workflows/fixture.json",
+            "type": "file",
+            "size": 3238,
+            "modified": 1764000000.5
+          },
+          {
+            "name": "nested.json",
+            "path": "workflows/sub/nested.json",
+            "type": "file",
+            "size": 3238,
+            "modified": 1764000000.5
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "move a workflow",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Ffixture.json/move/workflows%2Fmoved.json?full_info=true"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "path": "workflows/moved.json",
+          "size": 3238,
+          "modified": 1764000000000,
+          "created": 1764000000000
+        }
+      }
+    }
+  },
+  {
+    "name": "move onto an existing workflow without overwrite",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Fmoved.json/move/workflows%2Fsub%2Fnested.json?overwrite=false"
+    },
+    "response": {
+      "status": 409,
+      "contentType": "text/plain",
+      "body": {
+        "_tag": "Text",
+        "value": "File already exists"
+      }
+    }
+  },
+  {
+    "name": "move a missing workflow",
+    "request": {
+      "method": "POST",
+      "url": "/userdata/workflows%2Fgone.json/move/workflows%2Fx.json"
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "delete a workflow",
+    "request": {
+      "method": "DELETE",
+      "url": "/userdata/workflows%2Fmoved.json"
+    },
+    "response": {
+      "status": 204,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "delete a missing workflow",
+    "request": {
+      "method": "DELETE",
+      "url": "/userdata/workflows%2Fmoved.json"
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "upload an image",
+    "request": {
+      "method": "POST",
+      "url": "/upload/image",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "image": {
+            "file": "fixture.png",
+            "bytes": 4318
+          },
+          "type": "input"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "fixture.png",
+          "subfolder": "",
+          "type": "input"
+        }
+      }
+    }
+  },
+  {
+    "name": "upload it again",
+    "request": {
+      "method": "POST",
+      "url": "/upload/image",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "image": {
+            "file": "fixture.png",
+            "bytes": 4318
+          },
+          "type": "input"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "fixture.png",
+          "subfolder": "",
+          "type": "input"
+        }
+      }
+    }
+  },
+  {
+    "name": "upload it again, overwriting",
+    "request": {
+      "method": "POST",
+      "url": "/upload/image",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "image": {
+            "file": "fixture.png",
+            "bytes": 4318
+          },
+          "type": "input",
+          "overwrite": "true"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "fixture.png",
+          "subfolder": "",
+          "type": "input"
+        }
+      }
+    }
+  },
+  {
+    "name": "upload into a subfolder",
+    "request": {
+      "method": "POST",
+      "url": "/upload/image",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "image": {
+            "file": "fixture.png",
+            "bytes": 4318
+          },
+          "type": "input",
+          "subfolder": "sub"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "fixture.png",
+          "subfolder": "sub",
+          "type": "input"
+        }
+      }
+    }
+  },
+  {
+    "name": "the uploaded image",
+    "request": {
+      "method": "GET",
+      "url": "/view?filename=fixture.png&type=input&subfolder="
+    },
+    "response": {
+      "status": 200,
+      "contentType": "image/png",
+      "body": {
+        "_tag": "Bytes",
+        "size": 4318
+      }
+    }
+  },
+  {
+    "name": "LoadImage after the uploads",
+    "request": {
+      "method": "GET",
+      "url": "/object_info/LoadImage"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "LoadImage": {
+            "input": {
+              "required": {
+                "image": [
+                  ["example.png", "fixture.png"],
+                  {
+                    "image_upload": true
+                  }
+                ]
+              }
+            },
+            "input_order": {
+              "required": ["image"]
+            },
+            "is_input_list": false,
+            "output": ["IMAGE", "MASK"],
+            "output_is_list": [false, false],
+            "output_name": ["IMAGE", "MASK"],
+            "name": "LoadImage",
+            "display_name": "Load Image",
+            "description": "",
+            "python_module": "nodes",
+            "category": "image",
+            "output_node": false,
+            "has_intermediate_output": false,
+            "search_aliases": [
+              "load image",
+              "open image",
+              "import image",
+              "image input",
+              "upload image",
+              "read image",
+              "image loader"
+            ],
+            "essentials_category": "Basics"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "delete an unknown prompt from the queue",
+    "request": {
+      "method": "POST",
+      "url": "/queue",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "delete": ["unknown"]
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "clear the queue",
+    "request": {
+      "method": "POST",
+      "url": "/queue",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "clear": true
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "interrupt a prompt that is not running",
+    "request": {
+      "method": "POST",
+      "url": "/interrupt",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "prompt_id": "unknown"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "interrupt whatever runs",
+    "request": {
+      "method": "POST",
+      "url": "/interrupt",
+      "body": {
+        "_tag": "Json",
+        "value": {}
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "delete an unknown history entry",
+    "request": {
+      "method": "POST",
+      "url": "/history",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "delete": ["unknown"]
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "free memory",
+    "request": {
+      "method": "POST",
+      "url": "/free",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "unload_models": false,
+          "free_memory": false
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  }
+]

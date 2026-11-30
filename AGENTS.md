@@ -37,6 +37,7 @@ bun run fix            # autofix lint + format
 bun run test           # vitest (not `bun test`, which is Bun's own runner)
 bun run build          # emit each package's dist/ from its src/
 bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
+bun run fixtures:update # record a clean ComfyUI in Docker into test/fixtures/comfyui (docs/fixtures.md)
 ```
 
 `bun install` runs `prepare`, which patches TypeScript and oxlint with the Effect
@@ -65,13 +66,17 @@ packages/
       cli/  mcp/     "effect-comfy/cli", "effect-comfy/mcp": any RpcGroup as commands or tools
       testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
     test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
+      recorded/      the library and FakeComfy against recordings of a real ComfyUI
+      fixtures/comfyui/<version>/  those recordings (docs/fixtures.md)
 apps/
   cli/               the `comfy` binary, published to npm as `effect-comfy-cli`
     src/             main.ts (platform), Cli.ts (the command tree), commands/, internal/
 examples/            runnable examples for library users, each tested against FakeComfy (README.md)
-docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, repo-layout.md, workflows.md)
+docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, fixtures.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
+  comfyui/           Dockerfile and compose.yaml: a clean, pinned ComfyUI and headless Chrome
+  fixtures/          the recorder behind `bun run fixtures:update`
   docs-pins.test.ts  fails when a doc names a version the package files do not pin
 repos/               vendored upstream source (git subtree, read-only)
 alchemy.run.ts       release stack (npm publish + GitHub Release)
@@ -101,6 +106,8 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
 - When ComfyUI changes a format the library reads (a saved workflow, `/history`, `/object_info`),
   add a file ComfyUI really exported in the new version as a new sample or fixture, next to the old
   ones, rather than editing an old one. Each format still in use keeps a test that reads it.
+  `bun run fixtures:update` records a new version from a clean ComfyUI. Never record from a
+  server that holds someone's own prompts, images or workflows (`docs/fixtures.md`).
 
 ## Vendored repositories
 

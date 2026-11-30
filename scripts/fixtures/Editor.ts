@@ -1,0 +1,109 @@
+/**
+ * ComfyUI's own editor, open in headless Chrome, as the reference for how a
+ * workflow in the editor's format becomes the API format.
+ *
+ * `toApi` loads a workflow the way File > Open does (`app.loadGraphData`) and
+ * returns what the editor would queue (`app.graphToPrompt().output`). Each
+ * page is one editor; `layer` keeps a pool of them, so conversions run side
+ * by side. `Math.random` and `crypto.randomUUID` are reseeded before each
+ * conversion, so a node or a workflow id drawn on load is the same every time.
+ *
+ * `fromApi` goes the other way, as dropping an API-format file on the editor
+ * does (`app.loadApiJson`), and returns the workflow the editor would save.
+ */
+import { Context, Duration, Effect, Layer, Pool, Schedule, Schema } from "effect"
+import type { Conversion } from "../../packages/effect-comfy/test/recorded/Recording.ts"
+import { DevTools, type DevToolsError, type Page } from "./DevTools.ts"
+
+export class Editor extends Context.Service<
+  Editor,
+  {
+    /** What the editor queues for `workflow`, or the error it throws. */
+    readonly toApi: (workflow: unknown) => Effect.Effect<Conversion, DevToolsError>
+    /** The workflow the editor saves after opening `prompt`, an API-format workflow. */
+    readonly fromApi: (prompt: unknown) => Effect.Effect<unknown, DevToolsError>
+  }
+>()("scripts/fixtures/Editor") {}
+
+const Json = Schema.fromJsonString(Schema.Unknown)
+const encodeJson = Schema.encodeEffect(Json)
+
+const ConversionResult = Schema.Union([
+  Schema.Struct({ output: Schema.Record(Schema.String, Schema.Unknown) }),
+  Schema.Struct({ error: Schema.String })
+])
+
+// How long a cold editor takes to load its scripts and the node definitions.
+const loadTimeout = Duration.minutes(3)
+
+// A small seeded generator (mulberry32) in place of `Math.random`, and
+// numbered ids in place of `crypto.randomUUID`.
+const seedRandom = `
+  let seed = 0x9e3779b9;
+  Math.random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  let uuids = 0;
+  crypto.randomUUID = () => "00000000-0000-4000-9000-" + String(++uuids).padStart(12, "0");`
+
+// The output goes through JSON in the page, as the editor sends it when it
+// queues (`api.queuePrompt`): DevTools would copy a widget's reactive value,
+// a Proxy, as a plain object, a list's items keyed "0", "1", ...
+const convert = (json: string) => `(async () => {
+  ${seedRandom}
+  try {
+    await window.app.loadGraphData(${json}, true, false, null);
+    const prompt = await window.app.graphToPrompt();
+    return { output: JSON.parse(JSON.stringify(prompt.output)) };
+  } catch (error) {
+    return { error: String(error && error.message || error) };
+  }
+})()`
+
+const open = (json: string) => `(async () => {
+  ${seedRandom}
+  await window.app.loadApiJson(${json}, "fixture.json");
+  return (window.app.rootGraph ?? window.app.graph).serialize();
+})()`
+
+// The editor is ready once its app has a graph and node definitions.
+const ready = `!!(window.app && window.app.graph && window.app.graphToPrompt && window.LiteGraph &&
+  Object.keys(window.LiteGraph.registered_node_types).length > 0)`
+
+const waitForApp = (page: Page) =>
+  page.evaluate(ready, Schema.Boolean).pipe(
+    Effect.repeat({ until: (isReady) => isReady, schedule: Schedule.spaced("250 millis") }),
+    Effect.timeoutOrElse({
+      duration: loadTimeout,
+      orElse: () => Effect.die(`ComfyUI's editor did not load within ${Duration.format(loadTimeout)}`)
+    })
+  )
+
+/**
+ * Editors on `url` (ComfyUI as Chrome reaches it), `pages` at a time.
+ */
+export const layer = (url: URL, pages: number): Layer.Layer<Editor, never, DevTools> =>
+  Layer.effect(
+    Editor,
+    Effect.gen(function* () {
+      const devtools = yield* DevTools
+      const pool = yield* Pool.make({
+        acquire: Effect.tap(Effect.orDie(devtools.open(url)), (page) => waitForApp(page)),
+        size: pages
+      })
+      const toApi = Effect.fnUntraced(function* (workflow: unknown) {
+        const json = yield* Effect.orDie(encodeJson(workflow))
+        return yield* Effect.scoped(
+          Effect.flatMap(Pool.get(pool), (page) => page.evaluate(convert(json), ConversionResult))
+        )
+      })
+      const fromApi = Effect.fnUntraced(function* (prompt: unknown) {
+        const json = yield* Effect.orDie(encodeJson(prompt))
+        return yield* Effect.scoped(Effect.flatMap(Pool.get(pool), (page) => page.evaluate(open(json), Schema.Unknown)))
+      })
+      return Editor.of({ toApi, fromApi })
+    })
+  )
