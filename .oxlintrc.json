@@ -104,6 +104,17 @@
               }
             ]
           }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "encodeURIComponent",
+            "message": "It throws on a lone surrogate, which a caller's text can hold. Use pathPart from internal/http.ts."
+          },
+          {
+            "name": "encodeURI",
+            "message": "It throws on a lone surrogate, which a caller's text can hold. Use pathPart from internal/http.ts."
+          }
         ]
       }
     },

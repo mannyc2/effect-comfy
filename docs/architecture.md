@@ -181,7 +181,9 @@ How the handlers do it:
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
 - The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
-  checking the queue and the history for that id: the workflow is queued once.
+  checking the queue and the history for that id: the workflow is queued once. A caller's own
+  prompt id is looked up the same way before the first POST, since ComfyUI queues an id it already
+  has again; a caller that retries with the same id gets the prompt it queued before.
 - Events are read in batches. `executing` with no node (the end of a prompt), a reconnect, and,
   for prompts another client queued, a `status` message lead to a `/history/{id}` check, which is
   how `WatchPrompt` learns that a prompt it cannot see the events of has finished.
@@ -343,8 +345,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (prints a made-up
-  token unless `COMFY_HOST_TOKEN` sets one). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
+  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (requires
+  `COMFY_HOST_TOKEN` and never prints it). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead.
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front true`, one
@@ -375,7 +377,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   previews, a prompt another client queued), the reconnect, and the host with and without the
   token.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
-  `serve` with a made-up and a configured token, `mcp` over stdio, and `Cli.layer` both ways.
+  `serve` without a token and with one, `mcp` over stdio, and `Cli.layer` both ways.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
   `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost
@@ -383,6 +385,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   CLI's and MCP's `headers`; `HideDefects`; the CLI's flags, `--json`, declared errors, `expose`
   and reserved flags; the MCP tools (listing, hints, results, cleaned names, clashes); and a
   streaming procedure through both.
+- `test/internal/prompts.test.ts`: queueing against a model of ComfyUI over generated lost
+  requests, lost answers, busy answers and prompts finishing between calls, with the caller
+  retrying: each prompt id is queued at most once. `test/internal/http.test.ts`: each way a request
+  ends maps to its `reason`, and no message names the server. `test/Properties.test.ts`: properties
+  for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
+  catch a planted bug.
 
 Not built yet: the WebSocket client and `Run`, binary results in the CLI and MCP, the host and
 browser wiring, and the binaries.

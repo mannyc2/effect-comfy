@@ -38,10 +38,10 @@ const handlers = ComfyRpcs.toLayer(
     return ComfyRpcs.of({
       GetSystemStats: () => getJson("/system_stats", SystemStats),
       GetObjectInfo: ({ nodeClass }) =>
-        getJson(nodeClass === undefined ? "/object_info" : `/object_info/${encodeURIComponent(nodeClass)}`, ObjectInfo),
+        getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
       ListModelFolders: () => getJson("/models", Names),
       ListModels: ({ folder }) =>
-        getJson(`/models/${encodeURIComponent(folder)}`, Names).pipe(
+        getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
           Effect.catchTag("ComfyRequestError", (error) =>
             ComfyHttp.errorByStatus(error, {
               404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`)

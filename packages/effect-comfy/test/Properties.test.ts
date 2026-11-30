@@ -2,14 +2,16 @@
  * Properties checked over generated inputs. Each one was seen to fail with a
  * planted bug before it was trusted; the bug is named beside it.
  */
-import { assert, describe, it } from "@effect/vitest"
-import { Arbitrary, Array, Effect, Exit, Option, Order, Record, Result, Schema } from "effect"
-import { ComfyEvents, ComfySchema } from "../src/index.ts"
+import { assert, describe, it, layer } from "@effect/vitest"
+import { Arbitrary, Array, Effect, Exit, Option, Order, Record, Result, Schema, Stream, String } from "effect"
+import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
-import { NodeSpec, Template } from "../src/workflow/index.ts"
+import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
+import { callStream, erase, procedures } from "../src/internal/erasedRpc.ts"
 import { Reaction, react } from "../src/internal/follow.ts"
 import * as Wire from "../src/internal/wire.ts"
 import { objectInfo } from "../src/testing/Samples.ts"
+import { client, Env } from "./ComfyRpcEnv.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
 const nodeSpecs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
@@ -197,4 +199,250 @@ describe("NodeCodegen", () => {
         }
       })
   )
+})
+
+// A bound, a value near it, or any small integer: values at the bounds are
+// where off-by-one checks go wrong.
+const BoundedCase = Schema.Struct({
+  min: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: -50, maximum: 50 }))),
+  max: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: -50, maximum: 50 }))),
+  near: Schema.Literals(["min", "max", "any"]),
+  offset: Schema.Literals([-1, -0.5, 0, 0.5, 1]),
+  any: Schema.Int.check(Schema.isBetween({ minimum: -60, maximum: 60 }))
+})
+
+const numberSpec = (kind: "Int" | "Float", min: number | undefined, max: number | undefined): NodeSpec.InputSpec =>
+  kind === "Int"
+    ? NodeSpec.InputSpec.cases.Int.make({ min, max, control: false })
+    : NodeSpec.InputSpec.cases.Float.make({ min, max, control: false })
+
+const accepts = (spec: NodeSpec.InputSpec, value: unknown): boolean =>
+  Option.exists(NodeSpec.valueSchema(spec), (schema) => Schema.is(schema)(value))
+
+describe("NodeSpec.valueSchema", () => {
+  // Planted bug: the max checked with isLessThan, which refused the max itself.
+  it.prop(
+    "takes a number exactly when it is in range, and an integer for Int",
+    { kind: Schema.Literals(["Int", "Float"]), at: BoundedCase },
+    ({ at, kind }) => {
+      const base = at.near === "min" ? (at.min ?? at.any) : at.near === "max" ? (at.max ?? at.any) : at.any
+      const value = base + at.offset
+      const inRange = (at.min === undefined || value >= at.min) && (at.max === undefined || value <= at.max)
+      const expected = inRange && (kind === "Float" || globalThis.Number.isInteger(value))
+      return accepts(numberSpec(kind, at.min, at.max), value) === expected
+    },
+    // Cheap, and the bounds are hit only now and then, so run it often.
+    { arbitrary: { runs: 1000 } }
+  )
+
+  // Planted bug: the choices were turned into text, so the choice 7 was refused.
+  it.prop(
+    "takes exactly the choices",
+    {
+      options: Schema.Array(NodeSpec.Choice),
+      value: NodeSpec.Choice,
+      pick: Schema.Int.check(Schema.isBetween({ minimum: -1, maximum: 4 }))
+    },
+    ({ options, pick, value }) => {
+      const candidate = Option.getOrElse(Array.get(options, pick), () => value)
+      const combo = NodeSpec.InputSpec.cases.Combo.make({ options, control: false })
+      return accepts(combo, candidate) === Array.some(options, (option) => option === candidate)
+    }
+  )
+})
+
+// An input that takes a value, and a value it takes.
+const ValuedInput = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("Int"),
+    value: Schema.Int.check(Schema.isBetween({ minimum: -1e6, maximum: 1e6 }))
+  }),
+  Schema.Struct({ kind: Schema.Literal("Float"), value: Schema.Finite }),
+  Schema.Struct({ kind: Schema.Literal("Boolean"), value: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literal("String"), value: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("Combo"),
+    options: Schema.NonEmptyArray(NodeSpec.Choice),
+    index: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 }))
+  })
+])
+
+const specAndValue = (input: typeof ValuedInput.Type): readonly [NodeSpec.InputSpec, string | number | boolean] => {
+  if (input.kind === "Int" || input.kind === "Float") {
+    return [numberSpec(input.kind, undefined, undefined), input.value]
+  }
+  if (input.kind === "Boolean") {
+    return [NodeSpec.InputSpec.cases.Boolean.make({}), input.value]
+  }
+  if (input.kind === "String") {
+    return [NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false }), input.value]
+  }
+  const choice = Option.getOrElse(Array.get(input.options, input.index), () => Array.headNonEmpty(input.options))
+  return [NodeSpec.InputSpec.cases.Combo.make({ options: input.options, control: false }), choice]
+}
+
+const Scalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])
+
+describe("NodeSpec.fromText", () => {
+  // Planted bug: a Combo choice matched with ===, so the choice 7 typed as "7" was not found.
+  it.prop(
+    "reads a value the input takes, typed as text, back to a value it takes",
+    { input: ValuedInput },
+    ({ input }) => {
+      const [spec, value] = specAndValue(input)
+      const text = `${value}`
+      const read = NodeSpec.fromText(spec, text)
+      return accepts(spec, read) && Schema.is(Scalar)(read) && `${read}` === text
+    }
+  )
+})
+
+// Path parts that are easy to get wrong, mixed with any string.
+const PathPart = Schema.Union([
+  Schema.Literals(["", ".", "..", ".index.json", ".hidden", "a\\b", "fox.json", "portraits", "a.json.bak"]),
+  Schema.String
+])
+
+describe("WorkflowPath", () => {
+  // Planted bug: the check for hidden parts looked only at the file name, so .hidden/fox.json passed.
+  it.prop(
+    "takes exactly the relative paths to a .json file with no hidden, empty, . or .. part",
+    { parts: Schema.NonEmptyArray(PathPart).check(Schema.isMaxLength(4)) },
+    ({ parts }) => {
+      const path = Array.join(parts, "/")
+      const expected =
+        !String.includes("\\")(path) &&
+        Array.every(
+          String.split(path, "/"),
+          (part) => part !== "" && part !== "." && part !== ".." && !String.startsWith(".")(part)
+        ) &&
+        String.endsWith(".json")(path)
+      return Option.isSome(ComfySchema.WorkflowPath.makeOption(path)) === expected
+    },
+    { arbitrary: { runs: 500 } }
+  )
+})
+
+// Small editor graphs over a few ids, so links, reroutes, primitives, muted
+// and bypassed nodes and unknown classes meet each other often.
+const ids = Schema.Literals(["1", "2", 3])
+const slot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))
+const linkId = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 }))
+const inputNames = Schema.Literals([
+  "model",
+  "clip",
+  "samples",
+  "images",
+  "image",
+  "vae",
+  "seed",
+  "text",
+  "positive",
+  "latent_image"
+])
+
+const EditorGraph = Schema.Struct({
+  nodes: Schema.Array(
+    Schema.Struct({
+      id: ids,
+      type: Schema.Literals([...Record.keys(objectInfo), "Reroute", "PrimitiveNode", "Note", "NotInstalled"]),
+      mode: Schema.Literals([0, 2, 4]),
+      inputs: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            name: inputNames,
+            type: Schema.optional(Schema.String),
+            link: Schema.optional(Schema.NullOr(linkId))
+          })
+        )
+      ),
+      outputs: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            name: Schema.String,
+            type: Schema.optional(Schema.String),
+            links: Schema.optional(Schema.NullOr(Schema.Array(linkId)))
+          })
+        )
+      ),
+      // By name, so a class need not have every one, as a list of values by position would.
+      widgets_values_named: Schema.Record(inputNames, Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]))
+    })
+  ).check(Schema.isMaxLength(6)),
+  links: Schema.Array(Schema.Tuple([linkId, ids, slot, ids, slot, Schema.String])).check(Schema.isMaxLength(6))
+})
+
+const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Finite]))
+
+describe("EditorWorkflow.toApi", () => {
+  // Planted bug: a muted node was followed like any other, so an input it fed linked to a node the result leaves out.
+  it.effect.prop(
+    "converts any editor graph or reports why, and links only to nodes it keeps",
+    { graph: EditorGraph },
+    ({ graph }) =>
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(EditorWorkflow.toApi(graph, yield* nodeSpecs))
+        assert.isFalse(Exit.hasDies(exit))
+        if (Exit.isSuccess(exit)) {
+          for (const node of Record.values(exit.value)) {
+            assert.isTrue(Record.has(objectInfo, node.class_type))
+            for (const value of Record.values(node.inputs)) {
+              if (isLink(value)) {
+                assert.isTrue(Record.has(exit.value, value[0]), `a link to ${value[0]}, which the result does not have`)
+              }
+            }
+          }
+        }
+      }),
+    // A muted node feeding a node that is kept is a rare shape, so run it often; even so a run of
+    // 3000 misses the planted bug now and then.
+    { arbitrary: { runs: 3000 } }
+  )
+})
+
+// Every unary procedure. The streams are left out: a generated Run would wait
+// for its prompt, and QueueStatus never ends.
+const unary = Array.filter(procedures(ComfyRpcs.ComfyRpcs), (procedure) => !procedure.stream)
+
+// A workflow path's checks are filters, which a generator cannot build from,
+// so the procedures that take one get paths made of these parts.
+const workflowPath = Arbitrary.map(
+  Arbitrary.schema(Schema.NonEmptyArray(Schema.Literals(["portraits", "fox", "a b", "\u00fc", "x.json"]))),
+  (parts) => ComfySchema.WorkflowPath.make(`${Array.join(parts, "/")}.json`)
+)
+const overwrite = Arbitrary.schema(Schema.Boolean)
+const payloads: Readonly<Record<string, Arbitrary.Arbitrary<unknown>>> = {
+  GetWorkflow: Arbitrary.all({ path: workflowPath }),
+  DeleteWorkflow: Arbitrary.all({ path: workflowPath }),
+  MoveWorkflow: Arbitrary.all({ from: workflowPath, to: workflowPath, overwrite }),
+  SaveWorkflow: Arbitrary.all({
+    path: workflowPath,
+    workflow: Arbitrary.schema(EditorWorkflow.EditorWorkflow),
+    overwrite
+  })
+}
+
+layer(Env, { buildPerTest: true })("ComfyRpcs", (rpcs) => {
+  for (const procedure of unary) {
+    // It found that a name with a lone surrogate, such as a model folder,
+    // made the URL encoding throw: GetObjectInfo, ListModels and
+    // DescribeTemplate died. Encoding with encodeURIComponent again fails it.
+    rpcs.effect.prop(
+      `${procedure.tag} answers any payload it accepts with a value or a declared error`,
+      { payload: payloads[procedure.tag] ?? procedure.payload },
+      ({ payload }) =>
+        Effect.gen(function* () {
+          const call = erase(yield* client)
+          const declared = Schema.is(procedure.error)
+          const exit = yield* Effect.exit(
+            callStream(call, procedure.tag, payload).pipe(
+              Stream.runDrain,
+              Effect.catch((error) => (declared(error) ? Effect.void : Effect.die(error)))
+            )
+          )
+          assert.isFalse(Exit.hasDies(exit), `${procedure.tag} died or failed with an error it does not declare`)
+        }).pipe(Effect.scoped),
+      { arbitrary: { runs: 20 } }
+    )
+  }
 })

@@ -4,6 +4,7 @@ import { NodeHttpServer, NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Config,
   ConfigProvider,
   Context,
   Effect,
@@ -32,6 +33,7 @@ import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { ApiWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
+import { missingToken } from "../src/commands/serve.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
 // Node's WebSocket for the host's clients, which send headers.
@@ -231,13 +233,21 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("serve makes up a token, prints it, serves the procedures, and frees its port when interrupted", () =>
+  it.effect("serve refuses to start without COMFY_HOST_TOKEN, and says how to set one", () =>
     Effect.gen(function* () {
-      const fiber = yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({})))
-      const line = yield* awaitStderr(/^comfy serve: RPC at (\S+), token (\S+) /)
-      const [, url = "", token = ""] = /^comfy serve: RPC at (\S+), token (\S+) /.exec(line) ?? []
-      assert.strictEqual(token.length, 43)
-      const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make(token) }))
+      const error = yield* comfy(["serve"]).pipe(withConfig({}), Effect.flip)
+      assert.instanceOf(error, Config.ConfigError)
+      assert.deepStrictEqual(yield* stderrLines, [missingToken])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve serves the procedures with COMFY_HOST_TOKEN, never prints it, and frees its port", () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" })))
+      const line = yield* awaitStderr(/^comfy serve: RPC at/)
+      assert.isFalse(String.includes("chosen")(line))
+      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
       assert.strictEqual(stats.system.os, "posix")
       // Any answer means the port is open; a refused connection, that it is closed.
@@ -249,18 +259,6 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.isTrue(yield* listening)
       yield* Fiber.interrupt(fiber)
       assert.isFalse(yield* listening)
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("serve uses COMFY_HOST_TOKEN and does not print it", () =>
-    Effect.gen(function* () {
-      yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" })))
-      const line = yield* awaitStderr(/^comfy serve: RPC at/)
-      assert.isFalse(String.includes("chosen")(line))
-      const url = String.replace("comfy serve: RPC at ", "")(line)
-      const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
-      const queue = yield* Context.get(remote, ComfyClient.ComfyClient)("GetQueue", undefined)
-      assert.deepStrictEqual(queue, { running: [], pending: [] })
     }).pipe(Effect.scoped)
   )
 

@@ -210,6 +210,30 @@ anything. The library now has six entry points, chosen by what each one needs:
   one module: the converter needs the schema's private classes as values, so splitting it would
   need a re-export layer that hides the docs.
 
+## Removing an optional part
+
+The client and `effect-comfy/workflow` are the core. The parts below sit on top, and each comes
+out in one place; nothing below it imports it, and lint keeps it that way. The MCP and code
+generation lists were checked by deleting the files and running `tsc -b` and `vitest`.
+
+- **MCP (`effect-comfy/mcp`: `RpcMcp`, `TemplateTools`).** Delete `packages/effect-comfy/src/mcp/`,
+  `packages/effect-comfy/test/mcp/`, `examples/src/08-mcp-server.ts` and its test, and
+  `apps/cli/src/commands/mcp.ts`. Then drop the `./mcp` entry from the package's `exports`, the
+  `mcp(...)` subcommand and the `tools` list from `apps/cli/src/Cli.ts`, the two `mcp` tests in
+  `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
+- **Code generation (`NodeCodegen`, `comfy codegen`).** Delete
+  `packages/effect-comfy/src/graph/NodeCodegen.ts` and its test, `apps/cli/src/commands/codegen.ts`
+  and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
+  subcommand in `apps/cli/src/Cli.ts` and its test in `apps/cli/test/Cli.test.ts`, the
+  `NodeCodegen` property in `test/Properties.test.ts`, and the example's row in
+  `examples/README.md`. `examples/src/nodes.ts` stays as a checked-in file, and
+  `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
+  test.
+- **The command line (`effect-comfy/cli`: `RpcCli`).** The `comfy` app is built on it, so removing
+  it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
+  `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
+  the `./cli` entry in `exports`.
+
 ## Trade-offs
 
 - **More files at the root, more moving parts in CI and release**, for a project with one

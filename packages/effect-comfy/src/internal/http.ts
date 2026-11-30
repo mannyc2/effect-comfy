@@ -4,7 +4,7 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Context, Effect, Layer, Match, Predicate, type Schema } from "effect"
+import { Context, Effect, Layer, Match, Predicate, type Schema, String } from "effect"
 import {
   HttpBody,
   HttpClient,
@@ -15,6 +15,15 @@ import {
 } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer } from "../ComfyError.ts"
+
+/**
+ * Text as one part of a URL path. A lone surrogate, which no file or class
+ * name can hold, becomes U+FFFD, so ComfyUI answers that it has no such
+ * thing rather than the encoding throwing.
+ */
+export const pathPart = (text: string): string =>
+  // oxlint-disable-next-line no-restricted-globals -- the one place that encodes, after the lone surrogates are gone
+  encodeURIComponent(String.replace(/\p{Surrogate}/gu, "\uFFFD")(text))
 
 /** Nothing answered. */
 export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reason: new ComfyUnreachable({}) })

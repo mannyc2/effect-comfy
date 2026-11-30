@@ -1,0 +1,166 @@
+/**
+ * Queueing checked against a model of ComfyUI over generated histories of
+ * lost requests, lost answers, busy answers and prompts that finish between
+ * calls. The real code must agree with the model on one thing: whatever goes
+ * wrong, and however often the caller retries with the same prompt id,
+ * ComfyUI queues each prompt id at most once, and a call that succeeds
+ * reports where ComfyUI has it.
+ */
+import { assert, describe, it } from "@effect/vitest"
+import { Array, Context, Effect, Exit, Layer, Number, Option, Record, Ref, Schema, String } from "effect"
+import { HttpBody, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Socket } from "effect/socket"
+import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
+import * as ComfyHttp from "../../src/internal/http.ts"
+import * as Prompts from "../../src/internal/prompts.ts"
+
+// What happens to one request: it arrives and is answered, it is lost on
+// the way, its answer is lost after ComfyUI acted on it, or ComfyUI answers
+// 503 without acting. `finishes` moves the oldest queued prompt to the
+// history before the request arrives.
+const Step = Schema.Struct({
+  fault: Schema.Literals(["none", "lostRequest", "lostAnswer", "busy"]),
+  finishes: Schema.Boolean
+})
+type Step = typeof Step.Type
+
+const promptIds = Array.map(["1", "2", "3"], (n) =>
+  ComfySchema.PromptId.make(`00000000-0000-4000-8000-00000000000${n}`)
+)
+
+interface Model {
+  readonly queue: ReadonlyArray<{ readonly number: number; readonly promptId: string }>
+  readonly history: Readonly<Record<string, number>>
+  // How many times ComfyUI queued each prompt id.
+  readonly accepted: Readonly<Record<string, number>>
+  readonly next: number
+  readonly steps: ReadonlyArray<Step>
+}
+
+const PostedPrompt = Schema.fromJsonString(Schema.Struct({ prompt_id: Schema.String }))
+
+const answer = (request: HttpClientRequest.HttpClientRequest, status: number, body: unknown) =>
+  HttpClientResponse.fromWeb(request, Response.json(body, { status }))
+
+const lost = (request: HttpClientRequest.HttpClientRequest) =>
+  new HttpClientError.HttpClientError({
+    reason: new HttpClientError.TransportError({ request, description: "connection reset" })
+  })
+
+const finishOldest = (model: Model): Model => {
+  const [oldest, ...rest] = model.queue
+  return oldest === undefined
+    ? model
+    : { ...model, queue: rest, history: { ...model.history, [oldest.promptId]: oldest.number } }
+}
+
+// ComfyUI's answer to a request that arrived: `/prompt` queues the id it is
+// given whether or not it has it already, as ComfyUI does.
+const serve = (model: Model, request: HttpClientRequest.HttpClientRequest) =>
+  Effect.gen(function* () {
+    const path = new URL(request.url).pathname
+    if (request.method === "POST" && path === "/prompt") {
+      const body = request.body
+      const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
+      const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(text).pipe(Effect.orDie)
+      const queued: Model = {
+        ...model,
+        queue: [...model.queue, { number: model.next, promptId: prompt_id }],
+        accepted: { ...model.accepted, [prompt_id]: (model.accepted[prompt_id] ?? 0) + 1 },
+        next: Number.increment(model.next)
+      }
+      return [queued, answer(request, 200, { prompt_id, number: model.next })] as const
+    }
+    if (request.method === "GET" && path === "/queue") {
+      const items = Array.map(model.queue, ({ number, promptId }) => [number, promptId, {}, {}, []])
+      return [model, answer(request, 200, { queue_running: [], queue_pending: items })] as const
+    }
+    if (request.method === "GET" && String.startsWith("/history/")(path)) {
+      const promptId = decodeURIComponent(String.slice("/history/".length)(path))
+      const entry = Option.map(Record.get(model.history, promptId), (number) => ({
+        [promptId]: { prompt: [number, promptId, {}, {}, []], outputs: {}, status: { status_str: "success" } }
+      }))
+      return [
+        model,
+        answer(
+          request,
+          200,
+          Option.getOrElse(entry, () => ({}))
+        )
+      ] as const
+    }
+    return yield* Effect.die(`the model has no ${request.method} ${path}`)
+  })
+
+// ComfyUI as the model, reached through the faults of the generated steps.
+const modelServer = (model: Ref.Ref<Model>) =>
+  HttpClient.make((request) =>
+    Effect.gen(function* () {
+      const before = yield* Ref.get(model)
+      const [step, ...steps] = before.steps
+      const { fault, finishes } = step ?? { fault: "none", finishes: false }
+      const now = { ...(finishes ? finishOldest(before) : before), steps }
+      yield* Ref.set(model, now)
+      if (fault === "lostRequest") {
+        return yield* lost(request)
+      }
+      if (fault === "busy") {
+        return answer(request, 503, {})
+      }
+      const [after, response] = yield* serve(now, request)
+      yield* Ref.set(model, after)
+      return fault === "lostAnswer" ? yield* lost(request) : response
+    })
+  )
+
+const prompts = (model: Ref.Ref<Model>) =>
+  Effect.map(
+    Layer.build(
+      Prompts.layer.pipe(
+        Layer.provide(ComfyHttp.layer),
+        Layer.provideMerge(ComfyConnection.layer({ baseUrl: new URL("http://comfy.test"), clientId: "client" })),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, modelServer(model))),
+        Layer.provide(Socket.layerWebSocketConstructorGlobal)
+      )
+    ),
+    (context) => Context.get(context, Prompts.Prompts)
+  )
+
+describe("Prompts.queuePrompt", () => {
+  // Planted bugs, each seen to fail this before it was trusted:
+  // - the retry posted again without looking in the queue (a lost answer queued the prompt twice);
+  // - the retry looked in the queue but not the history (a prompt that finished in between was queued twice);
+  // - a caller's own id was posted without looking first (the caller's retry queued it twice).
+  it.effect.prop(
+    "queues each prompt id at most once, however requests fail and the caller retries",
+    {
+      steps: Schema.Array(Step).check(Schema.isMaxLength(24)),
+      retries: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 }))
+    },
+    ({ retries, steps }) =>
+      Effect.gen(function* () {
+        const model = yield* Ref.make<Model>({ queue: [], history: {}, accepted: {}, next: 0, steps })
+        const comfy = yield* prompts(model)
+        for (const promptId of promptIds) {
+          const call = comfy.queuePrompt({ workflow: {}, promptId })
+          // The caller retries a failed call with the same id, as QueuePrompt asks.
+          const exit = yield* Effect.exit(Effect.retry(call, { times: retries }))
+          const after = yield* Ref.get(model)
+          assert.isAtMost(after.accepted[promptId] ?? 0, 1, `${promptId} was queued more than once`)
+          assert.isFalse(Exit.hasDies(exit))
+          if (Exit.isSuccess(exit)) {
+            const queued = Array.findFirst(after.queue, (entry) => entry.promptId === promptId)
+            const number = Option.orElse(
+              Option.map(queued, (entry) => entry.number),
+              () => Record.get(after.history, promptId)
+            )
+            assert.deepStrictEqual(number, Option.some(exit.value.number))
+          } else {
+            assert.isTrue(
+              Option.exists(Exit.findErrorOption(exit), (error) => Schema.is(ComfyError.ComfyRequestError)(error))
+            )
+          }
+        }
+      }).pipe(Effect.scoped)
+  )
+})
