@@ -18,6 +18,7 @@ import { DevTools } from "./DevTools.ts"
 import { Editor } from "./Editor.ts"
 import { exchanges, recordScenarios, savedImage, successPrompt } from "./Scenarios.ts"
 import { normalization, normalizeStats, Session, SessionError } from "./Session.ts"
+import { Stack } from "./Stack.ts"
 
 const Json = Schema.fromJsonString(Schema.Unknown)
 const decodeJson = Schema.decodeEffect(Json)
@@ -30,9 +31,11 @@ const Stats = Schema.Struct({
     comfy_package_versions: Schema.Array(Schema.Struct({ name: Schema.String, installed: Schema.String }))
   })
 })
+const decodeStats = Schema.decodeUnknownEffect(Stats)
 
 // The gallery's index: categories, each with its templates.
 const GalleryIndex = Schema.Array(Schema.Struct({ templates: Schema.Array(Schema.Struct({ name: Schema.String })) }))
+const decodeGalleryIndex = Schema.decodeEffect(Schema.fromJsonString(GalleryIndex))
 
 const jsonOf = (step: string, exchange: Exchange) =>
   exchange.response.status === 200 && Body.guards.Json(exchange.response.body)
@@ -56,14 +59,18 @@ const ClassInputs = Schema.Record(
   Schema.String,
   Schema.Struct({ input: Schema.Struct({ required: Schema.optional(Slots), optional: Schema.optional(Slots) }) })
 )
+const decodeClassInputs = Schema.decodeEffect(Schema.fromJsonString(ClassInputs))
 const ApiNode = Schema.Struct({ class_type: Schema.String, inputs: Schema.Record(Schema.String, Schema.Unknown) })
 const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
+
+// An input slot the editor's 3D viewer fills: `["LOAD_3D", options?]`.
+const isViewerSlot = Schema.is(Schema.TupleWithRest(Schema.Tuple([Schema.Literal("LOAD_3D")]), [Schema.Unknown]))
 
 // The inputs of each class that the editor's 3D viewer fills, by class.
 const viewerInputs = (objectInfo: typeof ClassInputs.Type): Readonly<Record<string, ReadonlyArray<string>>> =>
   Rec.map(objectInfo, (definition) =>
     Array.filterMap(Rec.toEntries({ ...definition.input.required, ...definition.input.optional }), ([name, slot]) =>
-      Array.isArray(slot) && slot[0] === "LOAD_3D" ? Result.succeed(name) : Result.failVoid
+      isViewerSlot(slot) ? Result.succeed(name) : Result.failVoid
     )
   )
 
@@ -88,33 +95,35 @@ const fixViewerInputs = (conversion: Conversion, viewer: Readonly<Record<string,
       }
 
 /** Records everything, and returns the folder it wrote. */
-export const record = Effect.fnUntraced(function* (options: { readonly concurrency: number }) {
+export const record = Effect.fn("record")(function* (options: { readonly concurrency: number }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const session = yield* Session
   const editor = yield* Editor
   const devtools = yield* DevTools
+  const stack = yield* Stack
+
+  // What ComfyUI says its API is.
+  const spec = yield* encodeCompact(yield* decodeJson(yield* stack.spec))
 
   // The server as it starts.
   const stats = yield* Effect.flatMap(
     session.exchange("system stats", { method: "GET", url: "/system_stats" }),
     (made) => jsonOf("system stats", made.exchange)
   )
-  const { system } = yield* Schema.decodeUnknownEffect(Stats)(stats)
+  const { system } = yield* decodeStats(stats)
   const objectInfo = yield* Effect.flatMap(
     session.exchange("object info", { method: "GET", url: "/object_info" }),
     (made) => textOf("object info", made)
   )
-  const viewer = viewerInputs(
-    yield* Effect.flatMap(decodeJson(objectInfo), (json) => Schema.decodeUnknownEffect(ClassInputs)(json))
-  )
+  const viewer = viewerInputs(yield* decodeClassInputs(objectInfo))
 
   // The template gallery, and the editor's conversion of each template.
   const indexText = yield* Effect.flatMap(
     session.exchange("template index", { method: "GET", url: "/templates/index.json" }),
     (made) => textOf("template index", made)
   )
-  const index = yield* Effect.flatMap(decodeJson(indexText), (json) => Schema.decodeUnknownEffect(GalleryIndex)(json))
+  const index = yield* decodeGalleryIndex(indexText)
   const names = Array.sort(
     Array.dedupe(Array.flatMap(index, (category) => Array.map(category.templates, (template) => template.name))),
     Order.String
@@ -186,6 +195,7 @@ export const record = Effect.fnUntraced(function* (options: { readonly concurren
   )
   yield* Stream.fromIterable([
     Zip.file("object_info.json", objectInfo),
+    Zip.file("openapi.json", spec),
     Zip.file("templates/index.json", indexText),
     ...Array.flatten(entries)
   ]).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.run(fs.sink(path.join(dir, "recording.zip"))))
@@ -194,9 +204,9 @@ export const record = Effect.fnUntraced(function* (options: { readonly concurren
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   yield* spawner.exitCode(ChildProcess.make("bun", ["x", "oxfmt", dir], { stdout: "inherit", stderr: "inherit" }))
 
-  const failed = Array.filter(templates, (template) => "error" in template.conversion)
+  const failed = Array.countBy(templates, (template) => "error" in template.conversion)
   yield* Effect.logInfo(
-    `Recorded ComfyUI ${system.comfyui_version} into ${dir}: ${templates.length} templates (${failed.length} the editor could not convert), ${transcripts.length} scenarios, ${rest.length + 1} exchanges`
+    `Recorded ComfyUI ${system.comfyui_version} into ${dir}: ${templates.length} templates (${failed} the editor could not convert), ${transcripts.length} scenarios, ${rest.length + 1} exchanges`
   )
   return dir
 })

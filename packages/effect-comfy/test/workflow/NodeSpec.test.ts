@@ -3,9 +3,8 @@ import { Array, Effect, Option, Schema } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
-const specs = Effect.map(
-  Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))(objectInfo),
-  NodeSpec.fromObjectInfo
+const specs = Effect.map(Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo), (info) =>
+  NodeSpec.fromObjectInfo(info)
 )
 
 const inputOf = (spec: NodeSpec.NodeSpec | undefined, name: string) =>

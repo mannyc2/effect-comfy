@@ -12,8 +12,8 @@ import {
 } from "../../src/testing/Samples.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
-const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))(objectInfo).pipe(
-  Effect.map(NodeSpec.fromObjectInfo),
+const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
+  Effect.map((info) => NodeSpec.fromObjectInfo(info)),
   Effect.orDie
 )
 
@@ -109,12 +109,14 @@ const savedAs = (images: unknown) => ({
   _meta: { title: "Save Image" }
 })
 
+const withoutMeta = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>) =>
+  Record.map(workflow, ({ class_type, inputs }) => ({ class_type, inputs }))
+
 describe("EditorWorkflow.toApi", () => {
   it.effect("converts the default workflow as Export (API) does", () =>
     Effect.gen(function* () {
       const api = yield* convert(txt2imgEditor)
       const expected = yield* Effect.orDie(decodeApi(txt2img))
-      const withoutMeta = Record.map(({ class_type, inputs }: ApiWorkflow.ApiNode) => ({ class_type, inputs }))
       assert.deepStrictEqual(withoutMeta(api), withoutMeta(expected))
       assert.deepStrictEqual(api["6"], {
         class_type: "CLIPTextEncode",
@@ -524,13 +526,16 @@ describe("EditorWorkflow.toApi", () => {
         ],
         links: [[1, 5, 0, 6, 0, "IMAGE"]]
       })
-      assert.deepStrictEqual(Array.map(problems, EditorWorkflow.describeProblem), [
-        "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
-        "Node 2 (EmptyLatentImage) saved 4 widget values where its class has 3. Open it in ComfyUI and save it again.",
-        "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send.",
-        "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send.",
-        'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
-      ])
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => EditorWorkflow.describeProblem(problem)),
+        [
+          "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
+          "Node 2 (EmptyLatentImage) saved 4 widget values where its class has 3. Open it in ComfyUI and save it again.",
+          "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send.",
+          "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send.",
+          'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+        ]
+      )
     })
   )
 

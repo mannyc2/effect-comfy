@@ -4,7 +4,7 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Context, Effect, Layer, Match, Predicate, type Schema, String } from "effect"
+import { Context, Effect, Layer, Match, Option, Predicate, type Schema, String } from "effect"
 import {
   HttpBody,
   HttpClient,
@@ -28,9 +28,18 @@ export const pathPart = (text: string): string =>
 /** Nothing answered. */
 export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reason: new ComfyUnreachable({}) })
 
-/** ComfyUI answered with `status`; `message` says what that means for the call. */
-export const errorStatus = (status: number, message: string): ComfyRequestError =>
-  new ComfyRequestError({ reason: new ErrorStatus({ status, message }) })
+/**
+ * ComfyUI answered with `status`; `message` says what that means for the
+ * call, and `body` is what ComfyUI said, when it said anything.
+ */
+export const errorStatus = (status: number, message: string, body?: string): ComfyRequestError =>
+  new ComfyRequestError({
+    reason: new ErrorStatus(body === undefined || body === "" ? { status, message } : { status, message, body })
+  })
+
+// The text of an error answer; a body that cannot be read is no body.
+const errorBody = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<string | undefined> =>
+  Effect.map(Effect.option(response.text), (text) => Option.getOrUndefined(text))
 
 /** ComfyUI answered with `status`, but the body could not be read. */
 export const invalidAnswer = (status: number, problem: string): ComfyRequestError =>
@@ -47,7 +56,9 @@ export const requestError = (error: HttpClientError.HttpClientError): Effect.Eff
   Match.valueTags(error.reason, {
     TransportError: () => Effect.fail(unreachable()),
     StatusCodeError: ({ response }) =>
-      Effect.fail(errorStatus(response.status, `ComfyUI answered with status ${response.status}`)),
+      Effect.flatMap(errorBody(response), (body) =>
+        Effect.fail(errorStatus(response.status, `ComfyUI answered with status ${response.status}`, body))
+      ),
     DecodeError: ({ response, description }) =>
       Effect.fail(invalidAnswer(response.status, description ?? "it was cut short")),
     EmptyBodyError: ({ response, description }) =>

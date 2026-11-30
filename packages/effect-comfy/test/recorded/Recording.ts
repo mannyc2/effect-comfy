@@ -10,8 +10,9 @@
  * - `manifest.json`: the versions it was recorded from, and what was
  *   normalized so that recording twice writes the same files.
  * - `system_stats.json`: `GET /system_stats`.
- * - `recording.zip`: `object_info.json` (`GET /object_info`), the template
- *   gallery as served (`templates/index.json`, `templates/<name>.json`), and
+ * - `recording.zip`: `object_info.json` (`GET /object_info`), ComfyUI's
+ *   OpenAPI document (`openapi.json`, from `openapi.yaml` in its source), the
+ *   template gallery as served (`templates/index.json`, `templates/<name>.json`), and
  *   the editor's own conversion of each template to the API format
  *   (`editor/<name>.json`, the `output` of the editor's `graphToPrompt`).
  * - `http.json`: requests and ComfyUI's answers, one exchange each.
@@ -35,8 +36,8 @@ import {
   Record,
   Result,
   Schema,
-  Stream,
-  String
+  SemVer,
+  Stream
 } from "effect"
 import { Zip } from "effect/encoding"
 
@@ -132,13 +133,13 @@ export const root = new URL("../fixtures/comfyui/", import.meta.url)
 export const versions = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const dir = yield* path.fromFileUrl(root)
-  const entries = yield* fs.readDirectory(dir)
-  return Array.sort(
-    Array.filter(entries, (entry) => /^\d+\.\d+\.\d+$/.test(entry)),
-    Order.mapInput(Array.makeOrder(Order.Number), (version: string) =>
-      Array.map(String.split(version, "."), (part) => globalThis.Number(part))
-    )
+  const entries = yield* fs.readDirectory(yield* path.fromFileUrl(root))
+  return Array.map(
+    Array.sort(
+      Array.filterMap(entries, (entry) => SemVer.parse(entry)),
+      SemVer.Order
+    ),
+    (version) => SemVer.format(version)
   )
 })
 
@@ -150,8 +151,6 @@ export class RecordingError extends Schema.TaggedError<RecordingError, { readonl
     message: Schema.String
   }
 ) {}
-
-const AnyJson = Schema.fromJsonString(Schema.Unknown)
 
 /**
  * One recording, read from its folder. The archive is read once, on first
@@ -168,12 +167,17 @@ export class Recording extends Context.Service<
     /** The bytes of a file under `images/`. */
     readonly image: (file: string) => Effect.Effect<Uint8Array, RecordingError>
     readonly objectInfo: Effect.Effect<unknown, RecordingError>
+    /** ComfyUI's OpenAPI document, `openapi.yaml` in its source, as JSON. */
+    readonly spec: Effect.Effect<unknown, RecordingError>
     /** `GET /templates/index.json`. */
     readonly galleryIndex: Effect.Effect<unknown, RecordingError>
     /** The gallery, by name. */
     readonly templates: Effect.Effect<ReadonlyArray<Template>, RecordingError>
   }
 >()("effect-comfy/test/recorded/Recording") {}
+
+const decodeJson = <A>(schema: Schema.Decoder<A>, text: string) =>
+  Schema.decodeEffect(Schema.fromJsonString(schema))(text)
 
 /** Reads the entries of a zip file, as text, by path. */
 export const readArchive = Effect.fnUntraced(function* (file: string) {
@@ -198,14 +202,15 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const dir = path.join(yield* Effect.orDie(path.fromFileUrl(root)), version)
-      const failure = (file: string) => (error: { readonly message: string }) =>
-        new RecordingError({ version, file, message: error.message })
-
+      // Fails with a `RecordingError` naming the file that could not be read.
+      const reading = (file: string) =>
+        Effect.mapError(
+          (error: { readonly message: string }) => new RecordingError({ version, file, message: error.message })
+        )
       const readJson = <A>(file: string, schema: Schema.Decoder<A>) =>
         fs.readFileString(path.join(dir, file)).pipe(
-          Effect.flatMap((text) => Schema.decodeEffect(AnyJson)(text)),
-          Effect.flatMap((json) => Schema.decodeUnknownEffect(schema)(json)),
-          Effect.mapError((error) => failure(file)(error))
+          Effect.flatMap((text) => decodeJson(schema, text)),
+          reading(file)
         )
 
       const manifest = yield* readJson("manifest.json", Manifest)
@@ -215,14 +220,14 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
       const archive = yield* Effect.cached(
         readArchive(path.join(dir, "recording.zip")).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
-          Effect.mapError((error) => failure("recording.zip")(error))
+          reading("recording.zip")
         )
       )
-      const entry = (file: string) =>
+      const entry = <A>(file: string, schema: Schema.Decoder<A>) =>
         Effect.flatMap(archive, (all) =>
           Option.match(HashMap.get(all, file), {
             onNone: () => Effect.fail(new RecordingError({ version, file, message: "not in recording.zip" })),
-            onSome: (text) => Effect.mapError(Schema.decodeEffect(AnyJson)(text), (error) => failure(file)(error))
+            onSome: (text) => decodeJson(schema, text).pipe(reading(file))
           })
         )
 
@@ -236,14 +241,10 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
             Order.String
           ),
           (name) =>
-            Effect.gen(function* () {
-              const workflow = yield* entry(`templates/${name}.json`)
-              const editor = yield* Effect.flatMap(entry(`editor/${name}.json`), (json) =>
-                Effect.mapError(Schema.decodeUnknownEffect(Conversion)(json), (error) =>
-                  failure(`editor/${name}.json`)(error)
-                )
-              )
-              return { name, workflow, editor } satisfies Template
+            Effect.all({
+              name: Effect.succeed(name),
+              workflow: entry(`templates/${name}.json`, Schema.Unknown),
+              editor: entry(`editor/${name}.json`, Conversion)
             })
         )
       )
@@ -254,10 +255,10 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
         systemStats,
         http,
         transcript: (scenario) => readJson(`transcripts/${scenario}.json`, Transcript),
-        image: (file) =>
-          Effect.mapError(fs.readFile(path.join(dir, "images", file)), (error) => failure(`images/${file}`)(error)),
-        objectInfo: entry("object_info.json"),
-        galleryIndex: entry("templates/index.json"),
+        image: (file) => fs.readFile(path.join(dir, "images", file)).pipe(reading(`images/${file}`)),
+        objectInfo: entry("object_info.json", Schema.Unknown),
+        spec: entry("openapi.json", Schema.Unknown),
+        galleryIndex: entry("templates/index.json", Schema.Unknown),
         templates
       })
     })
@@ -265,21 +266,6 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
 
 /** A text message's type, or `binary:<event>`. */
 export const frameType = (frame: Frame): string => ("binary" in frame ? `binary:${frame.binary.event}` : frame.type)
-
-const isRepeatable = (type: string) =>
-  type === "progress" || type === "progress_state" || type === "status" || String.startsWith("binary:")(type)
-
-/**
- * The order of a transcript's messages, as their types, with runs of the
- * messages ComfyUI sends as often as something changes (`progress`,
- * `progress_state`, `status`, previews) kept to one. Two runs of the same
- * scenario send the same shape, though not the same number of messages.
- */
-export const shape = (frames: ReadonlyArray<Frame>): ReadonlyArray<string> =>
-  Array.dedupeAdjacentWith(
-    Array.map(frames, (frame) => frameType(frame)),
-    (a, b) => a === b && isRepeatable(a)
-  )
 
 /**
  * Which messages a transcript has, as `type(key, ...)` with the keys of each

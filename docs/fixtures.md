@@ -10,14 +10,14 @@ history, no models, no user files.
 
 `packages/effect-comfy/test/fixtures/comfyui/<version>/`, one folder per ComfyUI version:
 
-| File                 | What it is                                                                                                                                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `manifest.json`      | The ComfyUI version, the Python packages it pins (frontend, templates, ...), the browser, the template count, the scenarios, and what the recorder normalized                  |
-| `system_stats.json`  | `GET /system_stats`, with memory sizes fixed                                                                                                                                   |
-| `http.json`          | Requests and ComfyUI's answers: queue, models, user data (saves, conflicts, moves, traversal probes, a `%` in a name), uploads, `/view`, rejected prompts, history, interrupts |
-| `transcripts/*.json` | One per scenario (`success`, `cached`, `error`, `interrupt`): the prompts queued, every WebSocket message the client got, and the requests it made on the way                  |
-| `images/`            | The image the success scenario saved, for `PngMetadata`                                                                                                                        |
-| `recording.zip`      | `object_info.json`, the template gallery (`templates/index.json` and every template), and the editor's conversion of each template to the API format (`editor/<name>.json`)    |
+| File                 | What it is                                                                                                                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `manifest.json`      | The ComfyUI version, the Python packages it pins (frontend, templates, ...), the browser, the template count, the scenarios, and what the recorder normalized                                                            |
+| `system_stats.json`  | `GET /system_stats`, with memory sizes fixed                                                                                                                                                                             |
+| `http.json`          | Requests and ComfyUI's answers: queue, models, user data (saves, conflicts, moves, traversal probes, a `%` in a name), uploads, `/view`, rejected prompts, history, interrupts                                           |
+| `transcripts/*.json` | One per scenario (`success`, `cached`, `error`, `interrupt`): the prompts queued, every WebSocket message the client got, and the requests it made on the way                                                            |
+| `images/`            | The image the success scenario saved, for `PngMetadata`                                                                                                                                                                  |
+| `recording.zip`      | `object_info.json`, ComfyUI's OpenAPI document (`openapi.json`), the template gallery (`templates/index.json` and every template), and the editor's conversion of each template to the API format (`editor/<name>.json`) |
 
 The editor's conversions come from ComfyUI's own frontend. Headless Chrome loads each template into
 the editor ComfyUI serves and calls `graphToPrompt`, the function the editor's Queue button calls.
@@ -26,21 +26,40 @@ widget's reactive value (a Proxy) differently: a list arrives as an object keyed
 and some values arrive empty. The editor's 3D viewer fills some inputs at queue time (any
 `LOAD_3D` input), so the recorder writes a marker there instead of a value.
 
+ComfyUI describes its API in `openapi.yaml`, in its source, but does not serve it. The recorder has
+the container's own Python convert it to JSON, with the PyYAML ComfyUI requires, and keeps it as
+`openapi.json`.
+
 ## The tests that read it
 
 - `test/recorded/Recorded.test.ts`: every answer decodes, every scenario's messages follow to the
   end they really had, every rejected prompt decodes as a rejection, the saved image's metadata
-  holds the prompt, and the editor's save converts back to the prompt that was queued.
+  holds the prompt, and the editor's save converts back to the prompt that was queued. The report
+  `__snapshots__/unread-<version>.txt` lists the keys ComfyUI sends that the client's schemas do
+  not read, so a key a new version adds shows up there.
+- `test/recorded/Errors.test.ts`: every error the client makes of a status (`WorkflowNotFound`,
+  `WorkflowExists`, `PromptValidationError`, an `ErrorStatus`), from the answer ComfyUI really
+  gave, through the client's own handlers. The server it calls checks that the client asked the
+  route the recorder did.
+- `test/recorded/Spec.test.ts`: every recorded request against ComfyUI's OpenAPI document. Effect
+  imports the document's schemas (`SchemaRepresentation.fromJsonSchemaDocument`), with every
+  object closed to keys it does not name. The report, `__snapshots__/spec-<version>.txt`, lists
+  where ComfyUI and its spec disagree: a route or method the spec lacks, a status it does not
+  document, a body that does not match. Each line is a gap in the spec, or a place where the
+  library relies on something the spec does not promise.
 - `test/recorded/Gallery.test.ts`: every template, converted by `EditorWorkflow.toApi` and by the
   editor, compared input by input. The report, `__snapshots__/gallery-<version>.txt`, gives each
   template's result: `same`, how it differs, or why the library refused it.
 - `test/recorded/FakeConformance.test.ts`: sends every recorded request to `FakeComfy` and runs
   every scenario on it. The report, `__snapshots__/fake-<version>.txt`, lists where the fake answers
-  otherwise, comparing status, kind of body, and message types and keys.
+  otherwise, comparing status, kind of body, and message types and keys. Every difference must
+  also be one that `known`, in the test, lists with its reason, and every listed one must still
+  differ, so the list only shrinks.
 
-A change to the converter or the fake shows up as a change to a report. Review the diff, then accept
-it with `bun run test -u`. When ComfyUI changes a format, a new recording sits next to the old
-ones. Each folder listed in `Recording.recorded` (`test/recorded/Recording.ts`) keeps its tests.
+A change to the converter, the fake or the client shows up as a change to a report. Review the
+diff, then accept it with `bun run test -u`. When ComfyUI changes a format, a new recording sits
+next to the old ones. Each folder listed in `Recording.recorded` (`test/recorded/Recording.ts`)
+keeps its tests.
 
 ## Recording
 

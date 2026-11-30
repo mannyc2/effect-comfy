@@ -50,7 +50,18 @@ describe("ComfyHttp", () => {
       const busy = yield* failed("/busy")
       assert.deepStrictEqual(
         busy.reason,
-        new ComfyError.ErrorStatus({ status: 503, message: "ComfyUI answered with status 503" })
+        new ComfyError.ErrorStatus({
+          status: 503,
+          message: "ComfyUI answered with status 503",
+          body: `{"error":"busy"}`
+        })
+      )
+      assert.strictEqual(busy.body, `{"error":"busy"}`)
+      // An empty answer is no body.
+      const missing = yield* failed("/missing")
+      assert.deepStrictEqual(
+        missing.reason,
+        new ComfyError.ErrorStatus({ status: 404, message: "ComfyUI answered with status 404" })
       )
       const garbled = yield* failed("/garbled")
       assert.instanceOf(garbled.reason, ComfyError.InvalidAnswer)

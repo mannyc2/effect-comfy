@@ -13,6 +13,7 @@
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import {
   Array,
+  Bytes,
   Config,
   Console,
   Effect,
@@ -72,24 +73,41 @@ const recorder = (options: {
   readonly comfyuiPort: number
   readonly devtoolsPort: number
   readonly pages: number
-}) => {
-  const compose = new URL("../comfyui/compose.yaml", import.meta.url).pathname
-  const StackLive = Stack.layer({
-    compose,
-    keep: options.keep,
-    ssh: options.ssh,
-    ports: { comfyui: options.comfyuiPort, devtools: options.devtoolsPort }
-  })
-  const DevToolsLive = Layer.unwrap(Effect.map(Stack.Stack, (stack) => DevTools.layer(stack.devtools)))
-  const EditorLive = Layer.unwrap(
-    Effect.map(Stack.Stack, (stack) => Editor.layer(stack.comfyuiForChrome, options.pages))
+}) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const path = yield* Path.Path
+      const StackLive = Stack.layer({
+        compose: yield* path.fromFileUrl(new URL("../comfyui/compose.yaml", import.meta.url)),
+        keep: options.keep,
+        ssh: options.ssh,
+        ports: { comfyui: options.comfyuiPort, devtools: options.devtoolsPort }
+      })
+      const DevToolsLive = Layer.unwrap(Effect.map(Stack.Stack, (stack) => DevTools.layer(stack.devtools)))
+      const EditorLive = Layer.unwrap(
+        Effect.map(Stack.Stack, (stack) => Editor.layer(stack.comfyuiForChrome, options.pages))
+      )
+      return Layer.mergeAll(Session.layer, Layer.provideMerge(EditorLive, DevToolsLive)).pipe(
+        Layer.provideMerge(StackLive)
+      )
+    })
   )
-  return Layer.mergeAll(Session.layer, Layer.provideMerge(EditorLive, DevToolsLive)).pipe(Layer.provideMerge(StackLive))
+
+/** The recording differs from the one it replaced. */
+class RecordingChanged extends Schema.TaggedError<RecordingChanged, { readonly brand: unique symbol }>()(
+  "RecordingChanged",
+  {
+    /** Each file that changed, and how (`http.json: other bytes`). */
+    changes: Schema.Array(Schema.String)
+  }
+) {
+  override get message() {
+    return `${this.changes.length} files changed`
+  }
 }
 
 const decodeTranscript = Schema.decodeEffect(Schema.fromJsonString(Transcript))
-const sameSignature = Array.makeEquivalence(Equivalence.strictEqual<string>())
-const sameBytes = Array.makeEquivalence(Equivalence.strictEqual<number>())
+const sameSignature = Array.makeEquivalence(Equivalence.String)
 
 // The files under `dir`, by their path in it, with their contents.
 const filesIn = Effect.fnUntraced(function* (dir: string) {
@@ -117,13 +135,14 @@ const fileChange = Effect.fnUntraced(function* (
   before: Option.Option<Uint8Array>,
   after: Option.Option<Uint8Array>
 ) {
-  if (Option.isNone(before) || Option.isNone(after)) {
-    return Option.some(`${name}: ${Option.isNone(before) ? "new" : "no longer recorded"}`)
+  if (Option.isNone(before)) {
+    return Option.some(`${name}: new`)
+  }
+  if (Option.isNone(after)) {
+    return Option.some(`${name}: no longer recorded`)
   }
   if (!String.startsWith("transcripts/")(name)) {
-    return sameBytes(Array.fromIterable(before.value), Array.fromIterable(after.value))
-      ? Option.none()
-      : Option.some(`${name}: other bytes`)
+    return Bytes.Equivalence(before.value, after.value) ? Option.none() : Option.some(`${name}: other bytes`)
   }
   const text = new TextDecoder()
   const [old, recorded] = yield* Effect.all([
@@ -145,7 +164,7 @@ const compare = Effect.fnUntraced(function* (dir: string, before: HashMap.HashMa
   )
   if (Array.isReadonlyArrayNonEmpty(changed)) {
     yield* Console.error(`The recording differs from the one it replaced:\n${Array.join(changed, "\n")}`)
-    return yield* new Stack.StackError({ step: "check", message: `${changed.length} files changed` })
+    return yield* new RecordingChanged({ changes: changed })
   }
   return yield* Console.log("The recording matches the one it replaced.")
 })

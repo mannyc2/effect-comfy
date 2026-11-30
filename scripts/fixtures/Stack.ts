@@ -10,7 +10,7 @@
  * binds to that machine's loopback only, through a tunnel that lives as long
  * as the scope.
  */
-import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
+import { Context, Duration, Effect, Layer, Option, Schedule, Schema, String } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
@@ -28,6 +28,12 @@ export class Stack extends Context.Service<
     readonly devtools: URL
     /** ComfyUI, as Chrome reaches it on the compose network. */
     readonly comfyuiForChrome: URL
+    /**
+     * ComfyUI's OpenAPI document, `openapi.yaml` in its source, as JSON text.
+     * ComfyUI does not serve it, so the container's own Python converts it,
+     * with the PyYAML ComfyUI requires.
+     */
+    readonly spec: Effect.Effect<string, StackError>
   }
 >()("scripts/fixtures/Stack") {}
 
@@ -64,11 +70,31 @@ const run = Effect.fnUntraced(function* (step: string, command: ChildProcess.Com
 const compose = (file: string, args: ReadonlyArray<string>) =>
   ChildProcess.make("docker", ["compose", "--file", file, ...args], { stdout: "inherit", stderr: "inherit" })
 
+// Prints `openapi.yaml` as JSON, in the document's own order: its response
+// codes may load as numbers beside "default", which cannot be sorted together.
+const specAsJson = `import json, sys, yaml
+json.dump(yaml.safe_load(open("/comfyui/openapi.yaml", encoding="utf-8")), sys.stdout, ensure_ascii=False)`
+
+// What ComfyUI's container prints for `specAsJson`.
+const spec = Effect.fnUntraced(function* (file: string) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const command = ChildProcess.make(
+    "docker",
+    ["compose", "--file", file, "exec", "-T", "comfyui", "python", "-c", specAsJson],
+    { stderr: "inherit" }
+  )
+  const text = yield* Effect.mapError(
+    spawner.string(command),
+    (error) => new StackError({ step: "read openapi.yaml", message: error.message })
+  )
+  return String.isEmpty(text) ? yield* new StackError({ step: "read openapi.yaml", message: "printed nothing" }) : text
+})
+
 // Waits until `url` answers 200, for as long as a cold start takes.
 const answers = Effect.fnUntraced(function* (url: URL) {
   const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient)
   yield* http.execute(HttpClientRequest.get(url)).pipe(
-    Effect.retry({ schedule: Schedule.spaced("1 second"), times: Duration.toSeconds(startTimeout) }),
+    Effect.retry(Schedule.upTo(Schedule.spaced("1 second"), { duration: startTimeout })),
     Effect.mapError((error) => new StackError({ step: `wait for ${url.href}`, message: error.message }))
   )
 })
@@ -77,6 +103,32 @@ const localUrl = (port: number) => new URL(`http://127.0.0.1:${port}/`)
 
 // `ssh -L`: a local port to a port on the Docker host's loopback.
 const forward = (local: number, remote: number) => ["-L", `${local}:127.0.0.1:${remote}`]
+
+// Forwards `ports` to the ports compose binds on `host`, until the scope closes.
+const tunnel = Effect.fnUntraced(function* (host: string, ports: Options["ports"]) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  yield* Effect.mapError(
+    spawner.spawn(
+      ChildProcess.make(
+        "ssh",
+        [
+          "-N",
+          "-o",
+          "ExitOnForwardFailure=yes",
+          "-o",
+          "ServerAliveInterval=10",
+          ...forward(ports.comfyui, composePorts.comfyui),
+          ...forward(ports.devtools, composePorts.devtools),
+          host
+        ],
+        { stdout: "inherit", stderr: "inherit" }
+      )
+    ),
+    (error) => new StackError({ step: "ssh tunnel", message: error.message })
+  )
+  yield* Effect.logInfo(`Tunnelling to the Docker host through ${host}`)
+  return ports
+})
 
 /**
  * Starts the stack and the tunnel, and waits until both servers answer.
@@ -107,31 +159,7 @@ export const layer = (
 
       const ports = yield* Option.match(options.ssh, {
         onNone: () => Effect.succeed(composePorts),
-        onSome: (host) =>
-          Effect.gen(function* () {
-            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-            // Killed when the scope closes.
-            yield* spawner
-              .spawn(
-                ChildProcess.make(
-                  "ssh",
-                  [
-                    "-N",
-                    "-o",
-                    "ExitOnForwardFailure=yes",
-                    "-o",
-                    "ServerAliveInterval=10",
-                    ...forward(options.ports.comfyui, composePorts.comfyui),
-                    ...forward(options.ports.devtools, composePorts.devtools),
-                    host
-                  ],
-                  { stdout: "inherit", stderr: "inherit" }
-                )
-              )
-              .pipe(Effect.mapError((error) => new StackError({ step: "ssh tunnel", message: error.message })))
-            yield* Effect.logInfo(`Tunnelling to the Docker host through ${host}`)
-            return options.ports
-          })
+        onSome: (host) => tunnel(host, options.ports)
       })
 
       const comfyui = localUrl(ports.comfyui)
@@ -139,6 +167,12 @@ export const layer = (
       yield* Effect.all([answers(new URL("system_stats", comfyui)), answers(new URL("json/version", devtools))], {
         concurrency: 2
       })
-      return Stack.of({ comfyui, devtools, comfyuiForChrome: new URL("http://comfyui:8188/") })
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      return Stack.of({
+        comfyui,
+        devtools,
+        comfyuiForChrome: new URL("http://comfyui:8188/"),
+        spec: Effect.provideService(spec(options.compose), ChildProcessSpawner.ChildProcessSpawner, spawner)
+      })
     })
   )

@@ -451,11 +451,9 @@ const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlo
 
 // The names in `order` that the group has, then the group's other names.
 const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<string> | null | undefined) =>
-  Array.dedupe(
-    Array.appendAll(
-      Array.filter(order ?? [], (name) => Record.has(group, name)),
-      Record.keys(group)
-    )
+  Array.union(
+    Array.filter(order ?? [], (name) => Record.has(group, name)),
+    Record.keys(group)
   )
 
 /**
@@ -524,16 +522,14 @@ const bounded = (
  */
 export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown, unknown>> =>
   InputSpec.match(spec, {
-    Int: (int) => Option.some<Schema.Codec<unknown, unknown>>(bounded(Schema.Int, int)),
-    Float: (float) => Option.some<Schema.Codec<unknown, unknown>>(bounded(Schema.Finite, float)),
-    String: () => Option.some<Schema.Codec<unknown, unknown>>(Schema.String),
-    Boolean: () => Option.some<Schema.Codec<unknown, unknown>>(Schema.Boolean),
-    Combo: (combo) => Option.some<Schema.Codec<unknown, unknown>>(Schema.Literals(combo.options)),
+    Int: (int) => Option.some(bounded(Schema.Int, int)),
+    Float: (float) => Option.some(bounded(Schema.Finite, float)),
+    String: () => Option.some(Schema.String),
+    Boolean: () => Option.some(Schema.Boolean),
+    Combo: (combo) => Option.some(Schema.Literals(combo.options)),
     Link: () => Option.none(),
     Dynamic: ({ options }) =>
-      options === undefined
-        ? Option.none()
-        : Option.some<Schema.Codec<unknown, unknown>>(Schema.Literals(Array.map(options, (option) => option.key))),
+      Option.map(Option.fromUndefinedOr(options), (all) => Schema.Literals(Array.map(all, (option) => option.key))),
     Opaque: () => Option.none()
   })
 

@@ -5,7 +5,21 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, describe, layer } from "@effect/vitest"
-import { Array, DateTime, Effect, Layer, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import {
+  Array,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Order,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  SchemaIssue,
+  String
+} from "effect"
+import { RunFailed, RunInterrupted } from "../../src/ComfyError.ts"
 import { decodeFrame } from "../../src/ComfyEvents.ts"
 import { imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
 import * as Follow from "../../src/internal/follow.ts"
@@ -40,9 +54,9 @@ const skipped = [
   "progress_state"
 ]
 
-const exchange = (recording: Recording.Recording["Service"], name: string) =>
+const exchange = (exchanges: ReadonlyArray<Recording.Exchange>, name: string) =>
   Option.getOrElse(
-    Array.findFirst(recording.http, (e) => e.name === name),
+    Array.findFirst(exchanges, (e) => e.name === name),
     () => assert.fail(`no exchange ${name}`)
   )
 
@@ -57,39 +71,35 @@ const specsOf = (recording: Recording.Recording["Service"]) =>
   )
 
 // Follows a scenario's first prompt through its messages, as a stream
-// would, and ends it from the history when the messages say to.
+// would, and ends it from the history when the last message says to.
 const follow = Effect.fnUntraced(function* (scenario: string, id: string) {
   const recording = yield* Recording.Recording
   const transcript = yield* recording.transcript(scenario)
   const events = Array.getSomes(
-    Array.filterMap(transcript.frames, (frame) =>
-      "binary" in frame
-        ? Result.failVoid
-        : Result.succeed(Option.flatMap(encodeJson(frame), (text) => decodeFrame(text)))
+    Array.map(transcript.frames, (frame) =>
+      "binary" in frame ? Option.none() : Option.flatMap(encodeJson(frame), (text) => decodeFrame(text))
     )
   )
   const followed: Follow.Followed = { promptId: PromptId.make(id), previews: true, own: true }
-  const steps: Array<Follow.Step> = []
-  for (const [i, event] of events.entries()) {
-    const reaction = Follow.react(followed, event, i === events.length - 1)
-    if (Follow.Reaction.$is("Emit")(reaction)) {
-      steps.push(reaction.step)
-    }
-    if (Follow.Reaction.$is("ReadHistory")(reaction) && i === events.length - 1) {
-      const history = yield* decode(
-        Wire.RawHistory,
-        jsonBody(
-          Option.getOrElse(
-            Array.findFirst(recording.http, (e) => e.request.url === `/history/${id}`),
-            () => assert.fail(`no history of ${id}`)
-          )
-        )
-      )
-      const entry = Option.getOrElse(Wire.historyEntry(history, id), () => assert.fail(`${id} is not in its history`))
-      steps.push(Follow.finish(entry))
-    }
-  }
-  return steps
+  const finished = Effect.gen(function* () {
+    const answer = Option.getOrElse(
+      Array.findFirst(recording.http, (e) => e.request.url === `/history/${id}`),
+      () => assert.fail(`no history of ${id}`)
+    )
+    const history = yield* decode(Wire.RawHistory, jsonBody(answer))
+    return Follow.finish(
+      Option.getOrElse(Wire.historyEntry(history, id), () => assert.fail(`${id} is not in its history`))
+    )
+  })
+  const last = events.length - 1
+  const steps = yield* Effect.forEach(events, (event, i) =>
+    Follow.Reaction.$match(Follow.react(followed, event, i === last), {
+      Emit: ({ step }) => Effect.succeedSome(step),
+      Skip: () => Effect.succeedNone,
+      ReadHistory: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
+    })
+  )
+  return Array.getSomes(steps)
 })
 
 // The year a file was last changed, 0 when the server did not say.
@@ -104,8 +114,109 @@ describe("Recordings", () => {
   })
 })
 
+/**
+ * What the client reads an answer with (`ComfyHandlers.ts` and `internal/`):
+ * the request it makes and the status, and whether the answer is a record
+ * keyed by name or id.
+ */
+interface Reader {
+  readonly request: string
+  readonly status: number
+  readonly schema: Schema.Decoder<unknown>
+  readonly keyed: boolean
+}
+
+const readers: ReadonlyArray<Reader> = [
+  { request: "GET /system_stats", status: 200, schema: SystemStats, keyed: false },
+  { request: "GET /object_info", status: 200, schema: NodeSpec.ObjectInfo, keyed: true },
+  { request: "GET /templates/index.json", status: 200, schema: Wire.RawGalleryIndex, keyed: false },
+  { request: "GET /api/workflow_templates", status: 200, schema: Wire.RawCustomTemplates, keyed: true },
+  { request: "GET /queue", status: 200, schema: Wire.RawQueue, keyed: false },
+  { request: "GET /history", status: 200, schema: Wire.RawHistory, keyed: true },
+  { request: "POST /prompt", status: 200, schema: Wire.PromptAccepted, keyed: false },
+  { request: "POST /prompt", status: 400, schema: Wire.PromptRejected, keyed: false },
+  { request: "POST /userdata/", status: 200, schema: Wire.RawFileInfo, keyed: false },
+  { request: "GET /v2/userdata", status: 200, schema: Schema.Array(Wire.RawUserFile), keyed: false },
+  { request: "POST /upload/image", status: 200, schema: Wire.Uploaded, keyed: false }
+]
+
+const readerOf = (request: string, status: number): Option.Option<Reader> =>
+  Array.findFirst(readers, (reader) => reader.status === status && String.startsWith(reader.request)(request))
+
+// A key a schema leaves unread, told apart from every other issue.
+const unreadKey = "unread key"
+const byKind = SchemaIssue.makeFormatterStandardSchemaV1({
+  leafHook: (issue) => (Predicate.isTagged(issue, "UnexpectedKey") ? unreadKey : "other")
+})
+
+const isId = (key: string) => /^\d+$/.test(key) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/.test(key)
+
+// A path, with each key named for what it is when it is a name or an id.
+const showPath = (path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>, keyed: boolean) =>
+  Array.join(
+    Array.map(path, (segment, i) => {
+      const key = Predicate.hasProperty(segment, "key") ? segment.key : segment
+      if (Predicate.isNumber(key)) {
+        return "[]"
+      }
+      const text = Predicate.isString(key) ? key : key.toString()
+      return i === 0 && keyed ? "{key}" : isId(text) ? "{id}" : text
+    }),
+    "."
+  )
+
+/** The keys of an answer that the client's schema for it leaves unread. */
+const unread = (reader: Reader, value: unknown): ReadonlyArray<string> =>
+  Result.match(Schema.decodeUnknownResult(reader.schema)(value, { errors: "all", onExcessProperty: "error" }), {
+    onSuccess: () => [],
+    onFailure: (error) =>
+      Array.filterMap(byKind(error.issue).issues, ({ message, path }) =>
+        message === unreadKey
+          ? Result.succeed(`${reader.request}: ${showPath(path ?? [], reader.keyed)}`)
+          : Result.failVoid
+      )
+  })
+
 for (const version of Recording.recorded) {
   layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(`ComfyUI ${version}`, (it) => {
+    it.effect("lists the keys ComfyUI sends that the client does not read", ({ expect }) =>
+      Effect.gen(function* () {
+        const recording = yield* Recording.Recording
+        const transcripts = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
+          recording.transcript(scenario)
+        )
+        const answers = [
+          ["GET /system_stats", 200, recording.systemStats] as const,
+          ["GET /object_info", 200, yield* recording.objectInfo] as const,
+          ["GET /templates/index.json", 200, yield* recording.galleryIndex] as const,
+          ...Array.filterMap(
+            [...recording.http, ...Array.flatMap(transcripts, (transcript) => transcript.exchanges)],
+            (e) =>
+              Recording.Body.guards.Json(e.response.body)
+                ? Result.succeed([
+                    `${e.request.method} ${Array.headNonEmpty(String.split("?")(e.request.url))}`,
+                    e.response.status,
+                    e.response.body.value
+                  ] as const)
+                : Result.failVoid
+          )
+        ]
+        const lines = Array.sort(
+          Array.dedupe(
+            Array.flatMap(answers, ([request, status, value]) =>
+              Option.match(readerOf(request, status), { onNone: () => [], onSome: (reader) => unread(reader, value) })
+            )
+          ),
+          Order.String
+        )
+        const report = Array.join(
+          [`ComfyUI ${version}: ${lines.length} keys the client does not read`, "", ...lines, ""],
+          "\n"
+        )
+        yield* Effect.promise(() => expect(report).toMatchFileSnapshot(`./__snapshots__/unread-${version}.txt`))
+      })
+    )
+
     it.effect("system_stats decodes", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
@@ -126,24 +237,24 @@ for (const version of Recording.recorded) {
     it.effect("every message a scenario received is one the client reads or skips on purpose", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
-        for (const scenario of recording.manifest.scenarios) {
-          const transcript = yield* recording.transcript(scenario)
-          for (const frame of transcript.frames) {
-            if ("binary" in frame) {
-              continue
-            }
-            if (Array.contains(skipped, frame.type)) {
-              continue
-            }
-            assert.isTrue(
-              Array.contains(read, frame.type),
-              `${scenario}: a ${frame.type} message the client does not know`
+        const messages = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
+          Effect.map(recording.transcript(scenario), ({ frames }) =>
+            Array.filterMap(frames, (frame) =>
+              "binary" in frame || Array.contains(skipped, frame.type)
+                ? Result.failVoid
+                : Result.succeed([scenario, frame] as const)
             )
-            assert.isTrue(
-              Option.isSome(Option.flatMap(encodeJson(frame), (text) => decodeFrame(text))),
-              `${scenario}: a ${frame.type} message the client cannot decode`
-            )
-          }
+          )
+        )
+        for (const [scenario, frame] of Array.flatten(messages)) {
+          assert.isTrue(
+            Array.contains(read, frame.type),
+            `${scenario}: a ${frame.type} message the client does not know`
+          )
+          assert.isTrue(
+            Option.isSome(Option.flatMap(encodeJson(frame), (text) => decodeFrame(text))),
+            `${scenario}: a ${frame.type} message the client cannot decode`
+          )
         }
       })
     )
@@ -155,16 +266,14 @@ for (const version of Recording.recorded) {
         assert.isTrue(Array.some(events, (event) => RunEvent.guards.Started(event)))
         assert.isTrue(Array.some(events, (event) => RunEvent.guards.Progress(event)))
         const last = Option.getOrElse(Array.last(events), () => assert.fail("no steps"))
-        assert.isTrue(RunEvent.guards.Succeeded(last))
-        if (RunEvent.guards.Succeeded(last)) {
-          assert.isTrue(
-            Array.some(
-              imagesOf(last.outputs),
-              (image) => image.filename === savedImage && image.subfolder === "" && image.type === "output"
-            ),
-            `${savedImage} is not among the outputs`
-          )
-        }
+        assert(RunEvent.guards.Succeeded(last), "the last step is not Succeeded")
+        assert.isTrue(
+          Array.some(
+            imagesOf(last.outputs),
+            (image) => image.filename === savedImage && image.subfolder === "" && image.type === "output"
+          ),
+          `${savedImage} is not among the outputs`
+        )
       })
     )
 
@@ -179,25 +288,17 @@ for (const version of Recording.recorded) {
     it.effect("the error scenario follows to the node that raised", () =>
       Effect.gen(function* () {
         const steps = yield* follow("error", promptId(3))
-        const failure = Option.getOrElse(
-          Array.findFirst(steps, (step) => Result.isFailure(step)),
-          () => assert.fail("no failure")
-        )
-        assert.isTrue(Result.isFailure(failure))
-        if (Result.isFailure(failure)) {
-          assert.isTrue(Predicate.isTagged(failure.failure, "RunFailed") && failure.failure.nodeType === "RegexReplace")
-        }
+        const failure = Option.getOrElse(Array.head(Array.getFailures(steps)), () => assert.fail("no failure"))
+        assert.instanceOf(failure, RunFailed)
+        assert.strictEqual(failure.nodeType, "RegexReplace")
       })
     )
 
     it.effect("the interrupt scenario follows to the interrupt", () =>
       Effect.gen(function* () {
         const steps = yield* follow("interrupt", promptId(4))
-        const failure = Option.getOrElse(
-          Array.findFirst(steps, (step) => Result.isFailure(step)),
-          () => assert.fail("no failure")
-        )
-        assert.isTrue(Result.isFailure(failure) && Predicate.isTagged(failure.failure, "RunInterrupted"))
+        const failure = Option.getOrElse(Array.head(Array.getFailures(steps)), () => assert.fail("no failure"))
+        assert.instanceOf(failure, RunInterrupted)
       })
     )
 
@@ -205,12 +306,7 @@ for (const version of Recording.recorded) {
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
         const { exchanges } = yield* recording.transcript("interrupt")
-        const at = (name: string) =>
-          Option.getOrElse(
-            Array.findFirst(exchanges, (e) => e.name === name),
-            () => assert.fail(`no ${name}`)
-          )
-        const running = Wire.toQueue(yield* decode(Wire.RawQueue, jsonBody(at("queue while running"))))
+        const running = Wire.toQueue(yield* decode(Wire.RawQueue, jsonBody(exchange(exchanges, "queue while running"))))
         assert.deepStrictEqual(
           Array.map(running.running, (entry) => entry.promptId),
           [promptId(4)]
@@ -219,9 +315,11 @@ for (const version of Recording.recorded) {
           Array.map(running.pending, (entry) => entry.promptId),
           [promptId(5)]
         )
-        const after = Wire.toQueue(yield* decode(Wire.RawQueue, jsonBody(at("queue after the delete"))))
+        const after = Wire.toQueue(
+          yield* decode(Wire.RawQueue, jsonBody(exchange(exchanges, "queue after the delete")))
+        )
         assert.deepStrictEqual(after.pending, [])
-        yield* decode(Wire.PromptAccepted, jsonBody(at(`queue ${promptId(4)}`)))
+        yield* decode(Wire.PromptAccepted, jsonBody(exchange(exchanges, `queue ${promptId(4)}`)))
       })
     )
 
@@ -242,7 +340,7 @@ for (const version of Recording.recorded) {
         const recording = yield* Recording.Recording
         const listed = yield* decode(
           Schema.Array(Wire.RawUserFile),
-          jsonBody(exchange(recording, "list workflows (v2)"))
+          jsonBody(exchange(recording.http, "list workflows (v2)"))
         )
         const entries = Array.getSuccesses(Array.map(listed, (file) => Wire.toWorkflowEntry(file)))
         const paths: ReadonlyArray<string> = Array.map(entries, (entry) => entry.path)
@@ -251,7 +349,7 @@ for (const version of Recording.recorded) {
         for (const entry of entries) {
           assert.strictEqual(year(entry.modified), 2025, `${entry.path} listed as modified in ${year(entry.modified)}`)
         }
-        const info = yield* decode(Wire.RawFileInfo, jsonBody(exchange(recording, "save a workflow")))
+        const info = yield* decode(Wire.RawFileInfo, jsonBody(exchange(recording.http, "save a workflow")))
         const saved = Wire.savedEntry(info, WorkflowPath.make("fixture.json"))
         assert.strictEqual(year(saved.modified), 2025)
       })
@@ -261,7 +359,7 @@ for (const version of Recording.recorded) {
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
         // ComfyUI decodes a user data path a second time when it holds a `%`.
-        const percent = exchange(recording, "save one whose name has a percent escape")
+        const percent = exchange(recording.http, "save one whose name has a percent escape")
         assert.strictEqual(percent.request.url, "/userdata/workflows%2Fa%2541.json?full_info=true")
         const stored = yield* decode(Schema.Struct({ path: Schema.String }), jsonBody(percent))
         assert.strictEqual(stored.path, "workflows/aA.json")
@@ -273,9 +371,9 @@ for (const version of Recording.recorded) {
     it.effect("uploads decode", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
-        for (const name of ["upload an image", "upload it again", "upload into a subfolder"]) {
-          yield* decode(Wire.Uploaded, jsonBody(exchange(recording, name)))
-        }
+        yield* Effect.forEach(["upload an image", "upload it again", "upload into a subfolder"], (name) =>
+          decode(Wire.Uploaded, jsonBody(exchange(recording.http, name)))
+        )
       })
     )
 
@@ -313,7 +411,7 @@ for (const version of Recording.recorded) {
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
         const specs = yield* specsOf(recording)
-        const saved = yield* EditorWorkflow.decode(jsonBody(exchange(recording, "read a workflow")))
+        const saved = yield* EditorWorkflow.decode(jsonBody(exchange(recording.http, "read a workflow")))
         const api = yield* EditorWorkflow.toApi(saved, specs)
         assert.deepStrictEqual(
           Record.map(api, (node) => ({ class_type: node.class_type, inputs: node.inputs })),

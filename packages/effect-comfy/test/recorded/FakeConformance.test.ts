@@ -8,17 +8,32 @@
  * of body, and for a WebSocket the messages and the keys of their data. The
  * report, `__snapshots__/fake-<version>.txt`, has a line per difference; a
  * change to the fake shows up as a change to that file. `vitest -u` writes
- * the new report.
+ * the new report, but every difference must also be one `known` lists with
+ * its reason.
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Predicate, Queue, Record, Ref, Schema, String } from "effect"
-import { HttpBody, HttpClient, HttpClientRequest, type HttpClientResponse, HttpServer } from "effect/http"
+import {
+  Array,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  Stream,
+  String
+} from "effect"
+import { HttpBody, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { ComfyConnection } from "../../src/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 import * as Recording from "./Recording.ts"
 
-const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 const decodeFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(Recording.Frame))
 
 /** The image the success scenario saved, which the recorder uploaded. */
@@ -27,13 +42,6 @@ const savedImage = "fixture_00001_.png"
 // What the recorder sent for a form field: text, or a file by name and size.
 const FormField = Schema.Union([Schema.String, Schema.Struct({ file: Schema.String, bytes: Schema.Int })])
 const decodeForm = Schema.decodeUnknownEffect(Schema.Record(Schema.String, FormField))
-
-const baseUrl = Effect.gen(function* () {
-  const { address } = yield* HttpServer.HttpServer
-  return "port" in address
-    ? new URL(`http://127.0.0.1:${address.port}`)
-    : yield* Effect.die("the fake ComfyUI must listen on TCP")
-})
 
 // The recorded request, with its body: JSON, or the form the recorder uploaded.
 const requestOf = Effect.fnUntraced(function* (exchange: Recording.Exchange, base: URL, image: Uint8Array) {
@@ -65,7 +73,7 @@ const bodyOf = Effect.fnUntraced(function* (response: HttpClientResponse.HttpCli
   }
   const text = new TextDecoder().decode(bytes)
   if (String.startsWith("application/json")(contentType)) {
-    return Option.match(yield* Effect.option(decodeJson(text)), {
+    return Option.match(decodeJson(text), {
       onNone: () => Recording.Body.cases.Text.make({ value: text }),
       onSome: (value) => Recording.Body.cases.Json.make({ value })
     })
@@ -149,49 +157,49 @@ const firstQueued = (transcript: Recording.Transcript): Readonly<Record<string, 
 
 // Runs the scenario's first prompt on the fake, as the recorder sent it, and
 // reads every message its socket gets until the prompt is over.
-const runOnFake = Effect.fnUntraced(function* (transcript: Recording.Transcript, base: URL) {
-  const promptId = `fake-${transcript.scenario}`
-  const clientId = `conformance${endings[transcript.scenario] ?? ""}`
-  const url = new URL(`/ws?clientId=${clientId}`, base)
-  url.protocol = "ws:"
-  const socket = yield* Socket.makeWebSocket(url.href)
-  const writer = yield* socket.writer
-  const reader = yield* Effect.orDie(socket.reader)
-  yield* Effect.orDie(Effect.flatMap(flags, (text) => writer.write(text)))
-  const incoming = yield* Queue.unbounded<Recording.Frame>()
-  yield* Effect.forever(
-    Effect.flatMap(reader.pull, (chunk) =>
-      Effect.forEach(
-        chunk,
-        (raw) =>
-          Predicate.isString(raw)
-            ? Effect.flatMap(Effect.orDie(decodeFrame(raw)), (frame) => Queue.offer(incoming, frame))
-            : Queue.offer(incoming, binaryFrame(raw)),
-        { discard: true }
+const runOnFake = Effect.fnUntraced(
+  function* (transcript: Recording.Transcript, base: URL) {
+    const promptId = `fake-${transcript.scenario}`
+    const clientId = `conformance${Option.getOrElse(Record.get(endings, transcript.scenario), () => "")}`
+    const url = new URL(`/ws?clientId=${clientId}`, base)
+    url.protocol = "ws:"
+    const socket = yield* Socket.makeWebSocket(url.href)
+    const writer = yield* socket.writer
+    const reader = yield* Effect.orDie(socket.reader)
+    yield* Effect.orDie(Effect.flatMap(flags, (text) => writer.write(text)))
+    // The fake greets a socket with `status` once it holds it, so a prompt
+    // queued after that sends its messages here.
+    const greeted = yield* Deferred.make<void>()
+    const frames = yield* Stream.fromPull(Effect.succeed(reader.pull)).pipe(
+      Stream.mapEffect((raw) => (Predicate.isString(raw) ? decodeFrame(raw) : Effect.succeed(binaryFrame(raw)))),
+      Stream.tap((frame) =>
+        Recording.frameType(frame) === "status" ? Deferred.succeed(greeted, undefined) : Effect.void
+      ),
+      Stream.takeUntil((frame) => isEnd(frame) && frame.data.prompt_id === promptId),
+      Stream.runCollect,
+      Effect.orDie,
+      Effect.forkScoped
+    )
+    yield* Deferred.await(greeted)
+    const client = yield* HttpClient.HttpClient
+    yield* Effect.orDie(
+      client.execute(
+        HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(new URL("/prompt", base)), {
+          ...firstQueued(transcript),
+          prompt_id: promptId,
+          client_id: clientId
+        })
       )
     )
-  ).pipe(Effect.ignore, Effect.forkScoped)
-  const frames = yield* Ref.make<ReadonlyArray<Recording.Frame>>([])
-  const takeUntil = (done: (frame: Recording.Frame) => boolean) =>
-    Queue.take(incoming).pipe(
-      Effect.tap((frame) => Ref.update(frames, (all) => [...all, frame])),
-      Effect.repeat({ until: (frame) => done(frame) }),
-      Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.die(`${transcript.scenario}: no end`) })
-    )
-  yield* takeUntil((frame) => "type" in frame && frame.type === "status")
-  const client = yield* HttpClient.HttpClient
-  yield* Effect.orDie(
-    client.execute(
-      HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(new URL("/prompt", base)), {
-        ...firstQueued(transcript),
-        prompt_id: promptId,
-        client_id: clientId
-      })
-    )
-  )
-  yield* takeUntil((frame) => isEnd(frame) && frame.data.prompt_id === promptId)
-  return yield* Ref.get(frames)
-}, Effect.scoped)
+    return yield* Fiber.join(frames)
+  },
+  Effect.scoped,
+  (effect, transcript) =>
+    Effect.timeoutOrElse(effect, {
+      duration: "10 seconds",
+      orElse: () => Effect.die(`${transcript.scenario}: no end`)
+    })
+)
 
 // The report's lines for one scenario: the messages, by type and data keys,
 // that only one of the two sent.
@@ -207,9 +215,38 @@ const scenarioLines = Effect.fnUntraced(function* (transcript: Recording.Transcr
     : ([true, [`${transcript.scenario}: same`]] as const)
 })
 
+const rejects = "the fake checks nothing about a prompt, and rejects only the `BadNode` class"
+const ownIds = "the fake ran the scenarios' prompts under its own ids (`fake-<scenario>`), not the recorded ones"
+
+/**
+ * Where the fake knowingly answers otherwise than ComfyUI, by exchange or
+ * scenario, and why. The test fails on a difference this does not list, and
+ * on a listed one that is gone, so the list only shrinks: making the fake
+ * answer as ComfyUI does means deleting its line. A new report accepted with
+ * `vitest -u` cannot hide a regression this way.
+ */
+const known: Readonly<Record<string, string>> = {
+  "a saved image": "the fake's prompts save `ComfyUI_00001_.png`, whatever their filename prefix",
+  "one node class": "the fake knows the node classes of its samples, which do not include `EmptyImage`",
+  "an empty model folder": "the fake has sample checkpoints; a clean ComfyUI has none",
+  embeddings: "the fake has a sample embedding; a clean ComfyUI has none",
+  "custom node templates": "the fake serves a custom node's templates; a clean ComfyUI has no custom nodes",
+  "reject an unknown node class": rejects,
+  "reject no output node": rejects,
+  "reject values out of range or not among the choices": rejects,
+  "reject a required input missing": rejects,
+  "reject a link to a node that is not there": rejects,
+  "history of the success prompt": ownIds,
+  "history of the cached prompt": ownIds,
+  "history of the failing prompt": ownIds,
+  "history of the interrupted prompt": ownIds,
+  "workflows before any are saved": "the fake starts with sample workflows saved; a clean ComfyUI starts with none",
+  success: "the fake sends a preview while a prompt runs; ComfyUI on a CPU sent none"
+}
+
 // How many of the lines are the same, as the report's header says it.
 const same = (lines: ReadonlyArray<readonly [boolean, unknown]>) =>
-  `${Array.filter(lines, ([alike]) => alike).length} of ${lines.length} the same`
+  `${Array.countBy(lines, ([alike]) => alike)} of ${lines.length} the same`
 
 const flags = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({ type: "feature_flags", data: {} })
 
@@ -222,7 +259,7 @@ for (const version of Recording.recorded) {
         ({ expect }) =>
           Effect.gen(function* () {
             const recording = yield* Recording.Recording
-            const base = yield* baseUrl
+            const { baseUrl: base } = yield* ComfyConnection.ComfyConnection
             const image = yield* recording.image(savedImage)
             const exchanges = yield* Effect.forEach(recording.http, (exchange) => exchangeLine(exchange, base, image))
             const scenarios = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
@@ -245,6 +282,25 @@ for (const version of Recording.recorded) {
             )
             assert.strictEqual(exchanges.length, recording.http.length)
             yield* Effect.promise(() => expect(report).toMatchFileSnapshot(`./__snapshots__/fake-${version}.txt`))
+
+            const differing = [
+              ...Array.filterMap(Array.zip(recording.http, exchanges), ([exchange, [alike]]) =>
+                alike ? Result.failVoid : Result.succeed(exchange.name)
+              ),
+              ...Array.filterMap(Array.zip(recording.manifest.scenarios, scenarios), ([scenario, [alike]]) =>
+                alike ? Result.failVoid : Result.succeed(scenario)
+              )
+            ]
+            assert.deepStrictEqual(
+              Array.filter(differing, (name) => !Record.has(known, name)),
+              [],
+              "the fake answers these otherwise than ComfyUI, and `known` does not say why"
+            )
+            assert.deepStrictEqual(
+              Array.filter(Record.keys(known), (name) => !Array.contains(differing, name)),
+              [],
+              "the fake now answers these as ComfyUI does: delete them from `known`"
+            )
           }),
         { timeout: 60_000 }
       )

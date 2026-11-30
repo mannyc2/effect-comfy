@@ -10,8 +10,8 @@
  * files, conflicts, rejected prompts and odd paths.
  */
 import { Array, Effect, String } from "effect"
-import type { Exchange, Transcript } from "../../packages/effect-comfy/test/recorded/Recording.ts"
-import { ends, isAbout, type Messages, type Request, Session, type SessionError } from "./Session.ts"
+import type { Transcript } from "../../packages/effect-comfy/test/recorded/Recording.ts"
+import { ends, type Exchanging, isAbout, type Messages, type Request, Session, type SessionError } from "./Session.ts"
 
 /** The prompt id of scenario prompt `n`, fixed so recordings compare. */
 export const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(12, "0")(`${n}`)}`
@@ -79,15 +79,11 @@ export interface Scenario {
   readonly name: string
   readonly description: string
   readonly prompts: Readonly<Record<string, unknown>>
-  readonly run: (
-    clientId: string,
-    messages: Messages,
-    exchange: (name: string, request: Request) => Effect.Effect<Exchange, SessionError>
-  ) => Effect.Effect<void, SessionError>
+  readonly run: (clientId: string, messages: Messages, exchange: Exchanging) => Effect.Effect<void, SessionError>
 }
 
 const queue = (
-  exchange: (name: string, request: Request) => Effect.Effect<Exchange, SessionError>,
+  exchange: Exchanging,
   clientId: string,
   id: string,
   prompt: unknown,
@@ -161,22 +157,21 @@ export const scenarios = (workflow: unknown): ReadonlyArray<Scenario> => [
 ]
 
 /** Records every scenario, each on its own WebSocket client. */
-export const recordScenarios = Effect.fnUntraced(function* (workflow: unknown) {
+export const recordScenarios = Effect.fn("recordScenarios")(function* (workflow: unknown) {
   const session = yield* Session
-  return yield* Effect.forEach(scenarios(workflow), (scenario) =>
-    Effect.map(
-      session.transcript(`fixtures-${scenario.name}`, (messages, exchange) =>
-        scenario.run(`fixtures-${scenario.name}`, messages, exchange)
-      ),
+  return yield* Effect.forEach(scenarios(workflow), (scenario) => {
+    const clientId = `fixtures-${scenario.name}`
+    return Effect.map(
+      session.transcript(clientId, (messages, exchange) => scenario.run(clientId, messages, exchange)),
       (recorded): Transcript => ({
         scenario: scenario.name,
         description: scenario.description,
-        clientId: `fixtures-${scenario.name}`,
+        clientId,
         prompts: scenario.prompts,
         ...recorded
       })
     )
-  )
+  })
 })
 
 const segment = (path: string) => encodeURIComponent(path)

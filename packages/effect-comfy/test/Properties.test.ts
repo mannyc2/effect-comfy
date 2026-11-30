@@ -3,7 +3,7 @@
  * planted bug before it was trusted; the bug is named beside it.
  */
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Arbitrary, Array, Effect, Exit, Option, Order, Record, Result, Schema, Stream, String } from "effect"
+import { Arbitrary, Array, Effect, Exit, Match, Option, Order, Record, Result, Schema, Stream, String } from "effect"
 import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
 import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
@@ -15,7 +15,7 @@ import { client, Env } from "./ComfyRpcEnv.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
 const nodeSpecs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
-  Effect.map(NodeSpec.fromObjectInfo),
+  Effect.map((info) => NodeSpec.fromObjectInfo(info)),
   Effect.orDie
 )
 
@@ -267,19 +267,23 @@ const ValuedInput = Schema.Union([
   })
 ])
 
-const specAndValue = (input: typeof ValuedInput.Type): readonly [NodeSpec.InputSpec, string | number | boolean] => {
-  if (input.kind === "Int" || input.kind === "Float") {
-    return [numberSpec(input.kind, undefined, undefined), input.value]
-  }
-  if (input.kind === "Boolean") {
-    return [NodeSpec.InputSpec.cases.Boolean.make({}), input.value]
-  }
-  if (input.kind === "String") {
-    return [NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false }), input.value]
-  }
-  const choice = Option.getOrElse(Array.get(input.options, input.index), () => Array.headNonEmpty(input.options))
-  return [NodeSpec.InputSpec.cases.Combo.make({ options: input.options, control: false }), choice]
-}
+type SpecAndValue = readonly [NodeSpec.InputSpec, string | number | boolean]
+
+const specAndValue: (input: typeof ValuedInput.Type) => SpecAndValue = Match.type<typeof ValuedInput.Type>().pipe(
+  Match.discriminatorsExhaustive("kind")({
+    Int: ({ kind, value }): SpecAndValue => [numberSpec(kind, undefined, undefined), value],
+    Float: ({ kind, value }): SpecAndValue => [numberSpec(kind, undefined, undefined), value],
+    Boolean: ({ value }): SpecAndValue => [NodeSpec.InputSpec.cases.Boolean.make({}), value],
+    String: ({ value }): SpecAndValue => [
+      NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false }),
+      value
+    ],
+    Combo: ({ index, options }): SpecAndValue => [
+      NodeSpec.InputSpec.cases.Combo.make({ options, control: false }),
+      Option.getOrElse(Array.get(options, index), () => Array.headNonEmpty(options))
+    ]
+  })
+)
 
 const Scalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])
 

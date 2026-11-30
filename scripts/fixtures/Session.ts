@@ -11,6 +11,7 @@ import {
   Context,
   Duration,
   Effect,
+  HashSet,
   Layer,
   Option,
   Order,
@@ -19,9 +20,10 @@ import {
   Record,
   Ref,
   Schema,
+  Stream,
   String
 } from "effect"
-import { HttpBody, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { Headers, HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { Body, type Exchange, Frame, type Transcript } from "../../packages/effect-comfy/test/recorded/Recording.ts"
 import { Stack } from "./Stack.ts"
@@ -39,6 +41,9 @@ export interface Request {
   /** A multipart form, for `/upload/image`. */
   readonly form?: Readonly<Record<string, string | { readonly name: string; readonly bytes: Uint8Array }>>
 }
+
+/** Sends a request during a scenario and keeps the exchange under `name`. */
+export type Exchanging = (name: string, request: Request) => Effect.Effect<Exchange, SessionError>
 
 /** What the scenario has read so far, and how to read more. */
 export interface Messages {
@@ -59,13 +64,10 @@ export class Session extends Context.Service<
      * transcript has the messages the scenario read, in order, and the
      * requests it made.
      */
-    readonly transcript: <E>(
+    readonly transcript: (
       clientId: string,
-      scenario: (
-        messages: Messages,
-        exchange: (name: string, request: Request) => Effect.Effect<Exchange, SessionError>
-      ) => Effect.Effect<void, E>
-    ) => Effect.Effect<Pick<Transcript, "frames" | "exchanges">, SessionError | E>
+      scenario: (messages: Messages, exchange: Exchanging) => Effect.Effect<void, SessionError>
+    ) => Effect.Effect<Pick<Transcript, "frames" | "exchanges">, SessionError>
   }
 >()("scripts/fixtures/Session") {}
 
@@ -74,7 +76,7 @@ export const featureFlags = '{"type":"feature_flags","data":{"supports_preview_m
 
 const Json = Schema.fromJsonString(Schema.Unknown)
 const decodeJson = Schema.decodeEffect(Json)
-const encodeJson = Schema.encodeEffect(Json)
+const decodeJsonOption = Schema.decodeOption(Json)
 const decodeFrame = Schema.decodeUnknownEffect(Frame)
 
 // How long one step of a scenario may wait for ComfyUI.
@@ -94,7 +96,7 @@ export const normalization = [
 ]
 
 // Keys whose arrays of node ids ComfyUI builds from a set, in no fixed order.
-const setKeys: ReadonlySet<string> = new Set(["current_outputs", "executed"])
+const setKeys = HashSet.make("current_outputs", "executed")
 
 const isTimeKey = (key: string) => /(^|_)(time|timestamp|created|modified)$/.test(key)
 
@@ -110,7 +112,7 @@ export const normalize = (value: unknown, key = ""): unknown => {
   }
   if (Array.isArray(value)) {
     const items = Array.map(value, (item) => normalize(item))
-    return setKeys.has(key) && Array.every(items, (item) => Predicate.isString(item))
+    return HashSet.has(setKeys, key) && Array.every(items, (item) => Predicate.isString(item))
       ? Array.sort(items, Order.String)
       : items
   }
@@ -131,9 +133,8 @@ const memoryKeys: Readonly<Record<string, number>> = {
 
 /** `GET /system_stats`, with its memory sizes fixed. */
 export const normalizeStats = (value: unknown, key = ""): unknown => {
-  const fixed = memoryKeys[key]
-  if (Predicate.isNumber(value) && fixed !== undefined) {
-    return fixed
+  if (Predicate.isNumber(value)) {
+    return Option.getOrElse(Record.get(memoryKeys, key), () => value)
   }
   if (Array.isArray(value)) {
     return Array.map(value, (item) => normalizeStats(item))
@@ -148,19 +149,16 @@ const failed = (step: string, error: { readonly message: string }) => new Sessio
 
 // A binary message: u32 event, then for a preview with metadata (4) a u32
 // length and that much JSON, then the image.
-const binaryFrame = Effect.fnUntraced(function* (bytes: Uint8Array) {
+const binaryFrame = (bytes: Uint8Array): Frame => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const event = bytes.length >= 4 ? view.getUint32(0) : -1
   if (event !== 4 || bytes.length < 8) {
-    const frame: Frame = { binary: { event, bytes: bytes.length } }
-    return frame
+    return { binary: { event, bytes: bytes.length } }
   }
-  const length = view.getUint32(4)
-  const text = new TextDecoder().decode(bytes.subarray(8, 8 + length))
-  const metadata = yield* Effect.orElseSucceed(decodeJson(text), () => text)
-  const frame: Frame = { binary: { event, bytes: bytes.length, metadata: normalize(metadata) } }
-  return frame
-})
+  const text = new TextDecoder().decode(bytes.subarray(8, 8 + view.getUint32(4)))
+  const metadata = Option.getOrElse(decodeJsonOption(text), () => text)
+  return { binary: { event, bytes: bytes.length, metadata: normalize(metadata) } }
+}
 
 const textFrame = (text: string) =>
   decodeJson(text).pipe(
@@ -168,38 +166,57 @@ const textFrame = (text: string) =>
     Effect.mapError((error) => failed("decode a WebSocket message", error))
   )
 
-const bodyOf = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
-  const bytes = new Uint8Array(yield* response.arrayBuffer)
-  const contentType = response.headers["content-type"]
+// An answer's body as it is kept: JSON parsed and normalized, text as text,
+// anything else by its size.
+const keptBody = (bytes: Uint8Array, contentType: Option.Option<string>): Body => {
   if (bytes.length === 0) {
-    return { body: Body.cases.Empty.make({}), bytes, contentType }
+    return Body.cases.Empty.make({})
   }
   const text = new TextDecoder().decode(bytes)
-  if (contentType !== undefined && String.startsWith("application/json")(contentType)) {
-    const json = yield* Effect.option(decodeJson(text))
-    return Option.match(json, {
-      onNone: () => ({ body: Body.cases.Text.make({ value: text }), bytes, contentType }),
-      onSome: (value) => ({ body: Body.cases.Json.make({ value: normalize(value) }), bytes, contentType })
+  const isType = (prefix: string) => Option.exists(contentType, (type) => String.startsWith(prefix)(type))
+  if (isType("application/json")) {
+    return Option.match(decodeJsonOption(text), {
+      onNone: () => Body.cases.Text.make({ value: text }),
+      onSome: (value) => Body.cases.Json.make({ value: normalize(value) })
     })
   }
-  if (contentType !== undefined && String.startsWith("text/")(contentType)) {
-    return { body: Body.cases.Text.make({ value: text }), bytes, contentType }
+  if (isType("text/")) {
+    return Body.cases.Text.make({ value: text })
   }
-  return { body: Body.cases.Bytes.make({ size: bytes.length }), bytes, contentType }
-})
+  return Body.cases.Bytes.make({ size: bytes.length })
+}
 
-const requestBody = (request: Request): Effect.Effect<Option.Option<Body>> =>
-  request.json !== undefined
-    ? Effect.succeedSome(Body.cases.Json.make({ value: request.json }))
-    : request.form !== undefined
-      ? Effect.succeedSome(
-          Body.cases.Json.make({
-            value: Record.map(request.form, (field) =>
-              Predicate.isString(field) ? field : { file: field.name, bytes: field.bytes.length }
-            )
-          })
-        )
-      : Effect.succeedNone
+// A request's body as it is kept: a form by its fields, a file by its name
+// and size.
+const sentBody = (request: Request): Option.Option<Body> => {
+  if (request.json !== undefined) {
+    return Option.some(Body.cases.Json.make({ value: request.json }))
+  }
+  if (request.form !== undefined) {
+    const fields = Record.map(request.form, (field) =>
+      Predicate.isString(field) ? field : { file: field.name, bytes: field.bytes.length }
+    )
+    return Option.some(Body.cases.Json.make({ value: fields }))
+  }
+  return Option.none()
+}
+
+const build = (request: Request) => {
+  const plain = HttpClientRequest.make(request.method)(request.url)
+  if (request.json !== undefined) {
+    return HttpClientRequest.bodyJson(plain, request.json)
+  }
+  if (request.form !== undefined) {
+    const fields = Record.map(request.form, (field) =>
+      Predicate.isString(field) ? field : new File([field.bytes.slice()], field.name)
+    )
+    return Effect.succeed(HttpClientRequest.bodyFormDataRecord(plain, fields))
+  }
+  return Effect.succeed(plain)
+}
+
+// Whether a text message is the status ComfyUI sends each new connection.
+const isStatus = Schema.is(Schema.Struct({ type: Schema.Literal("status") }))
 
 export const layer: Layer.Layer<Session, never, Stack | HttpClient.HttpClient | Socket.WebSocketConstructor> =
   Layer.effect(
@@ -210,135 +227,91 @@ export const layer: Layer.Layer<Session, never, Stack | HttpClient.HttpClient | 
       const base = String.replace(/\/+$/, "")(stack.comfyui.href)
       const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
 
-      const build = Effect.fnUntraced(function* (request: Request) {
-        const plain = HttpClientRequest.make(request.method)(request.url)
-        if (request.json !== undefined) {
-          const text = yield* Effect.mapError(encodeJson(request.json), (error) => failed(request.url, error))
-          return HttpClientRequest.bodyText(plain, text, "application/json")
-        }
-        if (request.form !== undefined) {
-          return HttpClientRequest.setBody(
-            plain,
-            HttpBody.formDataRecord(
-              Record.map(request.form, (field) =>
-                Predicate.isString(field) ? field : new File([field.bytes.slice()], field.name)
-              )
-            )
-          )
-        }
-        return plain
-      })
-
-      const exchange = Effect.fnUntraced(function* (name: string, request: Request) {
-        const response = yield* Effect.flatMap(build(request), (built) => http.execute(built)).pipe(
+      const exchange = Effect.fn("Session.exchange")(function* (name: string, request: Request) {
+        const response = yield* build(request).pipe(
+          Effect.flatMap((built) => http.execute(built)),
           Effect.mapError((error) => failed(`${request.method} ${request.url}`, error))
         )
-        const { body, bytes, contentType } = yield* Effect.mapError(bodyOf(response), (error) =>
-          failed(request.url, error)
+        const bytes = new Uint8Array(
+          yield* Effect.mapError(response.arrayBuffer, (error) => failed(request.url, error))
         )
-        const sent = yield* requestBody(request)
+        const contentType = Headers.get(response.headers, "content-type")
+        const body = keptBody(bytes, contentType)
         const kept: Exchange = {
           name,
-          request: Option.match(sent, {
+          request: Option.match(sentBody(request), {
             onNone: () => ({ method: request.method, url: request.url }),
-            onSome: (value) => ({ method: request.method, url: request.url, body: value })
+            onSome: (sent) => ({ method: request.method, url: request.url, body: sent })
           }),
-          response: {
-            status: response.status,
-            ...(contentType === undefined ? {} : { contentType: String.split(contentType, ";")[0] ?? contentType }),
-            body
-          }
+          response: Option.match(contentType, {
+            onNone: () => ({ status: response.status, body }),
+            onSome: (type) => ({ status: response.status, contentType: String.split(type, ";")[0], body })
+          })
         }
         yield* Effect.logInfo(`${name}: ${request.method} ${request.url} -> ${response.status}`)
         return { exchange: kept, bytes }
       })
 
-      const transcript = <E>(
+      const transcript = Effect.fn("Session.transcript")(function* (
         clientId: string,
-        scenario: (
-          messages: Messages,
-          exchange: (name: string, request: Request) => Effect.Effect<Exchange, SessionError>
-        ) => Effect.Effect<void, E>
-      ) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            const url = new URL(`ws?clientId=${clientId}`, stack.comfyui)
-            url.protocol = "ws:"
-            const socket = yield* Effect.provideService(
-              Socket.makeWebSocket(url.href),
-              Socket.WebSocketConstructor,
-              constructor
-            )
-            const writer = yield* socket.writer
-            const reader = yield* Effect.mapError(socket.reader, (error) => failed("connect the WebSocket", error))
-            yield* Effect.mapError(writer.write(featureFlags), (error) => failed("send feature flags", error))
-
-            const incoming = yield* Queue.unbounded<Frame, SessionError>()
-            yield* Effect.forever(
-              Effect.flatMap(reader.pull, (chunk) =>
-                Effect.forEach(
-                  chunk,
-                  (raw) =>
-                    Effect.flatMap(Predicate.isString(raw) ? textFrame(raw) : binaryFrame(raw), (frame) =>
-                      Queue.offer(incoming, frame)
-                    ),
-                  { discard: true }
-                )
-              )
-            ).pipe(
-              Effect.catch((error) => Queue.fail(incoming, failed("read the WebSocket", error))),
-              Effect.forkScoped
-            )
-
-            const frames = yield* Ref.make<ReadonlyArray<Frame>>([])
-            const exchanges = yield* Ref.make<ReadonlyArray<Exchange>>([])
-            const until = (description: string, predicate: (frame: Frame) => boolean) =>
-              Queue.take(incoming).pipe(
-                Effect.tap((frame) => Ref.update(frames, (all) => [...all, frame])),
-                Effect.repeat({ until: (frame) => predicate(frame) }),
-                Effect.timeoutOrElse({
-                  duration: stepTimeout,
-                  orElse: () => Effect.fail(new SessionError({ step: description, message: "timed out" }))
-                }),
-                Effect.mapError((error) =>
-                  Predicate.isTagged(error, "SessionError")
-                    ? error
-                    : new SessionError({ step: description, message: "the WebSocket closed" })
-                )
-              )
-            const keep = (name: string, request: Request) =>
-              Effect.tap(
-                Effect.map(exchange(name, request), (made) => made.exchange),
-                (made) => Ref.update(exchanges, (all) => [...all, made])
-              )
-
-            // Every connection starts with a status message for this client.
-            yield* until("the first status", (frame) => "type" in frame && frame.type === "status")
-            yield* scenario({ until }, (name, request) => keep(name, request))
-            return { frames: yield* Ref.get(frames), exchanges: yield* Ref.get(exchanges) }
-          })
+        scenario: (messages: Messages, exchange: Exchanging) => Effect.Effect<void, SessionError>
+      ) {
+        const url = new URL(`ws?clientId=${clientId}`, stack.comfyui)
+        url.protocol = "ws:"
+        const socket = yield* Effect.provideService(
+          Socket.makeWebSocket(url.href),
+          Socket.WebSocketConstructor,
+          constructor
         )
+        const writer = yield* socket.writer
+        const reader = yield* Effect.mapError(socket.reader, (error) => failed("connect the WebSocket", error))
+        yield* Effect.mapError(writer.write(featureFlags), (error) => failed("send feature flags", error))
+
+        const incoming = yield* Stream.fromPull(Effect.succeed(reader.pull)).pipe(
+          Stream.mapError((error) => failed("read the WebSocket", error)),
+          Stream.mapEffect((raw) => (Predicate.isString(raw) ? textFrame(raw) : Effect.succeed(binaryFrame(raw)))),
+          Stream.toQueue({ capacity: "unbounded" })
+        )
+
+        const frames = yield* Ref.make<ReadonlyArray<Frame>>([])
+        const exchanges = yield* Ref.make<ReadonlyArray<Exchange>>([])
+        const until = (description: string, predicate: (frame: Frame) => boolean) =>
+          Queue.take(incoming).pipe(
+            Effect.tap((frame) => Ref.update(frames, (all) => Array.append(all, frame))),
+            Effect.repeat({ until: (frame) => predicate(frame) }),
+            Effect.catchTag("Done", () =>
+              Effect.fail(new SessionError({ step: description, message: "the WebSocket closed" }))
+            ),
+            Effect.timeoutOrElse({
+              duration: stepTimeout,
+              orElse: () => Effect.fail(new SessionError({ step: description, message: "timed out" }))
+            })
+          )
+        const keep: Exchanging = (name, request) =>
+          exchange(name, request).pipe(
+            Effect.map((made) => made.exchange),
+            Effect.tap((made) => Ref.update(exchanges, (all) => Array.append(all, made)))
+          )
+
+        // Every connection starts with a status message for this client.
+        yield* until("the first status", (frame) => isStatus(frame))
+        yield* scenario({ until }, (name, request) => keep(name, request))
+        return { frames: yield* Ref.get(frames), exchanges: yield* Ref.get(exchanges) }
+      }, Effect.scoped)
 
       return Session.of({ exchange, transcript })
     })
   )
 
-const PromptMessage = Schema.Struct({
-  type: Schema.String,
-  data: Schema.Struct({
-    prompt_id: Schema.optional(Schema.String),
-    node: Schema.optional(Schema.NullOr(Schema.String))
-  })
-})
-const decodePromptMessage = Schema.decodeUnknownOption(PromptMessage)
-
 /** Whether `frame` is a text message of `type` about `promptId`. */
-export const isAbout = (type: string, promptId: string) => (frame: Frame) =>
-  Option.exists(decodePromptMessage(frame), (message) => message.type === type && message.data.prompt_id === promptId)
+export const isAbout = (type: string, promptId: string): ((frame: Frame) => boolean) =>
+  Schema.is(Schema.Struct({ type: Schema.Literal(type), data: Schema.Struct({ prompt_id: Schema.Literal(promptId) }) }))
 
 /** Whether `frame` is the `executing` message that ends prompt `promptId`. */
-export const ends = (promptId: string) => (frame: Frame) =>
-  Option.exists(
-    decodePromptMessage(frame),
-    (message) => message.type === "executing" && message.data.prompt_id === promptId && message.data.node === null
+export const ends = (promptId: string): ((frame: Frame) => boolean) =>
+  Schema.is(
+    Schema.Struct({
+      type: Schema.Literal("executing"),
+      data: Schema.Struct({ prompt_id: Schema.Literal(promptId), node: Schema.Null })
+    })
   )

@@ -12,8 +12,8 @@
  * does (`app.loadApiJson`), and returns the workflow the editor would save.
  */
 import { Context, Duration, Effect, Layer, Pool, Schedule, Schema } from "effect"
-import type { Conversion } from "../../packages/effect-comfy/test/recorded/Recording.ts"
-import { DevTools, type DevToolsError, type Page } from "./DevTools.ts"
+import { Conversion } from "../../packages/effect-comfy/test/recorded/Recording.ts"
+import { DevTools, DevToolsError, type Page } from "./DevTools.ts"
 
 export class Editor extends Context.Service<
   Editor,
@@ -25,13 +25,7 @@ export class Editor extends Context.Service<
   }
 >()("scripts/fixtures/Editor") {}
 
-const Json = Schema.fromJsonString(Schema.Unknown)
-const encodeJson = Schema.encodeEffect(Json)
-
-const ConversionResult = Schema.Union([
-  Schema.Struct({ output: Schema.Record(Schema.String, Schema.Unknown) }),
-  Schema.Struct({ error: Schema.String })
-])
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
 // How long a cold editor takes to load its scripts and the node definitions.
 const loadTimeout = Duration.minutes(3)
@@ -78,7 +72,13 @@ const waitForApp = (page: Page) =>
     Effect.repeat({ until: (isReady) => isReady, schedule: Schedule.spaced("250 millis") }),
     Effect.timeoutOrElse({
       duration: loadTimeout,
-      orElse: () => Effect.die(`ComfyUI's editor did not load within ${Duration.format(loadTimeout)}`)
+      orElse: () =>
+        Effect.fail(
+          new DevToolsError({
+            method: "load ComfyUI's editor",
+            message: `not loaded within ${Duration.format(loadTimeout)}`
+          })
+        )
     })
   )
 
@@ -91,18 +91,20 @@ export const layer = (url: URL, pages: number): Layer.Layer<Editor, never, DevTo
     Effect.gen(function* () {
       const devtools = yield* DevTools
       const pool = yield* Pool.make({
-        acquire: Effect.tap(Effect.orDie(devtools.open(url)), (page) => waitForApp(page)),
+        acquire: Effect.tap(devtools.open(url), (page) => waitForApp(page)),
         size: pages
       })
-      const toApi = Effect.fnUntraced(function* (workflow: unknown) {
+      // Runs `expression` in whichever editor is free.
+      const evaluate = <A>(expression: string, schema: Schema.Decoder<A>) =>
+        Effect.scoped(Effect.flatMap(Pool.get(pool), (page) => page.evaluate(expression, schema)))
+
+      const toApi = Effect.fn("Editor.toApi")(function* (workflow: unknown) {
         const json = yield* Effect.orDie(encodeJson(workflow))
-        return yield* Effect.scoped(
-          Effect.flatMap(Pool.get(pool), (page) => page.evaluate(convert(json), ConversionResult))
-        )
+        return yield* evaluate(convert(json), Conversion)
       })
-      const fromApi = Effect.fnUntraced(function* (prompt: unknown) {
+      const fromApi = Effect.fn("Editor.fromApi")(function* (prompt: unknown) {
         const json = yield* Effect.orDie(encodeJson(prompt))
-        return yield* Effect.scoped(Effect.flatMap(Pool.get(pool), (page) => page.evaluate(open(json), Schema.Unknown)))
+        return yield* evaluate(open(json), Schema.Unknown)
       })
       return Editor.of({ toApi, fromApi })
     })
