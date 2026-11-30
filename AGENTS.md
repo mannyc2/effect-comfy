@@ -181,14 +181,17 @@ secondhand notes on the talk, not its transcript; check the talk before treating
    `npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy`.
    Published packages share one version; bump them together.
 2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
-   It runs `bun run check`, then `alchemy.run.ts`: `npm publish` from each published package's folder (skipped if
-   npm already has that version), then the `v<version>` tag and GitHub Release with generated notes.
+   It runs `bun run check`, then `alchemy.run.ts`: every workspace package that is not `private` is
+   packed with `bun pm pack` (which turns `workspace:*` into real versions) and published with
+   `npm publish` (skipped if npm already has that version), then the `v<version>` tag (the
+   `effect-comfy` version) and GitHub Release with generated notes.
 3. `bun run release:plan` previews the stack locally without changing anything.
 
 npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets. Each
 published package needs its own trusted publisher on npmjs.com, which only the owner can set up.
 npm only accepts a trusted publisher for a package that already exists, so a package's first
-version is published by hand from the owner's npm login.
+version is published by hand from the owner's npm login. Making an app public (dropping
+`"private": true`) also means adding it to the root `build` script, which builds only `packages/*`.
 Alchemy is in beta; pin it exactly and read its changelog before bumping.
 
 ### Repository settings

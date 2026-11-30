@@ -1,5 +1,6 @@
-# Releases the version currently in packages/effect-comfy/package.json: npm publish, then the
-# `v<version>` tag and GitHub Release. Runs alchemy.run.ts.
+# Releases what the package.json files hold now: npm publish for every workspace package that is
+# not private (skipping versions npm already has), then the `v<version>` tag and GitHub Release,
+# with the version of packages/effect-comfy. Runs alchemy.run.ts.
 #
 # Before the first run:
 #   - npm trusted publishing must be set up for this package on npmjs.com,
