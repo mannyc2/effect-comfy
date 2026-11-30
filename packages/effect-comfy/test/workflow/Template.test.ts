@@ -240,7 +240,7 @@ describe("Template.describeProblem", () => {
         address: "3.steps",
         message: "Expected a value greater than or equal to 1"
       }),
-      '"steps" (3.steps): Expected a value greater than or equal to 1'
+      '"steps" (3.steps): Expected a value greater than or equal to 1. Give it a value the input takes.'
     ],
     Conflict: [
       Template.Problem.cases.Conflict.make({ address: "5.width", names: ["width", "wide"] }),

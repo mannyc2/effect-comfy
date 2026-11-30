@@ -666,8 +666,8 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       })
       const problems = yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) }))
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"1.image" (1.image): Expected "cat.png" | "dog.png"',
-        '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8'
+        '"1.image" (1.image): Expected "cat.png" | "dog.png". Give it a value the input takes.',
+        '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.'
       ])
     }).pipe(Effect.scoped)
   )
@@ -736,7 +736,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         )
       )
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8',
+        '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.',
         '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file. Upload to an image input, or give this one a value.'
       ])
       assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
