@@ -553,6 +553,25 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  // Looking these up on a plain object finds Object.prototype, which crashed the conversion.
+  it.effect("calls a class named after an Object.prototype key unknown", () =>
+    Effect.gen(function* () {
+      const problems = yield* problemsOf({
+        nodes: [
+          { id: 1, type: "toString" },
+          { id: 2, type: "constructor" },
+          { id: 3, type: "__proto__" }
+        ],
+        links: []
+      })
+      assert.deepStrictEqual(problems, [
+        { _tag: "UnknownNodeClass", node: "1", classType: "toString" },
+        { _tag: "UnknownNodeClass", node: "2", classType: "constructor" },
+        { _tag: "UnknownNodeClass", node: "3", classType: "__proto__" }
+      ])
+    })
+  )
+
   it.effect("resolves editor-only classes with the VirtualNodes provided", () =>
     Effect.gen(function* () {
       const workflow = loadThenSave(
