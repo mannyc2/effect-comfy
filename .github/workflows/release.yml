@@ -3,9 +3,10 @@
 #
 # Before the first run:
 #   - npm trusted publishing must be set up for this package on npmjs.com,
-#     pointing at this repo and this workflow file name (release.yml).
-#   - Optionally create a `npm` environment in the repo settings to require
-#     approval before a release runs.
+#     pointing at this repo and this workflow file name (release.yml). npm only
+#     accepts that once the package exists, so publish its first version by hand.
+#   - The `npm` environment (approval by the owner, `main` only) comes from
+#     alchemy.repo.ts: `bun run repo:deploy` with an admin GITHUB_TOKEN.
 name: Release
 
 on:
