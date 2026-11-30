@@ -1,11 +1,13 @@
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Cause,
   Context,
   DateTime,
   Effect,
   Exit,
   Fiber,
+  Formatter,
   Layer,
   MutableRef,
   Option,
@@ -13,10 +15,12 @@ import {
   PubSub,
   Queue,
   Record,
+  Redacted,
   Ref,
   Schedule,
   Schema,
-  Stream
+  Stream,
+  String
 } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
@@ -586,6 +590,18 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
           reason: new ComfyError.ErrorStatus({ status: 401, message: "The ComfyUI host refused the token" })
         })
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses a wrong token without repeating it in the error", () =>
+    Effect.gen(function* () {
+      const wrong = "wrong-token-7f3a91"
+      const comfy = yield* remote(Redacted.make(wrong))
+      const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      assert.instanceOf(error.reason, ComfyError.ErrorStatus)
+      for (const text of [error.message, Formatter.format(error), Cause.pretty(Cause.fail(error))]) {
+        assert.isFalse(String.includes(wrong)(text), text)
+      }
     }).pipe(Effect.scoped)
   )
 
