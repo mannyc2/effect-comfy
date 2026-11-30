@@ -195,13 +195,13 @@ No line below is "no" for stability alone.
 
 ## `effect/cli`
 
-| Module                                                                                                  | Status | Notes                                                                                                                          |
-| ------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| Command, Flag, Argument                                                                                 | used   | Subcommands derived from procedures, plus `run`, `mcp`, `serve`, `codegen`.                                                    |
-| CliError                                                                                                | used   | Types.                                                                                                                         |
-| GlobalFlag                                                                                              | open   | Reserved flag names are listed by hand; deriving them from `GlobalFlag.BuiltIns` keeps them in step with Effect.               |
-| Flag.withSchema                                                                                         | open   | Field readers could fail as `CliError.InvalidValue` and drop `RpcCli.InvalidFlag`. A public API change, so left for the owner. |
-| CliConfig, CliOutput, CommandSpec, Completions, HelpDoc, Param, Primitive, Prompt, TerminalCapabilities | no     | Built-ins already work (help, completions); the CLI is not interactive.                                                        |
+| Module                                                                                                  | Status | Notes                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command, Flag, Argument                                                                                 | used   | Subcommands derived from procedures, plus `run`, `mcp`, `serve`, `codegen`, `convert`; `Flag.FileSchema` reads and checks a saved `--object-info` file while parsing. |
+| CliError                                                                                                | used   | Types.                                                                                                                                                                |
+| GlobalFlag                                                                                              | open   | Reserved flag names are listed by hand; deriving them from `GlobalFlag.BuiltIns` keeps them in step with Effect.                                                      |
+| Flag.withSchema                                                                                         | open   | Field readers could fail as `CliError.InvalidValue` and drop `RpcCli.InvalidFlag`. A public API change, so left for the owner.                                        |
+| CliConfig, CliOutput, CommandSpec, Completions, HelpDoc, Param, Primitive, Prompt, TerminalCapabilities | no     | Built-ins already work (help, completions); the CLI is not interactive.                                                                                               |
 
 ## `effect/crypto`
 

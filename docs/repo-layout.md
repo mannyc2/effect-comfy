@@ -225,7 +225,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Code generation (`NodeCodegen`, `comfy codegen`).** Delete
   `packages/effect-comfy/src/graph/NodeCodegen.ts` and its test, `apps/cli/src/commands/codegen.ts`
   and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
-  subcommand in `apps/cli/src/Cli.ts` and its test in `apps/cli/test/Cli.test.ts`, the
+  subcommand in `apps/cli/src/Cli.ts`, its test in `apps/cli/test/Cli.test.ts` and the codegen
+  lines of the saved node list test there, the
   `NodeCodegen` property in `test/Properties.test.ts`, and the example's row in
   `examples/README.md`. `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"

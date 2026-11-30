@@ -17,6 +17,11 @@
  * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
  * - `comfy codegen --out <file>`: writes the server's node classes as a
  *   module of `Graph` nodes; `--check` fails when the file is out of date.
+ * - `comfy convert <workflow>`: converts a workflow in the editor's format to
+ *   the API format, printed or written to `--out`.
+ *
+ * `codegen` and `convert` take `--object-info <file>`, a node list saved with
+ * `comfy get-object-info > object_info.json`, and then call no server at all.
  *
  * Where the calls go is configuration, read by `layer`:
  *
@@ -39,6 +44,7 @@ import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect
 import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { codegen } from "./commands/codegen.ts"
+import { convert } from "./commands/convert.ts"
 import { mcp } from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
@@ -213,7 +219,8 @@ export const run =
             runCommand,
             mcp({ version: options.version, tools }),
             Serve.serve(options.server),
-            codegen
+            codegen,
+            convert
           ])
         ),
         { version: options.version }
