@@ -181,7 +181,9 @@ How the handlers do it:
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
 - The prompt id is chosen before sending, so a POST whose answer is lost is retried only after
-  checking the queue and the history for that id: the workflow is queued once.
+  checking the queue and the history for that id: the workflow is queued once. A caller's own
+  prompt id is looked up the same way before the first POST, since ComfyUI queues an id it already
+  has again; a caller that retries with the same id gets the prompt it queued before.
 - Events are read in batches. `executing` with no node (the end of a prompt), a reconnect, and,
   for prompts another client queued, a `status` message lead to a `/history/{id}` check, which is
   how `WatchPrompt` learns that a prompt it cannot see the events of has finished.
@@ -383,6 +385,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   CLI's and MCP's `headers`; `HideDefects`; the CLI's flags, `--json`, declared errors, `expose`
   and reserved flags; the MCP tools (listing, hints, results, cleaned names, clashes); and a
   streaming procedure through both.
+- `test/internal/prompts.test.ts`: queueing against a model of ComfyUI over generated lost
+  requests, lost answers, busy answers and prompts finishing between calls, with the caller
+  retrying: each prompt id is queued at most once. `test/internal/http.test.ts`: each way a request
+  ends maps to its `reason`, and no message names the server. `test/Properties.test.ts`: properties
+  for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
+  catch a planted bug.
 
 Not built yet: the WebSocket client and `Run`, binary results in the CLI and MCP, the host and
 browser wiring, and the binaries.
