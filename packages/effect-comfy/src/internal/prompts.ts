@@ -33,7 +33,7 @@ import {
 } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
-import { ComfyHttp, decodeJson, isOutcomeUnknown, requestError } from "./http.ts"
+import { ComfyHttp, decodeJson, isOutcomeUnknown, pathPart, requestError } from "./http.ts"
 import { secureRandom } from "./random.ts"
 import * as Wire from "./wire.ts"
 
@@ -98,7 +98,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const random = yield* secureRandom
 
     const rawQueue = getJson("/queue", Wire.RawQueue)
-    const historyOf = (promptId: PromptId) => getJson(`/history/${encodeURIComponent(promptId)}`, Wire.RawHistory)
+    const historyOf = (promptId: PromptId) => getJson(`/history/${pathPart(promptId)}`, Wire.RawHistory)
     const finished = (promptId: PromptId) =>
       Effect.map(historyOf(promptId), (history) => Wire.historyEntry(history, promptId))
 
@@ -288,7 +288,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       queue,
       history: ({ promptId, maxItems }) =>
         Effect.map(
-          getJson(promptId === undefined ? "/history" : `/history/${encodeURIComponent(promptId)}`, Wire.RawHistory, {
+          getJson(promptId === undefined ? "/history" : `/history/${pathPart(promptId)}`, Wire.RawHistory, {
             max_items: maxItems
           }),
           (answer) => Wire.toHistory(answer)
