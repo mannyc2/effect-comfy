@@ -12,7 +12,7 @@ import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import * as Cli from "./Cli.ts"
 
-const version = "0.0.0"
+const version = "0.0.1"
 
 const Platform = Layer.mergeAll(
   NodeServices.layer,

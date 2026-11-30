@@ -1,6 +1,6 @@
 {
   "name": "effect-comfy-cli",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "The comfy command: ComfyUI from the terminal, as an MCP server, or behind an RPC host",
   "license": "MIT",
   "repository": {
