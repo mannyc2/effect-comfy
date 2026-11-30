@@ -5,6 +5,8 @@
  * caller's, or a fresh UUID). When `POST /prompt` fails in transit, so that
  * ComfyUI may or may not have queued it, the id is looked up in the queue
  * and history, and the workflow posted once more only when it is in neither.
+ * `queuePrompt` looks a caller's id up before the first post too, so a
+ * caller who retries with the same id queues the workflow once.
  *
  * A stream follows a prompt from the WebSocket events ComfyUI sends to this
  * connection's client id, and decides how it ended from `GET /history`,
@@ -109,6 +111,18 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         }))
       )
 
+    // The prompt's place, if ComfyUI has it: queued, or already in the
+    // history. Queue first, then history: ComfyUI moves a prompt from one to
+    // the other atomically.
+    const lookUp = Effect.fnUntraced(function* (promptId: PromptId) {
+      const queuedAlready = yield* queued(promptId)
+      if (Option.isSome(queuedAlready)) {
+        return Option.some(queuedAlready.value.entry)
+      }
+      const done = yield* finished(promptId)
+      return Option.map(done, (entry) => QueueEntry.make({ promptId, number: entry.number }))
+    })
+
     const post = Effect.fnUntraced(function* (body: {
       readonly prompt: ApiWorkflow
       readonly front: boolean | undefined
@@ -140,17 +154,11 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         client_id: connection.clientId,
         partial_execution_targets: queueing.outputs
       }
-      const retry = Effect.gen(function* () {
-        const queuedAlready = yield* queued(promptId)
-        if (Option.isSome(queuedAlready)) {
-          return queuedAlready.value.entry
-        }
-        const done = yield* finished(promptId)
-        if (Option.isSome(done)) {
-          return QueueEntry.make({ promptId, number: done.value.number })
-        }
-        return yield* post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
-      })
+      const retry = Effect.flatMap(lookUp(promptId), (found) =>
+        Option.isSome(found)
+          ? Effect.succeed(found.value)
+          : post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
+      )
       return yield* post(body).pipe(
         Effect.catchTag("HttpClientError", (error) => (isOutcomeUnknown(error) ? retry : requestError(error)))
       )
@@ -158,8 +166,15 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
 
     const newPromptId = Effect.map(random.uuidV4(), (uuid) => PromptId.make(uuid))
 
+    // A caller's own id may be its retry of a call whose answer was lost, and
+    // ComfyUI queues a prompt id it already has a second time, so it is looked
+    // up before the first post.
     const queuePrompt = Effect.fn("Prompts.queuePrompt")(function* (queueing: Queueing) {
-      return yield* queueAs(queueing.promptId ?? (yield* newPromptId), queueing)
+      if (queueing.promptId === undefined) {
+        return yield* queueAs(yield* newPromptId, queueing)
+      }
+      const found = yield* lookUp(queueing.promptId)
+      return Option.isSome(found) ? found.value : yield* queueAs(queueing.promptId, queueing)
     })
 
     const queue = Effect.map(rawQueue, (answer) => Wire.toQueue(answer))
