@@ -64,7 +64,6 @@ export type DescribeError =
   | ComfyError.WorkflowNotFound
   | ComfyError.ComfyRequestError
 
-// What `RunTemplate` can fail with.
 const Failure = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
 const Success = streamSummary(ComfySchema.RunEvent)
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))

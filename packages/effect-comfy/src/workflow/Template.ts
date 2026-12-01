@@ -524,7 +524,6 @@ const nameIndex = (
   )
 }
 
-// What a name refers to: one parameter, or the problem with it.
 const resolve = (
   workflow: Readonly<Record<string, ApiNode>>,
   index: Readonly<Record<string, ReadonlyArray<Target>>>,
@@ -576,7 +575,6 @@ const resolve = (
   )
 }
 
-// The node's settable inputs, or the problems with the node.
 const parametersOf = (
   node: string,
   apiNode: ApiNode,
@@ -612,7 +610,6 @@ const parametersOf = (
   }
 }
 
-// Sets inputs on a copy of the workflow.
 /** Reports every input that more than one name gives a value. */
 const conflictsOf = (values: ReadonlyArray<{ readonly name: string; readonly parameter: Parameter }>): Array<Problem> =>
   Array.filterMap(Record.toEntries(Array.groupBy(values, ({ parameter }) => parameter.address)), ([target, group]) =>

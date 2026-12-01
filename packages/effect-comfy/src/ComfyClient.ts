@@ -92,10 +92,8 @@ export interface RemoteOptions {
   readonly token?: Redacted.Redacted | undefined
 }
 
-// Every error a procedure of `ComfyRpcs` declares.
 type Declared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
-// What a host client fails with besides the declared errors.
 type HostError = Declared | Unauthorized | RpcClientError.RpcClientError
 
 const isUnauthorized = Schema.is(Unauthorized)

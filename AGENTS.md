@@ -157,6 +157,12 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 - **Errors that describe themselves.** Every failure a caller can cause is a tagged error that
   carries what the caller needs to act on it.
 
+## Comments
+
+- A comment says what the code cannot: why it is so, what ComfyUI or the editor does, what an
+  edge case gives. Do not write one that repeats a declaration's name and type in words; name the
+  declaration better, or label a tuple's elements (`readonly [name: string, value: unknown]`).
+
 ## Lint and type rules
 
 - Effect rules run in oxlint through the `effecttsgo` plugin, using `@effect/tsgo`'s

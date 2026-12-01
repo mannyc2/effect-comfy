@@ -535,7 +535,6 @@ const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body
 // ComfyUI answers a missing thing, and what only changes its state, with no body.
 const empty = (status = 200) => HttpServerResponse.empty({ status })
 
-// The request's body, as JSON.
 const requestJson = Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
   Effect.flatMap(request.text, (text) => decodeJson(text))
 )
@@ -548,7 +547,6 @@ const recordPost = <A>(path: string, schema: Schema.Decoder<A>) =>
     Effect.orDie
   )
 
-// Notes the `comfy-user` header of a user data request.
 const recordUser = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
   const fake = yield* Fake

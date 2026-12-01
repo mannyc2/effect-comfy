@@ -499,7 +499,6 @@ const SUBGRAPH_OUTPUT = "-20"
 const MUTED = 2
 const BYPASSED = 4
 
-// A link as the editor saved it, by the ids of its ends.
 interface SavedLink {
   readonly origin: string
   readonly originSlot: number
@@ -697,7 +696,6 @@ type Vertex = Data.TaggedEnum<{
 
 const Vertex = Data.taggedEnum<Vertex>()
 
-// Which output of the source feeds which input of the target.
 interface Wire {
   readonly originSlot: number
   readonly targetSlot: number
@@ -865,7 +863,6 @@ const addScope = (
   return problems
 }
 
-// The value, or every problem found while making it.
 const orProblems = <A>(
   value: A,
   problems: ReadonlyArray<Problem>
@@ -914,8 +911,7 @@ interface Conversion {
   readonly graph: Flat
 }
 
-// The outputs already followed, each a vertex and one of its output slots.
-type Followed = HashSet.HashSet<readonly [Graph.NodeIndex, number]>
+type Followed = HashSet.HashSet<readonly [vertex: Graph.NodeIndex, slot: number]>
 
 const typeName = (type: unknown): string => (Predicate.isString(type) ? type : "")
 
@@ -1078,7 +1074,6 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     Opaque: () => Option.none()
   })
 
-// A node's saved widget values: in order, or keyed by input name.
 type Saved = Data.TaggedEnum<{
   ByPosition: { readonly values: ReadonlyArray<unknown> }
   ByName: { readonly values: Readonly<Record<string, unknown>> }
@@ -1236,8 +1231,7 @@ const queueTimeReason = (slot: NodeSpec.InputSlot, value: unknown): Option.Optio
 // Converting
 // -----------------------------------------------------------------------------
 
-// One input of an API-format node: its name and value.
-type ApiInput = readonly [string, unknown]
+type ApiInput = readonly [name: string, value: unknown]
 
 const slotType = (input: InputSlot, slot: NodeSpec.InputSlot): string =>
   Predicate.isString(input.type)

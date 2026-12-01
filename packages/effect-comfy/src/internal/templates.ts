@@ -59,7 +59,6 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
     const { getJson } = yield* ComfyHttp
     const files = yield* Files
     const prompts = yield* Prompts
-    // Handlers for editor-only nodes, as provided when the layer was built.
     const virtualNodes = yield* EditorWorkflow.VirtualNodes
 
     // A class the server does not have is absent, not an error: the template
