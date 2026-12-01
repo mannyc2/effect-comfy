@@ -187,6 +187,10 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `effect-comfy/well-formed` asks for `String.isWellFormed` and `String.toWellFormed` where a
   regex literal or `new RegExp(...)` uses `\p{Surrogate}` (or `\p{Cs}`, `\p{gc=Cs}`, ...) to find
   lone surrogates: Effect's `String` already does that.
+  `effect-comfy/search-params` (same scope) asks for `UrlParams.getFirst` (or `getAll`) to read
+  a request's query, never `HttpServerRequest.ParsedSearchParams` or `searchParamsFromURL`: they
+  give a repeated parameter as an array, which a read expecting a string takes for absent, where
+  aiohttp's `query.get` reads the first value.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
   `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has
