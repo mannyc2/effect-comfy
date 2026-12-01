@@ -16,14 +16,18 @@
  * a list with an upload option, an empty list, or one whose choices look like
  * file names. A class's description and an input's tooltip become doc
  * comments, so an editor shows them on hover; they come from the server
- * the module is generated from.
+ * the module is generated from. A character of the server's that takes no
+ * room on screen (a zero-width or direction-changing character, a filler) is
+ * never written raw: a string holds its escape, a doc comment the escape's
+ * text, and a name that holds one is quoted or made an identifier without it.
  *
  * Everything here is pure: `generate` builds its `Codegen.Module` and
  * prints it in one call.
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, Predicate, Record, Schema, String, Tuple } from "effect"
+import { Array, Codegen, Option, Order, pipe, Predicate, Record, Schema, String, Tuple } from "effect"
+import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -54,15 +58,33 @@ export interface Generated {
 
 const metadataName = "generatedFrom"
 
-// What JavaScript takes as an identifier, as Codegen.propertyKey reads it:
-// zero-width joiners (U+200C, U+200D) may follow the first character.
-const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$‌‍\p{ID_Continue}]*$/u.test(name)
+// What Codegen takes as an identifier: Codegen.propertyKey writes a name bare
+// exactly when it is one, so its grammar stays Effect's. `__proto__` is one too,
+// which propertyKey writes as `["__proto__"]` and Module.declare still takes.
+// A name with an invisible character in it (a joiner, a Hangul filler, a
+// variation selector) is one to JavaScript, but is not written bare here.
+const isIdentifier = (name: string): boolean =>
+  !hasInvisible(name) && (name === "__proto__" || Codegen.propertyKey(name) === name)
+
+// The name Module.declare is asked for: it keeps an invisible character that
+// may stand in an identifier, so each becomes `_`, as other characters do.
+const declaredName = (name: string): string => String.replaceAll(invisible, "_")(name)
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.
-const isExportName = (name: string): boolean => !/\p{Surrogate}/u.test(name)
+const isExportName = (name: string): boolean => String.isWellFormed(name)
 
-const { code, docComment, indent, join, literal, propertyKey } = Codegen
+const { code, docComment, indent, join } = Codegen
+
+// Codegen.literal writes a string as JSON does, with invisible characters raw.
+// Their escapes keep its value, and keep it JSON, which `recordedHashes` reads
+// a quoted key as: a tag character is two `\u` escapes, not one `\u{...}`,
+// which JSON does not read.
+const literal = (value: string | number | boolean): string => escapeInvisible(Codegen.literal(value))
+
+// Codegen.propertyKey writes a name with an invisible character in it bare when
+// it is an identifier, and raw between quotes when it is not.
+const propertyKey = (name: string): string => (hasInvisible(name) ? literal(name) : Codegen.propertyKey(name))
 
 type Fragment = Codegen.Fragment
 
@@ -82,13 +104,28 @@ const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{
 
 const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
 
-// A lone surrogate, which Python's strings allow, cannot be written as UTF-8.
-const wellFormed = String.replaceAll(/\p{Surrogate}/gu, "\uFFFD")
+// The whitespace that lint's core no-irregular-whitespace reports in a comment,
+// other than the invisible characters: the line and paragraph separators, and
+// spaces other than U+0020.
+const lineSeparator = /[\u2028\u2029]/gu
+const otherSpace = /[\f\v\u0085\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/gu
 
 // The server's text as a doc comment above `fragment`, or nothing when there is
-// none. `docComment` escapes `*/`, so no text can end the comment early.
+// none. `docComment` escapes `*/`, so no text can end the comment early. A lone
+// surrogate, which Python's strings allow and UTF-8 cannot hold, becomes U+FFFD.
+// A comment reads no escapes, so an invisible character is written as its
+// escape's text, `\u200B`; a line separator ends the line, and another space is
+// written as a plain one.
 const documented = (text: string | undefined, fragment: Fragment): Fragment =>
-  code`${docComment(wellFormed(text ?? ""))}${fragment}`
+  code`${docComment(
+    pipe(
+      text ?? "",
+      String.toWellFormed,
+      escapeInvisible,
+      String.replaceAll(lineSeparator, "\n"),
+      String.replaceAll(otherSpace, " ")
+    )
+  )}${fragment}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
 // `.png`), or has a folder in it; sampler and scheduler names do neither.
@@ -246,7 +283,7 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
   const metadata = module.declare(metadataName, { exact: true })
   const nodes = Array.map(Array.sort(Record.values(specs), declarationOrder), (spec) => {
-    const binding = module.declare(spec.classType)
+    const binding = module.declare(declaredName(spec.classType))
     const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
     module.define(binding, [declaration])
     return { classType: spec.classType, binding, declaration }
