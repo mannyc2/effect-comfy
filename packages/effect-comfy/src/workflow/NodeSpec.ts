@@ -511,8 +511,9 @@ const bounded = (
 /**
  * The schema a value for this input must pass, the same checks ComfyUI makes
  * when it validates a prompt: an integer or a finite number within `min` and
- * `max`, a string, a boolean, or one of a choice list. `None` when the input
- * takes no value (a link, a dynamic or an unreadable input).
+ * `max`, a string, a boolean, or one of a choice list (a DynamicCombo's
+ * option keys too). `None` when the input takes no value (a link, another
+ * dynamic input or an unreadable input).
  *
  * The integer check also rejects integers beyond 2^53, which JavaScript
  * cannot hold exactly.
@@ -534,7 +535,9 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
   })
 
 /**
- * Whether the input takes a value, so a template can set it.
+ * Whether the input takes a value, so the editor saves it as a widget. A
+ * template can set each of these but a DynamicCombo, whose option it cannot
+ * switch yet.
  *
  * @since 0.0.0
  * @category values
