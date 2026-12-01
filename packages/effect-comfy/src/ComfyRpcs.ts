@@ -307,7 +307,10 @@ export const UploadImage = Rpc.make("UploadImage", {
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
   front: Schema.optional(Schema.Boolean),
-  promptId: Schema.optional(NewPromptId),
+  promptId: Schema.optional(NewPromptId).annotate({
+    description:
+      "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again"
+  }),
   previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
 }
 
@@ -323,7 +326,10 @@ export const Run = Rpc.make("Run", {
   error: RunErrors,
   stream: true
 })
-  .annotate(OpenRpc.Description, "Queue a workflow and follow it to the end: its progress, then every node's output.")
+  .annotate(
+    OpenRpc.Description,
+    "Queue a workflow and follow it to the end: its progress, then every node's output. Pass the same promptId when retrying, so the workflow is queued once."
+  )
   .annotate(Tool.Destructive, false)
 
 const templatePayload = {

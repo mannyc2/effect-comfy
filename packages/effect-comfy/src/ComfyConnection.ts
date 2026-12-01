@@ -11,10 +11,13 @@
  *
  * Retries have one owner each. This module reconnects the WebSocket
  * (`reconnect`); queueing a workflow posts it a second time only when the
- * first answer was lost and the queue and history do not have it; a remote
- * `ComfyClient` retries its RPC socket's transient errors. Nothing else
- * retries, so a caller that adds `Effect.retry` around a call owns that
- * retry.
+ * first answer was lost and the queue and history do not have it; a stream
+ * following a prompt reads its history again while ComfyUI does not answer,
+ * until `unreachableAfter`; a remote `ComfyClient` retries its RPC socket's
+ * transient errors. Nothing else retries, so a caller that adds
+ * `Effect.retry` around a call owns that retry. A `Run` retried with the same
+ * prompt id follows the prompt ComfyUI already has rather than queueing it
+ * again.
  *
  * @since 0.0.0
  */
@@ -58,6 +61,21 @@ export interface Options {
    */
   readonly reconnect?: Schedule.Schedule<unknown> | undefined
   /**
+   * How long a stream following a prompt waits for an event before it reads
+   * the prompt's history, so a prompt still ends when its events are lost,
+   * as when the WebSocket is down. Defaults to 5 seconds.
+   */
+  readonly checkAfter?: Duration.Input | undefined
+  /**
+   * How long a stream following a prompt keeps going without hearing from
+   * ComfyUI (no event, no answered history read) before it fails with the
+   * last read's `ComfyRequestError`. The prompt is left on the server: a
+   * `Run` with the same prompt id follows it to its end. A read that fails
+   * for good, such as with `InvalidAnswer`, fails the stream at once.
+   * Defaults to 30 seconds.
+   */
+  readonly unreachableAfter?: Duration.Input | undefined
+  /**
    * The user whose saved workflows to read, on a ComfyUI started with
    * `--multi-user`: an id from its user list. Sent as the `comfy-user` header
    * with every request; ComfyUI reads it only for user data, and ignores it
@@ -89,6 +107,10 @@ export class ComfyConnection extends Context.Service<
      * open the socket.
      */
     readonly connects: Effect.Effect<number>
+    /** How long a stream following a prompt waits for an event before it reads the history. */
+    readonly checkAfter: Duration.Duration
+    /** How long a stream following a prompt goes without hearing from ComfyUI before it fails. */
+    readonly unreachableAfter: Duration.Duration
   }
 >()("effect-comfy/ComfyConnection") {}
 
@@ -107,6 +129,11 @@ const defaultConnectTimeout = Duration.seconds(10)
 const defaultReconnect = Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]).pipe(
   Schedule.jittered
 )
+
+// The defaults of `checkAfter` and `unreachableAfter`. A check is one small
+// GET; half a minute rides out a proxy or tunnel reconnecting.
+const defaultCheckAfter = Duration.seconds(5)
+const defaultUnreachableAfter = Duration.seconds(30)
 
 /**
  * @since 0.0.0
@@ -181,6 +208,14 @@ export const layer = (
         return subscription
       })
 
-      return ComfyConnection.of({ baseUrl: options.baseUrl, clientId, http, events, connects: Ref.get(connects) })
+      return ComfyConnection.of({
+        baseUrl: options.baseUrl,
+        clientId,
+        http,
+        events,
+        connects: Ref.get(connects),
+        checkAfter: Duration.fromInputUnsafe(options.checkAfter ?? defaultCheckAfter),
+        unreachableAfter: Duration.fromInputUnsafe(options.unreachableAfter ?? defaultUnreachableAfter)
+      })
     })
   )

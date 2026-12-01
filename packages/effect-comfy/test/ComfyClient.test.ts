@@ -461,6 +461,23 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       assert.deepStrictEqual(yield* posted("/queue"), [])
     }).pipe(Effect.scoped)
   )
+
+  it.effect("follows the prompt ComfyUI already has with its id instead of queueing it again", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const promptId = yield* ComfySchema.randomPromptId
+      const entry = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
+      const run = yield* inBackground(comfy("Run", { workflow: workflow("Waits"), promptId }))
+      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make(entry))
+      yield* fake.release
+      assert.strictEqual(tags(yield* Queue.collect(run)).at(-1), "Succeeded")
+      // Once the prompt finished, the same id ends at once, with how it ended.
+      const again = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Waits"), promptId }))
+      assert.deepStrictEqual(tags(again), ["Succeeded"])
+      assert.lengthOf(yield* posted("/prompt"), 1)
+    }).pipe(Effect.scoped)
+  )
 })
 
 // A client of the fake over a network the test cuts and restores. While the
@@ -511,6 +528,9 @@ const cuttable = Effect.gen(function* () {
 // The client in `Env` watches the prompts from its own connection, which the
 // test never cuts. The test clock moves only when a test moves it.
 layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
+  const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+  const down = { http: false, sockets: false }
+
   it.effect("ends when its socket drops while the prompt finishes, once the socket is back", () =>
     Effect.gen(function* () {
       const comfy = yield* client
@@ -525,11 +545,61 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       yield* fake.release
       yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
       yield* network.reach({ http: true, sockets: true })
-      // The socket tries again within a second.
+      // The socket is back within a second, too soon for a check without events.
       yield* TestClock.adjust("1 second")
       assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
       assert.deepStrictEqual(yield* posted("/interrupt"), [])
       assert.deepStrictEqual(yield* posted("/queue"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ends with its socket down, reading the history when no event comes, through a read left unanswered", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      yield* network.reach(down)
+      yield* fake.dropSockets
+      // No event for 5 seconds: the history is read, and the read is refused.
+      yield* TestClock.adjust("5 seconds")
+      yield* network.reach({ http: true, sockets: false })
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      // The next read finds the prompt finished, though the socket is still down.
+      yield* TestClock.adjust("5 seconds")
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
+      assert.deepStrictEqual(yield* network.refused, [`/history/${promptId}`])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails when ComfyUI has not answered for 30 seconds, and leaves the prompt to a run with the same id", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const first = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(first)
+      yield* network.reach(down)
+      yield* fake.dropSockets
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* Effect.flip(Queue.collect(first)), unreachable)
+      // It only read the history: it did not try to cancel the prompt.
+      assert.deepStrictEqual(Array.dedupe(yield* network.refused), [`/history/${promptId}`])
+
+      yield* network.reach({ http: true, sockets: true })
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      const second = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      // The socket tries again.
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(tags(yield* Queue.collect(second)), ["Succeeded"])
+      assert.lengthOf(yield* posted("/prompt"), 1)
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
     }).pipe(Effect.scoped)
   )
 })

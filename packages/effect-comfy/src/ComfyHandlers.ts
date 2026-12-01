@@ -8,8 +8,12 @@
  *
  * Queueing is safe to retry: a workflow sent with a prompt id (the caller's,
  * or a fresh UUID) is queued once, even when the answer to `POST /prompt` is
- * lost. `Run`, `RunTemplate` and `WatchPrompt` end when ComfyUI's history
- * says the prompt finished, also when its events were missed.
+ * lost, and a `Run` with the id of a prompt ComfyUI already has follows that
+ * prompt. `Run`, `RunTemplate` and `WatchPrompt` end when ComfyUI's history
+ * says the prompt finished, also when its events were missed or the socket
+ * stays down. They fail with a `ComfyRequestError` once ComfyUI has not
+ * answered for the connection's `unreachableAfter`, and a `Run` then leaves
+ * its prompt on the server.
  *
  * @since 0.0.0
  */

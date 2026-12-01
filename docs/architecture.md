@@ -165,11 +165,13 @@ How the handlers do it:
 - `ComfyConnection` owns one WebSocket (`effect/socket`) per client id, opened on first use. It
   decodes frames with `Schema`, publishes them on a `PubSub`, and reconnects with backoff (100 ms
   doubling, at most 5 s), publishing `Connected` each time. The `connectTimeout` and `reconnect`
-  options of `ComfyConnection.layer` change both.
+  options of `ComfyConnection.layer` change both; `checkAfter` and `unreachableAfter` set how a
+  stream following a prompt checks on it (below).
 - Each retry has one owner: `ComfyConnection` reconnects the socket, queueing posts again only
-  after a lost answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing the
-  calls made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries, so
-  a caller that wraps a call in `Effect.retry` owns that retry.
+  after a lost answer (below), a stream following a prompt reads its history again while ComfyUI
+  does not answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing the calls
+  made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries, so a
+  caller that wraps a call in `Effect.retry` owns that retry.
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
@@ -179,7 +181,10 @@ How the handlers do it:
   proxy's, say) can name ComfyUI's address.
 - `Run` owns the prompt it queues: when its stream stops before the prompt ends, a finalizer
   takes the prompt off the queue (`POST /queue` with `delete`) or, once it runs, interrupts it
-  (`POST /interrupt` with its `prompt_id`). `WatchPrompt` leaves the prompt alone.
+  (`POST /interrupt` with its `prompt_id`). The exception is a stream that failed because ComfyUI
+  stopped answering: its prompt is left on the server for a retry, a `Run` with the same id, which
+  follows the prompt ComfyUI has instead of queueing it again. `WatchPrompt` leaves the prompt
+  alone.
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
@@ -187,13 +192,20 @@ How the handlers do it:
   checking the queue and the history for that id: the workflow is queued once. A caller's own
   prompt id is looked up the same way before the first POST, since ComfyUI queues an id it already
   has again; a caller that retries with the same id gets the prompt it queued before.
-- Events are read in batches. `executing` with no node (the end of a prompt), a reconnect, and,
-  for prompts another client queued, a `status` message lead to a `/history/{id}` check, which is
-  how `WatchPrompt` learns that a prompt it cannot see the events of has finished.
+- Events are read in batches, through a `Queue` (`Stream.toQueue`): a take that times out
+  consumes nothing, where one from the `PubSub` subscription would lose what it had taken.
+  `executing` with no node (the end of a prompt) leads to a `/history/{id}` check. A reconnect,
+  and, for prompts another client queued, a `status` message, lead to one check after the rest of
+  their batch, which is how `WatchPrompt` learns that a prompt it cannot see the events of has
+  finished. A stream that gets no event for `checkAfter` (5 s) checks as well, so a prompt still
+  ends while the socket is down.
+- A check that ComfyUI does not answer, or answers with a status that means try later (408, 429,
+  500, 502, 503, 504, as `HttpClient.isTransientError` decides), is let go until nothing has been
+  heard from ComfyUI, by event or answer, for `unreachableAfter` (30 s). The stream then fails
+  with that check's `ComfyRequestError`, so a caller can retry, give up or report it; any other
+  failed check fails the stream at once.
 - Binary previews of type 1 carry no prompt id and are given to the prompt that is executing; type
   4 previews carry it.
-- Not done: interrupting a `Run` stream does not call `POST /interrupt`; ending the stream only
-  stops following the prompt.
 
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
 one JSON line per event; MCP sends each event as a progress notification and returns
@@ -378,8 +390,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   sending ComfyUI's WebSocket messages in ComfyUI's order and shapes, and serving the host at
   `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
-  previews, a prompt another client queued), the reconnect, and the host with and without the
-  token.
+  previews, a prompt another client queued, a run of a prompt ComfyUI already has), the
+  reconnect, runs over a network the test cuts (a socket that drops while the prompt finishes,
+  one that stays down, a ComfyUI that stops answering), and the host with and without the token.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
   `serve` without a token and with one, `mcp` over stdio, and `Cli.layer` both ways.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
