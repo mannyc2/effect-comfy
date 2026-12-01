@@ -19,7 +19,13 @@
  *   (and succeeds) or ComfyUI is asked to interrupt it.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400. The fake
  *   checks nothing else about a prompt.
+ * - `DropsRequest`: the `ComfyConnection` that `layer` provides loses the
+ *   `POST /prompt` request the first time, as a dropped connection does.
+ * - `DropsReply`: that connection queues the prompt, then loses the reply.
  * - anything else: the prompt succeeds.
+ *
+ * Only a node's `class_type` counts: the same words in an input, a title or a
+ * file name change nothing.
  *
  * `POST /interrupt` interrupts the running prompt (only the one named, when
  * the body names one, as ComfyUI does), and `POST /queue` deletes pending
@@ -251,7 +257,8 @@ interface Job {
   readonly promptId: string
   readonly clientId: string | undefined
   readonly prompt: unknown
-  readonly text: string
+  /** The class types of the prompt's nodes, which pick what the prompt does. */
+  readonly classes: HashSet.HashSet<string>
   /** What ComfyUI adds to the data of each of the prompt's messages. */
   readonly workflow: Readonly<Record<string, unknown>>
 }
@@ -276,6 +283,21 @@ const PromptBody = Schema.Struct({
 })
 
 const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+const decodeNode = Schema.decodeUnknownResult(Schema.Struct({ class_type: Schema.String }))
+
+// The class types of a prompt's nodes. A node without one has none; the fake
+// checks nothing else about a prompt.
+const classTypes = (prompt: unknown): HashSet.HashSet<string> =>
+  HashSet.fromIterable(
+    Array.filterMap(
+      Option.match(decodeObject(prompt), { onNone: () => [], onSome: (nodes) => Record.values(nodes) }),
+      (node) => Result.map(decodeNode(node), (decoded) => decoded.class_type)
+    )
+  )
+
+// A request body that queues a prompt, for the fake's faulty client.
+const decodePromptRequest = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ prompt: Schema.Unknown })))
+
 const decodeWorkflowId = Schema.decodeUnknownOption(
   Schema.Struct({
     extra_pnginfo: Schema.Struct({ workflow: Schema.Struct({ id: Schema.NonEmptyString }) })
@@ -396,7 +418,7 @@ const FakeLayer = Layer.effectContext(
 
     // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
     const runJob = Effect.fnUntraced(function* (job: Job) {
-      if (String.includes("Waits")(job.text)) {
+      if (HashSet.has(job.classes, "Waits")) {
         yield* released.await
       }
       // A prompt deleted from the queue while it waited does not run.
@@ -470,7 +492,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("executing", { node: "3", display_node: "3", prompt_id: promptId })
       yield* nodeState(0, 1)
 
-      if (String.includes("Fails")(job.text)) {
+      if (HashSet.has(job.classes, "Fails")) {
         yield* record("execution_error", {
           prompt_id: promptId,
           node_id: "3",
@@ -489,7 +511,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
       yield* nodeState(1, 2)
 
-      if (String.includes("Interrupted")(job.text) || (String.includes("Busy")(job.text) && (yield* busy))) {
+      if (HashSet.has(job.classes, "Interrupted") || (HashSet.has(job.classes, "Busy") && (yield* busy))) {
         yield* record("execution_interrupted", {
           prompt_id: promptId,
           node_id: "3",
@@ -555,22 +577,26 @@ const recordUser = Effect.gen(function* () {
   yield* Ref.update(fake.users, (all) => [...all, request.headers["comfy-user"] ?? ""])
 })
 
-// `GET /v2/userdata?path=workflows`: every file and folder under it, with
-// paths relative to the user's folder.
+// `GET /v2/userdata?path=workflows`: every file and folder under it, each
+// once, with paths relative to the user's folder.
 const listing = (files: Readonly<Record<string, unknown>>) =>
-  Array.flatMap(
-    Array.filter(Record.keys(files), (path) => String.startsWith("workflows/")(path)),
-    (path: string) => {
-      const [folders, name] = Array.unappend(String.split(path, "/"))
-      return [
-        ...Array.map(Array.drop(folders, 1), (folder) => ({
-          name: folder,
-          path: `workflows/${folder}`,
-          type: "directory"
-        })),
-        { name, path, type: "file", size: 100, modified: savedAt }
-      ]
-    }
+  Array.dedupeWith(
+    Array.flatMap(
+      Array.filter(Record.keys(files), (path) => String.startsWith("workflows/")(path)),
+      (path: string) => {
+        const [folders, name] = Array.unappend(String.split(path, "/"))
+        return [
+          // Each folder by its path from the user's folder: `workflows/a/b`.
+          ...Array.map(Array.drop(folders, 1), (folder, i) => ({
+            name: folder,
+            path: Array.join(Array.take(folders, i + 2), "/"),
+            type: "directory"
+          })),
+          { name, path, type: "file", size: 100, modified: savedAt }
+        ]
+      }
+    ),
+    (a: { readonly path: string }, b: { readonly path: string }) => a.path === b.path
   )
 
 // A file's details, as `full_info=true` asks for, `modified` in milliseconds.
@@ -595,6 +621,15 @@ const forbidden = empty(403)
 
 // Whether to answer a write with the file's details, or only its path.
 const fullInfo = Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.full_info === "true")
+
+// `max_items`, as Python's `int()` reads it: an integer, maybe signed and
+// padded with spaces.
+const decodeMaxItems = Schema.decodeUnknownOption(
+  Schema.String.check(Schema.isPattern(/^\s*[+-]?[0-9]+\s*$/u)).pipe(
+    Schema.decodeTo(Schema.FiniteFromString),
+    Schema.decodeTo(Schema.Int)
+  )
+)
 
 // ComfyUI overwrites unless told `overwrite=false`.
 const overwrites = Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.overwrite !== "false")
@@ -826,7 +861,8 @@ const Routes = Layer.mergeAll(
       const posted = yield* Effect.orDie(decodeJson(text))
       const body = yield* Effect.orDie(Schema.decodeUnknownEffect(PromptBody)(posted))
       yield* Ref.update(fake.posts, (all) => [...all, { path: "/prompt", body: posted }])
-      if (String.includes("BadNode")(text)) {
+      const classes = classTypes(body.prompt)
+      if (HashSet.has(classes, "BadNode")) {
         return json(
           {
             error: {
@@ -852,7 +888,7 @@ const Routes = Layer.mergeAll(
         promptId: body.prompt_id ?? "generated-by-server",
         clientId: body.client_id,
         prompt: body.prompt,
-        text,
+        classes,
         workflow: workflowMetadata(body)
       }
       const remaining = remainingIn(
@@ -937,8 +973,16 @@ const Routes = Layer.mergeAll(
       const state = yield* FakeState
       const params = yield* HttpServerRequest.ParsedSearchParams
       const history = Record.toEntries((yield* Ref.get(state.prompts)).history)
-      const max = Predicate.isString(params.max_items) ? Number(params.max_items) : history.length
-      return json(Record.fromEntries(Array.takeRight(history, max)))
+      if (!Predicate.isString(params.max_items)) {
+        return json(Record.fromEntries(history))
+      }
+      // ComfyUI reads it with Python's `int()`, which raises on anything else,
+      // so aiohttp answers its plain 500.
+      return Option.match(decodeMaxItems(params.max_items), {
+        onNone: () =>
+          HttpServerResponse.text("500 Internal Server Error\n\nServer got itself in trouble", { status: 500 }),
+        onSome: (max) => json(Record.fromEntries(Array.takeRight(history, max)))
+      })
     })
   ),
   HttpRouter.add(
@@ -1047,8 +1091,9 @@ const Routes = Layer.mergeAll(
   )
 )
 
-// Fails the way a dropped connection does: `DropsRequest` before the prompt
-// reaches the server (the first time only), `DropsReply` after it was queued.
+// Fails the way a dropped connection does, for a request that queues a prompt
+// with a `DropsRequest` node before it reaches the server (the first time
+// only), or with a `DropsReply` node after it was queued.
 const FaultyHttpClient = Layer.effect(
   HttpClient.HttpClient,
   Effect.gen(function* () {
@@ -1058,14 +1103,18 @@ const FaultyHttpClient = Layer.effect(
       Effect.gen(function* () {
         const body = request.body
         const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
+        const classes = Option.match(decodePromptRequest(text), {
+          onNone: () => HashSet.empty<string>(),
+          onSome: (queued) => classTypes(queued.prompt)
+        })
         const transportError = new HttpClientError.HttpClientError({
           reason: new HttpClientError.TransportError({ request, description: "connection reset" })
         })
-        if (String.includes("DropsRequest")(text) && !(yield* Ref.getAndSet(dropped, true))) {
+        if (HashSet.has(classes, "DropsRequest") && !(yield* Ref.getAndSet(dropped, true))) {
           return yield* transportError
         }
         const response = yield* client.execute(request)
-        if (String.includes("DropsReply")(text)) {
+        if (HashSet.has(classes, "DropsReply")) {
           return yield* transportError
         }
         return response

@@ -126,18 +126,28 @@ const Ends = Schema.Struct({
 })
 const isEnd = Schema.is(Ends)
 
+const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
 /**
- * The fake decides how a prompt ends from words in its body (`Fails`,
- * `Interrupted`); the client id carries them here.
+ * The fake decides how a prompt ends from the class types in it (`Fails`,
+ * `Interrupted`); a node of that class, added to the recorded prompt, carries
+ * them here.
  */
 const endings: Readonly<Record<string, string>> = {
-  success: "",
-  cached: "",
-  error: "-Fails",
-  interrupt: "-Interrupted"
+  error: "Fails",
+  interrupt: "Interrupted"
 }
 
-const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+// The recorded prompt, with a node whose class makes the fake end it as
+// ComfyUI did.
+const withEnding = (prompt: unknown, scenario: string): unknown =>
+  Option.match(Record.get(endings, scenario), {
+    onNone: () => prompt,
+    onSome: (classType) => ({
+      ...Option.getOrElse(decodeObject(prompt), () => ({})),
+      ending: { class_type: classType, inputs: {} }
+    })
+  })
 
 // What the scenario first sent to `POST /prompt`, with the editor workflow
 // and anything else the recorder sent beside the prompt.
@@ -160,7 +170,7 @@ const firstQueued = (transcript: Recording.Transcript): Readonly<Record<string, 
 const runOnFake = Effect.fnUntraced(
   function* (transcript: Recording.Transcript, base: URL) {
     const promptId = `fake-${transcript.scenario}`
-    const clientId = `conformance${Option.getOrElse(Record.get(endings, transcript.scenario), () => "")}`
+    const clientId = "conformance"
     const url = new URL(`/ws?clientId=${clientId}`, base)
     url.protocol = "ws:"
     const socket = yield* Socket.makeWebSocket(url.href)
@@ -182,10 +192,12 @@ const runOnFake = Effect.fnUntraced(
     )
     yield* Deferred.await(greeted)
     const client = yield* HttpClient.HttpClient
+    const queued = firstQueued(transcript)
     yield* Effect.orDie(
       client.execute(
         HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(new URL("/prompt", base)), {
-          ...firstQueued(transcript),
+          ...queued,
+          prompt: withEnding(queued.prompt, transcript.scenario),
           prompt_id: promptId,
           client_id: clientId
         })
