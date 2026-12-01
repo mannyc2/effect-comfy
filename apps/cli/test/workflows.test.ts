@@ -41,6 +41,10 @@ layer(NodeServices.layer)("workflow references", (it) => {
       assert.isTrue(Predicate.isTagged(saved, "SchemaError"))
       const gallery = yield* Effect.flip(read("gallery:/basic"))
       assert.isTrue(Predicate.isTagged(gallery, "SchemaError"))
+      const emptyPath = yield* Effect.flip(read("saved:"))
+      assert.isTrue(Predicate.isTagged(emptyPath, "SchemaError"))
+      const emptyName = yield* Effect.flip(read("gallery:basic/"))
+      assert.isTrue(Predicate.isTagged(emptyName, "SchemaError"))
     })
   )
 

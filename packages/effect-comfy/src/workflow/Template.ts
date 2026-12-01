@@ -24,6 +24,7 @@ import { Array, Brand, Effect, Option, Order, Predicate, Random, Record, Result,
 import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Closest from "./internal/closest.ts"
+import * as DecimalText from "./internal/decimalText.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
@@ -236,7 +237,9 @@ const MAX_LISTED_CHOICES = 10
  * - `NotSettable`: the input is connected to another node, takes a
  *   connection rather than a value, or is a DynamicCombo, whose option a
  *   template cannot switch yet.
- * - `BadValue`: the value fails the input's checks.
+ * - `BadValue`: the value fails the input's checks. For text given to an `Int`
+ *   or `Float`, the message says why it reads as no number: `Expected a
+ *   decimal number, got "0x10"`.
  * - `UnknownChoice`: the value is not in the input's choice list (such as a
  *   model file the server does not have); `choices` holds the choices nearest
  *   to it, all of them when none is near and there are few, or how many
@@ -455,6 +458,19 @@ const choicesFor = (value: NodeSpec.Choice, options: ReadonlyArray<NodeSpec.Choi
     }
   )
 
+const isNumberInput = NodeSpec.InputSpec.isAnyOf(["Int", "Float"])
+
+// The message for a value that fails its input. Text given for a number, as
+// `valuesFromText` leaves text that reads as no number, says why it does not
+// read as one (`0x10` is not decimal) rather than only that it is no number.
+const messageFor = (parameter: Parameter, value: unknown, message: string): string =>
+  isNumberInput(parameter.spec) && Predicate.isString(value)
+    ? Result.match(DecimalText.decode(value), {
+        onFailure: (error) => `${error.message}, got "${value}"`,
+        onSuccess: () => message
+      })
+    : message
+
 // Why a value fails its input: missing from a combo's choice list, with the
 // choices to offer instead, or failing another check. (A DynamicCombo, the other
 // input with a choice list, is never a parameter.)
@@ -466,7 +482,7 @@ const badValue = (parameter: Parameter, name: string, value: unknown, message: s
         value,
         choices: choicesFor(value, parameter.spec.options)
       })
-    : Problem.cases.BadValue.make({ name, address: parameter.address, message })
+    : Problem.cases.BadValue.make({ name, address: parameter.address, message: messageFor(parameter, value, message) })
 
 const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, Problem> =>
   Option.match(NodeSpec.valueSchema(parameter.spec), {

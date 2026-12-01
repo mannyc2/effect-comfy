@@ -18,21 +18,33 @@ export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]
 export const MAX_TOOL_NAME = 64
 
 /**
- * What is wrong with the tool names of `names` (procedure tags or template
- * names): an empty name, a name too long, or two names that become one tool.
+ * What a tool is named after: a procedure tag or a template name, and the
+ * problem to report when it is empty, which names what the tool comes from.
  */
-export const toolNameProblems = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const tools = Array.map(names, (name) => ({ name, tool: toolName(name) }))
+export interface Named {
+  readonly name: string
+  readonly ifEmpty: string
+}
+
+/**
+ * What is wrong with the tool names of `names`: an empty name, a name too
+ * long, or two names that become one tool. An empty name is reported once,
+ * with its own problem, and not again as a clash.
+ */
+export const toolNameProblems = (names: ReadonlyArray<Named>): ReadonlyArray<string> => {
+  const [named, empty] = Array.partition(names, ({ ifEmpty, name }) => {
+    const tool = toolName(name)
+    return String.isEmpty(tool) ? Result.fail(ifEmpty) : Result.succeed({ name, tool })
+  })
   return [
-    ...Array.filterMap(tools, ({ tool }) =>
-      String.isEmpty(tool)
-        ? Result.succeed("a tool name is empty")
-        : tool.length > MAX_TOOL_NAME
-          ? Result.succeed(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
-          : Result.failVoid
+    ...empty,
+    ...Array.filterMap(named, ({ tool }) =>
+      tool.length > MAX_TOOL_NAME
+        ? Result.succeed(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
+        : Result.failVoid
     ),
     ...clashes(
-      tools,
+      named,
       ({ tool }) => tool,
       (earlier, later, tool) => `"${earlier.name}" and "${later.name}" would both be the tool ${tool}`
     )

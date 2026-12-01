@@ -143,7 +143,15 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
   Layer.unwrap(
     Effect.gen(function* () {
       const { selected, problems: unknown } = exposed(procedures(group), options.expose)
-      const problems = [...unknown, ...toolNameProblems(Array.map(selected, (procedure) => procedure.tag))]
+      const problems = [
+        ...unknown,
+        ...toolNameProblems(
+          Array.map(selected, (procedure) => ({
+            name: procedure.tag,
+            ifEmpty: "a procedure's tag is empty, and its tool is named after its tag"
+          }))
+        )
+      ]
       if (Array.isArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }

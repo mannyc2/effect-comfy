@@ -12,8 +12,9 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
+import * as DecimalText from "./internal/decimalText.ts"
 
 // -----------------------------------------------------------------------------
 // Definitions
@@ -544,15 +545,7 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  */
 export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))
 
-// Decimal text only: `Number()`, behind `FiniteFromString`, also reads `0x10`,
-// `0b11`, `0o7`, padded text such as ` 12 ` and the empty string.
-const DecimalText = Schema.String.check(
-  Schema.isPattern(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u, { expected: "a decimal number" })
-)
-
-const finiteFromText = Schema.decodeUnknownOption(DecimalText.pipe(Schema.decodeTo(Schema.FiniteFromString)))
-
-const numberFromText = (text: string): unknown => Option.getOrElse(finiteFromText(text), () => text)
+const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
 
 const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
 
