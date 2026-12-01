@@ -32,6 +32,9 @@ bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, for Graph.build
+bun run comfy convert workflow.json --out workflow.api.json  # editor format to API format
+bun run comfy get-object-info > object_info.json # save the server's node list...
+bun run comfy codegen --out src/nodes.ts --check --object-info object_info.json  # ...and use it offline
 bun run comfy mcp                                # MCP tools over stdio
 bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
 COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:8189/rpc
@@ -42,6 +45,11 @@ user whose saved workflows to read on a server started with `--multi-user`. With
 `COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
 `serve` needs `COMFY_HOST_TOKEN` too (for example `export COMFY_HOST_TOKEN=$(openssl rand -base64 32)`),
 and never prints it.
+
+`codegen` and `convert` need only the server's node list. Given `--object-info` and a list saved with
+`comfy get-object-info > object_info.json`, they call no server, so they run in CI or a build step
+with no ComfyUI. A node list read from a file does not say which ComfyUI it came from, so `codegen`
+records no version then.
 
 ## Development
 

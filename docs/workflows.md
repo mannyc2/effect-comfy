@@ -398,6 +398,8 @@ COMFYUI_URL=http://gpu:8188 comfy codegen --out src/comfy-nodes.ts
 comfy codegen --out src/comfy-nodes.ts --check        # fail if the server's nodes changed
 comfy codegen --out src/comfy-nodes.ts --module nodes --module comfyui-kjnodes
 comfy codegen --out test/nodes.ts --import ../src/graph/index.ts   # where `Graph` comes from
+comfy get-object-info > object_info.json                   # save the node list once
+comfy codegen --out src/comfy-nodes.ts --check --object-info object_info.json   # then no server
 ```
 
 It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
@@ -406,6 +408,11 @@ class, in plain data, with the class's description and each input's tooltip as d
 an editor shows them on hover. The module is generated code the caller commits. `--module` keeps the classes
 of the `python_module`s named: an exact name (`nodes`), a dotted prefix (`comfy_extras`), or a
 custom node package's folder (`comfyui-kjnodes` for `custom_nodes.comfyui-kjnodes`).
+With `--object-info <file>` it reads a saved `/object_info` body instead and calls no server, so CI
+can check the module against a node list committed beside it; the module then records no ComfyUI
+version. `comfy convert <workflow> [--object-info <file>] [--out <file>]` does the same for editor
+conversion: `EditorWorkflow.toApi` with the classes from the file, or from `GetObjectInfo` for just
+the classes the workflow uses.
 
 ```ts
 // generated

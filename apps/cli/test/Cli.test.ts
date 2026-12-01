@@ -31,7 +31,8 @@ import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy, Samples } from "effect-comfy/testing"
-import { ApiWorkflow, Template } from "effect-comfy/workflow"
+import { NodeCodegen } from "effect-comfy/graph"
+import { ApiWorkflow, EditorWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
 import { missingToken } from "../src/commands/serve.ts"
 
@@ -117,6 +118,24 @@ const queuedInputs = (node: string) =>
 const stdoutLines = Effect.map(TestConsole.logLines, (lines) => Array.filter(lines, (line) => Predicate.isString(line)))
 const stderrLines = Effect.map(TestConsole.errorLines, (lines) =>
   Array.filter(lines, (line) => Predicate.isString(line))
+)
+
+// A client for a ComfyUI that is not there: any call it makes fails.
+const Unreachable = ComfyClient.layer({ baseUrl: new URL("http://127.0.0.1:1") }).pipe(
+  Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
+)
+
+/** Runs `comfy` with the client above, so any call to ComfyUI fails. */
+const offline = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+  const context = yield* Layer.build(Unreachable)
+  return yield* comfy(args).pipe(
+    Effect.provideService(ComfyClient.ComfyClient, Context.get(context, ComfyClient.ComfyClient))
+  )
+})
+
+const ApiJson = Schema.fromJsonString(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+const parseConversionFailed = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(EditorWorkflow.ConversionFailed))
 )
 
 /** Waits, on the real clock, until a line on stderr matches. */
@@ -353,6 +372,70 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")),
         `${out} is out of date (changed: KSampler; new on the server: ExampleDynamic, ImageScaleBy); run comfy codegen again`
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("codegen and convert read a node list saved with get-object-info, and call no server", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      yield* comfy(["get-object-info"])
+      const saved = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
+      const { file } = yield* writeFiles({
+        "object_info.json": saved,
+        "txt2img.json": yield* toJson(Samples.txt2imgEditor)
+      })
+      yield* comfy(["codegen", "--out", file("live.ts")])
+      yield* comfy(["convert", file("txt2img.json")])
+      const live = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
+
+      // Without the saved list, the same command needs the server.
+      yield* Effect.flip(offline(["codegen", "--out", file("saved.ts")]))
+      yield* offline(["codegen", "--out", file("saved.ts"), "--object-info", file("object_info.json")])
+      yield* offline(["codegen", "--out", file("live.ts"), "--check", "--object-info", file("object_info.json")])
+      yield* offline(["convert", file("txt2img.json"), "--object-info", file("object_info.json")])
+      yield* offline([
+        "convert",
+        file("txt2img.json"),
+        "--object-info",
+        file("object_info.json"),
+        "--out",
+        file("txt2img.api.json")
+      ])
+
+      const fromServer = yield* fs.readFileString(file("live.ts"))
+      const fromFile = yield* fs.readFileString(file("saved.ts"))
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(fromFile), NodeCodegen.recordedHashes(fromServer))
+      assert.include(fromFile, 'export const KSampler = Graph.node("KSampler", {')
+      assert.notInclude(fromFile, "comfyui:")
+      assert.include(
+        yield* stderrLines,
+        `${file("live.ts")} matches the ${Record.size(Option.getOrElse(NodeCodegen.recordedHashes(fromServer), () => ({})))} node classes in the saved node list`
+      )
+      const converted = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
+      assert.strictEqual(converted, live)
+      assert.strictEqual(yield* fs.readFileString(file("txt2img.api.json")), live)
+      const api = yield* Schema.decodeEffect(ApiJson)(live)
+      assert.strictEqual(api["6"]?.inputs["text"], "a cat in a hat")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("convert prints every class the saved node list lacks, and passes the API format through", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({
+        "object_info.json": yield* toJson(Samples.objectInfo),
+        "made-up.json": yield* toJson({ version: 0.4, nodes: [{ id: 1, type: "MadeUp", mode: 0 }], links: [] }),
+        "api.json": yield* toJson(Samples.txt2img)
+      })
+      const error = yield* Effect.flip(
+        offline(["convert", file("made-up.json"), "--object-info", file("object_info.json")])
+      )
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const printed = yield* parseConversionFailed(Array.join(yield* stderrLines, "\n"))
+      assert.match(EditorWorkflow.describeProblem(printed.problems[0]), /MadeUp/)
+
+      yield* offline(["convert", file("api.json"), "--object-info", file("object_info.json")])
+      const passed = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
+      assert.deepStrictEqual(yield* Schema.decodeEffect(ApiJson)(passed), Samples.txt2img)
     }).pipe(Effect.scoped)
   )
 
