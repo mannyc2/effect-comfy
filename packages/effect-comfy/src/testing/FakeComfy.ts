@@ -16,6 +16,13 @@
  * reads it, or else ComfyUI's count, negated when the body's `front` is true
  * (as Python takes truth), so that the prompt runs before the others.
  *
+ * One way it differs from ComfyUI: two pending prompts with the same number
+ * and the same id make ComfyUI fail, as its heap goes on to compare their
+ * workflows, which Python cannot order: `POST /prompt` answers 500, or the
+ * worker's thread stops and nothing runs again. The fake runs both instead.
+ * The client cannot send such a pair: it never sends a `number`, and ComfyUI
+ * gives each prompt a number of its own.
+ *
  * What a prompt does depends on the class types in its workflow:
  *
  * - `Fails`: a node raises (`execution_error`).
