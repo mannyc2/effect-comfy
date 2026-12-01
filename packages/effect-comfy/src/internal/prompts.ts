@@ -34,20 +34,23 @@
  * - Only a prompt the run posted is cancelled, and only from the post on:
  *   not one it found under the caller's id (another client's, or another
  *   run's), and not while it was still looking the id up.
- * - A stream that failed because ComfyUI stopped answering leaves its prompt
- *   on the server when the caller can find it again: by the caller's own id,
- *   or the id `Queued` reported. A `run` with that id follows it to its end.
+ * - A stream that failed because ComfyUI stopped answering, or stopped
+ *   because its caller went away (`CallerGone`), leaves its prompt on the
+ *   server when the caller can find it again: by the caller's own id, or the
+ *   id `Queued` reported. A `run` with that id follows it to its end.
  * - Otherwise the prompt is cancelled, so none is left that nobody can find.
  *
  * A prompt `watch` follows is left alone.
  */
 import {
   Array,
+  type Cause,
   Clock,
   Context,
   Data,
   Duration,
   Effect,
+  Exit,
   Layer,
   Option,
   Predicate,
@@ -118,6 +121,20 @@ export class Prompts extends Context.Service<
     readonly queueStatus: Stream.Stream<ComfyQueue, ComfyRequestError>
   }
 >()("effect-comfy/internal/Prompts") {}
+
+/**
+ * Whether a `run` stream stopped because its caller went away, not because
+ * the caller stopped it. Such a stop counts as ComfyUI going away does: the
+ * prompt is left when the caller can find it again. In this process nothing
+ * tells the two apart, so every stop is the caller's; `ComfyHost` provides
+ * one for its RPC server, which marks the interrupts its clients send.
+ */
+export const CallerGone = Context.Reference<(cause: Cause.Cause<unknown>) => boolean>(
+  "effect-comfy/internal/CallerGone",
+  {
+    defaultValue: () => () => false
+  }
+)
 
 // How long cancelling a prompt may take before it is given up, so a stream
 // over a ComfyUI that stopped answering still ends.
@@ -460,6 +477,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const subscription = yield* connection.events
           yield* drain(subscription)
           const promptId = running.promptId ?? (yield* newPromptId)
+          const callerGone = yield* CallerGone
           // Whether stopping the stream cancels the prompt: one this run
           // posted, from the post until the prompt is over.
           const cancels = yield* Ref.make(false)
@@ -476,9 +494,13 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
               yield* Ref.set(cancels, false)
             }
           })
-          yield* Effect.addFinalizer(() =>
-            Effect.flatMap(Ref.get(cancels), (cancelling) => (cancelling ? cancel(promptId) : Effect.void))
-          )
+          const stop = Effect.fnUntraced(function* (exit: Exit.Exit<unknown, unknown>) {
+            const gone = Exit.isFailure(exit) && callerGone(exit.cause)
+            if ((yield* Ref.get(cancels)) && !(gone && (yield* Ref.get(findable)))) {
+              yield* cancel(promptId)
+            }
+          })
+          yield* Effect.addFinalizer((exit) => stop(exit))
           const place = yield* placeOf(promptId, running, Ref.set(cancels, true)).pipe(
             Effect.tapError((error) => keepOn(error))
           )

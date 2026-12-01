@@ -15,7 +15,8 @@
  * `PromptNotFound` when it left the queue without finishing. They fail with
  * a `ComfyRequestError` once ComfyUI has not answered for the connection's
  * `unreachableAfter`; a `Run` then leaves its prompt on the server when the
- * caller can find it again. A `Run` cancels only a prompt it queued.
+ * caller can find it again, as it does when served by a `ComfyHost` whose
+ * caller's connection drops. A `Run` cancels only a prompt it queued.
  *
  * @since 0.0.0
  */

@@ -33,7 +33,13 @@ import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
-import { FakeComfyNode, refusedAddress, refusingHttpClient, UnreachableComfyHost } from "./FakeComfyNode.ts"
+import {
+  FakeComfyNode,
+  hostThrough,
+  refusedAddress,
+  refusingHttpClient,
+  UnreachableComfyHost
+} from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
 
 // Test fixtures only.
@@ -210,7 +216,8 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
 // before it reaches the fake; "silent" never answers it; "lost" passes it,
 // then drops the connection before the answer. `status` is a proxy's answer,
 // given after passing the request on when `reaches`; `passesAfter` passes it
-// once the effect is done.
+// once the effect is done; `answersAfter` passes it, then holds the answer
+// until the effect is done.
 type Route =
   | "passes"
   | "refused"
@@ -218,6 +225,7 @@ type Route =
   | "lost"
   | { readonly status: number; readonly reaches?: boolean }
   | { readonly passesAfter: Effect.Effect<unknown> }
+  | { readonly answersAfter: Effect.Effect<unknown> }
 
 interface Network {
   readonly http: Route | ((request: { readonly method: string; readonly path: string }) => Route)
@@ -227,26 +235,27 @@ interface Network {
 const up: Network = { http: "passes", sockets: true }
 const down: Network = { http: "refused", sockets: false }
 
-// A client of the fake over a network the test cuts and restores, with its
-// connection. The path of every request the network keeps from the fake or
-// its answer is kept; while the sockets are cut, every WebSocket is refused.
-// The socket tries again every second.
-const cuttable = Effect.gen(function* () {
-  const network = MutableRef.make(up)
-  const failed = MutableRef.make<ReadonlyArray<string>>([])
-  const { baseUrl } = yield* ComfyConnection.ComfyConnection
-  const http = yield* HttpClient.HttpClient
-  const webSocket = yield* Socket.WebSocketConstructor
-  const gated = HttpClient.make((request) =>
+// `http` behind a network that routes each request as `routes` says when it is
+// made. The path of every request it keeps from the fake or its answer is
+// added to `failed`.
+const gate = (
+  http: HttpClient.HttpClient,
+  routesNow: () => Network["http"],
+  failed: MutableRef.MutableRef<ReadonlyArray<string>>
+): HttpClient.HttpClient =>
+  HttpClient.make((request) =>
     Effect.suspend(() => {
       const path = new URL(request.url).pathname
-      const routes = MutableRef.get(network).http
+      const routes = routesNow()
       const route = Predicate.isFunction(routes) ? routes({ method: request.method, path }) : routes
       if (route === "passes") {
         return http.execute(request)
       }
       if (Predicate.isObject(route) && "passesAfter" in route) {
         return Effect.andThen(route.passesAfter, http.execute(request))
+      }
+      if (Predicate.isObject(route) && "answersAfter" in route) {
+        return Effect.tap(http.execute(request), () => route.answersAfter)
       }
       MutableRef.update(failed, (paths) => [...paths, path])
       const dropped = new HttpClientError.HttpClientError({
@@ -267,6 +276,18 @@ const cuttable = Effect.gen(function* () {
       return route.reaches === true ? Effect.andThen(http.execute(request), answer) : answer
     })
   )
+
+// A client of the fake over a network the test cuts and restores, with its
+// connection. The path of every request the network keeps from the fake or
+// its answer is kept; while the sockets are cut, every WebSocket is refused.
+// The socket tries again every second.
+const cuttable = Effect.gen(function* () {
+  const network = MutableRef.make(up)
+  const failed = MutableRef.make<ReadonlyArray<string>>([])
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const http = yield* HttpClient.HttpClient
+  const webSocket = yield* Socket.WebSocketConstructor
+  const gated = gate(http, () => MutableRef.get(network).http, failed)
   const context = yield* Layer.build(
     Layer.fresh(ComfyClient.layerFromConnection).pipe(
       Layer.provideMerge(ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") })),
@@ -1052,6 +1073,39 @@ const remote = (token: typeof FakeComfy.token | undefined) =>
     Effect.map(Context.get(ComfyClient.ComfyClient))
   )
 
+// A client of the host at `url` whose RPC sockets the test can close, as when
+// the network between them drops. It connects again for the calls after.
+const remoteToCut = (url: string) =>
+  Effect.gen(function* () {
+    const webSocket = yield* Socket.WebSocketConstructor
+    const sockets = MutableRef.make<ReadonlyArray<Socket.WebSocketLike>>([])
+    const context = yield* Layer.build(
+      ComfyClient.layerRemote({ url, token: FakeComfy.token }).pipe(
+        Layer.provide(
+          Layer.succeed(Socket.WebSocketConstructor, (address, options) => {
+            const socket = webSocket(address, options)
+            MutableRef.update(sockets, (all) => [...all, socket])
+            return socket
+          })
+        )
+      )
+    )
+    return {
+      comfy: Context.get(context, ComfyClient.ComfyClient),
+      cut: Effect.sync(() => {
+        for (const socket of MutableRef.get(sockets)) {
+          socket.close(4000, "cut")
+        }
+      })
+    }
+  })
+
+// A client of ComfyUI in this process, beside the host.
+const directClient = Effect.gen(function* () {
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  return Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl })), ComfyClient.ComfyClient)
+})
+
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
   it.effect("serves the procedures and streams to a remote client with the token", () =>
     Effect.gen(function* () {
@@ -1125,6 +1179,75 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const context = yield* Layer.build(ComfyClient.layer({ baseUrl }))
       const comfy = Context.get(context, ComfyClient.ComfyClient)
       assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the prompt of a run whose caller's socket drops, for a run with its id to follow", () =>
+    Effect.gen(function* () {
+      const { release } = yield* FakeComfy.Fake
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e01")
+      const first = yield* remoteToCut(yield* FakeComfy.hostUrl)
+      const events = yield* inBackground(first.comfy("Run", { workflow: workflow("Busy"), promptId }))
+      yield* Effect.repeat(Queue.take(events), { until: ComfySchema.RunEvent.guards.Started })
+      yield* first.cut
+      assert.deepStrictEqual(
+        yield* Effect.flip(Queue.collect(events)),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      const comfy = yield* remote(FakeComfy.token)
+      const retry = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const following = yield* Queue.take(retry)
+      yield* release
+      const rest = yield* Queue.collect(retry)
+      assert.deepStrictEqual(tags([following, ...rest]).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels the prompt of a run its caller stops, though the caller has its id", () =>
+    Effect.gen(function* () {
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e02")
+      const comfy = yield* remote(FakeComfy.token)
+      yield* Stream.runDrain(
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), ComfySchema.RunEvent.guards.Started)
+      )
+      const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
+      assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels the prompt of a run whose caller's socket drops before the caller has its id", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const reached = yield* Deferred.make<void>()
+      // ComfyUI queues the prompt, but the host never gets the answer.
+      const holdsQueued = gate(
+        http,
+        () =>
+          ({ method, path }) =>
+            method === "POST" && path === "/prompt"
+              ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+              : "passes",
+        MutableRef.make<ReadonlyArray<string>>([])
+      )
+      const host = yield* Layer.build(
+        hostThrough(
+          ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, holdsQueued)))
+        )
+      )
+      const caller = yield* remoteToCut(yield* Effect.provide(FakeComfy.hostUrl, host))
+      const events = yield* inBackground(caller.comfy("Run", { workflow: workflow("Busy") }))
+      yield* Deferred.await(reached)
+      yield* caller.cut
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Queue.collect(events))))
+      const [promptId] = yield* postedIds
+      assert.isDefined(promptId)
+      if (promptId !== undefined) {
+        const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
+        assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+      }
     }).pipe(Effect.scoped)
   )
 })

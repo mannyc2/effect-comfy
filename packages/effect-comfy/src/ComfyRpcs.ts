@@ -329,7 +329,10 @@ const queueing = {
  * because ComfyUI stopped answering leaves its prompt on the server when the
  * caller can find it again, by its own `promptId` or the one `Queued`
  * reported, so a `Run` with that id can follow it to its end; without either,
- * the prompt is cancelled. A prompt that leaves the queue without finishing
+ * the prompt is cancelled. Through a `ComfyHost`, a call whose connection to
+ * the host drops, or that the host stops as it shuts down, counts as one
+ * whose ComfyUI stopped answering; a call the client stops cancels as in
+ * process. A prompt that leaves the queue without finishing
  * (another client took it off, or ComfyUI restarted) fails the stream with
  * `PromptNotFound`.
  *

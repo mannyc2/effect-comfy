@@ -188,6 +188,13 @@ How the handlers do it:
   leaves its prompt on the server only when the caller can find it again, by the caller's own id
   or the id `Queued` reported: a `Run` with that id follows it to its end. Otherwise the prompt is
   cancelled, so none is left that nobody can find. `WatchPrompt` leaves the prompt alone.
+- Served by a `ComfyHost`, a `Run` whose caller's connection drops, or that the host stops as it
+  shuts down, is treated as one whose ComfyUI stopped answering: its prompt is left when the
+  caller can find it again, and cancelled otherwise. `RpcServer` interrupts the request fiber in
+  each case, and marks only an interrupt the client sent (the caller stopped its stream) with
+  `RpcSchema.ClientAbort`, which cancels as in process. The host provides that test to the
+  handlers as a reference (`CallerGone`); in process nothing tells the two apart, so every
+  interrupt cancels.
 - ComfyUI sends a prompt's events only to the socket whose client id queued it, so `Run` sends the
   connection's client id with `POST /prompt`. It subscribes and drops stale events _before_ the
   POST, so no event of the new prompt is lost and none of an older one is mistaken for it.
@@ -259,7 +266,8 @@ The contract decides the operations; the client keeps its plain service API.
     only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
-  behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`).
+  behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`). A `Run` whose caller's connection
+  drops keeps its prompt when the caller can find it again (above).
 - `RpcCli` (`effect-comfy/cli`), `RpcMcp` (`effect-comfy/mcp`): the generic adapters. They could
   later move to their own package, since they work for any `RpcGroup`.
 - One binary, `comfy` in `apps/cli`, with `@effect/platform-node`: the derived subcommands, `run`,
@@ -414,7 +422,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   connection refuses, runs over a network the test cuts (a socket that drops while the prompt
   finishes, one that stays down, a ComfyUI that stops answering, holds requests open, or fails
   them while its socket stays busy; which prompt a failed run cancels or leaves), `QueueStatus`
-  with its socket down, and the host with and without the token.
+  with its socket down, and the host: with and without the token, and with a caller whose
+  connection to it drops (before and after the caller has the prompt's id) or who stops its stream.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
   `serve` without a token and with one, `mcp` over stdio, and `Cli.layer` both ways.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
