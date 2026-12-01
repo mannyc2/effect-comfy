@@ -15,6 +15,11 @@
  * 02-run-a-saved-workflow.ts). Convert when you want the API format itself,
  * to commit it, diff it, or edit it as JSON.
  *
+ * Converting needs only the node classes, not a running server: give
+ * `NodeSpec.fromObjectInfo` a node list saved with
+ * `comfy get-object-info > object_info.json`, or run
+ * `comfy convert workflow.json --object-info object_info.json`.
+ *
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"

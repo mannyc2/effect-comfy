@@ -18,6 +18,18 @@ const savedReference = /^saved:(.*)$/s
 const galleryReference = /^gallery:(?:([^/]*)\/)?(.*)$/s
 
 /**
+ * A workflow file: JSON in either format, or a PNG that ComfyUI saved, which
+ * holds its workflow. The formats are told apart afterwards.
+ */
+export const readWorkflowFile = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  return String.toLowerCase(path.extname(file)) === ".png"
+    ? yield* Effect.flatMap(fs.readFile(file), (bytes) => PngMetadata.workflow(bytes))
+    : yield* Effect.flatMap(fs.readFileString(file), (text) => decodeWorkflow(text))
+})
+
+/**
  * A workflow as `run` and `mcp` take it, its name, its source for the
  * template procedures, and its settings.
  *
@@ -65,10 +77,7 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
     }
   }
   const extension = path.extname(reference)
-  const workflow =
-    String.toLowerCase(extension) === ".png"
-      ? yield* Effect.flatMap(fs.readFile(reference), (bytes) => PngMetadata.workflow(bytes))
-      : yield* Effect.flatMap(fs.readFileString(reference), (text) => decodeWorkflow(text))
+  const workflow = yield* readWorkflowFile(reference)
   const beside = path.join(path.dirname(reference), `${path.basename(reference, extension)}.template.json`)
   const found = Option.isSome(settingsFile)
     ? settingsFile

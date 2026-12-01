@@ -1,6 +1,8 @@
 /**
  * `comfy codegen --out <file>`: writes the server's node classes as a module
- * of `Graph` nodes; `--check` fails when the file is out of date.
+ * of `Graph` nodes; `--check` fails when the file is out of date. With
+ * `--object-info` the classes come from a saved node list, so no ComfyUI needs
+ * to be running.
  */
 import { Console, Effect, FileSystem, Option, type PlatformError, Record, type Schema } from "effect"
 import { Command, Flag } from "effect/cli"
@@ -8,6 +10,7 @@ import { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { NodeCodegen } from "effect-comfy/graph"
 import { NodeSpec } from "effect-comfy/workflow"
+import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 
@@ -21,7 +24,7 @@ export const codegen: Subcommand<
   {
     out: Flag.File("out").pipe(Flag.withDescription("The TypeScript file to write, or with --check to compare")),
     check: Flag.Boolean("check").pipe(
-      Flag.withDescription("Write nothing; fail if the server's node classes no longer match the file"),
+      Flag.withDescription("Write nothing; fail if the node classes no longer match the file"),
       Flag.withDefault(false)
     ),
     module: Flag.String("module").pipe(
@@ -33,14 +36,24 @@ export const codegen: Subcommand<
     importFrom: Flag.String("import").pipe(
       Flag.withDescription("Where the file imports Graph from"),
       Flag.withDefault("effect-comfy/graph")
-    )
+    ),
+    objectInfo: objectInfoFlag
   },
   Effect.fnUntraced(
     function* (input) {
-      const comfy = yield* ComfyClient.ComfyClient
       const fs = yield* FileSystem.FileSystem
-      const definitions = yield* comfy("GetObjectInfo", {})
-      const { comfyui_version } = (yield* comfy("GetSystemStats", undefined)).system
+      // A saved node list does not say which ComfyUI it came from, so the
+      // file records no version.
+      const { definitions, comfyui_version } = yield* Option.match(input.objectInfo, {
+        onSome: (saved) => Effect.succeed({ definitions: saved, comfyui_version: undefined }),
+        onNone: () =>
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient.ComfyClient
+            const all = yield* comfy("GetObjectInfo", {})
+            const stats = yield* comfy("GetSystemStats", undefined)
+            return { definitions: all, comfyui_version: stats.system.comfyui_version }
+          })
+      })
       const generated = NodeCodegen.generate(
         NodeCodegen.selectModules(NodeSpec.fromObjectInfo(definitions), input.module),
         {
@@ -63,7 +76,11 @@ export const codegen: Subcommand<
         yield* Console.error(outdated.message)
         return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
       }
-      return yield* Console.error(`${input.out} matches the server's ${classes} node classes`)
+      const source = Option.match(input.objectInfo, {
+        onSome: () => `the ${classes} node classes in the saved node list`,
+        onNone: () => `the server's ${classes} node classes`
+      })
+      return yield* Console.error(`${input.out} matches ${source}`)
     },
     Effect.catchIf(
       (error) => isDeclared(error),
