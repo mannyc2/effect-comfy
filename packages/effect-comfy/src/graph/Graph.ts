@@ -65,6 +65,11 @@ export interface Output<out T extends string = string> {
 }
 
 /**
+ * Whether a value is a node's output, which `build` writes as a `[node, slot]`
+ * link, rather than a value for an input. An output does not carry its
+ * ComfyUI type at run time, so this narrows to `Output<never>`, which links to
+ * any input.
+ *
  * **Example** (Telling a node's output from a plain value)
  *
  * ```ts import.meta.vitest

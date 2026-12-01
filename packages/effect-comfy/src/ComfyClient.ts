@@ -42,6 +42,12 @@ import * as InProcess from "./internal/inProcess.ts"
 import { Unauthorized } from "./RpcGuards.ts"
 
 /**
+ * One function for every procedure in `ComfyRpcs`, called by name:
+ * `comfy("ListModels", { folder: "checkpoints" })`. A streaming procedure,
+ * such as `Run`, gives a `Stream`, and the others an `Effect`. The layer that
+ * provides it decides only where the calls go: with any layer, a call fails
+ * only with its procedure's declared errors.
+ *
  * **Example** (Listing a ComfyUI's checkpoints, here the fake one's)
  *
  * ```ts import.meta.vitest

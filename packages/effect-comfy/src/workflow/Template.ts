@@ -170,6 +170,10 @@ export const Description = Schema.Struct({
 export type Description = typeof Description.Type
 
 /**
+ * What `DescribeTemplate` answers with, and what `TemplateTools.fields` turns
+ * into a tool's input. A description cannot be applied, since `apply` needs
+ * the workflow, so keep the `Template` to run it.
+ *
  * **Example** (Describing a template without its workflow)
  *
  * ```ts import.meta.vitest
