@@ -2,7 +2,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Exit, Layer, Option, Order, Record, Ref, Schema, Stream, String } from "effect"
 import { HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, ComfyHandlers, ComfySchema } from "../../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 
@@ -32,6 +32,9 @@ const postJson = (url: string, body: unknown) =>
 const postPrompt = (prompt: unknown) => postJson("/prompt", { prompt })
 
 const get = (url: string) => Effect.flatMap(ComfyConnection.ComfyConnection, (connection) => connection.http.get(url))
+
+const execute = (request: HttpClientRequest.HttpClientRequest) =>
+  Effect.flatMap(ComfyConnection.ComfyConnection, (connection) => connection.http.execute(request))
 
 const History = Schema.Record(Schema.String, Schema.Unknown)
 
@@ -84,11 +87,41 @@ const zeros = (count: number) =>
 
 const statusAt = (url: string) => Effect.map(get(url), (response) => response.status)
 
+// A request's status and text body.
+const textOf = <E, R>(
+  request: Effect.Effect<{ readonly status: number; readonly text: Effect.Effect<string, E> }, E, R>
+) => Effect.flatMap(request, (response) => Effect.map(response.text, (text) => [response.status, text] as const))
+
+const serverError = [500, "500 Internal Server Error\n\nServer got itself in trouble"] as const
+
+// The number and id of each pending prompt, in the order `GET /queue` lists them.
+const Pending = Schema.Struct({
+  queue_pending: Schema.Array(Schema.TupleWithRest(Schema.Tuple([Schema.Finite, Schema.String]), [Schema.Unknown]))
+})
+
 const jsonAt = (url: string) => Effect.flatMap(get(url), (response) => response.json)
 
-const Names = Schema.Array(Schema.String)
-
 const Listing = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, type: Schema.String }))
+
+const view = (query: string) => statusAt(`/view?filename=${query}`)
+
+const listing = (dir: string) => textOf(get(`/userdata?dir=${dir}`))
+
+// What `GET /v2/userdata` lists, a folder marked as one.
+const walked = (query: string) =>
+  Effect.flatMap(jsonAt(`/v2/userdata${query}`), (body) =>
+    Effect.map(Schema.decodeUnknownEffect(Listing)(body), (listed) =>
+      Array.map(listed, (entry) => `${entry.type === "directory" ? "dir " : ""}${entry.path}`)
+    )
+  )
+
+const pendingAt = Effect.flatMap(jsonAt("/queue"), (body) =>
+  Effect.map(Schema.decodeUnknownEffect(Pending)(body), (queue) =>
+    Array.map(queue.queue_pending, ([number, promptId]) => [number, promptId] as const)
+  )
+)
+
+const Names = Schema.Array(Schema.String)
 
 const Status = Schema.fromJsonString(
   Schema.Struct({ type: Schema.Literal("status"), data: Schema.Struct({ sid: Schema.String }) })
@@ -257,6 +290,86 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
       assert.deepStrictEqual(yield* historyKeys("/history"), [next])
     }).pipe(Effect.scoped)
   )
+
+  it.effect("runs prompts as ComfyUI's heap orders them, front ones first, and lists the heap as it holds them", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const fake = yield* FakeComfy.Fake
+      // A Busy prompt holds the worker while the others are queued behind it.
+      const busy = yield* ComfySchema.randomPromptId
+      yield* comfy("QueuePrompt", { workflow: scenario("Busy"), promptId: busy })
+      yield* Stream.runHead(Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1))
+      const [a, b, c, d] = [
+        yield* ComfySchema.randomPromptId,
+        yield* ComfySchema.randomPromptId,
+        yield* ComfySchema.randomPromptId,
+        yield* ComfySchema.randomPromptId
+      ]
+      yield* queuedId(plain("a"), a)
+      yield* queuedId(plain("b"), b)
+      yield* postJson("/prompt", { prompt: plain("c"), prompt_id: c, front: true })
+      yield* postJson("/prompt", { prompt: plain("d"), prompt_id: d, number: "1.5" })
+      // Python's heapq pushed 1, 2, -3 and 1.5 into this list.
+      assert.deepStrictEqual(yield* pendingAt, [
+        [-3, c],
+        [1.5, d],
+        [1, a],
+        [2, b]
+      ])
+      yield* fake.release
+      yield* finished(b)
+      assert.deepStrictEqual(yield* historyKeys("/history"), [busy, c, a, d, b])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("numbers a prompt by the number it is sent, as float() reads it, and else by its count", () =>
+    Effect.gen(function* () {
+      const numbered = (body: Record<string, unknown>) =>
+        Effect.map(answer(postJson("/prompt", { prompt: plain("n"), ...body })), (sent) =>
+          Schema.is(Schema.Struct({ number: Schema.Finite }))(sent.body) ? sent.body.number : sent.status
+        )
+      // `post_prompt` takes `float(number)`, and then does not count the prompt.
+      assert.deepStrictEqual(
+        yield* Effect.forEach([" 1_0.5e1 ", "\u0661.\u0665", true, 7, 2.5, "-3"], (number) => numbered({ number })),
+        [105, 1.5, 1, 7, 2.5, -3]
+      )
+      assert.strictEqual(yield* numbered({}), 0)
+      // What `float()` raises on fails the request; a body it refuses later still has no number of the count's.
+      assert.deepStrictEqual(
+        yield* Effect.forEach(["abc", "1__0", "0x10", "", null, [1], {}], (number) =>
+          textOf(postJson("/prompt", { prompt: plain("n"), number }))
+        ),
+        Array.makeBy(7, () => serverError)
+      )
+      assert.strictEqual((yield* postJson("/prompt", { number: 1 })).status, 400)
+      assert.strictEqual(yield* numbered({}), 1)
+      // `float()` takes nan and infinities, which ComfyUI then writes as JSON has no words for.
+      const written = yield* Effect.forEach(["nan", "-inf", "Infinity"], (number) =>
+        Effect.map(textOf(postJson("/prompt", { prompt: plain("n"), number })), ([, text]) => text)
+      )
+      assert.deepStrictEqual(
+        Array.map(Array.zip(written, ["NaN", "-Infinity", "Infinity"]), ([text, token]) =>
+          String.includes(`"number":${token},`)(text)
+        ),
+        [true, true, true]
+      )
+      // Without a number, `front` makes the count negative when Python takes it as true.
+      const fronts: ReadonlyArray<readonly [front: unknown, number: number]> = [
+        [true, -2],
+        ["yes", -3],
+        [[0], -4],
+        [0, 5],
+        ["", 6],
+        [[], 7],
+        [{}, 8],
+        [null, 9]
+      ]
+      assert.deepStrictEqual(
+        yield* Effect.forEach(fronts, ([front]) => numbered({ front })),
+        Array.map(fronts, ([, number]) => number)
+      )
+    }).pipe(Effect.scoped)
+  )
 })
 
 layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
@@ -348,11 +461,7 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
 
   it.effect("reads every query parameter as aiohttp's query.get does: the first of a repeated one", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* jsonAt("/userdata?dir=workflows&dir=nope"), [
-        "txt2img.json",
-        ".index.json",
-        "notes.txt"
-      ])
+      assert.deepStrictEqual(yield* jsonAt("/userdata?dir=workflows&dir=nope"), ["txt2img.json", "notes.txt"])
       // ComfyUI's flags are `.lower() == "true"`.
       assert.isTrue(
         Array.contains(
@@ -397,6 +506,100 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
       // ComfyUI names a socket that names itself nothing with `uuid.uuid4().hex`.
       assert.match(yield* greetedAs(""), /^[0-9a-f]{32}$/)
       assert.match(yield* greetedAs("?clientId="), /^[0-9a-f]{32}$/)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("finds a /view file as ComfyUI does: by its annotation, by its name, in a folder it may not leave", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const name = FakeComfy.outputImage.filename
+      const cases: ReadonlyArray<readonly [query: string, status: number]> = [
+        // `[output]` names the folder, whatever `type` says, and goes with the space before it.
+        [`${name}%20%5Boutput%5D&type=input`, 200],
+        [`${name}%5Boutput%5D`, 404],
+        ["%5Boutput%5D", 400],
+        [`${name}%20%5Btemp%5D&type=nowhere`, 404],
+        // ComfyUI serves the name after the last `/`.
+        [`sub%2F${name}`, 200],
+        [`..${name}`, 400],
+        [`${name}&subfolder=..`, 403],
+        [`${name}&subfolder=%2Fetc`, 403],
+        [`${name}&subfolder=..%2Finput`, 403],
+        [`${name}&subfolder=a%2F..`, 200],
+        // Out of the output folder and back in by its name, which ComfyUI allows.
+        [`${name}&subfolder=..%2Foutput`, 200],
+        [`${name}&type=nowhere&subfolder=..`, 400],
+        // A hash, which only ComfyUI's assets resolve.
+        ["blake3%3Aabc", 404]
+      ]
+      assert.deepStrictEqual(
+        yield* Effect.forEach(cases, ([query]) => view(query)),
+        Array.map(cases, ([, status]) => status),
+        "statuses"
+      )
+      // An upload lands where ComfyUI resolves its folder, and not outside it.
+      const image = new Uint8Array([1, 2, 3])
+      yield* comfy("UploadImage", { image, filename: "up.png", subfolder: "a/./" })
+      assert.strictEqual(yield* view("up.png&type=input&subfolder=a"), 200)
+      const outside = yield* Effect.flip(comfy("UploadImage", { image, filename: "up.png", subfolder: "../a" }))
+      assert.instanceOf(outside, ComfyError.ComfyRequestError)
+      assert.strictEqual(yield* view("up.png&type=input&subfolder=..%2Fa"), 403)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "answers /userdata as ComfyUI does: Invalid directory outside the user's folder, else Directory not found",
+    () =>
+      Effect.gen(function* () {
+        assert.deepStrictEqual(yield* listing(".."), [403, "Invalid directory"])
+        assert.deepStrictEqual(yield* listing("%2Fetc"), [403, "Invalid directory"])
+        assert.deepStrictEqual(yield* listing("nope"), [404, "Directory not found"])
+        // Out and back in by the user's folder's name; and `glob` passes over `.index.json`.
+        assert.deepStrictEqual(yield* listing("..%2Fdefault%2Fworkflows"), [200, '["txt2img.json","notes.txt"]'])
+        // A file is there, and holds nothing.
+        assert.deepStrictEqual(yield* listing("workflows%2Ftxt2img.json"), [200, "[]"])
+        // ComfyUI makes the folder of the path it lists, so that one is there next time.
+        assert.deepStrictEqual(yield* listing("made%2Fdeeper"), [404, "Directory not found"])
+        assert.deepStrictEqual(yield* listing("made"), [200, "[]"])
+        // A folder stays when its last file goes.
+        assert.strictEqual(
+          (yield* HttpClientRequest.delete("/userdata/workflows%2Fapi%2Fupscale.json").pipe(execute)).status,
+          204
+        )
+        assert.deepStrictEqual(yield* listing("workflows%2Fapi"), [200, "[]"])
+        // A file's path is resolved too, and refused only when it leaves the user's folder.
+        assert.strictEqual(yield* statusAt("/userdata/workflows%2F..%2Fworkflows%2Ftxt2img.json"), 200)
+        assert.strictEqual(yield* statusAt("/userdata/workflows%2F..%2F..%2Fother%2Fx.json"), 403)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("lists any user data folder at /v2/userdata, folders first, then by name, as ComfyUI does", () =>
+    Effect.gen(function* () {
+      const all = [
+        "dir workflows/api",
+        "dir workflows",
+        "workflows/.index.json",
+        "workflows/notes.txt",
+        "workflows/txt2img.json",
+        "workflows/api/upscale.json"
+      ]
+      assert.deepStrictEqual(yield* walked(""), all)
+      assert.deepStrictEqual(
+        yield* walked("?path=workflows"),
+        Array.filter(all, (entry) => entry !== "dir workflows")
+      )
+      assert.deepStrictEqual(yield* walked("?path=workflows%2Fapi"), ["workflows/api/upscale.json"])
+      // ComfyUI decodes the path twice more.
+      assert.deepStrictEqual(yield* walked("?path=workflows%25252Fapi"), ["workflows/api/upscale.json"])
+      assert.deepStrictEqual(yield* walked("?path=workflows%2F.."), all)
+      const answers = yield* Effect.forEach(["..", "workflows%2Ftxt2img.json", "nope"], (path) =>
+        textOf(get(`/v2/userdata?path=${path}`))
+      )
+      assert.deepStrictEqual(answers, [
+        [400, "Invalid path requested"],
+        [400, "Requested path is not a directory"],
+        [404, "Requested path not found"]
+      ])
     }).pipe(Effect.scoped)
   )
 
