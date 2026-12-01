@@ -139,14 +139,16 @@ const endings: Readonly<Record<string, string>> = {
 }
 
 // The recorded prompt, with a node whose class makes the fake end it as
-// ComfyUI did.
-const withEnding = (prompt: unknown, scenario: string): unknown =>
+// ComfyUI did. A recorded prompt that is not an object fails the test, rather
+// than being swapped for another prompt the report would not mention.
+const withEnding = (prompt: unknown, scenario: string): Effect.Effect<unknown> =>
   Option.match(Record.get(endings, scenario), {
-    onNone: () => prompt,
-    onSome: (classType) => ({
-      ...Option.getOrElse(decodeObject(prompt), () => ({})),
-      ending: { class_type: classType, inputs: {} }
-    })
+    onNone: () => Effect.succeed(prompt),
+    onSome: (classType) =>
+      Option.match(decodeObject(prompt), {
+        onNone: () => Effect.die(`${scenario}: the recorded prompt is not an object, so no ending node can be added`),
+        onSome: (nodes) => Effect.succeed({ ...nodes, ending: { class_type: classType, inputs: {} } })
+      })
   })
 
 // What the scenario first sent to `POST /prompt`, with the editor workflow
@@ -193,11 +195,12 @@ const runOnFake = Effect.fnUntraced(
     yield* Deferred.await(greeted)
     const client = yield* HttpClient.HttpClient
     const queued = firstQueued(transcript)
+    const prompt = yield* withEnding(queued.prompt, transcript.scenario)
     yield* Effect.orDie(
       client.execute(
         HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(new URL("/prompt", base)), {
           ...queued,
-          prompt: withEnding(queued.prompt, transcript.scenario),
+          prompt,
           prompt_id: promptId,
           client_id: clientId
         })

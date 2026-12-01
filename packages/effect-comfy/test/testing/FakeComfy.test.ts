@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Record, Ref, Schema, Stream } from "effect"
+import { Array, Effect, Layer, Option, Order, Record, Ref, Schema, Stream } from "effect"
 import { HttpClientError, HttpClientRequest } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyHandlers, ComfySchema } from "../../src/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -58,8 +58,12 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
       yield* Ref.set(fake.files, { "workflows/a/b/c.json": {}, "workflows/a/d.json": {} })
       const response = yield* get("/v2/userdata?path=workflows")
       const listed = yield* Schema.decodeUnknownEffect(Listing)(yield* response.json)
+      // Neither ComfyUI's `os.walk` nor the fake promises an order, so compare sorted.
       assert.deepStrictEqual(
-        Array.map(listed, (entry) => [entry.type, entry.name, entry.path]),
+        Array.map(
+          Array.sortWith(listed, (entry) => entry.path, Order.String),
+          (entry) => [entry.type, entry.name, entry.path]
+        ),
         [
           ["directory", "a", "workflows/a"],
           ["directory", "b", "workflows/a/b"],
@@ -73,12 +77,16 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
   it.effect("reads max_items as Python's int() does, and fails on other text as ComfyUI does", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      yield* Stream.runDrain(comfy("Run", { workflow: wordyWorkflow }))
-      yield* Stream.runDrain(comfy("Run", { workflow: { "1": { class_type: "SaveImage", inputs: {} } } }))
+      yield* Effect.forEach(["first", "second"], (prefix) =>
+        Stream.runDrain(
+          comfy("Run", { workflow: { "1": { class_type: "SaveImage", inputs: { filename_prefix: prefix } } } })
+        )
+      )
+      const all = yield* Schema.decodeUnknownEffect(History)(yield* (yield* get("/history")).json)
       const latest = yield* get("/history?max_items=%201%20")
       assert.strictEqual(latest.status, 200)
       const entries = yield* Schema.decodeUnknownEffect(History)(yield* latest.json)
-      assert.lengthOf(Record.keys(entries), 1)
+      assert.deepStrictEqual(Record.keys(entries), Array.takeRight(Record.keys(all), 1))
       const statuses = yield* Effect.forEach(["abc", "0x10", "1e3", "1.5", ""], (text) =>
         Effect.map(get(`/history?max_items=${text}`), (response) => response.status)
       )

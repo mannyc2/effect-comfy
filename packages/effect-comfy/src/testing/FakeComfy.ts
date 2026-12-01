@@ -257,8 +257,8 @@ interface Job {
   readonly promptId: string
   readonly clientId: string | undefined
   readonly prompt: unknown
-  /** The class types of the prompt's nodes, which pick what the prompt does. */
-  readonly classes: HashSet.HashSet<string>
+  /** The scenarios the prompt's nodes pick, which say what the prompt does. */
+  readonly scenarios: HashSet.HashSet<Scenario>
   /** What ComfyUI adds to the data of each of the prompt's messages. */
   readonly workflow: Readonly<Record<string, unknown>>
 }
@@ -283,15 +283,24 @@ const PromptBody = Schema.Struct({
 })
 
 const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
-const decodeNode = Schema.decodeUnknownResult(Schema.Struct({ class_type: Schema.String }))
 
-// The class types of a prompt's nodes. A node without one has none; the fake
-// checks nothing else about a prompt.
-const classTypes = (prompt: unknown): HashSet.HashSet<string> =>
+// The class types that change what a prompt does, listed in the module doc.
+const Scenario = Schema.Literals(["Fails", "Interrupted", "Waits", "Busy", "BadNode", "DropsRequest", "DropsReply"])
+type Scenario = typeof Scenario.Type
+
+const decodeScenarioNode = Schema.decodeUnknownResult(Schema.Struct({ class_type: Scenario }))
+
+// Whether a prompt picked a scenario. `HashSet.has` alone would take a
+// misspelt name, since a set of scenarios is also a set of strings.
+const picks = (picked: HashSet.HashSet<Scenario>, scenario: Scenario): boolean => HashSet.has(picked, scenario)
+
+// The scenarios a prompt's nodes pick. Nodes of other class types, and nodes
+// without one, pick none; the fake checks nothing else about a prompt.
+const scenarios = (prompt: unknown): HashSet.HashSet<Scenario> =>
   HashSet.fromIterable(
     Array.filterMap(
       Option.match(decodeObject(prompt), { onNone: () => [], onSome: (nodes) => Record.values(nodes) }),
-      (node) => Result.map(decodeNode(node), (decoded) => decoded.class_type)
+      (node) => Result.map(decodeScenarioNode(node), (decoded) => decoded.class_type)
     )
   )
 
@@ -418,7 +427,7 @@ const FakeLayer = Layer.effectContext(
 
     // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
     const runJob = Effect.fnUntraced(function* (job: Job) {
-      if (HashSet.has(job.classes, "Waits")) {
+      if (picks(job.scenarios, "Waits")) {
         yield* released.await
       }
       // A prompt deleted from the queue while it waited does not run.
@@ -492,7 +501,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("executing", { node: "3", display_node: "3", prompt_id: promptId })
       yield* nodeState(0, 1)
 
-      if (HashSet.has(job.classes, "Fails")) {
+      if (picks(job.scenarios, "Fails")) {
         yield* record("execution_error", {
           prompt_id: promptId,
           node_id: "3",
@@ -511,7 +520,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
       yield* nodeState(1, 2)
 
-      if (HashSet.has(job.classes, "Interrupted") || (HashSet.has(job.classes, "Busy") && (yield* busy))) {
+      if (picks(job.scenarios, "Interrupted") || (picks(job.scenarios, "Busy") && (yield* busy))) {
         yield* record("execution_interrupted", {
           prompt_id: promptId,
           node_id: "3",
@@ -864,8 +873,8 @@ const Routes = Layer.mergeAll(
       const posted = yield* Effect.orDie(decodeJson(text))
       const body = yield* Effect.orDie(Schema.decodeUnknownEffect(PromptBody)(posted))
       yield* Ref.update(fake.posts, (all) => [...all, { path: "/prompt", body: posted }])
-      const classes = classTypes(body.prompt)
-      if (HashSet.has(classes, "BadNode")) {
+      const picked = scenarios(body.prompt)
+      if (picks(picked, "BadNode")) {
         return json(
           {
             error: {
@@ -891,7 +900,7 @@ const Routes = Layer.mergeAll(
         promptId: body.prompt_id ?? "generated-by-server",
         clientId: body.client_id,
         prompt: body.prompt,
-        classes,
+        scenarios: picked,
         workflow: workflowMetadata(body)
       }
       const remaining = remainingIn(
@@ -1106,18 +1115,18 @@ const FaultyHttpClient = Layer.effect(
       Effect.gen(function* () {
         const body = request.body
         const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
-        const classes = Option.match(decodePromptRequest(text), {
-          onNone: () => HashSet.empty<string>(),
-          onSome: (queued) => classTypes(queued.prompt)
+        const picked = Option.match(decodePromptRequest(text), {
+          onNone: () => HashSet.empty<Scenario>(),
+          onSome: (queued) => scenarios(queued.prompt)
         })
         const transportError = new HttpClientError.HttpClientError({
           reason: new HttpClientError.TransportError({ request, description: "connection reset" })
         })
-        if (HashSet.has(classes, "DropsRequest") && !(yield* Ref.getAndSet(dropped, true))) {
+        if (picks(picked, "DropsRequest") && !(yield* Ref.getAndSet(dropped, true))) {
           return yield* transportError
         }
         const response = yield* client.execute(request)
-        if (HashSet.has(classes, "DropsReply")) {
+        if (picks(picked, "DropsReply")) {
           return yield* transportError
         }
         return response
