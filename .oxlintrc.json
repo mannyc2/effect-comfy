@@ -275,7 +275,8 @@
     {
       "files": ["packages/*/src/**", "apps/*/src/**"],
       "rules": {
-        "effect-comfy/record-get": "error"
+        "effect-comfy/record-get": "error",
+        "effect-comfy/search-params": "error"
       }
     }
   ]

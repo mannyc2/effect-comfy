@@ -96,3 +96,36 @@ tester.run("record-get", plugin.rules["record-get"], {
     { code: "index[name]?.[0]", errors: [{ message: /Record\.get/ }] }
   ]
 })
+
+const http = 'import { Effect } from "effect"\nimport { HttpServerRequest, UrlParams } from "effect/http"\n'
+
+tester.run("search-params", plugin.rules["search-params"], {
+  valid: [
+    http +
+      'Effect.map(HttpServerRequest.HttpServerRequest, (request) => Option.flatMap(HttpServerRequest.toURL(request), (url) => UrlParams.getFirst(UrlParams.fromInput(url.searchParams), "max_items")))',
+    // A schema that expects a string fails on a repeated parameter, rather than reading it as absent.
+    http + "HttpServerRequest.schemaSearchParams(schema)",
+    // Not Effect's.
+    "const HttpServerRequest = { ParsedSearchParams: {} }\nHttpServerRequest.ParsedSearchParams",
+    'import { ParsedSearchParams } from "./mine.ts"\nParsedSearchParams',
+    "params.ParsedSearchParams"
+  ],
+  invalid: [
+    {
+      code: http + "Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.max_items)",
+      errors: [{ message: /UrlParams\.getFirst.*ParsedSearchParams/ }]
+    },
+    {
+      code: 'import { HttpServerRequest as Request } from "effect/http"\nRequest.ParsedSearchParams',
+      errors: [{ message: /ParsedSearchParams/ }]
+    },
+    {
+      code: 'import * as HttpServerRequest from "effect/http/HttpServerRequest"\nHttpServerRequest.searchParamsFromURL(url)',
+      errors: [{ message: /searchParamsFromURL/ }]
+    },
+    {
+      code: 'import { ParsedSearchParams, toURL } from "effect/http/HttpServerRequest"',
+      errors: [{ message: /ParsedSearchParams/ }]
+    }
+  ]
+})

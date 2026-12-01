@@ -18,6 +18,16 @@
  *   `row[row.length]`); without types the rule cannot tell an array read by a
  *   plain variable from a record, so read an array with `Array.get` too.
  *
+ * - `effect-comfy/search-params`: read a request's query with
+ *   `UrlParams.getFirst` (or `getAll`), never through `HttpServerRequest`'s
+ *   `ParsedSearchParams` or `searchParamsFromURL`. These give a repeated
+ *   parameter as an array, so a read that expects a string (`params.x ===
+ *   "true"`, `Predicate.isString(params.x)`) takes `?x=a&x=b` for no `x` at
+ *   all, where a server such as aiohttp reads the first value. `UrlParams`
+ *   makes every read pick which value it means. `schemaSearchParams` is
+ *   allowed: a schema that expects a string fails on an array rather than
+ *   reading it as absent.
+ *
  * Without types, `no-point-free` knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
  * decoder or a curried `String` function, a curried `String` or `Schema`
@@ -55,6 +65,7 @@ interface Node extends AstNode {
   readonly init?: Node | null
   readonly source?: Node
   readonly imported?: Node
+  readonly specifiers?: ReadonlyArray<Node>
   readonly shorthand?: boolean
   readonly operator?: string
   readonly left?: Node
@@ -270,6 +281,37 @@ const nameOf = (node: Node): string =>
     Match.orElse((member) => `${member.object?.name ?? ""}.${member.property?.name ?? ""}`)
   )
 
+/** Where the file `context` lints declares a name, and what it imports under one. */
+const bindingsIn = (context: Context) => {
+  const variableOf = (id: Node): Option.Option<Variable> => {
+    const lookUp = (scope: Scope | null): Option.Option<Variable> =>
+      scope === null
+        ? Option.none()
+        : Option.orElse(Option.fromUndefinedOr(scope.set.get(id.name ?? "")), () => lookUp(scope.upper))
+    return lookUp(context.sourceCode.getScope(id))
+  }
+
+  const definitionOf = (id: Node): Option.Option<Definition> =>
+    Option.flatMap(variableOf(id), (variable) => Array.head(variable.defs))
+
+  const importOf = (id: Node): Option.Option<Import> =>
+    Option.flatMap(definitionOf(id), (definition) => {
+      const from = property(read(definition.parent)?.source, "value")
+      if (definition.type !== "ImportBinding" || !Predicate.isString(from)) {
+        return Option.none()
+      }
+      return Option.some({
+        from,
+        name:
+          definition.node.type === "ImportNamespaceSpecifier"
+            ? "*"
+            : (read(definition.node)?.imported?.name ?? "default")
+      })
+    })
+
+  return { definitionOf, importOf }
+}
+
 const noPointFree = {
   meta: {
     type: "suggestion" as const,
@@ -298,31 +340,7 @@ const noPointFree = {
           : Option.none()
         : Option.fromUndefinedOr(barrels.get(imported.from)?.get(imported.name))
 
-    const variableOf = (id: Node): Option.Option<Variable> => {
-      const lookUp = (scope: Scope | null): Option.Option<Variable> =>
-        scope === null
-          ? Option.none()
-          : Option.orElse(Option.fromUndefinedOr(scope.set.get(id.name ?? "")), () => lookUp(scope.upper))
-      return lookUp(context.sourceCode.getScope(id))
-    }
-
-    const definitionOf = (id: Node): Option.Option<Definition> =>
-      Option.flatMap(variableOf(id), (variable) => Array.head(variable.defs))
-
-    const importOf = (id: Node): Option.Option<Import> =>
-      Option.flatMap(definitionOf(id), (definition) => {
-        const from = property(read(definition.parent)?.source, "value")
-        if (definition.type !== "ImportBinding" || !Predicate.isString(from)) {
-          return Option.none()
-        }
-        return Option.some({
-          from,
-          name:
-            definition.node.type === "ImportNamespaceSpecifier"
-              ? "*"
-              : (read(definition.node)?.imported?.name ?? "default")
-        })
-      })
+    const { definitionOf, importOf } = bindingsIn(context)
 
     const isEffectImport = (node: Node | undefined): boolean =>
       node?.type === "Identifier" && Option.exists(importOf(node), (imported) => isEffect(imported.from))
@@ -515,7 +533,60 @@ const recordGet = {
   }
 }
 
+// `HttpServerRequest`'s exports that give a query as a record, with a repeated
+// parameter as an array of its values.
+const queryRecords: ReadonlyArray<string> = ["ParsedSearchParams", "searchParamsFromURL"]
+
+const httpServerRequest = "effect/http/HttpServerRequest"
+
+// `HttpServerRequest` as `effect/http` exports it, or its module whole.
+const isHttpServerRequest = (imported: Import): boolean =>
+  (imported.from === "effect/http" && imported.name === "HttpServerRequest") ||
+  (imported.from === httpServerRequest && imported.name === "*")
+
+const searchParams = {
+  meta: {
+    type: "problem" as const,
+    docs: { description: "Read a request's query with UrlParams.getFirst or getAll, not ParsedSearchParams." }
+  },
+  create: (context: Context) => {
+    const { importOf } = bindingsIn(context)
+    const report = (node: Node, name: string) =>
+      context.report({
+        node,
+        message: `Read the query with UrlParams.getFirst (or getAll), not ${name}: it gives a repeated parameter as an array, which a read that expects a string takes for absent, where a server such as aiohttp reads the first value.`
+      })
+    return {
+      // `HttpServerRequest.ParsedSearchParams`
+      MemberExpression: (node: AstNode) => {
+        const member = read(node)
+        const object = member?.object
+        if (member === undefined || object?.type !== "Identifier") {
+          return
+        }
+        const name = Option.filter(memberName(member), (exported) => Array.contains(queryRecords, exported))
+        if (Option.isSome(name) && Option.exists(importOf(object), (imported) => isHttpServerRequest(imported))) {
+          report(member, name.value)
+        }
+      },
+      // `import { ParsedSearchParams } from "effect/http/HttpServerRequest"`
+      ImportDeclaration: (node: AstNode) => {
+        const declaration = read(node)
+        if (property(declaration?.source, "value") !== httpServerRequest) {
+          return
+        }
+        for (const specifier of declaration?.specifiers ?? []) {
+          const name = specifier.imported?.name ?? ""
+          if (specifier.type === "ImportSpecifier" && Array.contains(queryRecords, name)) {
+            report(specifier, name)
+          }
+        }
+      }
+    }
+  }
+}
+
 export default {
   meta: { name: "effect-comfy" },
-  rules: { "no-point-free": noPointFree, "record-get": recordGet }
+  rules: { "no-point-free": noPointFree, "record-get": recordGet, "search-params": searchParams }
 }

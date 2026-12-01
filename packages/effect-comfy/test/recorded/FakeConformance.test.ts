@@ -29,7 +29,7 @@ import {
 } from "effect"
 import { HttpBody, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
-import { ComfyConnection } from "../../src/index.ts"
+import { ComfyConnection, ComfySchema } from "../../src/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 import * as Recording from "./Recording.ts"
 
@@ -174,7 +174,7 @@ const firstQueued = (transcript: Recording.Transcript): Readonly<Record<string, 
 // `withEnding` adds so the fake ends the prompt as ComfyUI did.
 const runOnFake = Effect.fnUntraced(
   function* (transcript: Recording.Transcript, base: URL) {
-    const promptId = `fake-${transcript.scenario}`
+    const promptId = yield* ComfySchema.randomPromptId
     const clientId = "conformance"
     const url = new URL(`/ws?clientId=${clientId}`, base)
     url.protocol = "ws:"
@@ -234,7 +234,7 @@ const scenarioLines = Effect.fnUntraced(function* (transcript: Recording.Transcr
 })
 
 const rejects = "the fake checks nothing about a prompt, and rejects only the `BadNode` class"
-const ownIds = "the fake ran the scenarios' prompts under its own ids (`fake-<scenario>`), not the recorded ones"
+const ownIds = "the fake ran the scenarios' prompts under fresh ids, not the recorded ones"
 
 /**
  * Where the fake knowingly answers otherwise than ComfyUI, by exchange or

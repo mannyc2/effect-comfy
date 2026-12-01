@@ -19,7 +19,9 @@
  * - `Busy`: the prompt starts, then runs until the test calls `release`
  *   (and succeeds) or ComfyUI is asked to interrupt it.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400. The fake
- *   checks nothing else about a prompt.
+ *   checks nothing else about a workflow; of the rest of the body, it checks
+ *   what ComfyUI does before it validates the workflow: that there is one,
+ *   and that a `prompt_id`, when sent, is a UUID in lowercase.
  * - `DropsRequest`: the `ComfyConnection` that `layer` provides loses the
  *   `POST /prompt` request, as a dropped connection does, the first time it
  *   sends each prompt: once per `prompt_id`, or per body when the request
@@ -33,7 +35,9 @@
  *
  * `POST /interrupt` interrupts the running prompt (only the one named, when
  * the body names one, as ComfyUI does), and `POST /queue` deletes pending
- * prompts or clears them all, so they never run.
+ * prompts (one for each id it is sent) or clears them all, so they never run.
+ * Every query parameter is read as aiohttp's `query.get` reads it: the first
+ * of a repeated one.
  *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
@@ -83,7 +87,8 @@ import {
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
-  Multipart
+  Multipart,
+  UrlParams
 } from "effect/http"
 import { Socket } from "effect/socket"
 import type * as ComfySchema from "../ComfySchema.ts"
@@ -282,10 +287,10 @@ const Deletion = Schema.Struct({
 
 const InterruptBody = Schema.Struct({ prompt_id: Schema.optional(Schema.String) })
 
-// ComfyUI makes a prompt id for a body whose `prompt_id` is missing or null.
+// ComfyUI checks `prompt` and `prompt_id` itself, after numbering the body.
 const PromptBody = Schema.Struct({
-  prompt: Schema.Unknown,
-  prompt_id: Schema.optional(Schema.NullOr(Schema.String)),
+  prompt: Schema.optional(Schema.Unknown),
+  prompt_id: Schema.optional(Schema.Unknown),
   client_id: Schema.optional(Schema.String),
   front: Schema.optional(Schema.Boolean),
   workflow_metadata: Schema.optional(Schema.Unknown),
@@ -314,6 +319,14 @@ const scenarios = (prompt: unknown): HashSet.HashSet<Scenario> =>
     )
   )
 
+// A prompt id as ComfyUI's `validate_job_id` takes one from a client: a UUID
+// in canonical form, lowercase and hyphenated, of any version or variant.
+const isJobId = Schema.is(Schema.String.check(Schema.isGUID(), Schema.isLowercased()))
+
+// How `post_prompt` refuses a body before it validates the prompt.
+const refused = (type: string, message: string, details: string) =>
+  HttpServerResponse.jsonUnsafe({ error: { type, message, details, extra_info: {} }, node_errors: {} }, { status: 400 })
+
 // A request body that queues a prompt, for the fake's faulty client.
 const decodePromptRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -331,9 +344,10 @@ const hexDigits = (count: number) =>
       )
   )
 
-// The id ComfyUI gives a prompt sent without one, `str(uuid.uuid4())`: random
-// hex digits, but for the version (4) and the variant (8 to b).
-const newPromptId = Effect.map(
+// A random UUID, as Python's `uuid.uuid4()` makes the ids ComfyUI gives a
+// prompt or a socket sent without one: random hex digits, but for the
+// version (4) and the variant (8 to b).
+const randomUuid = Effect.map(
   Effect.all([hexDigits(8), hexDigits(4), hexDigits(3), Random.nextIntBetween(8, 11), hexDigits(3), hexDigits(12)]),
   ([a, b, c, variant, d, e]) => `${a}-${b}-4${c}-${variant.toString(16)}${d}-${e}`
 )
@@ -391,10 +405,7 @@ type History = ReadonlyArray<readonly [promptId: string, entry: unknown]>
 interface Prompts {
   readonly running: ReadonlyArray<Job>
   readonly pending: ReadonlyArray<Job>
-  /**
-   * In the order the prompts finished, as ComfyUI's dict keeps it. An object
-   * would list integer-like ids (`"2"`) first.
-   */
+  /** In the order prompts first finished, as ComfyUI's dict keeps it. */
   readonly history: History
 }
 
@@ -404,18 +415,20 @@ const addToHistory = (history: History, promptId: string, entry: unknown): Histo
     ? Array.map(history, (kept) => (kept[0] === promptId ? ([promptId, entry] as const) : kept))
     : Array.append(history, [promptId, entry] as const)
 
-// An object's JSON with its keys in the order given, where `JSON.stringify`
-// would write integer-like keys first.
-const orderedJson = (entries: History) =>
-  HttpServerResponse.text(
-    `{${Array.join(
-      Array.map(entries, ([key, value]) => `${toJson(key)}:${toJson(value)}`),
-      ","
-    )}}`,
-    { contentType: "application/json" }
-  )
-
 const remainingIn = ({ pending, running }: Prompts) => running.length + pending.length
+
+// As ComfyUI's `delete_queue_item` does for each id it is sent: one pending
+// prompt with the id goes, if there is one, though a client may have queued
+// it twice. ComfyUI takes the first it finds in its heap; the fake keeps no
+// heap, and takes the one queued first.
+const deleteFirst = (pending: ReadonlyArray<Job>, promptId: string): ReadonlyArray<Job> =>
+  Option.match(
+    Array.findFirstIndex(pending, (job) => job.promptId === promptId),
+    {
+      onNone: () => pending,
+      onSome: (index) => Array.remove(pending, index)
+    }
+  )
 
 interface Client {
   readonly clientId: string
@@ -630,6 +643,9 @@ const FakeLayer = Layer.effectContext(
 
 const json = (body: unknown, status = 200) => HttpServerResponse.jsonUnsafe(body, { status })
 
+// Prompt ids are UUIDs, never integer-like, so an object keeps their order.
+const historyJson = (entries: History) => json(Record.fromEntries(entries))
+
 // ComfyUI answers a missing thing, and what only changes its state, with no body.
 const empty = (status = 200) => HttpServerResponse.empty({ status })
 
@@ -698,17 +714,21 @@ const escapes = (path: string) =>
 
 const forbidden = empty(403)
 
-// Whether to answer a write with the file's details, or only its path.
-const fullInfo = Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.full_info === "true")
-
 // A query parameter, as aiohttp's `request.query.get` reads it: the first
 // value of a repeated one.
 const queryParam = (name: string) =>
-  Effect.map(HttpServerRequest.ParsedSearchParams, (params) =>
-    Option.flatMap(Record.get(params, name), (value) =>
-      Predicate.isString(value) ? Option.some(value) : Array.head(value)
+  Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
+    Option.flatMap(HttpServerRequest.toURL(request), (url) =>
+      UrlParams.getFirst(UrlParams.fromInput(url.searchParams), name)
     )
   )
+
+// A flag ComfyUI reads with `.lower() == "true"`.
+const flag = (name: string) =>
+  Effect.map(queryParam(name), (value) => Option.exists(value, (text) => String.toLowerCase(text) === "true"))
+
+// Whether to answer a write with the file's details, or only its path.
+const fullInfo = flag("full_info")
 
 // The whitespace Python's `int()` strips: JavaScript's `\s` without U+FEFF,
 // and with U+0085. (`str.isspace` takes U+001C to U+001F too, but `int()`
@@ -733,13 +753,13 @@ const digitsOf = (text: string): ReadonlyArray<number> =>
     )
   )
 
-// `max_items`, as Python's `int()` reads it: decimal digits of any script,
+// An integer as Python's `int()` reads it: decimal digits of any script,
 // with single underscores between them and an optional sign, padded with
 // Python's whitespace. Python converts at most 4300 digits
-// (`sys.get_int_max_str_digits()`) and raises past that. A count past the
+// (`sys.get_int_max_str_digits()`) and raises past that. A value past the
 // largest safe integer reads as that integer, which is just as far past the
 // history's length.
-const decodeMaxItems = Schema.decodeUnknownOption(
+const decodePythonInt = Schema.decodeUnknownOption(
   Schema.String.check(
     Schema.isPattern(new RegExp(`^${pythonSpace}[+-]?\\p{Nd}+(?:_\\p{Nd}+)*${pythonSpace}$`, "u")),
     Schema.makeFilter((text: string) => digitsOf(text).length <= 4300 || "at most 4300 digits")
@@ -751,13 +771,33 @@ const decodeMaxItems = Schema.decodeUnknownOption(
         )
         return String.includes("-")(text) ? -magnitude : magnitude
       }),
-      encode: SchemaGetter.forbidden(() => "max_items is only read")
+      encode: SchemaGetter.forbidden(() => "only query parameters are read as Python's int()")
     })
   )
 )
 
 // ComfyUI overwrites unless told `overwrite=false`.
-const overwrites = Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.overwrite !== "false")
+const overwrites = Effect.map(queryParam("overwrite"), (value) => !Option.contains(value, "false"))
+
+// A query parameter ComfyUI reads with `int()`: none when it is absent, and a
+// failure for text `int()` raises on.
+const intParam = (name: string) =>
+  Effect.flatMap(queryParam(name), (value) =>
+    Option.match(value, {
+      onNone: () => Effect.succeedNone,
+      onSome: (text) => Effect.asSome(Effect.fromOption(decodePythonInt(text)))
+    })
+  )
+
+// The entries `get_history` gives: from `offset`, or, when that is negative
+// (-1 when absent), the newest `max_items`; then no more than `max_items`,
+// but one at least, since it counts only after adding an entry.
+const historyPage = (history: History, maxItems: Option.Option<number>, offset: Option.Option<number>): History => {
+  const from = Option.getOrElse(offset, () => -1)
+  const start = from < 0 && Option.isSome(maxItems) ? history.length - maxItems.value : from
+  const rest = Array.drop(history, start)
+  return Option.match(maxItems, { onNone: () => rest, onSome: (max) => Array.take(rest, Math.max(max, 1)) })
+}
 
 const conflict = HttpServerResponse.text("File already exists", { status: 409 })
 
@@ -857,9 +897,9 @@ const Routes = Layer.mergeAll(
     "/v2/userdata",
     Effect.gen(function* () {
       yield* recordUser
-      const params = yield* HttpServerRequest.ParsedSearchParams
+      const path = yield* queryParam("path")
       const files = yield* Ref.get((yield* Fake).files)
-      const found = params.path === "workflows" ? listing(files) : []
+      const found = Option.contains(path, "workflows") ? listing(files) : []
       return Array.isReadonlyArrayNonEmpty(found)
         ? json(found)
         : HttpServerResponse.text("Requested path not found", { status: 404 })
@@ -870,19 +910,22 @@ const Routes = Layer.mergeAll(
     "/userdata",
     Effect.gen(function* () {
       yield* recordUser
-      const params = yield* HttpServerRequest.ParsedSearchParams
+      const dir = Option.getOrElse(yield* queryParam("dir"), () => "")
+      if (dir === "") {
+        return HttpServerResponse.text("Directory not provided", { status: 400 })
+      }
       const files = yield* Ref.get((yield* Fake).files)
-      const prefix = `${Predicate.isString(params.dir) ? params.dir : ""}/`
+      const prefix = `${dir}/`
       const under = Array.filterMap(Record.keys(files), (path) =>
         String.startsWith(prefix)(path) ? Result.succeed(String.slice(prefix.length)(path)) : Result.failVoid
       )
-      const listed = params.recurse === "true" ? under : Array.filter(under, (path) => !String.includes("/")(path))
+      const listed = (yield* flag("recurse")) ? under : Array.filter(under, (path) => !String.includes("/")(path))
       if (!Array.isReadonlyArrayNonEmpty(under)) {
         return empty(404)
       }
-      return params.full_info === "true"
+      return (yield* flag("full_info"))
         ? json(Array.map(listed, (path) => fileInfo(path)))
-        : params.split === "true"
+        : (yield* flag("split"))
           ? json(Array.map(listed, (path) => [path, ...String.split(path, "/")]))
           : json(listed)
     })
@@ -986,6 +1029,19 @@ const Routes = Layer.mergeAll(
       const posted = yield* Effect.orDie(decodeJson(text))
       const body = yield* Effect.orDie(Schema.decodeUnknownEffect(PromptBody)(posted))
       yield* Ref.update(fake.posts, (all) => [...all, { path: "/prompt", body: posted }])
+      // ComfyUI numbers a body first, so one it refuses uses up a number too.
+      const count = yield* Ref.getAndUpdate(state.counter, (n) => n + 1)
+      if (body.prompt === undefined) {
+        return refused("no_prompt", "No prompt provided", "No prompt provided")
+      }
+      // A missing or null id is ComfyUI's to make.
+      if (Predicate.isNotNullish(body.prompt_id) && !isJobId(body.prompt_id)) {
+        return refused(
+          "invalid_prompt_id",
+          "prompt_id must be a valid UUID",
+          "prompt_id must be a UUID string in canonical lowercase hyphenated form; omit it to let the server generate one"
+        )
+      }
       const picked = scenarios(body.prompt)
       if (picks(picked, "BadNode")) {
         return json(
@@ -1007,10 +1063,9 @@ const Routes = Layer.mergeAll(
           400
         )
       }
-      const count = yield* Ref.getAndUpdate(state.counter, (n) => n + 1)
       const job: Job = {
         number: body.front === true ? -count : count,
-        promptId: body.prompt_id ?? (yield* newPromptId),
+        promptId: isJobId(body.prompt_id) ? body.prompt_id : yield* randomUuid,
         clientId: body.client_id,
         prompt: body.prompt,
         scenarios: picked,
@@ -1053,7 +1108,7 @@ const Routes = Layer.mergeAll(
           pending:
             body.clear === true
               ? []
-              : Array.filter(prompts.pending, (job) => !Array.contains(body.delete ?? [], job.promptId))
+              : Array.reduce(body.delete ?? [], prompts.pending, (rest, promptId) => deleteFirst(rest, promptId))
         }))
       )
       yield* sendTo(state, undefined, statusFrame(remaining))
@@ -1098,18 +1153,12 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const state = yield* FakeState
       const { history } = yield* SubscriptionRef.get(state.prompts)
-      const maxItems = yield* queryParam("max_items")
-      if (Option.isNone(maxItems)) {
-        return orderedJson(history)
-      }
-      // ComfyUI reads it with Python's `int()`, which raises on anything else,
-      // so aiohttp answers its plain 500.
-      return Option.match(decodeMaxItems(maxItems.value), {
-        onNone: () =>
+      // ComfyUI reads `max_items`, then `offset`, with Python's `int()`, which
+      // raises on anything else, so aiohttp answers its plain 500.
+      return yield* Effect.match(Effect.all([intParam("max_items"), intParam("offset")]), {
+        onFailure: () =>
           HttpServerResponse.text("500 Internal Server Error\n\nServer got itself in trouble", { status: 500 }),
-        // As ComfyUI's `get_history` does: the newest `max_items` entries, so
-        // none for 0 or less, and all of them for more than there are.
-        onSome: (max) => orderedJson(Array.takeRight(history, max))
+        onSuccess: ([maxItems, offset]) => historyJson(historyPage(history, maxItems, offset))
       })
     })
   ),
@@ -1120,21 +1169,30 @@ const Routes = Layer.mergeAll(
       const state = yield* FakeState
       const { promptId = "" } = yield* HttpRouter.params
       const { history } = yield* SubscriptionRef.get(state.prompts)
-      return orderedJson(Array.filter(history, ([id]) => id === promptId))
+      return historyJson(Array.filter(history, ([id]) => id === promptId))
     })
   ),
   HttpRouter.add(
     "GET",
     "/view",
     Effect.gen(function* () {
-      const params = yield* HttpServerRequest.ParsedSearchParams
       const state = yield* FakeState
-      const filename = Predicate.isString(params.filename) ? params.filename : ""
-      const type = Predicate.isString(params.type) ? params.type : "output"
-      const subfolder = Predicate.isString(params.subfolder) ? params.subfolder : ""
+      const requested = yield* queryParam("filename")
+      // ComfyUI answers a request that names no file with a 404, and an empty name with a 400.
+      if (Option.isNone(requested)) {
+        return empty(404)
+      }
+      const filename = requested.value
+      const type = Option.getOrElse(yield* queryParam("type"), () => "output")
+      const subfolder = Option.getOrElse(yield* queryParam("subfolder"), () => "")
       // As ComfyUI does: a name that climbs out of its folder, or a folder it
       // does not have, is a bad request.
-      if (String.startsWith("/")(filename) || String.includes("..")(filename) || !Array.contains(folderTypes, type)) {
+      if (
+        filename === "" ||
+        String.startsWith("/")(filename) ||
+        String.includes("..")(filename) ||
+        !Array.contains(folderTypes, type)
+      ) {
         return empty(400)
       }
       if (filename === outputImage.filename && type === "output") {
@@ -1183,10 +1241,16 @@ const Routes = Layer.mergeAll(
     "/ws",
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const params = yield* HttpServerRequest.ParsedSearchParams
       const state = yield* FakeState
       const fake = yield* Fake
-      const clientId = Predicate.isString(params.clientId) ? params.clientId : "anonymous"
+      // ComfyUI makes a client id, `uuid.uuid4().hex`, for a socket that sends none.
+      const clientId = yield* Option.match(
+        Option.filter(yield* queryParam("clientId"), (id) => id !== ""),
+        {
+          onNone: () => Effect.map(randomUuid, (id) => String.replaceAll("-", "")(id)),
+          onSome: (id) => Effect.succeed(id)
+        }
+      )
       const socket = yield* Effect.orDie(request.upgrade)
       const writer = yield* socket.writer
       const reader = yield* Effect.orDie(socket.reader)

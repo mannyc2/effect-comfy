@@ -178,6 +178,10 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `record[key]`, with a key from data, is followed by `??` or `?.`: on a plain object it also
   finds `Object.prototype`'s keys, so a caller's `"toString"` reads a function. Read an array by a
   variable index with `Array.get` too; without types the rule cannot tell the two apart.
+  `effect-comfy/search-params` (same scope) asks for `UrlParams.getFirst` (or `getAll`) to read
+  a request's query, never `HttpServerRequest.ParsedSearchParams` or `searchParamsFromURL`: they
+  give a repeated parameter as an array, which a read expecting a string takes for absent, where
+  aiohttp's `query.get` reads the first value.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
   `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has
