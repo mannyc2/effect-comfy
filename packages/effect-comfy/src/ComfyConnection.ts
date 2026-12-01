@@ -9,12 +9,19 @@
  * client id queued it, so every prompt queued through this connection carries
  * `clientId`.
  *
+ * `state` reports the WebSocket's state as it changes, and a `ConnectionHooks`
+ * provided to `layer` runs as it connects and disconnects, so an app can show
+ * whether ComfyUI is reachable.
+ *
  * Retries have one owner each. This module reconnects the WebSocket
  * (`reconnect`); queueing a workflow posts it a second time only when the
- * first answer was lost and the queue and history do not have it; a remote
- * `ComfyClient` retries its RPC socket's transient errors. Nothing else
- * retries, so a caller that adds `Effect.retry` around a call owns that
- * retry.
+ * first answer was lost and the queue and history do not have it; a stream
+ * following a prompt, and `QueueStatus`, check again while ComfyUI does not
+ * answer, until `unreachableAfter`; a remote `ComfyClient` retries its RPC
+ * socket's transient errors. Nothing else retries, so a caller that adds
+ * `Effect.retry` around a call owns that retry. A `Run` retried with the same
+ * prompt id follows the prompt ComfyUI already has rather than queueing it
+ * again, unless that prompt was interrupted.
  *
  * @since 0.0.0
  */
@@ -23,15 +30,21 @@ import {
   Context,
   Duration,
   Effect,
+  Exit,
   FiberHandle,
+  Formatter,
   Latch,
   Layer,
   Number,
+  Option,
   PubSub,
   Ref,
   Schedule,
+  Schema,
   type Scope,
-  String
+  type Stream,
+  String,
+  SubscriptionRef
 } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
@@ -58,6 +71,28 @@ export interface Options {
    */
   readonly reconnect?: Schedule.Schedule<unknown> | undefined
   /**
+   * How long a stream following a prompt goes without news of it (an event
+   * for the prompt, or a check) before it checks on it in the history and
+   * the queue, so a prompt still ends when its events are lost, as when the
+   * WebSocket is down. `QueueStatus` reads the queue as often while no event
+   * comes. Defaults to 5 seconds; it must be longer than zero and shorter
+   * than `unreachableAfter`.
+   */
+  readonly checkAfter?: Duration.Input | undefined
+  /**
+   * How long a stream following a prompt, or `QueueStatus`, keeps going while
+   * ComfyUI does not answer its checks before it fails with the last check's
+   * `ComfyRequestError`. It counts from when ComfyUI was last heard from (an
+   * event or an answered check) before the first unanswered check; events
+   * that come after do not stop it, and a check that gets no answer is given
+   * only the time left. A `Run` whose caller can find its prompt again (by the
+   * caller's prompt id, or the one `Queued` reported) leaves the prompt on
+   * the server, for a `Run` with that id to follow to its end. A check that
+   * fails for good, such as with `InvalidAnswer`, fails the stream at once.
+   * Defaults to 30 seconds; it must be longer than zero.
+   */
+  readonly unreachableAfter?: Duration.Input | undefined
+  /**
    * The user whose saved workflows to read, on a ComfyUI started with
    * `--multi-user`: an id from its user list. Sent as the `comfy-user` header
    * with every request; ComfyUI reads it only for user data, and ignores it
@@ -65,6 +100,57 @@ export interface Options {
    */
   readonly user?: string | undefined
 }
+
+/**
+ * The state of a connection's WebSocket.
+ *
+ * - `Idle`: not opened yet; the first `events` call opens it.
+ * - `Connecting`: trying to connect, on the `reconnect` schedule, since it
+ *   was opened.
+ * - `Connected`: connected; ComfyUI's events arrive.
+ * - `Reconnecting`: a connection that was up closed, and it is trying again.
+ *   What ComfyUI sends meanwhile is lost.
+ * - `GaveUp`: the `reconnect` schedule ended without a connection. It stays
+ *   closed until the next `events` call opens it again.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const ConnectionState = Schema.TaggedUnion({
+  Idle: {},
+  Connecting: {},
+  Connected: {},
+  Reconnecting: {},
+  GaveUp: {}
+})
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type ConnectionState = typeof ConnectionState.Type
+
+/**
+ * Effects to run as a connection's WebSocket connects and disconnects, named
+ * as `RpcClient.ConnectionHooks` names them. `layer` runs the ones it is
+ * provided with, so providing this is how a program observes the connection.
+ *
+ * `onDisconnect` runs when a connection that was up closes, including when
+ * the layer shuts down, so each follows an `onConnect`; a try that never
+ * connects runs neither. Both run on the socket's fiber, before it reads on
+ * or tries again, so keep them short. A hook that fails is logged and
+ * ignored.
+ *
+ * @since 0.0.0
+ * @category services
+ */
+export class ConnectionHooks extends Context.Service<
+  ConnectionHooks,
+  {
+    readonly onConnect: Effect.Effect<void>
+    readonly onDisconnect: Effect.Effect<void>
+  }
+>()("effect-comfy/ComfyConnection/ConnectionHooks") {}
 
 /**
  * @since 0.0.0
@@ -89,8 +175,37 @@ export class ComfyConnection extends Context.Service<
      * open the socket.
      */
     readonly connects: Effect.Effect<number>
+    /**
+     * The WebSocket's state now, then each change. Reading it does not open
+     * the socket.
+     */
+    readonly state: Stream.Stream<ConnectionState>
+    /** How long a stream following a prompt goes without news of it before it checks on it. */
+    readonly checkAfter: Duration.Duration
+    /** How long a stream following a prompt goes without answers from ComfyUI before it fails. */
+    readonly unreachableAfter: Duration.Duration
   }
 >()("effect-comfy/ComfyConnection") {}
+
+/**
+ * An option of `layer` has a value it cannot take, such as a `checkAfter` of
+ * zero, which would read ComfyUI's history back to back. `layer` dies with
+ * it: the program, not ComfyUI, has to change.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class InvalidOption extends Schema.TaggedError<InvalidOption, { readonly brand: unique symbol }>()(
+  "InvalidOption",
+  { option: Schema.String, value: Schema.String, expected: Schema.String }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `The option ${this.option} is ${this.value}, but it must be ${this.expected}`
+  }
+}
 
 const trimSlash = String.replace(/\/+$/, "")
 
@@ -108,7 +223,27 @@ const defaultReconnect = Schedule.min([Schedule.exponential("100 millis"), Sched
   Schedule.jittered
 )
 
+// The defaults of `checkAfter` and `unreachableAfter`. A check is one small
+// GET; half a minute rides out a proxy or tunnel reconnecting.
+const defaultCheckAfter = Duration.seconds(5)
+const defaultUnreachableAfter = Duration.seconds(30)
+
+const invalid = (option: string, input: unknown, expected: string) =>
+  Effect.die(new InvalidOption({ option, value: Formatter.format(input), expected }))
+
+// A zero or negative wait would check back to back, or give up at once.
+const positiveDuration = (option: string, input: Duration.Input) =>
+  Option.match(Duration.fromInput(input), {
+    onNone: () => invalid(option, input, "a duration"),
+    onSome: (duration) =>
+      Duration.isPositive(duration) ? Effect.succeed(duration) : invalid(option, input, "longer than zero")
+  })
+
 /**
+ * Dies with `InvalidOption` when `checkAfter` or `unreachableAfter` is not
+ * a duration longer than zero, or `checkAfter` is not shorter than
+ * `unreachableAfter`. Runs the `ConnectionHooks` in its context, if any.
+ *
  * @since 0.0.0
  * @category layers
  */
@@ -118,6 +253,19 @@ export const layer = (
   Layer.effect(
     ComfyConnection,
     Effect.gen(function* () {
+      const checkAfter = yield* positiveDuration("checkAfter", options.checkAfter ?? defaultCheckAfter)
+      const unreachableAfter = yield* positiveDuration(
+        "unreachableAfter",
+        options.unreachableAfter ?? defaultUnreachableAfter
+      )
+      // A stream has to check on its prompt before it can give up on ComfyUI.
+      if (!Duration.isLessThan(checkAfter, unreachableAfter)) {
+        return yield* invalid(
+          "checkAfter",
+          options.checkAfter ?? defaultCheckAfter,
+          `shorter than unreachableAfter (${Duration.format(unreachableAfter)})`
+        )
+      }
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const base = trimSlash(options.baseUrl.href)
@@ -139,6 +287,31 @@ export const layer = (
       const pubsub = yield* PubSub.unbounded<ServerEvent>()
       const connected = yield* Latch.make(false)
       const connects = yield* Ref.make(0)
+      const state = yield* SubscriptionRef.make<ConnectionState>(ConnectionState.cases.Idle.make({}))
+      const setState = (next: ConnectionState) => SubscriptionRef.set(state, next)
+      const hooks = yield* Effect.serviceOption(ConnectionHooks)
+      const runHook = (hook: (hooks: ConnectionHooks["Service"]) => Effect.Effect<void>) =>
+        Option.match(hooks, {
+          onNone: () => Effect.void,
+          onSome: (provided) =>
+            Effect.ignoreCause(hook(provided), { log: true, message: "A ComfyConnection hook failed" })
+        })
+
+      // A connection that is up, until it closes: reported, then reported
+      // lost. When the layer shuts down it is not tried again.
+      const up = Effect.acquireRelease(
+        Effect.gen(function* () {
+          yield* connected.open
+          yield* Ref.update(connects, (count) => Number.increment(count))
+          yield* setState(ConnectionState.cases.Connected.make({}))
+          yield* runHook((provided) => provided.onConnect)
+        }),
+        (_, exit) =>
+          Effect.andThen(
+            Exit.hasInterrupts(exit) ? Effect.void : setState(ConnectionState.cases.Reconnecting.make({})),
+            runHook((provided) => provided.onDisconnect)
+          )
+      )
       const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
         PubSub.publishAll(pubsub, Array.getSomes(Array.map(frames, (frame) => decodeFrame(frame))))
 
@@ -151,8 +324,7 @@ export const layer = (
         yield* writer.write(featureFlags)
         // ComfyUI answers a connection with a status message.
         const first = yield* reader.pull
-        yield* connected.open
-        yield* Ref.update(connects, (count) => Number.increment(count))
+        yield* up
         yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
         yield* publish(first)
         yield* Effect.forever(Effect.flatMap(reader.pull, (frame) => publish(frame))).pipe(
@@ -169,7 +341,10 @@ export const layer = (
       // The socket reconnects for as long as the layer lives. The handle
       // forgets a fiber that ended, so the next `events` starts a new one.
       const socketFiber = yield* FiberHandle.make()
-      const keepConnected = Effect.forever(Effect.retry(connectOnce, options.reconnect ?? defaultReconnect))
+      const keepConnected = Effect.andThen(
+        setState(ConnectionState.cases.Connecting.make({})),
+        Effect.forever(Effect.retry(connectOnce, options.reconnect ?? defaultReconnect))
+      ).pipe(Effect.tapError(() => setState(ConnectionState.cases.GaveUp.make({}))))
       const start = FiberHandle.run(socketFiber, keepConnected, { onlyIfMissing: true })
 
       const timeout = options.connectTimeout ?? defaultConnectTimeout
@@ -185,6 +360,15 @@ export const layer = (
         return subscription
       })
 
-      return ComfyConnection.of({ baseUrl: options.baseUrl, clientId, http, events, connects: Ref.get(connects) })
+      return ComfyConnection.of({
+        baseUrl: options.baseUrl,
+        clientId,
+        http,
+        events,
+        connects: Ref.get(connects),
+        state: SubscriptionRef.changes(state),
+        checkAfter,
+        unreachableAfter
+      })
     })
   )

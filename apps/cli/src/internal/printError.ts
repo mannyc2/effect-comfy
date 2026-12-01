@@ -12,6 +12,7 @@ import type { EditorWorkflow, Template } from "effect-comfy/workflow"
 export type DeclaredError =
   | ComfyError.ComfyRequestError
   | ComfyError.PromptValidationError
+  | ComfyError.PromptNotFound
   | ComfyError.RunFailed
   | ComfyError.RunInterrupted
   | ComfyError.WorkflowNotFound

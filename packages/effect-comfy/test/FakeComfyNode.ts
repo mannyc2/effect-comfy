@@ -44,3 +44,17 @@ export const UnreachableComfyHost = HttpRouter.serve(ComfyHost.layer({ token: Fa
   Layer.provide(refusingHttpClient),
   Layer.provideMerge(NodeServer)
 )
+
+/**
+ * A host with `FakeComfy.token` on a Node server of its own, calling ComfyUI
+ * through `connection`. `FakeComfy.hostUrl`, provided the built context, is
+ * its RPC address.
+ */
+export const hostThrough = <E, R>(connection: Layer.Layer<ComfyConnection.ComfyConnection, E, R>) =>
+  HttpRouter.serve(ComfyHost.layer({ token: FakeComfy.token }), {
+    disableListenLog: true,
+    disableLogger: true
+  }).pipe(
+    Layer.provide(connection),
+    Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }))
+  )

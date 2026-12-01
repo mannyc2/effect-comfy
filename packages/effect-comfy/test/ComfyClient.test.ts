@@ -4,6 +4,7 @@ import {
   Cause,
   Context,
   DateTime,
+  Deferred,
   Effect,
   Exit,
   Fiber,
@@ -12,17 +13,21 @@ import {
   MutableRef,
   Option,
   Order,
+  Predicate,
   PubSub,
   Queue,
   Record,
   Redacted,
   Ref,
+  Result,
   Schedule,
   Schema,
+  Scope,
   Stream,
   String
 } from "effect"
-import { HttpClient, HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { RpcClient } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
@@ -30,7 +35,13 @@ import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
-import { FakeComfyNode, refusedAddress, refusingHttpClient, UnreachableComfyHost } from "./FakeComfyNode.ts"
+import {
+  FakeComfyNode,
+  hostThrough,
+  refusedAddress,
+  refusingHttpClient,
+  UnreachableComfyHost
+} from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
 
 // Test fixtures only.
@@ -78,6 +89,9 @@ const posted = (path: string) =>
     )
   })
 
+// Runs a stream in the background: its events, then how it ended, come through the queue.
+const inBackground = <A, E>(stream: Stream.Stream<A, E>) => Stream.toQueue(stream, { capacity: "unbounded" })
+
 layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
   it.effect("asks for previews with metadata, then reports the connection and the queue", () =>
     Effect.gen(function* () {
@@ -109,19 +123,87 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       assert.strictEqual((yield* Queue.takeN(fake.hellos, 3)).length, 3)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("reports its state, and runs its hooks, as the socket connects, drops, comes back and closes", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const webSocket = yield* Socket.WebSocketConstructor
+      const sockets = MutableRef.make(true)
+      const calls = yield* Queue.unbounded<string>()
+      const scope = yield* Scope.make()
+      const context = yield* Layer.buildWithScope(
+        ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") }).pipe(
+          Layer.provide([
+            Layer.succeed(Socket.WebSocketConstructor, (url, options) =>
+              MutableRef.get(sockets) ? webSocket(url, options) : refusedSocket
+            ),
+            Layer.succeed(ComfyConnection.ConnectionHooks, {
+              onConnect: Queue.offer(calls, "connect"),
+              onDisconnect: Queue.offer(calls, "disconnect")
+            })
+          ])
+        ),
+        scope
+      )
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      const states = yield* Stream.toQueue(connection.state, { capacity: "unbounded" })
+      const { cases } = ComfyConnection.ConnectionState
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+      yield* connection.events
+      assert.deepStrictEqual(yield* Queue.takeN(states, 2), [cases.Connecting.make({}), cases.Connected.make({})])
+      assert.strictEqual(yield* Queue.take(calls), "connect")
+
+      MutableRef.set(sockets, false)
+      yield* (yield* FakeComfy.Fake).dropSockets
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Reconnecting.make({}))
+      assert.strictEqual(yield* Queue.take(calls), "disconnect")
+      MutableRef.set(sockets, true)
+      // A try that was refused gives up opening after 10 seconds; the next
+      // comes a second later.
+      yield* TestClock.adjust("11 seconds")
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Connected.make({}))
+      assert.strictEqual(yield* Queue.take(calls), "connect")
+
+      yield* Scope.close(scope, Exit.void)
+      assert.strictEqual(yield* Queue.take(calls), "disconnect")
+      assert.strictEqual(yield* Queue.size(calls), 0)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps the socket up when a hook fails", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const context = yield* Layer.build(
+        ComfyConnection.layer({ baseUrl }).pipe(
+          Layer.provide(
+            Layer.succeed(ComfyConnection.ConnectionHooks, {
+              onConnect: Effect.die("a bug"),
+              onDisconnect: Effect.void
+            })
+          )
+        )
+      )
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      const events = yield* connection.events
+      assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.strictEqual(yield* connection.connects, 1)
+    }).pipe(Effect.scoped)
+  )
 })
+
+// A WebSocket the server refused: closed before it opened.
+const refusedSocket: Socket.WebSocketLike = {
+  readyState: 3,
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+  close: () => undefined,
+  send: () => undefined
+}
 
 // A server that refuses every WebSocket, counting the attempts, and has no REST API.
 const refusingServer = (options: Partial<ComfyConnection.Options>) =>
   Effect.gen(function* () {
     const attempts = MutableRef.make(0)
-    const refused: Socket.WebSocketLike = {
-      readyState: 3,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      close: () => undefined,
-      send: () => undefined
-    }
     const services = yield* Layer.build(
       ComfyConnection.layer({ baseUrl: new URL("http://comfy.invalid"), ...options }).pipe(
         Layer.provide(
@@ -133,7 +215,7 @@ const refusingServer = (options: Partial<ComfyConnection.Options>) =>
         Layer.provide(
           Layer.succeed(Socket.WebSocketConstructor, () => {
             MutableRef.increment(attempts)
-            return refused
+            return refusedSocket
           })
         )
       )
@@ -143,6 +225,13 @@ const refusingServer = (options: Partial<ComfyConnection.Options>) =>
       attempts: Effect.sync(() => MutableRef.get(attempts))
     }
   })
+
+// What building a connection with these options dies with, if anything.
+const defectOf = (options: Partial<ComfyConnection.Options>) =>
+  Effect.map(Effect.exit(refusingServer(options)), (exit) => Result.getOrUndefined(Exit.findDefect(exit)))
+
+const invalidOption = (option: string, value: string, expected: string) =>
+  new ComfyConnection.InvalidOption({ option, value, expected })
 
 layer(Layer.empty)("ComfyConnection settings", (it) => {
   it.effect("tries the WebSocket again on its schedule, and stops waiting after the connect timeout", () =>
@@ -173,7 +262,150 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       assert.strictEqual(yield* server.attempts, 4)
     }).pipe(Effect.scoped)
   )
+
+  it.effect(
+    "reports trying to connect, then giving up when the reconnect schedule ends, until the next events call",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* refusingServer({ connectTimeout: "1 second", reconnect: Schedule.recurs(1) })
+        const states = yield* Stream.toQueue(server.connection.state, { capacity: "unbounded" })
+        const { cases } = ComfyConnection.ConnectionState
+        assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+        for (const _ of [1, 2]) {
+          const events = yield* Effect.forkChild(Effect.scoped(server.connection.events))
+          yield* TestClock.adjust("30 seconds")
+          assert.isTrue(Exit.isFailure(yield* Fiber.await(events)))
+          assert.deepStrictEqual(yield* Queue.takeN(states, 2), [cases.Connecting.make({}), cases.GaveUp.make({})])
+        }
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses checks that are not longer than zero, or not sooner than giving up", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* defectOf({ checkAfter: 0 }), invalidOption("checkAfter", "0", "longer than zero"))
+      assert.deepStrictEqual(
+        yield* defectOf({ unreachableAfter: "-1 second" }),
+        invalidOption("unreachableAfter", '"-1 second"', "longer than zero")
+      )
+      assert.deepStrictEqual(
+        yield* defectOf({ checkAfter: "1 minute" }),
+        invalidOption("checkAfter", '"1 minute"', "shorter than unreachableAfter (30s)")
+      )
+      assert.isUndefined(yield* defectOf({ checkAfter: "1 second", unreachableAfter: "2 seconds" }))
+    }).pipe(Effect.scoped)
+  )
 })
+
+// What the network between a client and the fake does with one request:
+// "passes" it to the fake; "refused" fails it as a refused connection does,
+// before it reaches the fake; "silent" never answers it; "lost" passes it,
+// then drops the connection before the answer. `status` is a proxy's answer,
+// given after passing the request on when `reaches`; `passesAfter` passes it
+// once the effect is done; `answersAfter` passes it, then holds the answer
+// until the effect is done.
+type Route =
+  | "passes"
+  | "refused"
+  | "silent"
+  | "lost"
+  | { readonly status: number; readonly reaches?: boolean }
+  | { readonly passesAfter: Effect.Effect<unknown> }
+  | { readonly answersAfter: Effect.Effect<unknown> }
+
+interface Network {
+  readonly http: Route | ((request: { readonly method: string; readonly path: string }) => Route)
+  readonly sockets: boolean
+}
+
+const up: Network = { http: "passes", sockets: true }
+const down: Network = { http: "refused", sockets: false }
+
+// `http` behind a network that routes each request as `routes` says when it is
+// made. The path of every request it keeps from the fake or its answer is
+// added to `failed`.
+const gate = (
+  http: HttpClient.HttpClient,
+  routesNow: () => Network["http"],
+  failed: MutableRef.MutableRef<ReadonlyArray<string>>
+): HttpClient.HttpClient =>
+  HttpClient.make((request) =>
+    Effect.suspend(() => {
+      const path = new URL(request.url).pathname
+      const routes = routesNow()
+      const route = Predicate.isFunction(routes) ? routes({ method: request.method, path }) : routes
+      if (route === "passes") {
+        return http.execute(request)
+      }
+      if (Predicate.isObject(route) && "passesAfter" in route) {
+        return Effect.andThen(route.passesAfter, http.execute(request))
+      }
+      if (Predicate.isObject(route) && "answersAfter" in route) {
+        return Effect.tap(http.execute(request), () => route.answersAfter)
+      }
+      MutableRef.update(failed, (paths) => [...paths, path])
+      const dropped = new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
+      })
+      if (route === "refused") {
+        return Effect.fail(dropped)
+      }
+      if (route === "silent") {
+        return Effect.never
+      }
+      if (route === "lost") {
+        return Effect.andThen(http.execute(request), Effect.fail(dropped))
+      }
+      const answer = Effect.sync(() =>
+        HttpClientResponse.fromWeb(request, new Response("proxy error", { status: route.status }))
+      )
+      return route.reaches === true ? Effect.andThen(http.execute(request), answer) : answer
+    })
+  )
+
+// A client of the fake over a network the test cuts and restores, with its
+// connection. The path of every request the network keeps from the fake or
+// its answer is kept; while the sockets are cut, every WebSocket is refused.
+// The socket tries again every second.
+const cuttable = Effect.gen(function* () {
+  const network = MutableRef.make(up)
+  const failed = MutableRef.make<ReadonlyArray<string>>([])
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const http = yield* HttpClient.HttpClient
+  const webSocket = yield* Socket.WebSocketConstructor
+  const gated = gate(http, () => MutableRef.get(network).http, failed)
+  const context = yield* Layer.build(
+    Layer.fresh(ComfyClient.layerFromConnection).pipe(
+      Layer.provideMerge(ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") })),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, gated)),
+      Layer.provide(
+        Layer.succeed(Socket.WebSocketConstructor, (url, options) =>
+          MutableRef.get(network).sockets ? webSocket(url, options) : refusedSocket
+        )
+      )
+    )
+  )
+  return {
+    comfy: Context.get(context, ComfyClient.ComfyClient),
+    connection: Context.get(context, ComfyConnection.ComfyConnection),
+    reach: (next: Network) => Effect.sync(() => MutableRef.set(network, next)),
+    failed: Effect.sync(() => MutableRef.get(failed))
+  }
+})
+
+// Waits for an event the subscription has, or will have, that matches.
+const waitFor = (
+  subscription: PubSub.Subscription<ComfyEvents.ServerEvent>,
+  matches: (event: ComfyEvents.ServerEvent) => boolean
+) => Effect.repeat(PubSub.take(subscription), { until: matches })
+
+const PostedId = Schema.Struct({ prompt_id: ComfySchema.PromptId })
+
+// The prompt id of each prompt posted.
+const postedIds = Effect.flatMap(posted("/prompt"), (bodies) =>
+  Effect.forEach(bodies, (body) =>
+    Effect.map(Effect.orDie(Schema.decodeUnknownEffect(PostedId)(body)), (decoded) => decoded.prompt_id)
+  )
+)
 
 describeDecode()
 
@@ -456,6 +688,330 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       assert.deepStrictEqual(yield* posted("/queue"), [])
     }).pipe(Effect.scoped)
   )
+
+  it.effect("follows the prompt ComfyUI already has with its id instead of queueing it again", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const promptId = yield* ComfySchema.randomPromptId
+      const entry = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
+      const run = yield* inBackground(comfy("Run", { workflow: workflow("Waits"), promptId }))
+      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make(entry))
+      yield* fake.release
+      assert.strictEqual(tags(yield* Queue.collect(run)).at(-1), "Succeeded")
+      // Once the prompt finished, the same id ends at once, with how it ended.
+      const again = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Waits"), promptId }))
+      assert.deepStrictEqual(tags(again), ["Succeeded"])
+      assert.lengthOf(yield* posted("/prompt"), 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("queues again under its id a prompt that was interrupted, and fails again with one that failed", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const busy = { workflow: workflow("Busy"), promptId }
+      const first = yield* Stream.runCollect(
+        Stream.takeUntil(network.comfy("Run", busy), ComfySchema.RunEvent.guards.Started)
+      )
+      // Stopping the stream interrupted the prompt.
+      expectError(ComfyError.RunInterrupted, yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId }))))
+      const again = yield* inBackground(network.comfy("Run", busy))
+      const [queued, started] = yield* Queue.takeN(again, 2)
+      assert.deepStrictEqual(tags([queued ?? assert.fail("no events"), started ?? assert.fail("no events")]), [
+        "Queued",
+        "Started"
+      ])
+      assert.notDeepEqual(queued, first[0])
+      // The history keeps the interrupted run under this id until the new one
+      // ends; a check that finds it goes on to the queue, and on.
+      const checked = yield* Deferred.make<void>()
+      yield* network.reach({
+        http: ({ path }) => (path === "/queue" ? { passesAfter: Deferred.succeed(checked, undefined) } : "passes"),
+        sockets: true
+      })
+      yield* TestClock.adjust("5 seconds")
+      yield* Deferred.await(checked)
+      yield* fake.release
+      assert.strictEqual(tags(yield* Queue.collect(again)).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId, promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: promptId }])
+
+      // A prompt that failed stays failed: running it again needs a new id.
+      const failing = { workflow: workflow("Fails"), promptId: yield* ComfySchema.randomPromptId }
+      const failed = yield* Effect.flip(Stream.runDrain(comfy("Run", failing)))
+      assert.deepStrictEqual(yield* Effect.flip(Stream.runDrain(comfy("Run", failing))), failed)
+      assert.lengthOf(yield* posted("/prompt"), 3)
+    }).pipe(Effect.scoped)
+  )
+})
+
+// The client in `Env` watches the prompts from its own connection, which the
+// test never cuts. The test clock moves only when a test moves it.
+layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
+  const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+
+  it.effect("ends when its socket drops while the prompt finishes, once the socket is back", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      yield* network.reach({ http: "passes", sockets: false })
+      yield* fake.dropSockets
+      // The prompt finishes while the socket is down, so its events are lost.
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      yield* network.reach(up)
+      // The socket is back within a second, too soon for a check without events.
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+      assert.deepStrictEqual(yield* posted("/queue"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ends with its socket down, reading the history when no event comes, through a read left unanswered", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      yield* network.reach(down)
+      yield* fake.dropSockets
+      // No event for 5 seconds: the history is read, and the read is refused.
+      yield* TestClock.adjust("5 seconds")
+      yield* network.reach({ http: "passes", sockets: false })
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      // The next read finds the prompt finished, though the socket is still down.
+      yield* TestClock.adjust("5 seconds")
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
+      assert.deepStrictEqual(yield* network.failed, [`/history/${promptId}`])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails when ComfyUI has not answered for 30 seconds, and leaves the prompt to a run with the same id", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const first = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(first)
+      yield* network.reach(down)
+      yield* fake.dropSockets
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* Effect.flip(Queue.collect(first)), unreachable)
+      // It only read the history: it did not try to cancel the prompt.
+      assert.deepStrictEqual(Array.dedupe(yield* network.failed), [`/history/${promptId}`])
+
+      yield* network.reach(up)
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      const second = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      // The socket tries again.
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(tags(yield* Queue.collect(second)), ["Succeeded"])
+      assert.lengthOf(yield* posted("/prompt"), 1)
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the prompt of a run without an id of its own once Queued has given its id", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits") }))
+      const queued = expectError(ComfySchema.RunEvent.cases.Queued, yield* Queue.take(run))
+      yield* network.reach(down)
+      yield* fake.dropSockets
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* Effect.flip(Queue.collect(run)), unreachable)
+      assert.deepStrictEqual((yield* comfy("GetQueue", undefined)).pending, [
+        { promptId: queued.promptId, number: queued.number }
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails when ComfyUI takes its checks but never answers, though the socket stays open", () =>
+    Effect.gen(function* () {
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      // As a ComfyUI that is stopped or deadlocked: its sockets stay open, and nothing answers.
+      yield* network.reach({ http: "silent", sockets: true })
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* Effect.flip(Queue.collect(run)), unreachable)
+      // One check, left without an answer until the 30 seconds were up.
+      assert.deepStrictEqual(yield* network.failed, [`/history/${promptId}`])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails when its checks keep failing, though events keep coming", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      const seen = yield* network.connection.events
+      // A proxy passes the socket, but answers every read of the history with 502.
+      yield* network.reach({
+        http: ({ path }) => (String.startsWith("/history/")(path) ? { status: 502 } : "passes"),
+        sockets: true
+      })
+      // Another client queues a prompt every 4 seconds, and each queue change reaches the socket.
+      yield* Effect.forEach(
+        Array.range(1, 10),
+        () =>
+          Effect.gen(function* () {
+            yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+            yield* waitFor(seen, ComfyEvents.ServerEvent.guards.Status)
+            yield* TestClock.adjust("4 seconds")
+          }),
+        { discard: true }
+      )
+      const error = expectError(ComfyError.ComfyRequestError, yield* Effect.flip(Queue.collect(run)))
+      assert.strictEqual(error.status, 502)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reports the events that came before the end a check found", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const seen = yield* network.connection.events
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const started = yield* Queue.takeN(run, 5)
+      assert.deepStrictEqual(tags(started), ["Queued", "Started", "Cached", "Executing 3", "Progress 1/2"])
+      // No news for 5 seconds: the check's read of the history is held until
+      // the prompt has finished and its last events reached the socket.
+      const finished = yield* Deferred.make<void>()
+      yield* network.reach({
+        http: ({ path }) =>
+          String.startsWith("/history/")(path) ? { passesAfter: Deferred.await(finished) } : "passes",
+        sockets: true
+      })
+      yield* TestClock.adjust("5 seconds")
+      yield* fake.release
+      yield* waitFor(seen, (event) => ComfyEvents.ServerEvent.guards.Executing(event) && event.node === null)
+      yield* Deferred.succeed(finished, undefined)
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), [
+        "Progress 2/2",
+        "Executing 9",
+        "Executed 9",
+        "Succeeded"
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("does not report missing a prompt that finishes between its checks of the history and the queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      // With the socket down, a check finds the prompt not in the history; its
+      // read of the queue is held until the prompt has finished.
+      const asked = yield* Deferred.make<void>()
+      const finished = yield* Deferred.make<void>()
+      yield* network.reach({
+        http: ({ path }) =>
+          path === "/queue"
+            ? { passesAfter: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(finished)) }
+            : "passes",
+        sockets: false
+      })
+      yield* fake.dropSockets
+      yield* TestClock.adjust("5 seconds")
+      yield* Deferred.await(asked)
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      yield* Deferred.succeed(finished, undefined)
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves alone a prompt another client queued under its id, though its stream fails", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const entry = yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId })
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      assert.deepStrictEqual(yield* Queue.take(run), ComfySchema.RunEvent.cases.Queued.make(entry))
+      // A check fails for good, so the stream fails; the stream's finalizer
+      // has run by the time the failure arrives.
+      yield* network.reach({
+        http: ({ path }) => (String.startsWith("/history/")(path) ? { status: 404 } : "passes"),
+        sockets: true
+      })
+      yield* TestClock.adjust("5 seconds")
+      expectError(ComfyError.ComfyRequestError, yield* Effect.flip(Queue.collect(run)))
+      assert.deepStrictEqual(yield* posted("/queue"), [])
+      assert.deepStrictEqual((yield* comfy("GetQueue", undefined)).pending, [entry])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes a prompt nobody can find off the queue when its post is answered with an error", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const network = yield* cuttable
+      // A proxy passes the post on to ComfyUI, which queues the prompt, then answers 504 itself.
+      yield* network.reach({
+        http: ({ path }) => (path === "/prompt" ? { status: 504, reaches: true } : "passes"),
+        sockets: true
+      })
+      const error = yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits") })))
+      assert.strictEqual(expectError(ComfyError.ComfyRequestError, error).status, 504)
+      // The caller has no id to find the prompt by, so the run took it off the queue.
+      const promptIds = yield* postedIds
+      assert.deepStrictEqual(yield* posted("/queue"), [{ delete: promptIds }])
+      assert.deepStrictEqual((yield* comfy("GetQueue", undefined)).pending, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels nothing when it fails before posting, though an earlier try queued the prompt", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      // The post reaches ComfyUI, but a proxy answers 504: the caller retries with the same id.
+      yield* network.reach({
+        http: ({ path }) => (path === "/prompt" ? { status: 504, reaches: true } : "passes"),
+        sockets: true
+      })
+      yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits"), promptId })))
+      // The retry's look at the queue is refused for good (a proxy that wants a
+      // login); the queue answers again after that.
+      const reads = MutableRef.make(0)
+      yield* network.reach({
+        http: ({ method, path }) =>
+          method === "GET" && path === "/queue" && MutableRef.getAndIncrement(reads) === 0 ? { status: 401 } : "passes",
+        sockets: true
+      })
+      const error = yield* Effect.flip(Stream.runDrain(network.comfy("Run", { workflow: workflow("Waits"), promptId })))
+      assert.strictEqual(expectError(ComfyError.ComfyRequestError, error).status, 401)
+      assert.deepStrictEqual(yield* posted("/queue"), [])
+      assert.deepStrictEqual(
+        Array.map((yield* comfy("GetQueue", undefined)).pending, (entry) => entry.promptId),
+        [promptId]
+      )
+    }).pipe(Effect.scoped)
+  )
 })
 
 layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
@@ -537,6 +1093,25 @@ layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
       assert.instanceOf(unknown, ComfyError.PromptNotFound)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("fails with PromptNotFound once the prompt leaves the queue without running, as a run does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const { comfy: other } = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      const watch = yield* inBackground(other("WatchPrompt", { promptId }))
+      yield* Queue.take(watch)
+      yield* other("CancelQueued", { promptIds: [promptId] })
+      const missing = new ComfyError.PromptNotFound({ promptId })
+      // The watch checks on a queue change, since its prompt sends it no events.
+      assert.deepStrictEqual(yield* Effect.flip(Queue.collect(watch)), missing)
+      // The run, which gets its prompt's events, checks once 5 seconds pass without news.
+      yield* TestClock.adjust("5 seconds")
+      assert.deepStrictEqual(yield* Effect.flip(Queue.collect(run)), missing)
+    }).pipe(Effect.scoped)
+  )
 })
 
 layer(Env, { buildPerTest: true })("QueueStatus", (it) => {
@@ -555,12 +1130,67 @@ layer(Env, { buildPerTest: true })("QueueStatus", (it) => {
       assert.deepStrictEqual(next, { running: [], pending: [queued] })
     }).pipe(Effect.scoped)
   )
+
+  it.effect("reads the queue while its socket is down, until ComfyUI has not answered for 30 seconds", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const queues = yield* inBackground(network.comfy("QueueStatus", undefined))
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [] })
+      yield* network.reach({ http: "passes", sockets: false })
+      yield* fake.dropSockets
+      const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      yield* TestClock.adjust("5 seconds")
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [queued] })
+      yield* network.reach(down)
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(
+        yield* Effect.flip(Queue.collect(queues)),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+    }).pipe(Effect.scoped)
+  )
 })
 
 const remote = (token: typeof FakeComfy.token | undefined) =>
   Layer.build(Layer.unwrap(Effect.map(FakeComfy.hostUrl, (url) => ComfyClient.layerRemote({ url, token })))).pipe(
     Effect.map((context) => Context.get(context, ComfyClient.ComfyClient))
   )
+
+// A client of the host at `url` whose RPC sockets the test can close, as when
+// the network between them drops. It connects again for the calls after.
+const remoteToCut = (url: string, hooks?: RpcClient.ConnectionHooks["Service"]) =>
+  Effect.gen(function* () {
+    const webSocket = yield* Socket.WebSocketConstructor
+    const sockets = MutableRef.make<ReadonlyArray<Socket.WebSocketLike>>([])
+    const context = yield* Layer.build(
+      ComfyClient.layerRemote({ url, token: FakeComfy.token }).pipe(
+        Layer.provide(hooks === undefined ? Layer.empty : Layer.succeed(RpcClient.ConnectionHooks, hooks)),
+        Layer.provide(
+          Layer.succeed(Socket.WebSocketConstructor, (address, options) => {
+            const socket = webSocket(address, options)
+            MutableRef.update(sockets, (all) => [...all, socket])
+            return socket
+          })
+        )
+      )
+    )
+    return {
+      comfy: Context.get(context, ComfyClient.ComfyClient),
+      cut: Effect.sync(() => {
+        for (const socket of MutableRef.get(sockets)) {
+          socket.close(4000, "cut")
+        }
+      })
+    }
+  })
+
+// A client of ComfyUI in this process, beside the host.
+const directClient = Effect.gen(function* () {
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  return Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl })), ComfyClient.ComfyClient)
+})
 
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
   it.effect("serves the procedures and streams to a remote client with the token", () =>
@@ -635,6 +1265,89 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const context = yield* Layer.build(ComfyClient.layer({ baseUrl }))
       const comfy = Context.get(context, ComfyClient.ComfyClient)
       assert.deepStrictEqual(yield* comfy("ListEmbeddings", undefined), ["easynegative"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the prompt of a run whose caller's socket drops, for a run with its id to follow", () =>
+    Effect.gen(function* () {
+      const { release } = yield* FakeComfy.Fake
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e01")
+      const first = yield* remoteToCut(yield* FakeComfy.hostUrl)
+      const events = yield* inBackground(first.comfy("Run", { workflow: workflow("Busy"), promptId }))
+      yield* Effect.repeat(Queue.take(events), { until: ComfySchema.RunEvent.guards.Started })
+      yield* first.cut
+      assert.deepStrictEqual(
+        yield* Effect.flip(Queue.collect(events)),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      const comfy = yield* remote(FakeComfy.token)
+      const retry = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const following = yield* Queue.take(retry)
+      yield* release
+      const rest = yield* Queue.collect(retry)
+      assert.deepStrictEqual(tags([following, ...rest]).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels the prompt of a run its caller stops, though the caller has its id", () =>
+    Effect.gen(function* () {
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e02")
+      const comfy = yield* remote(FakeComfy.token)
+      yield* Stream.runDrain(
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), ComfySchema.RunEvent.guards.Started)
+      )
+      const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
+      assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs RpcClient's connection hooks as a remote client's socket to the host connects and drops", () =>
+    Effect.gen(function* () {
+      const calls = yield* Queue.unbounded<string>()
+      const caller = yield* remoteToCut(yield* FakeComfy.hostUrl, {
+        onConnect: Queue.offer(calls, "connect"),
+        onDisconnect: Queue.offer(calls, "disconnect")
+      })
+      yield* caller.comfy("GetSystemStats", undefined)
+      assert.strictEqual(yield* Queue.take(calls), "connect")
+      yield* caller.cut
+      assert.strictEqual(yield* Queue.take(calls), "disconnect")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels the prompt of a run whose caller's socket drops before the caller has its id", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const reached = yield* Deferred.make<void>()
+      // ComfyUI queues the prompt, but the host never gets the answer.
+      const holdsQueued = gate(
+        http,
+        () =>
+          ({ method, path }) =>
+            method === "POST" && path === "/prompt"
+              ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+              : "passes",
+        MutableRef.make<ReadonlyArray<string>>([])
+      )
+      const host = yield* Layer.build(
+        hostThrough(
+          ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, holdsQueued)))
+        )
+      )
+      const caller = yield* remoteToCut(yield* Effect.provide(FakeComfy.hostUrl, host))
+      const events = yield* inBackground(caller.comfy("Run", { workflow: workflow("Busy") }))
+      yield* Deferred.await(reached)
+      yield* caller.cut
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Queue.collect(events))))
+      const [promptId] = yield* postedIds
+      assert.isDefined(promptId)
+      if (promptId !== undefined) {
+        const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
+        assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+      }
     }).pipe(Effect.scoped)
   )
 })
@@ -747,6 +1460,47 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       )
       assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "new.png")
       assert.include(yield* Ref.get((yield* FakeComfy.Fake).upload), 'filename="new.png"')
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs a workflow whose image the server lacks when a file is uploaded for it", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      // Saved on another server, which had bird.png.
+      const elsewhere = {
+        ...upscale,
+        "1": { class_type: "LoadImage", inputs: { image: "bird.png" }, _meta: { title: "Photo" } }
+      }
+      const events = yield* Stream.runCollect(
+        comfy("RunTemplate", {
+          source: inline(elsewhere),
+          uploads: { "Photo.image": { filename: "bird.png", bytes: new Uint8Array([1, 2, 3]) } }
+        })
+      )
+      assert.strictEqual(tags(events).at(-1), "Succeeded")
+      assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "bird.png")
+      const problems = yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source: inline(elsewhere) })))
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["1.image"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("uploads nothing again when retried with the id of a prompt ComfyUI has", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const { upload } = yield* FakeComfy.Fake
+      const payload = {
+        source: inline(upscale),
+        uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } },
+        promptId: yield* ComfySchema.randomPromptId
+      }
+      yield* Stream.runDrain(comfy("RunTemplate", payload))
+      yield* Ref.set(upload, "")
+      assert.deepStrictEqual(tags(yield* Stream.runCollect(comfy("RunTemplate", payload))), ["Succeeded"])
+      assert.strictEqual(yield* Ref.get(upload), "")
+      assert.lengthOf(yield* posted("/prompt"), 1)
     }).pipe(Effect.scoped)
   )
 

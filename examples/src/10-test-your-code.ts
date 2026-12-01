@@ -83,6 +83,7 @@ export const layer = (options: { readonly workflow: string }) =>
             PromptValidationError: (error) => fail(title, `ComfyUI rejected the workflow: ${error.message}`),
             RunFailed: (error) => fail(title, `node ${error.nodeId ?? "?"} failed: ${error.message}`),
             RunInterrupted: () => fail(title, "someone interrupted it"),
+            PromptNotFound: () => fail(title, "it left ComfyUI's queue without running"),
             // The request itself failed: `reason` says whether ComfyUI could
             // not be reached, answered with an error status, or answered with
             // something unreadable, and the message says it plainly.

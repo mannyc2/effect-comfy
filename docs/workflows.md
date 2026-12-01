@@ -309,6 +309,9 @@ Three inputs need more than a value:
   first checks every value with the given file names standing in, so nothing is uploaded for a
   run that would be rejected. Then it uploads the files and sets the names the server answers
   with (`apply`'s `uploaded` option), skipping the choice list, which was read before the upload.
+  The template is read with `make`'s `uploading` option naming those inputs, so the file a saved
+  workflow holds there need not be on this server: a workflow saved where it had another image runs
+  once a file is uploaded for it.
 - **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
   `partial_execution_targets`, so a template with a preview branch and a final save can run only
   the save.

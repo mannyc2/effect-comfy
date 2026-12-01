@@ -9,8 +9,8 @@ const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.N
   Effect.orDie
 )
 
-const make = (workflow: ApiWorkflow.ApiWorkflow, settings?: Template.Settings) =>
-  Effect.flatMap(specs, (all) => Template.make(workflow, all, settings))
+const make = (workflow: ApiWorkflow.ApiWorkflow, settings?: Template.Settings, options?: Template.MakeOptions) =>
+  Effect.flatMap(specs, (all) => Template.make(workflow, all, settings, options))
 
 const problemsOf = <A>(effect: Effect.Effect<A, Template.TemplateInvalid>) =>
   Effect.map(Effect.flip(effect), (error) => error.problems)
@@ -229,6 +229,38 @@ describe("Template.make", () => {
         },
         { _tag: "Conflict", address: "5.width", names: ["width", "wide"] }
       ])
+    })
+  )
+
+  it.effect("does not check a file an upload replaces, by whatever name, and checks the rest", () =>
+    Effect.gen(function* () {
+      // Saved on a server that had other files and upscale methods.
+      const elsewhere = {
+        ...upscale,
+        "1": { class_type: "LoadImage", inputs: { image: "bird.png" }, _meta: { title: "Photo" } }
+      }
+      const problems = yield* problemsOf(
+        make(
+          {
+            ...elsewhere,
+            "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], upscale_method: "sinc", scale_by: 2 } }
+          },
+          undefined,
+          { uploading: ["Photo.image", "2.upscale_method"] }
+        )
+      )
+      // An upload to an input that takes none replaces nothing: `apply` reports it.
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["2.upscale_method"]
+      )
+      assert.lengthOf(yield* problemsOf(make(elsewhere)), 1)
+      const declared = yield* make(
+        elsewhere,
+        { params: { photo: { input: "1.image", default: "fish.png" } } },
+        { uploading: ["photo"] }
+      )
+      assert.strictEqual(inputs(declared.workflow, "1")["image"], "fish.png")
     })
   )
 })

@@ -8,6 +8,13 @@
  * header is read from the upgrade request, so a client sends it once, on
  * connect.
  *
+ * A `Run` or `RunTemplate` whose caller's socket closes, or that the host
+ * stops as it shuts down, is treated as one whose ComfyUI stopped answering:
+ * its prompt is left on ComfyUI when the caller can find it again (it gave a
+ * `promptId`, or got `Queued`), for a `Run` with that id to follow to its
+ * end, and cancelled otherwise. A call the client interrupts (the stream
+ * taken from, or interrupted) cancels its prompt, as in process.
+ *
  * ```ts
  * const Host = ComfyHost.layer({ token }).pipe(
  *   Layer.provide(ComfyConnection.layer({ baseUrl })),
@@ -18,12 +25,13 @@
  *
  * @since 0.0.0
  */
-import { Layer, type Redacted } from "effect"
+import { Array, Cause, Layer, type Redacted } from "effect"
 import type { HttpRouter } from "effect/http"
-import { RpcSerialization, RpcServer } from "effect/rpc"
+import { RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
 import type { ComfyConnection } from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import * as ComfyHttp from "./internal/http.ts"
+import * as Prompts from "./internal/prompts.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as RpcGuards from "./RpcGuards.ts"
 
@@ -48,6 +56,16 @@ export interface Options {
   readonly path?: HttpRouter.PathInput | undefined
 }
 
+// A call stopped without its client asking: the client's socket closed, or
+// the host is shutting down. The server marks an interrupt the client sends
+// with `ClientAbort`.
+const callerGone = (cause: Cause.Cause<unknown>): boolean =>
+  Cause.hasInterruptsOnly(cause) &&
+  !Array.some(
+    cause.reasons,
+    (reason) => Cause.isInterruptReason(reason) && reason.annotations.has(RpcSchema.ClientAbort.key)
+  )
+
 /**
  * Adds the RPC WebSocket route to the `HttpRouter`.
  *
@@ -57,7 +75,12 @@ export interface Options {
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection> =>
   RpcServer.layerHttp({ group: HostRpcs, path: options.path ?? "/rpc", protocol: "websocket" }).pipe(
     Layer.provide([
-      ComfyHandlers.layer.pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
+      ComfyHandlers.layer.pipe(
+        Layer.provide([
+          Layer.succeed(ComfyHttp.KeepErrorBodies, false),
+          Layer.succeed(Prompts.CallerGone, (cause) => callerGone(cause))
+        ])
+      ),
       RpcGuards.layerHideDefects,
       RpcGuards.layerBearerToken(options.token),
       RpcSerialization.layerJson
