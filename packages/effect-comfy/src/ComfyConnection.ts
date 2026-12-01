@@ -12,12 +12,12 @@
  * Retries have one owner each. This module reconnects the WebSocket
  * (`reconnect`); queueing a workflow posts it a second time only when the
  * first answer was lost and the queue and history do not have it; a stream
- * following a prompt reads its history again while ComfyUI does not answer,
- * until `unreachableAfter`; a remote `ComfyClient` retries its RPC socket's
- * transient errors. Nothing else retries, so a caller that adds
+ * following a prompt, and `QueueStatus`, check again while ComfyUI does not
+ * answer, until `unreachableAfter`; a remote `ComfyClient` retries its RPC
+ * socket's transient errors. Nothing else retries, so a caller that adds
  * `Effect.retry` around a call owns that retry. A `Run` retried with the same
  * prompt id follows the prompt ComfyUI already has rather than queueing it
- * again.
+ * again, unless that prompt was interrupted.
  *
  * @since 0.0.0
  */
@@ -27,12 +27,15 @@ import {
   Duration,
   Effect,
   FiberHandle,
+  Formatter,
   Latch,
   Layer,
   Number,
+  Option,
   PubSub,
   Ref,
   Schedule,
+  Schema,
   type Scope,
   String
 } from "effect"
@@ -61,18 +64,25 @@ export interface Options {
    */
   readonly reconnect?: Schedule.Schedule<unknown> | undefined
   /**
-   * How long a stream following a prompt waits for an event before it reads
-   * the prompt's history, so a prompt still ends when its events are lost,
-   * as when the WebSocket is down. Defaults to 5 seconds.
+   * How long a stream following a prompt goes without news of it (an event
+   * for the prompt, or a check) before it checks on it in the history and
+   * the queue, so a prompt still ends when its events are lost, as when the
+   * WebSocket is down. `QueueStatus` reads the queue as often while no event
+   * comes. Defaults to 5 seconds; it must be longer than zero and shorter
+   * than `unreachableAfter`.
    */
   readonly checkAfter?: Duration.Input | undefined
   /**
-   * How long a stream following a prompt keeps going without hearing from
-   * ComfyUI (no event, no answered history read) before it fails with the
-   * last read's `ComfyRequestError`. The prompt is left on the server: a
-   * `Run` with the same prompt id follows it to its end. A read that fails
-   * for good, such as with `InvalidAnswer`, fails the stream at once.
-   * Defaults to 30 seconds.
+   * How long a stream following a prompt, or `QueueStatus`, keeps going while
+   * ComfyUI does not answer its checks before it fails with the last check's
+   * `ComfyRequestError`. It counts from when ComfyUI was last heard from (an
+   * event or an answered check) before the first unanswered check; events
+   * that come after do not stop it, and a check that gets no answer is given
+   * only the time left. A `Run` whose caller can find its prompt again (by the
+   * caller's prompt id, or the one `Queued` reported) leaves the prompt on
+   * the server, for a `Run` with that id to follow to its end. A check that
+   * fails for good, such as with `InvalidAnswer`, fails the stream at once.
+   * Defaults to 30 seconds; it must be longer than zero.
    */
   readonly unreachableAfter?: Duration.Input | undefined
   /**
@@ -107,12 +117,32 @@ export class ComfyConnection extends Context.Service<
      * open the socket.
      */
     readonly connects: Effect.Effect<number>
-    /** How long a stream following a prompt waits for an event before it reads the history. */
+    /** How long a stream following a prompt goes without news of it before it checks on it. */
     readonly checkAfter: Duration.Duration
-    /** How long a stream following a prompt goes without hearing from ComfyUI before it fails. */
+    /** How long a stream following a prompt goes without answers from ComfyUI before it fails. */
     readonly unreachableAfter: Duration.Duration
   }
 >()("effect-comfy/ComfyConnection") {}
+
+/**
+ * An option of `layer` has a value it cannot take, such as a `checkAfter` of
+ * zero, which would read ComfyUI's history back to back. `layer` dies with
+ * it: the program, not ComfyUI, has to change.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class InvalidOption extends Schema.TaggedError<InvalidOption, { readonly brand: unique symbol }>()(
+  "InvalidOption",
+  { option: Schema.String, value: Schema.String, expected: Schema.String }
+) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `The option ${this.option} is ${this.value}, but it must be ${this.expected}`
+  }
+}
 
 const trimSlash = String.replace(/\/+$/, "")
 
@@ -135,7 +165,22 @@ const defaultReconnect = Schedule.min([Schedule.exponential("100 millis"), Sched
 const defaultCheckAfter = Duration.seconds(5)
 const defaultUnreachableAfter = Duration.seconds(30)
 
+const invalid = (option: string, input: unknown, expected: string) =>
+  Effect.die(new InvalidOption({ option, value: Formatter.format(input), expected }))
+
+// A zero or negative wait would check back to back, or give up at once.
+const positiveDuration = (option: string, input: Duration.Input) =>
+  Option.match(Duration.fromInput(input), {
+    onNone: () => invalid(option, input, "a duration"),
+    onSome: (duration) =>
+      Duration.isPositive(duration) ? Effect.succeed(duration) : invalid(option, input, "longer than zero")
+  })
+
 /**
+ * Dies with `InvalidOption` when `checkAfter` or `unreachableAfter` is not
+ * a duration longer than zero, or `checkAfter` is not shorter than
+ * `unreachableAfter`.
+ *
  * @since 0.0.0
  * @category layers
  */
@@ -145,6 +190,19 @@ export const layer = (
   Layer.effect(
     ComfyConnection,
     Effect.gen(function* () {
+      const checkAfter = yield* positiveDuration("checkAfter", options.checkAfter ?? defaultCheckAfter)
+      const unreachableAfter = yield* positiveDuration(
+        "unreachableAfter",
+        options.unreachableAfter ?? defaultUnreachableAfter
+      )
+      // A stream has to check on its prompt before it can give up on ComfyUI.
+      if (!Duration.isLessThan(checkAfter, unreachableAfter)) {
+        return yield* invalid(
+          "checkAfter",
+          options.checkAfter ?? defaultCheckAfter,
+          `shorter than unreachableAfter (${Duration.format(unreachableAfter)})`
+        )
+      }
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const base = trimSlash(options.baseUrl.href)
@@ -214,8 +272,8 @@ export const layer = (
         http,
         events,
         connects: Ref.get(connects),
-        checkAfter: Duration.fromInputUnsafe(options.checkAfter ?? defaultCheckAfter),
-        unreachableAfter: Duration.fromInputUnsafe(options.unreachableAfter ?? defaultUnreachableAfter)
+        checkAfter,
+        unreachableAfter
       })
     })
   )

@@ -44,7 +44,7 @@ import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
 import * as Template from "./workflow/Template.ts"
 
-const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, RunFailed, RunInterrupted])
+const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, PromptNotFound, RunFailed, RunInterrupted])
 
 // Why a template could not be loaded.
 const TemplateErrors = [
@@ -309,13 +309,29 @@ const queueing = {
   front: Schema.optional(Schema.Boolean),
   promptId: Schema.optional(NewPromptId).annotate({
     description:
-      "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again"
+      "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again: a queued or running one to its end, a finished one to how it ended. One that was interrupted is queued again under this id; one that failed fails again, so run it again with a new id"
   }),
   previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
 }
 
 /**
  * Queue a workflow and follow it to the end.
+ *
+ * Retrying with the same `promptId` queues the workflow at most once: a
+ * prompt ComfyUI already has with that id is followed instead, unless it was
+ * interrupted, when it is queued again under the id. A prompt that failed
+ * fails again, so a failed run needs a new id to run again.
+ *
+ * When the stream stops before the prompt ends, the prompt is taken off the
+ * queue, or interrupted once it runs, but only a prompt this call queued, and
+ * only from the moment it posted it: a prompt it found under its `promptId`
+ * (another client's, or another run's) is left alone. A stream that fails
+ * because ComfyUI stopped answering leaves its prompt on the server when the
+ * caller can find it again, by its own `promptId` or the one `Queued`
+ * reported, so a `Run` with that id can follow it to its end; without either,
+ * the prompt is cancelled. A prompt that leaves the queue without finishing
+ * (another client took it off, or ComfyUI restarted) fails the stream with
+ * `PromptNotFound`.
  *
  * @since 0.0.0
  * @category rpcs
@@ -328,7 +344,7 @@ export const Run = Rpc.make("Run", {
 })
   .annotate(
     OpenRpc.Description,
-    "Queue a workflow and follow it to the end: its progress, then every node's output. Pass the same promptId when retrying, so the workflow is queued once."
+    "Queue a workflow and follow it to the end: its progress, then every node's output. Pass the same promptId when retrying, so the workflow is queued at most once. Stopping early cancels a prompt this call queued, never one it found under its promptId."
   )
   .annotate(Tool.Destructive, false)
 
@@ -358,7 +374,10 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   .annotate(Tool.Readonly, true)
 
 /**
- * Set a template's values, upload its files, then run it as `Run` does.
+ * Set a template's values, upload its files, then run it as `Run` does. The
+ * files are uploaded only when the workflow is queued: a retry whose
+ * `promptId` ComfyUI already has uploads nothing again, unless that prompt
+ * was interrupted and is queued again.
  *
  * @since 0.0.0
  * @category rpcs
@@ -381,7 +400,7 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     ...queueing
   },
   success: RunEvent,
-  error: Schema.Union([...TemplateErrors, PromptValidationError, RunFailed, RunInterrupted]),
+  error: Schema.Union([...TemplateErrors, PromptValidationError, PromptNotFound, RunFailed, RunInterrupted]),
   stream: true
 })
   .annotate(

@@ -9,11 +9,13 @@
  * Queueing is safe to retry: a workflow sent with a prompt id (the caller's,
  * or a fresh UUID) is queued once, even when the answer to `POST /prompt` is
  * lost, and a `Run` with the id of a prompt ComfyUI already has follows that
- * prompt. `Run`, `RunTemplate` and `WatchPrompt` end when ComfyUI's history
- * says the prompt finished, also when its events were missed or the socket
- * stays down. They fail with a `ComfyRequestError` once ComfyUI has not
- * answered for the connection's `unreachableAfter`, and a `Run` then leaves
- * its prompt on the server.
+ * prompt (one that was interrupted is queued again). `Run`, `RunTemplate` and
+ * `WatchPrompt` end when ComfyUI's history says the prompt finished, also
+ * when its events were missed or the socket stays down, and fail with
+ * `PromptNotFound` when it left the queue without finishing. They fail with
+ * a `ComfyRequestError` once ComfyUI has not answered for the connection's
+ * `unreachableAfter`; a `Run` then leaves its prompt on the server when the
+ * caller can find it again. A `Run` cancels only a prompt it queued.
  *
  * @since 0.0.0
  */
@@ -65,7 +67,7 @@ const handlers = ComfyRpcs.toLayer(
       ClearHistory: () => postJson("/history", { clear: true }),
       GetImage: files.image,
       UploadImage: files.upload,
-      Run: prompts.run,
+      Run: ({ workflow, ...queueing }) => prompts.run({ ...queueing, workflow: Effect.succeed(workflow) }),
       WatchPrompt: prompts.watch,
       QueueStatus: () => prompts.queueStatus,
       DescribeTemplate: ({ settings, source }) =>

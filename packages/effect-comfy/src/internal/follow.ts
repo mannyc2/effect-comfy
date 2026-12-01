@@ -62,8 +62,7 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
   const ours = (id: string | undefined) => id === promptId
   return ServerEvent.match(event, {
     // The socket reconnected, so events sent while it was down are lost and
-    // the prompt may have finished. The status message ComfyUI greets a
-    // socket with comes in the same batch, so this is never its last event.
+    // the prompt may have finished.
     Connected: () => recheck,
     // The queue changed. A prompt another client queued sends this
     // connection no events, so its end shows only in the history. A prompt
