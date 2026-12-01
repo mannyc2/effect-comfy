@@ -125,25 +125,72 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 // A field that would become a flag the CLI already uses.
 class HelpRpcs extends RpcGroup.make(Rpc.make("Show", { payload: { help: Schema.String } })) {}
 
-layer(Layer.mergeAll(HelpRpcs.toLayer({ Show: () => Effect.void }), NodeServices.layer, TestConsole.layer))(
-  "RpcCli definitions",
-  (it) => {
-    it.effect("dies with a DefinitionError when a flag is reserved", () =>
-      Effect.gen(function* () {
-        const cli = RpcCli.make(HelpRpcs, {
-          name: "show",
-          client: yield* RpcTest.makeClient(HelpRpcs, { flatten: true }),
-          expose: ["Show"]
-        })
-        const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
-        assert.isTrue(Exit.isFailure(exit))
-        const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
-        assert.instanceOf(error, RpcCli.DefinitionError)
-        assert.deepStrictEqual(error.problems, ['Show: field "help" would be --help, which the CLI reserves'])
-      }).pipe(Effect.scoped)
-    )
-  }
-)
+// Names the CLI cannot use: tags and fields with no letter or digit, which
+// kebab case leaves empty, a field named like the `--json` flag, and two tags
+// with one command name.
+class UnusableRpcs extends RpcGroup.make(
+  Rpc.make("_"),
+  Rpc.make("."),
+  Rpc.make("models.list"),
+  Rpc.make("models_list"),
+  Rpc.make("Show", { payload: { _: Schema.String, "-": Schema.String, json: Schema.String } })
+) {}
+
+// The error a command dies with.
+const definitionError = (exit: Exit.Exit<void, unknown>) => {
+  const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+  assert.instanceOf(error, RpcCli.DefinitionError)
+  return error
+}
+
+layer(
+  Layer.mergeAll(
+    HelpRpcs.toLayer({ Show: () => Effect.void }),
+    UnusableRpcs.toLayer({
+      _: () => Effect.void,
+      ".": () => Effect.void,
+      "models.list": () => Effect.void,
+      models_list: () => Effect.void,
+      Show: () => Effect.void
+    }),
+    NodeServices.layer,
+    TestConsole.layer
+  )
+)("RpcCli definitions", (it) => {
+  it.effect("dies with a DefinitionError when a flag is reserved", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(HelpRpcs, {
+        name: "show",
+        client: yield* RpcTest.makeClient(HelpRpcs, { flatten: true }),
+        expose: ["Show"]
+      })
+      const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
+      assert.deepStrictEqual(definitionError(exit).problems, [
+        'Show: field "help" would be --help, which the CLI reserves'
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reports empty and repeated names in its DefinitionError, not the Effect CLI's own error", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(UnusableRpcs, {
+        name: "models",
+        client: yield* RpcTest.makeClient(UnusableRpcs, { flatten: true }),
+        expose: ["_", ".", "models.list", "models_list", "Show"]
+      })
+      const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
+      // Two empty names are two problems, not also a clash.
+      assert.deepStrictEqual(definitionError(exit).problems, [
+        '"_" would be a command with an empty name',
+        '"." would be a command with an empty name',
+        'Show: field "_" would be a flag with an empty name',
+        'Show: field "-" would be a flag with an empty name',
+        'Show: field "json" would be --json, which the CLI reserves',
+        '"models.list" and "models_list" would both be the command models-list'
+      ])
+    }).pipe(Effect.scoped)
+  )
+})
 
 layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("streaming procedures", (it) => {
   it.effect("print one line per element in the CLI", () =>

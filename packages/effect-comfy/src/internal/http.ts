@@ -23,7 +23,7 @@ import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer } from 
  */
 export const pathPart = (text: string): string =>
   // oxlint-disable-next-line no-restricted-globals -- the one place that encodes, after the lone surrogates are gone
-  encodeURIComponent(String.replace(/\p{Surrogate}/gu, "\uFFFD")(text))
+  encodeURIComponent(String.toWellFormed(text))
 
 /** Nothing answered. */
 export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reason: new ComfyUnreachable({}) })
@@ -49,15 +49,15 @@ export const KeepErrorBodies = Context.Reference<boolean>("effect-comfy/internal
 /** The most characters of an error answer an `ErrorStatus` keeps. */
 export const maxErrorBody = 4096
 
-// The text of an error answer, cut to `maxErrorBody`; a body that cannot be
-// read is no body. The body is read even when it is not kept, so the
-// connection is not left holding it.
+// The text of an error answer, cut to `maxErrorBody` without leaving half of a
+// surrogate pair at the end; a body that cannot be read is no body. The body is
+// read even when it is not kept, so the connection is not left holding it.
 const errorBody = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
   const text = Option.getOrUndefined(yield* Effect.option(response.text))
   if (text === undefined || !(yield* KeepErrorBodies)) {
     return undefined
   }
-  return String.slice(0, maxErrorBody)(text)
+  return String.toWellFormed(String.slice(0, maxErrorBody)(text))
 })
 
 /** ComfyUI answered with `status`, but the body could not be read. */

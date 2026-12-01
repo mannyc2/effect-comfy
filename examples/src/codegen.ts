@@ -46,10 +46,12 @@ export const program = Effect.gen(function* () {
   }
   // Compare the hashes the file recorded with the server's classes now.
   const recorded = NodeCodegen.recordedHashes(yield* fs.readFileString(out.value))
-  const changes = NodeCodegen.drift(
-    Option.getOrElse(recorded, () => ({})),
-    generated.hashes
-  )
+  // A file whose hashes cannot be read was not written by codegen.ts, or was
+  // edited by hand; comparing it would call every class new.
+  if (Option.isNone(recorded)) {
+    return yield* new NodeCodegen.Unreadable({ file: out.value })
+  }
+  const changes = NodeCodegen.drift(recorded.value, generated.hashes)
   if (NodeCodegen.isUpToDate(changes)) {
     return yield* Console.log(`${out.value} is up to date`)
   }

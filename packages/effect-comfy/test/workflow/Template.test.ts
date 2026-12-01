@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Option, Random, Record, Schema, String } from "effect"
 import { type ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
-import { objectInfo, txt2img } from "../../src/testing/Samples.ts"
+import { objectInfo, txt2img, upscale } from "../../src/testing/Samples.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
 const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))(objectInfo).pipe(
@@ -601,6 +601,58 @@ describe("Template.apply", () => {
         }),
         { "3.steps": 25, "Positive.text": "007", "Nowhere.steps": "3" }
       )
+    })
+  )
+
+  it.effect("says why text given for a number reads as none", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img)
+      const fromText = Template.valuesFromText(template.parameters, { "3.steps": "0x10", "3.cfg": " 8 " })
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, fromText)), [
+        { _tag: "BadValue", name: "3.steps", address: "3.steps", message: 'Expected a decimal number, got "0x10"' },
+        { _tag: "BadValue", name: "3.cfg", address: "3.cfg", message: 'Expected a decimal number, got " 8 "' }
+      ])
+      // Decimal text given where a number is due, not read from text, is only no number.
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "3.steps": "12" })), [
+        { _tag: "BadValue", name: "3.steps", address: "3.steps", message: "Expected number" }
+      ])
+    })
+  )
+})
+
+// Another output node for `upscale`, which saves from nodes 3 ("Big") and
+// 4 ("Small"); its nodes 1 ("Photo") and 2 ("Upscale") are not output nodes.
+const saveImage = (title: string) => ({
+  class_type: "SaveImage",
+  inputs: { images: ["2", 0], filename_prefix: "copy" },
+  _meta: { title }
+})
+
+describe("Template.outputNodes", () => {
+  it.effect("finds output nodes by id or title, in the order named, each once", () =>
+    Effect.gen(function* () {
+      const template = yield* make(upscale)
+      assert.deepStrictEqual(yield* Template.outputNodes(template, ["Small", "3", "Big", "4"]), ["4", "3"])
+      assert.deepStrictEqual(yield* Template.outputNodes(template, []), [])
+    })
+  )
+
+  it.effect("reads a name as an id first, even when another output node has it as its title", () =>
+    Effect.gen(function* () {
+      const template = yield* make({ ...upscale, "5": saveImage("3") })
+      assert.deepStrictEqual(yield* Template.outputNodes(template, ["3", "5"]), ["3", "5"])
+    })
+  )
+
+  it.effect("reports every name that matches no output node, or several, at once", () =>
+    Effect.gen(function* () {
+      const template = yield* make({ ...upscale, "5": saveImage("Big") })
+      const problems = yield* problemsOf(Template.outputNodes(template, ["Big", "4", "Photo", "2"]))
+      assert.deepStrictEqual(problems, [
+        { _tag: "AmbiguousName", name: "Big", candidates: ["3", "5"] },
+        { _tag: "UnknownOutput", name: "Photo", closest: [] },
+        { _tag: "UnknownOutput", name: "2", closest: [] }
+      ])
     })
   )
 })

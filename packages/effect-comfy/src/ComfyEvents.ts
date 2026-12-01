@@ -212,6 +212,18 @@ const decodeBinary = (bytes: Uint8Array): Option.Option<ServerEvent> => {
 /**
  * Decodes one WebSocket frame from ComfyUI.
  *
+ * **Example** (Reading a status message, and skipping a custom node's)
+ *
+ * ```ts import.meta.vitest
+ * import { Option } from "effect"
+ * import { ComfyEvents } from "effect-comfy"
+ *
+ * const status = '{"type":"status","data":{"status":{"exec_info":{"queue_remaining":2}}}}'
+ *
+ * ComfyEvents.decodeFrame(status) // => Option.some({ _tag: "Status", queueRemaining: 2 })
+ * ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}') // => Option.none()
+ * ```
+ *
  * @since 0.0.0
  * @category decoding
  */

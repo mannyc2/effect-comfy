@@ -14,6 +14,13 @@ import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 
+// The library's errors say to generate the file again; the CLI says how.
+const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | NodeCodegen.Unreadable) {
+  yield* Console.error(error.message)
+  yield* Console.error(`run comfy codegen without --check to write ${error.file} again`)
+  return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+})
+
 /** The command. A declared error is printed as JSON. */
 export const codegen: Subcommand<
   "codegen",
@@ -67,14 +74,12 @@ export const codegen: Subcommand<
         return yield* Console.error(`wrote ${classes} node classes to ${input.out}`)
       }
       const recorded = NodeCodegen.recordedHashes(yield* fs.readFileString(input.out))
-      const changes = NodeCodegen.drift(
-        Option.getOrElse(recorded, () => ({})),
-        generated.hashes
-      )
+      if (Option.isNone(recorded)) {
+        return yield* reportStale(new NodeCodegen.Unreadable({ file: input.out }))
+      }
+      const changes = NodeCodegen.drift(recorded.value, generated.hashes)
       if (!NodeCodegen.isUpToDate(changes)) {
-        const outdated = new NodeCodegen.Outdated({ file: input.out, ...changes })
-        yield* Console.error(outdated.message)
-        return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+        return yield* reportStale(new NodeCodegen.Outdated({ file: input.out, ...changes }))
       }
       const source = Option.match(input.objectInfo, {
         onSome: () => `the ${classes} node classes in the saved node list`,
