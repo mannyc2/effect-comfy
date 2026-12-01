@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Record, Schema, String } from "effect"
+import { Array, Duration, Effect, Option, Record, Schema, String } from "effect"
 import { NodeCodegen } from "../../src/graph/index.ts"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { generatedFrom } from "../fixtures/nodes.ts"
@@ -21,6 +21,9 @@ const spec = (classType: string, fields: Partial<NodeSpec.NodeSpec> = {}): NodeS
   outputs: [],
   ...fields
 })
+
+// A module's last declaration as `generate` writes it, with `hashes` as written.
+const declaring = (hashes: string) => `export const generatedFrom = {\n  hashes: ${hashes}\n}\n`
 
 // The generated declaration of one class: the module puts a blank line between them.
 const declarationOf = (source: string, classType: string) =>
@@ -203,13 +206,133 @@ export const Doc = Graph.node("Doc", {`
 
   it.effect("reads back the hashes it records, however the module is formatted", () =>
     Effect.gen(function* () {
-      const generated = NodeCodegen.generate({ ...(yield* specs), "Image Save|pysssss": spec("Image Save|pysssss") })
+      const generated = NodeCodegen.generate(
+        { ...(yield* specs), "Image Save|pysssss": spec("Image Save|pysssss") },
+        { comfyui: "0.46.0" }
+      )
       assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
-      const oneLine = String.replaceAll(/\n\s*/g, " ")(generated.source)
-      assert.deepStrictEqual(NodeCodegen.recordedHashes(oneLine), Option.some(generated.hashes))
+      // Every indented line joined to the one above, so the hashes are on one line.
+      const joined = String.replaceAll(/\n[ \t]+/g, " ")(generated.source)
+      assert.include(joined, `export const generatedFrom = { comfyui: "0.46.0", hashes: { `)
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(joined), Option.some(generated.hashes))
+      const crlf = String.replaceAll("\n", "\r\n")(generated.source)
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(crlf), Option.some(generated.hashes))
       assert.deepStrictEqual(NodeCodegen.recordedHashes("export const x = 1"), Option.none())
     })
   )
+
+  it.effect("reads back hashes a formatter rewrote with single quotes and trailing commas", () =>
+    Effect.gen(function* () {
+      const generated = NodeCodegen.generate({
+        ...(yield* specs),
+        "Image Save|pysssss": spec("Image Save|pysssss"),
+        'it\'s "quoted"': spec('it\'s "quoted"')
+      })
+      // What a formatter set to single quotes writes: a single quote inside a
+      // key is escaped, a double quote is not.
+      const singleQuoted = String.replaceAll(
+        `'it's \\"quoted\\"'`,
+        `'it\\'s "quoted"'`
+      )(String.replaceAll(/"((?:[^"\\]|\\.)*)"/g, "'$1'")(generated.source))
+      assert.include(singleQuoted, `'it\\'s "quoted"': '`)
+      assert.notMatch(singleQuoted, /"[0-9a-f]{8}"/)
+      const trailing = String.replaceAll(/('[0-9a-f]{8}')\n/g, "$1,\n")(singleQuoted)
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(singleQuoted), Option.some(generated.hashes))
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(trailing), Option.some(generated.hashes))
+      // `\'` is valid JavaScript in either quote style, though JSON has no such escape.
+      assert.deepStrictEqual(
+        NodeCodegen.recordedHashes(declaring(`{ "a\\'b": "0123abcd", 'c\\'d': '89abcdef' }`)),
+        Option.some({ "a'b": "0123abcd", "c'd": "89abcdef" })
+      )
+    })
+  )
+
+  it("gives up on a quoted key JSON cannot decode, rather than keeping it with its quotes", () => {
+    // JavaScript escapes JSON does not have: hex, code point, NUL, vertical
+    // tab, and a line continuation.
+    for (const key of [`'Load\\x41'`, `"Load\\x41"`, `'\\u{1F600}'`, `'a\\0'`, `"a\\v"`, `'a\\\nb'`, `"a\\\nb"`]) {
+      assert.deepStrictEqual(
+        NodeCodegen.recordedHashes(declaring(`{ Fine: "00000001", ${key}: "0123abcd" }`)),
+        Option.none(),
+        key
+      )
+    }
+  })
+
+  it("reads only the generatedFrom declaration's hashes, not ones quoted by the server", () => {
+    const decoy = 'hashes: { Fake: "00000000" }'
+    const generated = NodeCodegen.generate({
+      Pick: spec("Pick", {
+        description: `Quotes\nexport const generatedFrom = { ${decoy} }`,
+        inputs: [
+          {
+            name: "choice",
+            required: true,
+            forceInput: false,
+            tooltip: decoy,
+            spec: NodeSpec.InputSpec.cases.Combo.make({ options: [decoy, "b"], control: false })
+          }
+        ]
+      }),
+      generatedFrom: spec("generatedFrom")
+    })
+    assert.include(generated.source, `\n * export const generatedFrom = { ${decoy} }\n`)
+    // What a formatter set to single quotes writes: a double quote in a string
+    // needs no escape, so the choice holds a block that reads.
+    const singleQuoted = String.replaceAll(
+      '\\"',
+      '"'
+    )(String.replaceAll(/"((?:[^"\\]|\\.)*)"/g, "'$1'")(generated.source))
+    assert.include(singleQuoted, `Graph.combo(['${decoy}', 'b']`)
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(singleQuoted), Option.some(generated.hashes))
+    // A real block edited by hand is not read, and nor is a quoted one in its place.
+    const edited = String.replace("hashes: {\n", "hashes: {\n    // regenerated\n")(singleQuoted)
+    assert.include(edited, "export const generatedFrom = {\n  hashes: {\n    // regenerated\n")
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(edited), Option.none())
+    // Nor is a module that declares generatedFrom twice.
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(`${generated.source}\n${declaring("{}")}`), Option.none())
+  })
+
+  // Each entry could share the spaces before it with the one before, and the
+  // pattern before this one tried every split, four times as many for each
+  // entry 3 spaces apart. On 13 entries it ran for about a second once V8 had
+  // compiled it, and five on its first run, which V8 interprets; either way
+  // the thread is blocked, so no timeout could end it. The block reads now in
+  // well under a millisecond, and the limit leaves room for a busy machine.
+  it.live("gives up on a hashes block with no commas, closed or not, without backtracking", () =>
+    Effect.gen(function* () {
+      const entries = Array.join(
+        Array.map(Array.range(1, 13), (n) => `Node${n}: "0123abcd"`),
+        "   "
+      )
+      for (const source of [`export const generatedFrom = {\n  hashes: { ${entries}`, declaring(`{ ${entries} }`)]) {
+        const [elapsed, hashes] = yield* Effect.timed(Effect.sync(() => NodeCodegen.recordedHashes(source)))
+        assert.deepStrictEqual(hashes, Option.none())
+        assert.isBelow(
+          Duration.toMillis(elapsed),
+          250,
+          `recordedHashes took ${Duration.format(elapsed)} on 13 entries with no commas: it backtracks`
+        )
+      }
+    })
+  )
+
+  it("reads a block of thousands of classes", () => {
+    const entries = Array.map(Array.range(1, 5000), (n) => `Node${n}: "0123abcd"`)
+    assert.deepStrictEqual(
+      Option.map(NodeCodegen.recordedHashes(declaring(`{ ${Array.join(entries, ",\n")} }`)), (hashes) =>
+        Record.size(hashes)
+      ),
+      Option.some(5000)
+    )
+  })
+
+  it("names the file whose hashes it cannot read", () => {
+    assert.strictEqual(
+      new NodeCodegen.Unreadable({ file: "nodes.ts" }).message,
+      "cannot find the hashes in nodes.ts; generate it again"
+    )
+  })
 
   it("tells which classes changed, were added and were removed", () => {
     const drift = NodeCodegen.drift(
@@ -221,7 +344,7 @@ export const Doc = Graph.node("Doc", {`
     assert.isTrue(NodeCodegen.isUpToDate(NodeCodegen.drift({ A: "00000001" }, { A: "00000001" })))
     assert.strictEqual(
       new NodeCodegen.Outdated({ file: "nodes.ts", ...drift }).message,
-      "nodes.ts is out of date (changed: B; new on the server: D; gone from the server: C); run comfy codegen again"
+      "nodes.ts is out of date (changed: B; new on the server: D; gone from the server: C); generate it again"
     )
   })
 

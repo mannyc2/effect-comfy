@@ -368,10 +368,36 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* fs.writeFileString(out, String.replace(/KSampler: "[0-9a-f]{8}"/, 'KSampler: "00000000"')(source))
       const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--check"]))
       assert.instanceOf(error, RpcCli.ProcedureFailed)
-      assert.strictEqual(
-        Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")),
-        `${out} is out of date (changed: KSampler; new on the server: ExampleDynamic, ImageScaleBy); run comfy codegen again`
-      )
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
+        `${out} is out of date (changed: KSampler; new on the server: ExampleDynamic, ImageScaleBy); generate it again`,
+        `run comfy codegen without --check to write ${out} again`
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("codegen --check says when a file has no hashes it can read, rather than calling every class new", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "nodes.ts": "export const KSampler = 1\n" })
+      const out = file("nodes.ts")
+      const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--check"]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const unreadable = [
+        `cannot find the hashes in ${out}; generate it again`,
+        `run comfy codegen without --check to write ${out} again`
+      ]
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), unreadable)
+
+      // A formatter that writes single quotes leaves a file --check still reads.
+      yield* comfy(["codegen", "--out", out])
+      const singleQuoted = String.replaceAll('"', "'")(yield* fs.readFileString(out))
+      yield* fs.writeFileString(out, singleQuoted)
+      yield* comfy(["codegen", "--out", out, "--check"])
+
+      // A line added to the hashes by hand leaves none it can read.
+      yield* fs.writeFileString(out, String.replace("hashes: {\n", "hashes: {\n    // regenerated\n")(singleQuoted))
+      assert.instanceOf(yield* Effect.flip(comfy(["codegen", "--out", out, "--check"])), RpcCli.ProcedureFailed)
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), unreadable)
     }).pipe(Effect.scoped)
   )
 
