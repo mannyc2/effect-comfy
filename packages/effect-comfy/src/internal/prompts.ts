@@ -8,24 +8,65 @@
  * `queuePrompt` looks a caller's id up before the first post too, so a
  * caller who retries with the same id queues the workflow once.
  *
+ * `run` looks a caller's id up the same way, and follows the prompt ComfyUI
+ * has with it: a queued or running one from its place in the queue, a
+ * finished one to how it ended. One that was interrupted is queued again
+ * under the same id, since a run that stops early interrupts its own prompt
+ * and its retry means to run it; one that failed stays failed, so running it
+ * again needs a new id. The workflow is made (a template's files uploaded)
+ * only when it is queued.
+ *
  * A stream follows a prompt from the WebSocket events ComfyUI sends to this
  * connection's client id, and decides how it ended from `GET /history`,
- * which ComfyUI writes before it reports the prompt finished. History is
- * checked again whenever the queue changes or the socket reconnects, so a
- * prompt whose events were missed still ends.
+ * which ComfyUI writes before it reports the prompt finished. It checks on
+ * the prompt whenever the queue changes, the socket reconnects, or
+ * `checkAfter` passes without news of the prompt, so a prompt whose events
+ * were missed, or whose socket stays down, still ends; and one that left the
+ * queue without reaching the history fails the stream with `PromptNotFound`.
+ * A check ComfyUI does not answer (or answers that it cannot yet) is let go
+ * until ComfyUI has gone `unreachableAfter` without answering; the stream then
+ * fails with that check's error.
  *
- * A prompt `run` queued belongs to its stream: when the stream stops before
- * the prompt ends (interrupted, taken from, or failed), the prompt is taken
- * off the queue, or interrupted if it already runs. A prompt `watch` follows
- * is left alone.
+ * When a `run` stream stops before its prompt ends (interrupted, taken from,
+ * or failed), the prompt is taken off the queue, or interrupted if it already
+ * runs, under three rules:
+ *
+ * - Only a prompt the run posted is cancelled, and only from the post on:
+ *   not one it found under the caller's id (another client's, or another
+ *   run's), and not while it was still looking the id up.
+ * - A stream that failed because ComfyUI stopped answering, or stopped
+ *   because its caller went away (`CallerGone`), leaves its prompt on the
+ *   server when the caller can find it again: by the caller's own id, or the
+ *   id `Queued` reported. A `run` with that id follows it to its end.
+ * - Otherwise the prompt is cancelled, so none is left that nobody can find.
+ *
+ * A prompt `watch` follows is left alone.
  */
-import { Array, Context, Duration, Effect, Layer, Option, PubSub, Ref, Stream } from "effect"
+import {
+  Array,
+  type Cause,
+  Clock,
+  Context,
+  Data,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  PubSub,
+  Queue,
+  Ref,
+  Result,
+  Schema,
+  Stream
+} from "effect"
 import { HttpBody, HttpClientResponse } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
-import { type HistoryEntry, PromptId, type Queue, QueueEntry, RunEvent } from "../ComfySchema.ts"
+import { HistoryEntry, PromptId, type Queue as ComfyQueue, QueueEntry, RunEvent } from "../ComfySchema.ts"
 import {
-  type ComfyRequestError,
+  ComfyRequestError,
   PromptNotFound,
   PromptValidationError,
   type RunFailed,
@@ -33,7 +74,7 @@ import {
 } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
-import { ComfyHttp, decodeJson, isOutcomeUnknown, pathPart, requestError } from "./http.ts"
+import { ComfyHttp, decodeJson, isOutcomeUnknown, isTransient, pathPart, requestError, unreachable } from "./http.ts"
 import { secureRandom } from "./random.ts"
 import * as Wire from "./wire.ts"
 
@@ -48,32 +89,52 @@ export interface Queueing {
   readonly outputs?: ReadonlyArray<string> | undefined
 }
 
-/** A workflow to queue and follow; `previews` asks for live preview images. */
-export interface Running extends Queueing {
+/**
+ * A workflow to queue and follow; `previews` asks for live preview images.
+ * `workflow` runs only when the workflow is to be queued, not when ComfyUI
+ * already has the caller's prompt id, so a retry uploads no file again.
+ */
+export interface Running<E> extends Omit<Queueing, "workflow"> {
+  readonly workflow: Effect.Effect<ApiWorkflow, E>
   readonly previews?: boolean | undefined
 }
+
+/** How following a prompt can fail. */
+export type FollowError = ComfyRequestError | PromptNotFound | RunFailed | RunInterrupted
 
 /** Queueing and following prompts. */
 export class Prompts extends Context.Service<
   Prompts,
   {
-    readonly queue: Effect.Effect<Queue, ComfyRequestError>
+    readonly queue: Effect.Effect<ComfyQueue, ComfyRequestError>
     readonly history: (options: {
       readonly promptId?: PromptId | undefined
       readonly maxItems?: number | undefined
     }) => Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError>
     readonly queuePrompt: (queueing: Queueing) => Effect.Effect<QueueEntry, ComfyRequestError | PromptValidationError>
-    readonly run: (
-      running: Running
-    ) => Stream.Stream<RunEvent, ComfyRequestError | PromptValidationError | RunFailed | RunInterrupted>
+    readonly run: <E>(running: Running<E>) => Stream.Stream<RunEvent, E | PromptValidationError | FollowError>
     readonly watch: (watching: {
       readonly promptId: PromptId
       readonly previews?: boolean | undefined
-    }) => Stream.Stream<RunEvent, ComfyRequestError | PromptNotFound | RunFailed | RunInterrupted>
-    /** The queue now and after every change. */
-    readonly queueStatus: Stream.Stream<Queue, ComfyRequestError>
+    }) => Stream.Stream<RunEvent, FollowError>
+    /** The queue now, after every change, and every `checkAfter` without an event. */
+    readonly queueStatus: Stream.Stream<ComfyQueue, ComfyRequestError>
   }
 >()("effect-comfy/internal/Prompts") {}
+
+/**
+ * Whether a `run` stream stopped because its caller went away, not because
+ * the caller stopped it. Such a stop counts as ComfyUI going away does: the
+ * prompt is left when the caller can find it again. In this process nothing
+ * tells the two apart, so every stop is the caller's; `ComfyHost` provides
+ * one for its RPC server, which marks the interrupts its clients send.
+ */
+export const CallerGone = Context.Reference<(cause: Cause.Cause<unknown>) => boolean>(
+  "effect-comfy/internal/CallerGone",
+  {
+    defaultValue: () => () => false
+  }
+)
 
 // How long cancelling a prompt may take before it is given up, so a stream
 // over a ComfyUI that stopped answering still ends.
@@ -88,6 +149,49 @@ const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E |
 
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
+type Place = Data.TaggedEnum<{
+  Queued: { readonly entry: QueueEntry; readonly own: boolean }
+  Finished: { readonly entry: HistoryEntry }
+}>
+
+const Place = Data.taggedEnum<Place>()
+
+const entryOf = (place: Place): QueueEntry =>
+  Place.$match(place, {
+    Queued: ({ entry }) => entry,
+    Finished: ({ entry }) => QueueEntry.make({ promptId: entry.promptId, number: entry.number })
+  })
+
+const wasInterrupted = (place: Place): boolean =>
+  Place.$is("Finished")(place) && HistoryEntry.guards.Interrupted(place.entry)
+
+// What a reaction asks for: the steps to emit, after a check if need be. A
+// recheck is done for the whole batch, after every reaction.
+const perform = (reaction: Reaction, check: Effect.Effect<ReadonlyArray<Step>, ComfyRequestError | PromptNotFound>) =>
+  Reaction.$match(reaction, {
+    Emit: ({ step }) => Effect.succeed<ReadonlyArray<Step>>([step]),
+    Skip: () => Effect.succeed<ReadonlyArray<Step>>([]),
+    ReadHistory: () => check,
+    Recheck: () => Effect.succeed<ReadonlyArray<Step>>([])
+  })
+
+// The steps of events that came before a prompt's end was found: their end,
+// and any check they ask for, give way to the end already found.
+const stepsBefore = (prompt: Followed, events: ReadonlyArray<ServerEvent>): ReadonlyArray<Step> =>
+  Array.flatMap(events, (event) => {
+    const reaction = react(prompt, event)
+    return Reaction.$is("Emit")(reaction) && !isLast(reaction.step) ? [reaction.step] : []
+  })
+
+// ComfyUI did not answer, or answered that it could not yet: a later try may succeed.
+const isRequestError = Schema.is(ComfyRequestError)
+const isUnanswered = (error: unknown): error is ComfyRequestError => isRequestError(error) && isTransient(error)
+
+const changesQueue = ServerEvent.isAnyOf(["Status", "Connected"])
+
+// A reading of the monotonic clock, so a change of the wall clock moves no deadline.
+const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
+
 /** Needs the connection the prompts are queued and followed through. */
 export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = Layer.effect(
   Prompts,
@@ -95,6 +199,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const connection = yield* ComfyConnection
     const { getJson, postJson, raw } = yield* ComfyHttp
     const random = yield* secureRandom
+    const { checkAfter, unreachableAfter } = connection
 
     const rawQueue = getJson("/queue", Wire.RawQueue)
     const historyOf = (promptId: PromptId) => getJson(`/history/${pathPart(promptId)}`, Wire.RawHistory)
@@ -110,17 +215,21 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         }))
       )
 
-    // The prompt's place, if ComfyUI has it: queued, or already in the
-    // history. Queue first, then history: ComfyUI moves a prompt from one to
-    // the other atomically.
-    const lookUp = Effect.fnUntraced(function* (promptId: PromptId) {
-      const queuedAlready = yield* queued(promptId)
-      if (Option.isSome(queuedAlready)) {
-        return Option.some(queuedAlready.value.entry)
+    // Queue first, then history: ComfyUI moves a prompt from one to the other
+    // atomically. `earlier` is the number of a run of this id that is not the
+    // one looked for, which the history keeps until the new run ends.
+    const locate = Effect.fnUntraced(function* (promptId: PromptId, earlier?: number) {
+      const inQueue = yield* queued(promptId)
+      if (Option.isSome(inQueue)) {
+        return Option.some<Place>(Place.Queued(inQueue.value))
       }
-      const done = yield* finished(promptId)
-      return Option.map(done, (entry) => QueueEntry.make({ promptId, number: entry.number }))
+      const entry = Option.filter(yield* finished(promptId), (found) => found.number !== earlier)
+      return Option.map(entry, (found): Place => Place.Finished({ entry: found }))
     })
+
+    // The prompt's place, if ComfyUI has it: queued, or already in the history.
+    const lookUp = (promptId: PromptId, earlier?: number) =>
+      Effect.map(locate(promptId, earlier), (found) => Option.map(found, (place) => entryOf(place)))
 
     const post = Effect.fnUntraced(function* (body: {
       readonly prompt: ApiWorkflow
@@ -144,7 +253,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       })
     })
 
-    const queueAs = Effect.fnUntraced(function* (promptId: PromptId, queueing: Queueing) {
+    const queueAs = Effect.fnUntraced(function* (promptId: PromptId, queueing: Queueing, earlier?: number) {
       const body = {
         prompt: queueing.workflow,
         front: queueing.front,
@@ -153,7 +262,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         client_id: connection.clientId,
         partial_execution_targets: queueing.outputs
       }
-      const retry = Effect.flatMap(lookUp(promptId), (found) =>
+      const retry = Effect.flatMap(lookUp(promptId, earlier), (found) =>
         Option.isSome(found)
           ? Effect.succeed(found.value)
           : post(body).pipe(Effect.catchTag("HttpClientError", (error) => requestError(error)))
@@ -188,8 +297,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           yield* postJson("/queue", { delete: [promptId] })
         }
         // It may have started between the read and the delete.
-        const now = holds(before.pending, promptId) ? yield* queue : before
-        if (holds(now.running, promptId)) {
+        const after = holds(before.pending, promptId) ? yield* queue : before
+        if (holds(after.running, promptId)) {
           yield* postJson("/interrupt", { prompt_id: promptId })
         }
       }).pipe(
@@ -198,35 +307,168 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         Effect.ignore({ log: "Warn", message: `Could not cancel the prompt ${promptId}` })
       )
 
-    // What a reaction asks for: the steps to emit, after reading the history if need be.
-    const perform = (promptId: PromptId, reaction: Reaction) =>
-      Reaction.$match(reaction, {
-        Emit: ({ step }) => Effect.succeed<ReadonlyArray<Step>>([step]),
-        Skip: () => Effect.succeed<ReadonlyArray<Step>>([]),
-        ReadHistory: () =>
-          Effect.map(finished(promptId), (entry) => Option.toArray(Option.map(entry, (done) => finish(done))))
+    // The checks of one stream. A check ComfyUI does not answer, or answers
+    // that it cannot yet, gives `unanswered`, until ComfyUI has gone
+    // `unreachableAfter` without being heard from (an event or an answered
+    // check); the check then fails with its error. Once checks start failing,
+    // events no longer count, so a proxy that passes the socket but fails
+    // every request still fails the stream. A check gets only the time left,
+    // so one that is never answered fails it too.
+    const makeChecks = Effect.gen(function* () {
+      const heard = yield* Ref.make(yield* now)
+      // Since when ComfyUI has gone unheard, counted from before the first
+      // check that failed, and that check's error.
+      const failing = yield* Ref.make(
+        Option.none<{ readonly since: Duration.Duration; readonly error: ComfyRequestError }>()
+      )
+      const hear = Effect.flatMap(now, (time) => Ref.set(heard, time))
+      const attempt = Effect.fnUntraced(function* <A, E>(check: Effect.Effect<A, E>, unanswered: A) {
+        const failed = yield* Ref.get(failing)
+        const since = Option.isSome(failed) ? failed.value.since : yield* Ref.get(heard)
+        const left = Duration.subtract(Duration.sum(since, unreachableAfter), yield* now)
+        if (!Duration.isPositive(left)) {
+          return yield* Option.isSome(failed) ? failed.value.error : unreachable()
+        }
+        const result = yield* Effect.result(
+          Effect.timeoutOrElse(check, { duration: left, orElse: () => Effect.fail(unreachable()) })
+        )
+        if (Result.isSuccess(result)) {
+          yield* Ref.set(failing, Option.none())
+          yield* hear
+          return result.success
+        }
+        const error = result.failure
+        if (!isUnanswered(error) || !Duration.isLessThan(Duration.subtract(yield* now, since), unreachableAfter)) {
+          return yield* Effect.fail(error)
+        }
+        yield* Ref.set(failing, Option.some({ since, error }))
+        return unanswered
       })
+      return { hear, attempt }
+    })
 
-    // A subscription stream pulls everything buffered as one chunk, so each
-    // reaction knows whether newer events are waiting. The last step is how
-    // the prompt ended.
+    // The steps of the prompt's events; the last is how it ended. Events pass
+    // through a queue: a take from it that the timeout interrupts consumes
+    // nothing, where one from the subscription would lose its events. Each
+    // take holds everything buffered, and a recheck any of it asks for checks
+    // once, after the steps of the rest. `number` tells this run of the prompt
+    // from an earlier one under the same id, which the history keeps until
+    // this one ends.
     const follow = (
       subscription: PubSub.Subscription<ServerEvent>,
-      prompt: Followed
-    ): Stream.Stream<Step, ComfyRequestError> =>
-      Stream.fromSubscription(subscription).pipe(
-        Stream.chunks,
-        Stream.mapEffect((batch) =>
-          Effect.map(
-            Effect.forEach(batch, (event, i) => perform(prompt.promptId, react(prompt, event, i === batch.length - 1))),
-            (steps) => Array.flatten(steps)
+      prompt: Followed,
+      number: number
+    ): Stream.Stream<Step, ComfyRequestError | PromptNotFound> =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const events = yield* Stream.toQueue(Stream.fromSubscription(subscription), { capacity: "unbounded" })
+          const checks = yield* makeChecks
+          // When the prompt is checked on, unless news of it comes first.
+          const due = yield* Ref.make(Duration.sum(yield* now, checkAfter))
+          const postpone = Effect.flatMap(now, (time) => Ref.set(due, Duration.sum(time, checkAfter)))
+
+          const ended = Effect.map(finished(prompt.promptId), (entry) =>
+            Option.map(
+              Option.filter(entry, (found) => found.number === number),
+              (found) => finish(found)
+            )
           )
-        ),
-        Stream.flattenIterable,
-        Stream.takeUntil((step) => isLast(step))
+          // How the prompt ended, if it has. One still in the queue has not;
+          // one in neither the queue nor the history was taken off the queue,
+          // or ComfyUI restarted without it. The history is read again after
+          // the queue, since ComfyUI may have moved the prompt from one to the
+          // other in between.
+          const ending = Effect.gen(function* () {
+            const first = yield* ended
+            if (Option.isSome(first) || Option.isSome(yield* queued(prompt.promptId))) {
+              return first
+            }
+            const again = yield* ended
+            return Option.isSome(again) ? again : yield* new PromptNotFound({ promptId: prompt.promptId })
+          })
+          // Events taken while a check found the end were sent before it:
+          // ComfyUI sends a node's output, then writes the history.
+          const check = Effect.gen(function* () {
+            yield* postpone
+            const end = yield* checks.attempt(ending, Option.none<Step>())
+            if (Option.isNone(end)) {
+              return []
+            }
+            return Array.append(stepsBefore(prompt, yield* Queue.clear(events)), end.value)
+          })
+
+          const reactTo = Effect.fnUntraced(function* (batch: ReadonlyArray<ServerEvent>) {
+            yield* checks.hear
+            const reactions = Array.map(batch, (event) => react(prompt, event))
+            const steps = Array.flatten(yield* Effect.forEach(reactions, (reaction) => perform(reaction, check)))
+            if (Array.isReadonlyArrayNonEmpty(steps)) {
+              yield* postpone
+            }
+            const rechecks =
+              Array.some(reactions, (reaction) => Reaction.$is("Recheck")(reaction)) &&
+              !Array.some(steps, (step) => isLast(step))
+            return rechecks ? Array.appendAll(steps, yield* check) : steps
+          })
+
+          // The events that came before the check is due, or by then.
+          const take = Effect.gen(function* () {
+            const wait = Duration.subtract(yield* Ref.get(due), yield* now)
+            return Duration.isPositive(wait)
+              ? Option.getOrElse(yield* Effect.timeoutOption(Queue.takeAll(events), wait), () => [])
+              : yield* Queue.clear(events)
+          })
+
+          const next = Effect.gen(function* () {
+            const batch = yield* take
+            const steps = Array.isReadonlyArrayNonEmpty(batch) ? yield* reactTo(batch) : []
+            const overdue = Duration.isGreaterThanOrEqualTo(yield* now, yield* Ref.get(due))
+            return overdue && !Array.some(steps, (step) => isLast(step)) ? Array.appendAll(steps, yield* check) : steps
+          })
+
+          return Stream.fromEffectRepeat(next).pipe(
+            Stream.flattenIterable,
+            Stream.takeUntil((step) => isLast(step))
+          )
+        })
       )
 
-    const run = (running: Running) =>
+    // Follows a prompt ComfyUI has: a queued one from its place in the queue
+    // to its end, a finished one to how it ended. `ended` runs once the
+    // prompt is over.
+    const followFrom = (
+      subscription: PubSub.Subscription<ServerEvent>,
+      place: Place,
+      previews: boolean,
+      ended: Effect.Effect<void>
+    ): Stream.Stream<RunEvent, FollowError> =>
+      Place.$match(place, {
+        Queued: ({ entry, own }) =>
+          follow(subscription, { promptId: entry.promptId, previews, own }, entry.number).pipe(
+            Stream.tap((step) => (isLast(step) ? ended : Effect.void)),
+            toEvents,
+            Stream.prepend([RunEvent.cases.Queued.make(entry)])
+          ),
+        Finished: ({ entry }) => Stream.fromEffect(Effect.andThen(ended, Effect.fromResult(finish(entry))))
+      })
+
+    // The prompt ComfyUI has with the caller's id, if it may be followed, or
+    // else the one this run queues, made and posted after `posting` runs.
+    const placeOf = Effect.fnUntraced(function* <E>(
+      promptId: PromptId,
+      running: Running<E>,
+      posting: Effect.Effect<void>
+    ) {
+      const found = running.promptId === undefined ? Option.none<Place>() : yield* locate(promptId)
+      if (Option.isSome(found) && !wasInterrupted(found.value)) {
+        return found.value
+      }
+      const workflow = yield* running.workflow
+      yield* posting
+      const earlier = Option.getOrUndefined(Option.map(found, (place) => entryOf(place).number))
+      return Place.Queued({ entry: yield* queueAs(promptId, { ...running, workflow }, earlier), own: true })
+    })
+
+    const run = <E>(running: Running<E>): Stream.Stream<RunEvent, E | PromptValidationError | FollowError> =>
       Stream.unwrap(
         Effect.gen(function* () {
           // Subscribe before queueing, so no event is missed, and drop what
@@ -234,18 +476,36 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const subscription = yield* connection.events
           yield* drain(subscription)
           const promptId = running.promptId ?? (yield* newPromptId)
-          // Whether the prompt is over, or was never queued, so there is nothing to cancel.
-          const settled = yield* Ref.make(false)
-          yield* Effect.addFinalizer(() =>
-            Effect.flatMap(Ref.get(settled), (over) => (over ? Effect.void : cancel(promptId)))
+          const callerGone = yield* CallerGone
+          // Whether stopping the stream cancels the prompt: one this run
+          // posted, from the post until the prompt is over.
+          const cancels = yield* Ref.make(false)
+          // Whether the caller can find the prompt again, by its own id or the
+          // one `Queued` reported.
+          const findable = yield* Ref.make(running.promptId !== undefined)
+          // A rejected workflow was never queued. A failure ComfyUI may get
+          // over leaves the prompt for a retry, if the caller can find it.
+          const keepOn = Effect.fnUntraced(function* (error: unknown) {
+            if (
+              Predicate.isTagged(error, "PromptValidationError") ||
+              (isUnanswered(error) && (yield* Ref.get(findable)))
+            ) {
+              yield* Ref.set(cancels, false)
+            }
+          })
+          const stop = Effect.fnUntraced(function* (exit: Exit.Exit<unknown, unknown>) {
+            const gone = Exit.isFailure(exit) && callerGone(exit.cause)
+            if ((yield* Ref.get(cancels)) && !(gone && (yield* Ref.get(findable)))) {
+              yield* cancel(promptId)
+            }
+          })
+          yield* Effect.addFinalizer((exit) => stop(exit))
+          const place = yield* placeOf(promptId, running, Ref.set(cancels, true)).pipe(
+            Effect.tapError((error) => keepOn(error))
           )
-          const entry = yield* queueAs(promptId, running).pipe(
-            Effect.tapErrorTag("PromptValidationError", () => Ref.set(settled, true))
-          )
-          return follow(subscription, { promptId, previews: running.previews ?? false, own: true }).pipe(
-            Stream.tap((step) => (isLast(step) ? Ref.set(settled, true) : Effect.void)),
-            toEvents,
-            Stream.prepend([RunEvent.cases.Queued.make(entry)])
+          return followFrom(subscription, place, running.previews ?? false, Ref.set(cancels, false)).pipe(
+            Stream.tap((event) => (RunEvent.guards.Queued(event) ? Ref.set(findable, true) : Effect.void)),
+            Stream.tapError((error) => keepOn(error))
           )
         })
       )
@@ -256,28 +516,38 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const { promptId } = watching
           const subscription = yield* connection.events
           yield* drain(subscription)
-          // Queue first, then history: ComfyUI moves a prompt from one to the other atomically.
-          const inQueue = yield* queued(promptId)
-          if (Option.isSome(inQueue)) {
-            const { entry, own } = inQueue.value
-            return follow(subscription, { promptId, previews: watching.previews ?? false, own }).pipe(
-              toEvents,
-              Stream.prepend([RunEvent.cases.Queued.make(entry)])
-            )
+          const place = yield* locate(promptId)
+          if (Option.isNone(place)) {
+            return yield* new PromptNotFound({ promptId })
           }
-          const done = yield* finished(promptId)
-          if (Option.isSome(done)) {
-            return Stream.fromEffect(Effect.fromResult(finish(done.value)))
-          }
-          return yield* new PromptNotFound({ promptId })
+          return followFrom(subscription, place.value, watching.previews ?? false, Effect.void)
         })
       )
 
+    // The queue is read again on a queue change or a reconnect, and every
+    // `checkAfter` without an event, so it keeps coming while the socket is
+    // down; a read ComfyUI does not answer is let go as a check is.
     const queueStatus = Stream.unwrap(
-      Effect.map(connection.events, (subscription) => {
-        const changes = Stream.fromSubscription(subscription).pipe(
-          Stream.filter(ServerEvent.isAnyOf(["Status", "Connected"])),
-          Stream.mapEffect(() => queue)
+      Effect.gen(function* () {
+        const subscription = yield* connection.events
+        const events = yield* Stream.toQueue(Stream.fromSubscription(subscription), { capacity: "unbounded" })
+        const checks = yield* makeChecks
+        const read = checks.attempt(
+          Effect.map(queue, (current): ReadonlyArray<ComfyQueue> => [current]),
+          []
+        )
+        const changes = Stream.fromEffectRepeat(Effect.timeoutOption(Queue.takeAll(events), checkAfter)).pipe(
+          Stream.mapEffect((taken) =>
+            Option.match(taken, {
+              onNone: () => read,
+              onSome: (batch) =>
+                Effect.andThen(
+                  checks.hear,
+                  Array.some(batch, (event) => changesQueue(event)) ? read : Effect.succeed([])
+                )
+            })
+          ),
+          Stream.flattenIterable
         )
         return Stream.concat(Stream.fromEffect(queue), changes).pipe(Stream.changesWith(Wire.sameQueue))
       })

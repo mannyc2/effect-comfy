@@ -40,8 +40,9 @@ program.pipe(Effect.provide(Comfy), NodeRuntime.runMain)
 ```
 
 `Run` streams a run's events and ends when the prompt does. Stopping the stream early, by
-interrupting it or taking fewer events, takes the prompt off ComfyUI's queue or interrupts it.
-`WatchPrompt` follows a prompt without owning it. To get the images:
+interrupting it or taking fewer events, takes the prompt it queued off ComfyUI's queue or interrupts
+it; a prompt it found under the caller's `promptId` is left alone. `WatchPrompt` follows a prompt
+without owning it. To get the images:
 
 ```ts
 const outputs = yield * ComfySchema.outputsOf(comfy("Run", { workflow }))
@@ -99,11 +100,18 @@ comfy("Run", { workflow })
 `ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
 (`comfy serve`), with the same error types, so the code above does not change when ComfyUI moves
 behind a host. A host that cannot be reached is `ComfyUnreachable`, and a refused token an
-`ErrorStatus` 401. The client also drives the adapters:
+`ErrorStatus` 401. A `Run` whose connection to the host drops is treated as one whose ComfyUI
+stopped answering: its prompt is left running when the caller has its id. The client also drives
+the adapters:
 `RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose })` and
 `RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
+
+To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
+`Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
+`ComfyConnection.ConnectionHooks` (`onConnect`, `onDisconnect`) to the connection's layer. A remote
+client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`.
 
 ## Entry points
 
@@ -123,16 +131,22 @@ browser bundle or a build script.
 
 Each promise a caller relies on, and the tests that check it. A row without a test is a gap to close.
 
-| Promise                                                                                                                         | Checked by                                                                                                                                                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Retrying a call with the same prompt id never queues the prompt twice, however requests fail                                    | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyRpcs.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyRpcs.test.ts)                 |
-| A server that is down, one that refused, and one whose answer changed are different errors, and none names the server's address | [http.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/http.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                   |
-| A host refuses calls without its token, and its errors never repeat a wrong one                                                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                  |
-| A host never sends a defect's message to its callers                                                                            | [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                                                                                                                                           |
-| An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it   | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts) |
-| A run reports the end of its prompt, and stopping it early interrupts or dequeues the prompt                                    | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                |
-| MCP tools return a declared failure as an error result (`isError`)                                                              | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                             |
-| A run still ends when its socket drops while the prompt finishes                                                                | not yet proven                                                                                                                                                                                                                                                |
+| Promise                                                                                                                                               | Checked by                                                                                                                                                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Retrying a call with the same prompt id never queues the prompt twice, however requests fail                                                          | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyRpcs.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyRpcs.test.ts)                 |
+| A server that is down, one that refused, and one whose answer changed are different errors, and none names the server's address                       | [http.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/http.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                   |
+| A host refuses calls without its token, and its errors never repeat a wrong one                                                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                  |
+| A host never sends a defect's message to its callers                                                                                                  | [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                                                                                                                                           |
+| Through a host, a run whose caller's connection drops leaves its prompt when the caller has its id; one the caller stops cancels it                   | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it                         | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts) |
+| A run reports the end of its prompt, and stopping it early interrupts or dequeues a prompt it queued, never one it found under its id                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                |
+| MCP tools return a declared failure as an error result (`isError`)                                                                                    | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                             |
+| A run still ends when its socket drops while the prompt finishes, and when the socket stays down                                                      | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| A run fails once ComfyUI has not answered for `unreachableAfter`, though the socket stays busy, and leaves its prompt only when the caller has its id | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| A run whose prompt leaves the queue without reaching the history fails with `PromptNotFound`                                                          | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| A run with the id of a prompt ComfyUI has follows it, queueing nothing and uploading nothing again; an interrupted one is queued again                | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| `QueueStatus` keeps reading the queue while its socket is down, and fails once ComfyUI has not answered for `unreachableAfter`                        | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| A connection reports each state of its socket, and runs its hooks as it connects and drops, though a hook fails                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 
 ## Examples
 
