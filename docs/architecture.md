@@ -168,11 +168,17 @@ How the handlers do it:
   options of `ComfyConnection.layer` change both; `checkAfter` and `unreachableAfter` set how a
   stream following a prompt, and `QueueStatus`, check on ComfyUI (below). The layer dies with
   `InvalidOption` when either is not longer than zero, or `checkAfter` is not the shorter.
+  `ComfyConnection.state` streams the socket's state (`Idle`, `Connecting`, `Connected`,
+  `Reconnecting`, `GaveUp` when the `reconnect` schedule ends), from a `SubscriptionRef`, and the
+  layer runs the `ConnectionHooks` it finds with `Effect.serviceOption` (`onConnect`, and
+  `onDisconnect` after a connection that was up), named as `RpcClient.ConnectionHooks` are. A
+  remote client provides those for its own socket to the host. No procedure reports the host's
+  connection to ComfyUI: a call already fails with `ComfyUnreachable` when it cannot reach it.
 - Each retry has one owner: `ComfyConnection` reconnects the socket, queueing posts again only
   after a lost answer (below), a stream following a prompt, and `QueueStatus`, check again while
-  ComfyUI does not answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing the calls
-  made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries, so a
-  caller that wraps a call in `Effect.retry` owns that retry.
+  ComfyUI does not answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing
+  the calls made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries,
+  so a caller that wraps a call in `Effect.retry` owns that retry.
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
@@ -418,12 +424,13 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
   previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was
-  interrupted or failed, one that left the queue without running), the reconnect, the options the
-  connection refuses, runs over a network the test cuts (a socket that drops while the prompt
-  finishes, one that stays down, a ComfyUI that stops answering, holds requests open, or fails
-  them while its socket stays busy; which prompt a failed run cancels or leaves), `QueueStatus`
-  with its socket down, and the host: with and without the token, and with a caller whose
-  connection to it drops (before and after the caller has the prompt's id) or who stops its stream.
+  interrupted or failed, one that left the queue without running), the reconnect and the states
+  and hooks that report it, the options the connection refuses, runs over a network the test cuts
+  (a socket that drops while the prompt finishes, one that stays down, a ComfyUI that stops
+  answering, holds requests open, or fails them while its socket stays busy; which prompt a failed
+  run cancels or leaves), `QueueStatus` with its socket down, and the host: with and without the
+  token, with a remote client's connection hooks, and with a caller whose connection to it drops
+  (before and after the caller has the prompt's id) or who stops its stream.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
   `serve` without a token and with one, `mcp` over stdio, and `Cli.layer` both ways.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,

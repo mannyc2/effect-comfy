@@ -144,7 +144,9 @@ const asComfyClient = (call: HostCall): ComfyClient["Service"] => {
 /**
  * Calls a `ComfyHost` over its WebSocket. A call made while the host cannot
  * be reached fails with `ComfyUnreachable` at once, and the client keeps
- * reconnecting for the calls after it.
+ * reconnecting for the calls after it. Provide `RpcClient.ConnectionHooks` to
+ * run effects as that socket connects and disconnects; the host's own
+ * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
  *
  * @since 0.0.0
  * @category layers

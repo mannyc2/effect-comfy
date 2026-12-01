@@ -108,6 +108,11 @@ the adapters:
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
 
+To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
+`Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
+`ComfyConnection.ConnectionHooks` (`onConnect`, `onDisconnect`) to the connection's layer. A remote
+client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`.
+
 ## Entry points
 
 | Import                  | What it holds                                                                                                 |
@@ -141,6 +146,7 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A run whose prompt leaves the queue without reaching the history fails with `PromptNotFound`                                                          | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | A run with the id of a prompt ComfyUI has follows it, queueing nothing and uploading nothing again; an interrupted one is queued again                | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | `QueueStatus` keeps reading the queue while its socket is down, and fails once ComfyUI has not answered for `unreachableAfter`                        | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| A connection reports each state of its socket, and runs its hooks as it connects and drops, though a hook fails                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 
 ## Examples
 

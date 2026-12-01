@@ -22,10 +22,12 @@ import {
   Result,
   Schedule,
   Schema,
+  Scope,
   Stream,
   String
 } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { RpcClient } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
@@ -121,6 +123,72 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       assert.strictEqual((yield* Queue.takeN(fake.hellos, 3)).length, 3)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("reports its state, and runs its hooks, as the socket connects, drops, comes back and closes", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const webSocket = yield* Socket.WebSocketConstructor
+      const sockets = MutableRef.make(true)
+      const calls = yield* Queue.unbounded<string>()
+      const scope = yield* Scope.make()
+      const context = yield* Layer.buildWithScope(
+        ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") }).pipe(
+          Layer.provide([
+            Layer.succeed(Socket.WebSocketConstructor, (url, options) =>
+              MutableRef.get(sockets) ? webSocket(url, options) : refusedSocket
+            ),
+            Layer.succeed(ComfyConnection.ConnectionHooks, {
+              onConnect: Queue.offer(calls, "connect"),
+              onDisconnect: Queue.offer(calls, "disconnect")
+            })
+          ])
+        ),
+        scope
+      )
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      const states = yield* Stream.toQueue(connection.state, { capacity: "unbounded" })
+      const { cases } = ComfyConnection.ConnectionState
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+      yield* connection.events
+      assert.deepStrictEqual(yield* Queue.takeN(states, 2), [cases.Connecting.make({}), cases.Connected.make({})])
+      assert.strictEqual(yield* Queue.take(calls), "connect")
+
+      MutableRef.set(sockets, false)
+      yield* (yield* FakeComfy.Fake).dropSockets
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Reconnecting.make({}))
+      assert.strictEqual(yield* Queue.take(calls), "disconnect")
+      MutableRef.set(sockets, true)
+      // A try that was refused gives up opening after 10 seconds; the next
+      // comes a second later.
+      yield* TestClock.adjust("11 seconds")
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Connected.make({}))
+      assert.strictEqual(yield* Queue.take(calls), "connect")
+
+      yield* Scope.close(scope, Exit.void)
+      assert.strictEqual(yield* Queue.take(calls), "disconnect")
+      assert.strictEqual(yield* Queue.size(calls), 0)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps the socket up when a hook fails", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const context = yield* Layer.build(
+        ComfyConnection.layer({ baseUrl }).pipe(
+          Layer.provide(
+            Layer.succeed(ComfyConnection.ConnectionHooks, {
+              onConnect: Effect.die("a bug"),
+              onDisconnect: Effect.void
+            })
+          )
+        )
+      )
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      const events = yield* connection.events
+      assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.strictEqual(yield* connection.connects, 1)
+    }).pipe(Effect.scoped)
+  )
 })
 
 // A WebSocket the server refused: closed before it opened.
@@ -193,6 +261,23 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       assert.isTrue(Exit.isFailure(yield* Fiber.await(second)))
       assert.strictEqual(yield* server.attempts, 4)
     }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "reports trying to connect, then giving up when the reconnect schedule ends, until the next events call",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* refusingServer({ connectTimeout: "1 second", reconnect: Schedule.recurs(1) })
+        const states = yield* Stream.toQueue(server.connection.state, { capacity: "unbounded" })
+        const { cases } = ComfyConnection.ConnectionState
+        assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+        for (const _ of [1, 2]) {
+          const events = yield* Effect.forkChild(Effect.scoped(server.connection.events))
+          yield* TestClock.adjust("30 seconds")
+          assert.isTrue(Exit.isFailure(yield* Fiber.await(events)))
+          assert.deepStrictEqual(yield* Queue.takeN(states, 2), [cases.Connecting.make({}), cases.GaveUp.make({})])
+        }
+      }).pipe(Effect.scoped)
   )
 
   it.effect("refuses checks that are not longer than zero, or not sooner than giving up", () =>
@@ -1075,12 +1160,13 @@ const remote = (token: typeof FakeComfy.token | undefined) =>
 
 // A client of the host at `url` whose RPC sockets the test can close, as when
 // the network between them drops. It connects again for the calls after.
-const remoteToCut = (url: string) =>
+const remoteToCut = (url: string, hooks?: RpcClient.ConnectionHooks["Service"]) =>
   Effect.gen(function* () {
     const webSocket = yield* Socket.WebSocketConstructor
     const sockets = MutableRef.make<ReadonlyArray<Socket.WebSocketLike>>([])
     const context = yield* Layer.build(
       ComfyClient.layerRemote({ url, token: FakeComfy.token }).pipe(
+        Layer.provide(hooks === undefined ? Layer.empty : Layer.succeed(RpcClient.ConnectionHooks, hooks)),
         Layer.provide(
           Layer.succeed(Socket.WebSocketConstructor, (address, options) => {
             const socket = webSocket(address, options)
@@ -1214,6 +1300,20 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       )
       const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
       assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs RpcClient's connection hooks as a remote client's socket to the host connects and drops", () =>
+    Effect.gen(function* () {
+      const calls = yield* Queue.unbounded<string>()
+      const caller = yield* remoteToCut(yield* FakeComfy.hostUrl, {
+        onConnect: Queue.offer(calls, "connect"),
+        onDisconnect: Queue.offer(calls, "disconnect")
+      })
+      yield* caller.comfy("GetSystemStats", undefined)
+      assert.strictEqual(yield* Queue.take(calls), "connect")
+      yield* caller.cut
+      assert.strictEqual(yield* Queue.take(calls), "disconnect")
     }).pipe(Effect.scoped)
   )
 
