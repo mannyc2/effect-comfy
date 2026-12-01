@@ -42,6 +42,28 @@ import * as InProcess from "./internal/inProcess.ts"
 import { Unauthorized } from "./RpcGuards.ts"
 
 /**
+ * **Example** (Listing a ComfyUI's checkpoints, here the fake one's)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeHttpServer } from "@effect/platform-node"
+ * import { Effect, Layer } from "effect"
+ * import { ComfyClient } from "effect-comfy"
+ * import { FakeComfy } from "effect-comfy/testing"
+ *
+ * const models = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return yield* comfy("ListModels", { folder: "checkpoints" })
+ * })
+ *
+ * // For a real ComfyUI: ComfyClient.layer({ baseUrl }), with an HttpClient and a WebSocketConstructor.
+ * const Fake = ComfyClient.layerFromConnection.pipe(
+ *   Layer.provide(FakeComfy.layer),
+ *   Layer.provide(NodeHttpServer.layerTest)
+ * )
+ *
+ * await Effect.runPromise(Effect.provide(models, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned.safetensors"]
+ * ```
+ *
  * @since 0.0.0
  * @category services
  */

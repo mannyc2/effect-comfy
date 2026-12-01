@@ -38,6 +38,19 @@ const latin1 = new TextDecoder("latin1")
  * Every `tEXt` chunk, keyword to text. A keyword that appears twice keeps its
  * first text.
  *
+ * **Example** (Reading the text chunks of a saved image)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { PngMetadata } from "effect-comfy/workflow"
+ *
+ * const image = Samples.png(Samples.pngText("prompt", "{}"), Samples.pngText("workflow", '{"nodes":[]}'))
+ *
+ * Effect.runSync(PngMetadata.textChunks(image)) // => { prompt: "{}", workflow: '{"nodes":[]}' }
+ * Effect.runSync(Effect.flip(PngMetadata.textChunks(new Uint8Array([71, 73, 70])))).message // => "This file is not a PNG"
+ * ```
+ *
  * @since 0.0.0
  * @category reading
  */
@@ -78,6 +91,18 @@ const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkf
 
 /**
  * The API-format workflow in the `prompt` chunk of a PNG that ComfyUI saved.
+ *
+ * **Example** (Reading the workflow an image was made with)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { PngMetadata } from "effect-comfy/workflow"
+ *
+ * const image = Samples.png(Samples.pngText("prompt", JSON.stringify(Samples.txt2img)))
+ *
+ * Effect.runSync(PngMetadata.workflow(image)) // => Samples.txt2img
+ * ```
  *
  * @since 0.0.0
  * @category reading

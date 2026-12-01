@@ -65,6 +65,18 @@ export interface Output<out T extends string = string> {
 }
 
 /**
+ * **Example** (Telling a node's output from a plain value)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.build((graph) => {
+ *   const photo = graph.node("LoadImage", { image: "cat.png" })
+ *   Graph.isOutput(photo.output(0)) // => true
+ *   Graph.isOutput("cat.png") // => false
+ * })
+ * ```
+ *
  * @since 0.0.0
  * @category guards
  */
@@ -133,6 +145,14 @@ type Takes<T extends string> = "*" extends T ? Output : Output<T>
 /**
  * A link from another node's output of one of `types`; `"*"` takes any.
  *
+ * **Example** (Describing an input that takes an image or a mask)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.link("IMAGE", "MASK") // => { type: "IMAGE,MASK", required: true }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -144,6 +164,14 @@ export const link = <const T extends ReadonlyArray<string>>(...types: T): Input<
 /**
  * An integer.
  *
+ * **Example** (Describing a seed input)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.int({ default: 0, control: true }) // => { type: "INT", required: true, default: 0, control: true }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -153,6 +181,14 @@ export const int = <const O extends NumberOptions = NumberOptions>(
 
 /**
  * A number.
+ *
+ * **Example** (Describing a denoise strength between 0 and 1)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.float({ default: 1, min: 0, max: 1 }) // => { type: "FLOAT", required: true, default: 1, min: 0, max: 1 }
+ * ```
  *
  * @since 0.0.0
  * @category inputs
@@ -164,6 +200,14 @@ export const float = <const O extends NumberOptions = NumberOptions>(
 /**
  * Text.
  *
+ * **Example** (Describing a filename prefix with a default)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.string({ default: "ComfyUI" }) // => { type: "STRING", required: true, default: "ComfyUI" }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -174,6 +218,14 @@ export const string = <const O extends { readonly default?: string } = { readonl
 /**
  * `true` or `false`.
  *
+ * **Example** (Describing a switch that is off by default)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.boolean({ default: false }) // => { type: "BOOLEAN", required: true, default: false }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -183,6 +235,17 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
 
 /**
  * One of a fixed list of choices, such as sampler names.
+ *
+ * **Example** (Describing a sampler choice)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const sampler = Graph.combo(["euler", "dpmpp_2m"], { default: "euler" })
+ *
+ * sampler.options // => ["euler", "dpmpp_2m"]
+ * sampler.default // => "euler"
+ * ```
  *
  * @since 0.0.0
  * @category inputs
@@ -200,6 +263,14 @@ export const combo = <
  * list changes with the server, so it is typed as any string. `upload` is the
  * kind of file the editor can upload for it.
  *
+ * **Example** (Describing an input image the editor can upload)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.file({ upload: "image" }) // => { type: "COMBO", required: true, upload: "image" }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -212,6 +283,22 @@ export const file = (options?: { readonly upload?: Upload }): Input<string | Out
 /**
  * A V3 dynamic input of `type`.
  *
+ * **Example** (Giving a growing input as dotted names)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const Join = Graph.node("JoinStrings", {
+ *   inputs: { values: Graph.dynamic("COMFY_AUTOGROW_V3") },
+ *   outputs: [["STRING", "STRING"]]
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   graph.add(Join, { "values.value0": "a cat", "values.value1": "in a hat" })
+ * })
+ *
+ * workflow["1"]?.inputs // => { "values.value0": "a cat", "values.value1": "in a hat" }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -220,6 +307,14 @@ export const dynamic = (type: string): Dynamic => ({ type, required: false, dyna
 /**
  * An input whose spec could not be read: it takes anything.
  *
+ * **Example** (Describing an input of a custom node's own type)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.opaque("UPSCALE_SETTINGS") // => { type: "UPSCALE_SETTINGS", required: true }
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -227,6 +322,14 @@ export const opaque = (type: string): Input<unknown, false> => ({ type, required
 
 /**
  * The same input, but one that can be left out.
+ *
+ * **Example** (Describing a mask that can be left out)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.optional(Graph.link("MASK")) // => { type: "MASK", required: false }
+ * ```
  *
  * @since 0.0.0
  * @category inputs
@@ -270,6 +373,27 @@ export interface Node<I extends Inputs = Inputs, O extends Outputs = Outputs> {
 
 /**
  * Describes a node class. `title` defaults to the class name.
+ *
+ * **Example** (Describing a node class and adding one of its nodes)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const EmptyLatentImage = Graph.node("EmptyLatentImage", {
+ *   inputs: {
+ *     width: Graph.int({ default: 512, min: 16 }),
+ *     height: Graph.int({ default: 512, min: 16 }),
+ *     batch_size: Graph.int({ default: 1, min: 1 })
+ *   },
+ *   outputs: [["LATENT", "LATENT"]]
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   graph.add(EmptyLatentImage, { width: 1024, height: 768 })
+ * })
+ *
+ * EmptyLatentImage.title // => "EmptyLatentImage"
+ * workflow["1"]?.inputs // => { width: 1024, height: 768, batch_size: 1 }
+ * ```
  *
  * @since 0.0.0
  * @category constructors
@@ -373,6 +497,33 @@ const defaults = (inputs: Inputs): Record<string, unknown> =>
  *
  * Outputs belong to the workflow they were added to; one passed to another
  * `build` links to whatever node has its id there.
+ *
+ * **Example** (Loading an image, inverting it and saving the result)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const LoadImage = Graph.node("LoadImage", {
+ *   inputs: { image: Graph.file({ upload: "image" }) },
+ *   outputs: [["IMAGE", "IMAGE"], ["MASK", "MASK"]]
+ * })
+ * const ImageInvert = Graph.node("ImageInvert", {
+ *   inputs: { image: Graph.link("IMAGE") },
+ *   outputs: [["IMAGE", "IMAGE"]]
+ * })
+ * const SaveImage = Graph.node("SaveImage", {
+ *   inputs: { images: Graph.link("IMAGE"), filename_prefix: Graph.string({ default: "ComfyUI" }) },
+ *   outputs: []
+ * })
+ *
+ * const workflow = Graph.build((graph) => {
+ *   const photo = graph.add(LoadImage, { image: "cat.png" })
+ *   graph.add(SaveImage, { images: graph.add(ImageInvert, { image: photo.IMAGE }) })
+ * })
+ *
+ * workflow["2"] // => { class_type: "ImageInvert", inputs: { image: ["1", 0] }, _meta: { title: "ImageInvert" } }
+ * workflow["3"]?.inputs // => { images: ["2", 0], filename_prefix: "ComfyUI" }
+ * ```
  *
  * @since 0.0.0
  * @category constructors

@@ -258,6 +258,16 @@ export type EditorWorkflow = typeof EditorWorkflow.Type
  * Whether a workflow is in the editor's format rather than the API format:
  * it has a `nodes` list, which no API-format workflow has.
  *
+ * **Example** (Telling the two formats apart)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * EditorWorkflow.isEditorFormat(Samples.txt2imgEditor) // => true
+ * EditorWorkflow.isEditorFormat(Samples.txt2img) // => false
+ * ```
+ *
  * @since 0.0.0
  * @category guards
  */
@@ -307,6 +317,21 @@ export type Problem = typeof Problem.Type
 /**
  * What is wrong, and what to do about it.
  *
+ * **Example** (Explaining a node saved with too few widget values)
+ *
+ * ```ts import.meta.vitest
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const problem = EditorWorkflow.Problem.cases.WidgetsMismatch.make({
+ *   node: "5",
+ *   classType: "EmptyLatentImage",
+ *   expected: 3,
+ *   actual: 2
+ * })
+ *
+ * EditorWorkflow.describeProblem(problem) // => "Node 5 (EmptyLatentImage) saved 2 widget values where its class has 3. Open it in ComfyUI and save it again."
+ * ```
+ *
  * @since 0.0.0
  * @category errors
  */
@@ -347,6 +372,31 @@ const decodeEditor = Schema.decodeUnknownEffect(EditorWorkflow)
 /**
  * Reads a workflow in the editor's format.
  *
+ * **Example** (Reading a workflow saved with File > Save)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
+ *
+ * editor.nodes.length // => 7
+ * editor["last_node_id"] // => 9
+ * ```
+ *
+ * **Example** (Rejecting a workflow in the API format)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const failure = Effect.runSync(Effect.flip(EditorWorkflow.decode(Samples.txt2img)))
+ *
+ * failure.problems[0]._tag // => "Malformed"
+ * ```
+ *
  * @since 0.0.0
  * @category decoding
  */
@@ -364,6 +414,19 @@ const decodeSettings = Schema.decodeUnknownEffect(Template.Settings)
 /**
  * The template settings a saved workflow carries under
  * `extra["effect-comfy"]`, which the editor keeps and ignores.
+ *
+ * **Example** (Reading the parameter names a workflow declares)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const saved = { ...Samples.txt2imgEditor, extra: { "effect-comfy": { params: { prompt: { input: "Positive.text" } } } } }
+ * const editor = Effect.runSync(EditorWorkflow.decode(saved))
+ *
+ * Effect.runSync(EditorWorkflow.settings(editor)) // => Option.some({ params: { prompt: { input: "Positive.text" } } })
+ * ```
  *
  * @since 0.0.0
  * @category decoding
@@ -536,6 +599,18 @@ const subgraphsOf = (definitions: typeof Definitions.Type | undefined): Readonly
 /**
  * Every class a workflow uses, in its subgraphs too, without the subgraph
  * instances themselves: the classes whose `NodeSpec`s `toApi` needs.
+ *
+ * **Example** (Listing the classes of a workflow with a subgraph)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
+ *
+ * EditorWorkflow.classTypes(editor) // => ["LoadImage", "SaveImage", "ImageScaleBy"]
+ * ```
  *
  * @since 0.0.0
  * @category conversion
@@ -1403,6 +1478,19 @@ const usesGroupNodes = (editor: EditorWorkflow): boolean =>
  * Converts a workflow in the editor's format to the API format, with the
  * `NodeSpec`s of its classes (`classTypes` lists them). Editor-only classes
  * the server does not have are resolved by `VirtualNodes`.
+ *
+ * **Example** (Converting a workflow with a subgraph)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
+ *
+ * Effect.runSync(EditorWorkflow.toApi(editor, specs)) // => Samples.subgraphApi
+ * ```
  *
  * @since 0.0.0
  * @category conversion

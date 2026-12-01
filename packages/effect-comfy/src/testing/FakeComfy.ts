@@ -1091,6 +1091,28 @@ const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.lay
  * provides, plus a `ComfyConnection` to the fake. The server must listen on
  * TCP at 127.0.0.1.
  *
+ * **Example** (Testing code that runs a workflow, with no ComfyUI running)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeHttpServer } from "@effect/platform-node"
+ * import { Effect, Layer } from "effect"
+ * import { ComfyClient, ComfySchema } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * // The code under test.
+ * const paint = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img })))
+ * })
+ *
+ * const Env = ComfyClient.layerFromConnection.pipe(
+ *   Layer.provideMerge(FakeComfy.layer),
+ *   Layer.provide(NodeHttpServer.layerTest)
+ * )
+ *
+ * await Effect.runPromise(Effect.provide(paint, Env)) // => [FakeComfy.outputImage]
+ * ```
+ *
  * @since 0.0.0
  * @category layers
  */
@@ -1105,7 +1127,31 @@ export const layer = HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ t
 )
 
 /**
- * The host's RPC WebSocket URL.
+ * The host's RPC WebSocket URL. It reads the fake's address from its
+ * `HttpServer`, so give `layer` the server with `Layer.provideMerge`.
+ *
+ * **Example** (Calling the fake ComfyUI through its host)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
+ * import { Effect, Layer } from "effect"
+ * import { ComfyClient } from "effect-comfy"
+ * import { FakeComfy } from "effect-comfy/testing"
+ *
+ * const models = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return yield* comfy("ListModels", { folder: "checkpoints" })
+ * })
+ *
+ * const remote = Effect.gen(function* () {
+ *   const Host = ComfyClient.layerRemote({ url: yield* FakeComfy.hostUrl, token: FakeComfy.token })
+ *   return yield* Effect.provide(models, Host.pipe(Layer.provide(NodeSocket.layerWebSocketConstructor)))
+ * })
+ *
+ * const Fake = FakeComfy.layer.pipe(Layer.provideMerge(NodeHttpServer.layerTest))
+ *
+ * await Effect.runPromise(Effect.provide(remote, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned.safetensors"]
+ * ```
  *
  * @since 0.0.0
  * @category accessors

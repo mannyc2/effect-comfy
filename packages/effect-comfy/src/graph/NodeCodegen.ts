@@ -238,6 +238,23 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
  * or reserved) and the `Graph` import its own (`Graph1` when a class takes
  * `Graph`).
  *
+ * **Example** (Writing the server's node classes as a module)
+ *
+ * ```ts import.meta.vitest
+ * import { Record, Schema, String } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const generated = NodeCodegen.generate(specs, { comfyui: "0.46.0" })
+ *
+ * String.includes('export const KSampler = Graph.node("KSampler", {')(generated.source) // => true
+ * String.includes("steps: Graph.int({ default: 20, min: 1, max: 10000 })")(generated.source) // => true
+ * String.includes("sd_xl_base_1.0.safetensors")(generated.source) // => false
+ * Record.has(generated.hashes, "KSampler") // => true
+ * ```
+ *
  * @since 0.0.0
  * @category writing
  */
@@ -304,6 +321,21 @@ const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
  * The hashes a generated module records, or `None` when it records none.
  * Reformatting the module does not change them.
  *
+ * **Example** (Reading back the hashes a module records)
+ *
+ * ```ts import.meta.vitest
+ * import { Option, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const generated = NodeCodegen.generate(specs)
+ *
+ * NodeCodegen.recordedHashes(generated.source) // => Option.some(generated.hashes)
+ * NodeCodegen.recordedHashes("export const x = 1") // => Option.none()
+ * ```
+ *
  * @since 0.0.0
  * @category checking
  */
@@ -335,6 +367,17 @@ const sortedNames = (names: ReadonlyArray<string>) => Array.sort(names, Order.St
 
 /**
  * Compares the hashes a module records with ones generated now.
+ *
+ * **Example** (Telling which classes changed since a module was written)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeCodegen } from "effect-comfy/graph"
+ *
+ * const recorded = { KSampler: "1a2b3c4d", SaveImage: "5e6f7a8b", OldNode: "00c0ffee" }
+ * const current = { KSampler: "1a2b3c4d", SaveImage: "99999999", NewNode: "0badf00d" }
+ *
+ * NodeCodegen.drift(recorded, current) // => { changed: ["SaveImage"], added: ["NewNode"], removed: ["OldNode"] }
+ * ```
  *
  * @since 0.0.0
  * @category checking
@@ -386,6 +429,17 @@ export class Outdated extends Schema.TaggedError<Outdated, { readonly brand: uni
 /**
  * Whether a drift has nothing in it.
  *
+ * **Example** (Checking whether a module is up to date)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeCodegen } from "effect-comfy/graph"
+ *
+ * const recorded = { KSampler: "1a2b3c4d" }
+ *
+ * NodeCodegen.isUpToDate(NodeCodegen.drift(recorded, { KSampler: "1a2b3c4d" })) // => true
+ * NodeCodegen.isUpToDate(NodeCodegen.drift(recorded, { KSampler: "99999999" })) // => false
+ * ```
+ *
  * @since 0.0.0
  * @category checking
  */
@@ -401,6 +455,20 @@ const within = (module: string, name: string) => module === name || String.start
  * the modules inside it (`comfy_extras` matches `comfy_extras.nodes_upscale_model`),
  * and a custom node by its folder (`comfyui-kjnodes` matches
  * `custom_nodes.comfyui-kjnodes`). With no names, keeps every class.
+ *
+ * **Example** (Keeping the classes of a module and of a custom node)
+ *
+ * ```ts import.meta.vitest
+ * import { Record, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ *
+ * Record.keys(NodeCodegen.selectModules(specs, ["comfy_extras"])) // => ["ImageScaleBy"]
+ * Record.keys(NodeCodegen.selectModules(specs, ["example"])) // => ["ExampleDynamic"]
+ * ```
  *
  * @since 0.0.0
  * @category writing
