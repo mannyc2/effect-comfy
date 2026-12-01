@@ -11,11 +11,9 @@ Status words:
 - **open**: worth doing, not done yet; the line says why it waits.
 - **no**: not useful here; the line says why.
 
-The owner approved every unstable Effect module on November 29, 2026, so `allowedUnstableApis`
-in `tsconfig.base.json` allows all of `effect` (plus `@effect/vitest` and `@effect/platform-node`).
-Experimental modules are still allowed by name in `allowedExperimentalApis` (`effect/Codegen`,
-`effect/encoding/Zip`).
-No line below is "no" for stability alone.
+The owner approved every unstable Effect module on November 29, 2026, and every experimental one on
+November 30, 2026, so `.oxlintrc.json` turns off `effecttsgo/unstable-api-usage` and
+`effecttsgo/experimental-api-usage`. No line below is "no" for stability alone.
 
 ## `effect`
 
