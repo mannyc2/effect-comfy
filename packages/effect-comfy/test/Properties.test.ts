@@ -40,7 +40,7 @@ describe("follow.react", () => {
     { event: ComfyEvents.ServerEvent, followed: ComfySchema.PromptId, previews: Schema.Boolean, own: Schema.Boolean },
     ({ event, followed, previews, own }) => {
       const other = "promptId" in event && event.promptId !== followed
-      const reaction = react({ promptId: followed, previews, own }, event, true)
+      const reaction = react({ promptId: followed, previews, own }, event)
       return !other || !Reaction.$is("Emit")(reaction)
     }
   )
@@ -51,7 +51,7 @@ describe("follow.react", () => {
     { event: ComfyEvents.ServerEvent, previews: Schema.Boolean, own: Schema.Boolean },
     ({ event, previews, own }) => {
       const followed = ("promptId" in event ? event.promptId : undefined) ?? ComfySchema.PromptId.make("p")
-      const reaction = react({ promptId: followed, previews, own }, event, true)
+      const reaction = react({ promptId: followed, previews, own }, event)
       const ends =
         ComfyEvents.ServerEvent.isAnyOf(["ExecutionError", "ExecutionInterrupted"])(event) ||
         (ComfyEvents.ServerEvent.guards.Executing(event) && event.node === null)

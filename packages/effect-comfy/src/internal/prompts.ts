@@ -199,30 +199,38 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         Effect.ignore({ log: "Warn", message: `Could not cancel the prompt ${promptId}` })
       )
 
-    // What a reaction asks for: the steps to emit, after reading the history if need be.
+    const readHistory = (promptId: PromptId) =>
+      Effect.map(finished(promptId), (entry) => Option.toArray(Option.map(entry, (done) => finish(done))))
+
+    // What a reaction asks for: the steps to emit, after reading the history if
+    // need be. A recheck is done for the whole batch, after every reaction.
     const perform = (promptId: PromptId, reaction: Reaction) =>
       Reaction.$match(reaction, {
         Emit: ({ step }) => Effect.succeed<ReadonlyArray<Step>>([step]),
         Skip: () => Effect.succeed<ReadonlyArray<Step>>([]),
-        ReadHistory: () =>
-          Effect.map(finished(promptId), (entry) => Option.toArray(Option.map(entry, (done) => finish(done))))
+        ReadHistory: () => readHistory(promptId),
+        Recheck: () => Effect.succeed<ReadonlyArray<Step>>([])
       })
 
-    // A subscription stream pulls everything buffered as one chunk, so each
-    // reaction knows whether newer events are waiting. The last step is how
-    // the prompt ended.
+    const reactTo = Effect.fnUntraced(function* (prompt: Followed, batch: ReadonlyArray<ServerEvent>) {
+      const reactions = Array.map(batch, (event) => react(prompt, event))
+      const steps = Array.flatten(yield* Effect.forEach(reactions, (reaction) => perform(prompt.promptId, reaction)))
+      const rechecks =
+        Array.some(reactions, (reaction) => Reaction.$is("Recheck")(reaction)) &&
+        !Array.some(steps, (step) => isLast(step))
+      return rechecks ? Array.appendAll(steps, yield* readHistory(prompt.promptId)) : steps
+    })
+
+    // A subscription stream pulls everything buffered as one chunk, and a
+    // recheck any of it asks for reads the history once, after the steps of
+    // the rest. The last step is how the prompt ended.
     const follow = (
       subscription: PubSub.Subscription<ServerEvent>,
       prompt: Followed
     ): Stream.Stream<Step, ComfyRequestError> =>
       Stream.fromSubscription(subscription).pipe(
         Stream.chunks,
-        Stream.mapEffect((batch) =>
-          Effect.map(
-            Effect.forEach(batch, (event, i) => perform(prompt.promptId, react(prompt, event, i === batch.length - 1))),
-            (steps) => Array.flatten(steps)
-          )
-        ),
+        Stream.mapEffect((batch) => reactTo(prompt, batch)),
         Stream.flattenIterable,
         Stream.takeUntil((step) => isLast(step))
       )

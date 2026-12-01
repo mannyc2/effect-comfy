@@ -22,7 +22,7 @@ import {
   Stream,
   String
 } from "effect"
-import { HttpClient, HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
@@ -78,6 +78,9 @@ const posted = (path: string) =>
     )
   })
 
+// Runs a stream in the background: its events, then how it ended, come through the queue.
+const inBackground = <A, E>(stream: Stream.Stream<A, E>) => Stream.toQueue(stream, { capacity: "unbounded" })
+
 layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
   it.effect("asks for previews with metadata, then reports the connection and the queue", () =>
     Effect.gen(function* () {
@@ -111,17 +114,19 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
   )
 })
 
+// A WebSocket the server refused: closed before it opened.
+const refusedSocket: Socket.WebSocketLike = {
+  readyState: 3,
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+  close: () => undefined,
+  send: () => undefined
+}
+
 // A server that refuses every WebSocket, counting the attempts, and has no REST API.
 const refusingServer = (options: Partial<ComfyConnection.Options>) =>
   Effect.gen(function* () {
     const attempts = MutableRef.make(0)
-    const refused: Socket.WebSocketLike = {
-      readyState: 3,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      close: () => undefined,
-      send: () => undefined
-    }
     const services = yield* Layer.build(
       ComfyConnection.layer({ baseUrl: new URL("http://comfy.invalid"), ...options }).pipe(
         Layer.provide(
@@ -133,7 +138,7 @@ const refusingServer = (options: Partial<ComfyConnection.Options>) =>
         Layer.provide(
           Layer.succeed(Socket.WebSocketConstructor, () => {
             MutableRef.increment(attempts)
-            return refused
+            return refusedSocket
           })
         )
       )
@@ -452,6 +457,77 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       yield* Stream.runDrain(comfy("Run", { workflow: workflow("Fails") })).pipe(Effect.flip)
       yield* Stream.runDrain(comfy("Run", { workflow: workflow("BadNode") })).pipe(Effect.flip)
       yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+      assert.deepStrictEqual(yield* posted("/queue"), [])
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A client of the fake over a network the test cuts and restores. While the
+// REST API is cut, every request fails as a refused connection does, and its
+// path is kept; while the sockets are cut, every WebSocket is refused. The
+// socket tries again every second.
+const cuttable = Effect.gen(function* () {
+  const httpUp = MutableRef.make(true)
+  const socketsUp = MutableRef.make(true)
+  const refused = MutableRef.make<ReadonlyArray<string>>([])
+  const { baseUrl } = yield* ComfyConnection.ComfyConnection
+  const http = yield* HttpClient.HttpClient
+  const webSocket = yield* Socket.WebSocketConstructor
+  const gated = HttpClient.make((request) =>
+    Effect.suspend(() => {
+      if (MutableRef.get(httpUp)) {
+        return http.execute(request)
+      }
+      MutableRef.update(refused, (paths) => [...paths, new URL(request.url).pathname])
+      return Effect.fail(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
+        })
+      )
+    })
+  )
+  const context = yield* Layer.build(
+    ComfyClient.layer({ baseUrl, reconnect: Schedule.spaced("1 second") }).pipe(
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, gated)),
+      Layer.provide(
+        Layer.succeed(Socket.WebSocketConstructor, (url, options) =>
+          MutableRef.get(socketsUp) ? webSocket(url, options) : refusedSocket
+        )
+      )
+    )
+  )
+  return {
+    comfy: Context.get(context, ComfyClient.ComfyClient),
+    reach: (up: { readonly http: boolean; readonly sockets: boolean }) =>
+      Effect.sync(() => {
+        MutableRef.set(httpUp, up.http)
+        MutableRef.set(socketsUp, up.sockets)
+      }),
+    refused: Effect.sync(() => MutableRef.get(refused))
+  }
+})
+
+// The client in `Env` watches the prompts from its own connection, which the
+// test never cuts. The test clock moves only when a test moves it.
+layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
+  it.effect("ends when its socket drops while the prompt finishes, once the socket is back", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const network = yield* cuttable
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Waits"), promptId }))
+      yield* Queue.take(run)
+      yield* network.reach({ http: true, sockets: false })
+      yield* fake.dropSockets
+      // The prompt finishes while the socket is down, so its events are lost.
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      yield* network.reach({ http: true, sockets: true })
+      // The socket tries again within a second.
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
       assert.deepStrictEqual(yield* posted("/interrupt"), [])
       assert.deepStrictEqual(yield* posted("/queue"), [])
     }).pipe(Effect.scoped)
