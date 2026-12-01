@@ -105,7 +105,11 @@ tester.run("no-invisible-characters", plugin.rules["no-invisible-characters"], {
     // A byte order mark that starts the file is its encoding, not text.
     "\uFEFFconst a = 1",
     // Visible non-ASCII text is fine.
-    'const name = "Café ☕"'
+    'const name = "Café ☕"',
+    // Core no-irregular-whitespace reports these outside strings, templates and regexes.
+    "const a = 1\u200B",
+    "// a\u180Eb\nconst a = 1",
+    "const a = 1 // \uFEFF"
   ],
   invalid: [
     {
@@ -128,6 +132,38 @@ tester.run("no-invisible-characters", plugin.rules["no-invisible-characters"], {
     {
       code: 'const a = "x\uFEFF"',
       errors: [{ message: /U\+FEFF/ }]
+    },
+    {
+      code: 'const a = "\u200E\u2060"',
+      errors: [{ message: /U\+200E/ }, { message: /U\+2060/ }]
+    },
+    {
+      // The Arabic letter mark changes direction like U+200F.
+      code: 'const a = "x\u061Cy"',
+      errors: [{ message: /U\+061C as \\u061C/ }]
+    },
+    {
+      // A Hangul filler is a letter that shows as a blank, so it can be a name nobody sees.
+      code: "const \u3164 = 1",
+      errors: [{ message: /U\+3164/, line: 1, column: 6, endColumn: 7 }]
+    },
+    {
+      // An emoji's variation selector is written as an escape too.
+      code: 'const cup = "☕\uFE0F"',
+      errors: [{ message: /U\+FE0F/ }]
+    },
+    {
+      // A tag character is two UTF-16 units; the report covers both.
+      code: 'const a = "x\u{E0041}y"',
+      errors: [{ message: /U\+E0041 as \\u\{E0041\}/, line: 1, column: 12, endColumn: 14 }]
+    },
+    {
+      // In a template or a regex, which the core rule skips, U+200B is reported here.
+      code: "const a = `x\u200B`\nconst b = /x\u200B/u",
+      errors: [
+        { message: /U\+200B/, line: 1 },
+        { message: /U\+200B/, line: 2 }
+      ]
     }
   ]
 })

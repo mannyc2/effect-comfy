@@ -178,8 +178,10 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `record[key]`, with a key from data, is followed by `??` or `?.`: on a plain object it also
   finds `Object.prototype`'s keys, so a caller's `"toString"` reads a function. Read an array by a
   variable index with `Array.get` too; without types the rule cannot tell the two apart.
-  `effect-comfy/no-invisible-characters` asks for the `\u` escape of a zero-width or
-  direction-changing character (U+200C, U+202E and the like) typed raw anywhere in the source.
+  `effect-comfy/no-invisible-characters` asks for the `\u` escape of any character Unicode calls
+  default-ignorable (zero-width and direction-changing characters, fillers such as U+3164,
+  variation selectors) typed raw anywhere in the source, so an emoji built with U+FE0F or a
+  zero-width joiner is written with escapes too.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
   `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has

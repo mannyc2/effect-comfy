@@ -18,10 +18,10 @@
  *   `row[row.length]`); without types the rule cannot tell an array read by a
  *   plain variable from a record, so read an array with `Array.get` too.
  *
- * - `effect-comfy/no-invisible-characters`: write a zero-width or
- *   direction-changing character as its `\u` escape. Typed raw, it cannot be
- *   seen in an editor or a review, so a regex or a string holds more than it
- *   shows.
+ * - `effect-comfy/no-invisible-characters`: write a character that takes no
+ *   room on screen (a zero-width or direction-changing character, a filler, a
+ *   variation selector) as its `\u` escape. Typed raw, it cannot be seen in an
+ *   editor or a review, so a regex, a string or a name holds more than it shows.
  *
  * Without types, `no-point-free` knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
@@ -65,6 +65,7 @@ interface Node extends AstNode {
   readonly left?: Node
   readonly optional?: boolean
   readonly expressions?: ReadonlyArray<Node>
+  readonly regex?: unknown
 }
 
 interface Definition {
@@ -521,39 +522,67 @@ const recordGet = {
 }
 
 /**
- * Characters that take no room on screen: zero-width spaces and joiners
- * (U+200B to U+200D), direction marks, embeddings, overrides and isolates
- * (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), invisible operators
- * (U+2060 to U+2064) and U+FEFF. Core `no-irregular-whitespace` leaves U+200C
- * and U+200D alone, since JavaScript allows them in identifiers.
+ * Characters that take no room on screen, as Unicode lists them
+ * (`Default_Ignorable_Code_Point`): zero-width spaces and joiners, every
+ * direction mark, embedding, override and isolate (U+061C, U+200E, U+202A to
+ * U+202E, U+2066 to U+2069 and the rest of `Bidi_Control`), fillers that pass
+ * for a blank identifier (U+3164, U+115F), the soft hyphen, variation selectors,
+ * tag characters and U+FEFF. An emoji built with U+FE0F or a zero-width joiner
+ * is written with escapes too.
+ *
+ * Core `no-irregular-whitespace` already reports U+180E, U+200B and U+FEFF in
+ * code and comments, so this rule reports those three only inside a string, a
+ * template or a regex, which the core rule skips.
  */
-const invisible = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu
+const invisible = /\p{Default_Ignorable_Code_Point}/gu
 
-/** A character as `U+200C`. */
+/** The characters core `no-irregular-whitespace` reports outside literals. */
+const irregularWhitespace = /^[\u180E\u200B\uFEFF]$/u
+
+/** A character's code point in hex, `200C` or `E0001`. */
 const codePoint = (character: string): string =>
   String.padStart(4, "0")(String.toUpperCase(Option.getOrElse(String.codePointAt(character, 0), () => 0).toString(16)))
+
+/** The escape that writes a code point: `\u200C`, or `\u{E0001}` above U+FFFF. */
+const unicodeEscape = (hex: string): string => (String.length(hex) > 4 ? `\\u{${hex}}` : `\\u${hex}`)
 
 const noInvisibleCharacters = {
   meta: {
     type: "problem" as const,
     docs: { description: "Write invisible characters as \\u escapes, never raw." }
   },
-  create: (context: Context) => ({
-    Program: () => {
-      for (const match of String.matchAll(invisible)(context.sourceCode.text)) {
-        const start = match.index ?? 0
-        // A byte order mark at the very start marks the file's encoding.
-        if (start === 0 && match[0] === "\uFEFF") {
-          continue
+  create: (context: Context) => {
+    // Where the core rule does not look: strings, template text and regexes.
+    const literals: Array<AstNode["range"]> = []
+    const inLiteral = (offset: number): boolean =>
+      Array.some(literals, ([start, end]) => start <= offset && offset < end)
+    return {
+      Literal: (node: AstNode) => {
+        const literal = read(node)
+        if (literal !== undefined && (Predicate.isString(literal.value) || literal.regex !== undefined)) {
+          literals.push(literal.range)
         }
-        const hex = codePoint(match[0])
-        context.report({
-          node: { range: [start, start + match[0].length] },
-          message: `Write the invisible character U+${hex} as \\u${hex}: typed raw, it cannot be seen.`
-        })
+      },
+      TemplateElement: (node: AstNode) => {
+        literals.push(node.range)
+      },
+      "Program:exit": () => {
+        for (const match of String.matchAll(invisible)(context.sourceCode.text)) {
+          const start = match.index ?? 0
+          // A byte order mark at the very start marks the file's encoding, and
+          // core no-irregular-whitespace reports a few characters outside literals.
+          if ((start === 0 && match[0] === "\uFEFF") || (irregularWhitespace.test(match[0]) && !inLiteral(start))) {
+            continue
+          }
+          const hex = codePoint(match[0])
+          context.report({
+            node: { range: [start, start + match[0].length] },
+            message: `Write the invisible character U+${hex} as ${unicodeEscape(hex)}: typed raw, it cannot be seen.`
+          })
+        }
       }
     }
-  })
+  }
 }
 
 export default {

@@ -54,9 +54,10 @@ export interface Generated {
 
 const metadataName = "generatedFrom"
 
-// What JavaScript takes as an identifier, as Codegen.propertyKey reads it:
-// zero-width joiners (U+200C, U+200D) may follow the first character.
-const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u.test(name)
+// What Codegen takes as an identifier: Codegen.propertyKey writes a name bare
+// exactly when it is one, so its grammar stays Effect's. `__proto__` is one too,
+// which propertyKey writes as `["__proto__"]` and Module.declare still takes.
+const isIdentifier = (name: string): boolean => name === "__proto__" || Codegen.propertyKey(name) === name
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.

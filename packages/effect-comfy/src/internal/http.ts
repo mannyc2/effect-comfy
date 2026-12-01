@@ -50,8 +50,8 @@ export const KeepErrorBodies = Context.Reference<boolean>("effect-comfy/internal
 export const maxErrorBody = 4096
 
 // The text of an error answer, cut to `maxErrorBody` without leaving half of a
-// surrogate pair at the end; a body that cannot be read is no body. The body is read even when it is not kept, so the
-// connection is not left holding it.
+// surrogate pair at the end; a body that cannot be read is no body. The body is
+// read even when it is not kept, so the connection is not left holding it.
 const errorBody = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
   const text = Option.getOrUndefined(yield* Effect.option(response.text))
   if (text === undefined || !(yield* KeepErrorBodies)) {
