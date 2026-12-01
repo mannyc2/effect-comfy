@@ -21,7 +21,8 @@
  * Without types, `no-point-free` knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
  * decoder or a curried `String` function, a curried `String` or `Schema`
- * function given its first arguments, a call of a curried arrow in the same
+ * function given its first arguments (also one imported by name from
+ * `effect/String` or `effect/Schema`), a call of a curried arrow in the same
  * file, a lower-case export of one of Effect's modules, an export of one of
  * this repo's files that is an arrow, an `Effect.fn` or typed as a function
  * (also through a workspace package's entry points, `import { Template } from
@@ -151,11 +152,15 @@ const isRepoFile = (from: string): boolean => String.startsWith(".")(from) && St
 const property = (value: unknown, name: string): unknown =>
   Predicate.hasProperty(value, name) ? value[name] : undefined
 
+/** The module of Effect's an import path names by itself: `String` for `effect/String`. */
+const submoduleOf = (from: string): Option.Option<string> =>
+  Option.map(String.match(/^effect\/([A-Z]\w*)$/u)(from), ([, submodule]) => submodule ?? "")
+
 /** The value of an export of Effect's: `Effect` for `import { Effect } from "effect"`, `Effect` for `import * as Effect from "effect/Effect"`. */
 const effectExport = (imported: Import): unknown => {
-  const module = Option.match(String.match(/^effect\/([A-Z]\w*)$/u)(imported.from), {
+  const module = Option.match(submoduleOf(imported.from), {
     onNone: () => effectModules[imported.from],
-    onSome: ([, submodule]) => property(effectModules["effect"], submodule ?? "")
+    onSome: (submodule) => property(effectModules["effect"], submodule)
   })
   return imported.name === "*" ? module : property(module, imported.name)
 }
@@ -336,11 +341,25 @@ const noPointFree = {
           )
         : Option.none()
 
-    /** Whether `callee`, `Module.name`, is one of the Effect functions in `table`. */
+    /**
+     * The Effect module and function `callee` names: `String.substring` for
+     * `String.substring` (`import { String } from "effect"`), or for
+     * `substring` imported by name from `effect/String`.
+     */
+    const effectFunctionOf = (callee: Node | undefined): Option.Option<readonly [module: string, name: string]> =>
+      callee?.type === "Identifier"
+        ? Option.flatMap(importOf(callee), (imported) =>
+            Option.flatMap(submoduleOf(imported.from), (module) =>
+              imported.name === "*" ? Option.none() : Option.some([module, imported.name] as const)
+            )
+          )
+        : Option.flatMap(effectModuleOf(callee?.object), (module) =>
+            Option.map(memberName(callee), (name) => [module, name] as const)
+          )
+
+    /** Whether `callee` is one of the Effect functions in `table`. */
     const isListed = (table: Readonly<Record<string, RegExp>>, callee: Node | undefined): boolean =>
-      Option.exists(effectModuleOf(callee?.object), (module) =>
-        Option.exists(memberName(callee), (name) => table[module]?.test(name) === true)
-      )
+      Option.exists(effectFunctionOf(callee), ([module, name]) => table[module]?.test(name) === true)
 
     /** Whether an imported name is a function. */
     const importIsFunction = (imported: Import): boolean =>
@@ -399,13 +418,14 @@ const noPointFree = {
 
     /**
      * Whether `call` gives back a function: a curried Effect function given its
-     * first arguments, `String.startsWith(".")`, `Schema.is(schema)`, or an
-     * arrow of this file's that is curried, `(a) => (b) => ...`.
+     * first arguments, `String.startsWith(".")`, `Schema.is(schema)`,
+     * `startsWith(".")` imported from `effect/String`, or an arrow of this
+     * file's that is curried, `(a) => (b) => ...`.
      */
     const callIsCurried = (call: Node): boolean => {
       const callee = call.callee
-      if (callee?.type === "MemberExpression") {
-        return isListed(curried, callee)
+      if (isListed(curried, callee)) {
+        return true
       }
       return (
         callee?.type === "Identifier" &&

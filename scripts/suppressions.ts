@@ -1,7 +1,8 @@
 /**
  * Keeps the lint and type suppressions honest.
  *
- * Every `oxlint-disable` and `@ts-expect-error` must say why after ` -- `
+ * Every `oxlint-disable` (or `eslint-disable`, which oxlint also honours) and
+ * `@ts-expect-error` in a file oxlint lints must say why after ` -- `
  * (`@ts-expect-error` takes its reason after a space). `docs/suppressions.md`
  * lists them all; this script fails when one has no reason or the list is out
  * of date, and `--write` rewrites the list.
@@ -9,12 +10,11 @@
  *   node scripts/suppressions.ts [--write]
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Array, Console, Effect, FileSystem, Order, Path, Result, Stdio, String } from "effect"
+import { Array, Console, Effect, FileSystem, Stdio } from "effect"
 import { type Suppression, suppressionsOf } from "./suppressions/parse.ts"
+import { sourceFiles } from "./suppressions/sources.ts"
 
 const LEDGER = "docs/suppressions.md"
-const ROOTS = ["packages", "apps", "examples", "scripts"]
-const SKIP = ["node_modules", "dist", "fixtures"]
 
 const render = (all: ReadonlyArray<Suppression>): string =>
   Array.join(
@@ -33,21 +33,11 @@ const render = (all: ReadonlyArray<Suppression>): string =>
 
 const main = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
   const write = Array.contains(yield* (yield* Stdio.Stdio).args, "--write")
 
-  const files = yield* Effect.forEach(ROOTS, (root) =>
-    Effect.map(fs.readDirectory(root, { recursive: true }), (entries) =>
-      Array.filterMap(entries, (entry) => {
-        const file = path.join(root, entry)
-        const skipped = Array.some(String.split(file, path.sep), (part) => Array.contains(SKIP, part))
-        return !skipped && String.endsWith(".ts")(file) ? Result.succeed(file) : Result.failVoid
-      })
-    )
-  )
-  const sorted = Array.sort(Array.flatten(files), Order.String)
+  const files = yield* sourceFiles(".")
   const all = Array.flatten(
-    yield* Effect.forEach(sorted, (file) => Effect.map(fs.readFileString(file), (text) => suppressionsOf(file, text)))
+    yield* Effect.forEach(files, (file) => Effect.map(fs.readFileString(file), (text) => suppressionsOf(file, text)))
   )
 
   const missing = Array.filter(all, (s) => s.reason === "")

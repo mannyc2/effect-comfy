@@ -10,8 +10,8 @@ const tester = new RuleTester({ languageOptions: { sourceType: "module" } })
 
 const imports = `import { Array, Effect, Match, Option, Predicate, pipe } from "effect"\n`
 
-// String functions that take their data last only, each with the arguments that leave a function.
-const curriedStrings: ReadonlyArray<readonly [string, string]> = [
+// String functions that take their data last only.
+const curriedStrings: ReadonlyArray<readonly [name: string, firstArguments: string]> = [
   ["substring", "1"],
   ["indexOf", '"."'],
   ["lastIndexOf", '"."'],
@@ -37,7 +37,9 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     // Match's patterns are values.
     imports + "Match.value(1).pipe(Match.when(Match.number, (n) => n), Match.orElse(() => 0))",
     // A barrel's namespaces are modules, and its upper-case exports schemas or classes.
-    imports + 'import { ComfySchema } from "effect-comfy"\nEffect.map(Effect.succeed("1"), ComfySchema.PromptId)'
+    imports + 'import { ComfySchema } from "effect-comfy"\nEffect.map(Effect.succeed("1"), ComfySchema.PromptId)',
+    // A String function that takes its data first gives back a string.
+    'import { trim } from "effect/String"\nimport { Array } from "effect"\nArray.append([], trim(" a "))'
   ],
   invalid: [
     {
@@ -69,10 +71,24 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       errors: [{ message: /Number point-free/ }]
     },
     // A curried String function given its first arguments is a function.
-    ...Array.map(curriedStrings, ([name, args]) => ({
-      code: `import { Array, String } from "effect"\nArray.map(["a.b"], String.${name}(${args}))`,
+    ...Array.map(curriedStrings, ([name, firstArguments]) => ({
+      code: `import { Array, String } from "effect"\nArray.map(["a.b"], String.${name}(${firstArguments}))`,
       errors: [{ message: new RegExp(`String\\.${name}\\(\\.\\.\\.\\) point-free`) }]
     })),
+    // The same, imported by name from `effect/String`, under its own name or another.
+    ...Array.map(curriedStrings, ([name, firstArguments]) => ({
+      code: `import { ${name} as f } from "effect/String"\nimport { Array } from "effect"\nArray.map(["a.b"], f(${firstArguments}))`,
+      errors: [{ message: /f\(\.\.\.\) point-free/ }]
+    })),
+    {
+      code: 'import { substring } from "effect/String"\nimport { Array } from "effect"\nArray.map(["a"], substring(1))',
+      errors: [{ message: /substring\(\.\.\.\) point-free/ }]
+    },
+    {
+      // Through a const it was built into.
+      code: 'import { normalize } from "effect/String"\nimport { Array } from "effect"\nconst f = normalize()\nArray.map(["a"], f)',
+      errors: [{ message: /f point-free/ }]
+    },
     {
       // Through a const it was built into.
       code: 'import { Array, String } from "effect"\nconst f = String.normalize()\nArray.map(["a"], f)',
