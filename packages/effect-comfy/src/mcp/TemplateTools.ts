@@ -20,9 +20,9 @@
  *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
  *   error becomes an `isError` tool result.
  *
- * Tool names follow `RpcMcp.toolName`. A name over 64 characters, two
- * templates with one name, or a name in `reserved` fail the layer with a
- * `DefinitionError`.
+ * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
+ * characters, two templates with one name, or a name in `reserved` fail the
+ * layer with a `DefinitionError`.
  *
  * @since 0.0.0
  */
@@ -64,7 +64,6 @@ export type DescribeError =
   | ComfyError.WorkflowNotFound
   | ComfyError.ComfyRequestError
 
-// What `RunTemplate` can fail with.
 const Failure = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
 const Success = streamSummary(ComfySchema.RunEvent)
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
@@ -91,6 +90,24 @@ const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
  * The input fields of a template's tool: the declared names when its
  * settings declare any, otherwise every settable input.
  *
+ * **Example** (The fields of a template, with and without declared names)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Record, Schema } from "effect"
+ * import { TemplateTools } from "effect-comfy/mcp"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const declared = Effect.runSync(
+ *   Template.make(Samples.txt2img, specs, { params: { prompt: { input: "Positive.text" } } })
+ * )
+ * const undeclared = Effect.runSync(Template.make(Samples.txt2img, specs))
+ *
+ * Record.keys(TemplateTools.fields(Template.describe(declared))) // => ["prompt"]
+ * Record.has(TemplateTools.fields(Template.describe(undeclared)), "KSampler.steps") // => true
+ * ```
+ *
  * @since 0.0.0
  * @category tools
  */
@@ -112,6 +129,15 @@ export const fields = (description: Template.Description): Record<string, Field>
     )
   )
 }
+
+// A template's source as a caller would write it, to say which template a
+// problem is about.
+const describeSource = (source: ComfySchema.TemplateSource): string =>
+  ComfySchema.TemplateSource.match(source, {
+    Saved: ({ path }) => `saved:${path}`,
+    Gallery: ({ module, name }) => (module === undefined ? `gallery:${name}` : `gallery:${module}/${name}`),
+    Inline: () => "given inline"
+  })
 
 const toolDescription = (name: string, description: Template.Description) =>
   description.description ??
@@ -139,7 +165,13 @@ export const layer = <RH = never>(
 ): Layer.Layer<never, DefinitionError | DescribeError, McpServer.McpServer | ComfyClient | RH> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const problems = toolNameProblems([...(options?.reserved ?? []), ...Array.map(templates, ({ name }) => name)])
+      const problems = toolNameProblems([
+        ...Array.map(options?.reserved ?? [], (name) => ({ name, ifEmpty: "a reserved tool name is empty" })),
+        ...Array.map(templates, ({ name, source }) => ({
+          name,
+          ifEmpty: `the template ${describeSource(source)} has an empty name, and its tool is named after it`
+        }))
+      ])
       if (Array.isReadonlyArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }

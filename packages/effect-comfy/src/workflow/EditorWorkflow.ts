@@ -258,6 +258,16 @@ export type EditorWorkflow = typeof EditorWorkflow.Type
  * Whether a workflow is in the editor's format rather than the API format:
  * it has a `nodes` list, which no API-format workflow has.
  *
+ * **Example** (Telling the two formats apart)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * EditorWorkflow.isEditorFormat(Samples.txt2imgEditor) // => true
+ * EditorWorkflow.isEditorFormat(Samples.txt2img) // => false
+ * ```
+ *
  * @since 0.0.0
  * @category guards
  */
@@ -307,6 +317,21 @@ export type Problem = typeof Problem.Type
 /**
  * What is wrong, and what to do about it.
  *
+ * **Example** (Explaining a node saved with too few widget values)
+ *
+ * ```ts import.meta.vitest
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const problem = EditorWorkflow.Problem.cases.WidgetsMismatch.make({
+ *   node: "5",
+ *   classType: "EmptyLatentImage",
+ *   expected: 3,
+ *   actual: 2
+ * })
+ *
+ * EditorWorkflow.describeProblem(problem) // => "Node 5 (EmptyLatentImage) saved 2 widget values where its class has 3. Open it in ComfyUI and save it again."
+ * ```
+ *
  * @since 0.0.0
  * @category errors
  */
@@ -347,6 +372,31 @@ const decodeEditor = Schema.decodeUnknownEffect(EditorWorkflow)
 /**
  * Reads a workflow in the editor's format.
  *
+ * **Example** (Reading a workflow saved with File > Save)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(EditorWorkflow.decode(Samples.txt2imgEditor))
+ *
+ * editor.nodes.length // => 7
+ * editor["last_node_id"] // => 9
+ * ```
+ *
+ * **Example** (Rejecting a workflow in the API format)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const failure = Effect.runSync(Effect.flip(EditorWorkflow.decode(Samples.txt2img)))
+ *
+ * failure.problems[0]._tag // => "Malformed"
+ * ```
+ *
  * @since 0.0.0
  * @category decoding
  */
@@ -364,6 +414,19 @@ const decodeSettings = Schema.decodeUnknownEffect(Template.Settings)
 /**
  * The template settings a saved workflow carries under
  * `extra["effect-comfy"]`, which the editor keeps and ignores.
+ *
+ * **Example** (Reading the parameter names a workflow declares)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const saved = { ...Samples.txt2imgEditor, extra: { "effect-comfy": { params: { prompt: { input: "Positive.text" } } } } }
+ * const editor = Effect.runSync(EditorWorkflow.decode(saved))
+ *
+ * Effect.runSync(EditorWorkflow.settings(editor)) // => Option.some({ params: { prompt: { input: "Positive.text" } } })
+ * ```
  *
  * @since 0.0.0
  * @category decoding
@@ -480,6 +543,9 @@ export const builtinVirtualNodes: Readonly<Record<string, VirtualNode>> = {
  * this reference with `builtinVirtualNodes` plus your own to convert
  * workflows that use another custom node's editor-only class.
  *
+ * The client reads it once, when its layer is built (for a remote client,
+ * the host's layer), so provide it to that layer, not around a call.
+ *
  * @since 0.0.0
  * @category virtual nodes
  */
@@ -499,7 +565,6 @@ const SUBGRAPH_OUTPUT = "-20"
 const MUTED = 2
 const BYPASSED = 4
 
-// A link as the editor saved it, by the ids of its ends.
 interface SavedLink {
   readonly origin: string
   readonly originSlot: number
@@ -537,6 +602,18 @@ const subgraphsOf = (definitions: typeof Definitions.Type | undefined): Readonly
 /**
  * Every class a workflow uses, in its subgraphs too, without the subgraph
  * instances themselves: the classes whose `NodeSpec`s `toApi` needs.
+ *
+ * **Example** (Listing the classes of a workflow with a subgraph)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
+ *
+ * EditorWorkflow.classTypes(editor) // => ["LoadImage", "SaveImage", "ImageScaleBy"]
+ * ```
  *
  * @since 0.0.0
  * @category conversion
@@ -697,7 +774,6 @@ type Vertex = Data.TaggedEnum<{
 
 const Vertex = Data.taggedEnum<Vertex>()
 
-// Which output of the source feeds which input of the target.
 interface Wire {
   readonly originSlot: number
   readonly targetSlot: number
@@ -865,7 +941,6 @@ const addScope = (
   return problems
 }
 
-// The value, or every problem found while making it.
 const orProblems = <A>(
   value: A,
   problems: ReadonlyArray<Problem>
@@ -914,8 +989,7 @@ interface Conversion {
   readonly graph: Flat
 }
 
-// The outputs already followed, each a vertex and one of its output slots.
-type Followed = HashSet.HashSet<readonly [Graph.NodeIndex, number]>
+type Followed = HashSet.HashSet<readonly [vertex: Graph.NodeIndex, slot: number]>
 
 const typeName = (type: unknown): string => (Predicate.isString(type) ? type : "")
 
@@ -1078,7 +1152,6 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     Opaque: () => Option.none()
   })
 
-// A node's saved widget values: in order, or keyed by input name.
 type Saved = Data.TaggedEnum<{
   ByPosition: { readonly values: ReadonlyArray<unknown> }
   ByName: { readonly values: Readonly<Record<string, unknown>> }
@@ -1236,8 +1309,7 @@ const queueTimeReason = (slot: NodeSpec.InputSlot, value: unknown): Option.Optio
 // Converting
 // -----------------------------------------------------------------------------
 
-// One input of an API-format node: its name and value.
-type ApiInput = readonly [string, unknown]
+type ApiInput = readonly [name: string, value: unknown]
 
 const slotType = (input: InputSlot, slot: NodeSpec.InputSlot): string =>
   Predicate.isString(input.type)
@@ -1409,6 +1481,19 @@ const usesGroupNodes = (editor: EditorWorkflow): boolean =>
  * Converts a workflow in the editor's format to the API format, with the
  * `NodeSpec`s of its classes (`classTypes` lists them). Editor-only classes
  * the server does not have are resolved by `VirtualNodes`.
+ *
+ * **Example** (Converting a workflow with a subgraph)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const editor = Effect.runSync(EditorWorkflow.decode(Samples.subgraphEditor))
+ *
+ * Effect.runSync(EditorWorkflow.toApi(editor, specs)) // => Samples.subgraphApi
+ * ```
  *
  * @since 0.0.0
  * @category conversion

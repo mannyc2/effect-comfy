@@ -91,7 +91,8 @@ platform) in `apps/`**, and lint stops packages from importing apps.
 package.json              private workspace root: scripts, pinned dev tools, workspaces
 tsconfig.base.json        shared compiler options (as today)
 tsconfig.json             references every package's src and tests (tsc -b)
-vitest.config.ts          test.projects: packages/*, apps/*
+vitest.config.ts          test.projects: packages/*, apps/*, examples, the library's JSDoc
+                          examples (effect-comfy:docs) and scripts/**/*.test.ts (scripts)
 .oxlintrc.json            one config; overrides for apps/*/src/entry.* files
 alchemy.run.ts            publishes every non-private workspace package
 alchemy.repo.ts           GitHub settings: branch cleanup, ruleset on main, `npm` environment
@@ -158,8 +159,10 @@ Why this shape:
 - **Lint and format:** one `oxlint` and one `oxfmt` run at the root (as today), with `overrides`
   for app entry files that must touch `document` or `process`, and a `no-restricted-imports`
   override on `packages/**` that bans imports from `apps/`.
-- **Test:** one `vitest.config.ts` with `test.projects`, so `bun run test` runs everything and
-  `vitest --project effect-comfy` runs one package.
+- **Test:** one `vitest.config.ts` with `test.projects`: one project per package or app
+  (`effect-comfy`, `cli`), `examples`, `effect-comfy:docs` for the examples in the library's JSDoc
+  (`packages/effect-comfy/vitest.docs.config.ts`), and `scripts` for `scripts/**/*.test.ts`.
+  `bun run test` runs them all, and `vitest --project effect-comfy` runs one.
 - **Build:** `bun run --filter './packages/*' build`, each package `tsc -b tsconfig.build.json`.
 - **Gate:** `bun run check` stays the one command for the hook and CI. Apps that depend on Effect
   UI snapshots run in a separate CI job that does not block releases, until Effect UI is on npm.
@@ -202,8 +205,8 @@ anything. The library now has six entry points, chosen by what each one needs:
 
 - **Dependencies go one way.** `workflow` imports nothing above it, `graph` and the client only
   `workflow`, and `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
-  `TemplateTools` uses the client). Nothing in `src/` imports `testing`. Lint enforces
-  each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
+  `TemplateTools` uses the client). Nothing in `src/` imports `testing`, except JSDoc examples:
+  they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
   stay usable in a browser bundle or a build script with no network code.
 - **Errors have their own module.** `ComfyError` holds the errors the procedures declare, so code
   that handles them needs neither the contract nor `ComfySchema`'s data types.
@@ -232,8 +235,10 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
   subcommand in `apps/cli/src/Cli.ts`, its test in `apps/cli/test/Cli.test.ts` and the codegen
   lines of the saved node list test there, the
-  `NodeCodegen` property in `test/Properties.test.ts`, and the example's row in
-  `examples/README.md`. `examples/src/nodes.ts` stays as a checked-in file, and
+  `NodeCodegen` property in `test/Properties.test.ts`, the generated module among the valid cases
+  of `no-invisible-characters` in `scripts/lint/plugin.test.ts`, and the example's row in
+  `examples/README.md`. `src/internal/invisible.ts` stays, since that lint rule reads it.
+  `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
   test.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,

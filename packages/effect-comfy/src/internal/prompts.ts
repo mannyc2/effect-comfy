@@ -147,7 +147,6 @@ const holds = (entries: ReadonlyArray<QueueEntry>, promptId: PromptId): boolean 
 const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E | RunFailed | RunInterrupted> =>
   Stream.mapEffect(steps, (step) => Effect.fromResult(step))
 
-// Drops the events already buffered.
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
 type Place = Data.TaggedEnum<{

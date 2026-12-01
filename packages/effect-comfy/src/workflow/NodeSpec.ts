@@ -12,8 +12,9 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
+import * as DecimalText from "./internal/decimalText.ts"
 
 // -----------------------------------------------------------------------------
 // Definitions
@@ -381,6 +382,17 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
  * Reads one raw input spec, such as `["INT", { "min": 1 }]`. A spec it cannot
  * read becomes `Opaque`, so one odd custom node does not hide the rest.
  *
+ * **Example** (Reading an input with its range, and one it cannot read)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const steps = NodeSpec.inputSlot("steps", ["INT", { default: 20, min: 1, max: 10000 }], true)
+ *
+ * steps.spec // => { _tag: "Int", default: 20, min: 1, max: 10000, step: undefined, control: false }
+ * NodeSpec.inputSlot("odd", 42, false).spec // => { _tag: "Opaque", type: "unknown" }
+ * ```
+ *
  * @since 0.0.0
  * @category decoding
  */
@@ -408,6 +420,19 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
  * (`format` holding `auto` adds `format.codec`): the option's required
  * inputs, then its optional ones. Any other input, or a key that is not one
  * of its options, adds none.
+ *
+ * **Example** (Naming the inputs an option adds)
+ *
+ * ```ts import.meta.vitest
+ * import { Array } from "effect"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const auto = { key: "auto", inputs: { required: { codec: [["h264", "vp9"]] }, optional: { crf: ["INT"] } } }
+ * const format = NodeSpec.inputSlot("format", ["COMFY_DYNAMICCOMBO_V3", { options: [auto, { key: "copy" }] }], true)
+ *
+ * Array.map(NodeSpec.optionInputs(format, "auto"), (slot) => slot.name) // => ["format.codec", "format.crf"]
+ * NodeSpec.optionInputs(format, "gif") // => []
+ * ```
  *
  * @since 0.0.0
  * @category decoding
@@ -459,6 +484,24 @@ const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<
 /**
  * Reads one node class from `GET /object_info`.
  *
+ * **Example** (Reading a node class)
+ *
+ * ```ts import.meta.vitest
+ * import { Array } from "effect"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const latent = NodeSpec.fromDefinition("EmptyLatentImage", {
+ *   name: "EmptyLatentImage",
+ *   display_name: "Empty Latent Image",
+ *   input: { required: { width: ["INT", { default: 512 }], height: ["INT", { default: 512 }] } },
+ *   output: ["LATENT"]
+ * })
+ *
+ * latent.displayName // => "Empty Latent Image"
+ * Array.map(latent.inputs, (slot) => slot.name) // => ["width", "height"]
+ * latent.outputs // => [{ name: "LATENT", type: "LATENT", isList: false }]
+ * ```
+ *
  * @since 0.0.0
  * @category decoding
  */
@@ -490,6 +533,19 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
 /**
  * Reads every node class in a `GET /object_info` answer.
  *
+ * **Example** (Reading what the server sends)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ *
+ * specs.CheckpointLoaderSimple?.displayName // => "Load Checkpoint"
+ * specs.SaveImage?.hidden // => ["prompt", "extra_pnginfo"]
+ * ```
+ *
  * @since 0.0.0
  * @category decoding
  */
@@ -518,6 +574,21 @@ const bounded = (
  * The integer check also rejects integers beyond 2^53, which JavaScript
  * cannot hold exactly.
  *
+ * **Example** (Checking a value before it is sent)
+ *
+ * ```ts import.meta.vitest
+ * import { Option, Schema } from "effect"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const steps = NodeSpec.InputSpec.cases.Int.make({ min: 1, control: false })
+ * const schema = Option.getOrThrow(NodeSpec.valueSchema(steps))
+ *
+ * Schema.is(schema)(30) // => true
+ * Schema.is(schema)(0) // => false
+ * Schema.is(schema)(2.5) // => false
+ * NodeSpec.valueSchema(NodeSpec.InputSpec.cases.Link.make({ types: ["MODEL"] })) // => Option.none()
+ * ```
+ *
  * @since 0.0.0
  * @category values
  */
@@ -539,15 +610,21 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  * template can set each of these but a DynamicCombo, whose option it cannot
  * switch yet.
  *
+ * **Example** (Telling a widget from a socket)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * NodeSpec.takesValue(NodeSpec.InputSpec.cases.Int.make({ default: 20, control: false })) // => true
+ * NodeSpec.takesValue(NodeSpec.InputSpec.cases.Link.make({ types: ["MODEL"] })) // => false
+ * ```
+ *
  * @since 0.0.0
  * @category values
  */
 export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))
 
-const finiteFromText = Schema.decodeUnknownOption(Schema.FiniteFromString)
-
-const numberFromText = (text: string): unknown =>
-  String.isNonEmpty(String.trim(text)) ? Option.getOrElse(finiteFromText(text), () => text) : text
+const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
 
 const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
 
@@ -558,7 +635,28 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
  * itself otherwise. Text that does not read as the input's type is returned
  * unchanged, so the input's own check reports it.
  *
+ * A number is read only from decimal text, as `Schema.isStringFinite` takes
+ * it: an optional sign, digits with an optional fraction (`7`, `7.5`, `.5`),
+ * and an optional exponent (`1e-4`). Hexadecimal, binary or octal text
+ * (`0x10`), a point with no digit after it (`5.`) and text with spaces around
+ * it stay text.
+ *
  * Text is never parsed as JSON, which would turn the prompt `007` into `7`.
+ *
+ * **Example** (Reading command-line text by the input's type)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const steps = NodeSpec.InputSpec.cases.Int.make({ min: 1, control: false })
+ * const batch = NodeSpec.InputSpec.cases.Combo.make({ options: [1, 2, 4], control: false })
+ * const prompt = NodeSpec.InputSpec.cases.String.make({ multiline: true, dynamicPrompts: false })
+ *
+ * NodeSpec.fromText(steps, "30") // => 30
+ * NodeSpec.fromText(steps, "many") // => "many"
+ * NodeSpec.fromText(batch, "2") // => 2
+ * NodeSpec.fromText(prompt, "007") // => "007"
+ * ```
  *
  * @since 0.0.0
  * @category values

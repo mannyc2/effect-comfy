@@ -46,7 +46,6 @@ import * as Template from "./workflow/Template.ts"
 
 const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, PromptNotFound, RunFailed, RunInterrupted])
 
-// Why a template could not be loaded.
 const TemplateErrors = [
   Template.TemplateInvalid,
   EditorWorkflow.ConversionFailed,

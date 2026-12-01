@@ -32,22 +32,34 @@ export type PromptId = typeof PromptId.Type
 
 /**
  * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,
- * hyphenated form. Choosing it before sending makes queueing safe to retry,
- * since a lost answer can be checked against the queue and history by id.
- * `randomPromptId` makes one.
+ * hyphenated form, of any version or variant, as ComfyUI's `validate_job_id`
+ * checks it (`str(uuid.UUID(id)) == id`). Choosing it before sending makes
+ * queueing safe to retry, since a lost answer can be checked against the
+ * queue and history by id. `randomPromptId` makes one.
  *
  * @since 0.0.0
  * @category identifiers
  */
 export const NewPromptId = Schema.String.check(
-  Schema.isUUID(),
+  Schema.isGUID(),
   Schema.isLowercased({ message: "a prompt id must be a lowercase UUID" })
 ).pipe(Schema.brand("PromptId"))
 
 /**
- * A new prompt id: a random UUID, from the provided `SecureRandom` or else
- * the runtime's Web Crypto. Pass it to `Run` or `QueuePrompt` to know the id
+ * A new prompt id: a random version 4 UUID, from the provided `SecureRandom`
+ * or else the runtime's Web Crypto. Pass it to `Run` or `QueuePrompt` to know the id
  * before the prompt is queued, such as to watch it from elsewhere.
+ *
+ * **Example** (Making a prompt id ComfyUI accepts)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const promptId = Effect.runSync(ComfySchema.randomPromptId)
+ *
+ * Schema.is(ComfySchema.NewPromptId)(promptId) // => true
+ * ```
  *
  * @since 0.0.0
  * @category identifiers
@@ -223,6 +235,19 @@ const decodeImage = Schema.decodeUnknownOption(ImageRef)
  * Every image in a prompt's outputs, in node order: the `images` entries
  * that are `ImageRef`s. Fetch one with `GetImage`.
  *
+ * **Example** (Finding the images among a prompt's outputs)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const outputs: ComfySchema.Outputs = {
+ *   "9": { images: [{ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }] },
+ *   "12": { text: ["a cat in a hat"] }
+ * }
+ *
+ * ComfySchema.imagesOf(outputs) // => [{ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }]
+ * ```
+ *
  * @since 0.0.0
  * @category utils
  */
@@ -362,9 +387,21 @@ export type RunEvent = typeof RunEvent.Type
  * stream. The stream's errors pass through; a stream that ends without
  * `Succeeded`, such as one cut short with `Stream.take`, is a defect.
  *
- * ```ts
- * const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
- * const images = ComfySchema.imagesOf(outputs)
+ * **Example** (Reading a run's events to its outputs)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Exit, Stream } from "effect"
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const promptId = ComfySchema.PromptId.make("p1")
+ * const outputs: ComfySchema.Outputs = { "9": { text: ["a cat in a hat"] } }
+ * const events = Stream.make(
+ *   ComfySchema.RunEvent.cases.Started.make({ promptId }),
+ *   ComfySchema.RunEvent.cases.Succeeded.make({ promptId, outputs })
+ * )
+ *
+ * Effect.runSync(ComfySchema.outputsOf(events)) // => outputs
+ * Exit.hasDies(Effect.runSync(Effect.exit(ComfySchema.outputsOf(Stream.take(events, 1))))) // => true
  * ```
  *
  * @since 0.0.0

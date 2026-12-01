@@ -42,6 +42,34 @@ import * as InProcess from "./internal/inProcess.ts"
 import { Unauthorized } from "./RpcGuards.ts"
 
 /**
+ * One function for every procedure in `ComfyRpcs`, called by name:
+ * `comfy("ListModels", { folder: "checkpoints" })`. A streaming procedure,
+ * such as `Run`, gives a `Stream`, and the others an `Effect`. The layer that
+ * provides it decides only where the calls go: with any layer, a call fails
+ * only with its procedure's declared errors.
+ *
+ * **Example** (Listing a ComfyUI's checkpoints, here the fake one's)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeHttpServer } from "@effect/platform-node"
+ * import { Effect, Layer } from "effect"
+ * import { ComfyClient } from "effect-comfy"
+ * import { FakeComfy } from "effect-comfy/testing"
+ *
+ * const models = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return yield* comfy("ListModels", { folder: "checkpoints" })
+ * })
+ *
+ * // For a real ComfyUI: ComfyClient.layer({ baseUrl }), with an HttpClient and a WebSocketConstructor.
+ * const Fake = ComfyClient.layerFromConnection.pipe(
+ *   Layer.provide(FakeComfy.layer),
+ *   Layer.provide(NodeHttpServer.layerTest)
+ * )
+ *
+ * await Effect.runPromise(Effect.provide(models, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned.safetensors"]
+ * ```
+ *
  * @since 0.0.0
  * @category services
  */
@@ -92,10 +120,8 @@ export interface RemoteOptions {
   readonly token?: Redacted.Redacted | undefined
 }
 
-// Every error a procedure of `ComfyRpcs` declares.
 type Declared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
-// What a host client fails with besides the declared errors.
 type HostError = Declared | Unauthorized | RpcClientError.RpcClientError
 
 const isUnauthorized = Schema.is(Unauthorized)
