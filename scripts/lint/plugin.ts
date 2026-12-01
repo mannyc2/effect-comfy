@@ -95,7 +95,8 @@ const effectModules: Readonly<Record<string, unknown>> = {
  * `Schema.is(schema)`.
  */
 const curried: Readonly<Record<string, RegExp>> = {
-  String: /^(?:replace|replaceAll|includes|startsWith|endsWith|match|matchAll|padStart|padEnd|repeat|slice)$/,
+  String:
+    /^(?:replace|replaceAll|includes|startsWith|endsWith|match|matchAll|padStart|padEnd|repeat|slice|substring|indexOf|lastIndexOf|normalize|toLocaleLowerCase|toLocaleUpperCase|localeCompare)$/,
   Schema: /^(?:decode\w*|encode\w*|is|asserts)$/
 }
 
@@ -139,12 +140,10 @@ const property = (value: unknown, name: string): unknown =>
 
 /** The value of an export of Effect's: `Effect` for `import { Effect } from "effect"`, `Effect` for `import * as Effect from "effect/Effect"`. */
 const effectExport = (imported: Import): unknown => {
-  const submodule = /^effect\/([A-Z]\w*)$/.exec(imported.from)
-  if (submodule !== null) {
-    const module = property(effectModules["effect"], submodule[1] ?? "")
-    return imported.name === "*" ? module : property(module, imported.name)
-  }
-  const module = effectModules[imported.from]
+  const module = Option.match(String.match(/^effect\/([A-Z]\w*)$/u)(imported.from), {
+    onNone: () => effectModules[imported.from],
+    onSome: ([, submodule]) => property(effectModules["effect"], submodule ?? "")
+  })
   return imported.name === "*" ? module : property(module, imported.name)
 }
 

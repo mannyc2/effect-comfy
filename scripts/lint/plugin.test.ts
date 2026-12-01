@@ -57,6 +57,11 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       errors: [{ message: /Number point-free/ }]
     },
     {
+      // A curried String function given its first arguments is a function.
+      code: 'import { Array, String } from "effect"\nArray.map(["a.b"], String.lastIndexOf("."))',
+      errors: [{ message: /String\.lastIndexOf\(\.\.\.\) point-free/ }]
+    },
+    {
       code: imports + "const add = (a) => (b) => a + b\nArray.map([1], add(1))",
       errors: [{ message: /add\(\.\.\.\) point-free/ }]
     },
