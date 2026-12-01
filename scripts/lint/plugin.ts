@@ -9,7 +9,16 @@
  *   with. The arguments of `pipe` and the pipeables after an `Effect.fn` body
  *   transform an effect rather than being called back, so they stay as they are.
  *
- * Without types, the rule knows a function by its declaration: a function or
+ * - `effect-comfy/record-get`: read a record by a key the code does not spell
+ *   out with `Record.get`, never `record[key]` followed by `??` or `?.`. On a
+ *   plain object, `record[key]` also finds `Object.prototype`'s keys
+ *   (`toString`, `constructor`), so a caller's `"toString"` reads a function
+ *   where the code expects nothing. A literal key (`inputs["seed"]`, `row[0]`)
+ *   is allowed, and so is an index the code computes (`row[i - 1]`,
+ *   `row[row.length]`); without types the rule cannot tell an array read by a
+ *   plain variable from a record, so read an array with `Array.get` too.
+ *
+ * Without types, `no-point-free` knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
  * decoder or a curried `String` function, a curried `String` or `Schema`
  * function given its first arguments, a call of a curried arrow in the same
@@ -47,6 +56,10 @@ interface Node extends AstNode {
   readonly source?: Node
   readonly imported?: Node
   readonly shorthand?: boolean
+  readonly operator?: string
+  readonly left?: Node
+  readonly optional?: boolean
+  readonly expressions?: ReadonlyArray<Node>
 }
 
 interface Definition {
@@ -453,7 +466,56 @@ const noPointFree = {
   }
 }
 
+// A key the code spells out or computes: a literal, arithmetic, a negation or
+// a `.length`, which reads an array or a known field rather than a caller's key.
+const isFixedKey = (key: Node | undefined): boolean =>
+  key === undefined ||
+  key.type === "Literal" ||
+  (key.type === "TemplateLiteral" && Array.isReadonlyArrayEmpty(key.expressions ?? [])) ||
+  key.type === "UnaryExpression" ||
+  (key.type === "BinaryExpression" && Array.contains(["+", "-", "*", "/", "%"], key.operator ?? "")) ||
+  Option.contains(memberName(key), "length")
+
+// `record[key]` whose key comes from data.
+const isKeyLookup = (node: Node | undefined): node is Node =>
+  node?.type === "MemberExpression" && node.computed === true && !isFixedKey(node.property)
+
+const recordGet = {
+  meta: {
+    type: "problem" as const,
+    docs: { description: "Read a record by a key from data with Record.get, not record[key] with ?? or ?." }
+  },
+  create: (context: Context) => {
+    const report = (node: Node) =>
+      context.report({
+        node,
+        message:
+          "Read this key with Record.get (or Array.get for an array): record[key] also finds Object.prototype's keys, such as toString."
+      })
+    return {
+      LogicalExpression: (node: AstNode) => {
+        const logical = read(node)
+        if (logical?.operator === "??" && isKeyLookup(logical.left)) {
+          report(logical.left)
+        }
+      },
+      MemberExpression: (node: AstNode) => {
+        const member = read(node)
+        if (member?.optional === true && isKeyLookup(member.object)) {
+          report(member.object)
+        }
+      },
+      CallExpression: (node: AstNode) => {
+        const call = read(node)
+        if (call?.optional === true && isKeyLookup(call.callee)) {
+          report(call.callee)
+        }
+      }
+    }
+  }
+}
+
 export default {
   meta: { name: "effect-comfy" },
-  rules: { "no-point-free": noPointFree }
+  rules: { "no-point-free": noPointFree, "record-get": recordGet }
 }
