@@ -44,7 +44,7 @@ const handlers = ComfyRpcs.toLayer(
         getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
           Effect.catchTag("ComfyRequestError", (error) =>
             ComfyHttp.errorByStatus(error, {
-              404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`)
+              404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, error.body)
             })
           )
         ),

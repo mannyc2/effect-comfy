@@ -1,0 +1,713 @@
+ComfyUI 0.46.4: 706 templates
+same: 622
+differs: 38
+refused: 46
+editor refuses: 0
+both refuse: 0
+
+3d_hunyuan3d-v2.1: differs: SaveGLB.image missing
+3d_hunyuan3d_image_to_model: differs: SaveGLB.image missing
+3d_hunyuan3d_multiview_to_model: refused: WidgetsMismatch SaveGLB (2 saved for 1)
+3d_hunyuan3d_multiview_to_model_turbo: refused: WidgetsMismatch SaveGLB (2 saved for 1)
+3d_idol_image_to_gaussian_splat: differs: SaveGLB.image missing; SaveGLB.image missing
+3d_moge_panorama_to_mesh: differs: SaveGLB.image missing
+3d_moge_perspective_to_mesh: differs: SaveGLB.image missing
+3d_pixal3d_multi_views: same
+3d_pixal3d_trellis2_image_to_model: same
+3d_triposplat_image_to_gaussian_splat: refused: WidgetsMismatch RenderSplat (9 saved for 8), WidgetsMismatch SaveGLB (2 saved for 1)
+3d_ultratex_texture_3d_model: differs: SaveGLB.image missing
+Image_capybara_v0_1_image_edit: same
+Image_capybara_v0_1_text_to_image: same
+api_anthropic_claude: same
+api_anthropic_claude_fable5: same
+api_anthropic_claude_fable5_1: same
+api_anthropic_claude_opus_5: same
+api_anthropic_claude_opus_5_5: same
+api_anthropic_claude_sonnet5: same
+api_beeble_switchx_image_edit: same
+api_beeble_switchx_video_edit: same
+api_bfl_flux1_expand_image: same
+api_bfl_flux2_max_sofa_swap: same
+api_bfl_flux3_i2v: same
+api_bfl_flux3_image_bboxes: same
+api_bfl_flux3_image_edit: same
+api_bfl_flux3_t2i: same
+api_bfl_flux3_t2v: same
+api_bfl_flux_1_kontext_max_image: same
+api_bfl_flux_1_kontext_multiple_images_input: same
+api_bfl_flux_1_kontext_pro_image: same
+api_bfl_flux_pro_t2i: same
+api_bria_eraser: refused: WidgetsMismatch Painter (4 saved for 2)
+api_bria_expand_image: same
+api_bria_fibo2_t2i: same
+api_bria_genfill: refused: WidgetsMismatch Painter (4 saved for 2)
+api_bria_guided_remove_background: same
+api_bria_image_edit: same
+api_bria_image_outpainting: same
+api_bria_product_holding: same
+api_bria_remove_video_background: same
+api_bria_remove_video_background_transparent: same
+api_bria_video_green_screen: same
+api_bria_video_replace_background: same
+api_bria_virtual_try_on: same
+api_bytedance_flf2v: same
+api_bytedance_image_to_video: same
+api_bytedance_seed: refused: WidgetsMismatch PreviewAny (3 saved for 0)
+api_bytedance_seed_audio1_0_t2a: same
+api_bytedance_seed_audio1_0_ta2a: refused: WidgetsMismatch LoadAudio (3 saved for 2)
+api_bytedance_seed_audio1_0_ti2a: same
+api_bytedance_seedance2_5_flash_i2v: same
+api_bytedance_seedance2_5_flash_r2v: same
+api_bytedance_seedance2_5_flash_t2v: same
+api_bytedance_seedream4: same
+api_bytedance_seedream_5_0_flash_image_edit: same
+api_bytedance_seedream_5_0_flash_t2i: same
+api_bytedance_seedream_5_0_layer_separation: same
+api_bytedance_seedream_5_0_lite_image_edit: same
+api_bytedance_seedream_5_0_lite_t2i: same
+api_bytedance_seedream_5_0_pro_image_edit: same
+api_bytedance_seedream_5_0_pro_t2i: same
+api_bytedance_seedream_5_5_image_edit: same
+api_bytedance_seedream_5_5_t2i: same
+api_bytedance_text_to_video: same
+api_bytedance_vcube_video_enhance: same
+api_clarity_ai_crystal_upscale: same
+api_clarity_ai_crystal_video_upscale: same
+api_creatify_aurora_2_avatar: same
+api_elevenLabs_speech_to_text: refused: WidgetsMismatch PreviewAny (3 saved for 0)
+api_elevenlabs_speech_to_speech: same
+api_elevenlabs_text_to_dialogue: same
+api_elevenlabs_text_to_sound_effects: same
+api_elevenlabs_text_to_speech: same
+api_elevenlabs_v4_text_to_dialogue: same
+api_elevenlabs_v4_text_to_speech: same
+api_elevenlabs_voice_isolation: same
+api_fishaudio_drama3_dialogue: same
+api_fishaudio_drama3_directed: same
+api_fishaudio_speech_to_text: same
+api_fishaudio_text_to_speech: same
+api_fishaudio_voice_clone_tts: same
+api_flux2: differs: Flux2ImageNode.model.images.image_4 not sent by the editor
+api_flux3_max_i2v: same
+api_flux3_max_t2v: same
+api_flux_erase_image: same
+api_flux_video_edit: same
+api_flux_vto: same
+api_from_photo_2_miniature: same
+api_gemini_decision: same
+api_google_gemini: same
+api_google_gemini_4_hydrogen: same
+api_google_gemini_image: same
+api_google_gemini_omni_flash_1_1_edit: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
+api_google_gemini_omni_flash_1_1_extend: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
+api_google_gemini_omni_flash_1_1_i2v: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
+api_google_gemini_omni_flash_1_1_r2v: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
+api_google_gemini_omni_flash_1_1_t2v: same
+api_google_gemini_omni_flash_1_2_edit: same
+api_google_gemini_omni_flash_1_2_extend: same
+api_google_gemini_omni_flash_1_2_i2v: same
+api_google_gemini_omni_flash_1_2_r2v: same
+api_google_gemini_omni_flash_1_2_t2v: same
+api_google_gemini_omni_flash_i2v: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 14 more)
+api_google_gemini_omni_flash_t2v: same
+api_google_gemini_omni_flash_video_edit: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 11 more)
+api_google_nano_banana2_image_edit: same
+api_google_nano_banana2_image_edit_continuation: same
+api_google_nano_banana2_text_to_image: same
+api_google_nano_banana_create_turnaround_sheet: same
+api_grok_image_edit: same
+api_grok_imagine_image_2_image_edit: same
+api_grok_imagine_image_2_t2i: same
+api_grok_imagine_image_quality_image_edit: same
+api_grok_imagine_image_quality_image_generation: same
+api_grok_imagine_video_1_5: same
+api_grok_imagine_video_1_5_lite_i2v: same
+api_grok_imagine_video_1_5_lite_t2v: same
+api_grok_reference_to_video: same
+api_grok_text_to_image: same
+api_grok_video: same
+api_grok_video_edit: same
+api_grok_video_extend: same
+api_happyhorse1_0_i2v: same
+api_happyhorse1_0_r2v: same
+api_happyhorse1_0_t2v: same
+api_happyhorse1_0_video_edit: same
+api_happyhorse1_1_i2v: same
+api_happyhorse1_1_r2v: same
+api_happyhorse1_1_t2v: same
+api_heygen_avatar_6_i2v: same
+api_heygen_avatar_6_id2v: same
+api_heygen_avatar_video: refused: WidgetsMismatch ColorToRGBInt (1 saved for 0)
+api_heygen_decision_1: same
+api_heygen_talking_photo: same
+api_heygen_text_to_speech: same
+api_heygen_video_1_i2v: same
+api_heygen_video_1_r2v: same
+api_heygen_video_1_t2v: same
+api_heygen_video_translate: same
+api_heygen_voice_1: same
+api_heygen_voice_1_instant_clone: same
+api_heygen_voice_1_turbo: same
+api_higgsfield_genjutsu_motion_transfer: same
+api_hunyuan3d_image_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_hunyuan3d_model2uv: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
+api_hunyuan3d_part: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
+api_hunyuan3d_retopo_uv: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
+api_hunyuan3d_smart_topology: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
+api_hunyuan3d_text_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_ideogram_p_image_t2i: same
+api_ideogram_v4_5_image_edit: same
+api_ideogram_v4_5_precise_image_edit: same
+api_ideogram_v4_5_t2i: same
+api_ideogram_v4_6_image_edit: same
+api_ideogram_v4_6_precise_image_edit: same
+api_ideogram_v4_6_t2i: same
+api_ideogram_v4_t2i: same
+api_ideogram_vector_1_image_to_svg: same
+api_ideogram_vector_1_text_to_svg: same
+api_kling2_6_i2v: same
+api_kling2_6_t2v: same
+api_kling4_i2v: same
+api_kling4_image_edit: same
+api_kling4_image_t2i: same
+api_kling4_long_image: same
+api_kling4_r2v: same
+api_kling4_t2v: same
+api_kling4_video_edit: same
+api_kling_motion_control: same
+api_kling_motion_control3: same
+api_kling_o3_flf2v: same
+api_kling_o3_i2v: same
+api_kling_o3_image: same
+api_kling_o3_t2v: same
+api_kling_o3_video_edit: same
+api_kling_omni_edit_video: same
+api_kling_omni_i2v: same
+api_kling_omni_image: same
+api_kling_omni_t2v: same
+api_kling_omni_v2v: same
+api_kling_v3_flf2v: same
+api_kling_v3_t2i: same
+api_kling_v3_video: same
+api_kling_vto: same
+api_krea2_style_reference: same
+api_krea2_t2i: same
+api_krea3_image_edit: same
+api_krea3_t2i: same
+api_ltx2_5_flf2v: same
+api_ltx2_5_i2v: same
+api_ltx2_5_t2v: same
+api_ltx_video_reframe: same
+api_ltx_video_sdr2hdr: same
+api_ltx_video_upscale: same
+api_luma_photon_i2i: refused: UnknownNodeClass LumaImageModifyNode
+api_luma_photon_style_ref: refused: UnknownNodeClass LumaImageNode, UnknownNodeClass LumaReferenceNode
+api_luma_ray3_2_video_edit: same
+api_luma_ray3_3_i2v: same
+api_luma_ray3_3_t2v: same
+api_luma_uni_1_image_create: same
+api_luma_uni_1_image_edit: same
+api_magi2_i2v: same
+api_magi2_r2v: same
+api_magi2_t2v: same
+api_magnific_image_relight: same
+api_magnific_image_style_transfer: same
+api_magnific_image_upscale_creative: same
+api_magnific_image_upscale_precise: same
+api_magnific_skin_enhancer: same
+api_meshy7_1_image_to_model: same
+api_meshy7_1_text_to_model: differs: SaveGLB.image missing
+api_meshy7_image_to_model: differs: SaveGLB.image missing
+api_meshy7_text_to_model: refused: QueueTimeValue filename_prefix
+api_meshy_image_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_meshy_image_to_relief: differs: SaveGLB.image missing
+api_meshy_multi_image_to_model: refused: QueueTimeValue filename_prefix
+api_meshy_t2_5_smart_topology_i2m: differs: SaveGLB.image missing
+api_meshy_t2_5_smart_topology_t2m: differs: SaveGLB.image missing
+api_meshy_text_to_model: refused: QueueTimeValue filename_prefix
+api_meta_muse_image_image_edit: same
+api_meta_muse_image_t2i: same
+api_minimax_h3_flf2v: same
+api_minimax_h3_image_image_edit: same
+api_minimax_h3_image_t2i: same
+api_minimax_h3_max_camera_control: same
+api_minimax_h3_max_flf2v: same
+api_minimax_h3_max_i2v: same
+api_minimax_h3_max_lipsync: same
+api_minimax_h3_max_r2v: same
+api_minimax_h3_max_recast: same
+api_minimax_h3_max_reframe: same
+api_minimax_h3_max_t2v: same
+api_minimax_h3_max_turbo_i2v: same
+api_minimax_h3_max_turbo_t2v: same
+api_minimax_h3_r2v: same
+api_minimax_h3_t2v: same
+api_mirelo_text_to_sfx: same
+api_mirelo_video_to_sfx: same
+api_nano_banana_2_1_image_edit: same
+api_nano_banana_2_1_t2i: same
+api_nano_banana_2_lite_image_edit: same
+api_nano_banana_2_lite_t2i: same
+api_nano_banana_pro: same
+api_openai_chat: same
+api_openai_fashion_billboard_generator: same
+api_openai_gpt6_astra: same
+api_openai_gpt_image_25_flare_image_edit: same
+api_openai_gpt_image_25_flare_t2i: same
+api_openai_gpt_image_25_sunburst_image_edit: same
+api_openai_gpt_image_25_sunburst_t2i: same
+api_openai_gpt_image_26_flare_image_edit: same
+api_openai_gpt_image_26_flare_t2i: same
+api_openai_gpt_image_26_sunburst_image_edit: same
+api_openai_gpt_image_26_sunburst_t2i: same
+api_openai_gpt_image_2_image_edit: same
+api_openai_gpt_image_2_t2i: same
+api_openrouter_gpt5_6_luna: same
+api_openrouter_gpt5_6_sol: same
+api_openrouter_gpt5_6_terra: same
+api_openrouter_grok4_5: same
+api_openrouter_kimi_k3: same
+api_openrouter_llm: same
+api_openrouter_mai_image_26_flash: same
+api_openrouter_mai_image_26_flash_image_edit: same
+api_openrouter_mai_image_26_image_edit: same
+api_openrouter_mai_image_26_t2i: same
+api_patina_material_extract: refused: QueueTimeValue filename_prefix
+api_patina_material_i2m: refused: QueueTimeValue filename_prefix
+api_patina_material_t2m: refused: QueueTimeValue filename_prefix
+api_patina_pbr_maps: refused: QueueTimeValue filename_prefix
+api_pika_h3_flex_t2v: same
+api_pika_music: same
+api_pika_sfx: same
+api_pixverse6_i2v: same
+api_pixverse6_r2v: refused: WidgetsMismatch PixverseV6FusionVideoNode (11 saved for 10)
+api_pixverse6_t2v: same
+api_pixverse_i2v: same
+api_pixverse_t2v: same
+api_pixverse_template_i2v: same
+api_pixverse_v6_max_i2v: same
+api_pixverse_v6_max_t2v: same
+api_pruna_p_video_i2v: same
+api_pruna_p_video_t2v: same
+api_pruna_p_video_upscale: same
+api_quiver_arrow2_image_to_svg: same
+api_quiver_arrow2_text_to_svg: same
+api_quiver_image_to_svg: same
+api_quiver_text_to_svg: same
+api_qwen3_image_edit: same
+api_qwen3_t2i: same
+api_recraft_image_gen_with_color_control: same
+api_recraft_image_gen_with_style_control: same
+api_recraft_style_reference: same
+api_recraft_v4_1_flash_t2i: same
+api_recraft_v4_1_t2i: same
+api_recraft_v4_1_text_to_vector: same
+api_recraft_v4_style_reference: same
+api_recraft_v4_t2i: same
+api_recraft_v4_text_to_vector: same
+api_recraft_vector_gen: same
+api_rodin3d_gen2_5_image_to_3d: refused: WidgetsMismatch SaveGLB (2 saved for 1)
+api_rodin3d_gen2_5_text_to_3d: refused: WidgetsMismatch SaveGLB (2 saved for 1)
+api_rodin_gen2: differs: SaveGLB.image missing
+api_rodin_image_to_model: same
+api_rodin_multiview_to_model: same
+api_runway_aleph2_video_edit: same
+api_runway_gen4_turbo_image_to_video: same
+api_runway_reference_to_image: same
+api_runway_text_to_image: same
+api_seedance2_0_flf2v: same
+api_seedance2_0_flf2v_real_human: same
+api_seedance2_0_mini_r2v: same
+api_seedance2_0_mini_t2v: same
+api_seedance2_0_r2v: same
+api_seedance2_0_r2v_4k: same
+api_seedance2_0_r2v_real_human: same
+api_seedance2_0_t2v: same
+api_seedance2_5_draft_i2v: refused: QueueTimeValue filename_prefix
+api_seedance2_5_draft_r2v: refused: QueueTimeValue filename_prefix
+api_seedance2_5_draft_t2v: refused: QueueTimeValue filename_prefix
+api_seedance2_5_flf2v: same
+api_seedance2_5_i2v_1080p: same
+api_seedance2_5_r2v: same
+api_seedance2_5_t2v: same
+api_seedance2_5_t2v_1080p: same
+api_seedance2_5_video_editing: same
+api_seedance2_5_video_extend: same
+api_sonilo_music1_5: same
+api_sonilo_t2m: same
+api_sonilo_v2m: same
+api_sync_so_lip_sync_video: same
+api_sync_so_talking_image: same
+api_tencent_hy4: same
+api_tencent_hy_image_3_5_preview_image_edit: same
+api_tencent_hy_image_3_5_preview_t2i: same
+api_topaz_astra2: same
+api_topaz_image_enhance: same
+api_topaz_image_enhance_bloom2: same
+api_topaz_image_enhance_wonder3_5: same
+api_topaz_image_enhance_wonder4: same
+api_topaz_starlight_precise25: same
+api_topaz_video_enhance: same
+api_tripo3_0_image_to_model: differs: SaveGLB.image missing
+api_tripo3_0_text_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_tripo3_1_image_to_model: same
+api_tripo3_1_multiview_to_model: differs: SaveGLB.image missing
+api_tripo3_1_text_to_model: differs: SaveGLB.image missing
+api_tripo_image_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_tripo_multiview_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_tripo_p1_image_to_model: differs: SaveGLB.image missing
+api_tripo_p1_mv_to_model: differs: SaveGLB.image missing
+api_tripo_p1_text_to_model: differs: SaveGLB.image missing
+api_tripo_p2_image_to_model: same
+api_tripo_p2_multiview_to_model: same
+api_tripo_p2_text_to_model: same
+api_tripo_text_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_typesafe_jev_decision: same
+api_veed_clean_audio: same
+api_veed_clean_audio_video: same
+api_veed_dubbing: same
+api_veed_fabric_1_0: same
+api_veed_lipsync_2_0: same
+api_veed_remove_video_background: same
+api_vidu_image_to_video: same
+api_vidu_q2_flf2v: same
+api_vidu_q2_i2v: same
+api_vidu_q2_r2v: same
+api_vidu_q2_t2v: same
+api_vidu_q3_image_to_video: same
+api_vidu_q3_text_to_video: same
+api_vidu_q4_preview_i2v: same
+api_vidu_q4_preview_r2v: same
+api_vidu_reference_to_video: same
+api_vidu_start_end_to_video: same
+api_vidu_text_to_video: same
+api_vidu_video_extension: same
+api_wan2_6_i2v: same
+api_wan2_6_t2v: same
+api_wan2_7_i2v: same
+api_wan2_7_r2v: same
+api_wan2_7_t2v: same
+api_wan2_7_video_edit: same
+api_wan3_0_i2v: same
+api_wan3_0_r2v: same
+api_wan3_0_t2v: same
+api_wan_image_to_video: same
+api_wan_r2v: same
+api_wan_text_to_image: same
+api_wan_text_to_video: same
+api_wavespeed_flshvsr_video_upscale: same
+api_wavespeed_image_upscale: same
+api_wavespeed_seedvr2_ai_image_fix: same
+audio_ace_step1_5_xl_base: same
+audio_ace_step1_5_xl_sft: same
+audio_ace_step1_5_xl_turbo: same
+audio_ace_step_1_5_checkpoint: same
+audio_ace_step_1_5_split: same
+audio_ace_step_1_5_split_4b: same
+audio_ace_step_1_5_split_llm: same
+audio_ace_step_1_m2m_editing: same
+audio_ace_step_1_t2a_instrumentals: same
+audio_ace_step_1_t2a_song: same
+audio_minimax_music_3: same
+audio_stable_audio_3_medium: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 3 more)
+audio_stable_audio_3_medium_base: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 3 more)
+audio_stable_audio_example: same
+audio_yue2_music_cover: same
+audio_yue2_text2music: same
+basic_datatype_conversion: refused: WidgetsMismatch PreviewAny (3 saved for 0)
+basic_image_color_adjustment: refused: WidgetsMismatch ColorToRGBInt (1 saved for 0), WidgetsMismatch CurveEditor (1 saved for 0), WidgetsMismatch CustomCombo (11 saved for 1), WidgetsMismatch CustomCombo (5 saved for 1), WidgetsMismatch CustomCombo (7 saved for 1), WidgetsMismatch CustomCombo (8 saved for 1)
+basic_mask_operations_and_compositing: same
+basic_switch_node: same
+breeze_tts2_tts: same
+flux1_dev_uso_reference_image_gen: same
+flux1_krea_dev: same
+flux_canny_model_example: same
+flux_depth_lora_example: same
+flux_dev_checkpoint_example: same
+flux_dev_full_text_to_image: same
+flux_fill_inpaint_example: same
+flux_fill_outpaint_example: same
+flux_kontext_dev_basic: same
+flux_redux_model_example: same
+flux_schnell: same
+flux_schnell_full_text_to_image: same
+hidream_e1_1: same
+hidream_e1_full: same
+hidream_i1_dev: same
+hidream_i1_fast: same
+hidream_i1_full: same
+hunyuan_video_text_to_video: same
+image-qwen_image_edit_2511_lora_inflation: same
+image_anima_base_v1: same
+image_anima_lllite_any_control_to_image: same
+image_anima_lllite_depth_control_to_image: same
+image_anima_lllite_image_inpainting: refused: WidgetsMismatch Painter (4 saved for 2)
+image_anima_preview: same
+image_boogu_image_0_1_edit: same
+image_boogu_image_0_1_edit_int8: same
+image_boogu_image_0_1_turbo_t2i: same
+image_chroma1_radiance_text_to_image: same
+image_chroma_text_to_image: same
+image_chrono_edit_14B: same
+image_ernie_image: differs: PreviewAny.source missing; PreviewAny.source missing
+image_ernie_image_turbo: differs: PreviewAny.source missing; PreviewAny.source missing
+image_fibo2_edit_dev_pe: same
+image_fibo2_edit_turbo_pe: same
+image_firered_image_edit1_1: same
+image_flux.1_fill_dev_OneReward: same
+image_flux2: same
+image_flux2_fp8: same
+image_flux2_klein_9b_kv_image_edit: same
+image_flux2_klein_image_edit_4b_base: same
+image_flux2_klein_image_edit_4b_distilled: same
+image_flux2_klein_image_edit_9b_base: same
+image_flux2_klein_image_edit_9b_distilled: same
+image_flux2_klein_text_to_image: same
+image_flux2_text_to_image: same
+image_flux2_text_to_image_9b: same
+image_flux3_klein_distilled_image_edit: same
+image_flux3_klein_distilled_t2i: same
+image_flux3_klein_image_edit: same
+image_flux3_klein_t2i: same
+image_hidream_o1: same
+image_hidream_o1_dev: same
+image_ideogram4_t2i: refused: WidgetsMismatch CustomCombo (6 saved for 1)
+image_ideogram4_t2i_int8: refused: QueueTimeValue text, WidgetsMismatch CustomCombo (6 saved for 1)
+image_joyai_image_edit: same
+image_kandinsky5_t2i: same
+image_krea2_turbo_int8_image_style_reference: same
+image_krea2_turbo_t2i: same
+image_krea2_turbo_t2i_int8: same
+image_lens_t2i: same
+image_lens_turbo_t2i: same
+image_longcat_image_edit: same
+image_longcat_text_to_image: same
+image_lotus_depth_v1_1: same
+image_mage_flow_edit_int8: same
+image_mage_flow_edit_turbo_int8: same
+image_mage_flow_t2i_int8: same
+image_mage_flow_turbo_t2i_int8: same
+image_marigold_v2_albedo_estimation: same
+image_marigold_v2_depth_estimation: same
+image_marigold_v2_surface_normal_estimation: same
+image_ming_image_01_design_image_edit: same
+image_ming_image_01_design_t2i: same
+image_minimax_h3_image_character_swap: differs: LoadLoraModel.loras.0.enabled missing; LoadLoraModel.loras.0.lora_name missing; LoadLoraModel.loras.0.strength missing
+image_minimax_h3_image_edit: same
+image_minimax_h3_image_t2i: same
+image_minimax_h3_t2i: same
+image_moss_image_base_t2i: same
+image_moss_image_base_t2i_bboxes: same
+image_moss_image_color_depth_control: same
+image_moss_image_edit: same
+image_moss_image_t2i: same
+image_moss_image_t2i_bboxes: same
+image_netayume_lumina_t2i: same
+image_newbieimage_exp0_1-t2i: same
+image_omnigen2_image_edit: same
+image_omnigen2_t2i: same
+image_ovis_text_to_image: same
+image_p_h3_image_edit: same
+image_p_h3_t2i: same
+image_pixeldit_t2i: same
+image_qwen_Image_2512: same
+image_qwen_Image_2512_controlnet: same
+image_qwen_image: same
+image_qwen_image_2512_with_2steps_lora: same
+image_qwen_image_2_1_background_removal: same
+image_qwen_image_2_1_image_edit: same
+image_qwen_image_2_1_t2i: same
+image_qwen_image_2_1_turbo_image_edit: same
+image_qwen_image_2_1_turbo_t2i: same
+image_qwen_image_controlnet_patch: same
+image_qwen_image_edit: same
+image_qwen_image_edit_2509: same
+image_qwen_image_edit_2509_relight: same
+image_qwen_image_edit_2511: same
+image_qwen_image_edit_2511_int8: same
+image_qwen_image_instantx_controlnet: same
+image_qwen_image_instantx_inpainting_controlnet: same
+image_qwen_image_layered: same
+image_qwen_image_layered_control: same
+image_qwen_image_union_control_lora: same
+image_sdxl_simple: same
+image_sensenova_u16_image_edit: same
+image_sensenova_u16_t2i: same
+image_to_video_wan: same
+image_z_image: same
+image_z_image_int8: same
+image_z_image_turbo: same
+image_z_image_turbo_fun_union_controlnet: same
+image_z_image_turbo_int8: same
+llm_gemma4_text_gen: same
+llm_qwen3_5_text_gen: same
+llm_qwen3_text_gen: same
+llm_qwen3vl_text_gen: same
+ltxv_image_to_video: same
+ltxv_text_to_video: same
+sd3.5_large_blur: same
+sd3.5_large_canny_controlnet_example: same
+sd3.5_large_depth: same
+sd3.5_simple_example: same
+sdxl_refiner_prompt_example: same
+sdxl_revision_text_prompts: same
+sdxl_simple_example: same
+sdxlturbo_example: same
+template-multistyle-magazine-cover-nanobananapro: same
+template-recraft_create_style: same
+template_character_portrait_relighting: same
+template_contact_sheet-step_1.app: same
+template_contact_sheet-step_3.app: differs: KlingFirstLastFrameNode.duration: 5, editor 3; KlingFirstLastFrameNode.duration: 5, editor 3; KlingFirstLastFrameNode.duration: 5, editor 3 (and 4 more)
+template_eric_exploded_view: same
+template_eric_seedance_5_subject_and_outfit_combine: same
+template_eric_thumbnail_generator: same
+template_image_speech_to_video: differs: CLIPTextEncode.text: ["478:319",0], editor ""
+template_ltx2_3_ic_lora_ingredients: differs: ComfySwitchNode.on_false missing
+template_ltx2_3_style_transition: same
+template_product_placement: same
+template_qwen_Image_2512_360_lora: same
+template_qwen_image_edit_2511_systms_action: same
+template_qwen_image_illustration_lora: same
+template_qwen_multiangle.app: same
+template_rob_realistic_2k_images_quick_variations: refused: UnknownNodeClass AILab_QwenVL, UnknownNodeClass ImageRemoveAlpha+
+template_seedance2_0_viral_videos_character_swap: same
+template_seedance2_storyboard_to_video: same
+template_seedance_2_0_plus_llm_prompt_helper: same
+template_sferro21_product_ad.app: same
+template_sirolim_image_script_video: same
+template_sugar_coated_gummy_style_qwen: same
+templates-1_click_multiple_character_angles-v1.0: same
+templates-1_click_multiple_scene_angles-v1.0: same
+templates-1_input-multiple_styles_prompt.app: same
+templates-3D_logo_texture_animation: same
+templates-6-key-frames: same
+templates-all_in_one-image_edit_models: same
+templates-assemble_dieline: same
+templates-car_product: same
+templates-character_sheet: same
+templates-color_illustration: same
+templates-image_to_real: same
+templates-photo_to_product_vid: same
+templates-portrait_light_migration: same
+templates-product_ad-v2.0: same
+templates-product_scene_relight: same
+templates-subject_holding_product.app: same
+templates-subject_product_swap.app: same
+templates-textured_logo_elements: same
+templates-textured_logotype-v2.1: same
+templates_3d_match_game_art_style.app: same
+templates_doc_workbox_poster_recreator: same
+templates_graphic_design_recomposer: refused: WidgetsMismatch CustomCombo (5 saved for 1)
+templates_mjm_image_to_3d: refused: WidgetsMismatch SaveGLB (2 saved for 1)
+templates_mjm_looped_restyler: same
+templates_ohneis_i2v: same
+templates_rob_portrait_light_migration.app: same
+templates_rob_realistic_2k_images_quick_variations.app: refused: UnknownNodeClass AILab_QwenVL, UnknownNodeClass ImageRemoveAlpha+
+text_to_video_wan: same
+txt_to_image_to_video: same
+utility-bria_remove_video_background: same
+utility-gan_upscaler: same
+utility-topaz_landscape_upscaler: same
+utility_birefnet_remove_background: same
+utility_bria_increase_resolution: same
+utility_bria_remove_image_background: same
+utility_depth_anything3_image_depth_estimation: same
+utility_depth_anything3_video_depth_estimation: same
+utility_hitpaw_general_image_enhance: same
+utility_hitpaw_video_enhance: same
+utility_image_segment_sam3: same
+utility_image_segment_wevisone_vl: same
+utility_image_stitch: same
+utility_interpolation_image_upscale: refused: WidgetsMismatch ImageCompare (1 saved for 0)
+utility_moge3_geometry_estimation: same
+utility_moge_depth_estimation: same
+utility_nanobanana_pro_ai_image_fix: same
+utility_nanobanana_pro_illustration_upscale: same
+utility_nanobanana_pro_product_upscale: same
+utility_pid_latent_upscale_dit: same
+utility_recraft_creative_image_upscale: same
+utility_recraft_crisp_image_upscale: same
+utility_relayvsr_video_x2_upscale: same
+utility_relayvsr_video_x4_upscale: same
+utility_rmbg3_remove_background: same
+utility_sam3d_body: same
+utility_sdpose_multi_person: same
+utility_sdpose_multi_person_video: same
+utility_sdpose_ood_image_to_pose: same
+utility_sdpose_ood_video_to_pose_map: same
+utility_seedvr2_3b_int8_upscale_image: same
+utility_seedvr2_3b_int8_upscale_video: same
+utility_seedvr2_7b_int8_upscale_image: same
+utility_topaz_illustration_upscale: same
+utility_video_frame_interpolation: same
+utility_video_segment_sam3: same
+utility_void_video_inpainting: same
+utility_z_image_turbo_2k_upscaler.app: same
+video_bernini_r_image_editing: refused: WidgetsMismatch CustomCombo (8 saved for 1)
+video_bernini_r_video_editing: refused: WidgetsMismatch CustomCombo (15 saved for 1)
+video_capybara_v0_1_image_to_video: same
+video_capybara_v0_1_video_edit: same
+video_causal_forcing_i2v: same
+video_fasth3_ominiref_r2v: same
+video_fastvideo_fasth3_i2v: same
+video_fastvideo_fasth3_t2v: same
+video_humo: same
+video_hunyuan_video_1.5_720p_i2v: same
+video_hunyuan_video_1.5_720p_t2v: same
+video_kandinsky5_i2v: same
+video_kandinsky5_t2v: same
+video_ltx2_3_flf2v: same
+video_ltx2_3_i2v: same
+video_ltx2_3_ia2v: same
+video_ltx2_3_ic_lora: same
+video_ltx2_3_id_lora: same
+video_ltx2_3_t2v: same
+video_ltx2_5_flf2v: same
+video_ltx2_5_i2v: same
+video_ltx2_5_t2v: same
+video_ltx2_canny_to_video: same
+video_ltx2_depth_to_video: same
+video_ltx2_i2v: same
+video_ltx2_i2v_distilled: same
+video_ltx2_i2v_lora: same
+video_ltx2_t2v: same
+video_ltx2_t2v_distilled: same
+video_minimax_h3_fun_controlnet_union: same
+video_minimax_h3_i2v: same
+video_minimax_h3_i2v_continuation: same
+video_minimax_h3_multiframe_reference: same
+video_minimax_h3_r2v: same
+video_minimax_h3_t2v: same
+video_pika_h3_flex_fl2va: same
+video_pika_h3_flex_ref2va: same
+video_pika_h3_flex_t2v: same
+video_wan2.1_alpha_t2v_14B: same
+video_wan2.1_fun_camera_v1.1_1.3B: same
+video_wan2.1_fun_camera_v1.1_14B: same
+video_wan21_scail2_character_replacement: differs: ComfyMathExpression.values.b missing; ComfyMathExpression.values.c missing; ComfyMathExpression.values.b missing (and 1 more)
+video_wan21_scail2_character_replacement_int8: differs: ComfyMathExpression.values.b missing; ComfyMathExpression.values.c missing; ComfyMathExpression.values.b missing (and 1 more)
+video_wan2_1_infinitetalk: refused: WidgetsMismatch Painter (4 saved for 2)
+video_wan2_2_14B_flf2v: same
+video_wan2_2_14B_fun_camera: same
+video_wan2_2_14B_fun_control: same
+video_wan2_2_14B_fun_inpaint: same
+video_wan2_2_14B_i2v: same
+video_wan2_2_14B_s2v: same
+video_wan2_2_14B_t2v: same
+video_wan2_2_5B_fun_control: same
+video_wan2_2_5B_fun_inpaint: same
+video_wan2_2_5B_ti2v: same
+video_wan_animate2: same
+video_wan_animate2_distilled: same
+video_wan_ati: same
+video_wan_dancer: refused: WidgetsMismatch CustomCombo (7 saved for 1), WidgetsMismatch CustomCombo (8 saved for 1), WidgetsMismatch CustomCombo (9 saved for 1)
+video_wan_vace_14B_ref2v: same
+video_wan_vace_14B_t2v: same
+video_wan_vace_14B_v2v: same
+video_wan_vace_flf2v: same
+video_wan_vace_inpainting: same
+video_wan_vace_outpainting: same
+video_wanmove_480p: same
+wan2.1_flf2v_720_f16: same
+wan2.1_fun_control: same
+wan2.1_fun_inp: same

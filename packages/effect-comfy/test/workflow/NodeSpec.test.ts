@@ -3,9 +3,8 @@ import { Array, Effect, Option, Schema } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
-const specs = Effect.map(
-  Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))(objectInfo),
-  NodeSpec.fromObjectInfo
+const specs = Effect.map(Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo), (info) =>
+  NodeSpec.fromObjectInfo(info)
 )
 
 const inputOf = (spec: NodeSpec.NodeSpec | undefined, name: string) =>
@@ -117,6 +116,19 @@ describe("NodeSpec", () => {
       assert.deepStrictEqual(ExampleDynamic?.outputs, [{ name: "COMBO", type: "COMBO", isList: false }])
     })
   )
+
+  it("reads an input of several types as the widget its widgetType names", () => {
+    // LTXVEmptyLatentAudio's frame_rate, as ComfyUI 0.46.0 lists it.
+    const slot = NodeSpec.inputSlot("frame_rate", ["FLOAT,INT", { default: 25, widgetType: "FLOAT", min: 1 }], true)
+    assert.deepStrictEqual(slot.spec, {
+      _tag: "Float",
+      default: 25,
+      min: 1,
+      max: undefined,
+      step: undefined,
+      control: false
+    })
+  })
 
   it("keeps a spec it cannot read as opaque", () => {
     assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["INT", { min: "low" }], true).spec, {

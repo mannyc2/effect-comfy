@@ -1,0 +1,26 @@
+ComfyUI 0.46.0: OpenAPI 3.0.3, 68 paths; 66 exchanges recorded, 24 disagreements
+
+GET /api/history: the spec lists no GET
+GET /api/userdata 200: [].created: Expected no excess property
+GET /api/userdata 200: []: Expected GetUserDataResponseFullFile
+GET /api/userdata/{file} 200: answered JSON the spec does not describe
+GET /api/userdata/{file}: answered 403, which the spec does not document
+GET /history/00000000-0000-4000-8000-000000000001: no such route in the spec
+GET /history/00000000-0000-4000-8000-000000000002: no such route in the spec
+GET /history/00000000-0000-4000-8000-000000000003: no such route in the spec
+GET /history/00000000-0000-4000-8000-000000000004: no such route in the spec
+GET /history/00000000-0000-4000-8000-000000000005: no such route in the spec
+GET /history/unknown: no such route in the spec
+GET /models/checkpoints: no such route in the spec
+GET /models/no_such_folder: no such route in the spec
+GET /models: no such route in the spec
+GET /object_info/EmptyImage: no such route in the spec
+GET /object_info/LoadImage: no such route in the spec
+GET /object_info/NoSuchNode: no such route in the spec
+GET /v2/userdata: no such route in the spec
+GET /ws: no such route in the spec (11 message types received)
+POST /api/prompt request: client_id: Expected no excess property
+POST /api/prompt request: prompt_id: Expected no excess property
+POST /api/userdata/{file} 200: Expected UserDataResponseFull
+POST /api/userdata/{file} 200: created: Expected no excess property
+POST /api/userdata/{file}/move/{dest} 200: created: Expected no excess property

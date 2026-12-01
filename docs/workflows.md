@@ -530,7 +530,11 @@ It needs `NodeSpec`s for every class in the file, and:
    entries the prompt never contains: one after an `INT` or `FLOAT` with `control_after_generate`
    (and after an `INT` named `seed` or `noise_seed`), two after a combo with
    `control_after_generate`, and an `upload` button value after an upload combo (so LoadImage
-   saves `["cat.png", "image"]`). Use `widgets_values_named` when present.
+   saves `["cat.png", "image"]`). Use `widgets_values_named` when present. An input of a type
+   the editor draws its own widget for (`BOUNDING_BOX`, `COLOR`, `CURVE`, ...) looks like a link
+   in `/object_info`; it takes the value saved under its name in `widgets_values_named`, except
+   for the few widgets that send something else (`IMAGECOMPARE` sends `["", ""]`,
+   `CAMERA_ANGLE_VIEW` sends nothing).
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
    when it serializes.
@@ -541,7 +545,14 @@ It needs `NodeSpec`s for every class in the file, and:
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
    match, else the first exact type match, else the first compatible one.
 5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
-   (`"12:5"`). An unlinked subgraph input takes the instance's promoted widget value.
+   (`"12:5"`). An unlinked subgraph input takes the instance's promoted widget value. On load the
+   editor makes node ids unique across the root graph and every definition
+   (`normalizeSubgraphDefinitions`): the first definition of an id wins, the first of the nodes
+   sharing an id inside one wins, and an inner node whose id is taken gets the next free id after
+   `last_node_id` (or a version 1 file's `state.lastNodeId`). A muted or bypassed instance in the
+   root graph is left out with its inside; one nested in a subgraph still has its inside queued
+   (`SubgraphNode.getInnerNodes` ignores the mode), while its consumers read past it. A subgraph
+   that contains itself is refused, as the editor fails to queue it.
 6. **Values.** Wrap list values as `{ "__value__": [...] }`. Titles go to `_meta.title`, falling
    back to the class's display name.
 

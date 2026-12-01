@@ -406,6 +406,8 @@ export const txt2imgEditor: Readonly<Record<string, unknown>> = {
  */
 export const subgraphEditor: Readonly<Record<string, unknown>> = {
   version: 0.4,
+  last_node_id: 4,
+  last_link_id: 2,
   nodes: [
     {
       id: 1,
@@ -450,7 +452,7 @@ export const subgraphEditor: Readonly<Record<string, unknown>> = {
         outputs: [{ name: "IMAGE", type: "IMAGE" }],
         nodes: [
           {
-            id: 1,
+            id: 4,
             type: "ImageScaleBy",
             inputs: [
               { name: "image", type: "IMAGE", link: 1 },
@@ -461,9 +463,9 @@ export const subgraphEditor: Readonly<Record<string, unknown>> = {
           }
         ],
         links: [
-          { id: 1, origin_id: -10, origin_slot: 0, target_id: 1, target_slot: 0, type: "IMAGE" },
-          { id: 2, origin_id: -10, origin_slot: 1, target_id: 1, target_slot: 1, type: "FLOAT" },
-          { id: 3, origin_id: 1, origin_slot: 0, target_id: -20, target_slot: 0, type: "IMAGE" }
+          { id: 1, origin_id: -10, origin_slot: 0, target_id: 4, target_slot: 0, type: "IMAGE" },
+          { id: 2, origin_id: -10, origin_slot: 1, target_id: 4, target_slot: 1, type: "FLOAT" },
+          { id: 3, origin_id: 4, origin_slot: 0, target_id: -20, target_slot: 0, type: "IMAGE" }
         ]
       }
     ]
@@ -471,21 +473,21 @@ export const subgraphEditor: Readonly<Record<string, unknown>> = {
 }
 
 /**
- * What `subgraphEditor` converts to: the inner node's id is `2:1`.
+ * What `subgraphEditor` converts to: the inner node's id is `2:4`.
  *
  * @since 0.0.0
  * @category editor format
  */
 export const subgraphApi = {
   "1": { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Photo" } },
-  "2:1": {
+  "2:4": {
     class_type: "ImageScaleBy",
     inputs: { image: ["1", 0], upscale_method: "area", scale_by: 3, sharpen: false },
     _meta: { title: "Upscale Image By" }
   },
   "3": {
     class_type: "SaveImage",
-    inputs: { images: ["2:1", 0], filename_prefix: "big" },
+    inputs: { images: ["2:4", 0], filename_prefix: "big" },
     _meta: { title: "Save Image" }
   }
 }

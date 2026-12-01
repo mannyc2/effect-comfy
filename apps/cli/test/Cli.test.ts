@@ -329,7 +329,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.strictEqual((yield* queuedInputs("6"))["text"], "an owl")
 
       yield* comfy(["run", "gallery:comfyui-scaler/scale-photo"])
-      assert.deepStrictEqual(yield* queuedInputs("2:1"), {
+      assert.deepStrictEqual(yield* queuedInputs("2:4"), {
         image: ["1", 0],
         upscale_method: "area",
         scale_by: 3,

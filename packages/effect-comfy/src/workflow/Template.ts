@@ -196,8 +196,9 @@ export const describe = (template: Template): Description => ({
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownName`: a name matches no input.
  * - `AmbiguousName`: a name matches several inputs, listed in `candidates`.
- * - `NotSettable`: the input is connected to another node, or takes a
- *   connection rather than a value.
+ * - `NotSettable`: the input is connected to another node, takes a
+ *   connection rather than a value, or is a DynamicCombo, whose option a
+ *   template cannot switch yet.
  * - `BadValue`: the value fails the input's checks.
  * - `Conflict`: several names set the same input.
  * - `MissingValue`: a required input has no value.
@@ -335,6 +336,11 @@ const decodeValue = (parameter: Parameter, name: string, value: unknown): Result
       )
   })
 
+// Whether the input is a DynamicCombo: the node also has the inputs of the
+// option it holds, named under it (`format` and `format.codec`).
+const choosesInputs = (inputs: Readonly<Record<string, unknown>>, input: string): boolean =>
+  Array.some(Record.keys(inputs), (name) => String.startsWith(`${input}.`)(name))
+
 // One input a name can mean.
 interface Target {
   readonly address: Address
@@ -398,12 +404,17 @@ const resolve = (
     {
       onSome: (parameter) => Result.succeed(parameter),
       onNone: () => {
-        const value = workflow[target.node]?.inputs[target.input]
+        const inputs = workflow[target.node]?.inputs ?? {}
+        const value = inputs[target.input]
         return Result.fail(
           Problem.cases.NotSettable.make({
             name,
             address: target.address,
-            reason: isLink(value) ? `it is connected to node ${value[0]}` : "it takes a connection, not a value"
+            reason: isLink(value)
+              ? `it is connected to node ${value[0]}`
+              : choosesInputs(inputs, target.input)
+                ? "it chooses which other inputs the node has, which a template cannot change yet"
+                : "it takes a connection, not a value"
           })
         )
       }
@@ -427,7 +438,9 @@ const parametersOf = (
     ),
     parameters: Array.filterMap(spec.inputs, (slot) => {
       const value = apiNode.inputs[slot.name]
-      if (!NodeSpec.takesValue(slot.spec) || Array.isArray(value)) {
+      // A DynamicCombo stays unsettable: switching its option would leave the
+      // old option's inputs in the prompt and add none of the new one's.
+      if (!NodeSpec.takesValue(slot.spec) || NodeSpec.InputSpec.guards.Dynamic(slot.spec) || Array.isArray(value)) {
         return Result.failVoid
       }
       return Result.succeed<Parameter>({

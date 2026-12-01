@@ -34,8 +34,8 @@ choice, not a code change.
 
 Effect 4 ships these inside the `effect` package itself; there is no separate `@effect/rpc`,
 `@effect/cli` or `@effect/ai` to install. All of them are marked `@stability unstable` (the
-`AgUi*` modules are `experimental`). The owner approved every unstable module, so
-`tsconfig.base.json` allows all of `effect`; experimental ones are still allowed by name.
+`AgUi*` modules are `experimental`). The owner approved every unstable and experimental module,
+so the lint rules that flag them are off.
 
 | Module                                                         | What it gives us                                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -173,7 +173,10 @@ How the handlers do it:
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
-  address and a host does not pass it to its callers.
+  address and a host does not pass it to its callers. An `ErrorStatus` also keeps the `body`
+  ComfyUI answered with, as sent up to its first 4096 characters: its API documents few of its
+  error answers, and the body says why it refused. A host drops the body, since an error page (a
+  proxy's, say) can name ComfyUI's address.
 - `Run` owns the prompt it queues: when its stream stops before the prompt ends, a finalizer
   takes the prompt off the queue (`POST /queue` with `delete`) or, once it runs, interrupts it
   (`POST /interrupt` with its `prompt_id`). `WatchPrompt` leaves the prompt alone.
@@ -342,7 +345,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
-  `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
+  `Codegen.Module` (experimental), which names the exports and the `Graph` import.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`

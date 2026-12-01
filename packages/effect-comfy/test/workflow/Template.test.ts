@@ -140,6 +140,51 @@ describe("Template.make", () => {
     })
   )
 
+  it.effect("keeps a DynamicCombo unsettable, since switching its option is not supported", () =>
+    Effect.gen(function* () {
+      // A made-up class whose `mode` adds `mode.steps` or `mode.passes`.
+      const pick = yield* Schema.decodeEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))({
+        Pick: {
+          name: "Pick",
+          display_name: "Pick",
+          category: "testing",
+          python_module: "custom_nodes.example",
+          output_node: true,
+          input: {
+            required: {
+              mode: [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                  options: [
+                    { key: "fast", inputs: { required: { steps: ["INT", { default: 4, min: 1 }] } } },
+                    { key: "slow", inputs: { required: { passes: ["INT", { default: 2, min: 1 }] } } }
+                  ]
+                }
+              ]
+            }
+          },
+          input_order: { required: ["mode"] },
+          output: [],
+          output_is_list: []
+        }
+      }).pipe(Effect.orDie)
+      const all = { ...(yield* specs), ...NodeSpec.fromObjectInfo(pick) }
+      const template = yield* Template.make(
+        { "1": { class_type: "Pick", inputs: { mode: "fast", "mode.steps": 4 } } },
+        all
+      )
+      assert.isFalse(Array.some(template.parameters, (parameter) => parameter.address === "1.mode"))
+      const problems = yield* problemsOf(Template.apply(template, { "1.mode": "slow" }))
+      assert.deepStrictEqual(problems, [
+        Template.Problem.cases.NotSettable.make({
+          name: "1.mode",
+          address: "1.mode",
+          reason: "it chooses which other inputs the node has, which a template cannot change yet"
+        })
+      ])
+    })
+  )
+
   it.effect("adds declared names, descriptions and defaults", () =>
     Effect.gen(function* () {
       const template = yield* make(txt2img, {
