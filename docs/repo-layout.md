@@ -95,7 +95,10 @@ vitest.config.ts          test.projects: packages/*, apps/*
 .oxlintrc.json            one config; overrides for apps/*/src/entry.* files
 alchemy.run.ts            publishes every non-private workspace package
 alchemy.repo.ts           GitHub settings: branch cleanup, ruleset on main, `npm` environment
-lefthook.yml  scripts/  docs/  repos/      as today
+lefthook.yml  docs/  repos/      as today
+scripts/                  repo scripts, plus the fixture recorder (docs/fixtures.md):
+  comfyui/                a clean, pinned ComfyUI and headless Chrome (Docker Compose)
+  fixtures/               records them into packages/effect-comfy/test/fixtures/comfyui/
 
 packages/
   effect-comfy/           npm "effect-comfy"; peer dependency: effect only
@@ -108,6 +111,8 @@ packages/
       testing/index.ts    "effect-comfy/testing": FakeComfy and Samples
       internal/
     test/                 mirrors src/ (test/workflow/, test/graph/, ...)
+      recorded/           the library and FakeComfy against recordings of a real ComfyUI
+      fixtures/comfyui/   those recordings, one folder per ComfyUI version
   console-data/           private: Effect UI queries, commands, PromptState (effect-ui-plan.md)
 
 apps/                     composition roots: wire layers to a platform and run
@@ -230,6 +235,11 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `examples/README.md`. `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
   test.
+- **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
+  `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
+  `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json` and the lines in
+  `docs/effect-audit.md` that name the recorder. The library, its fake and the other tests do not
+  import any of it.
 - **The command line (`effect-comfy/cli`: `RpcCli`).** The `comfy` app is built on it, so removing
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and

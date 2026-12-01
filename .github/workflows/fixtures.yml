@@ -1,0 +1,39 @@
+name: Fixtures
+
+# Records the pinned, clean ComfyUI again (docs/fixtures.md) and fails when it
+# answers otherwise than the committed recording: a change to the recorder or
+# the stack that alters what it records, or a recording that stopped being
+# reproducible. Runs when either changes, weekly, and by hand.
+on:
+  pull_request:
+    paths:
+      - scripts/comfyui/**
+      - scripts/fixtures/**
+      - packages/effect-comfy/test/fixtures/comfyui/**
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run fixtures:update --check
+      # What the recorder wrote, to compare with the committed recording.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fixtures
+          path: packages/effect-comfy/test/fixtures/comfyui/

@@ -173,7 +173,10 @@ How the handlers do it:
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
-  address and a host does not pass it to its callers.
+  address and a host does not pass it to its callers. An `ErrorStatus` also keeps the `body`
+  ComfyUI answered with, as sent up to its first 4096 characters: its API documents few of its
+  error answers, and the body says why it refused. A host drops the body, since an error page (a
+  proxy's, say) can name ComfyUI's address.
 - `Run` owns the prompt it queues: when its stream stops before the prompt ends, a finalizer
   takes the prompt off the queue (`POST /queue` with `delete`) or, once it runs, interrupts it
   (`POST /interrupt` with its `prompt_id`). `WatchPrompt` leaves the prompt alone.

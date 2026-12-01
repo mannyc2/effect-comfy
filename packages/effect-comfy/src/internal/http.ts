@@ -4,7 +4,7 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Context, Effect, Layer, Match, Predicate, type Schema, String } from "effect"
+import { Context, Effect, Layer, Match, Option, Predicate, type Schema, String } from "effect"
 import {
   HttpBody,
   HttpClient,
@@ -28,9 +28,37 @@ export const pathPart = (text: string): string =>
 /** Nothing answered. */
 export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reason: new ComfyUnreachable({}) })
 
-/** ComfyUI answered with `status`; `message` says what that means for the call. */
-export const errorStatus = (status: number, message: string): ComfyRequestError =>
-  new ComfyRequestError({ reason: new ErrorStatus({ status, message }) })
+/**
+ * ComfyUI answered with `status`; `message` says what that means for the
+ * call, and `body` is what ComfyUI said, when it said anything.
+ */
+export const errorStatus = (status: number, message: string, body?: string): ComfyRequestError =>
+  new ComfyRequestError({
+    reason: new ErrorStatus(body === undefined || body === "" ? { status, message } : { status, message, body })
+  })
+
+/**
+ * Whether an `ErrorStatus` keeps the text ComfyUI answered with. `ComfyHost`
+ * turns it off: an error answer can name ComfyUI's address (a proxy's error
+ * page, say), and the host's callers must not learn it.
+ */
+export const KeepErrorBodies = Context.Reference<boolean>("effect-comfy/internal/KeepErrorBodies", {
+  defaultValue: () => true
+})
+
+/** The most characters of an error answer an `ErrorStatus` keeps. */
+export const maxErrorBody = 4096
+
+// The text of an error answer, cut to `maxErrorBody`; a body that cannot be
+// read is no body. The body is read even when it is not kept, so the
+// connection is not left holding it.
+const errorBody = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
+  const text = Option.getOrUndefined(yield* Effect.option(response.text))
+  if (text === undefined || !(yield* KeepErrorBodies)) {
+    return undefined
+  }
+  return String.slice(0, maxErrorBody)(text)
+})
 
 /** ComfyUI answered with `status`, but the body could not be read. */
 export const invalidAnswer = (status: number, problem: string): ComfyRequestError =>
@@ -47,7 +75,9 @@ export const requestError = (error: HttpClientError.HttpClientError): Effect.Eff
   Match.valueTags(error.reason, {
     TransportError: () => Effect.fail(unreachable()),
     StatusCodeError: ({ response }) =>
-      Effect.fail(errorStatus(response.status, `ComfyUI answered with status ${response.status}`)),
+      Effect.flatMap(errorBody(response), (body) =>
+        Effect.fail(errorStatus(response.status, `ComfyUI answered with status ${response.status}`, body))
+      ),
     DecodeError: ({ response, description }) =>
       Effect.fail(invalidAnswer(response.status, description ?? "it was cut short")),
     EmptyBodyError: ({ response, description }) =>

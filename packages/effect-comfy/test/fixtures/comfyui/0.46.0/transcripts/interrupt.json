@@ -1,0 +1,653 @@
+{
+  "scenario": "interrupt",
+  "description": "A slow prompt, and one queued behind it. Once the first reports progress: the queue is read, the pending one is deleted, the queue is read again, and the running one is interrupted.",
+  "clientId": "fixtures-interrupt",
+  "prompts": {
+    "00000000-0000-4000-8000-000000000004": {
+      "1": {
+        "class_type": "EmptyImage",
+        "inputs": {
+          "width": 512,
+          "height": 512,
+          "batch_size": 96,
+          "color": 12599328
+        }
+      },
+      "2": {
+        "class_type": "EmptyImage",
+        "inputs": {
+          "width": 8,
+          "height": 8,
+          "batch_size": 1,
+          "color": 2121920
+        }
+      },
+      "3": {
+        "class_type": "ColorTransfer",
+        "inputs": {
+          "image_target": ["1", 0],
+          "image_ref": ["2", 0],
+          "method": "mkl_lab",
+          "source_stats": "target_frame",
+          "source_stats.target_index": 0,
+          "strength": 0.5
+        }
+      },
+      "4": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": ["3", 0],
+          "filename_prefix": "interrupted"
+        }
+      }
+    },
+    "00000000-0000-4000-8000-000000000005": {
+      "1": {
+        "class_type": "EmptyImage",
+        "inputs": {
+          "width": 8,
+          "height": 8,
+          "batch_size": 1,
+          "color": 0
+        }
+      },
+      "2": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": ["1", 0],
+          "filename_prefix": "never"
+        }
+      }
+    }
+  },
+  "frames": [
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        },
+        "sid": "fixtures-interrupt"
+      }
+    },
+    {
+      "type": "feature_flags",
+      "data": {
+        "show_signin_button": false,
+        "enable_telemetry": false,
+        "partner_run_gate_enabled": true,
+        "partner_node_token": true,
+        "local_web_sso": true,
+        "supports_preview_metadata": true,
+        "supports_model_type_tags": true,
+        "max_upload_size": 104857600,
+        "extension": {
+          "manager": {
+            "supports_v4": true
+          }
+        },
+        "node_replacements": true,
+        "assets": false,
+        "deploy_to_cloud": false
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "execution_start",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "execution_cached",
+      "data": {
+        "nodes": ["2"],
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "nodes": {
+          "1": {
+            "value": 0,
+            "max": 1,
+            "state": "running",
+            "node_id": "1",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "1",
+            "parent_node_id": null,
+            "real_node_id": "1"
+          }
+        }
+      }
+    },
+    {
+      "type": "executing",
+      "data": {
+        "node": "1",
+        "display_node": "1",
+        "prompt_id": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 2
+          }
+        }
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "nodes": {
+          "1": {
+            "value": 1,
+            "max": 1,
+            "state": "finished",
+            "node_id": "1",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "1",
+            "parent_node_id": null,
+            "real_node_id": "1"
+          }
+        }
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "nodes": {
+          "1": {
+            "value": 1,
+            "max": 1,
+            "state": "finished",
+            "node_id": "1",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "1",
+            "parent_node_id": null,
+            "real_node_id": "1"
+          },
+          "3": {
+            "value": 0,
+            "max": 1,
+            "state": "running",
+            "node_id": "3",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "3",
+            "parent_node_id": null,
+            "real_node_id": "3"
+          }
+        }
+      }
+    },
+    {
+      "type": "executing",
+      "data": {
+        "node": "3",
+        "display_node": "3",
+        "prompt_id": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "nodes": {
+          "1": {
+            "value": 1,
+            "max": 1,
+            "state": "finished",
+            "node_id": "1",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "1",
+            "parent_node_id": null,
+            "real_node_id": "1"
+          },
+          "3": {
+            "value": 1,
+            "max": 96,
+            "state": "running",
+            "node_id": "3",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "3",
+            "parent_node_id": null,
+            "real_node_id": "3"
+          }
+        }
+      }
+    },
+    {
+      "type": "progress",
+      "data": {
+        "value": 1,
+        "max": 96,
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "node": "3"
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "nodes": {
+          "1": {
+            "value": 1,
+            "max": 1,
+            "state": "finished",
+            "node_id": "1",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "1",
+            "parent_node_id": null,
+            "real_node_id": "1"
+          },
+          "3": {
+            "value": 15,
+            "max": 96,
+            "state": "running",
+            "node_id": "3",
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "display_node_id": "3",
+            "parent_node_id": null,
+            "real_node_id": "3"
+          }
+        }
+      }
+    },
+    {
+      "type": "progress",
+      "data": {
+        "value": 15,
+        "max": 96,
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "node": "3"
+      }
+    },
+    {
+      "type": "execution_interrupted",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000004",
+        "node_id": "3",
+        "node_type": "ColorTransfer",
+        "executed": ["1"],
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "executing",
+      "data": {
+        "node": null,
+        "prompt_id": "00000000-0000-4000-8000-000000000004"
+      }
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "queue 00000000-0000-4000-8000-000000000004",
+      "request": {
+        "method": "POST",
+        "url": "/prompt",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt": {
+              "1": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 512,
+                  "height": 512,
+                  "batch_size": 96,
+                  "color": 12599328
+                }
+              },
+              "2": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 8,
+                  "height": 8,
+                  "batch_size": 1,
+                  "color": 2121920
+                }
+              },
+              "3": {
+                "class_type": "ColorTransfer",
+                "inputs": {
+                  "image_target": ["1", 0],
+                  "image_ref": ["2", 0],
+                  "method": "mkl_lab",
+                  "source_stats": "target_frame",
+                  "source_stats.target_index": 0,
+                  "strength": 0.5
+                }
+              },
+              "4": {
+                "class_type": "SaveImage",
+                "inputs": {
+                  "images": ["3", 0],
+                  "filename_prefix": "interrupted"
+                }
+              }
+            },
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "client_id": "fixtures-interrupt",
+            "extra_data": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt_id": "00000000-0000-4000-8000-000000000004",
+            "number": 3,
+            "node_errors": {}
+          }
+        }
+      }
+    },
+    {
+      "name": "queue 00000000-0000-4000-8000-000000000005",
+      "request": {
+        "method": "POST",
+        "url": "/prompt",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt": {
+              "1": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 8,
+                  "height": 8,
+                  "batch_size": 1,
+                  "color": 0
+                }
+              },
+              "2": {
+                "class_type": "SaveImage",
+                "inputs": {
+                  "images": ["1", 0],
+                  "filename_prefix": "never"
+                }
+              }
+            },
+            "prompt_id": "00000000-0000-4000-8000-000000000005",
+            "client_id": "fixtures-interrupt",
+            "extra_data": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt_id": "00000000-0000-4000-8000-000000000005",
+            "number": 4,
+            "node_errors": {}
+          }
+        }
+      }
+    },
+    {
+      "name": "queue while running",
+      "request": {
+        "method": "GET",
+        "url": "/queue"
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "queue_running": [
+              [
+                3,
+                "00000000-0000-4000-8000-000000000004",
+                {
+                  "1": {
+                    "class_type": "EmptyImage",
+                    "inputs": {
+                      "width": 512,
+                      "height": 512,
+                      "batch_size": 96,
+                      "color": 12599328
+                    }
+                  },
+                  "2": {
+                    "class_type": "EmptyImage",
+                    "inputs": {
+                      "width": 8,
+                      "height": 8,
+                      "batch_size": 1,
+                      "color": 2121920
+                    }
+                  },
+                  "3": {
+                    "class_type": "ColorTransfer",
+                    "inputs": {
+                      "image_target": ["1", 0],
+                      "image_ref": ["2", 0],
+                      "method": "mkl_lab",
+                      "source_stats": "target_frame",
+                      "source_stats.target_index": 0,
+                      "strength": 0.5
+                    }
+                  },
+                  "4": {
+                    "class_type": "SaveImage",
+                    "inputs": {
+                      "images": ["3", 0],
+                      "filename_prefix": "interrupted"
+                    }
+                  }
+                },
+                {
+                  "client_id": "fixtures-interrupt",
+                  "create_time": 1764000000000
+                },
+                ["4"]
+              ]
+            ],
+            "queue_pending": [
+              [
+                4,
+                "00000000-0000-4000-8000-000000000005",
+                {
+                  "1": {
+                    "class_type": "EmptyImage",
+                    "inputs": {
+                      "width": 8,
+                      "height": 8,
+                      "batch_size": 1,
+                      "color": 0
+                    }
+                  },
+                  "2": {
+                    "class_type": "SaveImage",
+                    "inputs": {
+                      "images": ["1", 0],
+                      "filename_prefix": "never"
+                    }
+                  }
+                },
+                {
+                  "client_id": "fixtures-interrupt",
+                  "create_time": 1764000000000
+                },
+                ["2"]
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "delete the pending prompt",
+      "request": {
+        "method": "POST",
+        "url": "/queue",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "delete": ["00000000-0000-4000-8000-000000000005"]
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_tag": "Empty"
+        }
+      }
+    },
+    {
+      "name": "queue after the delete",
+      "request": {
+        "method": "GET",
+        "url": "/queue"
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "queue_running": [
+              [
+                3,
+                "00000000-0000-4000-8000-000000000004",
+                {
+                  "1": {
+                    "class_type": "EmptyImage",
+                    "inputs": {
+                      "width": 512,
+                      "height": 512,
+                      "batch_size": 96,
+                      "color": 12599328
+                    }
+                  },
+                  "2": {
+                    "class_type": "EmptyImage",
+                    "inputs": {
+                      "width": 8,
+                      "height": 8,
+                      "batch_size": 1,
+                      "color": 2121920
+                    }
+                  },
+                  "3": {
+                    "class_type": "ColorTransfer",
+                    "inputs": {
+                      "image_target": ["1", 0],
+                      "image_ref": ["2", 0],
+                      "method": "mkl_lab",
+                      "source_stats": "target_frame",
+                      "source_stats.target_index": 0,
+                      "strength": 0.5
+                    }
+                  },
+                  "4": {
+                    "class_type": "SaveImage",
+                    "inputs": {
+                      "images": ["3", 0],
+                      "filename_prefix": "interrupted"
+                    }
+                  }
+                },
+                {
+                  "client_id": "fixtures-interrupt",
+                  "create_time": 1764000000000
+                },
+                ["4"]
+              ]
+            ],
+            "queue_pending": []
+          }
+        }
+      }
+    },
+    {
+      "name": "interrupt the running prompt",
+      "request": {
+        "method": "POST",
+        "url": "/interrupt",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt_id": "00000000-0000-4000-8000-000000000004"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "_tag": "Empty"
+        }
+      }
+    }
+  ]
+}

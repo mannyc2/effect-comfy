@@ -3,7 +3,7 @@
  * planted bug before it was trusted; the bug is named beside it.
  */
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Arbitrary, Array, Effect, Exit, Option, Order, Record, Result, Schema, Stream, String } from "effect"
+import { Arbitrary, Array, Effect, Exit, Match, Option, Order, Record, Result, Schema, Stream, String } from "effect"
 import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
 import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
@@ -15,7 +15,7 @@ import { client, Env } from "./ComfyRpcEnv.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
 const nodeSpecs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
-  Effect.map(NodeSpec.fromObjectInfo),
+  Effect.map((info) => NodeSpec.fromObjectInfo(info)),
   Effect.orDie
 )
 
@@ -267,19 +267,23 @@ const ValuedInput = Schema.Union([
   })
 ])
 
-const specAndValue = (input: typeof ValuedInput.Type): readonly [NodeSpec.InputSpec, string | number | boolean] => {
-  if (input.kind === "Int" || input.kind === "Float") {
-    return [numberSpec(input.kind, undefined, undefined), input.value]
-  }
-  if (input.kind === "Boolean") {
-    return [NodeSpec.InputSpec.cases.Boolean.make({}), input.value]
-  }
-  if (input.kind === "String") {
-    return [NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false }), input.value]
-  }
-  const choice = Option.getOrElse(Array.get(input.options, input.index), () => Array.headNonEmpty(input.options))
-  return [NodeSpec.InputSpec.cases.Combo.make({ options: input.options, control: false }), choice]
-}
+type SpecAndValue = readonly [NodeSpec.InputSpec, string | number | boolean]
+
+const specAndValue: (input: typeof ValuedInput.Type) => SpecAndValue = Match.type<typeof ValuedInput.Type>().pipe(
+  Match.discriminatorsExhaustive("kind")({
+    Int: ({ kind, value }): SpecAndValue => [numberSpec(kind, undefined, undefined), value],
+    Float: ({ kind, value }): SpecAndValue => [numberSpec(kind, undefined, undefined), value],
+    Boolean: ({ value }): SpecAndValue => [NodeSpec.InputSpec.cases.Boolean.make({}), value],
+    String: ({ value }): SpecAndValue => [
+      NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false }),
+      value
+    ],
+    Combo: ({ index, options }): SpecAndValue => [
+      NodeSpec.InputSpec.cases.Combo.make({ options, control: false }),
+      Option.getOrElse(Array.get(options, index), () => Array.headNonEmpty(options))
+    ]
+  })
+)
 
 const Scalar = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean])
 
@@ -303,6 +307,24 @@ const PathPart = Schema.Union([
   Schema.String
 ])
 
+const encodes = Option.liftThrowable((text: string) => encodeURIComponent(text))
+
+// Path parts with what a URL escapes, and what ComfyUI decodes twice. Text
+// with a lone surrogate is no file name, and no URL can carry it.
+const EscapePart = Schema.Union([
+  Schema.Literals(["%", "%41", "100%", "%2F", "%25", "a b", "#x", "?q", "ü", "+"]),
+  Schema.String.check(Schema.makeFilter((text: string) => Option.isSome(encodes(text)) || "well-formed text"))
+])
+
+const unquote = Option.liftThrowable((text: string) => decodeURIComponent(text))
+
+// As ComfyUI reads a user data path: its router decodes the segment after
+// `/userdata/`, and `user_manager.py` decodes a path with a `%` in it once more.
+const comfyUserPath = (url: string): Option.Option<string> =>
+  Option.flatMap(unquote(String.slice("/userdata/".length)(url)), (once) =>
+    String.includes("%")(once) ? unquote(once) : Option.some(once)
+  )
+
 describe("WorkflowPath", () => {
   // Planted bug: the check for hidden parts looked only at the file name, so .hidden/fox.json passed.
   it.prop(
@@ -319,6 +341,21 @@ describe("WorkflowPath", () => {
         String.endsWith(".json")(path)
       return Option.isSome(ComfySchema.WorkflowPath.makeOption(path)) === expected
     },
+    { arbitrary: { runs: 500 } }
+  )
+
+  // Planted bug: `%` escaped once, as for any URL, so ComfyUI saved a%41.json as aA.json
+  // (recorded from ComfyUI 0.46.0 in test/recorded).
+  it.prop(
+    "addresses every workflow path so that ComfyUI reads back that path, `%` included",
+    { parts: Schema.NonEmptyArray(EscapePart).check(Schema.isMaxLength(3)) },
+    ({ parts }) =>
+      Option.match(ComfySchema.WorkflowPath.makeOption(`${Array.join(parts, "/")}.json`), {
+        onNone: () => true,
+        onSome: (path) =>
+          Option.contains(comfyUserPath(Wire.workflowUrl(path)), `workflows/${path}`) &&
+          Option.contains(comfyUserPath(String.split(Wire.moveUrl(path, path), "/move/")[0] ?? ""), `workflows/${path}`)
+      }),
     { arbitrary: { runs: 500 } }
   )
 })

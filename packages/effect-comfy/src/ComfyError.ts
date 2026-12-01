@@ -32,13 +32,19 @@ export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { rea
 /**
  * ComfyUI answered with an error status, such as 404 for a model folder or a
  * gallery workflow it does not have. A host's refusal of its token is a 401.
+ * `message` says what the status means for the call; `body` is the text
+ * ComfyUI answered with, when it sent any, such as its reason for a 400.
+ * ComfyUI's API documents few of its error answers, so the body is kept as
+ * sent rather than read into a shape, up to its first 4096 characters.
+ * Through a `ComfyHost` there is no body: it could name ComfyUI's address.
  *
  * @since 0.0.0
  * @category errors
  */
 export class ErrorStatus extends Schema.TaggedError<ErrorStatus, { readonly brand: unique symbol }>()("ErrorStatus", {
   status: Schema.Int,
-  message: Schema.String
+  message: Schema.String,
+  body: Schema.optional(Schema.String)
 }) {}
 
 /**
@@ -95,6 +101,16 @@ export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { r
    */
   get status(): number | undefined {
     return Predicate.isTagged(this.reason, "ComfyUnreachable") ? undefined : this.reason.status
+  }
+
+  /**
+   * The text ComfyUI answered an error status with, or `undefined` when it
+   * sent none or the request did not fail for its status.
+   *
+   * @since 0.0.0
+   */
+  get body(): string | undefined {
+    return Predicate.isTagged(this.reason, "ErrorStatus") ? this.reason.body : undefined
   }
 }
 

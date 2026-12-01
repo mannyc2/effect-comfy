@@ -46,11 +46,13 @@ export const RawQueue = Schema.Struct({
   queue_pending: Schema.Array(QueueItem)
 })
 
-const ExtraData = Schema.Struct({ client_id: Schema.optional(Schema.NullOr(Schema.String)) })
+const decodeExtraData = Schema.decodeUnknownOption(
+  Schema.Struct({ client_id: Schema.optional(Schema.NullOr(Schema.String)) })
+)
 
 /** Whether the client with this id queued the item, from its `extra_data`. */
 export const queuedBy = (item: typeof QueueItem.Type, clientId: string): boolean =>
-  Option.exists(Schema.decodeUnknownOption(ExtraData)(item[3]), (extra) => extra.client_id === clientId)
+  Option.exists(decodeExtraData(item[3]), (extra) => extra.client_id === clientId)
 
 const toEntry = ([number, promptId]: typeof QueueItem.Type): QueueEntry => ({ promptId, number })
 
@@ -127,24 +129,21 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
   const message = (type: string) =>
     Array.findFirst(messages, ([name, data]) => (name === type ? decodeExecutionError(data) : Option.none()))
   // ComfyUI records an interrupt as an error with an `execution_interrupted` message.
-  const interrupted = message("execution_interrupted")
-  if (Option.isSome(interrupted)) {
-    return HistoryEntry.cases.Interrupted.make({
-      promptId,
-      number,
-      outputs,
-      nodeId: interrupted.value.node_id
-    })
-  }
-  const error = Option.getOrElse(message("execution_error"), (): typeof RawExecutionError.Type => ({}))
-  return HistoryEntry.cases.Failed.make({
-    promptId,
-    number,
-    outputs,
-    nodeId: error.node_id,
-    nodeType: error.node_type,
-    exceptionType: error.exception_type,
-    message: error.exception_message ?? "ComfyUI reported the prompt as failed"
+  return Option.match(message("execution_interrupted"), {
+    onSome: (interrupted) =>
+      HistoryEntry.cases.Interrupted.make({ promptId, number, outputs, nodeId: interrupted.node_id }),
+    onNone: () => {
+      const error = Option.getOrElse(message("execution_error"), (): typeof RawExecutionError.Type => ({}))
+      return HistoryEntry.cases.Failed.make({
+        promptId,
+        number,
+        outputs,
+        nodeId: error.node_id,
+        nodeType: error.node_type,
+        exceptionType: error.exception_type,
+        message: error.exception_message ?? "ComfyUI reported the prompt as failed"
+      })
+    }
   })
 }
 
@@ -178,14 +177,19 @@ export const uploadedName = (ref: ImageRef): string =>
 const WORKFLOWS = "workflows/"
 
 /**
- * The address of a saved workflow. The user-data routes take the path as one
- * segment, so `/` is sent as `%2F`.
+ * One user-data path as the segment ComfyUI reads back as that path. The
+ * routes take the path as one segment, so `/` is sent as `%2F`; and ComfyUI
+ * decodes a path that still holds a `%` a second time (`user_manager.py`), so
+ * a `%` is encoded twice, or `a%41.json` would be stored as `aA.json`.
  */
-export const workflowUrl = (path: WorkflowPath): string => `/userdata/${pathPart(`${WORKFLOWS}${path}`)}`
+const userDataSegment = (path: WorkflowPath): string => pathPart(String.replaceAll("%", "%25")(`${WORKFLOWS}${path}`))
+
+/** The address of a saved workflow. */
+export const workflowUrl = (path: WorkflowPath): string => `/userdata/${userDataSegment(path)}`
 
 /** The address that moves a saved workflow. */
 export const moveUrl = (from: WorkflowPath, to: WorkflowPath): string =>
-  `${workflowUrl(from)}/move/${pathPart(`${WORKFLOWS}${to}`)}`
+  `${workflowUrl(from)}/move/${userDataSegment(to)}`
 
 /** The query of a write: ComfyUI's own default is to overwrite; ours is not to. */
 export const writeParams = (overwrite: boolean | undefined) => ({

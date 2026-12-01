@@ -3,7 +3,8 @@
  * remote CLI, `ComfyClient.layerRemote`) can call ComfyUI through this one.
  *
  * Every call needs `authorization: Bearer <token>`, and defects reach the
- * caller as "Internal error" (see `RpcGuards`). Over the WebSocket the
+ * caller as "Internal error" (see `RpcGuards`). An `ErrorStatus` reaches the
+ * caller without ComfyUI's `body`, which can name ComfyUI's address. Over the WebSocket the
  * header is read from the upgrade request, so a client sends it once, on
  * connect.
  *
@@ -22,6 +23,7 @@ import type { HttpRouter } from "effect/http"
 import { RpcSerialization, RpcServer } from "effect/rpc"
 import type { ComfyConnection } from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
+import * as ComfyHttp from "./internal/http.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as RpcGuards from "./RpcGuards.ts"
 
@@ -55,7 +57,7 @@ export interface Options {
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection> =>
   RpcServer.layerHttp({ group: HostRpcs, path: options.path ?? "/rpc", protocol: "websocket" }).pipe(
     Layer.provide([
-      ComfyHandlers.layer,
+      ComfyHandlers.layer.pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
       RpcGuards.layerHideDefects,
       RpcGuards.layerBearerToken(options.token),
       RpcSerialization.layerJson
