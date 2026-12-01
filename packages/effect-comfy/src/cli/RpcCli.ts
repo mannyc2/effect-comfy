@@ -23,9 +23,10 @@
  *   per element. A declared error, or an error from the server's middleware, is
  *   printed as JSON to stderr and fails the command with `ProcedureFailed`,
  *   which `runMain` does not print again.
- * - Names the CLI cannot use (a procedure missing from the group, a field whose
+ * - Names the CLI cannot use (a procedure missing from the group, a tag or
+ *   field with no letter or digit, whose name would be empty, a field whose
  *   flag the CLI reserves, two flags or commands with one name) make every
- *   command die with a `DefinitionError`.
+ *   command die with a `DefinitionError`, which lists them all.
  *
  * The CLI calls procedures through any flat client for the group, so the same
  * commands can run the handlers in-process or talk to a remote host.
@@ -58,6 +59,7 @@ import {
   DefinitionError,
   erase,
   exposed,
+  type Field,
   type Procedure,
   procedures
 } from "../internal/erasedRpc.ts"
@@ -178,10 +180,17 @@ const jsonEncoder = (
 ): ((value: unknown) => Effect.Effect<string, Schema.SchemaError>) =>
   Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(schema), { space }))
 
-/** What is wrong with the flag names of one procedure. */
+/**
+ * What is wrong with the flag names of one procedure. An empty name is
+ * reported once, and not again as a clash.
+ */
 const flagProblems = (procedure: Procedure): ReadonlyArray<string> => {
-  const flags = Array.map(procedure.fields ?? [], (field) => ({ field: field.name, flag: kebabCase(field.name) }))
+  const [flags, empty] = Array.partition(procedure.fields ?? [], ({ name: field }) => {
+    const flag = kebabCase(field)
+    return String.isEmpty(flag) ? Result.fail(field) : Result.succeed({ field, flag })
+  })
   return [
+    ...Array.map(empty, (field) => `${procedure.tag}: field "${field}" would be a flag with an empty name`),
     ...Array.filterMap(flags, ({ field, flag }) =>
       RESERVED_FLAGS.has(flag)
         ? Result.succeed(`${procedure.tag}: field "${field}" would be --${flag}, which the CLI reserves`)
@@ -196,21 +205,42 @@ const flagProblems = (procedure: Procedure): ReadonlyArray<string> => {
   ]
 }
 
+const commandName = (procedure: Procedure): string => kebabCase(procedure.tag)
+
+// The first item with each name, leaving out empty names. The Effect CLI
+// refuses a command or flag name given twice before any command runs, which
+// would hide the DefinitionError naming the procedures and fields, so only
+// these are handed to it; each item left out is a reported problem.
+const firstOfEachName = <A>(items: ReadonlyArray<A>, nameOf: (item: A) => string): ReadonlyArray<A> =>
+  Array.dedupeWith(
+    Array.filter(items, (item) => String.isNonEmpty(nameOf(item))),
+    (self, that) => nameOf(self) === nameOf(that)
+  )
+
+// The fields that get a flag. Reserved names are left out too: a field named
+// `json` or `yes` would give its command that flag twice.
+const flaggedFields = (procedure: Procedure): ReadonlyArray<Field> =>
+  firstOfEachName(
+    Array.filter(procedure.fields ?? [], (field) => !RESERVED_FLAGS.has(kebabCase(field.name))),
+    (field) => kebabCase(field.name)
+  )
+
 const procedureCommand = <EH, RH>(
   call: Call,
   procedure: Procedure,
   headers: Effect.Effect<Headers.Input, EH, RH> | undefined,
   definitions: Effect.Effect<void>
 ) => {
+  const fields = flaggedFields(procedure)
   // One reader per field, under the field's name; `--json` takes the whole payload.
-  const readers = Array.map(procedure.fields ?? [], (field) => ({
+  const readers = Array.map(fields, (field) => ({
     field: field.name,
     flag: kebabCase(field.name),
     read: flagReader(field.schema)
   }))
   const flags: Record<string, Flag.Flag<Option.Option<string>>> = Record.fromEntries([
     ...Array.map(
-      procedure.fields ?? [],
+      fields,
       (field) =>
         [
           field.name,
@@ -240,7 +270,7 @@ const procedureCommand = <EH, RH>(
         )
       }
     : {}
-  const name = kebabCase(procedure.tag)
+  const name = commandName(procedure)
   const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.payload))
   const encodeSuccess = jsonEncoder(procedure.success, procedure.stream ? undefined : 2)
   const encodeError = jsonEncoder(procedure.error, 2)
@@ -321,12 +351,17 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
 ) => {
   const call = erase(options.client)
   const { selected, problems: unknown } = exposed(procedures(group), options.expose)
+  // An empty name is reported once, and not again as a clash.
+  const [named, unnamed] = Array.partition(selected, (procedure) =>
+    String.isEmpty(commandName(procedure)) ? Result.fail(procedure.tag) : Result.succeed(procedure)
+  )
   const problems = [
     ...unknown,
+    ...Array.map(unnamed, (tag) => `"${tag}" would be a command with an empty name`),
     ...Array.flatMap(selected, (procedure) => flagProblems(procedure)),
     ...clashes(
-      selected,
-      (procedure) => kebabCase(procedure.tag),
+      named,
+      (procedure) => commandName(procedure),
       (earlier, later, name) => `"${earlier.tag}" and "${later.tag}" would both be the command ${name}`
     )
   ]
@@ -334,7 +369,10 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
   const definitions: Effect.Effect<void> = Array.isArrayNonEmpty(problems)
     ? Effect.die(new DefinitionError({ problems }))
     : Effect.void
-  return Array.map(selected, (procedure) => procedureCommand(call, procedure, options.headers, definitions))
+  return Array.map(
+    firstOfEachName(selected, (procedure) => commandName(procedure)),
+    (procedure) => procedureCommand(call, procedure, options.headers, definitions)
+  )
 }
 
 /**

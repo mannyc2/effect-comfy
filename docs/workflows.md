@@ -375,9 +375,12 @@ because a restarted server may have new custom nodes or models.
   at once, as `TemplateInvalid` JSON on stderr. `--set` is `Flag.KeyValuePair("set")`. Its values
   are strings, so `Template.valuesFromText` reads each by the type of the input its name means
   (from `DescribeTemplate`): numbers for `Int` and `Float`, `true`/`false` for `Boolean`, the
-  matching choice for `Combo`, and the text itself otherwise. JSON-parsing every value would turn
-  the prompt `007` into `7`. A `.png` file is read by `PngMetadata.workflow`, from its `prompt`
-  chunk.
+  matching choice for `Combo`, and the text itself otherwise. A number is read from decimal text
+  only (`7`, `-3`, `7.5`, `.5`, `1e-4`), the text `Schema.isStringFinite` takes, as an `RpcCli`
+  number flag reads it: `0x10`, `1_000`, `5.` and text with spaces around it stay text, and fail
+  with `Expected a decimal number, got "0x10"`; `1e999` fails with `Expected a finite number`.
+  JSON-parsing every value would turn the prompt `007` into `7`. A `.png` file is read by
+  `PngMetadata.workflow`, from its `prompt` chunk.
 
 - **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
   first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on

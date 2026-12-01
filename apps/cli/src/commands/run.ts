@@ -31,7 +31,7 @@ export const run: Subcommand<
     ),
     set: Flag.KeyValuePair("set").pipe(
       Flag.withDescription(
-        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30'
+        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal)'
       ),
       Flag.optional
     ),

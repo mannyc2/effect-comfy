@@ -12,8 +12,9 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
+import * as DecimalText from "./internal/decimalText.ts"
 
 // -----------------------------------------------------------------------------
 // Definitions
@@ -544,10 +545,7 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  */
 export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))
 
-const finiteFromText = Schema.decodeUnknownOption(Schema.FiniteFromString)
-
-const numberFromText = (text: string): unknown =>
-  String.isNonEmpty(String.trim(text)) ? Option.getOrElse(finiteFromText(text), () => text) : text
+const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
 
 const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
 
@@ -557,6 +555,12 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
  * matching choice for `Combo` (whose choices can be numbers), and the text
  * itself otherwise. Text that does not read as the input's type is returned
  * unchanged, so the input's own check reports it.
+ *
+ * A number is read only from decimal text, as `Schema.isStringFinite` takes
+ * it: an optional sign, digits with an optional fraction (`7`, `7.5`, `.5`),
+ * and an optional exponent (`1e-4`). Hexadecimal, binary or octal text
+ * (`0x10`), a point with no digit after it (`5.`) and text with spaces around
+ * it stay text.
  *
  * Text is never parsed as JSON, which would turn the prompt `007` into `7`.
  *
