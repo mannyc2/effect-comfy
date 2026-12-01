@@ -389,7 +389,7 @@ const resolve = (
   parameters: ReadonlyArray<Parameter>,
   name: string
 ): Result.Result<Parameter, Problem> => {
-  const candidates = index[name] ?? []
+  const candidates = Option.getOrElse(Record.get(index, name), () => [])
   const [target] = candidates
   if (Predicate.isUndefined(target)) {
     return Result.fail(Problem.cases.UnknownName.make({ name }))
@@ -544,7 +544,8 @@ export const make: (
         parameters: [],
         problems: [Problem.cases.UnknownNodeClass.make({ node, classType: apiNode.class_type })]
       }),
-      onSome: (spec) => parametersOf(node, apiNode, spec, titleCounts[titleOf(apiNode) ?? ""] === 1)
+      onSome: (spec) =>
+        parametersOf(node, apiNode, spec, Option.contains(Record.get(titleCounts, titleOf(apiNode) ?? ""), 1))
     })
   )
   const links = ApiGraph.fromNodes(nodes)
@@ -559,8 +560,9 @@ export const make: (
   // already mean another one, and its default must pass the input's checks.
   const declared = Array.map(Record.toEntries(settings?.params ?? {}), ([name, declaration]) =>
     Result.flatMap(resolve(nodes, index, found, declaration.input), (parameter) => {
-      const others = Array.filterMap(index[name] ?? [], (target) =>
-        target.address === parameter.address ? Result.failVoid : Result.succeed(target.address)
+      const others = Array.filterMap(
+        Option.getOrElse(Record.get(index, name), () => []),
+        (target) => (target.address === parameter.address ? Result.failVoid : Result.succeed(target.address))
       )
       if (Array.isReadonlyArrayNonEmpty(others)) {
         return Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: [parameter.address, ...others] }))

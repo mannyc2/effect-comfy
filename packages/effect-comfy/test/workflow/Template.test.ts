@@ -370,6 +370,27 @@ describe("Template.apply", () => {
     })
   )
 
+  it.effect("treats names that are Object.prototype keys as unknown, and such a title as any other", () =>
+    Effect.gen(function* () {
+      const declared = yield* problemsOf(make(txt2img, { params: { prompt: { input: "toString" } } }))
+      assert.deepStrictEqual(declared, [{ _tag: "UnknownName", name: "toString" }])
+      const template = yield* make(
+        {
+          ...txt2img,
+          "6": {
+            class_type: "CLIPTextEncode",
+            inputs: { text: "a cat", clip: ["4", 1] },
+            _meta: { title: "constructor" }
+          }
+        },
+        { params: { constructor: { input: "6.text" } } }
+      )
+      assert.deepStrictEqual(parameterAt(template, "6.text").names, ["constructor.text", "constructor"])
+      const given = yield* problemsOf(Template.apply(template, { toString: 1, constructor: "a dog" }))
+      assert.deepStrictEqual(given, [{ _tag: "UnknownName", name: "toString" }])
+    })
+  )
+
   it.effect("sets an optional input the workflow left out, and requires required ones", () =>
     Effect.gen(function* () {
       const template = yield* make({
