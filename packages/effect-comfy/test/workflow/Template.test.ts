@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Random, Record, Schema } from "effect"
+import { Array, Effect, Option, Random, Record, Schema, String } from "effect"
 import { type ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
 import { objectInfo, txt2img } from "../../src/testing/Samples.ts"
 
@@ -82,10 +82,11 @@ describe("Template.make", () => {
         { _tag: "UnknownInput", node: "5", classType: "EmptyLatentImage", input: "widht" },
         { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
         {
-          _tag: "BadValue",
+          _tag: "UnknownChoice",
           name: "4.ckpt_name",
           address: "4.ckpt_name",
-          message: `Expected "sd_xl_base_1.0.safetensors" | "v1-5-pruned-emaonly.safetensors"`
+          value: "missing.safetensors",
+          choices: { _tag: "All", choices: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"] }
         }
       ])
       const message = new Template.TemplateInvalid({ problems }).message
@@ -217,7 +218,7 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "UnknownName", name: "Positive.txt" },
+        { _tag: "UnknownName", name: "Positive.txt", closest: ["Positive.text"] },
         { _tag: "NotSettable", name: "KSampler.model", address: "3.model", reason: "it is connected to node 4" },
         { _tag: "AmbiguousName", name: "Negative.text", candidates: ["6.text", "7.text"] },
         {
@@ -231,6 +232,11 @@ describe("Template.make", () => {
     })
   )
 })
+
+const unknownChoice = (value: NodeSpec.Choice, choices: Template.Choices) =>
+  Template.describeProblem(
+    Template.Problem.cases.UnknownChoice.make({ name: "sampler", address: "3.sampler_name", value, choices })
+  )
 
 describe("Template.describeProblem", () => {
   // Keyed by tag, so a new kind of problem does not type-check until its text is pinned here.
@@ -264,8 +270,8 @@ describe("Template.describeProblem", () => {
       "Nodes 2, 3 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
     ],
     UnknownName: [
-      Template.Problem.cases.UnknownName.make({ name: "Positive.txt" }),
-      '"Positive.txt" names no input of this workflow. List the parameters to see the names it takes.'
+      Template.Problem.cases.UnknownName.make({ name: "Positive.txt", closest: ["Positive.text"] }),
+      '"Positive.txt" names no input of this workflow. Did you mean "Positive.text"?'
     ],
     AmbiguousName: [
       Template.Problem.cases.AmbiguousName.make({ name: "Negative.text", candidates: ["6.text", "7.text"] }),
@@ -287,6 +293,17 @@ describe("Template.describeProblem", () => {
       }),
       '"steps" (3.steps): Expected a value greater than or equal to 1. Give it a value the input takes.'
     ],
+    UnknownChoice: [
+      Template.Problem.cases.UnknownChoice.make({
+        name: "Model.ckpt_name",
+        address: "4.ckpt_name",
+        value: "sd_xl_base.safetensors",
+        choices: Template.Choices.cases.Closest.make({
+          choices: ["sd_xl_base_1.0.safetensors", "SDXL/sd_xl_base.safetensors"]
+        })
+      }),
+      '"Model.ckpt_name" (4.ckpt_name) is "sd_xl_base.safetensors", which is not one of the server\'s choices for it. Did you mean "sd_xl_base_1.0.safetensors" or "SDXL/sd_xl_base.safetensors"?'
+    ],
     Conflict: [
       Template.Problem.cases.Conflict.make({ address: "5.width", names: ["width", "wide"] }),
       "5.width is set more than once, by width and wide. Keep one of them."
@@ -300,7 +317,7 @@ describe("Template.describeProblem", () => {
       '"Upscale.scale_by" (2.scale_by) does not take an uploaded file. Upload to an image input, or give this one a value.'
     ],
     UnknownOutput: [
-      Template.Problem.cases.UnknownOutput.make({ name: "Preview" }),
+      Template.Problem.cases.UnknownOutput.make({ name: "Preview", closest: [] }),
       '"Preview" names no output node of this workflow. Use the title or id of one of its output nodes.'
     ]
   }
@@ -310,7 +327,88 @@ describe("Template.describeProblem", () => {
       assert.strictEqual(Template.describeProblem(problem), text)
     }
   })
+
+  it("lists the choices when none is near and there are few, and counts them when there are many", () => {
+    const prefix = `"sampler" (3.sampler_name) is "ddim", which is not one of the server's choices for it. `
+    assert.strictEqual(
+      unknownChoice("ddim", Template.Choices.cases.All.make({ choices: ["euler", "euler_ancestral", "dpmpp_2m"] })),
+      `${prefix}Use one of its choices: "euler", "euler_ancestral" or "dpmpp_2m".`
+    )
+    assert.strictEqual(
+      unknownChoice("ddim", Template.Choices.cases.All.make({ choices: ["euler"] })),
+      `${prefix}Its only choice is "euler".`
+    )
+    assert.strictEqual(
+      unknownChoice("ddim", Template.Choices.cases.All.make({ choices: [] })),
+      `${prefix}The server has no choices for it. Add one to the server (such as a model file), then try again.`
+    )
+    assert.strictEqual(
+      unknownChoice("ddim", Template.Choices.cases.Many.make({ count: 240 })),
+      `${prefix}The server has 240 choices for it. List the parameters to see them.`
+    )
+  })
+
+  it("escapes the value it repeats, and cuts a long one", () => {
+    const choices = Template.Choices.cases.All.make({ choices: [] })
+    assert.include(unknownChoice('say "hi"\n\\\u0001', choices), `is "say \\"hi\\"\\n\\\\\\u0001", which`)
+    const long = String.repeat(500)("a")
+    assert.include(unknownChoice(long, choices), `is "${String.repeat(200)("a")}..." (500 characters), which`)
+    assert.include(unknownChoice(7, choices), "is 7, which")
+  })
+
+  it("makes a name problem without nearest names, as code from before them did", () => {
+    assert.deepStrictEqual(Template.Problem.cases.UnknownName.make({ name: "x" }).closest, [])
+  })
+
+  it.effect("reads a name problem from a server that sends no nearest names", () =>
+    Effect.map(Schema.decodeEffect(Template.Problem)({ _tag: "UnknownOutput", name: "x" }), (problem) =>
+      assert.deepStrictEqual(problem, Template.Problem.cases.UnknownOutput.make({ name: "x", closest: [] }))
+    )
+  )
 })
+
+// The workflow with sampler "ddim", and the server's choices replaced by `samplers`.
+const withSamplers = (samplers: ReadonlyArray<string>) =>
+  Effect.flatMap(specs, (all) =>
+    Template.make(
+      {
+        ...txt2img,
+        "3": {
+          class_type: "KSampler",
+          inputs: {
+            seed: 1,
+            steps: 20,
+            cfg: 8,
+            sampler_name: "ddim",
+            scheduler: "normal",
+            denoise: 1,
+            model: ["4", 0],
+            positive: ["6", 0],
+            negative: ["7", 0],
+            latent_image: ["5", 0]
+          }
+        }
+      },
+      Record.map(all, (spec) =>
+        spec.classType === "KSampler"
+          ? {
+              ...spec,
+              inputs: Array.map(spec.inputs, (slot) =>
+                slot.name === "sampler_name" && NodeSpec.InputSpec.guards.Combo(slot.spec)
+                  ? { ...slot, spec: { ...slot.spec, options: samplers } }
+                  : slot
+              )
+            }
+          : spec
+      )
+    )
+  )
+
+// The choices offered for the sampler "ddim" when the server's are `samplers`.
+const choicesOf = (samplers: ReadonlyArray<string>) =>
+  Effect.map(problemsOf(withSamplers(samplers)), (problems) =>
+    Array.map(problems, (problem) => (Template.Problem.guards.UnknownChoice(problem) ? problem.choices : problem))
+  )
 
 describe("Template.apply", () => {
   it.effect("sets values by address, title and declared name, leaving the template as it was", () =>
@@ -359,14 +457,103 @@ describe("Template.apply", () => {
           message: "Expected a value greater than or equal to 1"
         },
         {
-          _tag: "BadValue",
+          _tag: "UnknownChoice",
           name: "3.sampler_name",
           address: "3.sampler_name",
-          message: `Expected "euler" | "euler_ancestral" | "dpmpp_2m"`
+          value: "ddim",
+          choices: { _tag: "All", choices: ["euler", "euler_ancestral", "dpmpp_2m"] }
         },
-        { _tag: "UnknownName", name: "denoise" },
+        { _tag: "UnknownName", name: "denoise", closest: ["KSampler.denoise"] },
         { _tag: "Conflict", address: "3.cfg", names: ["KSampler.cfg", "3.cfg"] }
       ])
+    })
+  )
+
+  it.effect("suggests the names and choices nearest to ones that match nothing", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img)
+      const problems = yield* problemsOf(
+        Template.apply(template, {
+          "positive.text": "a fox",
+          steps: 30,
+          "KSampler.sampler_name": "Euler",
+          "4.ckpt_name": "sd_xl_base.safetensors"
+        })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "UnknownName", name: "positive.text", closest: ["Positive.text"] },
+        { _tag: "UnknownName", name: "steps", closest: ["KSampler.steps"] },
+        {
+          _tag: "UnknownChoice",
+          name: "KSampler.sampler_name",
+          address: "3.sampler_name",
+          value: "Euler",
+          choices: { _tag: "Closest", choices: ["euler"] }
+        },
+        {
+          _tag: "UnknownChoice",
+          name: "4.ckpt_name",
+          address: "4.ckpt_name",
+          value: "sd_xl_base.safetensors",
+          choices: { _tag: "Closest", choices: ["sd_xl_base_1.0.safetensors"] }
+        }
+      ])
+    })
+  )
+
+  it.effect("offers all of a short choice list, none of an empty one, and counts a long one", () =>
+    Effect.gen(function* () {
+      const many = Array.makeBy(11, (i) => `sampler_${i}`)
+      assert.deepStrictEqual(yield* choicesOf([]), [{ _tag: "All", choices: [] }])
+      assert.deepStrictEqual(yield* choicesOf(Array.take(many, 10)), [{ _tag: "All", choices: Array.take(many, 10) }])
+      assert.deepStrictEqual(yield* choicesOf(many), [{ _tag: "Many", count: 11 }])
+    })
+  )
+
+  it.effect("suggests one name for each input, the nearest of its names", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img, { params: { prompt: { input: "Positive.text" } } })
+      const problems = yield* problemsOf(Template.apply(template, { promt: "a fox", "3.step": 30, seed: 1 }))
+      assert.deepStrictEqual(problems, [
+        { _tag: "UnknownName", name: "promt", closest: ["prompt"] },
+        { _tag: "UnknownName", name: "3.step", closest: ["3.steps"] },
+        { _tag: "UnknownName", name: "seed", closest: ["KSampler.seed"] }
+      ])
+    })
+  )
+
+  it.effect("suggests output nodes by title or id, and no unrelated short id", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img)
+      const problems = yield* problemsOf(Template.outputNodes(template, ["Save Imag", "8", "90"]))
+      assert.deepStrictEqual(problems, [
+        { _tag: "UnknownOutput", name: "Save Imag", closest: ["Save Image"] },
+        { _tag: "UnknownOutput", name: "8", closest: [] },
+        { _tag: "UnknownOutput", name: "90", closest: ["9"] }
+      ])
+    })
+  )
+
+  // Names were looked up on a plain object, so "toString" found
+  // Object.prototype.toString and the check died instead of reporting it.
+  it.effect("treats names that are Object.prototype keys as unknown, and such a title as any other", () =>
+    Effect.gen(function* () {
+      const declared = yield* problemsOf(make(txt2img, { params: { prompt: { input: "toString" } } }))
+      assert.deepStrictEqual(declared, [{ _tag: "UnknownName", name: "toString", closest: [] }])
+      const template = yield* make(
+        {
+          ...txt2img,
+          "6": {
+            class_type: "CLIPTextEncode",
+            inputs: { text: "a cat", clip: ["4", 1] },
+            _meta: { title: "constructor" }
+          }
+        },
+        { params: { constructor: { input: "6.text" } } }
+      )
+      assert.deepStrictEqual(parameterAt(template, "6.text").names, ["constructor.text", "constructor"])
+      const given = yield* problemsOf(Template.apply(template, { toString: 1, constructor: "a dog" }))
+      assert.deepStrictEqual(given, [{ _tag: "UnknownName", name: "toString", closest: [] }])
     })
   )
 
