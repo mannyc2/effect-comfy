@@ -427,7 +427,6 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
   it.effect("takes its prompt off the queue when the stream stops before the prompt starts", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      const fake = yield* FakeComfy.Fake
       const promptId = yield* ComfySchema.randomPromptId
       yield* Stream.runDrain(Stream.take(comfy("Run", { workflow: workflow("Waits"), promptId }), 1))
       yield* Stream.runDrain(
@@ -437,8 +436,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
         )
       )
       assert.deepStrictEqual(yield* posted("/queue"), [{ delete: [promptId] }])
-      // Released, the deleted prompt never runs, and the next one does.
-      yield* fake.release
+      // The deleted prompt never runs, and the next one runs without a release.
       yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
       assert.deepStrictEqual(yield* comfy("GetHistory", { promptId }), [])
       assert.deepStrictEqual(yield* posted("/interrupt"), [])

@@ -167,8 +167,11 @@ const firstQueued = (transcript: Recording.Transcript): Readonly<Record<string, 
     () => ({ prompt: Option.getOrUndefined(Array.head(Record.values(transcript.prompts))) })
   )
 
-// Runs the scenario's first prompt on the fake, as the recorder sent it, and
-// reads every message its socket gets until the prompt is over.
+// Runs the scenario's first prompt on the fake, with what the recorder sent
+// beside it, and reads every message its socket gets until the prompt is
+// over. The fake's run differs from the recorded one in the prompt and client
+// ids, and, for the error and interrupt scenarios, in the `ending` node
+// `withEnding` adds so the fake ends the prompt as ComfyUI did.
 const runOnFake = Effect.fnUntraced(
   function* (transcript: Recording.Transcript, base: URL) {
     const promptId = `fake-${transcript.scenario}`

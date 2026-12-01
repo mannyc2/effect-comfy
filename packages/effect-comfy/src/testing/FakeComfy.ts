@@ -14,14 +14,18 @@
  *
  * - `Fails`: a node raises (`execution_error`).
  * - `Interrupted`: the prompt is interrupted (`execution_interrupted`).
- * - `Waits`: the prompt stays queued until the test calls `release`.
+ * - `Waits`: the prompt, and those queued after it, stay queued until the
+ *   test calls `release`, or until the prompt is deleted from the queue.
  * - `Busy`: the prompt starts, then runs until the test calls `release`
  *   (and succeeds) or ComfyUI is asked to interrupt it.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400. The fake
  *   checks nothing else about a prompt.
  * - `DropsRequest`: the `ComfyConnection` that `layer` provides loses the
- *   `POST /prompt` request the first time, as a dropped connection does.
- * - `DropsReply`: that connection queues the prompt, then loses the reply.
+ *   `POST /prompt` request, as a dropped connection does, the first time it
+ *   sends each prompt: once per `prompt_id`, or per body when the request
+ *   names none. Sent again, the request goes through.
+ * - `DropsReply`: that connection queues the prompt, then loses the reply,
+ *   every time.
  * - anything else: the prompt succeeds.
  *
  * Only a node's `class_type` counts: the same words in an input, a title or a
@@ -57,19 +61,23 @@ import {
   Option,
   Predicate,
   Queue,
+  Random,
   Redacted,
   Record,
   Ref,
   Result,
   Schema,
+  SchemaGetter,
   Stream,
-  String
+  String,
+  SubscriptionRef
 } from "effect"
 import {
   FetchHttpClient,
   HttpBody,
   HttpClient,
   HttpClientError,
+  type HttpClientRequest,
   type Headers,
   HttpRouter,
   HttpServer,
@@ -253,6 +261,7 @@ const previewFrame = (promptId: string, node: string, workflow: Readonly<Record<
 }
 
 interface Job {
+  /** Unique to the job, unlike its prompt id, which a client may send twice. */
   readonly number: number
   readonly promptId: string
   readonly clientId: string | undefined
@@ -273,9 +282,10 @@ const Deletion = Schema.Struct({
 
 const InterruptBody = Schema.Struct({ prompt_id: Schema.optional(Schema.String) })
 
+// ComfyUI makes a prompt id for a body whose `prompt_id` is missing or null.
 const PromptBody = Schema.Struct({
   prompt: Schema.Unknown,
-  prompt_id: Schema.optional(Schema.String),
+  prompt_id: Schema.optional(Schema.NullOr(Schema.String)),
   client_id: Schema.optional(Schema.String),
   front: Schema.optional(Schema.Boolean),
   workflow_metadata: Schema.optional(Schema.Unknown),
@@ -305,7 +315,28 @@ const scenarios = (prompt: unknown): HashSet.HashSet<Scenario> =>
   )
 
 // A request body that queues a prompt, for the fake's faulty client.
-const decodePromptRequest = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ prompt: Schema.Unknown })))
+const decodePromptRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ prompt: Schema.Unknown, prompt_id: Schema.optional(Schema.NullOr(Schema.String)) })
+  )
+)
+
+const hexDigits = (count: number) =>
+  Effect.map(
+    Effect.forEach(Array.range(1, count), () => Random.nextIntBetween(0, 15)),
+    (digits) =>
+      Array.join(
+        Array.map(digits, (digit) => digit.toString(16)),
+        ""
+      )
+  )
+
+// The id ComfyUI gives a prompt sent without one, `str(uuid.uuid4())`: random
+// hex digits, but for the version (4) and the variant (8 to b).
+const newPromptId = Effect.map(
+  Effect.all([hexDigits(8), hexDigits(4), hexDigits(3), Random.nextIntBetween(8, 11), hexDigits(3), hexDigits(12)]),
+  ([a, b, c, variant, d, e]) => `${a}-${b}-4${c}-${variant.toString(16)}${d}-${e}`
+)
 
 const decodeWorkflowId = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -353,13 +384,36 @@ export class Fake extends Context.Service<
   }
 >()("effect-comfy/testing/FakeComfy/Fake") {}
 
+type History = ReadonlyArray<readonly [promptId: string, entry: unknown]>
+
 // The queue and the history in one value, so a prompt moves from one to the
 // next in one step, as in ComfyUI, and is never in neither.
 interface Prompts {
   readonly running: ReadonlyArray<Job>
   readonly pending: ReadonlyArray<Job>
-  readonly history: Record<string, unknown>
+  /**
+   * In the order the prompts finished, as ComfyUI's dict keeps it. An object
+   * would list integer-like ids (`"2"`) first.
+   */
+  readonly history: History
 }
+
+// As a Python dict does, an id already in the history keeps its place.
+const addToHistory = (history: History, promptId: string, entry: unknown): History =>
+  Array.some(history, ([id]) => id === promptId)
+    ? Array.map(history, (kept) => (kept[0] === promptId ? ([promptId, entry] as const) : kept))
+    : Array.append(history, [promptId, entry] as const)
+
+// An object's JSON with its keys in the order given, where `JSON.stringify`
+// would write integer-like keys first.
+const orderedJson = (entries: History) =>
+  HttpServerResponse.text(
+    `{${Array.join(
+      Array.map(entries, ([key, value]) => `${toJson(key)}:${toJson(value)}`),
+      ","
+    )}}`,
+    { contentType: "application/json" }
+  )
 
 const remainingIn = ({ pending, running }: Prompts) => running.length + pending.length
 
@@ -369,7 +423,8 @@ interface Client {
 }
 
 interface State {
-  readonly prompts: Ref.Ref<Prompts>
+  /** A prompt waiting for `release` watches it, to give up once deleted. */
+  readonly prompts: SubscriptionRef.SubscriptionRef<Prompts>
   readonly sockets: Ref.Ref<ReadonlyArray<Client>>
   readonly counter: Ref.Ref<number>
   readonly jobs: Queue.Queue<Job>
@@ -401,7 +456,7 @@ const failedStatus = { status_str: "error", completed: false }
 const FakeLayer = Layer.effectContext(
   Effect.gen(function* () {
     const state: State = {
-      prompts: yield* Ref.make<Prompts>({ running: [], pending: [], history: {} }),
+      prompts: yield* SubscriptionRef.make<Prompts>({ running: [], pending: [], history: [] }),
       sockets: yield* Ref.make<ReadonlyArray<Client>>([]),
       counter: yield* Ref.make(0),
       jobs: yield* Queue.unbounded<Job>(),
@@ -411,7 +466,7 @@ const FakeLayer = Layer.effectContext(
     }
     const released = yield* Latch.make(false)
 
-    const broadcastStatus = Effect.flatMap(Ref.get(state.prompts), (prompts) =>
+    const broadcastStatus = Effect.flatMap(SubscriptionRef.get(state.prompts), (prompts) =>
       sendTo(state, undefined, statusFrame(remainingIn(prompts)))
     )
 
@@ -425,19 +480,31 @@ const FakeLayer = Layer.effectContext(
       return stopped
     })
 
+    const isPending = (prompts: Prompts, job: Job) => Array.some(prompts.pending, (j) => j.number === job.number)
+
+    // Ends once the job is no longer pending: deleted from the queue.
+    const leavesQueue = (job: Job) =>
+      SubscriptionRef.changes(state.prompts).pipe(
+        Stream.filter((prompts) => !isPending(prompts, job)),
+        Stream.take(1),
+        Stream.runDrain
+      )
+
     // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
     const runJob = Effect.fnUntraced(function* (job: Job) {
+      // A `Waits` prompt deleted from the queue stops holding up the ones
+      // behind it at once: in ComfyUI it is gone from the queue.
       if (picks(job.scenarios, "Waits")) {
-        yield* released.await
+        yield* Effect.raceFirst(released.await, leavesQueue(job))
       }
       // A prompt deleted from the queue while it waited does not run.
-      const starts = yield* Ref.modify(state.prompts, (prompts) =>
-        Array.some(prompts.pending, (j) => j.promptId === job.promptId)
+      const starts = yield* SubscriptionRef.modify(state.prompts, (prompts) =>
+        isPending(prompts, job)
           ? [
               true,
               {
                 ...prompts,
-                pending: Array.filter(prompts.pending, (j) => j.promptId !== job.promptId),
+                pending: Array.filter(prompts.pending, (j) => j.number !== job.number),
                 running: [job]
               }
             ]
@@ -470,10 +537,10 @@ const FakeLayer = Layer.effectContext(
         status: { readonly status_str: string; readonly completed: boolean }
       ) {
         const sent = yield* Ref.get(messages)
-        yield* Ref.update(state.prompts, (prompts) => ({
+        yield* SubscriptionRef.update(state.prompts, (prompts) => ({
           ...prompts,
           running: [],
-          history: Record.set(prompts.history, promptId, {
+          history: addToHistory(prompts.history, promptId, {
             prompt: queueItem(job),
             outputs,
             status: { ...status, messages: sent },
@@ -634,12 +701,58 @@ const forbidden = empty(403)
 // Whether to answer a write with the file's details, or only its path.
 const fullInfo = Effect.map(HttpServerRequest.ParsedSearchParams, (params) => params.full_info === "true")
 
-// `max_items`, as Python's `int()` reads it: an integer, maybe signed and
-// padded with spaces.
+// A query parameter, as aiohttp's `request.query.get` reads it: the first
+// value of a repeated one.
+const queryParam = (name: string) =>
+  Effect.map(HttpServerRequest.ParsedSearchParams, (params) =>
+    Option.flatMap(Record.get(params, name), (value) =>
+      Predicate.isString(value) ? Option.some(value) : Array.head(value)
+    )
+  )
+
+// The whitespace Python's `int()` strips: JavaScript's `\s` without U+FEFF,
+// and with U+0085. (`str.isspace` takes U+001C to U+001F too, but `int()`
+// strips only ASCII's six and Unicode's other spaces.)
+const pythonSpace = "[\\t-\\r \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*"
+
+const isDecimal = (char: string) => /^\p{Nd}$/u.test(char)
+
+// Unicode encodes each script's decimal digits as a run of ten, 0 to 9, some
+// runs right after others, so a digit's value is its distance, mod 10, from
+// the first digit of the unbroken stretch it is in.
+const digitValue = (codePoint: number, start = codePoint): number =>
+  isDecimal(globalThis.String.fromCodePoint(start - 1)) ? digitValue(codePoint, start - 1) : (codePoint - start) % 10
+
+const digitsOf = (text: string): ReadonlyArray<number> =>
+  Array.getSomes(
+    Array.map(Array.fromIterable(text), (char) =>
+      Option.map(
+        Option.filter(String.codePointAt(char, 0), () => isDecimal(char)),
+        (codePoint) => digitValue(codePoint)
+      )
+    )
+  )
+
+// `max_items`, as Python's `int()` reads it: decimal digits of any script,
+// with single underscores between them and an optional sign, padded with
+// Python's whitespace. Python converts at most 4300 digits
+// (`sys.get_int_max_str_digits()`) and raises past that. A count past the
+// largest safe integer reads as that integer, which is just as far past the
+// history's length.
 const decodeMaxItems = Schema.decodeUnknownOption(
-  Schema.String.check(Schema.isPattern(/^\s*[+-]?[0-9]+\s*$/u)).pipe(
-    Schema.decodeTo(Schema.FiniteFromString),
-    Schema.decodeTo(Schema.Int)
+  Schema.String.check(
+    Schema.isPattern(new RegExp(`^${pythonSpace}[+-]?\\p{Nd}+(?:_\\p{Nd}+)*${pythonSpace}$`, "u")),
+    Schema.makeFilter((text: string) => digitsOf(text).length <= 4300 || "at most 4300 digits")
+  ).pipe(
+    Schema.decodeTo(Schema.Int, {
+      decode: SchemaGetter.transform((text: string) => {
+        const magnitude = Array.reduce(digitsOf(text), 0, (total, digit) =>
+          Math.min(total * 10 + digit, Number.MAX_SAFE_INTEGER)
+        )
+        return String.includes("-")(text) ? -magnitude : magnitude
+      }),
+      encode: SchemaGetter.forbidden(() => "max_items is only read")
+    })
   )
 )
 
@@ -724,7 +837,7 @@ const Routes = Layer.mergeAll(
     "/prompt",
     Effect.gen(function* () {
       const state = yield* FakeState
-      return json({ exec_info: { queue_remaining: remainingIn(yield* Ref.get(state.prompts)) } })
+      return json({ exec_info: { queue_remaining: remainingIn(yield* SubscriptionRef.get(state.prompts)) } })
     })
   ),
   HttpRouter.add("GET", "/features", json(serverFeatures)),
@@ -897,14 +1010,17 @@ const Routes = Layer.mergeAll(
       const count = yield* Ref.getAndUpdate(state.counter, (n) => n + 1)
       const job: Job = {
         number: body.front === true ? -count : count,
-        promptId: body.prompt_id ?? "generated-by-server",
+        promptId: body.prompt_id ?? (yield* newPromptId),
         clientId: body.client_id,
         prompt: body.prompt,
         scenarios: picked,
         workflow: workflowMetadata(body)
       }
       const remaining = remainingIn(
-        yield* Ref.updateAndGet(state.prompts, (prompts) => ({ ...prompts, pending: [...prompts.pending, job] }))
+        yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
+          ...prompts,
+          pending: [...prompts.pending, job]
+        }))
       )
       yield* Queue.offer(state.jobs, job)
       yield* sendTo(state, undefined, statusFrame(remaining))
@@ -916,7 +1032,7 @@ const Routes = Layer.mergeAll(
     "/queue",
     Effect.gen(function* () {
       const state = yield* FakeState
-      const { pending, running } = yield* Ref.get(state.prompts)
+      const { pending, running } = yield* SubscriptionRef.get(state.prompts)
       return json({
         queue_running: Array.map(running, (prompt) => queueItem(prompt)),
         // ComfyUI returns its heap, which is not the order prompts run in.
@@ -932,7 +1048,7 @@ const Routes = Layer.mergeAll(
       const body = yield* recordPost("/queue", Deletion)
       // As ComfyUI does: only pending prompts go, and unknown ids are skipped.
       const remaining = remainingIn(
-        yield* Ref.updateAndGet(state.prompts, (prompts) => ({
+        yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
           ...prompts,
           pending:
             body.clear === true
@@ -950,7 +1066,7 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const state = yield* FakeState
       const body = yield* recordPost("/interrupt", InterruptBody)
-      const { running } = yield* Ref.get(state.prompts)
+      const { running } = yield* SubscriptionRef.get(state.prompts)
       // As ComfyUI does: a prompt id that is not running interrupts nothing.
       const targeted = body.prompt_id === undefined || Array.some(running, (job) => job.promptId === body.prompt_id)
       const stop = yield* Ref.get(state.interrupt)
@@ -968,12 +1084,10 @@ const Routes = Layer.mergeAll(
       const state = yield* FakeState
       const body = yield* recordPost("/history", Deletion)
       // As ComfyUI does: ids it does not have are skipped.
-      yield* Ref.update(state.prompts, (prompts) => ({
+      yield* SubscriptionRef.update(state.prompts, (prompts) => ({
         ...prompts,
         history:
-          body.clear === true
-            ? {}
-            : Array.reduce(body.delete ?? [], prompts.history, (rest, id) => Record.remove(rest, id))
+          body.clear === true ? [] : Array.filter(prompts.history, ([id]) => !Array.contains(body.delete ?? [], id))
       }))
       return empty()
     })
@@ -983,17 +1097,19 @@ const Routes = Layer.mergeAll(
     "/history",
     Effect.gen(function* () {
       const state = yield* FakeState
-      const params = yield* HttpServerRequest.ParsedSearchParams
-      const history = Record.toEntries((yield* Ref.get(state.prompts)).history)
-      if (!Predicate.isString(params.max_items)) {
-        return json(Record.fromEntries(history))
+      const { history } = yield* SubscriptionRef.get(state.prompts)
+      const maxItems = yield* queryParam("max_items")
+      if (Option.isNone(maxItems)) {
+        return orderedJson(history)
       }
       // ComfyUI reads it with Python's `int()`, which raises on anything else,
       // so aiohttp answers its plain 500.
-      return Option.match(decodeMaxItems(params.max_items), {
+      return Option.match(decodeMaxItems(maxItems.value), {
         onNone: () =>
           HttpServerResponse.text("500 Internal Server Error\n\nServer got itself in trouble", { status: 500 }),
-        onSome: (max) => json(Record.fromEntries(Array.takeRight(history, max)))
+        // As ComfyUI's `get_history` does: the newest `max_items` entries, so
+        // none for 0 or less, and all of them for more than there are.
+        onSome: (max) => orderedJson(Array.takeRight(history, max))
       })
     })
   ),
@@ -1003,13 +1119,8 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const state = yield* FakeState
       const { promptId = "" } = yield* HttpRouter.params
-      const { history } = yield* Ref.get(state.prompts)
-      return json(
-        Option.match(Record.get(history, promptId), {
-          onNone: () => ({}),
-          onSome: (entry) => ({ [promptId]: entry })
-        })
-      )
+      const { history } = yield* SubscriptionRef.get(state.prompts)
+      return orderedJson(Array.filter(history, ([id]) => id === promptId))
     })
   ),
   HttpRouter.add(
@@ -1084,7 +1195,7 @@ const Routes = Layer.mergeAll(
         ...Array.filter(sockets, (s) => s.clientId !== clientId),
         { clientId, writer }
       ])
-      const remaining = remainingIn(yield* Ref.get(state.prompts))
+      const remaining = remainingIn(yield* SubscriptionRef.get(state.prompts))
       yield* writer.write(statusFrame(remaining, clientId))
       const hello = Option.filter(
         Option.flatMap(yield* Effect.option(reader.pull), (chunk) => Array.head(chunk)),
@@ -1103,26 +1214,38 @@ const Routes = Layer.mergeAll(
   )
 )
 
+const parseUrl = Option.liftThrowable((url: string) => new URL(url, "http://127.0.0.1"))
+
+// Whether a request queues a prompt: a POST to ComfyUI's `/prompt`.
+const queuesPrompt = (request: HttpClientRequest.HttpClientRequest) =>
+  request.method === "POST" && Option.exists(parseUrl(request.url), (url) => String.endsWith("/prompt")(url.pathname))
+
 // Fails the way a dropped connection does, for a request that queues a prompt
-// with a `DropsRequest` node before it reaches the server (the first time
-// only), or with a `DropsReply` node after it was queued.
+// with a `DropsRequest` node before it reaches the server (the first time for
+// each prompt), or with a `DropsReply` node after it was queued.
 const FaultyHttpClient = Layer.effect(
   HttpClient.HttpClient,
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient
-    const dropped = yield* Ref.make(false)
+    // The prompts whose request was lost once: by prompt id, or by the whole
+    // body when it names none, since a client's retry sends the same body.
+    const dropped = yield* Ref.make(HashSet.empty<string>())
+    const dropsFirstTime = (key: string) =>
+      Ref.modify(dropped, (keys) => [!HashSet.has(keys, key), HashSet.add(keys, key)] as const)
     return HttpClient.make((request) =>
       Effect.gen(function* () {
         const body = request.body
         const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
-        const picked = Option.match(decodePromptRequest(text), {
+        const queued = queuesPrompt(request) ? decodePromptRequest(text) : Option.none()
+        const picked = Option.match(queued, {
           onNone: () => HashSet.empty<Scenario>(),
-          onSome: (queued) => scenarios(queued.prompt)
+          onSome: (prompt) => scenarios(prompt.prompt)
         })
         const transportError = new HttpClientError.HttpClientError({
           reason: new HttpClientError.TransportError({ request, description: "connection reset" })
         })
-        if (picks(picked, "DropsRequest") && !(yield* Ref.getAndSet(dropped, true))) {
+        const key = Option.match(queued, { onNone: () => text, onSome: (prompt) => prompt.prompt_id ?? text })
+        if (picks(picked, "DropsRequest") && (yield* dropsFirstTime(key))) {
           return yield* transportError
         }
         const response = yield* client.execute(request)
