@@ -175,4 +175,30 @@ describe("NodeSpec", () => {
       )
     })
   )
+
+  it.effect("reads a number only from decimal text", () =>
+    Effect.gen(function* () {
+      const { KSampler } = yield* specs
+      const seed = inputOf(KSampler, "seed").spec
+      const cfg = inputOf(KSampler, "cfg").spec
+      for (const [text, value] of [
+        ["7", 7],
+        ["-3", -3],
+        ["+3", 3],
+        ["007", 7],
+        ["7.5", 7.5],
+        [".5", 0.5],
+        ["5.", 5],
+        ["1e3", 1000],
+        ["1E-4", 0.0001]
+      ] as const) {
+        assert.strictEqual(NodeSpec.fromText(cfg, text), value, text)
+      }
+      // `Number()` reads all of these as numbers; they stay text, for the input's check to report.
+      for (const text of ["0x10", "0b11", "0o7", " 12 ", "12\n", "", " ", "1_000", "Infinity", "1e999", "-", "."]) {
+        assert.strictEqual(NodeSpec.fromText(seed, text), text, `[${text}]`)
+        assert.isFalse(accepts(seed, NodeSpec.fromText(seed, text)), `[${text}]`)
+      }
+    })
+  )
 })

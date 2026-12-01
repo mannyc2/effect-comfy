@@ -20,9 +20,9 @@
  *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
  *   error becomes an `isError` tool result.
  *
- * Tool names follow `RpcMcp.toolName`. A name over 64 characters, two
- * templates with one name, or a name in `reserved` fail the layer with a
- * `DefinitionError`.
+ * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
+ * characters, two templates with one name, or a name in `reserved` fail the
+ * layer with a `DefinitionError`.
  *
  * @since 0.0.0
  */

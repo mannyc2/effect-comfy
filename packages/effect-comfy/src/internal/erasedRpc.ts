@@ -11,7 +11,7 @@ import { OpenRpc, Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/r
 /**
  * An adapter was built from names it cannot use: a procedure that is not in
  * the group, a flag the CLI reserves, two flags or commands with one name, or
- * an MCP tool name that is too long or taken twice.
+ * an MCP tool name that is empty, too long or taken twice.
  */
 export class DefinitionError extends Schema.TaggedError<DefinitionError, { readonly brand: unique symbol }>()(
   "DefinitionError",

@@ -19,15 +19,17 @@ export const MAX_TOOL_NAME = 64
 
 /**
  * What is wrong with the tool names of `names` (procedure tags or template
- * names): a name too long, or two names that become one tool.
+ * names): an empty name, a name too long, or two names that become one tool.
  */
 export const toolNameProblems = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
   const tools = Array.map(names, (name) => ({ name, tool: toolName(name) }))
   return [
     ...Array.filterMap(tools, ({ tool }) =>
-      tool.length > MAX_TOOL_NAME
-        ? Result.succeed(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
-        : Result.failVoid
+      String.isEmpty(tool)
+        ? Result.succeed("a tool name is empty")
+        : tool.length > MAX_TOOL_NAME
+          ? Result.succeed(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
+          : Result.failVoid
     ),
     ...clashes(
       tools,
