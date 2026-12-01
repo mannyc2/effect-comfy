@@ -118,6 +118,8 @@ interface Import {
   readonly name: string
 }
 
+type EffectName = readonly [from: string, path: ReadonlyArray<string>]
+
 // Effect's entry points this repo imports from, read to tell its functions from its values.
 const effectModules: Readonly<Record<string, unknown>> = {
   effect: await import("effect"),
@@ -372,8 +374,36 @@ const bindingsIn = (context: Context) => {
       })
     })
 
-  return { definitionOf, importOf }
+  /**
+   * What `node`, a name or a chain of members, reads from effect: the module
+   * it is imported from and the names that lead to it there. `String.split`
+   * with `import { String } from "effect"` is `effect` and `["String",
+   * "split"]`; `R.ParsedSearchParams` with `import * as R from
+   * "effect/http/HttpServerRequest"` is that module and `["ParsedSearchParams"]`.
+   */
+  const effectNameOf = (node: Node | undefined): Option.Option<EffectName> =>
+    node?.type === "Identifier"
+      ? Option.map(
+          Option.filter(importOf(node), (imported) => isEffect(imported.from)),
+          (imported) => [imported.from, imported.name === "*" ? [] : [imported.name]] as const
+        )
+      : Option.flatMap(memberName(node), (name) =>
+          Option.map(effectNameOf(node?.object), ([from, path]) => [from, [...path, name]] as const)
+        )
+
+  return { definitionOf, importOf, effectNameOf }
 }
+
+/**
+ * The full name of an `EffectName`, from the import path after `effect`:
+ * `["http", "HttpServerRequest", "ParsedSearchParams"]` whether it is read from
+ * `effect/http` or `effect/http/HttpServerRequest`, `["Effect", "fn"]` whether
+ * from `effect` or `effect/Effect`.
+ */
+const qualifiedName = ([from, path]: EffectName): ReadonlyArray<string> => [
+  ...Array.drop(String.split(from, "/"), 1),
+  ...path
+]
 
 const noPointFree = {
   meta: {
@@ -403,40 +433,14 @@ const noPointFree = {
           : Option.none()
         : Option.fromUndefinedOr(barrels.get(imported.from)?.get(imported.name))
 
-    const { definitionOf, importOf } = bindingsIn(context)
+    const { definitionOf, importOf, effectNameOf } = bindingsIn(context)
 
-    const isEffectImport = (node: Node | undefined): boolean =>
-      node?.type === "Identifier" && Option.exists(importOf(node), (imported) => isEffect(imported.from))
-
-    /** The Effect module `node` names: `Effect` for `import { Effect } from "effect"` or `import * as Effect from "effect/Effect"`. */
-    const effectModuleOf = (node: Node | undefined): Option.Option<string> =>
-      node?.type === "Identifier"
-        ? Option.flatMap(
-            Option.filter(importOf(node), (imported) => isEffect(imported.from)),
-            (imported) =>
-              imported.name === "*" ? Array.last(String.split(imported.from, "/")) : Option.some(imported.name)
-          )
-        : Option.none()
-
-    /**
-     * The Effect module and function `callee` names: `Effect.fn` for `Effect.fn`
-     * (`import { Effect } from "effect"`), or for `fn` imported by name from
-     * `effect/Effect`.
-     */
-    const effectFunctionOf = (callee: Node | undefined): Option.Option<readonly [module: string, name: string]> =>
-      callee?.type === "Identifier"
-        ? Option.flatMap(importOf(callee), (imported) =>
-            Option.flatMap(submoduleOf(imported.from), (module) =>
-              imported.name === "*" ? Option.none() : Option.some([module, imported.name] as const)
-            )
-          )
-        : Option.flatMap(effectModuleOf(callee?.object), (module) =>
-            Option.map(memberName(callee), (name) => [module, name] as const)
-          )
-
-    /** Whether `callee` is one of the Effect functions in `table`. */
+    /** Whether `callee` is one of the Effect functions in `table`: `Effect.fn`, or `fn` imported from `effect/Effect`. */
     const isListed = (table: Readonly<Record<string, RegExp>>, callee: Node | undefined): boolean =>
-      Option.exists(effectFunctionOf(callee), ([module, name]) => table[module]?.test(name) === true)
+      Option.exists(effectNameOf(callee), (name) => {
+        const [module = "", exported = ""] = Array.takeRight(qualifiedName(name), 2)
+        return Option.exists(Record.get(table, module), (pattern) => pattern.test(exported))
+      })
 
     /**
      * Where `callee` is declared among effect's `.d.ts` files: the file of the
@@ -445,26 +449,10 @@ const noPointFree = {
      */
     const declarationOf = (
       callee: Node | undefined
-    ): Option.Option<readonly [file: string, path: ReadonlyArray<string>]> => {
-      const fromEffect = (node: Node | undefined) =>
-        node?.type === "Identifier"
-          ? Option.filter(importOf(node), (imported) => isEffect(imported.from))
-          : Option.none<Import>()
-      if (callee?.type === "Identifier") {
-        return Option.flatMap(
-          Option.filter(fromEffect(callee), (imported) => imported.name !== "*"),
-          (imported) => Option.map(effectFileOf(imported.from), (file) => [file, [imported.name]] as const)
-        )
-      }
-      return Option.flatMap(memberName(callee), (name) =>
-        Option.flatMap(fromEffect(callee?.object), (imported) =>
-          Option.map(
-            effectFileOf(imported.from),
-            (file) => [file, imported.name === "*" ? [name] : [imported.name, name]] as const
-          )
-        )
+    ): Option.Option<readonly [file: string, path: ReadonlyArray<string>]> =>
+      Option.flatMap(effectNameOf(callee), ([from, path]) =>
+        Option.map(effectFileOf(from), (file) => [file, path] as const)
       )
-    }
 
     /** Whether `call`, of one of Effect's functions, gives back a function, as its overloads declare. */
     const callGivesFunction = (call: Node): boolean => {
@@ -522,7 +510,10 @@ const noPointFree = {
       Option.exists(memberName(member), (name) => {
         const object = member.object
         // `Match.string` and the like are patterns, which `Match.when` takes as they are.
-        if (object?.type !== "Identifier" || !isLowerCase(name) || Option.contains(effectModuleOf(object), "Match")) {
+        const isMatch = Option.exists(effectNameOf(object), (module) =>
+          Option.contains(Array.last(qualifiedName(module)), "Match")
+        )
+        if (object?.type !== "Identifier" || !isLowerCase(name) || isMatch) {
           return false
         }
         return Option.exists(importOf(object), (imported) =>
@@ -565,10 +556,9 @@ const noPointFree = {
         Match.orElse(() => false)
       )
 
+    // `flow`, `Function.flow`, or `flow` imported under another name.
     const isFlow = (callee: Node | undefined): boolean =>
-      callee?.type === "Identifier"
-        ? callee.name === "flow" && Option.exists(importOf(callee), (imported) => isEffect(imported.from))
-        : Option.contains(memberName(callee), "flow") && isEffectImport(callee?.object)
+      Option.exists(effectNameOf(callee), ([, path]) => Option.contains(Array.last(path), "flow"))
 
     /** Whether `call`, of one of Effect's functions, can also be made with its data first, one argument more. */
     const hasDataFirst = (call: Node): boolean => {
@@ -672,34 +662,34 @@ const queryRecords: ReadonlyArray<string> = ["ParsedSearchParams", "searchParams
 
 const httpServerRequest = "effect/http/HttpServerRequest"
 
-// `HttpServerRequest` as `effect/http` exports it, or its module whole.
-const isHttpServerRequest = (imported: Import): boolean =>
-  (imported.from === "effect/http" && imported.name === "HttpServerRequest") ||
-  (imported.from === httpServerRequest && imported.name === "*")
-
 const searchParams = {
   meta: {
     type: "problem" as const,
     docs: { description: "Read a request's query with UrlParams.getFirst or getAll, not ParsedSearchParams." }
   },
   create: (context: Context) => {
-    const { importOf } = bindingsIn(context)
+    const { effectNameOf } = bindingsIn(context)
     const report = (node: Node, name: string) =>
       context.report({
         node,
         message: `Read the query with UrlParams.getFirst (or getAll), not ${name}: it gives a repeated parameter as an array, which a read that expects a string takes for absent, where a server such as aiohttp reads the first value.`
       })
     return {
-      // `HttpServerRequest.ParsedSearchParams`
+      // `HttpServerRequest.ParsedSearchParams`, from `effect/http` or `effect/http/HttpServerRequest`.
       MemberExpression: (node: AstNode) => {
         const member = read(node)
-        const object = member?.object
-        if (member === undefined || object?.type !== "Identifier") {
-          return
-        }
-        const name = Option.filter(memberName(member), (exported) => Array.contains(queryRecords, exported))
-        if (Option.isSome(name) && Option.exists(importOf(object), (imported) => isHttpServerRequest(imported))) {
-          report(member, name.value)
+        const [subpath, module, name = "", ...rest] = Option.match(effectNameOf(member), {
+          onNone: () => [],
+          onSome: (effectName) => qualifiedName(effectName)
+        })
+        if (
+          member !== undefined &&
+          subpath === "http" &&
+          module === "HttpServerRequest" &&
+          Array.isReadonlyArrayEmpty(rest) &&
+          Array.contains(queryRecords, name)
+        ) {
+          report(member, name)
         }
       },
       // `import { ParsedSearchParams } from "effect/http/HttpServerRequest"`

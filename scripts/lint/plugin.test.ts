@@ -195,6 +195,14 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     {
       code: 'import { flow } from "effect"\nflow((n) => n, (n) => n)',
       errors: [{ message: /flow/ }]
+    },
+    {
+      code: 'import { flow as compose } from "effect/Function"\ncompose((n) => n, (n) => n)',
+      errors: [{ message: /flow/ }]
+    },
+    {
+      code: 'import { Function } from "effect"\nFunction.flow((n) => n, (n) => n)',
+      errors: [{ message: /flow/ }]
     }
   ]
 })
@@ -250,6 +258,10 @@ tester.run("search-params", plugin.rules["search-params"], {
     },
     {
       code: 'import { ParsedSearchParams, toURL } from "effect/http/HttpServerRequest"',
+      errors: [{ message: /ParsedSearchParams/ }]
+    },
+    {
+      code: 'import * as Http from "effect/http"\nHttp.HttpServerRequest.ParsedSearchParams',
       errors: [{ message: /ParsedSearchParams/ }]
     }
   ]
