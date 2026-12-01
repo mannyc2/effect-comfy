@@ -732,7 +732,9 @@ const promotedValues = (
   const feedsWidget = (link: SavedLink) =>
     Array.some(
       subgraph.nodes,
-      (node) => `${node.id}` === link.target && Predicate.isNotUndefined(node.inputs?.[link.targetSlot]?.widget)
+      (node) =>
+        `${node.id}` === link.target &&
+        Option.exists(Array.get(node.inputs ?? [], link.targetSlot), (input) => Predicate.isNotUndefined(input.widget))
     )
   const saved = Array.fromIterable(links.values())
   const promoted = Array.map(subgraph.inputs ?? [], (_, slot) =>
@@ -741,7 +743,7 @@ const promotedValues = (
   const values = isList(instance.widgets_values) ? instance.widgets_values : []
   return Array.map(promoted, (isPromoted, slot) => {
     const linked = Option.exists(Option.flatten(Array.get(inputs, slot)), (input) =>
-      Predicate.isNotNullish(instance.inputs?.[input]?.link)
+      Option.exists(Array.get(instance.inputs ?? [], input), (each) => Predicate.isNotNullish(each.link))
     )
     return isPromoted && !linked
       ? Array.get(
@@ -936,7 +938,7 @@ const bypassInput = (node: Node, slot: number, type: string): Option.Option<numb
   if (isAny(type)) {
     return Option.orElse(Option.as(same, slot), () => Option.as(Array.head(inputs), 0))
   }
-  const output = typeName(node.outputs?.[slot]?.type)
+  const output = typeName(Option.getOrUndefined(Option.map(Array.get(node.outputs ?? [], slot), (each) => each.type)))
   const fitsBoth = (input: InputSlot) => fits(typeName(input.type), output) && fits(typeName(input.type), type)
   return Option.as(
     Option.filter(same, (input) => fitsBoth(input)),
