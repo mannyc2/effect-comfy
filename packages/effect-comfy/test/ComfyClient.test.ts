@@ -696,7 +696,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       })
       const problems = yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) }))
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"1.image" (1.image) is "bird.png", which is not one of the server\'s choices for it. List the parameters to see its choices.',
+        '"1.image" (1.image) is "bird.png", which is not one of the server\'s choices for it. Use one of its choices: "cat.png" or "dog.png".',
         '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.'
       ])
     }).pipe(Effect.scoped)

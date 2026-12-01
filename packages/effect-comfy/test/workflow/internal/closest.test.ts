@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
-import { closest } from "../../../src/workflow/internal/closest.ts"
+import { Option } from "effect"
+import { closest, nearestText } from "../../../src/workflow/internal/closest.ts"
 
-const near = (given: string, candidates: ReadonlyArray<string>) => closest(given, candidates, (each) => each)
+const near = (given: string, candidates: ReadonlyArray<string>) => closest(given, candidates, (each) => [each])
 
 describe("closest", () => {
   it("ignores case", () => {
@@ -45,8 +46,43 @@ describe("closest", () => {
 
   it("compares candidates by their text and returns the candidates", () => {
     assert.deepStrictEqual(
-      closest("7", [5, 7, 70], (choice) => `${choice}`),
+      closest("7", [5, 7, 70], (choice) => [`${choice}`]),
       [7]
     )
+  })
+
+  it("ranks a name after its node above a name one edit away", () => {
+    assert.deepStrictEqual(near("seed", ["3.seed", "seen", "KSampler.seed"]), ["3.seed", "KSampler.seed"])
+    assert.deepStrictEqual(near("seed", ["seen", "need"]), ["seen", "need"])
+  })
+
+  it("does not suggest a short name that shares nothing with what was given", () => {
+    assert.deepStrictEqual(near("x", ["a", "b", "y"]), [])
+    assert.deepStrictEqual(near("9", ["1", "4", "19", "12"]), [])
+    assert.deepStrictEqual(near("12", ["4", "13", "9", "21"]), ["13"])
+    assert.deepStrictEqual(near("steps", ["stepz", "seeds"]), ["stepz"])
+  })
+
+  it("suggests a candidate once, by the nearest of its texts", () => {
+    const steps = { address: "3.steps", names: ["KSampler.steps"] }
+    const seed = { address: "3.seed", names: ["KSampler.seed"] }
+    assert.deepStrictEqual(
+      closest("steps", [steps, seed], (parameter) => [...parameter.names, parameter.address]),
+      [steps]
+    )
+  })
+
+  it("finds the nearest of a candidate's texts, the first on a tie", () => {
+    assert.deepStrictEqual(nearestText("steps", ["KSampler.steps", "3.steps"]), Option.some("KSampler.steps"))
+    assert.deepStrictEqual(nearestText("3.step", ["KSampler.steps", "3.steps"]), Option.some("3.steps"))
+    assert.deepStrictEqual(nearestText("cfg", ["KSampler.steps"]), Option.none())
+  })
+
+  it("counts edits", () => {
+    // Up to three edits for nine characters: substitutions, deletions, insertions.
+    assert.deepStrictEqual(near("abcdefghi", ["xbcdefgxx"]), ["xbcdefgxx"])
+    assert.deepStrictEqual(near("abcdefghi", ["bcdefgh"]), ["bcdefgh"])
+    assert.deepStrictEqual(near("abcdefghi", ["abcXdefghiYZ"]), ["abcXdefghiYZ"])
+    assert.deepStrictEqual(near("abcdefghi", ["axcxexgxi", "abcde", ""]), [])
   })
 })

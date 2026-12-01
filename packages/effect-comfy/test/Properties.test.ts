@@ -338,7 +338,7 @@ describe("closest", () => {
     },
     ({ candidates, given, pick }) => {
       const wanted = Option.getOrElse(Array.get(candidates, pick), () => given)
-      const suggested = closest(wanted, candidates, (each) => each)
+      const suggested = closest(wanted, candidates, (each) => [each])
       const same = (candidate: string) => String.toLowerCase(candidate) === String.toLowerCase(wanted)
       return (
         suggested.length <= 3 &&
