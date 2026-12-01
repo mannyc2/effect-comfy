@@ -178,6 +178,15 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `record[key]`, with a key from data, is followed by `??` or `?.`: on a plain object it also
   finds `Object.prototype`'s keys, so a caller's `"toString"` reads a function. Read an array by a
   variable index with `Array.get` too; without types the rule cannot tell the two apart.
+  `effect-comfy/no-invisible-characters` asks for the `\u` escape of any character Unicode calls
+  default-ignorable (zero-width and direction-changing characters, fillers such as U+3164,
+  variation selectors) typed raw anywhere in the source, so an emoji built with U+FE0F or a
+  zero-width joiner is written with escapes too. It reads the set from
+  `packages/effect-comfy/src/internal/invisible.ts`, which `NodeCodegen` escapes with, so a
+  generated module passes it.
+  `effect-comfy/well-formed` asks for `String.isWellFormed` and `String.toWellFormed` where a
+  regex literal or `new RegExp(...)` uses `\p{Surrogate}` (or `\p{Cs}`, `\p{gc=Cs}`, ...) to find
+  lone surrogates: Effect's `String` already does that.
   `effect-comfy/search-params` (same scope) asks for `UrlParams.getFirst` (or `getAll`) to read
   a request's query, never `HttpServerRequest.ParsedSearchParams` or `searchParamsFromURL`: they
   give a repeated parameter as an array, which a read expecting a string takes for absent, where

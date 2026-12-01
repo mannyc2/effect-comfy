@@ -232,8 +232,10 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
   subcommand in `apps/cli/src/Cli.ts`, its test in `apps/cli/test/Cli.test.ts` and the codegen
   lines of the saved node list test there, the
-  `NodeCodegen` property in `test/Properties.test.ts`, and the example's row in
-  `examples/README.md`. `examples/src/nodes.ts` stays as a checked-in file, and
+  `NodeCodegen` property in `test/Properties.test.ts`, the generated module among the valid cases
+  of `no-invisible-characters` in `scripts/lint/plugin.test.ts`, and the example's row in
+  `examples/README.md`. `src/internal/invisible.ts` stays, since that lint rule reads it.
+  `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
   test.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,

@@ -603,4 +603,19 @@ describe("Template.apply", () => {
       )
     })
   )
+
+  it.effect("says why text given for a number reads as none", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img)
+      const fromText = Template.valuesFromText(template.parameters, { "3.steps": "0x10", "3.cfg": " 8 " })
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, fromText)), [
+        { _tag: "BadValue", name: "3.steps", address: "3.steps", message: 'Expected a decimal number, got "0x10"' },
+        { _tag: "BadValue", name: "3.cfg", address: "3.cfg", message: 'Expected a decimal number, got " 8 "' }
+      ])
+      // Decimal text given where a number is due, not read from text, is only no number.
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, { "3.steps": "12" })), [
+        { _tag: "BadValue", name: "3.steps", address: "3.steps", message: "Expected number" }
+      ])
+    })
+  )
 })

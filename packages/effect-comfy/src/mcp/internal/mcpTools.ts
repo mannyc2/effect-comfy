@@ -9,28 +9,43 @@ import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
 
 /**
- * The tool name for a procedure tag or template name: characters other than
- * letters, digits, `_` and `-` become `_`.
+ * The tool name for a procedure tag or template name: each character other
+ * than an ASCII letter or digit, `_` or `-` becomes one `_`. The `u` flag makes
+ * a character outside the BMP (an emoji) one character, not two halves.
  */
-export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]/g, "_")(name)
+export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]/gu, "_")(name)
 
 /** The longest tool name MCP clients and model providers accept. */
 export const MAX_TOOL_NAME = 64
 
 /**
- * What is wrong with the tool names of `names` (procedure tags or template
- * names): a name too long, or two names that become one tool.
+ * What a tool is named after: a procedure tag or a template name, and the
+ * problem to report when it is empty, which names what the tool comes from.
  */
-export const toolNameProblems = (names: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const tools = Array.map(names, (name) => ({ name, tool: toolName(name) }))
+export interface Named {
+  readonly name: string
+  readonly ifEmpty: string
+}
+
+/**
+ * What is wrong with the tool names of `names`: an empty name, a name too
+ * long, or two names that become one tool. An empty name is reported once,
+ * with its own problem, and not again as a clash.
+ */
+export const toolNameProblems = (names: ReadonlyArray<Named>): ReadonlyArray<string> => {
+  const [named, empty] = Array.partition(names, ({ ifEmpty, name }) => {
+    const tool = toolName(name)
+    return String.isEmpty(tool) ? Result.fail(ifEmpty) : Result.succeed({ name, tool })
+  })
   return [
-    ...Array.filterMap(tools, ({ tool }) =>
+    ...empty,
+    ...Array.filterMap(named, ({ tool }) =>
       tool.length > MAX_TOOL_NAME
         ? Result.succeed(`tool name "${tool}" is longer than ${MAX_TOOL_NAME} characters`)
         : Result.failVoid
     ),
     ...clashes(
-      tools,
+      named,
       ({ tool }) => tool,
       (earlier, later, tool) => `"${earlier.name}" and "${later.name}" would both be the tool ${tool}`
     )

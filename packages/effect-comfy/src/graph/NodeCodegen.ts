@@ -16,14 +16,18 @@
  * a list with an upload option, an empty list, or one whose choices look like
  * file names. A class's description and an input's tooltip become doc
  * comments, so an editor shows them on hover; they come from the server
- * the module is generated from.
+ * the module is generated from. A character of the server's that takes no
+ * room on screen (a zero-width or direction-changing character, a filler) is
+ * never written raw: a string holds its escape, a doc comment the escape's
+ * text, and a name that holds one is quoted or made an identifier without it.
  *
  * Everything here is pure: `generate` builds its `Codegen.Module` and
  * prints it in one call.
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, Predicate, Record, Schema, String } from "effect"
+import { Array, Codegen, Option, Order, pipe, Predicate, Record, Schema, String, Tuple } from "effect"
+import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -54,15 +58,33 @@ export interface Generated {
 
 const metadataName = "generatedFrom"
 
-// What JavaScript takes as an identifier, as Codegen.propertyKey reads it:
-// zero-width joiners (U+200C, U+200D) may follow the first character.
-const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$‌‍\p{ID_Continue}]*$/u.test(name)
+// What Codegen takes as an identifier: Codegen.propertyKey writes a name bare
+// exactly when it is one, so its grammar stays Effect's. `__proto__` is one too,
+// which propertyKey writes as `["__proto__"]` and Module.declare still takes.
+// A name with an invisible character in it (a joiner, a Hangul filler, a
+// variation selector) is one to JavaScript, but is not written bare here.
+const isIdentifier = (name: string): boolean =>
+  !hasInvisible(name) && (name === "__proto__" || Codegen.propertyKey(name) === name)
+
+// The name Module.declare is asked for: it keeps an invisible character that
+// may stand in an identifier, so each becomes `_`, as other characters do.
+const declaredName = (name: string): string => String.replaceAll(invisible, "_")(name)
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.
-const isExportName = (name: string): boolean => !/\p{Surrogate}/u.test(name)
+const isExportName = (name: string): boolean => String.isWellFormed(name)
 
-const { code, docComment, indent, join, literal, propertyKey } = Codegen
+const { code, docComment, indent, join } = Codegen
+
+// Codegen.literal writes a string as JSON does, with invisible characters raw.
+// Their escapes keep its value, and keep it JSON, which `recordedHashes` reads
+// a quoted key as: a tag character is two `\u` escapes, not one `\u{...}`,
+// which JSON does not read.
+const literal = (value: string | number | boolean): string => escapeInvisible(Codegen.literal(value))
+
+// Codegen.propertyKey writes a name with an invisible character in it bare when
+// it is an identifier, and raw between quotes when it is not.
+const propertyKey = (name: string): string => (hasInvisible(name) ? literal(name) : Codegen.propertyKey(name))
 
 type Fragment = Codegen.Fragment
 
@@ -82,13 +104,28 @@ const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{
 
 const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
 
-// A lone surrogate, which Python's strings allow, cannot be written as UTF-8.
-const wellFormed = String.replaceAll(/\p{Surrogate}/gu, "\uFFFD")
+// The whitespace that lint's core no-irregular-whitespace reports in a comment,
+// other than the invisible characters: the line and paragraph separators, and
+// spaces other than U+0020.
+const lineSeparator = /[\u2028\u2029]/gu
+const otherSpace = /[\f\v\u0085\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/gu
 
 // The server's text as a doc comment above `fragment`, or nothing when there is
-// none. `docComment` escapes `*/`, so no text can end the comment early.
+// none. `docComment` escapes `*/`, so no text can end the comment early. A lone
+// surrogate, which Python's strings allow and UTF-8 cannot hold, becomes U+FFFD.
+// A comment reads no escapes, so an invisible character is written as its
+// escape's text, `\u200B`; a line separator ends the line, and another space is
+// written as a plain one.
 const documented = (text: string | undefined, fragment: Fragment): Fragment =>
-  code`${docComment(wellFormed(text ?? ""))}${fragment}`
+  code`${docComment(
+    pipe(
+      text ?? "",
+      String.toWellFormed,
+      escapeInvisible,
+      String.replaceAll(lineSeparator, "\n"),
+      String.replaceAll(otherSpace, " ")
+    )
+  )}${fragment}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
 // `.png`), or has a folder in it; sampler and scheduler names do neither.
@@ -246,7 +283,7 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
   const metadata = module.declare(metadataName, { exact: true })
   const nodes = Array.map(Array.sort(Record.values(specs), declarationOrder), (spec) => {
-    const binding = module.declare(spec.classType)
+    const binding = module.declare(declaredName(spec.classType))
     const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
     module.define(binding, [declaration])
     return { classType: spec.classType, binding, declaration }
@@ -293,29 +330,76 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // Checking
 // -----------------------------------------------------------------------------
 
-// A key is an identifier, a string, or `["__proto__"]`, as Codegen.propertyKey writes them.
-// Global so the last block is the one read: a doc comment above could quote one.
-const hashesBlock =
-  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/gu
-const hashEntry = /\[?("(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"([0-9a-f]{8})"/gu
+// A string in either quote style, since a formatter may switch them.
+const stringPattern = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/u.source
+// A key as Codegen.propertyKey writes it: an identifier, a string, or `["__proto__"]`.
+const keyPattern = `${stringPattern}|[$\\u200C\\u200D\\p{ID_Continue}]+`
+const hashPattern = /"[0-9a-f]{8}"|'[0-9a-f]{8}'/u.source
+// Each entry ends with its hash's closing quote, and whitespace between two
+// entries belongs to the one `\s*` before or after the comma, so a block that
+// is not closed fails in time linear in its length.
+const entry = `\\[?(?:${keyPattern})\\]?\\s*:\\s*(?:${hashPattern})`
+// The declaration `generate` ends the module with, capturing its hashes when
+// it holds an optional `comfyui`, the hashes and nothing else. It starts a
+// line, and no text from the server can: a doc comment puts ` * ` before each
+// line, and a string cannot hold a line break. So a description, tooltip or
+// choice that quotes a hashes block is never read, even when the real one
+// cannot be. Global for `String.matchAll`, which clones the regex, so no
+// `lastIndex` is shared between calls.
+const declaration = new RegExp(
+  `(?<=^|\\n)export\\s+const\\s+${metadataName}\\s*=\\s*(?:\\{\\s*(?:comfyui\\s*:\\s*(?:${stringPattern})\\s*,\\s*)?` +
+    `hashes\\s*:\\s*\\{\\s*((?:${entry}\\s*,\\s*)*(?:${entry}\\s*)?)\\}\\s*(?:,\\s*)?\\})?`,
+  "gu"
+)
+const hashEntry = new RegExp(`\\[?(${keyPattern})\\]?\\s*:\\s*(${hashPattern})`, "gu")
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
 
+// A quoted key as the same text in double quotes, which JSON reads: `\'`
+// needs no escape there, and a bare `"` does. A double-quoted key has no bare
+// `"`, so it comes back as written, less any `\'`.
+const doubleQuoted = (quoted: string): string =>
+  `"${Array.join(
+    Array.map(Array.fromIterable(String.matchAll(/\\[\s\S]|[^\\]+/gu)(String.slice(1, -1)(quoted))), ([part]) =>
+      part === "\\'" ? "'" : String.startsWith("\\")(part) ? part : String.replaceAll('"', '\\"')(part)
+    ),
+    ""
+  )}"`
+
+// A key's text: an identifier as written, a quoted key decoded, or `None` for
+// a quoted key JSON cannot read (`\x41`, `\u{1F600}`), since its text is then
+// unknown.
+const keyText = (written: string): Option.Option<string> =>
+  String.startsWith('"')(written) || String.startsWith("'")(written)
+    ? decodeQuoted(doubleQuoted(written))
+    : Option.some(written)
+
 /**
- * The hashes a generated module records, or `None` when it records none.
- * Reformatting the module does not change them.
+ * The hashes a generated module records in its `generatedFrom` declaration,
+ * or `None` when it has no such declaration, has more than one, or its hashes
+ * cannot be read: a line added to the declaration by hand, or a quoted key
+ * using an escape JSON does not have (`\x41`), since that key's text is then
+ * unknown. A formatter may change the quotes (single or double), the
+ * whitespace and the trailing commas; the hashes still read the same.
  *
  * @since 0.0.0
  * @category checking
  */
-export const recordedHashes = (source: string): Option.Option<Record<string, string>> =>
-  Option.map(Array.last(Array.fromIterable(String.matchAll(hashesBlock)(source))), ([, body = ""]) =>
-    Record.fromEntries(
-      Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, key = "", hash = ""]) => [
-        String.startsWith('"')(key) ? Option.getOrElse(decodeQuoted(key), () => key) : key,
-        hash
-      ])
-    )
+export const recordedHashes = (source: string): Option.Option<Record<string, string>> => {
+  const declarations = Array.fromIterable(String.matchAll(declaration)(source))
+  // Two are no module `generate` wrote (one cannot declare a name twice), and
+  // either could be the one meant.
+  return (declarations.length === 1 ? Array.head(declarations) : Option.none()).pipe(
+    Option.flatMap(([, body]) => Option.fromUndefinedOr(body)),
+    Option.flatMap((body) =>
+      Option.all(
+        Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, written = "", quotedHash = ""]) =>
+          Option.map(keyText(written), (key) => Tuple.make(key, String.slice(1, -1)(quotedHash)))
+        )
+      )
+    ),
+    Option.map((entries) => Record.fromEntries(entries))
   )
+}
 
 /**
  * How a generated module differs from a server's node classes: classes whose
@@ -379,7 +463,26 @@ export class Outdated extends Schema.TaggedError<Outdated, { readonly brand: uni
     return `${this.file} is out of date (${Array.join(
       Array.map(parts, ([label, names]) => `${label}: ${Array.join(names, ", ")}`),
       "; "
-    )}); run comfy codegen again`
+    )}); generate it again`
+  }
+}
+
+/**
+ * A file has no hashes `recordedHashes` can read, so it cannot be compared
+ * with a server's node classes: it was not written by `generate`, or was
+ * edited by hand.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class Unreadable extends Schema.TaggedError<Unreadable, { readonly brand: unique symbol }>()("Unreadable", {
+  file: Schema.String
+}) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `cannot find the hashes in ${this.file}; generate it again`
   }
 }
 
