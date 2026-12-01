@@ -1,11 +1,35 @@
 import { RuleTester } from "oxlint/plugins-dev"
 import { describe, it } from "vitest"
+import { NodeCodegen } from "../../packages/effect-comfy/src/graph/index.ts"
+import { NodeSpec } from "../../packages/effect-comfy/src/workflow/index.ts"
 import plugin from "./plugin.ts"
 
 RuleTester.describe = describe
 RuleTester.it = it
 
 const tester = new RuleTester({ languageOptions: { sourceType: "module" } })
+
+// A module the code generator writes from a server's names and text that hold invisible characters.
+const generated = NodeCodegen.generate({
+  "Join\u{200D}er": {
+    classType: "Join\u{200D}er",
+    displayName: "Join\u{2060}er",
+    description: "Right\u{202E}to left",
+    module: "nodes",
+    outputNode: false,
+    inputs: [
+      {
+        name: "\u{3164}",
+        required: true,
+        forceInput: false,
+        tooltip: "Tagged x\u{E0041}",
+        spec: NodeSpec.InputSpec.cases.Combo.make({ options: ["fast\u{FE0F}", "slow"], control: false })
+      }
+    ],
+    hidden: [],
+    outputs: [{ name: "OUT\u{200C}", type: "IMAGE", isList: false }]
+  }
+}).source
 
 const imports = `import { Array, Effect, Match, Option, Predicate, pipe } from "effect"\n`
 
@@ -102,14 +126,15 @@ tester.run("no-invisible-characters", plugin.rules["no-invisible-characters"], {
     // Escapes are visible.
     "const joiners = /[\\u200C\\u200D]/u",
     'const mark = "\\uFEFF"',
-    // A byte order mark that starts the file is its encoding, not text.
-    "\uFEFFconst a = 1",
     // Visible non-ASCII text is fine.
     'const name = "Café ☕"',
+    // The code generator escapes what this rule reports.
+    generated,
     // Core no-irregular-whitespace reports these outside strings, templates and regexes.
     "const a = 1\u200B",
     "// a\u180Eb\nconst a = 1",
-    "const a = 1 // \uFEFF"
+    "const a = 1 // \uFEFF",
+    "\uFEFFconst a = 1"
   ],
   invalid: [
     {
@@ -165,5 +190,25 @@ tester.run("no-invisible-characters", plugin.rules["no-invisible-characters"], {
         { message: /U\+200B/, line: 2 }
       ]
     }
+  ]
+})
+
+tester.run("well-formed", plugin.rules["well-formed"], {
+  valid: [
+    'import { String } from "effect"\nString.isWellFormed(text)',
+    "const letters = /\\p{Letter}/u",
+    // An escaped backslash followed by text, not a property.
+    "const text = /\\\\p{Surrogate}/",
+    // A string that is not a RegExp's pattern.
+    'const doc = "\\\\p{Surrogate}"'
+  ],
+  invalid: [
+    { code: "const lone = /\\p{Surrogate}/u", errors: [{ message: /String\.isWellFormed/ }] },
+    { code: "const lone = /\\P{Cs}/u", errors: [{ message: /String\.toWellFormed/ }] },
+    { code: "const lone = /[\\p{gc=Cs}]/gu", errors: [{ message: /String\.isWellFormed/ }] },
+    { code: "const lone = /\\p{General_Category=Surrogate}/v", errors: [{ message: /String\.isWellFormed/ }] },
+    { code: "const lone = /\\\\\\p{Cs}/u", errors: [{ message: /String\.isWellFormed/ }] },
+    { code: 'const lone = new RegExp("\\\\p{Surrogate}", "u")', errors: [{ message: /String\.isWellFormed/ }] },
+    { code: "const lone = RegExp(`\\\\p{General_Category=Cs}`, 'gu')", errors: [{ message: /String\.isWellFormed/ }] }
   ]
 })

@@ -181,7 +181,12 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `effect-comfy/no-invisible-characters` asks for the `\u` escape of any character Unicode calls
   default-ignorable (zero-width and direction-changing characters, fillers such as U+3164,
   variation selectors) typed raw anywhere in the source, so an emoji built with U+FE0F or a
-  zero-width joiner is written with escapes too.
+  zero-width joiner is written with escapes too. It reads the set from
+  `packages/effect-comfy/src/internal/invisible.ts`, which `NodeCodegen` escapes with, so a
+  generated module passes it.
+  `effect-comfy/well-formed` asks for `String.isWellFormed` and `String.toWellFormed` where a
+  regex literal or `new RegExp(...)` uses `\p{Surrogate}` (or `\p{Cs}`, `\p{gc=Cs}`, ...) to find
+  lone surrogates: Effect's `String` already does that.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
   `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has

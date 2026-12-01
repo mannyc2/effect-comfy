@@ -170,6 +170,50 @@ export const Doc = Graph.node("Doc", {`
     assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
   })
 
+  it("writes an invisible character as an escape, and quotes a name that holds one or declares it without", () => {
+    // Raw, each would not show in the file, and the repo's no-invisible-characters rule would report it.
+    const generated = NodeCodegen.generate({
+      "Join\u{200D}er": spec("Join\u{200D}er", {
+        displayName: "Join\u{200B}er",
+        description: "Reads right\u{202E}to left",
+        inputs: [
+          {
+            name: "\u{3164}",
+            required: true,
+            forceInput: false,
+            tooltip: "Tagged \u{1F3F4}\u{E0067}\u{E007F}",
+            spec: NodeSpec.InputSpec.cases.Combo.make({ options: ["fast\u{FE0F}", "slow"], control: false })
+          }
+        ],
+        outputs: [{ name: "OUT\u{200C}", type: "IMAGE", isList: false }]
+      })
+    })
+    assert.notMatch(generated.source, /\p{Default_Ignorable_Code_Point}/u)
+    // A doc comment reads no escapes, so it holds their text; a tag character is two UTF-16 units, as JSON writes it.
+    assert.include(
+      generated.source,
+      `/** Reads right\\u202Eto left */
+export const Join_er = Graph.node("Join\\u200Der", {
+  title: "Join\\u200Ber",
+  inputs: {
+    /** Tagged \u{1F3F4}\\uDB40\\uDC67\\uDB40\\uDC7F */
+    "\\u3164": Graph.combo(["fast\\uFE0F", "slow"], { default: "fast\\uFE0F" })
+  },
+  outputs: [["OUT\\u200C", "IMAGE"]]
+})`
+    )
+    assert.include(generated.source, 'Join_er as "Join\\u200Der"')
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
+  })
+
+  it("ends a doc comment's line at a line separator, and writes another space as a plain one", () => {
+    // Raw in a comment, lint's core no-irregular-whitespace would report each.
+    const { source } = NodeCodegen.generate({
+      Spaced: spec("Spaced", { description: "One\u{2028}Two\u{A0}words\u{3000}end" })
+    })
+    assert.include(source, "/**\n * One\n * Two words end\n */\nexport const Spaced")
+  })
+
   it("writes an input and a class named __proto__ as keys, not as the prototype", () => {
     // An object literal would set the prototype; fromEntries makes an own key.
     const generated = NodeCodegen.generate(

@@ -107,6 +107,10 @@ const name = Arbitrary.schema(
       "a b",
       'say "hi"',
       "\\",
+      // An identifier with a joiner, a filler that is an identifier on its own, and a tag character.
+      "a\u{200C}b",
+      "\u{3164}",
+      "x\u{E0041}",
       "1st",
       "",
       "\ud800"
@@ -163,6 +167,11 @@ describe("NodeCodegen", () => {
   it.prop("reads back the hash it records for every class", { specs: nodeClasses }, ({ specs }) => {
     const generated = NodeCodegen.generate(specs)
     assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
+  })
+
+  // Planted bug: a key was written with Codegen.propertyKey alone, which writes a name with a joiner bare.
+  it.prop("writes no character the no-invisible-characters rule reports", { specs: nodeClasses }, ({ specs }) => {
+    assert.notMatch(NodeCodegen.generate(specs).source, /\p{Default_Ignorable_Code_Point}/u)
   })
 
   // Planted bug: a key written as plain `__proto__` set the prototype, so the input was lost.

@@ -23,6 +23,12 @@
  *   variation selector) as its `\u` escape. Typed raw, it cannot be seen in an
  *   editor or a review, so a regex, a string or a name holds more than it shows.
  *
+ * - `effect-comfy/well-formed`: test for a lone surrogate with
+ *   `String.isWellFormed` and replace one with `String.toWellFormed`, never
+ *   with a regex of `\p{Surrogate}` (or `\p{Cs}`, `\p{gc=Cs}`, ...), in a
+ *   literal or `new RegExp("...")`. The regex copies what Effect's `String`
+ *   already does, and each copy is one more to get right.
+ *
  * Without types, `no-point-free` knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
  * decoder or a curried `String` function, a curried `String` or `Schema`
@@ -37,6 +43,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule resolves the files a module imports from
 import { dirname, join, resolve } from "node:path"
 import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { invisible } from "../../packages/effect-comfy/src/internal/invisible.ts"
 
 /** An ESTree node as oxlint hands it over. */
 interface AstNode {
@@ -65,6 +72,7 @@ interface Node extends AstNode {
   readonly left?: Node
   readonly optional?: boolean
   readonly expressions?: ReadonlyArray<Node>
+  readonly quasis?: ReadonlyArray<Node>
   readonly regex?: unknown
 }
 
@@ -522,21 +530,10 @@ const recordGet = {
 }
 
 /**
- * Characters that take no room on screen, as Unicode lists them
- * (`Default_Ignorable_Code_Point`): zero-width spaces and joiners, every
- * direction mark, embedding, override and isolate (U+061C, U+200E, U+202A to
- * U+202E, U+2066 to U+2069 and the rest of `Bidi_Control`), fillers that pass
- * for a blank identifier (U+3164, U+115F), the soft hyphen, variation selectors,
- * tag characters and U+FEFF. An emoji built with U+FE0F or a zero-width joiner
- * is written with escapes too.
- *
- * Core `no-irregular-whitespace` already reports U+180E, U+200B and U+FEFF in
- * code and comments, so this rule reports those three only inside a string, a
- * template or a regex, which the core rule skips.
+ * The invisible characters core `no-irregular-whitespace` already reports in
+ * code and comments, which `no-invisible-characters` reports only inside a
+ * string, a template or a regex, where the core rule does not look.
  */
-const invisible = /\p{Default_Ignorable_Code_Point}/gu
-
-/** The characters core `no-irregular-whitespace` reports outside literals. */
 const irregularWhitespace = /^[\u180E\u200B\uFEFF]$/u
 
 /** A character's code point in hex, `200C` or `E0001`. */
@@ -546,6 +543,9 @@ const codePoint = (character: string): string =>
 /** The escape that writes a code point: `\u200C`, or `\u{E0001}` above U+FFFF. */
 const unicodeEscape = (hex: string): string => (String.length(hex) > 4 ? `\\u{${hex}}` : `\\u${hex}`)
 
+// Reports the characters the library's code generator escapes (`invisible`,
+// Unicode's `Default_Ignorable_Code_Point`), so a module it writes passes. An
+// emoji built with U+FE0F or a zero-width joiner is written with escapes too.
 const noInvisibleCharacters = {
   meta: {
     type: "problem" as const,
@@ -569,9 +569,9 @@ const noInvisibleCharacters = {
       "Program:exit": () => {
         for (const match of String.matchAll(invisible)(context.sourceCode.text)) {
           const start = match.index ?? 0
-          // A byte order mark at the very start marks the file's encoding, and
-          // core no-irregular-whitespace reports a few characters outside literals.
-          if ((start === 0 && match[0] === "\uFEFF") || (irregularWhitespace.test(match[0]) && !inLiteral(start))) {
+          // Core no-irregular-whitespace reports these outside literals. A file's
+          // byte order mark is not in the text: oxlint takes it off first.
+          if (irregularWhitespace.test(match[0]) && !inLiteral(start)) {
             continue
           }
           const hex = codePoint(match[0])
@@ -585,7 +585,60 @@ const noInvisibleCharacters = {
   }
 }
 
+// `\p{Surrogate}` or `\P{Surrogate}` under any of its names (`Cs`,
+// `General_Category=Surrogate`, `gc=Cs`, ...), unless its backslash is escaped.
+const surrogateProperty = /(?<!\\)(?:\\\\)*\\[pP]\{(?:(?:General_Category|gc)=)?(?:Surrogate|Cs)\}/
+
+// The pattern `new RegExp(...)` is given, when the code writes it out.
+const patternOf = (node: Node | undefined): unknown =>
+  node?.type === "TemplateLiteral" && Array.isReadonlyArrayEmpty(node.expressions ?? [])
+    ? property(property(node.quasis?.[0], "value"), "cooked")
+    : node?.type === "Literal"
+      ? node.value
+      : undefined
+
+const wellFormed = {
+  meta: {
+    type: "suggestion" as const,
+    docs: { description: "Find and replace lone surrogates with String.isWellFormed and String.toWellFormed." }
+  },
+  create: (context: Context) => {
+    const check = (node: Node, pattern: unknown) => {
+      if (Predicate.isString(pattern) && surrogateProperty.test(pattern)) {
+        context.report({
+          node,
+          message:
+            "Test for a lone surrogate with String.isWellFormed, and replace one with String.toWellFormed: \\p{Surrogate} copies what Effect's String does."
+        })
+      }
+    }
+    // `new RegExp("\\p{Surrogate}", "u")`, or `RegExp(...)` without `new`.
+    const checkConstructor = (node: AstNode) => {
+      const call = read(node)
+      const pattern = call?.arguments?.[0]
+      if (call?.callee?.type === "Identifier" && call.callee.name === "RegExp" && pattern !== undefined) {
+        check(pattern, patternOf(pattern))
+      }
+    }
+    return {
+      Literal: (node: AstNode) => {
+        const literal = read(node)
+        if (literal !== undefined) {
+          check(literal, property(literal.regex, "pattern"))
+        }
+      },
+      NewExpression: checkConstructor,
+      CallExpression: checkConstructor
+    }
+  }
+}
+
 export default {
   meta: { name: "effect-comfy" },
-  rules: { "no-point-free": noPointFree, "record-get": recordGet, "no-invisible-characters": noInvisibleCharacters }
+  rules: {
+    "no-point-free": noPointFree,
+    "record-get": recordGet,
+    "no-invisible-characters": noInvisibleCharacters,
+    "well-formed": wellFormed
+  }
 }
