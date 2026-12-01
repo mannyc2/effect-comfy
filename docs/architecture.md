@@ -34,8 +34,8 @@ choice, not a code change.
 
 Effect 4 ships these inside the `effect` package itself; there is no separate `@effect/rpc`,
 `@effect/cli` or `@effect/ai` to install. All of them are marked `@stability unstable` (the
-`AgUi*` modules are `experimental`). The owner approved every unstable module, so
-`tsconfig.base.json` allows all of `effect`; experimental ones are still allowed by name.
+`AgUi*` modules are `experimental`). The owner approved every unstable and experimental module,
+so the lint rules that flag them are off.
 
 | Module                                                         | What it gives us                                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -342,7 +342,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
-  `Codegen.Module` (experimental, allowed by name), which names the exports and the `Graph` import.
+  `Codegen.Module` (experimental), which names the exports and the `Graph` import.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]` and `comfy serve` (requires

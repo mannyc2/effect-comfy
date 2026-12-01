@@ -50,6 +50,8 @@
       }
     ],
     "unicorn/throw-new-error": "off",
+    "effecttsgo/unstable-api-usage": "off",
+    "effecttsgo/experimental-api-usage": "off",
     "effect/noEffectRunInTests": "error",
     "effect/noPromiseChainsInTests": "error",
     "effect/noFixedWaitInTests": "error",

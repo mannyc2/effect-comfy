@@ -133,9 +133,9 @@ Effect patterns. Effect 4 lives in `Effect-TS/effect`; `effect-smol` is archived
   (`fetch`, `Date`, `Math.random`, `console`, timers). The lint rules enforce this.
 - Tests use `it.effect` / `layer(...)` from `@effect/vitest`. Running an Effect by hand
   (`Effect.runPromise`, `ManagedRuntime.make`) in a test is a lint error.
-- The owner approved every unstable Effect API, so `allowedUnstableApis` in `tsconfig.base.json`
-  allows all of `effect`. Experimental APIs (e.g. `effect/Codegen`) must still be allowed by name
-  in `allowedExperimentalApis`, so each one is a visible decision.
+- The owner approved every unstable and experimental API, so `.oxlintrc.json` turns off
+  `effecttsgo/unstable-api-usage` and `effecttsgo/experimental-api-usage`. Any module marked
+  `@stability unstable` or `@stability experimental` may be used without asking.
 
 ### Design patterns
 
