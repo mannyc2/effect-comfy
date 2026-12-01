@@ -543,6 +543,9 @@ export const builtinVirtualNodes: Readonly<Record<string, VirtualNode>> = {
  * this reference with `builtinVirtualNodes` plus your own to convert
  * workflows that use another custom node's editor-only class.
  *
+ * The client reads it once, when its layer is built (for a remote client,
+ * the host's layer), so provide it to that layer, not around a call.
+ *
  * @since 0.0.0
  * @category virtual nodes
  */

@@ -59,6 +59,8 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
     const { getJson } = yield* ComfyHttp
     const files = yield* Files
     const prompts = yield* Prompts
+    // Read once, when the layer is built: `load` provides this value to
+    // `toApi`, so providing `VirtualNodes` around a later call changes nothing.
     const virtualNodes = yield* EditorWorkflow.VirtualNodes
 
     // A class the server does not have is absent, not an error: the template

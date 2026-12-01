@@ -99,9 +99,9 @@ const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkf
  * import { Samples } from "effect-comfy/testing"
  * import { PngMetadata } from "effect-comfy/workflow"
  *
- * const image = Samples.png(Samples.pngText("prompt", JSON.stringify(Samples.txt2img)))
+ * const image = Samples.png(Samples.pngText("prompt", '{"9":{"class_type":"SaveImage","inputs":{}}}'))
  *
- * Effect.runSync(PngMetadata.workflow(image)) // => Samples.txt2img
+ * Effect.runSync(PngMetadata.workflow(image)) // => { "9": { class_type: "SaveImage", inputs: {} } }
  * ```
  *
  * @since 0.0.0

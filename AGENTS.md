@@ -57,7 +57,8 @@ tsconfig.base.json   shared compiler options (composite; each project emits to i
 tsconfig.json        project references: every package, plus tsconfig.tests.json (`tsc -b`)
 tsconfig.tests.json  tests, scripts and root config files (no emit)
 vitest.config.ts     one vitest project per package or app (each has its own vitest.config.ts),
-                     and one for the library's JSDoc examples (packages/effect-comfy/vitest.docs.config.ts)
+                     one for examples/, one for the library's JSDoc examples
+                     (packages/effect-comfy/vitest.docs.config.ts) and one for scripts/**/*.test.ts
 packages/
   effect-comfy/      the library, published to npm as `effect-comfy`
     src/             public modules, one namespace per file (PascalCase, Effect style)
@@ -98,7 +99,8 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
   `effect/rpc` is `src/rpc/index.ts`. Private code of one subpath lives in its own `internal/`.
 - Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it;
   `graph` and the root (the client) use `workflow`; `cli`, `mcp` and `testing` sit on top. No
-  other code in `src/` imports `testing`. Apps import a package by its entry points
+  other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
+  use `effect-comfy/testing`. Apps import a package by its entry points
   (`effect-comfy/workflow`), never by a path into it.
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 - Each public module carries JSDoc with `@since` and `@category`.
@@ -167,7 +169,9 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 - Public functions carry examples the way Effect's do: a `**Example** (What it shows)` heading over
   a fence marked `ts import.meta.vitest`, importing effect-comfy by its entry points. Each fence is a
   test (`@effect/doctest`, in the `effect-comfy:docs` project), and a trailing `// => value`
-  asserts the expression before it. Examples run but are not type-checked, so keep them short.
+  asserts the expression before it. Lint does not read examples, so, like Effect's own, they run
+  effects directly (`Effect.runSync`, `await Effect.runPromise`) and may use plain globals.
+  Examples run but are not type-checked, so keep them short.
   As in Effect, models, schemas, errors and layers rarely need one.
 
 ## Lint and type rules
