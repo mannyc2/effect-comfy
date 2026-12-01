@@ -375,9 +375,12 @@ because a restarted server may have new custom nodes or models.
   at once, as `TemplateInvalid` JSON on stderr. `--set` is `Flag.KeyValuePair("set")`. Its values
   are strings, so `Template.valuesFromText` reads each by the type of the input its name means
   (from `DescribeTemplate`): numbers for `Int` and `Float`, `true`/`false` for `Boolean`, the
-  matching choice for `Combo`, and the text itself otherwise. JSON-parsing every value would turn
-  the prompt `007` into `7`. A `.png` file is read by `PngMetadata.workflow`, from its `prompt`
-  chunk.
+  matching choice for `Combo`, and the text itself otherwise. A number is read from decimal text
+  only (`7`, `-3`, `7.5`, `.5`, `1e-4`), the text `Schema.isStringFinite` takes, as an `RpcCli`
+  number flag reads it: `0x10`, `1_000`, `5.` and text with spaces around it stay text, and fail
+  with `Expected a decimal number, got "0x10"`; `1e999` fails with `Expected a finite number`.
+  JSON-parsing every value would turn the prompt `007` into `7`. A `.png` file is read by
+  `PngMetadata.workflow`, from its `prompt` chunk.
 
 - **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
   first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on
@@ -492,10 +495,21 @@ const workflow = Graph.build((graph) => {
 
 The generated file ends with `generatedFrom`: `comfyui_version` from `/system_stats` and, per
 class, a hash of the declaration it generated. Since a file class's choices are not in the
-declaration, a new model on the server changes no hash. `comfy codegen --check` regenerates and
-fails with `Outdated`, naming the classes that changed, are new on the server and are gone from
-it, for CI. At run time a mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check,
-naming the node and input, so the generated types never become the only check.
+declaration, a new model on the server changes no hash. `comfy codegen --check` regenerates the
+hashes and compares them with the file's, for CI: when they differ it prints the classes that
+changed, are new on the server and are gone from it. Only the hashes of the
+`export const generatedFrom = {` declaration are read, so a hashes block quoted in a server's
+description, tooltip or choice never is. A formatter may change their quotes, whitespace and
+trailing commas; a file whose hashes cannot be read is reported as such rather than compared: one
+not generated, one with a line added to `generatedFrom` by hand, or one with a quoted key that JSON
+cannot decode (a hand-written `\x41`), since that key's text is unknown. Either way the command
+prints the message, says to run it again without `--check`, and fails with
+`RpcCli.ProcedureFailed` (tag `codegen`), so the process exits non-zero. A program that checks the
+file itself, as `examples/src/codegen.ts` does, reads it with
+`NodeCodegen.recordedHashes` and `NodeCodegen.drift`, and fails with `NodeCodegen.Outdated` or
+`NodeCodegen.Unreadable`, whose messages only say to generate the file again. At run time a
+mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input,
+so the generated types never become the only check.
 
 ### Not built yet: `effect-comfy/nodes`
 
