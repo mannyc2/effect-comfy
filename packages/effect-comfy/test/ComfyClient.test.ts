@@ -574,7 +574,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const events = yield* Stream.runCollect(comfy("Run", { workflow: workflow("KSampler"), previews: true }))
-      const previews = Array.filter(events, ComfySchema.RunEvent.guards.Preview)
+      const previews = Array.filter(events, (event) => ComfySchema.RunEvent.guards.Preview(event))
       assert.strictEqual(previews.length, 1)
       assert.strictEqual(previews[0]?.format, "jpeg")
       assert.deepStrictEqual(previews[0]?.image, FakeComfy.previewBytes)
@@ -647,7 +647,9 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       const comfy = yield* client
       const promptId = yield* ComfySchema.randomPromptId
       const events = yield* Stream.runCollect(
-        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), ComfySchema.RunEvent.guards.Started)
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), (event) =>
+          ComfySchema.RunEvent.guards.Started(event)
+        )
       )
       assert.deepStrictEqual(tags(events), ["Queued", "Started"])
       // The prompt runs until something interrupts it, so it ends only if the stream did.
@@ -714,7 +716,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       const promptId = yield* ComfySchema.randomPromptId
       const busy = { workflow: workflow("Busy"), promptId }
       const first = yield* Stream.runCollect(
-        Stream.takeUntil(network.comfy("Run", busy), ComfySchema.RunEvent.guards.Started)
+        Stream.takeUntil(network.comfy("Run", busy), (event) => ComfySchema.RunEvent.guards.Started(event))
       )
       // Stopping the stream interrupted the prompt.
       expectError(ComfyError.RunInterrupted, yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId }))))
@@ -876,7 +878,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
         () =>
           Effect.gen(function* () {
             yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
-            yield* waitFor(seen, ComfyEvents.ServerEvent.guards.Status)
+            yield* waitFor(seen, (event) => ComfyEvents.ServerEvent.guards.Status(event))
             yield* TestClock.adjust("4 seconds")
           }),
         { discard: true }
@@ -1199,7 +1201,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const stats = yield* comfy("GetSystemStats", undefined)
       assert.strictEqual(stats.system.os, "posix")
       const events = yield* Stream.runCollect(comfy("Run", { workflow: workflow("KSampler"), previews: true }))
-      const preview = Array.findFirst(events, ComfySchema.RunEvent.guards.Preview)
+      const preview = Array.findFirst(events, (event) => ComfySchema.RunEvent.guards.Preview(event))
       assert.isTrue(Option.isSome(preview))
       if (Option.isSome(preview)) {
         assert.deepStrictEqual(preview.value.image, FakeComfy.previewBytes)
@@ -1274,7 +1276,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e01")
       const first = yield* remoteToCut(yield* FakeComfy.hostUrl)
       const events = yield* inBackground(first.comfy("Run", { workflow: workflow("Busy"), promptId }))
-      yield* Effect.repeat(Queue.take(events), { until: ComfySchema.RunEvent.guards.Started })
+      yield* Effect.repeat(Queue.take(events), { until: (event) => ComfySchema.RunEvent.guards.Started(event) })
       yield* first.cut
       assert.deepStrictEqual(
         yield* Effect.flip(Queue.collect(events)),
@@ -1296,7 +1298,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e02")
       const comfy = yield* remote(FakeComfy.token)
       yield* Stream.runDrain(
-        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), ComfySchema.RunEvent.guards.Started)
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), (event) =>
+          ComfySchema.RunEvent.guards.Started(event)
+        )
       )
       const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
       assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
@@ -1408,10 +1412,13 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
         graph.add(Nodes.SaveImage, { images: scaled, filename_prefix: "big" })
       })
       const problems = yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) }))
-      assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"1.image" (1.image) is "bird.png", which is not one of the server\'s choices for it. Use one of its choices: "cat.png" or "dog.png".',
-        '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.'
-      ])
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.describeProblem(problem)),
+        [
+          '"1.image" (1.image) is "bird.png", which is not one of the server\'s choices for it. Use one of its choices: "cat.png" or "dog.png".',
+          '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.'
+        ]
+      )
     }).pipe(Effect.scoped)
   )
 })
@@ -1519,10 +1526,13 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
           })
         )
       )
-      assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.',
-        '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file. Upload to an image input, or give this one a value.'
-      ])
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.describeProblem(problem)),
+        [
+          '"Upscale.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.',
+          '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file. Upload to an image input, or give this one a value.'
+        ]
+      )
       assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
       assert.deepStrictEqual(yield* posted("/prompt"), [])
     }).pipe(Effect.scoped)

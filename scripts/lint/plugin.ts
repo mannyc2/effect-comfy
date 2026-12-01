@@ -45,11 +45,17 @@
  * one, a call of a curried arrow in the same file, a lower-case export of one
  * of Effect's modules, an export of one of this repo's files that is an
  * arrow, an `Effect.fn` or typed as a function (also through a workspace
- * package's entry points, `import { Template } from "effect-comfy/workflow"`),
- * and `Number`, `Boolean` and the like. Whether a call of Effect's gives back
- * a function, its overloads in effect's published `.d.ts` say: a dual called
- * data-last (`String.split(",")`, `Array.map(f)`, `Option.getOrElse(f)`), a
- * curried function (`String.replace(a, b)`, `Schema.decodeUnknownSync(s)`).
+ * package's entry points, `import { Template } from "effect-comfy/workflow"`,
+ * or a barrel imported by its path), and `Number`, `Boolean` and the like.
+ * Whether a call of Effect's gives back a function, its overloads in effect's
+ * published `.d.ts` say: a dual called data-last (`String.split(",")`,
+ * `Array.map(f)`, `Option.getOrElse(f)`), a curried function
+ * (`String.replace(a, b)`, `Schema.decodeUnknownSync(s)`). A value built by
+ * `Schema.TaggedUnion`, `Schema.toTaggedUnion` or `Data.taggedEnum`, in the
+ * same file or exported by one of this repo's files, is known by its members,
+ * however deep the chain that reads them: `RunEvent.guards.Started`,
+ * `Shape.match({...})`, `Shape.cases.Circle.make`, `Step.$is("Done")`, a
+ * tagged enum's constructors.
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
 import { existsSync, readdirSync, readFileSync } from "node:fs"
@@ -193,6 +199,80 @@ const signaturesAt = (file: string, path: ReadonlyArray<string>, hops = 0): Read
   })
 }
 
+/** What a value built by `Schema.TaggedUnion` or `Data.taggedEnum` is, which says which of its members are functions. */
+type Tagged = "TaggedUnion" | "TaggedEnum"
+
+/**
+ * The Effect functions, by their module and name, that build a `Tagged` value.
+ * `Schema.toTaggedUnion(tag)` makes one too, as the last step of a pipe.
+ */
+const makesTagged: Readonly<Record<string, Tagged>> = {
+  "Schema.TaggedUnion": "TaggedUnion",
+  "Data.taggedEnum": "TaggedEnum"
+}
+
+// An exported `Tagged` value in one of this repo's files, written as the repo writes one.
+const taggedExport = /^export const (\w+)(?:: [^=\n]+)? = (Schema\.TaggedUnion|Data\.taggedEnum)\b/gmu
+
+const signature = (minArguments: number, maxArguments: number, returnsFunction: boolean): Signature => ({
+  minArguments,
+  maxArguments,
+  returnsFunction
+})
+
+const anyName = /^/u
+
+// The methods every schema has (`BottomWithoutNew` in Schema.d.ts), none of which gives back a function.
+const schemaMethod: ReadonlyArray<readonly [path: ReadonlyArray<RegExp>, signatures: ReadonlyArray<Signature>]> = [
+  [[/^(?:make|makeOption|makeEffect|annotate|annotateKey|check|rebuild)$/u], [signature(1, Infinity, false)]]
+]
+
+/**
+ * The members of a `Tagged` value that are functions, by the names that lead
+ * to them, each with its signatures as effect's `.d.ts` declares them:
+ * `TaggedUnionUtils` and `TaggedUnionMatch` in Schema.d.ts,
+ * `TaggedEnum.Constructor` in Data.d.ts. A tagged union is also a schema, and
+ * so is each of its cases. `Data.taggedEnum` gives a proxy whose every other
+ * member is the constructor of that tag.
+ */
+const taggedMembers: Readonly<
+  Record<Tagged, ReadonlyArray<readonly [path: ReadonlyArray<RegExp>, signatures: ReadonlyArray<Signature>]>>
+> = {
+  TaggedUnion: [
+    [[/^guards$/u, anyName], [signature(1, 1, false)]],
+    [[/^isAnyOf$/u], [signature(1, 1, true)]],
+    [[/^match$/u], [signature(2, 2, false), signature(1, 1, true)]],
+    [[/^matchOrElse$/u], [signature(3, 3, false), signature(2, 2, true)]],
+    ...schemaMethod,
+    ...Array.map(schemaMethod, ([path, signatures]) => [[/^cases$/u, anyName, ...path], signatures] as const)
+  ],
+  TaggedEnum: [
+    [[/^\$is$/u], [signature(1, 1, true)]],
+    [[/^\$match$/u], [signature(1, 1, true), signature(2, 2, false)]],
+    [[/^[^$]/u], [signature(0, 1, false)]]
+  ]
+}
+
+/** The signatures of the member of a `Tagged` value that `path` names, if it is a function. */
+const taggedMemberAt = (tagged: Tagged, path: ReadonlyArray<string>): Option.Option<ReadonlyArray<Signature>> =>
+  Option.map(
+    Array.findFirst(
+      taggedMembers[tagged],
+      ([patterns]) =>
+        patterns.length === path.length &&
+        Array.every(Array.zip(patterns, path), ([pattern, name]) => pattern.test(name))
+    ),
+    ([, signatures]) => signatures
+  )
+
+/** The `Tagged` values one of this repo's files exports, by name. */
+const taggedExportsOf = (file: string): ReadonlyMap<string, Tagged> =>
+  new Map(
+    Array.flatMap(Array.fromIterable(String.matchAll(taggedExport)(readFileSync(file, "utf8"))), ([, name, maker]) =>
+      Option.toArray(Option.map(Record.get(makesTagged, maker ?? ""), (tagged) => [name ?? "", tagged] as const))
+    )
+  )
+
 /** Globals that code passes point-free most often, `Array.map(xs, Number)`. */
 const globalFunctions: ReadonlyArray<string> = [
   "Boolean",
@@ -296,6 +376,18 @@ const memberName = (node: Node | undefined): Option.Option<string> =>
     ? Option.fromUndefinedOr(node.property?.name)
     : Option.none()
 
+/**
+ * The name a chain of members starts from, and the names after it, followed
+ * by `after`: `RunEvent` and `["guards", "Started"]` for `RunEvent.guards.Started`.
+ */
+const chainOf = (
+  node: Node | undefined,
+  after: ReadonlyArray<string>
+): Option.Option<readonly [root: Node, path: ReadonlyArray<string>]> =>
+  node?.type === "Identifier"
+    ? Option.some([node, after] as const)
+    : Option.flatMap(memberName(node), (name) => chainOf(node?.object, [name, ...after]))
+
 /** The `export const`s of one of this repo's files that are functions. */
 const functionExportsOf = (file: string): ReadonlySet<string> =>
   new Set(
@@ -343,7 +435,11 @@ const nameOf = (node: Node): string =>
     Match.withReturnType<string>(),
     Match.when({ type: "Identifier" }, (id) => id.name ?? ""),
     Match.when({ type: "CallExpression" }, (call) => `${nameOf(call.callee ?? call)}(...)`),
-    Match.orElse((member) => `${member.object?.name ?? ""}.${member.property?.name ?? ""}`)
+    Match.when(
+      { type: "MemberExpression" },
+      (member) => `${member.object === undefined ? "" : nameOf(member.object)}.${member.property?.name ?? ""}`
+    ),
+    Match.orElse(() => "")
   )
 
 /** Where the file `context` lints declares a name, and what it imports under one. */
@@ -421,17 +517,27 @@ const noPointFree = {
     const repoExportIsFunction = (from: string, name: string): boolean =>
       exportIsFunction(resolve(dirname(context.filename), from), name)
 
+    // Each barrel a file imports from by path is read once per linted file.
+    const namespacesByBarrel = new Map<string, ReadonlyMap<string, string>>()
+    const namespacesAt = (barrel: string): ReadonlyMap<string, string> => {
+      const found = namespacesByBarrel.get(barrel) ?? (existsSync(barrel) ? namespacesOf(barrel) : new Map())
+      namespacesByBarrel.set(barrel, found)
+      return found
+    }
+
     /**
      * The file of this repo's module that `imported` names as a namespace:
-     * `import * as Template from "./Template.ts"`, or `import { Template } from
+     * `import * as Template from "./Template.ts"`, `import { Template } from
+     * "../src/index.ts"` through a barrel, or `import { Template } from
      * "effect-comfy/workflow"` through one of the package's entry points.
      */
-    const namespaceFileOf = (imported: Import): Option.Option<string> =>
-      isRepoFile(imported.from)
-        ? imported.name === "*"
-          ? Option.some(resolve(dirname(context.filename), imported.from))
-          : Option.none()
-        : Option.fromUndefinedOr(barrels.get(imported.from)?.get(imported.name))
+    const namespaceFileOf = (imported: Import): Option.Option<string> => {
+      if (!isRepoFile(imported.from)) {
+        return Option.fromUndefinedOr(barrels.get(imported.from)?.get(imported.name))
+      }
+      const file = resolve(dirname(context.filename), imported.from)
+      return imported.name === "*" ? Option.some(file) : Option.fromUndefinedOr(namespacesAt(file).get(imported.name))
+    }
 
     const { definitionOf, importOf, effectNameOf } = bindingsIn(context)
 
@@ -454,14 +560,91 @@ const noPointFree = {
         Option.map(effectFileOf(from), (file) => [file, path] as const)
       )
 
-    /** Whether `call`, of one of Effect's functions, gives back a function, as its overloads declare. */
+    // Each repo file's `Tagged` exports are read once per linted file.
+    const taggedByFile = new Map<string, ReadonlyMap<string, Tagged>>()
+    const taggedExportAt = (file: string, name: string): Option.Option<Tagged> => {
+      const found = taggedByFile.get(file) ?? (existsSync(file) ? taggedExportsOf(file) : new Map())
+      taggedByFile.set(file, found)
+      return Option.fromUndefinedOr(found.get(name))
+    }
+
+    /** The module and name of the Effect function `call` calls, `Schema.TaggedUnion`. */
+    const makerOf = (call: Node | undefined): Option.Option<string> =>
+      call?.type === "CallExpression"
+        ? Option.map(effectNameOf(call.callee), (name) => Array.join(Array.takeRight(qualifiedName(name), 2), "."))
+        : Option.none()
+
+    /**
+     * What `init`, a `const`'s value, builds: `Schema.TaggedUnion({...})`,
+     * `Data.taggedEnum<A>()`, or a pipe whose last step is `Schema.toTaggedUnion(tag)`.
+     */
+    const taggedInit = (init: Node | null | undefined): Option.Option<Tagged> => {
+      if (init?.type !== "CallExpression") {
+        return Option.none()
+      }
+      if (isPipe(init)) {
+        return Option.as(
+          Option.filter(
+            makerOf(Option.getOrUndefined(Array.last(init.arguments ?? []))),
+            (maker) => maker === "Schema.toTaggedUnion"
+          ),
+          "TaggedUnion" as const
+        )
+      }
+      return Option.flatMap(makerOf(init), (maker) => Record.get(makesTagged, maker))
+    }
+
+    /**
+     * The `Tagged` value a chain of members starts from, and the names of the
+     * member it reads: `root` declared in this file, imported from one of this
+     * repo's files, or a namespace of one (`ComfySchema` in `ComfySchema.RunEvent.guards.Started`).
+     */
+    const taggedValueOf = (
+      root: Node,
+      path: ReadonlyArray<string>
+    ): Option.Option<readonly [tagged: Tagged, members: ReadonlyArray<string>]> => {
+      const definition = Option.getOrUndefined(definitionOf(root))
+      if (definition?.type === "Variable") {
+        return read(definition.parent)?.kind === "const"
+          ? Option.map(taggedInit(read(definition.node)?.init), (tagged) => [tagged, path] as const)
+          : Option.none()
+      }
+      return Option.flatMap(importOf(root), (imported) => {
+        const exported =
+          isRepoFile(imported.from) && imported.name !== "*"
+            ? Option.map(
+                taggedExportAt(resolve(dirname(context.filename), imported.from), imported.name),
+                (tagged) => [tagged, path] as const
+              )
+            : Option.none()
+        const [name = "", ...members] = path
+        return Option.orElse(exported, () =>
+          Option.flatMap(namespaceFileOf(imported), (file) =>
+            Option.map(taggedExportAt(file, name), (tagged) => [tagged, members] as const)
+          )
+        )
+      })
+    }
+
+    /** The signatures of the member of a `Tagged` value that `node` reads, if it is a function. */
+    const taggedMemberOf = (node: Node | undefined): Option.Option<ReadonlyArray<Signature>> =>
+      Option.flatMap(chainOf(node, []), ([root, path]) =>
+        Option.flatMap(taggedValueOf(root, path), ([tagged, members]) => taggedMemberAt(tagged, members))
+      )
+
+    /** The signatures of what `callee` names: one of Effect's functions, as its `.d.ts` declares it, or a member of a `Tagged` value. */
+    const signaturesOf = (callee: Node | undefined): ReadonlyArray<Signature> =>
+      Option.match(declarationOf(callee), {
+        onSome: ([file, path]) => signaturesAt(file, path),
+        onNone: () => Option.getOrElse(taggedMemberOf(callee), () => [])
+      })
+
+    /** Whether `call` gives back a function, as the overloads of what it calls declare. */
     const callGivesFunction = (call: Node): boolean => {
       const passed = call.arguments ?? []
       return (
         !Array.some(passed, (argument) => argument.type === "SpreadElement") &&
-        Option.exists(declarationOf(call.callee), ([file, path]) =>
-          givesFunction(signaturesAt(file, path), passed.length)
-        )
+        givesFunction(signaturesOf(call.callee), passed.length)
       )
     }
 
@@ -505,8 +688,9 @@ const noPointFree = {
         }
       })
 
-    /** Whether `member`, `Module.name`, reads a function of an imported module. */
+    /** Whether `member` reads a function: `Module.name` of an imported module, or a member of a `Tagged` value. */
     const memberIsFunction = (member: Node): boolean =>
+      Option.isSome(taggedMemberOf(member)) ||
       Option.exists(memberName(member), (name) => {
         const object = member.object
         // `Match.string` and the like are patterns, which `Match.when` takes as they are.
@@ -560,14 +744,12 @@ const noPointFree = {
     const isFlow = (callee: Node | undefined): boolean =>
       Option.exists(effectNameOf(callee), ([, path]) => Option.contains(Array.last(path), "flow"))
 
-    /** Whether `call`, of one of Effect's functions, can also be made with its data first, one argument more. */
+    /** Whether what `call` calls can also be called with its data first, one argument more. */
     const hasDataFirst = (call: Node): boolean => {
       const count = (call.arguments ?? []).length + 1
-      return Option.exists(declarationOf(call.callee), ([file, path]) =>
-        Array.some(
-          signaturesAt(file, path),
-          (s) => !s.returnsFunction && s.minArguments <= count && count <= s.maxArguments
-        )
+      return Array.some(
+        signaturesOf(call.callee),
+        (s) => !s.returnsFunction && s.minArguments <= count && count <= s.maxArguments
       )
     }
 

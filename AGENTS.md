@@ -192,8 +192,12 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `pipe` and `.pipe` stay point-free. A call of one of Effect's functions is a function when its
   overloads in effect's published `.d.ts` say so: a dual called data-last
   (`Array.map(xs, String.split(","))` asks for `(s) => String.split(s, ",")`) or a curried one
-  (`String.replace(a, b)`). Without types the rule still cannot see every function (what another
-  library's call returns, say), so write lambdas whether or not it complains.
+  (`String.replace(a, b)`). So are the members of a `Schema.TaggedUnion` (or `toTaggedUnion`) or
+  `Data.taggedEnum` value that are functions, read through any chain of members:
+  `ComfySchema.RunEvent.guards.Started` asks for `(event) => ComfySchema.RunEvent.guards.Started(event)`,
+  which keeps the narrowing, and `Problem.match({...})` gives a function. Without types the rule still
+  cannot see every function (what another library's call returns, say), so write lambdas whether or
+  not it complains.
   `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
   `record[key]`, with a key from data, is followed by `??` or `?.`: on a plain object it also
   finds `Object.prototype`'s keys, so a caller's `"toString"` reads a function. Read an array by a
