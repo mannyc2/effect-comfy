@@ -171,6 +171,26 @@ export const Description = Schema.Struct({
 export type Description = typeof Description.Type
 
 /**
+ * What `DescribeTemplate` answers with, and what `TemplateTools.fields` turns
+ * into a tool's input. A description cannot be applied, since `apply` needs
+ * the workflow, so keep the `Template` to run it.
+ *
+ * **Example** (Describing a template without its workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Predicate, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.txt2img, specs, { description: "A cat in a hat" }))
+ * const description = Template.describe(template)
+ *
+ * description.description // => "A cat in a hat"
+ * description.outputs // => [{ node: "9", classType: "SaveImage", title: "Save Image" }]
+ * Predicate.hasProperty(description, "workflow") // => false
+ * ```
+ *
  * @since 0.0.0
  * @category models
  */
@@ -351,6 +371,16 @@ const offer: (choices: Choices) => string = Choices.match({
 
 /**
  * What is wrong, and what to do about it.
+ *
+ * **Example** (Explaining a name that matches no input)
+ *
+ * ```ts import.meta.vitest
+ * import { Template } from "effect-comfy/workflow"
+ *
+ * const problem = Template.Problem.cases.UnknownName.make({ name: "positive.text", closest: ["Positive.text"] })
+ *
+ * Template.describeProblem(problem) // => '"positive.text" names no input of this workflow. Did you mean "Positive.text"?'
+ * ```
  *
  * @since 0.0.0
  * @category errors
@@ -540,7 +570,6 @@ const nameIndex = (
   )
 }
 
-// What a name refers to: one parameter, or the problem with it.
 const resolve = (
   workflow: Readonly<Record<string, ApiNode>>,
   index: Readonly<Record<string, ReadonlyArray<Target>>>,
@@ -592,7 +621,6 @@ const resolve = (
   )
 }
 
-// The node's settable inputs, or the problems with the node.
 const parametersOf = (
   node: string,
   apiNode: ApiNode,
@@ -628,7 +656,6 @@ const parametersOf = (
   }
 }
 
-// Sets inputs on a copy of the workflow.
 /** Reports every input that more than one name gives a value. */
 const conflictsOf = (values: ReadonlyArray<{ readonly name: string; readonly parameter: Parameter }>): Array<Problem> =>
   Array.filterMap(Record.toEntries(Array.groupBy(values, ({ parameter }) => parameter.address)), ([target, group]) =>
@@ -662,6 +689,15 @@ const withValues = (
  * The class types a workflow uses, to know which `NodeSpec`s `make` needs.
  * Entries that are not nodes are skipped; `make` reports them.
  *
+ * **Example** (Listing the classes of a workflow, each once)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ * import { Template } from "effect-comfy/workflow"
+ *
+ * Template.classTypes(Samples.upscale) // => ["LoadImage", "ImageScaleBy", "SaveImage"]
+ * ```
+ *
  * @since 0.0.0
  * @category constructors
  */
@@ -680,6 +716,38 @@ export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
  * links to nodes the workflow does not have, nodes that feed each other in a loop,
  * and settings that name no input, a connected input, or an input another
  * name already means.
+ *
+ * **Example** (Listing a workflow's parameters and output nodes)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.upscale, specs))
+ *
+ * Array.map(template.parameters, (parameter) => parameter.address) // => ["1.image", "2.upscale_method", "2.scale_by", "2.sharpen", "3.filename_prefix", "4.filename_prefix"]
+ * Array.map(template.outputs, (output) => output.title) // => ["Big", "Small"]
+ * ```
+ *
+ * **Example** (Reporting every problem at once)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const broken = {
+ *   ...Samples.upscale,
+ *   "1": { class_type: "LoadImage", inputs: { image: "bird.png" } },
+ *   "5": { class_type: "UpscaleModelLoader", inputs: { model_name: "4x.pth" } }
+ * }
+ * const failure = Effect.runSync(Effect.flip(Template.make(broken, specs)))
+ *
+ * Array.map(failure.problems, (problem) => problem._tag) // => ["UnknownNodeClass", "UnknownChoice"]
+ * ```
  *
  * @since 0.0.0
  * @category constructors
@@ -848,6 +916,36 @@ const randomSeed = (spec: { readonly min?: number | undefined; readonly max?: nu
  * fail their checks, two names for one input, and required inputs left
  * without a value.
  *
+ * **Example** (Setting values by address, title and declared name)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.txt2img, specs, { params: { prompt: { input: "6.text" } } }))
+ * const workflow = Effect.runSync(Template.apply(template, { prompt: "a dog", "Negative.text": "dark", "3.steps": 25 }))
+ *
+ * workflow["6"]?.inputs["text"] // => "a dog"
+ * workflow["7"]?.inputs["text"] // => "dark"
+ * workflow["3"]?.inputs["steps"] // => 25
+ * ```
+ *
+ * **Example** (Reporting every bad name and value at once)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.txt2img, specs))
+ * const failure = Effect.runSync(Effect.flip(Template.apply(template, { steps: 30, "3.cfg": "high" })))
+ *
+ * Array.map(failure.problems, (problem) => problem._tag) // => ["UnknownName", "BadValue"]
+ * ```
+ *
  * @since 0.0.0
  * @category applying
  */
@@ -894,6 +992,20 @@ export const apply: (
  * Reads values typed as text, such as `--set steps=30`, by the type of the
  * input each name means (see `NodeSpec.fromText`). A name that means no
  * single input keeps its text, so `apply` reports the name.
+ *
+ * **Example** (Reading values typed on a command line)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.txt2img, specs))
+ * const values = Template.valuesFromText(template.parameters, { "3.steps": "25", "Positive.text": "007", seed: "1" })
+ *
+ * values // => { "3.steps": 25, "Positive.text": "007", seed: "1" }
+ * ```
  *
  * @since 0.0.0
  * @category applying
@@ -943,6 +1055,20 @@ const outputNode = (template: Template, name: string): Result.Result<string, Pro
  * The node ids of the output nodes named by id or by title, for running only
  * those outputs and what they depend on. It fails with every name that
  * matches no output node, or several.
+ *
+ * **Example** (Picking output nodes by title or id)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const template = Effect.runSync(Template.make(Samples.upscale, specs))
+ *
+ * Effect.runSync(Template.outputNodes(template, ["Big", "4"])) // => ["3", "4"]
+ * Effect.runSync(Effect.flip(Template.outputNodes(template, ["big"]))).problems // => [{ _tag: "UnknownOutput", name: "big", closest: ["Big"] }]
+ * ```
  *
  * @since 0.0.0
  * @category applying

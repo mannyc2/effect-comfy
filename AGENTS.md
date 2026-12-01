@@ -17,6 +17,7 @@ built on Effect 4 and published to npm as a single ESM package.
 | `oxlint` + `oxlint-tsgolint`      | 1.95.0 / 7.0.2009 | Type-aware linting                                            |
 | `oxfmt`                           | 0.80.0            | Formatting                                                    |
 | `vitest` + `@effect/vitest`       | 5.1.2 / 4.1.7     | Tests                                                         |
+| `@effect/doctest`                 | 4.1.7             | Runs the examples in the library's JSDoc as tests             |
 | `alchemy` + `@alchemy.run/github` | 2.0.0-beta.87     | Release stack                                                 |
 | `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
 | `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
@@ -34,7 +35,7 @@ bun run sources:update # move repos/effect to the pinned effect version (git sub
 bun run typecheck      # tsc -b over every package and the tests (TS 7, patched by @effect/tsgo)
 bun run lint           # oxlint (type-aware, Effect rules) + oxfmt --check
 bun run fix            # autofix lint + format
-bun run test           # vitest (not `bun test`, which is Bun's own runner)
+bun run test           # vitest, JSDoc examples included (not `bun test`, which is Bun's own runner)
 bun run build          # emit each package's dist/ from its src/
 bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
 bun run fixtures:update # record a clean ComfyUI in Docker into test/fixtures/comfyui (docs/fixtures.md)
@@ -55,7 +56,9 @@ package.json         private workspace root: scripts, pinned dev tools, `workspa
 tsconfig.base.json   shared compiler options (composite; each project emits to its own dist/)
 tsconfig.json        project references: every package, plus tsconfig.tests.json (`tsc -b`)
 tsconfig.tests.json  tests, scripts and root config files (no emit)
-vitest.config.ts     one vitest project per package or app (each has its own vitest.config.ts)
+vitest.config.ts     one vitest project per package or app (each has its own vitest.config.ts),
+                     one for examples/, one for the library's JSDoc examples
+                     (packages/effect-comfy/vitest.docs.config.ts) and one for scripts/**/*.test.ts
 packages/
   effect-comfy/      the library, published to npm as `effect-comfy`
     src/             public modules, one namespace per file (PascalCase, Effect style)
@@ -96,7 +99,8 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
   `effect/rpc` is `src/rpc/index.ts`. Private code of one subpath lives in its own `internal/`.
 - Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it;
   `graph` and the root (the client) use `workflow`; `cli`, `mcp` and `testing` sit on top. No
-  other code in `src/` imports `testing`. Apps import a package by its entry points
+  other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
+  use `effect-comfy/testing`. Apps import a package by its entry points
   (`effect-comfy/workflow`), never by a path into it.
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 - Each public module carries JSDoc with `@since` and `@category`.
@@ -156,6 +160,19 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `Effect.serviceOption`, so the provided layers are the configuration.
 - **Errors that describe themselves.** Every failure a caller can cause is a tagged error that
   carries what the caller needs to act on it.
+
+## Comments and examples
+
+- A comment says what the code cannot: why it is so, what ComfyUI or the editor does, what an
+  edge case gives. Do not write one that repeats a declaration's name and type in words; name the
+  declaration better, or label a tuple's elements (`readonly [name: string, value: unknown]`).
+- Public functions carry examples the way Effect's do: a `**Example** (What it shows)` heading over
+  a fence marked `ts import.meta.vitest`, importing effect-comfy by its entry points. Each fence is a
+  test (`@effect/doctest`, in the `effect-comfy:docs` project), and a trailing `// => value`
+  asserts the expression before it. Lint does not read examples, so, like Effect's own, they run
+  effects directly (`Effect.runSync`, `await Effect.runPromise`) and may use plain globals.
+  Examples run but are not type-checked, so keep them short.
+  As in Effect, models, schemas, errors and layers rarely need one.
 
 ## Lint and type rules
 

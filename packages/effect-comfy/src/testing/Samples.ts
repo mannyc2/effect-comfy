@@ -595,6 +595,16 @@ const ascii = (text: string) => new TextEncoder().encode(text)
  * One PNG chunk: its length, type and data, and a CRC of zeros, which
  * `PngMetadata` does not check.
  *
+ * **Example** (A chunk of one byte)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ *
+ * const ascii = (text: string) => new TextEncoder().encode(text)
+ *
+ * Samples.pngChunk("tEXt", ascii("a")) // => new Uint8Array([0, 0, 0, 1, ...ascii("tEXt"), ...ascii("a"), 0, 0, 0, 0])
+ * ```
+ *
  * @since 0.0.0
  * @category png files
  */
@@ -609,6 +619,14 @@ export const pngChunk = (type: string, data: Uint8Array): Uint8Array => {
 /**
  * A `tEXt` chunk, as ComfyUI's SaveImage writes its `prompt` and `workflow`.
  *
+ * **Example** (A keyword and its value, split by a NUL byte)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ *
+ * Samples.pngText("prompt", "{}") // => Samples.pngChunk("tEXt", new TextEncoder().encode("prompt\0{}"))
+ * ```
+ *
  * @since 0.0.0
  * @category png files
  */
@@ -616,6 +634,18 @@ export const pngText = (keyword: string, value: string): Uint8Array => pngChunk(
 
 /**
  * A PNG file: the signature, the chunks given, and `IEND`.
+ *
+ * **Example** (A PNG of one text chunk)
+ *
+ * ```ts import.meta.vitest
+ * import { Samples } from "effect-comfy/testing"
+ *
+ * const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+ * const text = Samples.pngText("prompt", "{}")
+ * const end = Samples.pngChunk("IEND", new Uint8Array())
+ *
+ * Samples.png(text) // => new Uint8Array([...signature, ...text, ...end])
+ * ```
  *
  * @since 0.0.0
  * @category png files

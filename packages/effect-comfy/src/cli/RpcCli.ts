@@ -342,6 +342,30 @@ export interface Options<Rpcs extends Rpc.Any, E, EH, RH> {
  * One command per procedure in `expose`, calling them through `client`. Use
  * this to put the derived commands beside hand-written ones under one root.
  *
+ * **Example** (Putting derived commands beside a hand-written one)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { Command } from "effect/cli"
+ * import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+ * import { RpcCli } from "effect-comfy/cli"
+ *
+ * class Greeter extends RpcGroup.make(
+ *   Rpc.make("Greet", { payload: { name: Schema.String }, success: Schema.String })
+ * ) {}
+ *
+ * const names = Effect.gen(function* () {
+ *   const client = yield* RpcTest.makeClient(Greeter, { flatten: true })
+ *   const derived = RpcCli.subcommands(Greeter, { client, expose: ["Greet"] })
+ *   const cli = Command.make("studio").pipe(Command.withSubcommands([Command.make("paint"), ...derived]))
+ *   return Array.flatMap(cli.subcommands, (group) => Array.map(group.commands, (command) => command.name))
+ * })
+ *
+ * const handlers = Greeter.toLayer({ Greet: ({ name }) => Effect.succeed(`Hello, ${name}`) })
+ *
+ * Effect.runSync(names.pipe(Effect.scoped, Effect.provide(handlers))) // => ["paint", "greet"]
+ * ```
+ *
  * @since 0.0.0
  * @category constructors
  */
@@ -378,6 +402,33 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
 /**
  * Builds a command with one subcommand per procedure in `expose`, calling them
  * through `client`.
+ *
+ * **Example** (A command-line program for an RPC group)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeServices } from "@effect/platform-node"
+ * import { Effect, Layer, Schema } from "effect"
+ * import { Tool } from "effect/ai"
+ * import { Command } from "effect/cli"
+ * import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+ * import { TestConsole } from "effect/testing"
+ * import { RpcCli } from "effect-comfy/cli"
+ *
+ * const Greet = Rpc.make("Greet", { payload: { name: Schema.String }, success: Schema.String })
+ * class Greeter extends RpcGroup.make(Greet.annotate(Tool.Readonly, true)) {}
+ *
+ * const program = Effect.gen(function* () {
+ *   const client = yield* RpcTest.makeClient(Greeter, { flatten: true })
+ *   const cli = RpcCli.make(Greeter, { name: "greeter", client, expose: ["Greet"] })
+ *   yield* Command.runWith(cli, { version: "1.0.0" })(["greet", "--name", "Ada"])
+ *   return yield* TestConsole.logLines
+ * })
+ *
+ * const handlers = Greeter.toLayer({ Greet: ({ name }) => Effect.succeed(`Hello, ${name}`) })
+ * const Env = Layer.mergeAll(handlers, NodeServices.layer, TestConsole.layer)
+ *
+ * await Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(Env))) // => ['"Hello, Ada"']
+ * ```
  *
  * @since 0.0.0
  * @category constructors

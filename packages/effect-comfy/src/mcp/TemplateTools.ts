@@ -64,7 +64,6 @@ export type DescribeError =
   | ComfyError.WorkflowNotFound
   | ComfyError.ComfyRequestError
 
-// What `RunTemplate` can fail with.
 const Failure = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
 const Success = streamSummary(ComfySchema.RunEvent)
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
@@ -90,6 +89,24 @@ const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
 /**
  * The input fields of a template's tool: the declared names when its
  * settings declare any, otherwise every settable input.
+ *
+ * **Example** (The fields of a template, with and without declared names)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Record, Schema } from "effect"
+ * import { TemplateTools } from "effect-comfy/mcp"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec, Template } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const declared = Effect.runSync(
+ *   Template.make(Samples.txt2img, specs, { params: { prompt: { input: "Positive.text" } } })
+ * )
+ * const undeclared = Effect.runSync(Template.make(Samples.txt2img, specs))
+ *
+ * Record.keys(TemplateTools.fields(Template.describe(declared))) // => ["prompt"]
+ * Record.has(TemplateTools.fields(Template.describe(undeclared)), "KSampler.steps") // => true
+ * ```
  *
  * @since 0.0.0
  * @category tools
