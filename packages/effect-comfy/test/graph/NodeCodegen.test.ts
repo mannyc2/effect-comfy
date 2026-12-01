@@ -211,6 +211,47 @@ export const Doc = Graph.node("Doc", {`
     })
   )
 
+  it.effect("reads back hashes a formatter rewrote with single quotes and trailing commas", () =>
+    Effect.gen(function* () {
+      const generated = NodeCodegen.generate({
+        ...(yield* specs),
+        "Image Save|pysssss": spec("Image Save|pysssss"),
+        'it\'s "quoted"': spec('it\'s "quoted"')
+      })
+      // What a formatter set to single quotes writes: a single quote inside a
+      // key is escaped, a double quote is not.
+      const singleQuoted = String.replaceAll(
+        `'it's \\"quoted\\"'`,
+        `'it\\'s "quoted"'`
+      )(String.replaceAll(/"((?:[^"\\]|\\.)*)"/g, "'$1'")(generated.source))
+      assert.include(singleQuoted, `'it\\'s "quoted"': '`)
+      assert.notInclude(singleQuoted, '"0')
+      const trailing = String.replaceAll(/('[0-9a-f]{8}')\n/g, "$1,\n")(singleQuoted)
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(singleQuoted), Option.some(generated.hashes))
+      assert.deepStrictEqual(NodeCodegen.recordedHashes(trailing), Option.some(generated.hashes))
+    })
+  )
+
+  it("gives up on a hashes block with no commas and no end, rather than backtracking for ever", () => {
+    // Each entry could share the spaces before it with the one before; the
+    // old pattern tried every split, which for 16 entries ran for minutes.
+    const entries = Array.map(Array.range(1, 5000), (n) => `Node${n}: "0123abcd"`)
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(`hashes: { ${Array.join(entries, "   ")}`), Option.none())
+    assert.deepStrictEqual(
+      Option.map(NodeCodegen.recordedHashes(`hashes: { ${Array.join(entries, ",\n")} }`), (hashes) =>
+        Record.size(hashes)
+      ),
+      Option.some(5000)
+    )
+  })
+
+  it("names the file whose hashes it cannot read", () => {
+    assert.strictEqual(
+      new NodeCodegen.Unreadable({ file: "nodes.ts" }).message,
+      "cannot find the hashes in nodes.ts; run comfy codegen to write it again"
+    )
+  })
+
   it("tells which classes changed, were added and were removed", () => {
     const drift = NodeCodegen.drift(
       { A: "00000001", B: "00000002", C: "00000003" },

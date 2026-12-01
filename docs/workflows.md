@@ -477,8 +477,10 @@ The generated file ends with `generatedFrom`: `comfyui_version` from `/system_st
 class, a hash of the declaration it generated. Since a file class's choices are not in the
 declaration, a new model on the server changes no hash. `comfy codegen --check` regenerates and
 fails with `Outdated`, naming the classes that changed, are new on the server and are gone from
-it, for CI. At run time a mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check,
-naming the node and input, so the generated types never become the only check.
+it, for CI. A formatter may change the hashes' quotes, whitespace and trailing commas; a file
+whose hashes cannot be read at all fails with `Unreadable` instead. At run time a mismatch shows
+up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input, so the
+generated types never become the only check.
 
 ### Not built yet: `effect-comfy/nodes`
 

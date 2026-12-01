@@ -375,6 +375,25 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("codegen --check says when a file has no hashes it can read, rather than calling every class new", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "nodes.ts": "export const KSampler = 1\n" })
+      const out = file("nodes.ts")
+      const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--check"]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.strictEqual(
+        Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")),
+        `cannot find the hashes in ${out}; run comfy codegen to write it again`
+      )
+
+      // A formatter that writes single quotes leaves a file --check still reads.
+      yield* comfy(["codegen", "--out", out])
+      yield* fs.writeFileString(out, String.replaceAll('"', "'")(yield* fs.readFileString(out)))
+      yield* comfy(["codegen", "--out", out, "--check"])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("codegen and convert read a node list saved with get-object-info, and call no server", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

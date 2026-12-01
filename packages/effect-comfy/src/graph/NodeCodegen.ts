@@ -293,16 +293,44 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // Checking
 // -----------------------------------------------------------------------------
 
-// A key is an identifier, a string, or `["__proto__"]`, as Codegen.propertyKey writes them.
-// Global so the last block is the one read: a doc comment above could quote one.
-const hashesBlock =
-  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/gu
-const hashEntry = /\[?("(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"([0-9a-f]{8})"/gu
+// A key as Codegen.propertyKey writes it (an identifier, a string, or
+// `["__proto__"]`), in either quote style, since a formatter may switch them.
+const keyPattern = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[$\u200C\u200D\p{ID_Continue}]+/u.source
+const hashPattern = /"[0-9a-f]{8}"|'[0-9a-f]{8}'/u.source
+// Each entry ends with its hash's closing quote, and whitespace between two
+// entries belongs to the one `\s*` before or after the comma, so a block that
+// is not closed fails in time linear in its length.
+const entry = `\\[?(?:${keyPattern})\\]?\\s*:\\s*(?:${hashPattern})`
+// Global so the last block is the one read (a doc comment above could quote
+// one): `String.matchAll` needs the flag, and clones the regex, so no
+// `lastIndex` is shared between calls.
+const hashesBlock = new RegExp(`hashes\\s*:\\s*\\{\\s*((?:${entry}\\s*,\\s*)*(?:${entry}\\s*)?)\\}`, "gu")
+const hashEntry = new RegExp(`\\[?(${keyPattern})\\]?\\s*:\\s*(${hashPattern})`, "gu")
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
 
+// A single-quoted key as the same text in double quotes, which JSON reads:
+// `\'` needs no escape there, and a bare `"` does.
+const doubleQuoted = (quoted: string): string =>
+  `"${Array.join(
+    Array.map(Array.fromIterable(String.matchAll(/\\[\s\S]|[^\\]+/gu)(String.slice(1, -1)(quoted))), ([part]) =>
+      part === "\\'" ? "'" : String.startsWith("\\")(part) ? part : String.replaceAll('"', '\\"')(part)
+    ),
+    ""
+  )}"`
+
+// A quoted key's text, or the key as written when it is not quoted or does not
+// read as a string.
+const keyText = (written: string): string =>
+  String.startsWith('"')(written)
+    ? Option.getOrElse(decodeQuoted(written), () => written)
+    : String.startsWith("'")(written)
+      ? Option.getOrElse(decodeQuoted(doubleQuoted(written)), () => written)
+      : written
+
 /**
- * The hashes a generated module records, or `None` when it records none.
- * Reformatting the module does not change them.
+ * The hashes a generated module records, or `None` when it records none or
+ * they cannot be read. A formatter may change the quotes (single or double),
+ * the whitespace and the trailing commas; the hashes still read the same.
  *
  * @since 0.0.0
  * @category checking
@@ -310,9 +338,9 @@ const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
 export const recordedHashes = (source: string): Option.Option<Record<string, string>> =>
   Option.map(Array.last(Array.fromIterable(String.matchAll(hashesBlock)(source))), ([, body = ""]) =>
     Record.fromEntries(
-      Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, key = "", hash = ""]) => [
-        String.startsWith('"')(key) ? Option.getOrElse(decodeQuoted(key), () => key) : key,
-        hash
+      Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, written = "", quotedHash = ""]) => [
+        keyText(written),
+        String.slice(1, -1)(quotedHash)
       ])
     )
   )
@@ -380,6 +408,25 @@ export class Outdated extends Schema.TaggedError<Outdated, { readonly brand: uni
       Array.map(parts, ([label, names]) => `${label}: ${Array.join(names, ", ")}`),
       "; "
     )}); run comfy codegen again`
+  }
+}
+
+/**
+ * A file has no hashes `recordedHashes` can read, so it cannot be compared
+ * with a server's node classes: it was not written by `comfy codegen`, or was
+ * edited by hand.
+ *
+ * @since 0.0.0
+ * @category errors
+ */
+export class Unreadable extends Schema.TaggedError<Unreadable, { readonly brand: unique symbol }>()("Unreadable", {
+  file: Schema.String
+}) {
+  /**
+   * @since 0.0.0
+   */
+  override get message(): string {
+    return `cannot find the hashes in ${this.file}; run comfy codegen to write it again`
   }
 }
 

@@ -67,10 +67,11 @@ export const codegen: Subcommand<
         return yield* Console.error(`wrote ${classes} node classes to ${input.out}`)
       }
       const recorded = NodeCodegen.recordedHashes(yield* fs.readFileString(input.out))
-      const changes = NodeCodegen.drift(
-        Option.getOrElse(recorded, () => ({})),
-        generated.hashes
-      )
+      if (Option.isNone(recorded)) {
+        yield* Console.error(new NodeCodegen.Unreadable({ file: input.out }).message)
+        return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+      }
+      const changes = NodeCodegen.drift(recorded.value, generated.hashes)
       if (!NodeCodegen.isUpToDate(changes)) {
         const outdated = new NodeCodegen.Outdated({ file: input.out, ...changes })
         yield* Console.error(outdated.message)
