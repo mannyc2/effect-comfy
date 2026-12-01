@@ -23,7 +23,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, Predicate, Record, Schema, String } from "effect"
+import { Array, Codegen, Option, Order, Predicate, Record, Schema, String, Tuple } from "effect"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
@@ -303,13 +303,18 @@ const hashPattern = /"[0-9a-f]{8}"|'[0-9a-f]{8}'/u.source
 const entry = `\\[?(?:${keyPattern})\\]?\\s*:\\s*(?:${hashPattern})`
 // Global so the last block is the one read (a doc comment above could quote
 // one): `String.matchAll` needs the flag, and clones the regex, so no
-// `lastIndex` is shared between calls.
-const hashesBlock = new RegExp(`hashes\\s*:\\s*\\{\\s*((?:${entry}\\s*,\\s*)*(?:${entry}\\s*)?)\\}`, "gu")
+// `lastIndex` is shared between calls. The lookbehind keeps a longer name
+// such as `prehashes` from reading as the block.
+const hashesBlock = new RegExp(
+  `(?<![$\\u200C\\u200D\\p{ID_Continue}])hashes\\s*:\\s*\\{\\s*((?:${entry}\\s*,\\s*)*(?:${entry}\\s*)?)\\}`,
+  "gu"
+)
 const hashEntry = new RegExp(`\\[?(${keyPattern})\\]?\\s*:\\s*(${hashPattern})`, "gu")
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
 
-// A single-quoted key as the same text in double quotes, which JSON reads:
-// `\'` needs no escape there, and a bare `"` does.
+// A quoted key as the same text in double quotes, which JSON reads: `\'`
+// needs no escape there, and a bare `"` does. A double-quoted key has no bare
+// `"`, so it comes back as written, less any `\'`.
 const doubleQuoted = (quoted: string): string =>
   `"${Array.join(
     Array.map(Array.fromIterable(String.matchAll(/\\[\s\S]|[^\\]+/gu)(String.slice(1, -1)(quoted))), ([part]) =>
@@ -318,30 +323,33 @@ const doubleQuoted = (quoted: string): string =>
     ""
   )}"`
 
-// A quoted key's text, or the key as written when it is not quoted or does not
-// read as a string.
-const keyText = (written: string): string =>
-  String.startsWith('"')(written)
-    ? Option.getOrElse(decodeQuoted(written), () => written)
-    : String.startsWith("'")(written)
-      ? Option.getOrElse(decodeQuoted(doubleQuoted(written)), () => written)
-      : written
+// A key's text: an identifier as written, a quoted key decoded, or `None` for
+// a quoted key JSON cannot read (`\x41`, `\u{1F600}`), since its text is then
+// unknown.
+const keyText = (written: string): Option.Option<string> =>
+  String.startsWith('"')(written) || String.startsWith("'")(written)
+    ? decodeQuoted(doubleQuoted(written))
+    : Option.some(written)
 
 /**
  * The hashes a generated module records, or `None` when it records none or
- * they cannot be read. A formatter may change the quotes (single or double),
- * the whitespace and the trailing commas; the hashes still read the same.
+ * they cannot be read, including when a quoted key uses an escape JSON does
+ * not have (`\x41`), since that key's text is then unknown. A formatter may
+ * change the quotes (single or double), the whitespace and the trailing
+ * commas; the hashes still read the same.
  *
  * @since 0.0.0
  * @category checking
  */
 export const recordedHashes = (source: string): Option.Option<Record<string, string>> =>
-  Option.map(Array.last(Array.fromIterable(String.matchAll(hashesBlock)(source))), ([, body = ""]) =>
-    Record.fromEntries(
-      Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, written = "", quotedHash = ""]) => [
-        keyText(written),
-        String.slice(1, -1)(quotedHash)
-      ])
+  Option.flatMap(Array.last(Array.fromIterable(String.matchAll(hashesBlock)(source))), ([, body = ""]) =>
+    Option.map(
+      Option.all(
+        Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, written = "", quotedHash = ""]) =>
+          Option.map(keyText(written), (key) => Tuple.make(key, String.slice(1, -1)(quotedHash)))
+        )
+      ),
+      (entries) => Record.fromEntries(entries)
     )
   )
 

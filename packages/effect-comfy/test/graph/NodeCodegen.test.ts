@@ -229,14 +229,41 @@ export const Doc = Graph.node("Doc", {`
       const trailing = String.replaceAll(/('[0-9a-f]{8}')\n/g, "$1,\n")(singleQuoted)
       assert.deepStrictEqual(NodeCodegen.recordedHashes(singleQuoted), Option.some(generated.hashes))
       assert.deepStrictEqual(NodeCodegen.recordedHashes(trailing), Option.some(generated.hashes))
+      // `\'` is valid JavaScript in either quote style, though JSON has no such escape.
+      assert.deepStrictEqual(
+        NodeCodegen.recordedHashes(`hashes: { "a\\'b": "0123abcd", 'c\\'d': '89abcdef' }`),
+        Option.some({ "a'b": "0123abcd", "c'd": "89abcdef" })
+      )
     })
   )
 
-  it("gives up on a hashes block with no commas and no end, rather than backtracking for ever", () => {
+  it("gives up on a quoted key JSON cannot decode, rather than keeping it with its quotes", () => {
+    for (const key of [`'a\\x41'`, `"a\\x41"`, `'\\u{1F600}'`]) {
+      assert.deepStrictEqual(
+        NodeCodegen.recordedHashes(`hashes: { Fine: "00000001", ${key}: "0123abcd" }`),
+        Option.none(),
+        key
+      )
+    }
+  })
+
+  it("reads only a property named hashes, not one that ends with it", () => {
+    const real = `hashes: { A: "00000001" }`
+    for (const name of ["prehashes", "$hashes", "_hashes", "x\u200Dhashes"]) {
+      assert.deepStrictEqual(
+        NodeCodegen.recordedHashes(`${real}\n${name}: { B: "00000002" }`),
+        Option.some({ A: "00000001" }),
+        name
+      )
+    }
+  })
+
+  it("gives up on a hashes block with no commas, closed or not, rather than backtracking for ever", () => {
     // Each entry could share the spaces before it with the one before; the
     // old pattern tried every split, which for 16 entries ran for minutes.
     const entries = Array.map(Array.range(1, 5000), (n) => `Node${n}: "0123abcd"`)
     assert.deepStrictEqual(NodeCodegen.recordedHashes(`hashes: { ${Array.join(entries, "   ")}`), Option.none())
+    assert.deepStrictEqual(NodeCodegen.recordedHashes(`hashes: { ${Array.join(entries, "   ")} }`), Option.none())
     assert.deepStrictEqual(
       Option.map(NodeCodegen.recordedHashes(`hashes: { ${Array.join(entries, ",\n")} }`), (hashes) =>
         Record.size(hashes)
