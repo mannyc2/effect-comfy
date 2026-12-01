@@ -78,3 +78,26 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     }
   ]
 })
+
+tester.run("record-get", plugin.rules["record-get"], {
+  valid: [
+    'import { Record } from "effect"\nRecord.get(specs, classType)',
+    // Keys the code spells out or computes.
+    'inputs["seed"] ?? 0',
+    "row[0]?.name",
+    "row[i - 1] ?? 0",
+    "row[row.length] ?? 0",
+    "row[-1] ?? 0",
+    "inputs[`seed`] ?? 0",
+    // A lookup with no fallback or optional step is left to other checks.
+    "const value = inputs[name]",
+    "specs[name].outputNode"
+  ],
+  invalid: [
+    { code: "specs[apiNode.class_type]?.outputNode", errors: [{ message: /Record\.get/ }] },
+    { code: "workflow[node] ?? {}", errors: [{ message: /Object\.prototype/ }] },
+    { code: "handlers[tag]?.(payload)", errors: [{ message: /Record\.get/ }] },
+    { code: "texts[`${prefix}.text`] ?? ''", errors: [{ message: /Record\.get/ }] },
+    { code: "index[name]?.[0]", errors: [{ message: /Record\.get/ }] }
+  ]
+})

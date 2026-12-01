@@ -271,6 +271,12 @@
         "effecttsgo/global-console": "off",
         "effecttsgo/async-function": "off"
       }
+    },
+    {
+      "files": ["packages/*/src/**", "apps/*/src/**"],
+      "rules": {
+        "effect-comfy/record-get": "error"
+      }
     }
   ]
 }
