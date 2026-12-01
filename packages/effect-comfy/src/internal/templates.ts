@@ -33,11 +33,13 @@ export class Templates extends Context.Service<
   {
     /**
      * A workflow in the editor's format is converted, and carries its own
-     * settings, used when the call gives none.
+     * settings, used when the call gives none. `options` say what a run will
+     * replace, such as the inputs it uploads files for.
      */
     readonly load: (
       source: TemplateSource,
-      settings: Template.Settings | undefined
+      settings: Template.Settings | undefined,
+      options?: Template.MakeOptions
     ) => Effect.Effect<Template.Template, LoadError>
     readonly run: (
       payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>
@@ -100,11 +102,12 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
 
     const load = Effect.fn("Templates.load")(function* (
       source: TemplateSource,
-      settings: Template.Settings | undefined
+      settings: Template.Settings | undefined,
+      options?: Template.MakeOptions
     ): Effect.fn.Return<Template.Template, LoadError> {
       const workflow = yield* fetchSource(source)
       if (!EditorWorkflow.isEditorFormat(workflow)) {
-        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings)
+        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings, options)
       }
       const editor = yield* EditorWorkflow.decode(workflow)
       const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
@@ -112,15 +115,17 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes)
       )
       const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))
-      return yield* Template.make(converted, specs, own)
+      return yield* Template.make(converted, specs, own, options)
     })
 
     const run = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const template = yield* load(payload.source, payload.settings)
-          const params = payload.params ?? {}
           const uploads = payload.uploads ?? {}
+          // An input given a file need not hold one the server has: the
+          // workflow may come from a server that had another image.
+          const template = yield* load(payload.source, payload.settings, { uploading: Record.keys(uploads) })
+          const params = payload.params ?? {}
           const outputs =
             payload.outputs === undefined ? undefined : yield* Template.outputNodes(template, payload.outputs)
           // Check every value before any file reaches the server, with the

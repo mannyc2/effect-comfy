@@ -377,8 +377,10 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
   .annotate(Tool.Readonly, true)
 
 /**
- * Set a template's values, upload its files, then run it as `Run` does. The
- * files are uploaded only when the workflow is queued: a retry whose
+ * Set a template's values, upload its files, then run it as `Run` does. An
+ * input given a file is not checked against the files the server has, so a
+ * workflow saved where it held another image runs once one is uploaded for
+ * it. The files are uploaded only when the workflow is queued: a retry whose
  * `promptId` ComfyUI already has uploads nothing again, unless that prompt
  * was interrupted and is queued again.
  *

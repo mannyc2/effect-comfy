@@ -1363,6 +1363,30 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("runs a workflow whose image the server lacks when a file is uploaded for it", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      // Saved on another server, which had bird.png.
+      const elsewhere = {
+        ...upscale,
+        "1": { class_type: "LoadImage", inputs: { image: "bird.png" }, _meta: { title: "Photo" } }
+      }
+      const events = yield* Stream.runCollect(
+        comfy("RunTemplate", {
+          source: inline(elsewhere),
+          uploads: { "Photo.image": { filename: "bird.png", bytes: new Uint8Array([1, 2, 3]) } }
+        })
+      )
+      assert.strictEqual(tags(events).at(-1), "Succeeded")
+      assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "bird.png")
+      const problems = yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source: inline(elsewhere) })))
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["1.image"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("uploads nothing again when retried with the id of a prompt ComfyUI has", () =>
     Effect.gen(function* () {
       const comfy = yield* client

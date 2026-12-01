@@ -524,6 +524,10 @@ const nameIndex = (
   )
 }
 
+// Whether the input takes an uploaded file, such as LoadImage's `image`.
+const takesUpload = (parameter: Parameter): boolean =>
+  NodeSpec.InputSpec.guards.Combo(parameter.spec) && parameter.spec.upload !== undefined
+
 // What a name refers to: one parameter, or the problem with it.
 const resolve = (
   workflow: Readonly<Record<string, ApiNode>>,
@@ -655,6 +659,23 @@ export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
   )
 
 /**
+ * How `make` reads a workflow for one run.
+ *
+ * - `uploading`: names of the inputs a file will be uploaded for, as
+ *   `ApplyOptions.uploaded` names them. Their values in the workflow, and
+ *   their declared defaults, are not checked against the server's choices:
+ *   the upload replaces them, so a workflow saved on a server that had
+ *   another image still runs. Names that mean no input taking uploads are
+ *   left for `apply` to report.
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export interface MakeOptions {
+  readonly uploading?: ReadonlyArray<string> | undefined
+}
+
+/**
  * Checks a workflow against the node classes in `specs` and lists its
  * parameters and output nodes.
  *
@@ -671,8 +692,9 @@ export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
 export const make: (
   workflow: ApiWorkflow,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
-  settings?: Settings
-) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings) {
+  settings?: Settings,
+  options?: MakeOptions
+) => Effect.Effect<Template, TemplateInvalid> = Effect.fnUntraced(function* (workflow, specs, settings, options) {
   if (Format.isEditorFormat(workflow)) {
     return yield* new TemplateInvalid({ problems: [Problem.cases.EditorFormat.make({})] })
   }
@@ -709,9 +731,26 @@ export const make: (
   ]
   const found = Array.flatMap(read, ({ parameters }) => parameters)
   const index = nameIndex(nodes, found)
+  // The inputs uploads will set, by any name `apply` takes, a declared one too.
+  const replaced = Array.filterMap(options?.uploading ?? [], (name) => {
+    const declaration = Record.get(settings?.params ?? {}, name)
+    const meant = resolve(
+      nodes,
+      index,
+      found,
+      Option.match(declaration, { onNone: () => name, onSome: ({ input }) => input })
+    )
+    return Result.isSuccess(meant) && takesUpload(meant.success)
+      ? Result.succeed(meant.success.address)
+      : Result.failVoid
+  })
+  // A value an upload replaces is not checked: the server need not have it.
+  const check = (parameter: Parameter, name: string, value: unknown) =>
+    Array.contains(replaced, parameter.address) ? Result.succeed(value) : decodeValue(parameter, name, value)
 
   // Each declared name must mean exactly one settable input, must not
-  // already mean another one, and its default must pass the input's checks.
+  // already mean another one, and its default must pass the input's checks
+  // unless an upload replaces it.
   const declared = Array.map(Record.toEntries(settings?.params ?? {}), ([name, declaration]) =>
     Result.flatMap(resolve(nodes, index, found, declaration.input), (parameter) => {
       const others = Array.filterMap(
@@ -722,7 +761,7 @@ export const make: (
         return Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: [parameter.address, ...others] }))
       }
       const defaultValue = Predicate.hasProperty(declaration, "default")
-        ? Result.map(decodeValue(parameter, name, declaration.default), (value) => Option.some(value))
+        ? Result.map(check(parameter, name, declaration.default), (value) => Option.some(value))
         : Result.succeed(Option.none<unknown>())
       return Result.map(defaultValue, (value) => ({ name, declaration, parameter, value }))
     })
@@ -758,7 +797,7 @@ export const make: (
   const badValues = Array.filterMap(found, (parameter) =>
     Predicate.isUndefined(parameter.value) || Option.isSome(defaultOf(parameter))
       ? Result.failVoid
-      : Result.flip(decodeValue(parameter, parameter.address, parameter.value))
+      : Result.flip(check(parameter, parameter.address, parameter.value))
   )
   yield* failIfAny([
     ...malformed,
@@ -804,9 +843,6 @@ export interface ApplyOptions {
   readonly randomizeSeeds?: boolean | undefined
   readonly uploaded?: Readonly<Record<string, string>> | undefined
 }
-
-const takesUpload = (parameter: Parameter): boolean =>
-  NodeSpec.InputSpec.guards.Combo(parameter.spec) && parameter.spec.upload !== undefined
 
 // A seed is an integer input with a "control after generate" widget.
 const seedSpec = (parameter: Parameter) =>
