@@ -104,9 +104,8 @@ export const layer = (
   Layer.effect(
     DevTools,
     Effect.gen(function* () {
-      const http = HttpClient.mapRequest(
-        HttpClient.filterStatusOk(yield* HttpClient.HttpClient),
-        HttpClientRequest.prependUrl(trimSlash(endpoint.href))
+      const http = HttpClient.mapRequest(HttpClient.filterStatusOk(yield* HttpClient.HttpClient), (request) =>
+        HttpClientRequest.prependUrl(request, trimSlash(endpoint.href))
       )
       const constructor = yield* Socket.WebSocketConstructor
       const version = yield* http.get("/json/version").pipe(

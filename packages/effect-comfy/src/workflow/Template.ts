@@ -432,7 +432,10 @@ export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid, { reado
    * @since 0.0.0
    */
   override get message(): string {
-    return Array.join(Array.map(this.problems, describeProblem), "\n")
+    return Array.join(
+      Array.map(this.problems, (problem) => describeProblem(problem)),
+      "\n"
+    )
   }
 }
 

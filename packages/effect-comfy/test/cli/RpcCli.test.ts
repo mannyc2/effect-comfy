@@ -69,10 +69,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   it.effect("runs a procedure that can change data only with --yes", () =>
     Effect.gen(function* () {
       const { posts } = yield* FakeComfy.Fake
-      const interrupts = Effect.map(
-        Ref.get(posts),
-        Array.filter((post) => post.path === "/interrupt")
-      )
+      const interrupts = Effect.map(Ref.get(posts), (all) => Array.filter(all, (post) => post.path === "/interrupt"))
       const error = yield* runCli(["interrupt"], ["Interrupt"]).pipe(Effect.flip)
       assert.instanceOf(error, RpcCli.ConfirmationRequired)
       assert.strictEqual(

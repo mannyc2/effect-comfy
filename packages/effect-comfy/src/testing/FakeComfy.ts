@@ -646,7 +646,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("executing", { node: "9", display_node: "9", prompt_id: promptId })
       yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
       yield* record("execution_success", { prompt_id: promptId, timestamp })
-      yield* Ref.update(state.succeeded, HashSet.add(key))
+      yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
       yield* finish({ "9": output }, succeededStatus)
     })
 
@@ -1122,7 +1122,7 @@ const Routes = Layer.mergeAll(
         return empty(400)
       }
       const body = yield* Effect.orDie(requestJson)
-      yield* Ref.update((yield* Fake).files, Record.set(path.success, body))
+      yield* Ref.update((yield* Fake).files, (saved) => Record.set(saved, path.success, body))
       return json((yield* fullInfo) ? fileInfo(path.success) : path.success)
     })
   ),
@@ -1176,7 +1176,7 @@ const Routes = Layer.mergeAll(
       if (isFolder(yield* userData, path.success)) {
         return serverError
       }
-      yield* Ref.update((yield* Fake).files, Record.remove(path.success))
+      yield* Ref.update((yield* Fake).files, (saved) => Record.remove(saved, path.success))
       return HttpServerResponse.empty({ status: 204 })
     })
   ),

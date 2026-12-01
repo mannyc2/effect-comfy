@@ -232,7 +232,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* comfy(["run", file, "--out", directory])
       const events = yield* Effect.forEach(yield* stdoutLines, (line) => parseEvent(line))
       assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(events.at(-1)))
-      assert.isTrue(Array.some(events, ComfySchema.RunEvent.guards.Progress))
+      assert.isTrue(Array.some(events, (event) => ComfySchema.RunEvent.guards.Progress(event)))
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const saved = path.join(directory, FakeComfy.outputImage.filename)

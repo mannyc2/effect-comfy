@@ -5,7 +5,7 @@ import { objectInfo, txt2img, upscale } from "../../src/testing/Samples.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
 const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))(objectInfo).pipe(
-  Effect.map(NodeSpec.fromObjectInfo),
+  Effect.map((definitions) => NodeSpec.fromObjectInfo(definitions)),
   Effect.orDie
 )
 
