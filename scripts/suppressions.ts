@@ -9,42 +9,12 @@
  *   node scripts/suppressions.ts [--write]
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Array, Console, Effect, FileSystem, Option, Order, Path, Result, Stdio, String } from "effect"
+import { Array, Console, Effect, FileSystem, Order, Path, Result, Stdio, String } from "effect"
+import { type Suppression, suppressionsOf } from "./suppressions/parse.ts"
 
 const LEDGER = "docs/suppressions.md"
 const ROOTS = ["packages", "apps", "examples", "scripts"]
 const SKIP = ["node_modules", "dist", "fixtures"]
-
-// A comment that starts with a directive; the rest of the line is its rules and reason.
-const DIRECTIVE = /^\s*(?:\/\/|\/\*)\s*(oxlint-disable(?:-next-line|-line)?|@ts-expect-error)\b(.*)$/u
-
-interface Suppression {
-  readonly file: string
-  // Where it is, for the error; the ledger leaves it out so edits nearby do not change it.
-  readonly line: number
-  readonly directive: string
-  readonly reason: string
-}
-
-// `oxlint-disable-next-line rules -- reason`, or `@ts-expect-error reason`.
-const parse = (file: string, line: number, text: string): Result.Result<Suppression, void> => {
-  const match = String.match(DIRECTIVE)(text)
-  if (Option.isNone(match)) {
-    return Result.failVoid
-  }
-  const [, directive = "", tail = ""] = match.value
-  const rest = String.replace(/\*\/\s*$/u, "")(tail)
-  if (directive === "@ts-expect-error") {
-    return Result.succeed({ file, line, directive, reason: String.trim(rest) })
-  }
-  const [rules, ...reason] = String.split(rest, " -- ")
-  return Result.succeed({
-    file,
-    line,
-    directive: `${directive} ${String.trim(rules)}`,
-    reason: String.trim(Array.join(reason, " -- "))
-  })
-}
 
 const render = (all: ReadonlyArray<Suppression>): string =>
   Array.join(
@@ -77,12 +47,7 @@ const main = Effect.gen(function* () {
   )
   const sorted = Array.sort(Array.flatten(files), Order.String)
   const all = Array.flatten(
-    yield* Effect.forEach(sorted, (file) =>
-      Effect.map(fs.readFileString(file), (text) =>
-        // linesIterator ends a line at \n, \r\n or \r, so a CRLF file's directives are found too.
-        Array.filterMap(Array.fromIterable(String.linesIterator(text)), (line, i) => parse(file, i + 1, line))
-      )
-    )
+    yield* Effect.forEach(sorted, (file) => Effect.map(fs.readFileString(file), (text) => suppressionsOf(file, text)))
   )
 
   const missing = Array.filter(all, (s) => s.reason === "")

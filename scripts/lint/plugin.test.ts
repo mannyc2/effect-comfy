@@ -1,3 +1,4 @@
+import { Array } from "effect"
 import { RuleTester } from "oxlint/plugins-dev"
 import { describe, it } from "vitest"
 import plugin from "./plugin.ts"
@@ -8,6 +9,17 @@ RuleTester.it = it
 const tester = new RuleTester({ languageOptions: { sourceType: "module" } })
 
 const imports = `import { Array, Effect, Match, Option, Predicate, pipe } from "effect"\n`
+
+// String functions that take their data last only, each with the arguments that leave a function.
+const curriedStrings: ReadonlyArray<readonly [string, string]> = [
+  ["substring", "1"],
+  ["indexOf", '"."'],
+  ["lastIndexOf", '"."'],
+  ["normalize", ""],
+  ["toLocaleLowerCase", '"tr"'],
+  ["toLocaleUpperCase", '"tr"'],
+  ["localeCompare", '"a"']
+]
 
 tester.run("no-point-free", plugin.rules["no-point-free"], {
   valid: [
@@ -56,10 +68,20 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       code: imports + "Array.map(['1'], Number)",
       errors: [{ message: /Number point-free/ }]
     },
+    // A curried String function given its first arguments is a function.
+    ...Array.map(curriedStrings, ([name, args]) => ({
+      code: `import { Array, String } from "effect"\nArray.map(["a.b"], String.${name}(${args}))`,
+      errors: [{ message: new RegExp(`String\\.${name}\\(\\.\\.\\.\\) point-free`) }]
+    })),
     {
-      // A curried String function given its first arguments is a function.
-      code: 'import { Array, String } from "effect"\nArray.map(["a.b"], String.lastIndexOf("."))',
-      errors: [{ message: /String\.lastIndexOf\(\.\.\.\) point-free/ }]
+      // Through a const it was built into.
+      code: 'import { Array, String } from "effect"\nconst f = String.normalize()\nArray.map(["a"], f)',
+      errors: [{ message: /f point-free/ }]
+    },
+    {
+      // From a submodule's own entry point, `effect/String`.
+      code: 'import * as S from "effect/String"\nimport { Array } from "effect"\nArray.map(["a"], S.normalize())',
+      errors: [{ message: /S\.normalize\(\.\.\.\) point-free/ }]
     },
     {
       code: imports + "const add = (a) => (b) => a + b\nArray.map([1], add(1))",

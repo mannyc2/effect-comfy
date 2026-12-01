@@ -109,8 +109,8 @@ const effectModules: Readonly<Record<string, unknown>> = {
  */
 const curried: Readonly<Record<string, RegExp>> = {
   String:
-    /^(?:replace|replaceAll|includes|startsWith|endsWith|match|matchAll|padStart|padEnd|repeat|slice|substring|indexOf|lastIndexOf|normalize|toLocaleLowerCase|toLocaleUpperCase|localeCompare)$/,
-  Schema: /^(?:decode\w*|encode\w*|is|asserts)$/
+    /^(?:replace|replaceAll|includes|startsWith|endsWith|match|matchAll|padStart|padEnd|repeat|slice|substring|indexOf|lastIndexOf|normalize|toLocaleLowerCase|toLocaleUpperCase|localeCompare)$/u,
+  Schema: /^(?:decode\w*|encode\w*|is|asserts)$/u
 }
 
 /** The Effect functions, by module, a `const` can be built with that give back a function. */
