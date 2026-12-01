@@ -121,10 +121,14 @@ export const layer = (
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const base = trimSlash(options.baseUrl.href)
-      const relative = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
+      const relative = HttpClient.mapRequest(yield* HttpClient.HttpClient, (request) =>
+        HttpClientRequest.prependUrl(request, base)
+      )
       const user = options.user
       const http =
-        user === undefined ? relative : HttpClient.mapRequest(relative, HttpClientRequest.setHeader("comfy-user", user))
+        user === undefined
+          ? relative
+          : HttpClient.mapRequest(relative, (request) => HttpClientRequest.setHeader(request, "comfy-user", user))
       const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId))
       const constructor = yield* Socket.WebSocketConstructor
 

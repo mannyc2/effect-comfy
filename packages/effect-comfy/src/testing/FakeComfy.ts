@@ -505,7 +505,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("executing", { node: "9", display_node: "9", prompt_id: promptId })
       yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
       yield* record("execution_success", { prompt_id: promptId, timestamp })
-      yield* Ref.update(state.succeeded, HashSet.add(key))
+      yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
       yield* finish({ "9": output }, succeededStatus)
     })
 
@@ -757,7 +757,7 @@ const Routes = Layer.mergeAll(
         return conflict
       }
       const body = yield* Effect.orDie(requestJson)
-      yield* Ref.update(files, Record.set(path, body))
+      yield* Ref.update(files, (saved) => Record.set(saved, path, body))
       return json((yield* fullInfo) ? fileInfo(path) : path)
     })
   ),
@@ -796,7 +796,7 @@ const Routes = Layer.mergeAll(
       if (!Record.has(yield* Ref.get(files), path)) {
         return empty(404)
       }
-      yield* Ref.update(files, Record.remove(path))
+      yield* Ref.update(files, (saved) => Record.remove(saved, path))
       return HttpServerResponse.empty({ status: 204 })
     })
   ),

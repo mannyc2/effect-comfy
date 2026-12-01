@@ -10,5 +10,5 @@ const fallback = SecureRandom.make((size) => SecureRandom.randomBytesUnsafe(size
 /** The provided `SecureRandom`, or one backed by `crypto.getRandomValues`. */
 export const secureRandom: Effect.Effect<SecureRandom.SecureRandom["Service"]> = Effect.map(
   Effect.serviceOption(SecureRandom.SecureRandom),
-  Option.getOrElse(() => fallback)
+  (provided) => Option.getOrElse(provided, () => fallback)
 )

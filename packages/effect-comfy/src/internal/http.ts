@@ -141,7 +141,7 @@ export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effec
     const raw = (yield* ComfyConnection).http
     const client = raw.pipe(
       HttpClient.filterStatusOk,
-      HttpClient.transformResponse(Effect.catch((error) => requestError(error)))
+      HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
     )
     return ComfyHttp.of({
       client,

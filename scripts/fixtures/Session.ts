@@ -225,7 +225,9 @@ export const layer: Layer.Layer<Session, never, Stack | HttpClient.HttpClient | 
       const stack = yield* Stack
       const constructor = yield* Socket.WebSocketConstructor
       const base = String.replace(/\/+$/, "")(stack.comfyui.href)
-      const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(base))
+      const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, (request) =>
+        HttpClientRequest.prependUrl(request, base)
+      )
 
       const exchange = Effect.fn("Session.exchange")(function* (name: string, request: Request) {
         const response = yield* build(request).pipe(

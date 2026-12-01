@@ -19,20 +19,23 @@
  *   plain variable from a record, so read an array with `Array.get` too.
  *
  * Without types, `no-point-free` knows a function by its declaration: a function or
- * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
- * decoder or a curried `String` function, a curried `String` or `Schema`
- * function given its first arguments (also one imported by name from
- * `effect/String` or `effect/Schema`), a call of a curried arrow in the same
- * file, a lower-case export of one of Effect's modules, an export of one of
- * this repo's files that is an arrow, an `Effect.fn` or typed as a function
- * (also through a workspace package's entry points, `import { Template } from
- * "effect-comfy/workflow"`), and `Number`, `Boolean` and the like.
+ * an arrow in the same file, a `const` built by `Effect.fn` or by a call that
+ * gives back a function, a call of one of Effect's functions that gives back
+ * one, a call of a curried arrow in the same file, a lower-case export of one
+ * of Effect's modules, an export of one of this repo's files that is an
+ * arrow, an `Effect.fn` or typed as a function (also through a workspace
+ * package's entry points, `import { Template } from "effect-comfy/workflow"`),
+ * and `Number`, `Boolean` and the like. Whether a call of Effect's gives back
+ * a function, its overloads in effect's published `.d.ts` say: a dual called
+ * data-last (`String.split(",")`, `Array.map(f)`, `Option.getOrElse(f)`), a
+ * curried function (`String.replace(a, b)`, `Schema.decodeUnknownSync(s)`).
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule resolves the files a module imports from
 import { dirname, join, resolve } from "node:path"
 import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { type Module, type Signature, givesFunction, moduleOf } from "./declarations.ts"
 
 /** An ESTree node as oxlint hands it over. */
 interface AstNode {
@@ -104,21 +107,63 @@ const effectModules: Readonly<Record<string, unknown>> = {
 }
 
 /**
- * The Effect functions, by module, that take their data last only, so a call
- * with their other arguments gives back a function: `String.startsWith(".")`,
- * `Schema.is(schema)`.
+ * The Effect functions, by module, a `const` can be built with that give back
+ * a function, though their types name what they give (`fn.Traced`), so their
+ * overloads cannot tell.
  */
-const curried: Readonly<Record<string, RegExp>> = {
-  String:
-    /^(?:replace|replaceAll|includes|startsWith|endsWith|match|matchAll|padStart|padEnd|repeat|slice|substring|indexOf|lastIndexOf|normalize|toLocaleLowerCase|toLocaleUpperCase|localeCompare)$/u,
-  Schema: /^(?:decode\w*|encode\w*|is|asserts)$/u
+const makesFunction: Readonly<Record<string, RegExp>> = {
+  Effect: /^(?:fn|fnUntraced)$/u,
+  Function: /^dual$/u
 }
 
-/** The Effect functions, by module, a `const` can be built with that give back a function. */
-const makesFunction: Readonly<Record<string, RegExp>> = {
-  ...curried,
-  Effect: /^(?:fn|fnUntraced)$/,
-  Function: /^dual$/
+const effectDist = resolve(import.meta.dirname, "../../node_modules/effect/dist")
+
+/**
+ * The `.d.ts` file of what an import from effect names, as its `exports` map
+ * them: `effect/http` is `http/index.d.ts`, `effect/String` is `String.d.ts`.
+ */
+const effectFileOf = (from: string): Option.Option<string> => {
+  const subpath = from === "effect" ? "" : String.slice("effect/".length)(from)
+  return Array.findFirst([join(effectDist, subpath, "index.d.ts"), join(effectDist, `${subpath}.d.ts`)], (file) =>
+    existsSync(file)
+  )
+}
+
+// Each `.d.ts` file's declarations, read once for every file a lint run checks: `Effect.d.ts` alone is 900 KB.
+const modules = new Map<string, Module>()
+
+const moduleAt = (file: string): Module => {
+  const module =
+    modules.get(file) ??
+    (existsSync(file) ? moduleOf(readFileSync(file, "utf8")) : { declarations: new Map(), reexports: [] })
+  modules.set(file, module)
+  return module
+}
+
+/**
+ * The signatures of what `path` names in the module of `file`: `["String",
+ * "split"]` in effect's `index.d.ts` is `split` in `String.d.ts`. Namespaces
+ * and aliases are followed to the file that declares the function, a few
+ * files deep at most, which also ends a cycle.
+ */
+const signaturesAt = (file: string, path: ReadonlyArray<string>, hops = 0): ReadonlyArray<Signature> => {
+  const [name, ...rest] = path
+  if (name === undefined || hops > 8) {
+    return []
+  }
+  const module = moduleAt(file)
+  // The file's imports spell the `.d.ts` file of a module as its source, `./Parser.ts`.
+  const fileOf = (from: string) =>
+    from === "" ? file : resolve(dirname(file), String.replace(/\.ts$/u, ".d.ts")(from))
+  return Option.match(Option.fromUndefinedOr(module.declarations.get(name)), {
+    onNone: () => Array.flatMap(module.reexports, (from) => signaturesAt(fileOf(from), path, hops + 1)),
+    onSome: (declaration) =>
+      Match.valueTags(declaration, {
+        Function: ({ signatures }) => (Array.isReadonlyArrayEmpty(rest) ? signatures : []),
+        Namespace: ({ from }) => signaturesAt(fileOf(from), rest, hops + 1),
+        Alias: (alias) => signaturesAt(fileOf(alias.from), [...alias.path, ...rest], hops + 1)
+      })
+  })
 }
 
 /** Globals that code passes point-free most often, `Array.map(xs, Number)`. */
@@ -342,9 +387,9 @@ const noPointFree = {
         : Option.none()
 
     /**
-     * The Effect module and function `callee` names: `String.substring` for
-     * `String.substring` (`import { String } from "effect"`), or for
-     * `substring` imported by name from `effect/String`.
+     * The Effect module and function `callee` names: `Effect.fn` for `Effect.fn`
+     * (`import { Effect } from "effect"`), or for `fn` imported by name from
+     * `effect/Effect`.
      */
     const effectFunctionOf = (callee: Node | undefined): Option.Option<readonly [module: string, name: string]> =>
       callee?.type === "Identifier"
@@ -360,6 +405,45 @@ const noPointFree = {
     /** Whether `callee` is one of the Effect functions in `table`. */
     const isListed = (table: Readonly<Record<string, RegExp>>, callee: Node | undefined): boolean =>
       Option.exists(effectFunctionOf(callee), ([module, name]) => table[module]?.test(name) === true)
+
+    /**
+     * Where `callee` is declared among effect's `.d.ts` files: the file of the
+     * module it is imported from, and the names that lead to it there,
+     * `["String", "split"]` for `String.split` with `import { String } from "effect"`.
+     */
+    const declarationOf = (
+      callee: Node | undefined
+    ): Option.Option<readonly [file: string, path: ReadonlyArray<string>]> => {
+      const fromEffect = (node: Node | undefined) =>
+        node?.type === "Identifier"
+          ? Option.filter(importOf(node), (imported) => isEffect(imported.from))
+          : Option.none<Import>()
+      if (callee?.type === "Identifier") {
+        return Option.flatMap(
+          Option.filter(fromEffect(callee), (imported) => imported.name !== "*"),
+          (imported) => Option.map(effectFileOf(imported.from), (file) => [file, [imported.name]] as const)
+        )
+      }
+      return Option.flatMap(memberName(callee), (name) =>
+        Option.flatMap(fromEffect(callee?.object), (imported) =>
+          Option.map(
+            effectFileOf(imported.from),
+            (file) => [file, imported.name === "*" ? [name] : [imported.name, name]] as const
+          )
+        )
+      )
+    }
+
+    /** Whether `call`, of one of Effect's functions, gives back a function, as its overloads declare. */
+    const callGivesFunction = (call: Node): boolean => {
+      const passed = call.arguments ?? []
+      return (
+        !Array.some(passed, (argument) => argument.type === "SpreadElement") &&
+        Option.exists(declarationOf(call.callee), ([file, path]) =>
+          givesFunction(signaturesAt(file, path), passed.length)
+        )
+      )
+    }
 
     /** Whether an imported name is a function. */
     const importIsFunction = (imported: Import): boolean =>
@@ -380,7 +464,7 @@ const noPointFree = {
       if (callee?.type === "CallExpression") {
         return isListed({ Effect: /^(?:fn|fnUntraced)$/ }, callee.callee)
       }
-      return isListed(makesFunction, callee)
+      return isListed(makesFunction, callee) || callGivesFunction(init)
     }
 
     /** Whether `id` names a function: declared as one here, or imported as one. */
@@ -417,14 +501,14 @@ const noPointFree = {
       })
 
     /**
-     * Whether `call` gives back a function: a curried Effect function given its
-     * first arguments, `String.startsWith(".")`, `Schema.is(schema)`,
-     * `startsWith(".")` imported from `effect/String`, or an arrow of this
-     * file's that is curried, `(a) => (b) => ...`.
+     * Whether `call` gives back a function: one of Effect's functions whose
+     * overloads say so for that many arguments, `String.split(",")`,
+     * `Schema.is(schema)`, or an arrow of this file's that is curried,
+     * `(a) => (b) => ...`.
      */
     const callIsCurried = (call: Node): boolean => {
       const callee = call.callee
-      if (isListed(curried, callee)) {
+      if (callGivesFunction(call)) {
         return true
       }
       return (
@@ -454,11 +538,27 @@ const noPointFree = {
         ? callee.name === "flow" && Option.exists(importOf(callee), (imported) => isEffect(imported.from))
         : Option.contains(memberName(callee), "flow") && isEffectImport(callee?.object)
 
+    /** Whether `call`, of one of Effect's functions, can also be made with its data first, one argument more. */
+    const hasDataFirst = (call: Node): boolean => {
+      const count = (call.arguments ?? []).length + 1
+      return Option.exists(declarationOf(call.callee), ([file, path]) =>
+        Array.some(
+          signaturesAt(file, path),
+          (s) => !s.returnsFunction && s.minArguments <= count && count <= s.maxArguments
+        )
+      )
+    }
+
     const report = (node: Node) => {
       const name = nameOf(node)
+      // A dual called data-last reads best called data-first: `(x) => String.split(x, ",")`.
+      const example =
+        node.type === "CallExpression" && hasDataFirst(node)
+          ? `(x) => ${nameOf(node.callee ?? node)}(x, ...)`
+          : `(x) => ${name}(x)`
       context.report({
         node,
-        message: `Pass a lambda that calls ${name}, such as (x) => ${name}(x), not ${name} point-free: it would receive every argument the caller passes and lose its generics.`
+        message: `Pass a lambda that calls ${name}, such as ${example}, not ${name} point-free: it would receive every argument the caller passes and lose its generics.`
       })
     }
 

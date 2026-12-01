@@ -39,7 +39,19 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     // A barrel's namespaces are modules, and its upper-case exports schemas or classes.
     imports + 'import { ComfySchema } from "effect-comfy"\nEffect.map(Effect.succeed("1"), ComfySchema.PromptId)',
     // A String function that takes its data first gives back a string.
-    'import { trim } from "effect/String"\nimport { Array } from "effect"\nArray.append([], trim(" a "))'
+    'import { trim } from "effect/String"\nimport { Array } from "effect"\nArray.append([], trim(" a "))',
+    // A dual called data-first gives back its result, not a function.
+    'import { Array, Option, Record, String } from "effect"\nArray.append([], String.split("a,b", ","))',
+    'import { Array, Option, Record, String } from "effect"\nArray.append([], Record.get({ a: 1 }, "a"))',
+    'import { Array, Option, Record, String } from "effect"\nArray.append([], Option.getOrElse(Option.none(), () => 0))',
+    // The arguments of pipe, of .pipe and the pipeables after an Effect.fn body are data-last calls by design.
+    'import { Array, String, pipe } from "effect"\npipe("a,b", String.split(","), Array.map((s) => s.length))',
+    'import { Effect, Option } from "effect"\nEffect.succeed(Option.none()).pipe(Effect.map((o) => Option.getOrElse(o, () => 0)), Effect.as(1))',
+    'import { Effect } from "effect"\nEffect.fn("f")(function* () {}, Effect.catchTag("X", () => Effect.void), Effect.orDie)',
+    // A data-last call that is called at once, or kept and called, is not passed point-free.
+    'import { String } from "effect"\nconst parts = String.split(",")("a,b")\nconst first = String.at(0)\nfirst("a")',
+    // catchTag takes three arguments both data-last (with orElse) and data-first, so three tell nothing.
+    'import { Array, Effect } from "effect"\nArray.map([Effect.void], Effect.catchTag(Effect.void, "X", () => Effect.void))'
   ],
   invalid: [
     {
@@ -98,6 +110,52 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       // From a submodule's own entry point, `effect/String`.
       code: 'import * as S from "effect/String"\nimport { Array } from "effect"\nArray.map(["a"], S.normalize())',
       errors: [{ message: /S\.normalize\(\.\.\.\) point-free/ }]
+    },
+    // A dual called data-last gives back a function, in every module of Effect's the repo imports.
+    ...Array.map(
+      [
+        ["String", "split", '","'],
+        ["String", "at", "0"],
+        ["Array", "map", "(n) => n + 1"],
+        ["Record", "get", '"a"'],
+        ["Option", "getOrElse", "() => 0"],
+        ["Option", "match", "{ onNone: () => 0, onSome: (n) => n }"],
+        ["Effect", "as", "1"],
+        ["Effect", "catchTag", '"X", () => Effect.void']
+      ] as const,
+      ([module, name, firstArguments]) => ({
+        code: `import { ${Array.join(Array.dedupe(["Array", module]), ", ")} } from "effect"\nArray.map([], ${module}.${name}(${firstArguments}))`,
+        errors: [{ message: new RegExp(`such as \\(x\\) => ${module}\\.${name}\\(x, \\.\\.\\.\\)`) }]
+      })
+    ),
+    {
+      // A curried function has no data-first form, so the lambda calls what it gives back.
+      code: 'import { Array, String } from "effect"\nArray.map(["a"], String.replace("a", "b"))',
+      errors: [{ message: /such as \(x\) => String\.replace\(\.\.\.\)\(x\)/ }]
+    },
+    {
+      // Schema.is is `typeof SchemaParser.is`, declared in another file.
+      code: 'import { Array, Schema } from "effect"\nArray.filter([1], Schema.is(Schema.Number))',
+      errors: [{ message: /Schema\.is\(\.\.\.\) point-free/ }]
+    },
+    {
+      code: 'import { Effect, Schema } from "effect"\nEffect.flatMap(Effect.succeed("1"), Schema.decodeUnknownEffect(Schema.Number))',
+      errors: [{ message: /Schema\.decodeUnknownEffect\(\.\.\.\) point-free/ }]
+    },
+    {
+      // A module of another entry point.
+      code: 'import { HttpClient, HttpClientRequest } from "effect/http"\nHttpClient.mapRequest(client, HttpClientRequest.prependUrl("/api"))',
+      errors: [{ message: /HttpClientRequest\.prependUrl\(\.\.\.\) point-free/ }]
+    },
+    {
+      // Imported by name from its module, and through a const it was built into.
+      code: 'import { getOrElse } from "effect/Option"\nimport { Effect } from "effect"\nconst orZero = getOrElse(() => 0)\nEffect.map(Effect.succeedNone, orZero)',
+      errors: [{ message: /orZero point-free/ }]
+    },
+    {
+      // Inside pipe, a callback is still a callback.
+      code: 'import { Array, String, pipe } from "effect"\npipe(["a,b"], Array.map(String.split(",")))',
+      errors: [{ message: /String\.split\(\.\.\.\) point-free/ }]
     },
     {
       code: imports + "const add = (a) => (b) => a + b\nArray.map([1], add(1))",

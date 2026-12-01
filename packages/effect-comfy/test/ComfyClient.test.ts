@@ -559,7 +559,7 @@ layer(Env, { buildPerTest: true })("QueueStatus", (it) => {
 
 const remote = (token: typeof FakeComfy.token | undefined) =>
   Layer.build(Layer.unwrap(Effect.map(FakeComfy.hostUrl, (url) => ComfyClient.layerRemote({ url, token })))).pipe(
-    Effect.map(Context.get(ComfyClient.ComfyClient))
+    Effect.map((context) => Context.get(context, ComfyClient.ComfyClient))
   )
 
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {

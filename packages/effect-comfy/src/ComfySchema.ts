@@ -371,9 +371,8 @@ export type RunEvent = typeof RunEvent.Type
  * @category utils
  */
 export const outputsOf = <E, R>(events: Stream.Stream<RunEvent, E, R>): Effect.Effect<Outputs, E, R> =>
-  Effect.flatMap(
-    Stream.runLast(Stream.filter(events, RunEvent.guards.Succeeded)),
-    Option.match({
+  Effect.flatMap(Stream.runLast(Stream.filter(events, RunEvent.guards.Succeeded)), (last) =>
+    Option.match(last, {
       onNone: () => Effect.die("The run ended without a Succeeded event"),
       onSome: (succeeded) => Effect.succeed(succeeded.outputs)
     })
