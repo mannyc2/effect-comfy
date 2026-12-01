@@ -13,9 +13,17 @@ const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
 const decodeGalleryName = Schema.decodeUnknownEffect(ComfySchema.GalleryName)
 const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template.Settings))
 
-// `saved:<path>`, and `gallery:<name>` or `gallery:<custom node>/<name>`.
-const savedReference = /^saved:(.*)$/s
-const galleryReference = /^gallery:(?:([^/]*)\/)?(.*)$/s
+const stripPrefix =
+  (prefix: string) =>
+  (text: string): Option.Option<string> =>
+    String.startsWith(prefix)(text) ? Option.some(String.slice(prefix.length)(text)) : Option.none()
+
+// `gallery:<name>`, or `gallery:<custom node>/<name>` split at the first `/`.
+const galleryParts = (rest: string): { readonly module: string | undefined; readonly name: string } =>
+  Option.match(String.indexOf("/")(rest), {
+    onNone: () => ({ module: undefined, name: rest }),
+    onSome: (slash) => ({ module: String.slice(0, slash)(rest), name: String.slice(slash + 1)(rest) })
+  })
 
 /**
  * A workflow file: JSON in either format, or a PNG that ComfyUI saved, which
@@ -52,9 +60,9 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
       onNone: () => Effect.undefined,
       onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), (text) => decodeSettings(text))
     })
-  const saved = String.match(savedReference)(reference)
+  const saved = stripPrefix("saved:")(reference)
   if (Option.isSome(saved)) {
-    const file = yield* decodeWorkflowPath(saved.value[1])
+    const file = yield* decodeWorkflowPath(saved.value)
     return {
       name: path.basename(file, path.extname(file)),
       source: ComfySchema.TemplateSource.cases.Saved.make({ path: file }),
@@ -62,9 +70,9 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
       api: Option.none<ApiWorkflow.ApiWorkflow>()
     }
   }
-  const gallery = String.match(galleryReference)(reference)
+  const gallery = stripPrefix("gallery:")(reference)
   if (Option.isSome(gallery)) {
-    const [, module, name] = gallery.value
+    const { module, name } = galleryParts(gallery.value)
     const source = ComfySchema.TemplateSource.cases.Gallery.make({
       name: yield* decodeGalleryName(name),
       module: module === undefined ? undefined : yield* decodeGalleryName(module)

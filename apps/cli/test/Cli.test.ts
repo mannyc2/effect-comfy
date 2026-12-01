@@ -499,6 +499,21 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run says a number is read from decimal text only", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
+      const error = yield* comfy(["run", file("txt2img.json"), "--set", "3.steps=0x10", "--set", "3.cfg=1e999"]).pipe(
+        Effect.flip
+      )
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const printed = yield* parseTemplateInvalid(Array.join(yield* stderrLines, "\n"))
+      assert.deepStrictEqual(printed.problems, [
+        { _tag: "BadValue", name: "3.steps", address: "3.steps", message: 'Expected a decimal number, got "0x10"' },
+        { _tag: "BadValue", name: "3.cfg", address: "3.cfg", message: 'Expected a finite number, got "1e999"' }
+      ])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("mcp serves each workflow file given as a tool taking its inputs", () =>
     Effect.gen(function* () {
       const settings: Template.Settings = {
