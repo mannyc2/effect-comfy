@@ -582,7 +582,10 @@ const unquote = Option.liftThrowable((text: string) => decodeURIComponent(text))
 // ComfyUI's `user_manager.py` decodes a path with a `%` in it once more.
 const userPath = (name: "file" | "dest") =>
   Effect.map(HttpRouter.params, (params) => {
-    const raw = params[name] ?? ""
+    const raw = Option.getOrElse(
+      Option.flatMap(Record.get(params, name), (value) => Option.fromUndefinedOr(value)),
+      () => ""
+    )
     const once = Option.getOrElse(unquote(raw), () => raw)
     return String.includes("%")(once) ? Option.getOrElse(unquote(once), () => once) : once
   })

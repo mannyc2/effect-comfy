@@ -174,6 +174,10 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   point-free gets every argument the caller passes and loses its generics. The arguments of
   `pipe` stay point-free. Without types the rule cannot see every function (a call that returns
   one, say), so write lambdas whether or not it complains.
+  `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
+  `record[key]`, with a key from data, is followed by `??` or `?.`: on a plain object it also
+  finds `Object.prototype`'s keys, so a caller's `"toString"` reads a function. Read an array by a
+  variable index with `Array.get` too; without types the rule cannot tell the two apart.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
   `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has

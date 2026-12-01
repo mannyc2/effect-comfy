@@ -278,8 +278,25 @@ the workflow, which the caller already has, and is what `DescribeTemplate` retur
 ### Setting values and running
 
 `Template.apply(template, params, options?)` decodes each value with that parameter's schema and
-returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, before anything is
-queued.
+returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, or `UnknownChoice` for
+a value missing from a choice list, before anything is queued.
+
+A name that matches nothing (`UnknownName`, `UnknownOutput`) carries `closest`, the nearest names,
+and its text asks "Did you mean ...?". Each input or output node is offered once, by the nearest of
+its names (its title form on a tie). Case is ignored, and near means, best first: the same text, a
+name after its node or a file in a folder (`steps` finds `3.steps`, `model.safetensors` finds
+`SDXL/model.safetensors`), up to a third of its length in edits (at least one, never every
+character, so `9` does not suggest `7`), then containing the text (four characters or more). Only
+the best rank is offered, up to three, so `seed` suggests `KSampler.seed` and not also `seen`, and
+`Positive.txt` suggests `Positive.text` and not also `Negative.text`.
+
+A value missing from a choice list (`UnknownChoice`) carries `choices`: the nearest choices
+(`Closest`), or when none is near, all of them when there are ten or fewer (`All`, empty when the
+server lists none) or how many there are (`Many`). The text repeats the value quoted and escaped,
+cut at 200 characters.
+
+The same problems come from `DescribeTemplate` and `RunTemplate` for the workflow and its settings.
+A misspelled name in `params` or `outputs` is only checked by `RunTemplate`, which is given them.
 
 Three inputs need more than a value:
 
