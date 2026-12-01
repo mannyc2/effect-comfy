@@ -293,20 +293,25 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // Checking
 // -----------------------------------------------------------------------------
 
-// A key as Codegen.propertyKey writes it (an identifier, a string, or
-// `["__proto__"]`), in either quote style, since a formatter may switch them.
-const keyPattern = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[$\u200C\u200D\p{ID_Continue}]+/u.source
+// A string in either quote style, since a formatter may switch them.
+const stringPattern = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/u.source
+// A key as Codegen.propertyKey writes it: an identifier, a string, or `["__proto__"]`.
+const keyPattern = `${stringPattern}|[$\\u200C\\u200D\\p{ID_Continue}]+`
 const hashPattern = /"[0-9a-f]{8}"|'[0-9a-f]{8}'/u.source
 // Each entry ends with its hash's closing quote, and whitespace between two
 // entries belongs to the one `\s*` before or after the comma, so a block that
 // is not closed fails in time linear in its length.
 const entry = `\\[?(?:${keyPattern})\\]?\\s*:\\s*(?:${hashPattern})`
-// Global so the last block is the one read (a doc comment above could quote
-// one): `String.matchAll` needs the flag, and clones the regex, so no
-// `lastIndex` is shared between calls. The lookbehind keeps a longer name
-// such as `prehashes` from reading as the block.
-const hashesBlock = new RegExp(
-  `(?<![$\\u200C\\u200D\\p{ID_Continue}])hashes\\s*:\\s*\\{\\s*((?:${entry}\\s*,\\s*)*(?:${entry}\\s*)?)\\}`,
+// The declaration `generate` ends the module with, capturing its hashes when
+// it holds an optional `comfyui`, the hashes and nothing else. It starts a
+// line, and no text from the server can: a doc comment puts ` * ` before each
+// line, and a string cannot hold a line break. So a description, tooltip or
+// choice that quotes a hashes block is never read, even when the real one
+// cannot be. Global for `String.matchAll`, which clones the regex, so no
+// `lastIndex` is shared between calls.
+const declaration = new RegExp(
+  `(?<=^|\\n)export\\s+const\\s+${metadataName}\\s*=\\s*(?:\\{\\s*(?:comfyui\\s*:\\s*(?:${stringPattern})\\s*,\\s*)?` +
+    `hashes\\s*:\\s*\\{\\s*((?:${entry}\\s*,\\s*)*(?:${entry}\\s*)?)\\}\\s*(?:,\\s*)?\\})?`,
   "gu"
 )
 const hashEntry = new RegExp(`\\[?(${keyPattern})\\]?\\s*:\\s*(${hashPattern})`, "gu")
@@ -332,26 +337,32 @@ const keyText = (written: string): Option.Option<string> =>
     : Option.some(written)
 
 /**
- * The hashes a generated module records, or `None` when it records none or
- * they cannot be read, including when a quoted key uses an escape JSON does
- * not have (`\x41`), since that key's text is then unknown. A formatter may
- * change the quotes (single or double), the whitespace and the trailing
- * commas; the hashes still read the same.
+ * The hashes a generated module records in its `generatedFrom` declaration,
+ * or `None` when it has no such declaration, has more than one, or its hashes
+ * cannot be read: a line added to the declaration by hand, or a quoted key
+ * using an escape JSON does not have (`\x41`), since that key's text is then
+ * unknown. A formatter may change the quotes (single or double), the
+ * whitespace and the trailing commas; the hashes still read the same.
  *
  * @since 0.0.0
  * @category checking
  */
-export const recordedHashes = (source: string): Option.Option<Record<string, string>> =>
-  Option.flatMap(Array.last(Array.fromIterable(String.matchAll(hashesBlock)(source))), ([, body = ""]) =>
-    Option.map(
+export const recordedHashes = (source: string): Option.Option<Record<string, string>> => {
+  const declarations = Array.fromIterable(String.matchAll(declaration)(source))
+  // Two are no module `generate` wrote (one cannot declare a name twice), and
+  // either could be the one meant.
+  return (declarations.length === 1 ? Array.head(declarations) : Option.none()).pipe(
+    Option.flatMap(([, body]) => Option.fromUndefinedOr(body)),
+    Option.flatMap((body) =>
       Option.all(
         Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, written = "", quotedHash = ""]) =>
           Option.map(keyText(written), (key) => Tuple.make(key, String.slice(1, -1)(quotedHash)))
         )
-      ),
-      (entries) => Record.fromEntries(entries)
-    )
+      )
+    ),
+    Option.map((entries) => Record.fromEntries(entries))
   )
+}
 
 /**
  * How a generated module differs from a server's node classes: classes whose
@@ -415,13 +426,13 @@ export class Outdated extends Schema.TaggedError<Outdated, { readonly brand: uni
     return `${this.file} is out of date (${Array.join(
       Array.map(parts, ([label, names]) => `${label}: ${Array.join(names, ", ")}`),
       "; "
-    )}); run comfy codegen again`
+    )}); generate it again`
   }
 }
 
 /**
  * A file has no hashes `recordedHashes` can read, so it cannot be compared
- * with a server's node classes: it was not written by `comfy codegen`, or was
+ * with a server's node classes: it was not written by `generate`, or was
  * edited by hand.
  *
  * @since 0.0.0
@@ -434,7 +445,7 @@ export class Unreadable extends Schema.TaggedError<Unreadable, { readonly brand:
    * @since 0.0.0
    */
   override get message(): string {
-    return `cannot find the hashes in ${this.file}; run comfy codegen to write it again`
+    return `cannot find the hashes in ${this.file}; generate it again`
   }
 }
 

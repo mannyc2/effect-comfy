@@ -492,13 +492,21 @@ const workflow = Graph.build((graph) => {
 
 The generated file ends with `generatedFrom`: `comfyui_version` from `/system_stats` and, per
 class, a hash of the declaration it generated. Since a file class's choices are not in the
-declaration, a new model on the server changes no hash. `comfy codegen --check` regenerates and
-fails with `Outdated`, naming the classes that changed, are new on the server and are gone from
-it, for CI. A formatter may change the hashes' quotes, whitespace and trailing commas; a file
-whose hashes cannot be read fails with `Unreadable` instead, and so does one with a quoted key
-that JSON cannot decode (a hand-written `\x41`), since that key's text is unknown. At run time a mismatch shows
-up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input, so the
-generated types never become the only check.
+declaration, a new model on the server changes no hash. `comfy codegen --check` regenerates the
+hashes and compares them with the file's, for CI: when they differ it prints the classes that
+changed, are new on the server and are gone from it. Only the hashes of the
+`export const generatedFrom = {` declaration are read, so a hashes block quoted in a server's
+description, tooltip or choice never is. A formatter may change their quotes, whitespace and
+trailing commas; a file whose hashes cannot be read is reported as such rather than compared: one
+not generated, one with a line added to `generatedFrom` by hand, or one with a quoted key that JSON
+cannot decode (a hand-written `\x41`), since that key's text is unknown. Either way the command
+prints the message, says to run it again without `--check`, and fails with
+`RpcCli.ProcedureFailed` (tag `codegen`), so the process exits non-zero. A program that checks the
+file itself, as `examples/src/codegen.ts` does, reads it with
+`NodeCodegen.recordedHashes` and `NodeCodegen.drift`, and fails with `NodeCodegen.Outdated` or
+`NodeCodegen.Unreadable`, whose messages only say to generate the file again. At run time a
+mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input,
+so the generated types never become the only check.
 
 ### Not built yet: `effect-comfy/nodes`
 
