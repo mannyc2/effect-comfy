@@ -37,9 +37,28 @@ export const errorStatus = (status: number, message: string, body?: string): Com
     reason: new ErrorStatus(body === undefined || body === "" ? { status, message } : { status, message, body })
   })
 
-// The text of an error answer; a body that cannot be read is no body.
-const errorBody = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<string | undefined> =>
-  Effect.map(Effect.option(response.text), (text) => Option.getOrUndefined(text))
+/**
+ * Whether an `ErrorStatus` keeps the text ComfyUI answered with. `ComfyHost`
+ * turns it off: an error answer can name ComfyUI's address (a proxy's error
+ * page, say), and the host's callers must not learn it.
+ */
+export const KeepErrorBodies = Context.Reference<boolean>("effect-comfy/internal/KeepErrorBodies", {
+  defaultValue: () => true
+})
+
+/** The most characters of an error answer an `ErrorStatus` keeps. */
+export const maxErrorBody = 4096
+
+// The text of an error answer, cut to `maxErrorBody`; a body that cannot be
+// read is no body. The body is read even when it is not kept, so the
+// connection is not left holding it.
+const errorBody = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
+  const text = Option.getOrUndefined(yield* Effect.option(response.text))
+  if (text === undefined || !(yield* KeepErrorBodies)) {
+    return undefined
+  }
+  return String.slice(0, maxErrorBody)(text)
+})
 
 /** ComfyUI answered with `status`, but the body could not be read. */
 export const invalidAnswer = (status: number, problem: string): ComfyRequestError =>

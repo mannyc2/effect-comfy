@@ -35,7 +35,8 @@ export class ComfyUnreachable extends Schema.TaggedError<ComfyUnreachable, { rea
  * `message` says what the status means for the call; `body` is the text
  * ComfyUI answered with, when it sent any, such as its reason for a 400.
  * ComfyUI's API documents few of its error answers, so the body is kept as
- * sent rather than read into a shape.
+ * sent rather than read into a shape, up to its first 4096 characters.
+ * Through a `ComfyHost` there is no body: it could name ComfyUI's address.
  *
  * @since 0.0.0
  * @category errors

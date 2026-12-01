@@ -615,6 +615,20 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("keeps ComfyUI's error text in process but does not pass it through the host", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const direct = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl })), ComfyClient.ComfyClient)
+      const missing = { source: fromGallery("nope") }
+      const local = expectError(ComfyError.ComfyRequestError, yield* Effect.flip(direct("DescribeTemplate", missing)))
+      assert.strictEqual(local.body, "{}")
+      const hosted = yield* remote(FakeComfy.token)
+      const error = expectError(ComfyError.ComfyRequestError, yield* Effect.flip(hosted("DescribeTemplate", missing)))
+      assert.strictEqual(error.status, 404)
+      assert.isUndefined(error.body)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("ComfyClient.layer calls ComfyUI directly", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection

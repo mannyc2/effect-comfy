@@ -20,7 +20,8 @@ const server = HttpClient.make((request) => {
     "/good": Response.json({ count: 1 }),
     "/busy": Response.json({ error: "busy" }, { status: 503 }),
     "/garbled": new Response("<html>not json", { headers: { "content-type": "application/json" } }),
-    "/shape": Response.json({ count: "one" })
+    "/shape": Response.json({ count: "one" }),
+    "/long": new Response(String.repeat(ComfyHttp.maxErrorBody + 10)("x"), { status: 500 })
   }
   return Effect.succeed(HttpClientResponse.fromWeb(request, answers[path] ?? new Response(null, { status: 404 })))
 })
@@ -68,6 +69,15 @@ describe("ComfyHttp", () => {
       const shape = yield* failed("/shape")
       assert.instanceOf(shape.reason, ComfyError.InvalidAnswer)
       assert.strictEqual(shape.status, 200)
+
+      // A long answer is cut, and a host keeps none.
+      const long = yield* failed("/long")
+      assert.strictEqual(long.body, String.repeat(ComfyHttp.maxErrorBody)("x"))
+      const hosted = yield* Effect.provideService(failed("/busy"), ComfyHttp.KeepErrorBodies, false)
+      assert.deepStrictEqual(
+        hosted.reason,
+        new ComfyError.ErrorStatus({ status: 503, message: "ComfyUI answered with status 503" })
+      )
 
       // No message names the server, so a host can pass them on.
       for (const error of [down, busy, garbled, shape]) {
