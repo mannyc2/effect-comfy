@@ -155,7 +155,7 @@ const importFrom = new URL("../src/graph/index.ts", import.meta.url).href
 
 // A class is exported under its real name too, unless that is the metadata's
 // name or not one a module can export (a lone surrogate).
-const exportedAs = (classType: string): boolean => classType !== "generatedFrom" && !/\p{Surrogate}/u.test(classType)
+const exportedAs = (classType: string): boolean => classType !== "generatedFrom" && String.isWellFormed(classType)
 
 describe("NodeCodegen", () => {
   // Planted bug: the hash entry read only bare and quoted keys, so `["__proto__"]` was dropped.

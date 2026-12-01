@@ -70,7 +70,8 @@
     "effect/noEffectDo": "error",
     "effect/noEffectBind": "error",
     "effect/noNestedEffectGen": "error",
-    "effect-comfy/no-point-free": "error"
+    "effect-comfy/no-point-free": "error",
+    "effect-comfy/no-invisible-characters": "error"
   },
   "overrides": [
     {

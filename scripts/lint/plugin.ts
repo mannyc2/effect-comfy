@@ -8,6 +8,10 @@
  *   argument), loses its generics and overloads, and hides what it is called
  *   with. The arguments of `pipe` and the pipeables after an `Effect.fn` body
  *   transform an effect rather than being called back, so they stay as they are.
+ * - `effect-comfy/no-invisible-characters`: write a zero-width or
+ *   direction-changing character as its `\u` escape. Typed raw, it cannot be
+ *   seen in an editor or a review, so a regex or a string holds more than it
+ *   shows.
  *
  * Without types, the rule knows a function by its declaration: a function or
  * an arrow in the same file, a `const` built by `Effect.fn`, a `Schema`
@@ -66,8 +70,8 @@ interface Scope {
 
 interface Context {
   readonly filename: string
-  readonly sourceCode: { getScope(node: AstNode): Scope }
-  report(diagnostic: { readonly node: AstNode; readonly message: string }): void
+  readonly sourceCode: { readonly text: string; getScope(node: AstNode): Scope }
+  report(diagnostic: { readonly node: Pick<AstNode, "range">; readonly message: string }): void
 }
 
 interface Import {
@@ -453,7 +457,43 @@ const noPointFree = {
   }
 }
 
+/**
+ * Characters that take no room on screen: zero-width spaces and joiners
+ * (U+200B to U+200D), direction marks, embeddings, overrides and isolates
+ * (U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), invisible operators
+ * (U+2060 to U+2064) and U+FEFF. Core `no-irregular-whitespace` leaves U+200C
+ * and U+200D alone, since JavaScript allows them in identifiers.
+ */
+const invisible = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu
+
+/** A character as `U+200C`. */
+const codePoint = (character: string): string =>
+  String.padStart(4, "0")(String.toUpperCase(Option.getOrElse(String.codePointAt(character, 0), () => 0).toString(16)))
+
+const noInvisibleCharacters = {
+  meta: {
+    type: "problem" as const,
+    docs: { description: "Write invisible characters as \\u escapes, never raw." }
+  },
+  create: (context: Context) => ({
+    Program: () => {
+      for (const match of String.matchAll(invisible)(context.sourceCode.text)) {
+        const start = match.index ?? 0
+        // A byte order mark at the very start marks the file's encoding.
+        if (start === 0 && match[0] === "\uFEFF") {
+          continue
+        }
+        const hex = codePoint(match[0])
+        context.report({
+          node: { range: [start, start + match[0].length] },
+          message: `Write the invisible character U+${hex} as \\u${hex}: typed raw, it cannot be seen.`
+        })
+      }
+    }
+  })
+}
+
 export default {
   meta: { name: "effect-comfy" },
-  rules: { "no-point-free": noPointFree }
+  rules: { "no-point-free": noPointFree, "no-invisible-characters": noInvisibleCharacters }
 }

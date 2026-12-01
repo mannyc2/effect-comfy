@@ -174,6 +174,8 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   point-free gets every argument the caller passes and loses its generics. The arguments of
   `pipe` stay point-free. Without types the rule cannot see every function (a call that returns
   one, say), so write lambdas whether or not it complains.
+  `effect-comfy/no-invisible-characters` asks for the `\u` escape of a zero-width or
+  direction-changing character (U+200C, U+202E and the like) typed raw anywhere in the source.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
   `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
   The tsconfig plugin has

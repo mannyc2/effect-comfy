@@ -73,3 +73,38 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     }
   ]
 })
+
+tester.run("no-invisible-characters", plugin.rules["no-invisible-characters"], {
+  valid: [
+    // Escapes are visible.
+    "const joiners = /[\\u200C\\u200D]/u",
+    'const mark = "\\uFEFF"',
+    // A byte order mark that starts the file is its encoding, not text.
+    "\uFEFFconst a = 1",
+    // Visible non-ASCII text is fine.
+    'const name = "Café ☕"'
+  ],
+  invalid: [
+    {
+      code: "const joiners = /[\u200C\u200D]/u",
+      errors: [{ message: /U\+200C as \\u200C/ }, { message: /U\+200D as \\u200D/ }]
+    },
+    {
+      code: 'const name = "a\u200Bb"',
+      errors: [{ message: /U\+200B/ }]
+    },
+    {
+      // A direction override can make code read differently from how it runs.
+      code: "// \u202Eexample\nconst a = 1",
+      errors: [{ message: /U\+202E/ }]
+    },
+    {
+      code: 'const a = "\u2066b\u2069"',
+      errors: [{ message: /U\+2066/ }, { message: /U\+2069/ }]
+    },
+    {
+      code: 'const a = "x\uFEFF"',
+      errors: [{ message: /U\+FEFF/ }]
+    }
+  ]
+})

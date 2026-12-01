@@ -56,11 +56,11 @@ const metadataName = "generatedFrom"
 
 // What JavaScript takes as an identifier, as Codegen.propertyKey reads it:
 // zero-width joiners (U+200C, U+200D) may follow the first character.
-const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$‌‍\p{ID_Continue}]*$/u.test(name)
+const isIdentifier = (name: string): boolean => /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u.test(name)
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.
-const isExportName = (name: string): boolean => !/\p{Surrogate}/u.test(name)
+const isExportName = (name: string): boolean => String.isWellFormed(name)
 
 const { code, docComment, indent, join, literal, propertyKey } = Codegen
 
@@ -82,13 +82,11 @@ const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{
 
 const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
 
-// A lone surrogate, which Python's strings allow, cannot be written as UTF-8.
-const wellFormed = String.replaceAll(/\p{Surrogate}/gu, "\uFFFD")
-
 // The server's text as a doc comment above `fragment`, or nothing when there is
-// none. `docComment` escapes `*/`, so no text can end the comment early.
+// none. `docComment` escapes `*/`, so no text can end the comment early, and a
+// lone surrogate, which Python's strings allow and UTF-8 cannot hold, becomes U+FFFD.
 const documented = (text: string | undefined, fragment: Fragment): Fragment =>
-  code`${docComment(wellFormed(text ?? ""))}${fragment}`
+  code`${docComment(String.toWellFormed(text ?? ""))}${fragment}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
 // `.png`), or has a folder in it; sampler and scheduler names do neither.
@@ -296,8 +294,8 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
 // A key is an identifier, a string, or `["__proto__"]`, as Codegen.propertyKey writes them.
 // Global so the last block is the one read: a doc comment above could quote one.
 const hashesBlock =
-  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/gu
-const hashEntry = /\[?("(?:[^"\\]|\\.)*"|[$\w‌‍\p{ID_Continue}]+)\]?\s*:\s*"([0-9a-f]{8})"/gu
+  /hashes:\s*\{((?:\s*\[?(?:"(?:[^"\\]|\\.)*"|[$\w\u200C\u200D\p{ID_Continue}]+)\]?\s*:\s*"[0-9a-f]{8}"\s*,?)*)\s*\}/gu
+const hashEntry = /\[?("(?:[^"\\]|\\.)*"|[$\w\u200C\u200D\p{ID_Continue}]+)\]?\s*:\s*"([0-9a-f]{8})"/gu
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
 
 /**
