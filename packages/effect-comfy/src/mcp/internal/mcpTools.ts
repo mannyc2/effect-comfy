@@ -9,10 +9,11 @@ import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
 
 /**
- * The tool name for a procedure tag or template name: characters other than
- * letters, digits, `_` and `-` become `_`.
+ * The tool name for a procedure tag or template name: each character other
+ * than an ASCII letter or digit, `_` or `-` becomes one `_`. The `u` flag makes
+ * a character outside the BMP (an emoji) one character, not two halves.
  */
-export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]/g, "_")(name)
+export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]/gu, "_")(name)
 
 /** The longest tool name MCP clients and model providers accept. */
 export const MAX_TOOL_NAME = 64

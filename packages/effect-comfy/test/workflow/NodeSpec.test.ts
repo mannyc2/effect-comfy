@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Schema } from "effect"
+import { Array, Effect, Option, Result, Schema } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
@@ -11,6 +11,9 @@ const inputOf = (spec: NodeSpec.NodeSpec | undefined, name: string) =>
   Array.findFirst(spec?.inputs ?? [], (slot) => slot.name === name).pipe(
     Option.getOrElse(() => assert.fail(`no input ${name}`))
   )
+
+// How `RpcCli` reads a flag for a finite number field.
+const decodeFlag = Schema.decodeUnknownResult(Schema.toCodecStringTree(Schema.Finite))
 
 const accepts = (spec: NodeSpec.InputSpec, value: unknown) =>
   Option.match(NodeSpec.valueSchema(spec), {
@@ -188,16 +191,49 @@ describe("NodeSpec", () => {
         ["007", 7],
         ["7.5", 7.5],
         [".5", 0.5],
-        ["5.", 5],
         ["1e3", 1000],
         ["1E-4", 0.0001]
       ] as const) {
         assert.strictEqual(NodeSpec.fromText(cfg, text), value, text)
       }
-      // `Number()` reads all of these as numbers; they stay text, for the input's check to report.
-      for (const text of ["0x10", "0b11", "0o7", " 12 ", "12\n", "", " ", "1_000", "Infinity", "1e999", "-", "."]) {
+      // `Number()`, which `Schema.FiniteFromString` reads text with, takes each of these as a number.
+      // They stay text, for the input's check to report.
+      for (const text of ["0x10", "0b11", "0o7", " 12 ", "12\n", "5."]) {
         assert.strictEqual(NodeSpec.fromText(seed, text), text, `[${text}]`)
         assert.isFalse(accepts(seed, NodeSpec.fromText(seed, text)), `[${text}]`)
+      }
+      // These were never read as numbers: blank text, and what `Number()` reads as NaN or Infinity.
+      for (const text of ["", " ", "1_000", "Infinity", "1e999", "-", "."]) {
+        assert.strictEqual(NodeSpec.fromText(seed, text), text, `[${text}]`)
+        assert.isFalse(accepts(seed, NodeSpec.fromText(seed, text)), `[${text}]`)
+      }
+    })
+  )
+
+  it.effect("reads a number from the same text as a number flag of RpcCli", () =>
+    Effect.gen(function* () {
+      const { KSampler } = yield* specs
+      const cfg = inputOf(KSampler, "cfg").spec
+      for (const text of [
+        "7",
+        "-3",
+        "+3",
+        ".5",
+        "5.",
+        "1e3",
+        "0x10",
+        " 12 ",
+        "",
+        "1_000",
+        "Infinity",
+        "NaN",
+        "1e999"
+      ]) {
+        assert.deepStrictEqual(
+          NodeSpec.fromText(cfg, text),
+          Result.getOrElse(decodeFlag(text), () => text),
+          `[${text}]`
+        )
       }
     })
   )

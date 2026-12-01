@@ -3,11 +3,11 @@
  *
  * - Only the procedures listed in `expose` become tools, so an agent reaches a
  *   procedure only when someone adds it there.
- * - The tool name is the procedure tag with every character other than a
- *   letter, digit, `_` or `-` replaced by `_`, as MCP clients and model
- *   providers require. An empty name, a name over 64 characters, two
- *   procedures with one name, or a tag missing from the group fail the layer
- *   with a `DefinitionError`.
+ * - The tool name is the procedure tag with each character other than an
+ *   ASCII letter or digit, `_` or `-` (an emoji included) replaced by one `_`,
+ *   as MCP clients and model providers require. An empty name, a name over
+ *   64 characters, two procedures with one name, or a tag missing from the
+ *   group fail the layer with a `DefinitionError`.
  * - The description is the `OpenRpc.Description` annotation, and the input
  *   schema the payload schema (a procedure without a payload takes no
  *   arguments).
@@ -57,8 +57,8 @@ export {
 
 export {
   /**
-   * The tool name for a procedure tag: characters other than letters, digits,
-   * `_` and `-` become `_`.
+   * The tool name for a procedure tag: each character other than an ASCII
+   * letter or digit, `_` or `-` becomes one `_`.
    *
    * @since 0.0.0
    * @category utils

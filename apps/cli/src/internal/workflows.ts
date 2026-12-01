@@ -13,11 +13,10 @@ const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
 const decodeGalleryName = Schema.decodeUnknownEffect(ComfySchema.GalleryName)
 const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template.Settings))
 
-// The rest of `reference` after `prefix`, when it starts with it.
-const after =
+const stripPrefix =
   (prefix: string) =>
-  (reference: string): Option.Option<string> =>
-    String.startsWith(prefix)(reference) ? Option.some(String.slice(prefix.length)(reference)) : Option.none()
+  (text: string): Option.Option<string> =>
+    String.startsWith(prefix)(text) ? Option.some(String.slice(prefix.length)(text)) : Option.none()
 
 // `gallery:<name>`, or `gallery:<custom node>/<name>` split at the first `/`.
 const galleryParts = (rest: string): { readonly module: string | undefined; readonly name: string } =>
@@ -61,7 +60,7 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
       onNone: () => Effect.undefined,
       onSome: (chosen) => Effect.flatMap(fs.readFileString(chosen), (text) => decodeSettings(text))
     })
-  const saved = after("saved:")(reference)
+  const saved = stripPrefix("saved:")(reference)
   if (Option.isSome(saved)) {
     const file = yield* decodeWorkflowPath(saved.value)
     return {
@@ -71,7 +70,7 @@ export const readTemplate = Effect.fnUntraced(function* (reference: string, sett
       api: Option.none<ApiWorkflow.ApiWorkflow>()
     }
   }
-  const gallery = after("gallery:")(reference)
+  const gallery = stripPrefix("gallery:")(reference)
   if (Option.isSome(gallery)) {
     const { module, name } = galleryParts(gallery.value)
     const source = ComfySchema.TemplateSource.cases.Gallery.make({

@@ -10,6 +10,9 @@ describe("mcpTools", () => {
   it("replaces what a tool name may not hold with _", () => {
     assert.strictEqual(toolName("models.list"), "models_list")
     assert.strictEqual(toolName("Run-Template_2"), "Run-Template_2")
+    // An emoji is two UTF-16 code units but one character, so one `_`.
+    assert.strictEqual(toolName("a😀"), "a_")
+    assert.strictEqual(toolName("café"), "caf_")
   })
 
   it("reports an empty tool name, which MCP refuses, once and as its own problem", () => {

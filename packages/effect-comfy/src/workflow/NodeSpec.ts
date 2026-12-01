@@ -556,10 +556,11 @@ const booleans: Readonly<Record<string, boolean>> = { true: true, false: false }
  * itself otherwise. Text that does not read as the input's type is returned
  * unchanged, so the input's own check reports it.
  *
- * A number is read only from decimal text: an optional sign, digits with an
- * optional fraction (`7`, `7.5`, `.5`), and an optional exponent (`1e-4`).
- * Hexadecimal, binary or octal text (`0x10`) and text with spaces around it
- * stay text.
+ * A number is read only from decimal text, as `Schema.isStringFinite` takes
+ * it: an optional sign, digits with an optional fraction (`7`, `7.5`, `.5`),
+ * and an optional exponent (`1e-4`). Hexadecimal, binary or octal text
+ * (`0x10`), a point with no digit after it (`5.`) and text with spaces around
+ * it stay text.
  *
  * Text is never parsed as JSON, which would turn the prompt `007` into `7`.
  *
