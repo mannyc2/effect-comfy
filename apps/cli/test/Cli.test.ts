@@ -383,7 +383,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           address: "3.steps",
           message: "Expected a value greater than or equal to 1"
         },
-        { _tag: "UnknownName", name: "Nowhere.x" }
+        { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
       const { posts } = yield* FakeComfy.Fake
       assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/prompt"))

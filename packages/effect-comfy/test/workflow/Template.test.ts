@@ -82,10 +82,11 @@ describe("Template.make", () => {
         { _tag: "UnknownInput", node: "5", classType: "EmptyLatentImage", input: "widht" },
         { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
         {
-          _tag: "BadValue",
+          _tag: "UnknownChoice",
           name: "4.ckpt_name",
           address: "4.ckpt_name",
-          message: `Expected "sd_xl_base_1.0.safetensors" | "v1-5-pruned-emaonly.safetensors"`
+          value: "missing.safetensors",
+          closest: []
         }
       ])
       const message = new Template.TemplateInvalid({ problems }).message
@@ -217,7 +218,7 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "UnknownName", name: "Positive.txt" },
+        { _tag: "UnknownName", name: "Positive.txt", closest: ["Positive.text"] },
         { _tag: "NotSettable", name: "KSampler.model", address: "3.model", reason: "it is connected to node 4" },
         { _tag: "AmbiguousName", name: "Negative.text", candidates: ["6.text", "7.text"] },
         {
@@ -264,8 +265,8 @@ describe("Template.describeProblem", () => {
       "Nodes 2, 3 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
     ],
     UnknownName: [
-      Template.Problem.cases.UnknownName.make({ name: "Positive.txt" }),
-      '"Positive.txt" names no input of this workflow. List the parameters to see the names it takes.'
+      Template.Problem.cases.UnknownName.make({ name: "Positive.txt", closest: ["Positive.text"] }),
+      '"Positive.txt" names no input of this workflow. Did you mean "Positive.text"?'
     ],
     AmbiguousName: [
       Template.Problem.cases.AmbiguousName.make({ name: "Negative.text", candidates: ["6.text", "7.text"] }),
@@ -287,6 +288,15 @@ describe("Template.describeProblem", () => {
       }),
       '"steps" (3.steps): Expected a value greater than or equal to 1. Give it a value the input takes.'
     ],
+    UnknownChoice: [
+      Template.Problem.cases.UnknownChoice.make({
+        name: "Model.ckpt_name",
+        address: "4.ckpt_name",
+        value: "sd_xl_base.safetensors",
+        closest: ["sd_xl_base_1.0.safetensors", "SDXL/sd_xl_base.safetensors"]
+      }),
+      '"Model.ckpt_name" (4.ckpt_name) is "sd_xl_base.safetensors", which is not one of the server\'s choices for it. Did you mean "sd_xl_base_1.0.safetensors" or "SDXL/sd_xl_base.safetensors"?'
+    ],
     Conflict: [
       Template.Problem.cases.Conflict.make({ address: "5.width", names: ["width", "wide"] }),
       "5.width is set more than once, by width and wide. Keep one of them."
@@ -300,7 +310,7 @@ describe("Template.describeProblem", () => {
       '"Upscale.scale_by" (2.scale_by) does not take an uploaded file. Upload to an image input, or give this one a value.'
     ],
     UnknownOutput: [
-      Template.Problem.cases.UnknownOutput.make({ name: "Preview" }),
+      Template.Problem.cases.UnknownOutput.make({ name: "Preview", closest: [] }),
       '"Preview" names no output node of this workflow. Use the title or id of one of its output nodes.'
     ]
   }
@@ -358,22 +368,51 @@ describe("Template.apply", () => {
           address: "3.steps",
           message: "Expected a value greater than or equal to 1"
         },
-        {
-          _tag: "BadValue",
-          name: "3.sampler_name",
-          address: "3.sampler_name",
-          message: `Expected "euler" | "euler_ancestral" | "dpmpp_2m"`
-        },
-        { _tag: "UnknownName", name: "denoise" },
+        { _tag: "UnknownChoice", name: "3.sampler_name", address: "3.sampler_name", value: "ddim", closest: [] },
+        { _tag: "UnknownName", name: "denoise", closest: ["3.denoise", "KSampler.denoise"] },
         { _tag: "Conflict", address: "3.cfg", names: ["KSampler.cfg", "3.cfg"] }
       ])
     })
   )
 
+  it.effect("suggests the names and choices nearest to ones that match nothing", () =>
+    Effect.gen(function* () {
+      const template = yield* make(txt2img)
+      const problems = yield* problemsOf(
+        Template.apply(template, {
+          "positive.text": "a fox",
+          steps: 30,
+          "KSampler.sampler_name": "Euler",
+          "4.ckpt_name": "sd_xl_base.safetensors"
+        })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "UnknownName", name: "positive.text", closest: ["Positive.text"] },
+        { _tag: "UnknownName", name: "steps", closest: ["3.steps", "KSampler.steps"] },
+        {
+          _tag: "UnknownChoice",
+          name: "KSampler.sampler_name",
+          address: "3.sampler_name",
+          value: "Euler",
+          closest: ["euler"]
+        },
+        {
+          _tag: "UnknownChoice",
+          name: "4.ckpt_name",
+          address: "4.ckpt_name",
+          value: "sd_xl_base.safetensors",
+          closest: ["sd_xl_base_1.0.safetensors"]
+        }
+      ])
+    })
+  )
+
+  // Names were looked up on a plain object, so "toString" found
+  // Object.prototype.toString and the check died instead of reporting it.
   it.effect("treats names that are Object.prototype keys as unknown, and such a title as any other", () =>
     Effect.gen(function* () {
       const declared = yield* problemsOf(make(txt2img, { params: { prompt: { input: "toString" } } }))
-      assert.deepStrictEqual(declared, [{ _tag: "UnknownName", name: "toString" }])
+      assert.deepStrictEqual(declared, [{ _tag: "UnknownName", name: "toString", closest: [] }])
       const template = yield* make(
         {
           ...txt2img,
@@ -387,7 +426,7 @@ describe("Template.apply", () => {
       )
       assert.deepStrictEqual(parameterAt(template, "6.text").names, ["constructor.text", "constructor"])
       const given = yield* problemsOf(Template.apply(template, { toString: 1, constructor: "a dog" }))
-      assert.deepStrictEqual(given, [{ _tag: "UnknownName", name: "toString" }])
+      assert.deepStrictEqual(given, [{ _tag: "UnknownName", name: "toString", closest: [] }])
     })
   )
 

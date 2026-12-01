@@ -278,8 +278,16 @@ the workflow, which the caller already has, and is what `DescribeTemplate` retur
 ### Setting values and running
 
 `Template.apply(template, params, options?)` decodes each value with that parameter's schema and
-returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, before anything is
-queued.
+returns a new workflow; a bad value is a `TemplateInvalid` with `BadValue`, or `UnknownChoice` for
+a value missing from a choice list, before anything is queued.
+
+A name or value that matches nothing carries `closest`, the nearest names or choices
+(`UnknownName`, `UnknownChoice`, `UnknownOutput`), and its text asks "Did you mean ...?". Case is
+ignored, a name after its node or a file in a folder counts as near (`steps` finds `3.steps`,
+`model.safetensors` finds `SDXL/model.safetensors`), then a few edits, then containing the text.
+Only the nearest rank is offered, up to three, so `Positive.txt` suggests `Positive.text` and not
+also `Negative.text`. An agent gets the same suggestions from `RunTemplate` as from
+`DescribeTemplate`, since both fail with the same problems.
 
 Three inputs need more than a value:
 

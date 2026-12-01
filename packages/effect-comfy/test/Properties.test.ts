@@ -7,6 +7,7 @@ import { Arbitrary, Array, Effect, Exit, Match, Option, Order, Record, Result, S
 import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
 import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
+import { closest } from "../src/workflow/internal/closest.ts"
 import { callStream, erase, procedures } from "../src/internal/erasedRpc.ts"
 import { Reaction, react } from "../src/internal/follow.ts"
 import * as Wire from "../src/internal/wire.ts"
@@ -324,6 +325,32 @@ const comfyUserPath = (url: string): Option.Option<string> =>
   Option.flatMap(unquote(String.slice("/userdata/".length)(url)), (once) =>
     String.includes("%")(once) ? unquote(once) : Option.some(once)
   )
+
+describe("closest", () => {
+  // Planted bug: candidates were compared without lowering their case, so
+  // "A" given for "A" also brought in every candidate one edit away.
+  it.prop(
+    "suggests at most three candidates, and only the ones equal to the given text when there is one",
+    {
+      candidates: Schema.Array(Schema.String.check(Schema.isMaxLength(6))),
+      given: Schema.String.check(Schema.isMaxLength(6)),
+      pick: Schema.Int.check(Schema.isBetween({ minimum: -1, maximum: 8 }))
+    },
+    ({ candidates, given, pick }) => {
+      const wanted = Option.getOrElse(Array.get(candidates, pick), () => given)
+      const suggested = closest(wanted, candidates, (each) => each)
+      const same = (candidate: string) => String.toLowerCase(candidate) === String.toLowerCase(wanted)
+      return (
+        suggested.length <= 3 &&
+        Array.every(suggested, (each) => Array.contains(candidates, each)) &&
+        (Array.some(candidates, (each) => same(each))
+          ? suggested.length > 0 && Array.every(suggested, (each) => same(each))
+          : true)
+      )
+    },
+    { arbitrary: { runs: 500 } }
+  )
+})
 
 describe("WorkflowPath", () => {
   // Planted bug: the check for hidden parts looked only at the file name, so .hidden/fox.json passed.

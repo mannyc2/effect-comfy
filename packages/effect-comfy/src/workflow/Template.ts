@@ -23,6 +23,7 @@
 import { Array, Brand, Effect, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
+import * as Closest from "./internal/closest.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
@@ -194,16 +195,21 @@ export const describe = (template: Template): Description => ({
  * - `UnknownInput`: the node sets an input its class does not declare.
  * - `MissingSource`: an input is linked to a node the workflow does not have.
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
- * - `UnknownName`: a name matches no input.
+ * - `UnknownName`: a name matches no input; `closest` holds the names nearest
+ *   to it.
  * - `AmbiguousName`: a name matches several inputs, listed in `candidates`.
  * - `NotSettable`: the input is connected to another node, takes a
  *   connection rather than a value, or is a DynamicCombo, whose option a
  *   template cannot switch yet.
  * - `BadValue`: the value fails the input's checks.
+ * - `UnknownChoice`: the value is not in the input's choice list (such as a
+ *   model file the server does not have); `closest` holds the choices
+ *   nearest to it.
  * - `Conflict`: several names set the same input.
  * - `MissingValue`: a required input has no value.
  * - `NotUploadable`: a file was given for an input that does not take uploads.
- * - `UnknownOutput`: a name matches no output node.
+ * - `UnknownOutput`: a name matches no output node; `closest` holds the ids
+ *   and titles nearest to it.
  *
  * `name` is the name as the caller or the settings wrote it.
  *
@@ -218,14 +224,20 @@ export const Problem = Schema.TaggedUnion({
   UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
   MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
-  UnknownName: { name: Schema.String },
+  UnknownName: { name: Schema.String, closest: Schema.Array(Schema.String) },
   AmbiguousName: { name: Schema.String, candidates: Schema.Array(Schema.String) },
   NotSettable: { name: Schema.String, address: Schema.String, reason: Schema.String },
   BadValue: { name: Schema.String, address: Schema.String, message: Schema.String },
+  UnknownChoice: {
+    name: Schema.String,
+    address: Schema.String,
+    value: NodeSpec.Choice,
+    closest: Schema.Array(NodeSpec.Choice)
+  },
   Conflict: { address: Schema.String, names: Schema.Array(Schema.String) },
   MissingValue: { address: Schema.String },
   NotUploadable: { name: Schema.String, address: Schema.String },
-  UnknownOutput: { name: Schema.String }
+  UnknownOutput: { name: Schema.String, closest: Schema.Array(Schema.String) }
 })
 
 /**
@@ -233,6 +245,18 @@ export const Problem = Schema.TaggedUnion({
  * @category errors
  */
 export type Problem = typeof Problem.Type
+
+// A choice as it would be written in a workflow: text quoted, numbers bare.
+const quote = (value: NodeSpec.Choice): string => (Predicate.isString(value) ? `"${value}"` : `${value}`)
+
+// "Did you mean ...?" with the nearest matches, or `otherwise` when none is near.
+const suggest = (closest: ReadonlyArray<NodeSpec.Choice>, otherwise: string): string =>
+  Array.isReadonlyArrayNonEmpty(closest)
+    ? `Did you mean ${Array.join(
+        Array.map(closest, (each) => quote(each)),
+        " or "
+      )}?`
+    : otherwise
 
 /**
  * What is wrong, and what to do about it.
@@ -254,20 +278,22 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
     `Node ${node}'s ${input} is linked to node ${source}, which this workflow does not have. Link it to a node that is there.`,
   Loop: ({ nodes }) =>
     `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
-  UnknownName: ({ name }) =>
-    `"${name}" names no input of this workflow. List the parameters to see the names it takes.`,
+  UnknownName: ({ closest, name }) =>
+    `"${name}" names no input of this workflow. ${suggest(closest, "List the parameters to see the names it takes.")}`,
   AmbiguousName: ({ candidates, name }) =>
     `"${name}" could mean ${Array.join(candidates, " or ")}. Use one of those addresses instead.`,
   NotSettable: ({ address, name, reason }) =>
     `"${name}" (${address}) cannot be set: ${reason}. Set an input that takes a value instead.`,
   BadValue: ({ address, message, name }) => `"${name}" (${address}): ${message}. Give it a value the input takes.`,
+  UnknownChoice: ({ address, closest, name, value }) =>
+    `"${name}" (${address}) is ${quote(value)}, which is not one of the server's choices for it. ${suggest(closest, "List the parameters to see its choices.")}`,
   Conflict: ({ address, names }) =>
     `${address} is set more than once, by ${Array.join(names, " and ")}. Keep one of them.`,
   MissingValue: ({ address }) => `${address} is required and has no value. Give it one by its address or a name.`,
   NotUploadable: ({ address, name }) =>
     `"${name}" (${address}) does not take an uploaded file. Upload to an image input, or give this one a value.`,
-  UnknownOutput: ({ name }) =>
-    `"${name}" names no output node of this workflow. Use the title or id of one of its output nodes.`
+  UnknownOutput: ({ closest, name }) =>
+    `"${name}" names no output node of this workflow. ${suggest(closest, "Use the title or id of one of its output nodes.")}`
 })
 
 /**
@@ -326,13 +352,28 @@ const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
     (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(`${slot.name}.`)(input)
   )
 
+const isChoice = Schema.is(NodeSpec.Choice)
+
+// Why a value fails its input: missing from a combo's choice list, with the
+// choices nearest to it, or failing another check. (A DynamicCombo, the other
+// input with a choice list, is never a parameter.)
+const badValue = (parameter: Parameter, name: string, value: unknown, message: string): Problem =>
+  NodeSpec.InputSpec.guards.Combo(parameter.spec) && isChoice(value)
+    ? Problem.cases.UnknownChoice.make({
+        name,
+        address: parameter.address,
+        value,
+        closest: Closest.closest(`${value}`, parameter.spec.options, (choice) => `${choice}`)
+      })
+    : Problem.cases.BadValue.make({ name, address: parameter.address, message })
+
 const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, Problem> =>
   Option.match(NodeSpec.valueSchema(parameter.spec), {
     onNone: () =>
       Result.fail(Problem.cases.NotSettable.make({ name, address: parameter.address, reason: "it takes no value" })),
     onSome: (schema) =>
       Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) =>
-        Problem.cases.BadValue.make({ name, address: parameter.address, message: error.message })
+        badValue(parameter, name, value, error.message)
       )
   })
 
@@ -392,7 +433,8 @@ const resolve = (
   const candidates = Option.getOrElse(Record.get(index, name), () => [])
   const [target] = candidates
   if (Predicate.isUndefined(target)) {
-    return Result.fail(Problem.cases.UnknownName.make({ name }))
+    const names = Array.flatMap(parameters, (parameter) => [parameter.address, ...parameter.names])
+    return Result.fail(Problem.cases.UnknownName.make({ name, closest: Closest.closest(name, names, (each) => each) }))
   }
   if (candidates.length > 1) {
     return Result.fail(
@@ -748,7 +790,12 @@ const outputNode = (template: Template, name: string): Result.Result<string, Pro
   }
   const titled = Array.filter(template.outputs, (output) => output.title === name)
   if (!Array.isReadonlyArrayNonEmpty(titled)) {
-    return Result.fail(Problem.cases.UnknownOutput.make({ name }))
+    const names = Array.flatMap(template.outputs, (output) =>
+      Predicate.isUndefined(output.title) ? [output.node] : [output.node, output.title]
+    )
+    return Result.fail(
+      Problem.cases.UnknownOutput.make({ name, closest: Closest.closest(name, names, (each) => each) })
+    )
   }
   return titled.length === 1
     ? Result.succeed(titled[0].node)

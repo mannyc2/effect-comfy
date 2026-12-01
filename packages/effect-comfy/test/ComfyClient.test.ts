@@ -682,7 +682,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       )
       assert.deepStrictEqual(problems, [
         { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
-        { _tag: "UnknownName", name: "Prompt.text" }
+        { _tag: "UnknownName", name: "Prompt.text", closest: [] }
       ])
     }).pipe(Effect.scoped)
   )
@@ -696,7 +696,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       })
       const problems = yield* problemsOf(comfy("DescribeTemplate", { source: inline(built) }))
       assert.deepStrictEqual(Array.map(problems, Template.describeProblem), [
-        '"1.image" (1.image): Expected "cat.png" | "dog.png". Give it a value the input takes.',
+        '"1.image" (1.image) is "bird.png", which is not one of the server\'s choices for it. List the parameters to see its choices.',
         '"2.scale_by" (2.scale_by): Expected a value less than or equal to 8. Give it a value the input takes.'
       ])
     }).pipe(Effect.scoped)
@@ -731,7 +731,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       const problems = yield* problemsOf(
         Stream.runDrain(comfy("RunTemplate", { source: inline(upscale), outputs: ["Upscale"] }))
       )
-      assert.deepStrictEqual(problems, [{ _tag: "UnknownOutput", name: "Upscale" }])
+      assert.deepStrictEqual(problems, [{ _tag: "UnknownOutput", name: "Upscale", closest: [] }])
     }).pipe(Effect.scoped)
   )
 
