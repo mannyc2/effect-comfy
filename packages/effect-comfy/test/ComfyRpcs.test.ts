@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Effect, Schema, String } from "effect"
+import { Array, Effect, Schema, String } from "effect"
 import { ComfyError, ComfySchema } from "../src/index.ts"
 import { badWorkflow, client, Env, generatedId, promptId, sentBodies, workflow } from "./ComfyRpcEnv.ts"
 
@@ -16,12 +16,34 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("queues under the caller's prompt id and accepts only lowercase UUIDs", () =>
+  it.effect("queues under the caller's prompt id, which must be a UUID as ComfyUI's validate_job_id takes it", () =>
     Effect.gen(function* () {
       const comfy = yield* client
       assert.deepStrictEqual(yield* comfy("QueuePrompt", { workflow, promptId }), { promptId, number: 0 })
-      assert.isFalse(Schema.is(ComfySchema.NewPromptId)(String.toUpperCase(promptId)))
-      assert.isFalse(Schema.is(ComfySchema.NewPromptId)("abc-123"))
+      const isNew = Schema.is(ComfySchema.NewPromptId)
+      // `str(uuid.UUID(id)) == id`: lowercase and hyphenated, of any version and variant.
+      const taken = [
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "12345678-9abc-0def-c123-456789abcdef",
+        "12345678-9abc-fdef-7123-456789abcdef"
+      ]
+      assert.deepStrictEqual(
+        Array.filter(taken, (id) => !isNew(id)),
+        []
+      )
+      const refused = [
+        String.toUpperCase(promptId),
+        "abc-123",
+        `{${promptId}}`,
+        `urn:uuid:${promptId}`,
+        String.replaceAll("-", "")(promptId),
+        `${promptId}\n`
+      ]
+      assert.deepStrictEqual(
+        Array.filter(refused, (id) => isNew(id)),
+        []
+      )
     }).pipe(Effect.scoped)
   )
 })

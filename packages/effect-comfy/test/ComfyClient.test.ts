@@ -401,6 +401,8 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       const comfy = yield* client
       const promptId = yield* ComfySchema.randomPromptId
       assert.isTrue(Schema.is(ComfySchema.NewPromptId)(promptId))
+      // A new id is a random UUID, version 4.
+      assert.isTrue(Schema.is(Schema.String.check(Schema.isUUID(4)))(promptId))
       const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler"), promptId }))
       assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
       assert.lengthOf(yield* comfy("GetHistory", { promptId }), 1)
@@ -427,7 +429,6 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
   it.effect("takes its prompt off the queue when the stream stops before the prompt starts", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      const fake = yield* FakeComfy.Fake
       const promptId = yield* ComfySchema.randomPromptId
       yield* Stream.runDrain(Stream.take(comfy("Run", { workflow: workflow("Waits"), promptId }), 1))
       yield* Stream.runDrain(
@@ -437,8 +438,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
         )
       )
       assert.deepStrictEqual(yield* posted("/queue"), [{ delete: [promptId] }])
-      // Released, the deleted prompt never runs, and the next one does.
-      yield* fake.release
+      // The deleted prompt never runs, and the next one runs without a release.
       yield* Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }))
       assert.deepStrictEqual(yield* comfy("GetHistory", { promptId }), [])
       assert.deepStrictEqual(yield* posted("/interrupt"), [])
@@ -889,7 +889,8 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       })
       assert.strictEqual(moved.path, "archive/txt2img.json")
       const paths = Array.map(yield* comfy("ListWorkflows", undefined), (entry) => entry.path)
-      assert.deepStrictEqual(paths, ["api/upscale.json", "archive/txt2img.json"])
+      // ComfyUI lists the files by name, whatever folder they are in.
+      assert.deepStrictEqual(paths, ["archive/txt2img.json", "api/upscale.json"])
 
       const taken = yield* Effect.flip(
         comfy("MoveWorkflow", { from: workflowPath("archive/txt2img.json"), to: workflowPath("api/upscale.json") })

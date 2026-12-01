@@ -70,7 +70,9 @@
     "effect/noEffectDo": "error",
     "effect/noEffectBind": "error",
     "effect/noNestedEffectGen": "error",
-    "effect-comfy/no-point-free": "error"
+    "effect-comfy/no-point-free": "error",
+    "effect-comfy/no-invisible-characters": "error",
+    "effect-comfy/well-formed": "error"
   },
   "overrides": [
     {
@@ -275,7 +277,8 @@
     {
       "files": ["packages/*/src/**", "apps/*/src/**"],
       "rules": {
-        "effect-comfy/record-get": "error"
+        "effect-comfy/record-get": "error",
+        "effect-comfy/search-params": "error"
       }
     }
   ]

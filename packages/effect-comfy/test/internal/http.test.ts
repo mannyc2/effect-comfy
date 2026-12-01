@@ -21,7 +21,9 @@ const server = HttpClient.make((request) => {
     "/busy": Response.json({ error: "busy" }, { status: 503 }),
     "/garbled": new Response("<html>not json", { headers: { "content-type": "application/json" } }),
     "/shape": Response.json({ count: "one" }),
-    "/long": new Response(String.repeat(ComfyHttp.maxErrorBody + 10)("x"), { status: 500 })
+    "/long": new Response(String.repeat(ComfyHttp.maxErrorBody + 10)("x"), { status: 500 }),
+    // An emoji is two UTF-16 units; the cut falls between them.
+    "/split": new Response(`${String.repeat(ComfyHttp.maxErrorBody - 1)("x")}\u{1F600}`, { status: 500 })
   }
   return Effect.succeed(HttpClientResponse.fromWeb(request, answers[path] ?? new Response(null, { status: 404 })))
 })
@@ -73,6 +75,9 @@ describe("ComfyHttp", () => {
       // A long answer is cut, and a host keeps none.
       const long = yield* failed("/long")
       assert.strictEqual(long.body, String.repeat(ComfyHttp.maxErrorBody)("x"))
+      // A cut through a surrogate pair leaves U+FFFD, not half of the pair.
+      const split = yield* failed("/split")
+      assert.strictEqual(split.body, `${String.repeat(ComfyHttp.maxErrorBody - 1)("x")}\uFFFD`)
       const hosted = yield* Effect.provideService(failed("/busy"), ComfyHttp.KeepErrorBodies, false)
       assert.deepStrictEqual(
         hosted.reason,

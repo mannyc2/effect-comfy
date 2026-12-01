@@ -29,7 +29,7 @@ import {
 } from "effect"
 import { HttpBody, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
-import { ComfyConnection } from "../../src/index.ts"
+import { ComfyConnection, ComfySchema } from "../../src/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 import * as Recording from "./Recording.ts"
 
@@ -126,18 +126,30 @@ const Ends = Schema.Struct({
 })
 const isEnd = Schema.is(Ends)
 
+const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
 /**
- * The fake decides how a prompt ends from words in its body (`Fails`,
- * `Interrupted`); the client id carries them here.
+ * The fake decides how a prompt ends from the class types in it (`Fails`,
+ * `Interrupted`); a node of that class, added to the recorded prompt, carries
+ * them here.
  */
 const endings: Readonly<Record<string, string>> = {
-  success: "",
-  cached: "",
-  error: "-Fails",
-  interrupt: "-Interrupted"
+  error: "Fails",
+  interrupt: "Interrupted"
 }
 
-const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+// The recorded prompt, with a node whose class makes the fake end it as
+// ComfyUI did. A recorded prompt that is not an object fails the test, rather
+// than being swapped for another prompt the report would not mention.
+const withEnding = (prompt: unknown, scenario: string): Effect.Effect<unknown> =>
+  Option.match(Record.get(endings, scenario), {
+    onNone: () => Effect.succeed(prompt),
+    onSome: (classType) =>
+      Option.match(decodeObject(prompt), {
+        onNone: () => Effect.die(`${scenario}: the recorded prompt is not an object, so no ending node can be added`),
+        onSome: (nodes) => Effect.succeed({ ...nodes, ending: { class_type: classType, inputs: {} } })
+      })
+  })
 
 // What the scenario first sent to `POST /prompt`, with the editor workflow
 // and anything else the recorder sent beside the prompt.
@@ -155,12 +167,15 @@ const firstQueued = (transcript: Recording.Transcript): Readonly<Record<string, 
     () => ({ prompt: Option.getOrUndefined(Array.head(Record.values(transcript.prompts))) })
   )
 
-// Runs the scenario's first prompt on the fake, as the recorder sent it, and
-// reads every message its socket gets until the prompt is over.
+// Runs the scenario's first prompt on the fake, with what the recorder sent
+// beside it, and reads every message its socket gets until the prompt is
+// over. The fake's run differs from the recorded one in the prompt and client
+// ids, and, for the error and interrupt scenarios, in the `ending` node
+// `withEnding` adds so the fake ends the prompt as ComfyUI did.
 const runOnFake = Effect.fnUntraced(
   function* (transcript: Recording.Transcript, base: URL) {
-    const promptId = `fake-${transcript.scenario}`
-    const clientId = `conformance${Option.getOrElse(Record.get(endings, transcript.scenario), () => "")}`
+    const promptId = yield* ComfySchema.randomPromptId
+    const clientId = "conformance"
     const url = new URL(`/ws?clientId=${clientId}`, base)
     url.protocol = "ws:"
     const socket = yield* Socket.makeWebSocket(url.href)
@@ -182,10 +197,13 @@ const runOnFake = Effect.fnUntraced(
     )
     yield* Deferred.await(greeted)
     const client = yield* HttpClient.HttpClient
+    const queued = firstQueued(transcript)
+    const prompt = yield* withEnding(queued.prompt, transcript.scenario)
     yield* Effect.orDie(
       client.execute(
         HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(new URL("/prompt", base)), {
-          ...firstQueued(transcript),
+          ...queued,
+          prompt,
           prompt_id: promptId,
           client_id: clientId
         })
@@ -216,7 +234,7 @@ const scenarioLines = Effect.fnUntraced(function* (transcript: Recording.Transcr
 })
 
 const rejects = "the fake checks nothing about a prompt, and rejects only the `BadNode` class"
-const ownIds = "the fake ran the scenarios' prompts under its own ids (`fake-<scenario>`), not the recorded ones"
+const ownIds = "the fake ran the scenarios' prompts under fresh ids, not the recorded ones"
 
 /**
  * Where the fake knowingly answers otherwise than ComfyUI, by exchange or

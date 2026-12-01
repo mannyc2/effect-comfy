@@ -32,21 +32,22 @@ export type PromptId = typeof PromptId.Type
 
 /**
  * A prompt id as ComfyUI accepts it from a client: a UUID in lowercase,
- * hyphenated form. Choosing it before sending makes queueing safe to retry,
- * since a lost answer can be checked against the queue and history by id.
- * `randomPromptId` makes one.
+ * hyphenated form, of any version or variant, as ComfyUI's `validate_job_id`
+ * checks it (`str(uuid.UUID(id)) == id`). Choosing it before sending makes
+ * queueing safe to retry, since a lost answer can be checked against the
+ * queue and history by id. `randomPromptId` makes one.
  *
  * @since 0.0.0
  * @category identifiers
  */
 export const NewPromptId = Schema.String.check(
-  Schema.isUUID(),
+  Schema.isGUID(),
   Schema.isLowercased({ message: "a prompt id must be a lowercase UUID" })
 ).pipe(Schema.brand("PromptId"))
 
 /**
- * A new prompt id: a random UUID, from the provided `SecureRandom` or else
- * the runtime's Web Crypto. Pass it to `Run` or `QueuePrompt` to know the id
+ * A new prompt id: a random version 4 UUID, from the provided `SecureRandom`
+ * or else the runtime's Web Crypto. Pass it to `Run` or `QueuePrompt` to know the id
  * before the prompt is queued, such as to watch it from elsewhere.
  *
  * **Example** (Making a prompt id ComfyUI accepts)

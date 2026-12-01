@@ -20,9 +20,9 @@
  *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
  *   error becomes an `isError` tool result.
  *
- * Tool names follow `RpcMcp.toolName`. A name over 64 characters, two
- * templates with one name, or a name in `reserved` fail the layer with a
- * `DefinitionError`.
+ * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
+ * characters, two templates with one name, or a name in `reserved` fail the
+ * layer with a `DefinitionError`.
  *
  * @since 0.0.0
  */
@@ -130,6 +130,15 @@ export const fields = (description: Template.Description): Record<string, Field>
   )
 }
 
+// A template's source as a caller would write it, to say which template a
+// problem is about.
+const describeSource = (source: ComfySchema.TemplateSource): string =>
+  ComfySchema.TemplateSource.match(source, {
+    Saved: ({ path }) => `saved:${path}`,
+    Gallery: ({ module, name }) => (module === undefined ? `gallery:${name}` : `gallery:${module}/${name}`),
+    Inline: () => "given inline"
+  })
+
 const toolDescription = (name: string, description: Template.Description) =>
   description.description ??
   `Runs the ComfyUI workflow "${name}" and returns its last event, with the output images when it succeeds.`
@@ -156,7 +165,13 @@ export const layer = <RH = never>(
 ): Layer.Layer<never, DefinitionError | DescribeError, McpServer.McpServer | ComfyClient | RH> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const problems = toolNameProblems([...(options?.reserved ?? []), ...Array.map(templates, ({ name }) => name)])
+      const problems = toolNameProblems([
+        ...Array.map(options?.reserved ?? [], (name) => ({ name, ifEmpty: "a reserved tool name is empty" })),
+        ...Array.map(templates, ({ name, source }) => ({
+          name,
+          ifEmpty: `the template ${describeSource(source)} has an empty name, and its tool is named after it`
+        }))
+      ])
       if (Array.isReadonlyArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }
