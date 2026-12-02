@@ -130,6 +130,23 @@ export interface Dynamic extends Input<never, true> {
 }
 
 /**
+ * A choice input, made by `combo`. Its `options` keep their literal types:
+ * they are the union `build` checks a value against, so code can read the
+ * choices a generated class was made with, such as
+ * `Nodes.KSampler.inputs.sampler_name.options`, and decode its own input
+ * against exactly those (`Schema.Literals(options)`).
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export interface Combo<
+  out C extends ReadonlyArray<Choice> = ReadonlyArray<Choice>,
+  out Omittable extends boolean = boolean
+> extends Input<C[number] | Output<"COMBO">, Omittable> {
+  readonly options: C
+}
+
+/**
  * The options of `int` and `float`.
  *
  * @since 0.0.0
@@ -239,7 +256,9 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
 ): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...options })
 
 /**
- * One of a fixed list of choices, such as sampler names.
+ * One of a fixed list of choices, such as sampler names. The choices keep
+ * their literal types in `options`, so a schema made from them takes exactly
+ * what `build` takes.
  *
  * **Example** (Describing a sampler choice)
  *
@@ -252,6 +271,18 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
  * sampler.default // => "euler"
  * ```
  *
+ * **Example** (Checking a sampler name from a user against the choices)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const SamplerName = Schema.Literals(Graph.combo(["euler", "dpmpp_2m"]).options)
+ *
+ * Schema.is(SamplerName)("euler") // => true
+ * Schema.is(SamplerName)("lanczos") // => false
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -261,7 +292,7 @@ export const combo = <
 >(
   options: C,
   settings?: O
-): Input<C[number] | Output<"COMBO">, HasDefault<O>> => ({ type: "COMBO", required: true, options, ...settings })
+): Combo<C, HasDefault<O>> => ({ type: "COMBO", required: true, options, ...settings })
 
 /**
  * A file on the server, such as a model or an input image: a choice whose
@@ -326,7 +357,8 @@ export const dynamic = (type: string): Dynamic => ({ type, required: false, dyna
 export const opaque = (type: string): Input<unknown, false> => ({ type, required: true })
 
 /**
- * The same input, but one that can be left out.
+ * The same input, but one that can be left out. A `Combo` stays one, with
+ * its `options` typed as before.
  *
  * **Example** (Describing a mask that can be left out)
  *
@@ -339,8 +371,10 @@ export const opaque = (type: string): Input<unknown, false> => ({ type, required
  * @since 0.0.0
  * @category inputs
  */
-export const optional = <A>(input: Input<A>): Input<A, true> => {
-  const fields: Omit<Input<A>, typeof InputType> = input
+export function optional<C extends ReadonlyArray<Choice>>(input: Combo<C>): Combo<C, true>
+export function optional<A>(input: Input<A>): Input<A, true>
+export function optional(input: Input): Input<unknown, true> {
+  const fields: Omit<Input, typeof InputType> = input
   return { ...fields, required: false }
 }
 

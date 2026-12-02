@@ -25,5 +25,7 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a class with two outputs is not itself an output
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ImageScaleBy has no input called scale
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a number does not go where text goes
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "lanczos" is not one of the choices
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gpu" is not one of the choices
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule reads the files a module imports from
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule resolves the files a module imports from

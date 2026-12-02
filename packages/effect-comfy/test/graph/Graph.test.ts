@@ -119,6 +119,17 @@ describe("Graph.build", () => {
   })
 })
 
+describe("Graph.optional", () => {
+  it("keeps a combo's choices and default", () => {
+    assert.deepStrictEqual(Graph.optional(Graph.combo(["default", "cpu"], { default: "default" })), {
+      type: "COMBO",
+      required: false,
+      options: ["default", "cpu"],
+      default: "default"
+    })
+  })
+})
+
 // Never run: each line is checked by the compiler.
 export const typeErrors = () =>
   Graph.build((graph) => {
@@ -137,3 +148,29 @@ export const typeErrors = () =>
     // @ts-expect-error a number does not go where text goes
     graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: 1 })
   })
+
+const Device = Graph.node("Device", {
+  inputs: { device: Graph.optional(Graph.combo(["default", "cpu"])) },
+  outputs: []
+})
+
+// Never run: each line is checked by the compiler.
+export const comboOptions = () => {
+  // A combo's options are its literal choices, in a generated class or through optional.
+  const methods: readonly ["nearest-exact", "bilinear", "area"] = Nodes.ImageScaleBy.inputs.upscale_method.options
+  const devices: readonly ["default", "cpu"] = Device.inputs.device.options
+  // @ts-expect-error "lanczos" is not one of the choices
+  const lanczos: ReadonlyArray<"lanczos"> = Nodes.ImageScaleBy.inputs.upscale_method.options
+  return [
+    methods,
+    devices,
+    lanczos,
+    Graph.build((graph) => {
+      // An optional combo can still be left out, and still takes only its choices.
+      graph.add(Device, {})
+      graph.add(Device, { device: "cpu" })
+      // @ts-expect-error "gpu" is not one of the choices
+      graph.add(Device, { device: "gpu" })
+    })
+  ]
+}
