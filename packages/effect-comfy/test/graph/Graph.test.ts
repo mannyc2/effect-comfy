@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { Array, pipe } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 
@@ -119,6 +120,13 @@ describe("Graph.build", () => {
   })
 })
 
+describe("Graph.combo", () => {
+  it("keeps its own choices over an options setting", () => {
+    const settings = { default: "a", options: ["z"] } as const
+    assert.deepStrictEqual(Graph.combo(["a", "b"], settings).options, ["a", "b"])
+  })
+})
+
 describe("Graph.optional", () => {
   it("keeps a combo's choices and default", () => {
     assert.deepStrictEqual(Graph.optional(Graph.combo(["default", "cpu"], { default: "default" })), {
@@ -161,16 +169,58 @@ export const comboOptions = () => {
   const devices: readonly ["default", "cpu"] = Device.inputs.device.options
   // @ts-expect-error "lanczos" is not one of the choices
   const lanczos: ReadonlyArray<"lanczos"> = Nodes.ImageScaleBy.inputs.upscale_method.options
+  // @ts-expect-error an optional combo's options are still exactly its choices
+  const gpu: ReadonlyArray<"gpu"> = Device.inputs.device.options
   return [
     methods,
     devices,
     lanczos,
+    gpu,
     Graph.build((graph) => {
       // An optional combo can still be left out, and still takes only its choices.
       graph.add(Device, {})
       graph.add(Device, { device: "cpu" })
       // @ts-expect-error "gpu" is not one of the choices
       graph.add(Device, { device: "gpu" })
+    })
+  ]
+}
+
+const Join = Graph.node("Join", {
+  inputs: { values: Graph.optional(Graph.dynamic("COMFY_AUTOGROW_V3")) },
+  outputs: []
+})
+
+// Generic code, as a user might write it: an optional input of a type
+// parameter is still an Input, so it can go into a node class.
+const WithOptional = <I extends Graph.Input>(input: I) =>
+  Graph.node("WithOptional", { inputs: { input: Graph.optional(input) }, outputs: [] })
+
+// Never run: each line is checked by the compiler.
+export const optionalInputs = () => {
+  // Still an Input that can be left out, as `optional` typed it before
+  // `Optional`; and `required` is false, as in the value.
+  const mask: Graph.Input<Graph.Output<"MASK">, true> = Nodes.ImageScaleBy.inputs.mask
+  const generic = WithOptional(Graph.link("MASK"))
+  const required: false = Nodes.ImageScaleBy.inputs.mask.required
+  // One generic signature, so a combo passed point-free stays one.
+  const piped: readonly ["default", "cpu"] = pipe(Graph.combo(["default", "cpu"]), Graph.optional).options
+  // A list of different kinds of input: each keeps its own fields, so it can be narrowed.
+  const mixed = Array.map([Graph.dynamic("COMFY_AUTOGROW_V3"), Graph.combo(["default", "cpu"])], (input) =>
+    Graph.optional(input)
+  )
+  const narrowed: ReadonlyArray<true | readonly ["default", "cpu"]> = Array.map(mixed, (input) =>
+    "dynamic" in input ? input.dynamic : input.options
+  )
+  return [
+    mask,
+    generic,
+    required,
+    piped,
+    narrowed,
+    // A dynamic input stays one: it still takes dotted names.
+    Graph.build((graph) => {
+      graph.add(Join, { "values.value0": "a cat" })
     })
   ]
 }

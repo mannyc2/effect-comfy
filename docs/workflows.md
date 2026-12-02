@@ -474,7 +474,9 @@ const workflow = Graph.build((graph) => {
 - **Values are typed loosely and checked at run time.** `int` and `float` are `number` in the
   types; ranges are checked by the same schemas as templates when the workflow is run (or
   described) against the live server. Combos with a fixed list (samplers, schedulers) become
-  string-literal unions. Combos that list server files (`Graph.file`: anything with an upload
+  string-literal unions, and their `options` keep the list as literal types, also through
+  `Graph.optional`: `Schema.Literals(Nodes.KSampler.inputs.sampler_name.options)` takes exactly
+  the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
   option, an empty list, or values that look like file names) become `string`, because baking a
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
   does the former and that is its main weakness. A value input also takes an output of its type,
