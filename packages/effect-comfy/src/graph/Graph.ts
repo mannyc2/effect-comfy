@@ -110,11 +110,14 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
   readonly type: string
   readonly required: boolean
   readonly default?: unknown
-  readonly min?: number
-  readonly max?: number
-  readonly control?: boolean
-  readonly options?: ReadonlyArray<Choice>
-  readonly upload?: Upload
+  // `| undefined`, as Effect writes optional fields: in generic code
+  // `Optional<I>` types each one as `I[K]`, which includes undefined, and
+  // `exactOptionalPropertyTypes` would not take that as an `Input`.
+  readonly min?: number | undefined
+  readonly max?: number | undefined
+  readonly control?: boolean | undefined
+  readonly options?: ReadonlyArray<Choice> | undefined
+  readonly upload?: Upload | undefined
   readonly [InputType]?: { readonly takes: A; readonly omittable: Omittable }
 }
 
@@ -127,6 +130,22 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
  */
 export interface Dynamic extends Input<never, true> {
   readonly dynamic: true
+}
+
+/**
+ * A choice input, made by `combo`. Its `options` keep their literal types,
+ * the choices `add` takes for it, so code can read the choices a generated
+ * class was made with, such as `Nodes.KSampler.inputs.sampler_name.options`,
+ * and decode its own input against exactly those (`Schema.Literals(options)`).
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export interface Combo<
+  out C extends ReadonlyArray<Choice> = ReadonlyArray<Choice>,
+  out Omittable extends boolean = boolean
+> extends Input<C[number] | Output<"COMBO">, Omittable> {
+  readonly options: C
 }
 
 /**
@@ -239,7 +258,9 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
 ): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...options })
 
 /**
- * One of a fixed list of choices, such as sampler names.
+ * One of a fixed list of choices, such as sampler names. The choices keep
+ * their literal types in `options`, so a schema made from them takes exactly
+ * the choices `add` takes.
  *
  * **Example** (Describing a sampler choice)
  *
@@ -252,6 +273,18 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
  * sampler.default // => "euler"
  * ```
  *
+ * **Example** (Checking a sampler name from a user against the choices)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const SamplerName = Schema.Literals(Graph.combo(["euler", "dpmpp_2m"]).options)
+ *
+ * Schema.is(SamplerName)("euler") // => true
+ * Schema.is(SamplerName)("lanczos") // => false
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
@@ -261,7 +294,10 @@ export const combo = <
 >(
   options: C,
   settings?: O
-): Input<C[number] | Output<"COMBO">, HasDefault<O>> => ({ type: "COMBO", required: true, options, ...settings })
+): Combo<C, HasDefault<O>> =>
+  // `options` last: settings passed as a variable can hold an `options` of
+  // their own, which would otherwise replace the list its type promises.
+  ({ type: "COMBO", required: true, ...settings, options })
 
 /**
  * A file on the server, such as a model or an input image: a choice whose
@@ -325,8 +361,29 @@ export const dynamic = (type: string): Dynamic => ({ type, required: false, dyna
  */
 export const opaque = (type: string): Input<unknown, false> => ({ type, required: true })
 
+// An input's fields but the two `Optional` sets: `required` and the
+// type-level part. A mapped type rather than `Omit`, which keeps only the keys
+// every member of a union has: this one keeps each member's own fields, so a
+// union can still be narrowed by kind. What it takes stays the whole union's.
+type Fields<I> = { [K in keyof I as Exclude<K, "required" | typeof InputType>]: I[K] }
+
 /**
- * The same input, but one that can be left out.
+ * What `optional` makes of an input `I`: one that can be left out, with
+ * `required` false and every other field typed as `I` has it. A combo keeps
+ * its literal `options`, a dynamic input stays dynamic, and any other kind of
+ * input keeps its own fields.
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export type Optional<I extends Input> = Fields<I> & {
+  readonly required: false
+  readonly [InputType]?: { readonly takes: TakesOf<I>; readonly omittable: true }
+}
+
+/**
+ * The same input, but one that can be left out. Everything else about it is
+ * kept, in the value and in its type (`Optional`).
  *
  * **Example** (Describing a mask that can be left out)
  *
@@ -336,11 +393,19 @@ export const opaque = (type: string): Input<unknown, false> => ({ type, required
  * Graph.optional(Graph.link("MASK")) // => { type: "MASK", required: false }
  * ```
  *
+ * **Example** (Keeping a combo's choices when it can be left out)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * Graph.optional(Graph.combo(["default", "cpu"])).options // => ["default", "cpu"]
+ * ```
+ *
  * @since 0.0.0
  * @category inputs
  */
-export const optional = <A>(input: Input<A>): Input<A, true> => {
-  const fields: Omit<Input<A>, typeof InputType> = input
+export const optional = <I extends Input>(input: I): Optional<I> => {
+  const fields: Fields<I> = input
   return { ...fields, required: false }
 }
 
