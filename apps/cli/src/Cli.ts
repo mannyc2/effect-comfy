@@ -14,7 +14,9 @@
  * - `comfy mcp [templates...]`: the procedures in `tools` as an MCP server
  *   over stdio, plus one tool per workflow given (as `run` takes them),
  *   named after its file.
- * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
+ * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket,
+ *   bounding each message with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`
+ *   (default 32 MiB).
  * - `comfy codegen --out <file>`: writes the server's node classes as a
  *   module of `Graph` nodes; `--check` fails when the file is out of date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
@@ -127,7 +129,7 @@ export const tools = [
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
- * Where `comfy serve` listens.
+ * Where `comfy serve` listens and its WebSocket message limit.
  *
  * @since 0.0.0
  * @category models

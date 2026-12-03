@@ -55,7 +55,8 @@ const Env = ComfyClient.layerFromConnection.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto))
 )
 
-const server = ({ host }: Cli.Address) => NodeHttpServer.layer(createServer, { port: 0, host })
+const server = ({ host, maxPayload }: Cli.Address) =>
+  NodeHttpServer.layer(createServer, { port: 0, host, websocket: { maxPayload } })
 
 // `comfy` with the client and connection each test provides.
 const comfy = Cli.run({
@@ -344,20 +345,72 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("serve warns when it listens where other machines can connect", () =>
+  it.effect("serve warns when it listens where other machines can connect, and not on loopback variants", () =>
     Effect.gen(function* () {
       // The address is only passed on: the server listens on loopback whatever it says.
       const loopback = Cli.run({
         version: "0.0.0",
-        server: () => NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
+        server: ({ maxPayload }) =>
+          NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1", websocket: { maxPayload } }),
         client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
         connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
       })
+      const runWithListen = (listen: string) =>
+        Effect.gen(function* () {
+          const before = (yield* stderrLines).length
+          const fiber = yield* Effect.forkScoped(
+            loopback(["serve", "--listen", listen]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+          )
+          yield* stderrLines.pipe(
+            Effect.flatMap((lines) =>
+              Effect.fromOption(
+                Array.findFirst(Array.drop(lines, before), (line) => String.startsWith("comfy serve: RPC at")(line))
+              )
+            ),
+            Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
+            TestClock.withLive
+          )
+          yield* Fiber.interrupt(fiber)
+          return Array.drop(yield* stderrLines, before)
+        })
+      for (const host of ["0.0.0.0", "127.example.com", "::"]) {
+        assert.include(yield* runWithListen(host), exposed(host))
+      }
+      for (const host of ["LOCALHOST", "localhost.", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "127.0.0.2"]) {
+        assert.notInclude(yield* runWithListen(host), exposed(host))
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve rejects --max-payload values below 1, and enforces the WebSocket message limit", () =>
+    Effect.gen(function* () {
+      for (const limit of ["0", "-1"]) {
+        const error = yield* comfy(["serve", "--max-payload", limit]).pipe(
+          withConfig({ COMFY_HOST_TOKEN: "chosen" }),
+          Effect.flip
+        )
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(error.errors))
+      }
       yield* Effect.forkScoped(
-        loopback(["serve", "--listen", "0.0.0.0"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+        comfy(["serve", "--max-payload", "1024"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
       )
-      yield* awaitStderr(/^comfy serve: RPC at/)
-      assert.include(yield* stderrLines, exposed("0.0.0.0"))
+      const line = yield* awaitStderr(/^comfy serve: RPC at/)
+      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const first = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
+      const firstClient = Context.get(first, ComfyClient.ComfyClient)
+      const stats = yield* firstClient("GetSystemStats", undefined)
+      assert.strictEqual(stats.system.os, "posix")
+
+      // Oversized message exceeds maxPayload=1024 and fails cleanly without taking down the server.
+      const oversized = yield* Effect.flip(
+        firstClient("UploadImage", { image: new Uint8Array(2048), filename: "big.bin" })
+      )
+      assert.instanceOf(oversized, ComfyError.ComfyRequestError)
+
+      const second = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
+      const after = yield* Context.get(second, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      assert.strictEqual(after.system.os, "posix")
     }).pipe(Effect.scoped)
   )
 

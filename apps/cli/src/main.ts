@@ -25,7 +25,7 @@ const Platform = Layer.mergeAll(
 
 const comfy = Cli.run({
   version,
-  server: ({ port, host }) => NodeHttpServer.layer(createServer, { port, host }),
+  server: ({ port, host, maxPayload }) => NodeHttpServer.layer(createServer, { port, host, websocket: { maxPayload } }),
   client: Cli.layerClient,
   connection: Cli.layerConnection
 })
