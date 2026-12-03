@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Duration, Effect, FileSystem, Layer, Option, Path, Record, Schema, String } from "effect"
+import { Array, Duration, Effect, FileSystem, Layer, Option, Path, Record, Schema, Stream, String } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { NodeCodegen } from "../../src/graph/index.ts"
 import { NodeSpec } from "../../src/workflow/index.ts"
@@ -575,12 +575,12 @@ export const Join_er = Graph.node("Join\\u200Der", {
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 
-// What the compiler prints for the module of `classes`, so nothing when it
-// compiles, under the repo's settings, which are as strict as a user's can be
-// (`exactOptionalPropertyTypes`, `noUnusedLocals`), with `Graph` from this
-// package's source. Loading a module finds a name declared or exported twice;
-// only the compiler finds a key written twice, or a default that is not one of
-// its choices.
+// The exit code and output the compiler prints for the module of `classes`, so
+// `0` and nothing when it compiles, under the repo's settings, which are as
+// strict as a user's can be (`exactOptionalPropertyTypes`, `noUnusedLocals`),
+// with `Graph` from this package's source. Loading a module finds a name
+// declared or exported twice; only the compiler finds a key written twice, or
+// a default that is not one of its choices.
 const typeCheck = Effect.fnUntraced(function* (classes: Readonly<Record<string, NodeSpec.NodeSpec>>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -611,22 +611,26 @@ const typeCheck = Effect.fnUntraced(function* (classes: Readonly<Record<string, 
     path.join(directory, "nodes.ts"),
     NodeCodegen.generate(classes, { importFrom: graph }).source
   )
-  return yield* spawner.string(
+  const handle = yield* spawner.spawn(
     ChildProcess.make(path.join(root, "node_modules", ".bin", "tsc"), [
       "--project",
       path.join(directory, "tsconfig.json"),
       "--pretty",
       "false"
-    ]),
-    { includeStderr: true }
+    ])
   )
-})
+  const output = yield* Stream.mkString(Stream.decodeText(handle.all))
+  const exitCode = yield* handle.exitCode
+  return { exitCode, output }
+}, Effect.scoped)
 
 // Classes made to collide, as object_info would list them: names that are a
 // keyword, the metadata's or made up for another class, an input in both
 // groups, a default that is not one of its choices, a repeated output, a
 // DynamicCombo, and text that would end a comment or a string early.
 const collisions = {
+  await: { name: "await", input: {}, output: [] },
+  default: { name: "default", input: {}, output: [] },
   delete: { name: "delete", input: {}, output: [] },
   delete1: { name: "delete1", input: {}, output: [] },
   generatedFrom: { name: "generatedFrom", input: {}, output: [] },
@@ -658,11 +662,15 @@ const collisions = {
 
 layer(NodeServices.layer)("NodeCodegen's modules, compiled", (platform) => {
   platform.effect(
-    "type-check for classes made to collide",
+    "load and type-check for classes made to collide",
     () =>
       Effect.gen(function* () {
         const classes = NodeSpec.fromObjectInfo(yield* Schema.decodeEffect(NodeSpec.ObjectInfo)(collisions))
-        assert.strictEqual(yield* typeCheck(classes), "")
+        const exports = yield* load(NodeCodegen.generate(classes, { importFrom }).source)
+        for (const classType of Array.filter(Record.keys(classes), (name) => name !== "generatedFrom")) {
+          assert.deepStrictEqual(exportedClass(exports, classType), Option.some(classType), classType)
+        }
+        assert.deepStrictEqual(yield* typeCheck(classes), { exitCode: ChildProcessSpawner.ExitCode(0), output: "" })
       }),
     { timeout: 60_000 }
   )
@@ -687,7 +695,10 @@ for (const version of Recording.recorded) {
               (classType) => !Option.contains(exportedClass(exports, classType), classType)
             )
             assert.deepStrictEqual(unexported, [])
-            assert.strictEqual(yield* typeCheck(classes), "")
+            assert.deepStrictEqual(yield* typeCheck(classes), {
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              output: ""
+            })
           }),
         { timeout: 120_000 }
       )
