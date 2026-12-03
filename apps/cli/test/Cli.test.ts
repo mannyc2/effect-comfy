@@ -280,6 +280,23 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run makes the --out directory, and its parents, before it queues the prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { directory, file } = yield* workflowFile("KSampler")
+      const out = path.join(directory, "images", "today")
+      yield* comfy(["run", file, "--out", out])
+      assert.deepStrictEqual(yield* fs.readFile(path.join(out, FakeComfy.outputImage.filename)), FakeComfy.imageBytes)
+
+      // Made though the prompt failed, so it was made before the prompt ran.
+      const failing = yield* workflowFile("Fails")
+      const unused = path.join(failing.directory, "unused")
+      yield* comfy(["run", failing.file, "--out", unused]).pipe(Effect.flip)
+      assert.deepStrictEqual(yield* fs.readDirectory(unused), [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run prints a failed prompt's error to stderr and fails", () =>
     Effect.gen(function* () {
       const { file } = yield* workflowFile("Fails")

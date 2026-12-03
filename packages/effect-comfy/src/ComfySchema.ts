@@ -257,6 +257,36 @@ export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
   )
 
 /**
+ * Every file in a prompt's outputs, in node order: the entries of any kind
+ * that are `ImageRef`s. ComfyUI lists a video under `images` (with
+ * `animated`), a sound under `audio` and a 3D model under `3d`;
+ * VideoHelperSuite lists its videos under `gifs`. A file a node saved is in
+ * the `output` folder, a preview (`PreviewImage`'s) in `temp`. Fetch one with
+ * `GetImage`.
+ *
+ * **Example** (Finding every file among a prompt's outputs)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const outputs: ComfySchema.Outputs = {
+ *   "9": { images: [{ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }] },
+ *   "12": { audio: [{ filename: "ComfyUI_00001_.flac", subfolder: "audio", type: "output" }] },
+ *   "15": { text: ["a cat in a hat"] }
+ * }
+ *
+ * ComfySchema.filesOf(outputs).map((file) => file.filename) // => ["ComfyUI_00001_.png", "ComfyUI_00001_.flac"]
+ * ```
+ *
+ * @since 0.0.2
+ * @category utils
+ */
+export const filesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
+  Array.flatMap(Record.values(outputs), (output) =>
+    Array.flatMap(Record.values(output), (entries) => Array.getSomes(Array.map(entries, (entry) => decodeImage(entry))))
+  )
+
+/**
  * One prompt in the queue: its id, and the number that orders it. Queueing a
  * workflow returns one.
  *

@@ -1,6 +1,6 @@
 /**
  * `comfy run <workflow>`: queues a workflow, prints one JSON line per event,
- * and with `--out` saves the output images.
+ * and with `--out` saves the files it saved.
  */
 import {
   Array,
@@ -19,6 +19,7 @@ import { Command, Flag } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { type PngMetadata, Template } from "effect-comfy/workflow"
+import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import { readTemplate, workflowArgument } from "../internal/workflows.ts"
@@ -35,11 +36,11 @@ const keyValue = (text: string): Option.Option<readonly [key: string, value: str
 
 /**
  * The command. A declared error is printed as JSON; the rest are what reading
- * the workflow and saving its images can fail with.
+ * the workflow and saving its files can fail with.
  */
 export const run: Subcommand<
   "run",
-  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed,
+  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | UnsafeOutputPath,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "run",
@@ -87,7 +88,9 @@ export const run: Subcommand<
       Flag.withDefault(false)
     ),
     out: Flag.Directory("out").pipe(
-      Flag.withDescription("Save the output images in this directory when the prompt succeeds"),
+      Flag.withDescription(
+        "When the prompt succeeds, save the files it saved in ComfyUI's output folder (images, video, audio) in this directory, in the same subfolders; previews are not saved"
+      ),
       Flag.optional
     )
   },
@@ -109,11 +112,12 @@ export const run: Subcommand<
       return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
     }
 
-    const save = Effect.fnUntraced(function* (directory: string, image: ComfySchema.ImageRef) {
-      const file = path.join(directory, path.basename(image.filename))
-      yield* fs.writeFile(file, yield* comfy("GetImage", image))
-      yield* Console.error(`saved ${file}`)
-    })
+    const { out } = input
+    // Made before the prompt is queued, so that a directory that cannot be
+    // made costs no run.
+    if (Option.isSome(out)) {
+      yield* fs.makeDirectory(out.value, { recursive: true })
+    }
     // A plain run sends an API-format file as it is; anything else, and any
     // template flag, goes through the server's template check, which also
     // rejects inputs ComfyUI would ignore.
@@ -156,15 +160,12 @@ export const run: Subcommand<
       onNone: () => runTemplate,
       onSome: (workflow) => comfy("Run", { workflow, front: input.front })
     })
-    const { out } = input
     return yield* events.pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(event))
           if (Option.isSome(out) && ComfySchema.RunEvent.guards.Succeeded(event)) {
-            yield* Effect.forEach(ComfySchema.imagesOf(event.outputs), (image) => save(out.value, image), {
-              discard: true
-            })
+            yield* saveFiles(out.value, event.outputs)
           }
         })
       ),

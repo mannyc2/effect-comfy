@@ -393,7 +393,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`
+  lines, then the files the prompt saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`
   (both take `--object-info <file>`, a saved node list, and then call no server) and `comfy serve` (requires
   `COMFY_HOST_TOKEN` and never prints it). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead. `Cli.run` takes the client and the connection

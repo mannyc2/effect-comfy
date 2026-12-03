@@ -391,6 +391,14 @@ because a restarted server may have new custom nodes or models.
   JSON-parsing every value would turn the prompt `007` into `7`. A `.png` file is read by
   `PngMetadata.workflow`, from its `prompt` chunk.
 
+  `--out dir` is made, parents too, before the prompt is queued. When the prompt succeeds, every
+  file it saved in ComfyUI's output folder (`ComfySchema.filesOf`: images, videos, sounds, 3D
+  models, whatever key the node lists them under) is saved in `dir`, in the subfolder it has
+  there, so two files of the same name in different subfolders both stay. Previews (`type:
+  "temp"`) are left out; when that leaves nothing to save, the command says so on stderr. A file
+  whose subfolder or name would not stay inside `dir` (a `..`) fails the command before anything
+  is saved.
+
 - **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
   first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on
   the command line, through `TemplateTools.layer`, named after the file, whose input schema is the

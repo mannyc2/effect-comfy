@@ -55,6 +55,7 @@ import { mcp } from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { comfyEndpoint, hostEndpoint } from "./internal/config.ts"
+import type { UnsafeOutputPath } from "./internal/outputs.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
@@ -183,6 +184,7 @@ export type Failure<E> =
   | CliError.CliError
   | Config.ConfigError
   | Serve.MissingToken
+  | UnsafeOutputPath
   | Cause.IllegalArgumentError
   | PlatformError.PlatformError
   | Schema.SchemaError
