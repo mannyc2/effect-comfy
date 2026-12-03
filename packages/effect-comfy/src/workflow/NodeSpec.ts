@@ -134,6 +134,26 @@ export const DynamicOption = Schema.Struct({
 export type DynamicOption = typeof DynamicOption.Type
 
 /**
+ * The rows of a DynamicGroup input: each row has an input for each of the
+ * template's fields, as ComfyUI defines them (raw), and the group holds at
+ * least `min` rows. `optionInputs` reads them.
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export const DynamicGroup = Schema.Struct({
+  min: Schema.Int,
+  required: Schema.Record(Schema.String, Schema.Unknown),
+  optional: Schema.Record(Schema.String, Schema.Unknown)
+})
+
+/**
+ * @since 0.0.2
+ * @category models
+ */
+export type DynamicGroup = typeof DynamicGroup.Type
+
+/**
  * What one input takes.
  *
  * - `Link`: a connection from another node's output of one of `types`
@@ -146,8 +166,11 @@ export type DynamicOption = typeof DynamicOption.Type
  * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
  *   `group.field`. A DynamicCombo (`COMFY_DYNAMICCOMBO_V3`) has `options`:
  *   it takes one of their keys, and the inputs of the option it holds
- *   follow it, named under it (`format.codec`, see `optionInputs`). The
- *   other dynamic types take no value of their own.
+ *   follow it, named under it (`format.codec`, see `optionInputs`). A
+ *   DynamicGroup (`COMFY_DYNAMICGROUP_V3`) has `group`: rows of the same
+ *   fields follow it, named under it and the row's index
+ *   (`loras.0.strength`); the editor saves how many, which it never sends.
+ *   The dynamic types but a DynamicCombo take no value of their own.
  * - `Opaque`: a spec this module cannot read. It takes no value.
  *
  * Input types that are not one of the value types are links: ComfyUI cannot
@@ -172,7 +195,11 @@ export const InputSpec = Schema.TaggedUnion({
     control: Schema.Boolean,
     multiselect: Schema.optional(Schema.Boolean)
   },
-  Dynamic: { type: Schema.String, options: Schema.optional(Schema.Array(DynamicOption)) },
+  Dynamic: {
+    type: Schema.String,
+    options: Schema.optional(Schema.Array(DynamicOption)),
+    group: Schema.optional(DynamicGroup)
+  },
   Opaque: { type: Schema.String }
 })
 
@@ -311,6 +338,22 @@ const decodeRawDynamicCombo = Schema.decodeUnknownOption(
             inputs: NullAsMissing(Schema.Struct({ required: RawGroup, optional: RawGroup }))
           })
         ),
+        tooltip: NullAsMissing(Schema.String)
+      })
+    ]),
+    [Schema.Unknown]
+  )
+)
+
+// `["COMFY_DYNAMICGROUP_V3", { template: { required, optional }, min }]`; the
+// editor holds no rows below `min`, 0 when left out.
+const decodeRawDynamicGroup = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Literal("COMFY_DYNAMICGROUP_V3"),
+      Schema.Struct({
+        template: Schema.Struct({ required: RawGroup, optional: RawGroup }),
+        min: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
         tooltip: NullAsMissing(Schema.String)
       })
     ]),
@@ -457,11 +500,15 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
  * @category decoding
  */
 export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
-  Option.match(decodeRawDynamicCombo(raw), {
-    onSome: ([type, { options, tooltip }]) => ({
-      name,
-      required,
-      forceInput: false,
+  Option.match(dynamicSpec(raw), {
+    onSome: ({ spec, tooltip }) => ({ name, required, forceInput: false, tooltip, spec }),
+    onNone: () => plainInputSlot(name, raw, required)
+  })
+
+// A DynamicCombo with its options, or a DynamicGroup with its fields.
+const dynamicSpec = (raw: unknown): Option.Option<{ readonly spec: InputSpec; readonly tooltip: string | undefined }> =>
+  Option.orElse(
+    Option.map(decodeRawDynamicCombo(raw), ([type, { options, tooltip }]) => ({
       tooltip,
       spec: InputSpec.cases.Dynamic.make({
         type,
@@ -471,17 +518,51 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
           optional: option.inputs?.optional ?? {}
         }))
       })
-    }),
-    onNone: () => plainInputSlot(name, raw, required)
+    })),
+    () =>
+      Option.map(decodeRawDynamicGroup(raw), ([type, { min, template, tooltip }]) => ({
+        tooltip,
+        spec: InputSpec.cases.Dynamic.make({
+          type,
+          group: { min: min ?? 0, required: template.required ?? {}, optional: template.optional ?? {} }
+        })
+      }))
+  )
+
+// The inputs of `fields`, each named under `prefix`: the required ones, then
+// the optional ones.
+const fieldInputs = (prefix: string, fields: DynamicOption | DynamicGroup): ReadonlyArray<InputSlot> => [
+  ...Array.map(Record.toEntries(fields.required), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, true)),
+  ...Array.map(Record.toEntries(fields.optional), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, false))
+]
+
+// How many rows the editor holds for a group given `count`: at least `min`,
+// and `min` when the count is not a number (`dynamicGroupWidget.ts`,
+// ComfyUI_frontend 1.59.6). It refuses to load more rows than it allocates:
+// 256, and no more than 4096 widgets' worth, 3 a field and 1 a row
+// (`dynamicGroupDiagnostics.ts`). A count past that reads as that many, so a
+// corrupt one allocates no more.
+const rowCount = (group: DynamicGroup, count: unknown): number => {
+  const fields = Record.size({ ...group.required, ...group.optional })
+  const allocated = Math.min(256, Math.floor(4096 / (fields * 3 + 1)))
+  const held = Option.match(decodeFinite(count), {
+    onNone: () => group.min,
+    onSome: (rows) => Math.max(group.min, Math.trunc(rows))
   })
+  return Math.min(allocated, held)
+}
 
 /**
- * The inputs a DynamicCombo adds when it holds `key`, each named under it
- * (`format` holding `auto` adds `format.codec`): the option's required
- * inputs, then its optional ones. Any other input, or a key that is not one
- * of its options, adds none.
+ * The inputs a dynamic input adds for the value it holds, each named under
+ * it. A DynamicCombo holding a key adds the option's inputs (`format` holding
+ * `auto` adds `format.codec`), and none for a key that is not one of its
+ * options. A DynamicGroup holding a count adds a row of its fields for each
+ * row the editor holds for it (`loras.0.strength`, `loras.1.strength`): at
+ * least `min`, `min` for a count that is not a number, and no more than the
+ * editor allocates (256, fewer for a group of many fields). Each adds the
+ * required inputs, then the optional ones. Any other input adds none.
  *
- * **Example** (Naming the inputs an option adds)
+ * **Example** (Naming the inputs an option and a group's rows add)
  *
  * ```ts import.meta.vitest
  * import { Array } from "effect"
@@ -492,28 +573,35 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
  *
  * Array.map(NodeSpec.optionInputs(format, "auto"), (slot) => slot.name) // => ["format.codec", "format.crf"]
  * NodeSpec.optionInputs(format, "gif") // => []
+ *
+ * const template = { required: { strength: ["FLOAT"] } }
+ * const loras = NodeSpec.inputSlot("loras", ["COMFY_DYNAMICGROUP_V3", { template, min: 1 }], true)
+ *
+ * Array.map(NodeSpec.optionInputs(loras, 2), (slot) => slot.name) // => ["loras.0.strength", "loras.1.strength"]
+ * Array.map(NodeSpec.optionInputs(loras, 0), (slot) => slot.name) // => ["loras.0.strength"]
  * ```
  *
  * @since 0.0.0
  * @category decoding
  */
-export const optionInputs = (slot: InputSlot, key: unknown): ReadonlyArray<InputSlot> =>
-  InputSpec.guards.Dynamic(slot.spec)
-    ? Option.match(
-        Array.findFirst(slot.spec.options ?? [], (option) => option.key === key),
-        {
-          onNone: () => [],
-          onSome: (option) => [
-            ...Array.map(Record.toEntries(option.required), ([name, raw]) =>
-              inputSlot(`${slot.name}.${name}`, raw, true)
-            ),
-            ...Array.map(Record.toEntries(option.optional), ([name, raw]) =>
-              inputSlot(`${slot.name}.${name}`, raw, false)
-            )
-          ]
-        }
-      )
-    : []
+export const optionInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> => {
+  if (!InputSpec.guards.Dynamic(slot.spec)) {
+    return []
+  }
+  const { group, options = [] } = slot.spec
+  if (group !== undefined) {
+    const rows = rowCount(group, value)
+    // `Array.makeBy` makes at least one.
+    return rows > 0 ? Array.flatten(Array.makeBy(rows, (row) => fieldInputs(`${slot.name}.${row}`, group))) : []
+  }
+  return Option.match(
+    Array.findFirst(options, (option) => option.key === value),
+    {
+      onNone: () => [],
+      onSome: (option) => fieldInputs(slot.name, option)
+    }
+  )
+}
 
 const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
   Option.match(decodeRawInput(raw), {
@@ -707,7 +795,8 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
 /**
  * Whether the input takes a value, so the editor saves it as a widget. A
  * template can set each of these but a DynamicCombo, whose option it cannot
- * switch yet.
+ * switch yet. A DynamicGroup takes none: the editor saves how many rows it
+ * holds, and sends the rows' fields.
  *
  * **Example** (Telling a widget from a socket)
  *

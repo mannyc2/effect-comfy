@@ -30,6 +30,18 @@ const uploadWith = (options: Readonly<Record<string, unknown>>) => {
 const decoded = (spec: NodeSpec.InputSpec, value: unknown) =>
   Option.flatMap(NodeSpec.valueSchema(spec), (schema) => Schema.decodeUnknownOption(schema)(value))
 
+// The inputs a DynamicGroup holding `count` adds: their names, and whether each is required.
+const rowsOf = (group: NodeSpec.InputSlot, count: unknown): ReadonlyArray<readonly [string, boolean]> =>
+  Array.map(NodeSpec.optionInputs(group, count), (slot) => [slot.name, slot.required] as const)
+
+// Row `index` of LoadLoraModel's loras, with its `enabled` made optional.
+const loraRow = (index: number) =>
+  [
+    [`loras.${index}.lora_name`, true],
+    [`loras.${index}.strength`, true],
+    [`loras.${index}.enabled`, false]
+  ] as const
+
 describe("NodeSpec", () => {
   it.effect("reads value inputs, with their ranges and defaults", () =>
     Effect.gen(function* () {
@@ -104,6 +116,63 @@ describe("NodeSpec", () => {
       assert.deepStrictEqual(inputOf(ExampleDynamic, "values").spec, { _tag: "Dynamic", type: "COMFY_AUTOGROW_V3" })
     })
   )
+
+  it("reads a DynamicGroup's rows: each of its fields under the row's index, for as many rows as the editor holds", () => {
+    // LoadLoraModel's loras, as ComfyUI 0.46.4 declares it, with an optional field added.
+    const fields = {
+      required: {
+        lora_name: ["COMBO", { multiselect: false, options: [] }],
+        strength: ["FLOAT", { default: 1, min: -100, max: 100, step: 0.01 }]
+      },
+      optional: { enabled: ["BOOLEAN", { default: true }] }
+    }
+    const loras = NodeSpec.inputSlot(
+      "loras",
+      ["COMFY_DYNAMICGROUP_V3", { template: fields, min: 1, max: 20, group_name: "LoRA" }],
+      true
+    )
+    assert.deepStrictEqual(loras.spec, {
+      _tag: "Dynamic",
+      type: "COMFY_DYNAMICGROUP_V3",
+      group: { min: 1, ...fields }
+    })
+    // The group's count is saved, never sent.
+    assert.isFalse(NodeSpec.takesValue(loras.spec))
+    assert.deepStrictEqual(
+      Array.map(NodeSpec.optionInputs(loras, 1), (slot) => slot.spec),
+      [
+        { _tag: "Combo", options: [], default: undefined, upload: undefined, control: false },
+        { _tag: "Float", default: 1, min: -100, max: 100, step: 0.01, control: false },
+        { _tag: "Boolean", default: true }
+      ]
+    )
+    const rows = (count: unknown) => rowsOf(loras, count)
+    assert.deepStrictEqual(rows(2), [...loraRow(0), ...loraRow(1)])
+    // As the editor holds them: at least `min` rows, the whole part of a
+    // count, and `min` for a count that is not a number.
+    assert.deepStrictEqual(rows(0), loraRow(0))
+    assert.deepStrictEqual(rows(2.9), [...loraRow(0), ...loraRow(1)])
+    assert.deepStrictEqual(rows("2"), loraRow(0))
+    // No more than the editor allocates, which refuses to load more: 256
+    // rows, or fewer of a group of many fields (3 widgets each, and 1 a row,
+    // within 4096).
+    assert.strictEqual(NodeSpec.optionInputs(loras, 1e9).length, 256 * 3)
+    const wide = NodeSpec.inputSlot(
+      "wide",
+      [
+        "COMFY_DYNAMICGROUP_V3",
+        { template: { required: Record.fromEntries(Array.makeBy(100, (index) => [`f${index}`, ["INT"]] as const)) } }
+      ],
+      false
+    )
+    assert.strictEqual(NodeSpec.optionInputs(wide, 1e9).length, 13 * 100)
+    // Without `min`, a group holds no rows until it is given some.
+    assert.deepStrictEqual(NodeSpec.optionInputs(wide, undefined), [])
+    // A group without a template it can read has no rows.
+    const unread = NodeSpec.inputSlot("rows", ["COMFY_DYNAMICGROUP_V3", {}], true)
+    assert.deepStrictEqual(unread.spec, { _tag: "Dynamic", type: "COMFY_DYNAMICGROUP_V3" })
+    assert.deepStrictEqual(NodeSpec.optionInputs(unread, 3), [])
+  })
 
   it("reads the widget the editor draws for an input by its type, and keeps a socketless widget", () => {
     // Painter's mask and ColorToRGBInt's color, as ComfyUI 0.46.4 declares them.
@@ -278,6 +347,10 @@ describe("NodeSpec", () => {
         NodeSpec.InputSpec.cases.Dynamic.make({
           type: "COMFY_DYNAMICCOMBO_V3",
           options: [{ key: "auto", required: {}, optional: {} }]
+        }),
+        NodeSpec.InputSpec.cases.Dynamic.make({
+          type: "COMFY_DYNAMICGROUP_V3",
+          group: { min: 1, required: { strength: ["FLOAT"] }, optional: {} }
         })
       ],
       Opaque: [NodeSpec.InputSpec.cases.Opaque.make({ type: "WEIRD" })]

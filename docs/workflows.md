@@ -84,6 +84,8 @@ An input spec is `[TYPE]` or `[TYPE, options]`:
 | `IMAGE,MASK`                        | a link from either type                                                             |
 | `*`                                 | a link from any type                                                                |
 | `COMFY_MATCHTYPE_V3`                | a link of the types `template.allowed_types` lists; its outputs are `*`             |
+| `COMFY_DYNAMICCOMBO_V3`             | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
+| `COMFY_DYNAMICGROUP_V3`             | `template`: the fields of each row, named `group.0.field`; `min`, the fewest rows   |
 | `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
 
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
@@ -169,7 +171,12 @@ export type InputSpec =
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
-  | { readonly _tag: "Dynamic"; readonly type: string } // COMFY_*_V3: not settable in v1
+  | {
+      readonly _tag: "Dynamic" // COMFY_*_V3: not settable in v1
+      readonly type: string
+      readonly options?: ReadonlyArray<DynamicOption> // a DynamicCombo's keys and the inputs each adds
+      readonly group?: DynamicGroup // a DynamicGroup's fields, and the fewest rows it holds
+    }
   | { readonly _tag: "Unknown"; readonly type: string } // a custom widget type we don't model
 
 export interface NodeSpec {
@@ -578,7 +585,10 @@ It needs `NodeSpec`s for every class in the file, and:
    follows that order, with extra entries the prompt never contains: one after an `INT` or
    `FLOAT` with `control_after_generate` (and after an `INT` named `seed` or `noise_seed`), two
    after a combo with `control_after_generate`, a bounding box's four fields after it, and none
-   for widgets that only show something (`IMAGECOMPARE`, `RESOLUTION_PREVIEW`). Some widgets send
+   for widgets that only show something (`IMAGECOMPARE`, `RESOLUTION_PREVIEW`). A DynamicCombo's
+   value is followed by the widgets of the option it holds (`format.codec`), and a DynamicGroup
+   saves how many rows it holds, which it never sends, then each row's fields (`loras.0.strength`):
+   at least `min` rows, `min` for a count that is not a number. Some widgets send
    something other than what they hold: `IMAGECOMPARE` sends `["", ""]`, `CAMERA_ANGLE_VIEW` and
    the upload buttons nothing, a 3D view `""`, and a recording (`AUDIO_RECORD`) `""`, since a
    saved workflow holds none. After all the class's inputs come the widgets the editor's

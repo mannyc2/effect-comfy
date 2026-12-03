@@ -118,6 +118,13 @@ const savedAs = (images: unknown) => ({
 const withoutMeta = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>) =>
   Record.map(workflow, ({ class_type, inputs }) => ({ class_type, inputs }))
 
+// What row `index` of LoadLoraModel's loras sends.
+const lora = (index: number, name: unknown, strength: number, enabled: boolean) => ({
+  [`loras.${index}.lora_name`]: name,
+  [`loras.${index}.strength`]: strength,
+  [`loras.${index}.enabled`]: enabled
+})
+
 describe("EditorWorkflow.toApi", () => {
   it.effect("converts the default workflow as Export (API) does", () =>
     Effect.gen(function* () {
@@ -492,6 +499,75 @@ describe("EditorWorkflow.toApi", () => {
       })
       const api = yield* EditorWorkflow.toApi(editor, classes)
       assert.deepStrictEqual(api["1"]?.inputs, { audio: "" })
+    })
+  )
+
+  it.effect("sends each row of a DynamicGroup under its index, for as many rows as the editor holds", () =>
+    Effect.gen(function* () {
+      // LoadLoraModel, as ComfyUI 0.46.4 declares it. The editor saves the
+      // group's row count, which it never sends, then each row's fields.
+      const classes = {
+        LoadLoraModel: yield* classOf("LoadLoraModel", {
+          required: {
+            model: ["MODEL", {}],
+            loras: [
+              "COMFY_DYNAMICGROUP_V3",
+              {
+                template: {
+                  required: {
+                    lora_name: ["COMBO", { multiselect: false, options: [] }],
+                    strength: ["FLOAT", { default: 1, min: -100, max: 100, step: 0.01 }],
+                    enabled: ["BOOLEAN", { default: true }]
+                  }
+                },
+                min: 1,
+                max: 20,
+                group_name: "LoRA"
+              }
+            ]
+          }
+        }),
+        Name: yield* classOf("Name", { required: {} }, ["COMBO"])
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "LoadLoraModel", widgets_values: [2, "a.safetensors", 0.5, true, "b.safetensors", 1, false] },
+          // A group holds at least `min` rows; a field the save has no value
+          // for starts at its default.
+          { id: 2, type: "LoadLoraModel", widgets_values: [0, "a.safetensors"] },
+          // A linked field sends its link.
+          {
+            id: 3,
+            type: "LoadLoraModel",
+            inputs: [
+              { name: "model", type: "MODEL", link: null },
+              { name: "loras.0.lora_name", type: "COMBO", widget: { name: "loras.0.lora_name" }, link: 1 }
+            ],
+            widgets_values: [1, "a.safetensors", 0.75, true]
+          },
+          { id: 4, type: "Name" },
+          // Saved by name.
+          {
+            id: 5,
+            type: "LoadLoraModel",
+            widgets_values: {
+              loras: 1,
+              "loras.0.lora_name": "c.safetensors",
+              "loras.0.strength": 2,
+              "loras.0.enabled": false
+            }
+          }
+        ],
+        links: [[1, 4, 0, 3, 1, "COMBO"]]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, {
+        ...lora(0, "a.safetensors", 0.5, true),
+        ...lora(1, "b.safetensors", 1, false)
+      })
+      assert.deepStrictEqual(api["2"]?.inputs, lora(0, "a.safetensors", 1, true))
+      assert.deepStrictEqual(api["3"]?.inputs, lora(0, ["4", 0], 0.75, true))
+      assert.deepStrictEqual(api["5"]?.inputs, lora(0, "c.safetensors", 2, false))
     })
   )
 

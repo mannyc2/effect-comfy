@@ -19,7 +19,9 @@
  *   entries after a choice list with one), a bounding box's fields. The
  *   editor draws its own widgets for types of its own (a color, a curve, a
  *   painted mask), which the class's spec cannot tell from links, and some
- *   send something other than what they hold. After the class's inputs come
+ *   send something other than what they hold. A DynamicCombo's value is
+ *   followed by the widgets of the option it holds, and a DynamicGroup's row
+ *   count, never sent, by its rows' widgets. After the class's inputs come
  *   the widgets the editor's extensions add: an upload button, a 3D view,
  *   a CustomCombo's options. Values saved past the widgets of one of
  *   ComfyUI's classes are skipped, as the editor skips them; for a custom
@@ -1302,6 +1304,9 @@ const editorWidgets: Readonly<Record<string, Drawn>> = {
   CAMERA_INFO_STATE: unsent(0),
   AUDIO_UI: unsent(0),
   CAMERA_ANGLE_VIEW: unsent(1),
+  // How many rows a DynamicGroup holds, followed by the rows' fields
+  // (`NodeSpec.optionInputs`).
+  COMFY_DYNAMICGROUP_V3: unsent(1),
   // The upload buttons of Comfy.UploadImage and Comfy.UploadAudio.
   IMAGEUPLOAD: unsent(1),
   AUDIOUPLOAD: unsent(1),
@@ -1465,7 +1470,8 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     // A MultiCombo starts with nothing chosen, whatever its default.
     Combo: ({ default: value, multiselect, options }) =>
       multiselect === true ? Option.some([]) : Option.fromNullishOr(value ?? options[0]),
-    Dynamic: ({ options }) => Option.fromNullishOr(options?.[0]?.key),
+    Dynamic: ({ group, options }) =>
+      group === undefined ? Option.fromNullishOr(options?.[0]?.key) : Option.some(group.min),
     Link: ({ default: value }) => Option.fromUndefinedOr(value),
     Opaque: () => Option.none()
   })
@@ -1491,7 +1497,8 @@ const valueAt = (saved: Saved, index: number, slot: NodeSpec.InputSlot): Option.
 
 // The entries the editor saves for the widgets of `slots`, from position
 // `start`. A DynamicCombo's value is followed by the widgets of the option it
-// holds, named under it (`format.codec`), so the layout depends on the values.
+// holds, named under it (`format.codec`), and a DynamicGroup's count by those
+// of its rows (`loras.0.strength`), so the layout depends on the values.
 const widgetEntries = (
   drawn: (slot: NodeSpec.InputSlot) => Option.Option<Drawn>,
   slots: ReadonlyArray<NodeSpec.InputSlot>,
@@ -1886,7 +1893,8 @@ const convertNode = (
     )
   )
   const fed = new Set(Array.map(dynamic, ([name]) => name))
-  // The widgets of the options the DynamicCombos hold, unless a link feeds them.
+  // The widgets of the options the DynamicCombos hold and of the rows the
+  // DynamicGroups hold, unless a link feeds them.
   const optionWidgets = Array.filterMap(saved, ([slot, raw]) =>
     declaredNames.has(slot.name) || fed.has(slot.name)
       ? Result.failVoid

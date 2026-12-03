@@ -1,6 +1,6 @@
 ComfyUI 0.46.4: 706 templates
-same: 693
-differs: 5
+same: 694
+differs: 4
 refused: 8
 editor refuses: 0
 both refuse: 0
@@ -492,7 +492,7 @@ image_marigold_v2_depth_estimation: same
 image_marigold_v2_surface_normal_estimation: same
 image_ming_image_01_design_image_edit: same
 image_ming_image_01_design_t2i: same
-image_minimax_h3_image_character_swap: differs: LoadLoraModel.loras.0.enabled missing; LoadLoraModel.loras.0.lora_name missing; LoadLoraModel.loras.0.strength missing
+image_minimax_h3_image_character_swap: same
 image_minimax_h3_image_edit: same
 image_minimax_h3_image_t2i: same
 image_minimax_h3_t2i: same
