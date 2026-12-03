@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Predicate } from "effect"
-import { type Declaration, givesFunction, moduleOf } from "./declarations.ts"
+import { type Declaration, givesFunction, moduleOf, signaturesOfType } from "./declarations.ts"
 
 // A `.d.ts` file as tsc writes one, with each form of declaration the reader knows.
 const dts = `import * as Parser from "./Parser.ts";
@@ -97,5 +97,26 @@ describe("moduleOf", () => {
     assert.deepStrictEqual(declared("Nested"), { _tag: "Namespace", from: "./Nested.ts" })
     assert.deepStrictEqual(declared("compose"), { _tag: "Alias", from: "./Function.ts", path: ["flow"] })
     assert.deepStrictEqual(module.reexports, ["./More.ts"])
+  })
+})
+
+describe("signaturesOfType", () => {
+  it("reads multi-line object call-signature types without semicolons", () => {
+    const dual = signaturesOfType(
+      "{\n  <A, B>(f: (a: A) => B): (self: Box<A>) => Box<B>\n  <A, B>(self: Box<A>, f: (a: A) => B): Box<B>\n}"
+    )
+    assert.deepStrictEqual(dual, [
+      { minArguments: 1, maxArguments: 1, returnsFunction: true },
+      { minArguments: 2, maxArguments: 2, returnsFunction: false }
+    ])
+    const tagged = signaturesOfType('{\n  readonly tag: "fn"\n  (x: string): number\n}')
+    assert.deepStrictEqual(tagged, [{ minArguments: 1, maxArguments: 1, returnsFunction: false }])
+    const wrapped = signaturesOfType(
+      "{\n  <A>(f: (a: A) => A):\n    (self: Box<A>) => Box<A>\n  <A>(self: Box<A>, f: (a: A) => A): Box<A>\n}"
+    )
+    assert.deepStrictEqual(wrapped, [
+      { minArguments: 1, maxArguments: 1, returnsFunction: true },
+      { minArguments: 2, maxArguments: 2, returnsFunction: false }
+    ])
   })
 })

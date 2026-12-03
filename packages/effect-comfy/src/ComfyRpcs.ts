@@ -6,8 +6,9 @@
  * once: its payload, success, error, description and MCP hints.
  *
  * This module holds the contract only; `ComfySchema` holds the values and
- * errors it is written in. `ComfyHandlers` implements it against a ComfyUI
- * server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP tools.
+ * `ComfyError` the errors it is written in. `ComfyHandlers` implements it
+ * against a ComfyUI server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP
+ * tools.
  *
  * @since 0.0.0
  */
@@ -22,7 +23,7 @@ import {
   NewPromptId,
   PromptId,
   Queue,
-  QueueEntry,
+  Queued,
   RunEvent,
   SystemStats,
   TemplateSource,
@@ -141,7 +142,7 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
     })
   },
-  success: QueueEntry,
+  success: Queued,
   error: Schema.Union([ComfyRequestError, PromptValidationError])
 })
   .annotate(
@@ -359,13 +360,21 @@ const templatePayload = {
 
 /**
  * Check a workflow against the server's node classes and list what can be set
- * in it, without queueing anything.
+ * in it, without queueing anything. An input named in `uploading` is not
+ * checked against the files the server has, as `RunTemplate` does not check
+ * one it is given a file for.
  *
  * @since 0.0.0
  * @category rpcs
  */
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
-  payload: templatePayload,
+  payload: {
+    ...templatePayload,
+    uploading: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description:
+        "Names of the inputs a file will be uploaded for, as RunTemplate's uploads names them; their values are not checked against the files the server has"
+    })
+  },
   success: Template.Description,
   error: Schema.Union(TemplateErrors)
 })

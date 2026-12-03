@@ -3,10 +3,18 @@
  * and how a streaming tool reports. `RpcMcp` uses it for procedures and
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
-import { Array, Effect, Option, Result, Schema, Stream, String } from "effect"
-import { McpSchema, type McpServer } from "effect/ai"
+import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
+import { McpSchema, type McpServer, Tool } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
+
+/**
+ * The parameters of a tool that takes `fields`. MCP requires a tool's input
+ * schema to be an object, and a struct without fields is not one in JSON
+ * Schema, so a tool that takes nothing takes `Tool.EmptyParams`.
+ */
+export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Record.isEmptyRecord(fields) ? Tool.EmptyParams : Schema.Struct(fields)
 
 /**
  * The tool name for a procedure tag or template name: each character other
@@ -78,9 +86,20 @@ const decodeProgressToken = Schema.decodeUnknownOption(McpSchema.ProgressToken)
 const progressTokenOf = (context: McpSchema.McpRequestContext["Service"]): Option.Option<McpSchema.ProgressToken> =>
   decodeProgressToken(context.requestMetadata?.["progressToken"])
 
+// Whether a value holds bytes anywhere, such as a preview image, which a
+// progress message would carry as base64: tens of kilobytes a preview.
+const holdsBytes = (value: unknown): boolean =>
+  Predicate.isUint8Array(value) ||
+  (Array.isArray(value)
+    ? Array.some(value, (element) => holdsBytes(element))
+    : Predicate.isObject(value) && Array.some(Record.values(value), (field) => holdsBytes(field)))
+
 /**
  * Runs a stream to the end, sending each element as a progress notification
- * when the caller asked for progress, and returns the summary.
+ * when the caller asked for progress, and returns the summary. The message
+ * is the element as JSON, but for an element that holds bytes, which goes
+ * without one. The progress is the count so far: MCP wants it to rise with
+ * each notification, which a step count that restarts at each node does not.
  */
 export const summarize = Effect.fnUntraced(function* <A, E, R>(
   server: McpServer.McpServer["Service"],
@@ -93,9 +112,11 @@ export const summarize = Effect.fnUntraced(function* <A, E, R>(
     Option.match(progressToken, {
       onNone: () => Effect.void,
       onSome: (token) =>
-        Effect.flatMap(Effect.orDie(encode(value)), (message) =>
-          server.notifications["notifications/progress"]({ progressToken: token, progress, message })
-        )
+        holdsBytes(value)
+          ? server.notifications["notifications/progress"]({ progressToken: token, progress })
+          : Effect.flatMap(Effect.orDie(encode(value)), (message) =>
+              server.notifications["notifications/progress"]({ progressToken: token, progress, message })
+            )
     })
   return yield* Stream.runFoldEffect(
     stream,

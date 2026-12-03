@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Formatter, Layer, Redacted } from "effect"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { RpcGuards } from "../src/index.ts"
 import { authorization, Env, guardedClient } from "./ComfyRpcEnv.ts"
@@ -16,6 +16,27 @@ layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
       assert.instanceOf(wrong, RpcGuards.Unauthorized)
       const stats = yield* comfy("GetSystemStats", undefined, { headers: authorization })
       assert.strictEqual(stats.system.os, "posix")
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.empty)("RpcGuards.layerBearerToken", (it) => {
+  // A call's own headers are not trimmed as HTTP trims a header line, so
+  // `authorization: "Bearer "` would match an empty token, leading/trailing
+  // whitespace would never match an HTTP header, and control characters cannot
+  // be sent in an HTTP header at all.
+  it.effect("refuses a token that is empty, padded with whitespace, or holds an ASCII control character", () =>
+    Effect.gen(function* () {
+      for (const token of ["", " \t", " secret", "secret ", "\tsecret", "sec\r\nret", "sec\0ret", "sec\x7fret"]) {
+        const exit = yield* Effect.exit(Layer.build(RpcGuards.layerBearerToken(Redacted.make(token))))
+        assert.isTrue(
+          Exit.isFailure(exit) && Cause.isIllegalArgumentError(Cause.squash(exit.cause)),
+          `the token ${Formatter.format(token)} was taken`
+        )
+      }
+      assert.isTrue(
+        Exit.isSuccess(yield* Effect.exit(Layer.build(RpcGuards.layerBearerToken(Redacted.make("s3cret")))))
+      )
     }).pipe(Effect.scoped)
   )
 })
@@ -51,6 +72,29 @@ layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefe
       assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
       if (Exit.isFailure(exit)) {
         assert.notInclude(Cause.pretty(exit.cause), "secrets.json")
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("hides a defect inside BearerToken when wrapped outside it, while passing Unauthorized through", () =>
+    Effect.gen(function* () {
+      class GuardedRpcs extends RpcGroup.make(Rpc.make("Ping"))
+        .middleware(RpcGuards.BearerToken)
+        .middleware(RpcGuards.HideDefects) {}
+      const PingHandlers = GuardedRpcs.toLayer({ Ping: () => Effect.void })
+      const brokenAuth = Layer.succeed(RpcGuards.BearerToken, (_effect, { headers }) =>
+        headers["x-die"] === "1"
+          ? Effect.die(secret)
+          : Effect.fail(new RpcGuards.Unauthorized({ message: "missing or wrong bearer token" }))
+      )
+      const services = yield* Layer.build(Layer.mergeAll(PingHandlers, brokenAuth, RpcGuards.layerHideDefects))
+      const client = yield* Effect.provide(RpcTest.makeClient(GuardedRpcs, { flatten: true }), services)
+      const denied = yield* Effect.flip(client("Ping", undefined))
+      assert.instanceOf(denied, RpcGuards.Unauthorized)
+      const exit = yield* Effect.exit(client("Ping", undefined, { headers: { "x-die": "1" } }))
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      if (Exit.isFailure(exit)) {
+        assert.strictEqual(Cause.squash(exit.cause), "Internal error")
       }
     }).pipe(Effect.scoped)
   )

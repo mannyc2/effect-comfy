@@ -7,7 +7,6 @@ The list should only shrink.
 - `apps/cli/src/main.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the composition root picks Node's HTTP server
 - `apps/cli/test/Cli.test.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
-- `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: without asQueue, a streaming procedure returns a stream, and asQueue is only accepted for streaming procedures
 - `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: every procedure declares ComfyRequestError, which is all fromHost adds; the rest of the result is the host client's own
 - `packages/effect-comfy/src/ComfyClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads of the same group
 - `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
@@ -16,7 +15,6 @@ The list should only shrink.
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
 - `packages/effect-comfy/src/mcp/RpcMcp.ts`, `oxlint-disable effecttsgo/any-unknown-in-error-context`: erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema
 - `packages/effect-comfy/src/workflow/Template.ts`, `oxlint-disable-next-line no-underscore-dangle`: ComfyUI's own field name
-- `packages/effect-comfy/test/ComfyClient.test.ts`, `oxlint-disable-next-line effecttsgo/global-json`: the values are literals in this file
 - `packages/effect-comfy/test/FakeComfyNode.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
@@ -24,8 +22,15 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a class with two outputs is not itself an output
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ImageScaleBy has no input called scale
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a number does not go where text goes
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: seed, cfg, text, flag and method may have no default
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: options that may be undefined give no default, so seed must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "lanczos" is not one of the choices
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: an optional combo's options are still exactly its choices
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gpu" is not one of the choices
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the option decides which inputs follow, so it must be given
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gif" is not one of the options
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ComfyUI matches a link against no key, so it takes none, even one of any type
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "open" is not one of the options
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a growing input takes nothing under its own name
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule reads the files a module imports from
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule resolves the files a module imports from

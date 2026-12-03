@@ -74,6 +74,19 @@ export const tools = (templateTools: ReadonlyArray<TemplateTools.TemplateTool>) 
     TemplateTools.layer(templateTools, { reserved: procedures })
   )
 
+/**
+ * The MCP versions the server speaks. A client asking for a version not
+ * listed is answered with the first, and drops the session when it does not
+ * speak it, so the older versions MCP clients still ask for stay listed.
+ * Exported so the examples' tests speak each one.
+ */
+export const protocols = [
+  McpProtocol.v2025_11_25,
+  McpProtocol.v2025_06_18,
+  McpProtocol.v2025_03_26,
+  McpProtocol.v2024_11_05
+] as const
+
 export const program = Effect.gen(function* () {
   const paths = yield* (yield* Stdio.Stdio).args
   const templateTools = yield* templates(paths)
@@ -83,7 +96,7 @@ export const program = Effect.gen(function* () {
     McpServer.layerStdio({
       name: "comfyui",
       version: "1.0.0",
-      protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
+      protocols,
       registrations: tools(templateTools)
     })
   )

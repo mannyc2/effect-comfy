@@ -1,12 +1,25 @@
 /**
  * `comfy run <workflow>`: queues a workflow, prints one JSON line per event,
- * and with `--out` saves the output images.
+ * and with `--out` saves the files it saved.
  */
-import { Array, Console, Effect, FileSystem, Option, Path, type PlatformError, Record, Schema, Stream } from "effect"
+import {
+  Array,
+  Console,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  type PlatformError,
+  Record,
+  Schema,
+  Stream,
+  String
+} from "effect"
 import { Command, Flag } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { type PngMetadata, Template } from "effect-comfy/workflow"
+import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 import { readTemplate, workflowArgument } from "../internal/workflows.ts"
@@ -14,13 +27,20 @@ import { readTemplate, workflowArgument } from "../internal/workflows.ts"
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
 
+// `key=value`, split at the first `=`, so the value can hold one too, or be
+// empty, as a negative prompt can: `Flag.KeyValuePair` refuses an empty value.
+const keyValue = (text: string): Option.Option<readonly [key: string, value: string]> =>
+  Option.flatMap(String.indexOf("=")(text), (at) =>
+    at === 0 ? Option.none() : Option.some([String.slice(0, at)(text), String.slice(at + 1)(text)] as const)
+  )
+
 /**
  * The command. A declared error is printed as JSON; the rest are what reading
- * the workflow and saving its images can fail with.
+ * the workflow and saving its files can fail with.
  */
 export const run: Subcommand<
   "run",
-  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed,
+  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | UnsafeOutputPath,
   ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
 > = Command.make(
   "run",
@@ -29,11 +49,17 @@ export const run: Subcommand<
       "workflow",
       "A workflow file (either format, or a PNG that ComfyUI saved), saved:<path> for one saved in ComfyUI, or gallery:<name> for one from its template gallery"
     ),
-    set: Flag.KeyValuePair("set").pipe(
+    set: Flag.String("set").pipe(
+      Flag.withMetavar("key=value"),
       Flag.withDescription(
-        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal)'
+        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal), or --set Negative.text= to empty it'
       ),
-      Flag.optional
+      Flag.filterMap(
+        (text) => keyValue(text),
+        () => "key=value, with a key before the ="
+      ),
+      Flag.atLeast(0),
+      Flag.map((pairs) => Record.fromEntries(pairs))
     ),
     upload: Flag.KeyValuePair("upload").pipe(
       Flag.withDescription("Upload a file for an input that takes one: --upload LoadImage.image=./cat.png"),
@@ -62,7 +88,9 @@ export const run: Subcommand<
       Flag.withDefault(false)
     ),
     out: Flag.Directory("out").pipe(
-      Flag.withDescription("Save the output images in this directory when the prompt succeeds"),
+      Flag.withDescription(
+        "When the prompt succeeds, save the files it saved in ComfyUI's output folder (images, video, audio) in this directory, in the same subfolders; previews are not saved"
+      ),
       Flag.optional
     )
   },
@@ -72,27 +100,31 @@ export const run: Subcommand<
     const path = yield* Path.Path
 
     const { api, settings, source } = yield* readTemplate(input.workflow, input.settings)
+    // An input given a file need not hold one the server has, as RunTemplate
+    // does not check it either.
+    const uploading = Record.keys(Option.getOrElse(input.upload, () => ({})))
 
     if (input.params) {
       // Every error DescribeTemplate declares is printed.
-      const description = yield* comfy("DescribeTemplate", { source, settings }).pipe(
+      const description = yield* comfy("DescribeTemplate", { source, settings, uploading }).pipe(
         Effect.catch((error) => printDeclared(error, "DescribeTemplate"))
       )
       return yield* Console.log(yield* Schema.encodeEffect(DescriptionJson)(description))
     }
 
-    const save = Effect.fnUntraced(function* (directory: string, image: ComfySchema.ImageRef) {
-      const file = path.join(directory, path.basename(image.filename))
-      yield* fs.writeFile(file, yield* comfy("GetImage", image))
-      yield* Console.error(`saved ${file}`)
-    })
+    const { out } = input
+    // Made before the prompt is queued, so that a directory that cannot be
+    // made costs no run.
+    if (Option.isSome(out)) {
+      yield* fs.makeDirectory(out.value, { recursive: true })
+    }
     // A plain run sends an API-format file as it is; anything else, and any
     // template flag, goes through the server's template check, which also
     // rejects inputs ComfyUI would ignore.
     const plain = Option.filter(
       api,
       () =>
-        Option.isNone(input.set) &&
+        Record.isEmptyRecord(input.set) &&
         Option.isNone(input.upload) &&
         !Array.isReadonlyArrayNonEmpty(input.only) &&
         !input.randomizeSeeds &&
@@ -101,11 +133,13 @@ export const run: Subcommand<
     const asTemplate = Option.isNone(plain)
     const runTemplate = Stream.unwrap(
       Effect.gen(function* () {
-        const texts = Option.getOrElse(input.set, () => ({}))
         // Typed values are read by their input's type, which the server knows.
-        const params = Record.isEmptyRecord(texts)
+        const params = Record.isEmptyRecord(input.set)
           ? {}
-          : Template.valuesFromText((yield* comfy("DescribeTemplate", { source, settings })).parameters, texts)
+          : Template.valuesFromText(
+              (yield* comfy("DescribeTemplate", { source, settings, uploading })).parameters,
+              input.set
+            )
         const uploads = yield* Effect.forEach(
           Record.toEntries(Option.getOrElse(input.upload, () => ({}))),
           ([name, file]) =>
@@ -126,15 +160,12 @@ export const run: Subcommand<
       onNone: () => runTemplate,
       onSome: (workflow) => comfy("Run", { workflow, front: input.front })
     })
-    const { out } = input
     return yield* events.pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(event))
           if (Option.isSome(out) && ComfySchema.RunEvent.guards.Succeeded(event)) {
-            yield* Effect.forEach(ComfySchema.imagesOf(event.outputs), (image) => save(out.value, image), {
-              discard: true
-            })
+            yield* saveFiles(out.value, event.outputs)
           }
         })
       ),

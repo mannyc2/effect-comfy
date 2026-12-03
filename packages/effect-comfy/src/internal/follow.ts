@@ -36,23 +36,21 @@ export interface Followed {
 }
 
 /**
- * What one event means for the prompt: a step to emit, nothing, a look at
- * the history, or a look at it once the events that came with this one are
- * handled (`Recheck`): read before them, it could be newer than they are and
+ * What one event means for the prompt: a step to emit, nothing, or a look at
+ * the history once the steps of the events that came with this one are
+ * emitted (`Check`): read before them, it could be newer than they are and
  * end the stream without them.
  */
 export type Reaction = Data.TaggedEnum<{
   Emit: { readonly step: Step }
   Skip: {}
-  ReadHistory: {}
-  Recheck: {}
+  Check: {}
 }>
 
 export const Reaction = Data.taggedEnum<Reaction>()
 
 const skip = Reaction.Skip()
-const readHistory = Reaction.ReadHistory()
-const recheck = Reaction.Recheck()
+const check = Reaction.Check()
 const emit = (event: RunEvent) => Reaction.Emit({ step: Result.succeed(event) })
 const fail = (error: RunFailed | RunInterrupted) => Reaction.Emit({ step: Result.fail(error) })
 
@@ -63,11 +61,11 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
   return ServerEvent.match(event, {
     // The socket reconnected, so events sent while it was down are lost and
     // the prompt may have finished.
-    Connected: () => recheck,
+    Connected: () => check,
     // The queue changed. A prompt another client queued sends this
     // connection no events, so its end shows only in the history. A prompt
     // this connection queued ends with `executing` instead.
-    Status: () => (prompt.own ? skip : recheck),
+    Status: () => (prompt.own ? skip : check),
     ExecutionStart: (e) => (ours(e.promptId) ? emit(RunEvent.cases.Started.make({ promptId })) : skip),
     ExecutionCached: (e) =>
       ours(e.promptId) && e.nodes.length > 0 ? emit(RunEvent.cases.Cached.make({ promptId, nodes: e.nodes })) : skip,
@@ -76,7 +74,7 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
     Executing: (e) =>
       e.node === null
         ? e.promptId === undefined || ours(e.promptId)
-          ? readHistory
+          ? check
           : skip
         : ours(e.promptId)
           ? emit(RunEvent.cases.Executing.make({ promptId, node: e.node }))

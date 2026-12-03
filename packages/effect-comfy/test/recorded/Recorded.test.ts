@@ -21,7 +21,7 @@ import {
 } from "effect"
 import { RunFailed, RunInterrupted } from "../../src/ComfyError.ts"
 import { decodeFrame } from "../../src/ComfyEvents.ts"
-import { imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
+import { filesOf, imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
 import * as Follow from "../../src/internal/follow.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { EditorWorkflow, NodeSpec, PngMetadata } from "../../src/workflow/index.ts"
@@ -96,8 +96,7 @@ const follow = Effect.fnUntraced(function* (scenario: string, id: string) {
     Follow.Reaction.$match(Follow.react(followed, event), {
       Emit: ({ step }) => Effect.succeedSome(step),
       Skip: () => Effect.succeedNone,
-      ReadHistory: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone),
-      Recheck: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
+      Check: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
     })
   )
   return Array.getSomes(steps)
@@ -275,6 +274,8 @@ for (const version of Recording.recorded) {
           ),
           `${savedImage} is not among the outputs`
         )
+        // The recorded images are the only files, as SaveImage reports them.
+        assert.deepStrictEqual(filesOf(last.outputs), imagesOf(last.outputs))
       })
     )
 

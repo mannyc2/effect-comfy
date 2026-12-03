@@ -13,18 +13,20 @@
  * A parameter answers to its address, `<nodeId>.<input>` (`"6.text"`), to
  * `<title>.<input>` (`"Positive.text"`) when one node has that title, and to
  * the names its settings give it. Names are matched whole, so titles and
- * inputs may contain dots.
+ * inputs may contain dots. An address always means its own input: a node
+ * titled `2` gives no `2.text` while node 2 has a `text`.
  *
  * Everything here is pure, except that `apply` draws seeds from `Random` when
  * asked to.
  *
  * @since 0.0.0
  */
-import { Array, Brand, Effect, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
+import { Array, Brand, Effect, HashSet, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Closest from "./internal/closest.ts"
 import * as DecimalText from "./internal/decimalText.ts"
+import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
@@ -79,11 +81,16 @@ export type Settings = typeof Settings.Type
 // -----------------------------------------------------------------------------
 
 /**
- * An input a template can set.
+ * An input a template can set. The inputs a DynamicCombo's option adds are
+ * parameters too, named under it (`resize_type.width` when `resize_type`
+ * holds an option with a `width`), as are the fields of a DynamicGroup's rows
+ * (`loras.0.lora_name`, `loras.1.lora_name`); the DynamicCombo or
+ * DynamicGroup itself is not, since it decides which inputs the node has.
  *
  * - `address`: `<node>.<input>`, always unique.
  * - `names`: the other names it answers to: `<title>.<input>` when its node's
- *   title is unique, and the names its settings give it.
+ *   title is unique and that is no input's address, and the names its
+ *   settings give it.
  * - `value`: its value in the workflow (or its settings default), absent when
  *   the workflow leaves an optional input out.
  *
@@ -248,22 +255,44 @@ const MAX_LISTED_CHOICES = 10
  * - `BadSettings`: the settings a saved workflow carries are not readable.
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node).
- * - `UnknownInput`: the node sets an input its class does not declare.
+ * - `UnknownInput`: the node sets an input its class does not declare, other
+ *   than one the editor gives the class itself and sends (SaveGLB's 3D view,
+ *   CustomCombo's index and options), which a template carries as it is.
+ * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
+ *   nothing and refuses the workflow. It is not reported while an entry is
+ *   not a node or a node's class is unknown, since that one may be an
+ *   output node.
+ * - `MalformedLink`: an input holds a list that is not a link, the id of a
+ *   node and the number of one of its outputs. ComfyUI reads every list as
+ *   a link.
  * - `MissingSource`: an input is linked to a node the workflow does not have.
+ * - `MissingOutput`: an input is linked to an output that its source node's
+ *   class does not have; `outputs` is how many it has.
+ * - `MissingInput`: a required input that takes no value a template can set
+ *   is missing: a link, a DynamicCombo, or a widget only the editor fills,
+ *   such as a 3D viewer's state (`NodeSpec` reads both links and those
+ *   widgets as links). ComfyUI runs each output node that is complete,
+ *   missing none of these on itself or on a node it reads from, and reports
+ *   the rest when the workflow is queued. So these are reported only when no
+ *   checked output node (all of them, or those named in `MakeOptions.outputs`)
+ *   is complete, on every checked output node and every node one reads from;
+ *   ComfyUI never runs another node.
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownName`: a name matches no input; `closest` holds the names nearest
  *   to it.
  * - `AmbiguousName`: a name matches several inputs, listed in `candidates`.
  * - `NotSettable`: the input is connected to another node, takes a
- *   connection rather than a value, or is a DynamicCombo, whose option a
- *   template cannot switch yet.
+ *   connection rather than a value, is a DynamicCombo, whose option a
+ *   template cannot switch yet, or is one the editor gives the class itself,
+ *   or works another out from (CustomCombo's choice, which its index follows).
  * - `BadValue`: the value fails the input's checks. For text given to an `Int`
  *   or `Float`, the message says why it reads as no number: `Expected a
  *   decimal number, got "0x10"`.
  * - `UnknownChoice`: the value is not in the input's choice list (such as a
- *   model file the server does not have); `choices` holds the choices nearest
- *   to it, all of them when none is near and there are few, or how many
- *   there are (see `Choices`).
+ *   model file the server does not have), or a DynamicCombo holds a key none
+ *   of its options has; `choices` holds the choices nearest to it, all of
+ *   them when none is near and there are few, or how many there are (see
+ *   `Choices`).
  * - `Conflict`: several names set the same input.
  * - `MissingValue`: a required input has no value.
  * - `NotUploadable`: a file was given for an input that does not take uploads.
@@ -281,7 +310,18 @@ export const Problem = Schema.TaggedUnion({
   MalformedNode: { node: Schema.String, message: Schema.String },
   UnknownNodeClass: { node: Schema.String, classType: Schema.String },
   UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  NoOutputNode: {},
+  MalformedLink: { node: Schema.String, input: Schema.String },
   MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  MissingOutput: {
+    node: Schema.String,
+    input: Schema.String,
+    source: Schema.String,
+    classType: Schema.String,
+    slot: Schema.Int,
+    outputs: Schema.Int
+  },
+  MissingInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
   UnknownName: { name: Schema.String, closest: NearestNames },
   AmbiguousName: { name: Schema.String, candidates: Schema.Array(Schema.String) },
@@ -395,8 +435,18 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
   UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
   UnknownInput: ({ classType, input, node }) =>
     `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  NoOutputNode: () =>
+    "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
+  MalformedLink: ({ input, node }) =>
+    `Node ${node}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].`,
   MissingSource: ({ input, node, source }) =>
     `Node ${node}'s ${input} is linked to node ${source}, which this workflow does not have. Link it to a node that is there.`,
+  MissingOutput: ({ classType, input, node, outputs, slot, source }) =>
+    `Node ${node}'s ${input} is linked to output ${slot} of node ${source} (${classType}), which ${
+      outputs === 0 ? "has no outputs" : outputs === 1 ? "has only output 0" : `has outputs 0 to ${outputs - 1}`
+    }. Link it to an output that is there.`,
+  MissingInput: ({ classType, input, node }) =>
+    `Node ${node} (${classType}) requires ${input}, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API).`,
   Loop: ({ nodes }) =>
     `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
   UnknownName: ({ closest, name }) =>
@@ -446,10 +496,6 @@ const failIfAny = (problems: ReadonlyArray<Problem>): Effect.Effect<void, Templa
 // Reading a workflow
 // -----------------------------------------------------------------------------
 
-const Link = Schema.Tuple([Schema.String, Schema.Finite])
-
-const isLink = Schema.is(Link)
-
 const decodeNode = Schema.decodeUnknownResult(ApiNode)
 
 // `<node>.<input>`: the one name that always means one input. A `title.input`
@@ -467,10 +513,12 @@ const titledName = (title: string, input: string): string => `${title}.${input}`
 const titleOf = (apiNode: ApiNode): string | undefined => apiNode._meta?.title
 
 // An input the workflow sets but its class does not declare. A class with a
-// dynamic input accepts the dotted names that input expands into.
+// dynamic input accepts the dotted names that input expands into, and the
+// editor gives some classes inputs of their own, which it sends.
 const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
   !Array.some(spec.inputs, (slot) => slot.name === input) &&
   !Array.contains(spec.hidden, input) &&
+  !EditorInputs.givenByEditor(spec.classType, input) &&
   !Array.some(
     spec.inputs,
     (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(`${slot.name}.`)(input)
@@ -493,38 +541,59 @@ const choicesFor = (value: NodeSpec.Choice, options: ReadonlyArray<NodeSpec.Choi
 
 const isNumberInput = NodeSpec.InputSpec.isAnyOf(["Int", "Float"])
 
+// An input a value is checked against: a parameter, or a DynamicCombo, whose
+// value `make` checks although a template cannot set it.
+interface Checked {
+  readonly address: string
+  readonly spec: NodeSpec.InputSpec
+}
+
 // The message for a value that fails its input. Text given for a number, as
 // `valuesFromText` leaves text that reads as no number, says why it does not
 // read as one (`0x10` is not decimal) rather than only that it is no number.
-const messageFor = (parameter: Parameter, value: unknown, message: string): string =>
-  isNumberInput(parameter.spec) && Predicate.isString(value)
+const messageFor = (input: Checked, value: unknown, message: string): string =>
+  isNumberInput(input.spec) && Predicate.isString(value)
     ? Result.match(DecimalText.decode(value), {
         onFailure: (error) => `${error.message}, got "${value}"`,
         onSuccess: () => message
       })
     : message
 
-// Why a value fails its input: missing from a combo's choice list, with the
-// choices to offer instead, or failing another check. (A DynamicCombo, the other
-// input with a choice list, is never a parameter.)
-const badValue = (parameter: Parameter, name: string, value: unknown, message: string): Problem =>
-  NodeSpec.InputSpec.guards.Combo(parameter.spec) && isChoice(value)
+// The choices an input takes, when it has a list: a combo's, or the keys of
+// a DynamicCombo's options.
+const choiceListOf: (spec: NodeSpec.InputSpec) => Option.Option<ReadonlyArray<NodeSpec.Choice>> =
+  NodeSpec.InputSpec.match({
+    Combo: ({ options }) => Option.some(options),
+    Dynamic: ({ options }) =>
+      Option.map(Option.fromUndefinedOr(options), (all) => Array.map(all, (option) => option.key)),
+    Link: () => Option.none(),
+    Int: () => Option.none(),
+    Float: () => Option.none(),
+    String: () => Option.none(),
+    Boolean: () => Option.none(),
+    Opaque: () => Option.none()
+  })
+
+// Why a value fails its input: missing from its choice list, with the
+// choices to offer instead, or failing another check.
+const badValue = (input: Checked, name: string, value: unknown, message: string): Problem => {
+  const options = choiceListOf(input.spec)
+  return Option.isSome(options) && isChoice(value)
     ? Problem.cases.UnknownChoice.make({
         name,
-        address: parameter.address,
+        address: input.address,
         value,
-        choices: choicesFor(value, parameter.spec.options)
+        choices: choicesFor(value, options.value)
       })
-    : Problem.cases.BadValue.make({ name, address: parameter.address, message: messageFor(parameter, value, message) })
+    : Problem.cases.BadValue.make({ name, address: input.address, message: messageFor(input, value, message) })
+}
 
-const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, Problem> =>
-  Option.match(NodeSpec.valueSchema(parameter.spec), {
+const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, Problem> =>
+  Option.match(NodeSpec.valueSchema(input.spec), {
     onNone: () =>
-      Result.fail(Problem.cases.NotSettable.make({ name, address: parameter.address, reason: "it takes no value" })),
+      Result.fail(Problem.cases.NotSettable.make({ name, address: input.address, reason: "it takes no value" })),
     onSome: (schema) =>
-      Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) =>
-        badValue(parameter, name, value, error.message)
-      )
+      Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) => badValue(input, name, value, error.message))
   })
 
 // Whether the input is a DynamicCombo: the node also has the inputs of the
@@ -541,20 +610,37 @@ interface Target {
 
 const targetOf = (node: string, input: string): Target => ({ address: addressOf(node, input), node, input })
 
-// Every name an input answers to, mapped to the inputs it could mean:
-// addresses, `title.input` (also for titles shared by several nodes, so
-// using one is reported as ambiguous), and the parameters' own names.
-const nameIndex = (
+// Every input's address: those the workflow sets, and those of the optional
+// inputs it leaves out.
+const allAddresses = (
   workflow: Readonly<Record<string, ApiNode>>,
   parameters: ReadonlyArray<Parameter>
+): HashSet.HashSet<string> =>
+  HashSet.fromIterable<string>([
+    ...Array.flatMap(Record.toEntries(workflow), ([node, apiNode]) =>
+      Array.map(Record.keys(apiNode.inputs), (input) => addressOf(node, input))
+    ),
+    ...Array.map(parameters, (parameter) => parameter.address)
+  ])
+
+// Every name an input answers to, mapped to the inputs it could mean:
+// addresses, `title.input` (also for titles shared by several nodes, so
+// using one is reported as ambiguous, except when `title.input` is some
+// input's address, which always means that input), and the parameters' own
+// names.
+const nameIndex = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  parameters: ReadonlyArray<Parameter>,
+  addresses: HashSet.HashSet<string> = allAddresses(workflow, parameters)
 ): Record<string, ReadonlyArray<Target>> => {
   const fromWorkflow = Array.flatMap(Record.toEntries(workflow), ([node, apiNode]) =>
     Array.flatMap(Record.keys(apiNode.inputs), (input) => {
       const title = titleOf(apiNode)
       const target = targetOf(node, input)
-      return Predicate.isUndefined(title)
+      const titled = Predicate.isUndefined(title) ? undefined : titledName(title, input)
+      return Predicate.isUndefined(titled) || HashSet.has(addresses, titled)
         ? [[target.address, target] as const]
-        : [[target.address, target] as const, [titledName(title, input), target] as const]
+        : [[target.address, target] as const, [titled, target] as const]
     })
   )
   const fromParameters = Array.flatMap(parameters, (parameter) =>
@@ -582,7 +668,16 @@ const resolve = (
   parameters: ReadonlyArray<Parameter>,
   name: string
 ): Result.Result<Parameter, Problem> => {
-  const candidates = Option.getOrElse(Record.get(index, name), () => [])
+  const named = Option.getOrElse(Record.get(index, name), () => [])
+  // An address means its own input, whatever a title makes of it: next to a
+  // node 2, node 1 titled "2" leaves "2.text" to node 2.
+  const candidates = Option.match(
+    Array.findFirst(named, (target) => target.address === name),
+    {
+      onNone: () => named,
+      onSome: (target) => [target]
+    }
+  )
   const [target] = candidates
   if (Predicate.isUndefined(target)) {
     // One name for each parameter near it: the nearest of its names, and on a
@@ -610,22 +705,82 @@ const resolve = (
           onNone: () => ({}),
           onSome: (node) => node.inputs
         })
-        const value = inputs[target.input]
+        const value = Option.getOrUndefined(Record.get(inputs, target.input))
+        const classType = Option.match(Record.get(workflow, target.node), {
+          onNone: () => "",
+          onSome: (node) => node.class_type
+        })
         return Result.fail(
           Problem.cases.NotSettable.make({
             name,
             address: target.address,
-            reason: isLink(value)
+            reason: ApiGraph.isLink(value)
               ? `it is connected to node ${value[0]}`
               : choosesInputs(inputs, target.input)
                 ? "it chooses which other inputs the node has, which a template cannot change yet"
-                : "it takes a connection, not a value"
+                : Option.match(EditorInputs.workedOutFrom(classType, target.input), {
+                    onSome: (other) =>
+                      `the editor works out the node's ${other} from it when it queues, which a template cannot do yet`,
+                    onNone: () =>
+                      EditorInputs.givenByEditor(classType, target.input)
+                        ? "the editor gives the node this input and its value itself"
+                        : "it takes a connection, not a value"
+                  })
           })
         )
       }
     }
   )
 }
+
+const decodeRowIndex = Schema.decodeUnknownOption(
+  Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d*)$/u)).pipe(
+    Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt()))
+  )
+)
+
+// The value `NodeSpec.optionInputs` needs for `slot`: a DynamicGroup's row
+// count from the dotted rows `inputs` holds (`loras.0.lora_name`,
+// `loras.1.lora_name`, ..., since the editor never sends the count itself),
+// or the slot's own value for a DynamicCombo.
+const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string, unknown>>): unknown => {
+  const explicit = Option.getOrUndefined(Record.get(inputs, slot.name))
+  if (!NodeSpec.InputSpec.guards.Dynamic(slot.spec) || slot.spec.group === undefined) {
+    return explicit
+  }
+  const prefix = `${slot.name}.`
+  const indices = Array.filterMap(Record.keys(inputs), (key) => {
+    if (!String.startsWith(prefix)(key)) {
+      return Result.failVoid
+    }
+    const rest = String.slice(prefix.length)(key)
+    return Result.fromOption(
+      Option.flatMap(String.indexOf(".")(rest), (dot) =>
+        dot + 1 < rest.length ? decodeRowIndex(String.slice(0, dot)(rest)) : Option.none()
+      ),
+      () => undefined
+    )
+  })
+  if (!Array.isReadonlyArrayNonEmpty(indices)) {
+    return explicit
+  }
+  const fromRows = Math.max(slot.spec.group.min, Array.max(indices, Order.Number) + 1)
+  return Predicate.isNumber(explicit) && Number.isFinite(explicit) ? Math.max(fromRows, Math.trunc(explicit)) : fromRows
+}
+
+// A node's input slots: its class's own, each DynamicCombo followed by the
+// inputs of the option it holds (`format`, `format.codec`, then
+// `format.codec.encoding`) and each DynamicGroup followed by its rows
+// (`loras.0.lora_name`, `loras.1.lora_name`), as ComfyUI expands them to
+// check a prompt.
+const slotsOf = (
+  slots: ReadonlyArray<NodeSpec.InputSlot>,
+  inputs: Readonly<Record<string, unknown>>
+): ReadonlyArray<NodeSpec.InputSlot> =>
+  Array.flatMap(slots, (slot) => [slot, ...slotsOf(NodeSpec.optionInputs(slot, dynamicValueOf(slot, inputs)), inputs)])
+
+const isDynamicCombo = (slot: NodeSpec.InputSlot): boolean =>
+  NodeSpec.InputSpec.guards.Dynamic(slot.spec) && Predicate.isNotUndefined(slot.spec.options)
 
 const parametersOf = (
   node: string,
@@ -634,17 +789,38 @@ const parametersOf = (
   uniqueTitle: boolean
 ): { readonly parameters: ReadonlyArray<Parameter>; readonly problems: ReadonlyArray<Problem> } => {
   const title = titleOf(apiNode)
+  const slots = slotsOf(spec.inputs, apiNode.inputs)
   return {
-    problems: Array.filterMap(Record.keys(apiNode.inputs), (input) =>
-      isUndeclared(spec, input)
-        ? Result.succeed(Problem.cases.UnknownInput.make({ node, classType: apiNode.class_type, input }))
-        : Result.failVoid
-    ),
-    parameters: Array.filterMap(spec.inputs, (slot) => {
-      const value = apiNode.inputs[slot.name]
+    problems: [
+      ...Array.filterMap(Record.keys(apiNode.inputs), (input) =>
+        isUndeclared(spec, input)
+          ? Result.succeed(Problem.cases.UnknownInput.make({ node, classType: apiNode.class_type, input }))
+          : Result.failVoid
+      ),
+      // A DynamicCombo that holds none of its options' keys: ComfyUI then
+      // checks none of the option's inputs, and the node fails when it runs.
+      ...Array.filterMap(slots, (slot) => {
+        const address = addressOf(node, slot.name)
+        return Option.match(Record.get(apiNode.inputs, slot.name), {
+          onNone: () => Result.failVoid,
+          onSome: (value) =>
+            isDynamicCombo(slot) && !Array.isArray(value)
+              ? Result.flip(decodeValue({ address, spec: slot.spec }, address, value))
+              : Result.failVoid
+        })
+      })
+    ],
+    parameters: Array.filterMap(slots, (slot) => {
+      const value = Option.getOrUndefined(Record.get(apiNode.inputs, slot.name))
       // A DynamicCombo stays unsettable: switching its option would leave the
-      // old option's inputs in the prompt and add none of the new one's.
-      if (!NodeSpec.takesValue(slot.spec) || NodeSpec.InputSpec.guards.Dynamic(slot.spec) || Array.isArray(value)) {
+      // old option's inputs in the prompt and add none of the new one's. So
+      // does an input the editor works another out from, which would go stale.
+      if (
+        !NodeSpec.takesValue(slot.spec) ||
+        NodeSpec.InputSpec.guards.Dynamic(slot.spec) ||
+        Array.isArray(value) ||
+        Option.isSome(EditorInputs.workedOutFrom(apiNode.class_type, slot.name))
+      ) {
         return Result.failVoid
       }
       return Result.succeed<Parameter>({
@@ -659,6 +835,147 @@ const parametersOf = (
         spec: slot.spec
       })
     })
+  }
+}
+
+// What ComfyUI would refuse in a workflow's links: lists that are no link,
+// links to a node or an output that is not there, loops, and required inputs
+// that a template cannot set (links and DynamicCombos) that the workflow
+// leaves out. ComfyUI checks each targeted output node with the nodes it
+// reads from: it runs the outputs that pass and reports the others in its
+// answer, and refuses the workflow only when none passes. So a required input
+// left out is reported only when no checked output node is complete, that is,
+// when each has a missing input, a broken link, a loop, or an unknown class
+// on itself or on a node it reads from. A node that no checked output node
+// reads from never runs, and is not checked.
+const linkProblemsOf = (
+  nodes: Readonly<Record<string, ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  ends: ReadonlyArray<string>
+): ReadonlyArray<Problem> => {
+  const links = ApiGraph.fromNodes(nodes)
+  const classOf = (node: string) =>
+    Option.flatMap(Record.get(nodes, node), (apiNode) =>
+      Option.map(Record.get(specs, apiNode.class_type), (spec) => ({ apiNode, spec }))
+    )
+  const running = HashSet.fromIterable(ApiGraph.upstream(links.graph, ends))
+  const missingOutputs = Array.filterMap(links.links, (link) =>
+    Option.match(classOf(link.source), {
+      onNone: () => Result.failVoid,
+      onSome: ({ apiNode, spec }) =>
+        link.slot < spec.outputs.length
+          ? Result.failVoid
+          : Result.succeed(
+              Problem.cases.MissingOutput.make({
+                ...link,
+                classType: apiNode.class_type,
+                outputs: spec.outputs.length
+              })
+            )
+    })
+  )
+  const loops = ApiGraph.loops(links.graph)
+  const missingInputs = Array.flatMap(Record.keys(nodes), (node) =>
+    HashSet.has(running, node)
+      ? Option.match(classOf(node), {
+          onNone: () => [],
+          onSome: ({ apiNode, spec }) =>
+            Array.filterMap(slotsOf(spec.inputs, apiNode.inputs), (slot) =>
+              slot.required &&
+              (NodeSpec.InputSpec.guards.Link(slot.spec) || isDynamicCombo(slot)) &&
+              !Record.has(apiNode.inputs, slot.name)
+                ? Result.succeed(
+                    Problem.cases.MissingInput.make({ node, classType: apiNode.class_type, input: slot.name })
+                  )
+                : Result.failVoid
+            )
+        })
+      : []
+  )
+  const incomplete = HashSet.fromIterable([
+    ...Array.map(missingInputs, ({ node }) => node),
+    ...Array.map(links.malformed, ({ node }) => node),
+    ...Array.map(links.missing, ({ node }) => node),
+    ...Array.map(missingOutputs, ({ node }) => node),
+    ...Array.flatten(loops),
+    ...Array.filter(Record.keys(nodes), (node) => Option.isNone(classOf(node)))
+  ])
+  const someComplete = Array.some(ends, (end) =>
+    Array.every(ApiGraph.upstream(links.graph, [end]), (node) => !HashSet.has(incomplete, node))
+  )
+  return [
+    ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
+    ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
+    ...missingOutputs,
+    ...(someComplete ? [] : missingInputs),
+    ...Array.map(loops, (loop) => Problem.cases.Loop.make({ nodes: loop }))
+  ]
+}
+
+const outputNode = (outputs: ReadonlyArray<OutputNode>, name: string): Result.Result<string, Problem> => {
+  if (Array.some(outputs, (output) => output.node === name)) {
+    return Result.succeed(name)
+  }
+  const titled = Array.filter(outputs, (output) => output.title === name)
+  if (!Array.isReadonlyArrayNonEmpty(titled)) {
+    // One name for each output node near it: its title when that is as near
+    // as its id and names no other output node (by title or id), otherwise its id.
+    const namesOf = (output: OutputNode): ReadonlyArray<string> =>
+      Predicate.isUndefined(output.title) ? [output.node] : [output.title, output.node]
+    const uniquelyNamed = (output: OutputNode): ReadonlyArray<string> =>
+      Array.filter(
+        namesOf(output),
+        (each) =>
+          each === output.node ||
+          !Array.some(outputs, (other) => other !== output && (other.title === each || other.node === each))
+      )
+    const closest = Array.map(
+      Closest.closest(name, outputs, (output) => namesOf(output)),
+      (output) => Option.getOrElse(Closest.nearestText(name, uniquelyNamed(output)), () => output.node)
+    )
+    return Result.fail(Problem.cases.UnknownOutput.make({ name, closest }))
+  }
+  return titled.length === 1
+    ? Result.succeed(titled[0].node)
+    : Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: Array.map(titled, (output) => output.node) }))
+}
+
+const resolveOutputs = (
+  outputs: ReadonlyArray<OutputNode>,
+  names: ReadonlyArray<string>
+): { readonly ids: ReadonlyArray<string>; readonly problems: ReadonlyArray<Problem> } => {
+  const [found, problems] = Array.separate(Array.map(names, (name) => outputNode(outputs, name)))
+  return { ids: Array.dedupe(found), problems }
+}
+
+const selectOutputs = (
+  outputs: ReadonlyArray<OutputNode>,
+  requested: ReadonlyArray<string> | undefined,
+  allClassesKnown: boolean
+): {
+  readonly noOutputNode: boolean
+  readonly problems: ReadonlyArray<Problem>
+  readonly checked: ReadonlyArray<string>
+} => {
+  if (requested === undefined) {
+    return {
+      noOutputNode: Array.isReadonlyArrayEmpty(outputs) && allClassesKnown,
+      problems: [],
+      checked: Array.map(outputs, ({ node }) => node)
+    }
+  }
+  if (Array.isReadonlyArrayEmpty(requested)) {
+    return {
+      noOutputNode: true,
+      problems: [],
+      checked: []
+    }
+  }
+  const resolved = resolveOutputs(outputs, requested)
+  return {
+    noOutputNode: Array.isReadonlyArrayEmpty(outputs) && allClassesKnown,
+    problems: Array.filter(resolved.problems, (problem) => allClassesKnown || !Problem.guards.UnknownOutput(problem)),
+    checked: resolved.ids
   }
 }
 
@@ -721,12 +1038,18 @@ export const classTypes = (workflow: ApiWorkflow): ReadonlyArray<string> =>
  *   the upload replaces them, so a workflow saved on a server that had
  *   another image still runs. Names that mean no input taking uploads are
  *   left for `apply` to report.
+ * - `outputs`: names of the output nodes the run will ask for, by id or
+ *   title, as `outputNodes` reads them. Each name must match one output node
+ *   (once every class is known), an empty list fails with `NoOutputNode`, and
+ *   missing required inputs are checked against only those output nodes.
+ *   `template.outputs` still lists every output node of the workflow.
  *
  * @since 0.0.0
  * @category constructors
  */
 export interface MakeOptions {
   readonly uploading?: ReadonlyArray<string> | undefined
+  readonly outputs?: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -734,11 +1057,20 @@ export interface MakeOptions {
  * parameters and output nodes.
  *
  * It fails with every problem it finds: entries that are not nodes, classes
- * missing from `specs`, inputs a class does not declare, current values that
- * fail their input's checks (such as a model file the server does not have),
- * links to nodes the workflow does not have, nodes that feed each other in a loop,
+ * missing from `specs`, inputs a class does not declare, no output node,
+ * current values that fail their input's checks (such as a model file the
+ * server does not have, or a DynamicCombo key none of its options has),
+ * lists that are no link, links to nodes the workflow does not have or to
+ * outputs their class does not have, nodes that feed each other in a loop,
  * and settings that name no input, a connected input, or an input another
- * name already means.
+ * name already means. It does not check that a link's output has the type
+ * its input takes.
+ *
+ * A required link or DynamicCombo left out fails it only when every checked
+ * output node (all of them, or those named in `options.outputs`) misses one
+ * or cannot run, on itself or on a node it reads from. ComfyUI runs the
+ * output nodes that miss none and reports the rest when the workflow is
+ * queued, so `outputs` lists every output node, complete or not.
  *
  * **Example** (Listing a workflow's parameters and output nodes)
  *
@@ -826,13 +1158,23 @@ export const make: (
         parametersOf(node, apiNode, spec, Option.contains(Record.get(titleCounts, titleOf(apiNode) ?? ""), 1))
     })
   )
-  const links = ApiGraph.fromNodes(nodes)
-  const linkProblems = [
-    ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
-    ...Array.map(ApiGraph.loops(links.graph), (loop) => Problem.cases.Loop.make({ nodes: loop }))
-  ]
-  const found = Array.flatMap(read, ({ parameters }) => parameters)
-  const index = nameIndex(nodes, found)
+  const outputs = Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>
+    Option.exists(Record.get(specs, apiNode.class_type), (spec) => spec.outputNode)
+      ? Result.succeed({ node, classType: apiNode.class_type, title: titleOf(apiNode) })
+      : Result.failVoid
+  )
+  const allFound = Array.flatMap(read, ({ parameters }) => parameters)
+  // Every input's address: those the workflow sets, and those of the
+  // optional inputs it leaves out.
+  const addresses = allAddresses(nodes, allFound)
+  // A title can make `title.input` another input's address (node 1 titled
+  // "2" next to node 2): the address means that input, so it is no name of
+  // this one.
+  const found = Array.map(allFound, (parameter): Parameter => ({
+    ...parameter,
+    names: Array.filter(parameter.names, (name) => !HashSet.has(addresses, name))
+  }))
+  const index = nameIndex(nodes, found, addresses)
   // The inputs uploads will set, by any name `apply` takes, a declared one too.
   const replaced = Array.filterMap(options?.uploading ?? [], (name) => {
     const declaration = Record.get(settings?.params ?? {}, name)
@@ -901,10 +1243,18 @@ export const make: (
       ? Result.failVoid
       : Result.flip(check(parameter, parameter.address, parameter.value))
   )
+  // ComfyUI refuses a workflow with no output node. An entry that is no node,
+  // or a node whose class is unknown, may be one.
+  const allClassesKnown =
+    Array.isReadonlyArrayEmpty(malformed) &&
+    Array.every(Record.values(nodes), (apiNode) => Record.has(specs, apiNode.class_type))
+  const targetOutputs = selectOutputs(outputs, options?.outputs, allClassesKnown)
   yield* failIfAny([
     ...malformed,
     ...Array.flatMap(read, ({ problems }) => problems),
-    ...linkProblems,
+    ...(targetOutputs.noOutputNode ? [Problem.cases.NoOutputNode.make({})] : []),
+    ...targetOutputs.problems,
+    ...linkProblemsOf(nodes, specs, targetOutputs.checked),
     ...badDeclarations,
     ...conflicts,
     ...badValues
@@ -914,11 +1264,7 @@ export const make: (
     settings,
     description: settings?.description,
     parameters,
-    outputs: Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>
-      Option.exists(Record.get(specs, apiNode.class_type), (spec) => spec.outputNode)
-        ? Result.succeed({ node, classType: apiNode.class_type, title: titleOf(apiNode) })
-        : Result.failVoid
-    )
+    outputs
   }
 })
 
@@ -929,10 +1275,13 @@ export const make: (
 /**
  * How `apply` treats inputs the caller does not set.
  *
- * - `randomizeSeeds`: draw a new value from `Random` for every seed (an
- *   integer input with a "control after generate" widget) that `values`
- *   does not set, within its range and below 2^53. Off by default, so a
- *   template runs as saved.
+ * - `randomizeSeeds`: draw a new value from `Random` for every seed that
+ *   `values` does not set, within its range and below 2^53, including a
+ *   required one the workflow leaves out. A seed is an integer input whose
+ *   "control after generate" widget starts at `randomize` (`NodeSpec`'s
+ *   `controlMode`), as KSampler's `seed` does; one that starts `fixed`, such
+ *   as PrimitiveInt's `value`, keeps its value. Nothing is drawn when a value
+ *   is refused. Off by default, so a template runs as saved.
  * - `uploaded`: file names the server gave uploaded files, by the name of
  *   the input each one is for. Only inputs that take uploads (such as
  *   LoadImage's `image`) accept them, and their choice list is not checked,
@@ -946,9 +1295,14 @@ export interface ApplyOptions {
   readonly uploaded?: Readonly<Record<string, string>> | undefined
 }
 
-// A seed is an integer input with a "control after generate" widget.
+// A seed is an integer input whose "control after generate" widget starts at
+// `randomize`, so the editor draws it anew after each run. One that starts
+// `fixed`, as PrimitiveInt's `value` does, holds a width or a step count as
+// often as a seed.
 const seedSpec = (parameter: Parameter) =>
-  NodeSpec.InputSpec.guards.Int(parameter.spec) && parameter.spec.control
+  NodeSpec.InputSpec.guards.Int(parameter.spec) &&
+  parameter.spec.control &&
+  (parameter.spec.controlMode ?? "randomize") === "randomize"
     ? Result.succeed(parameter.spec)
     : Result.failVoid
 
@@ -1024,23 +1378,42 @@ export const apply: (
   const [set, unknown] = Array.separate([...given, ...files])
   const conflicts = conflictsOf(set)
   const isSet = (parameter: Parameter) => Array.some(set, (entry) => entry.parameter.address === parameter.address)
-  const seeds =
+  // The seeds to draw: those no value sets, unless the workflow left an
+  // optional one out. A required seed the workflow leaves out is not missing
+  // when one is drawn for it.
+  const drawing =
     options?.randomizeSeeds === true
-      ? yield* Effect.forEach(
-          Array.filterMap(template.parameters, (parameter) =>
-            isSet(parameter) ? Result.failVoid : Result.map(seedSpec(parameter), (spec) => ({ parameter, spec }))
-          ),
-          ({ parameter, spec }) => Effect.map(randomSeed(spec), (value) => ({ parameter, value }))
+      ? Array.filterMap(template.parameters, (parameter) =>
+          isSet(parameter) || (!parameter.required && Predicate.isUndefined(parameter.value))
+            ? Result.failVoid
+            : Result.map(seedSpec(parameter), (spec) => ({ parameter, spec }))
         )
       : []
   const missing = Array.filterMap(template.parameters, (parameter) =>
-    parameter.required && Predicate.isUndefined(parameter.value) && !isSet(parameter)
+    parameter.required &&
+    Predicate.isUndefined(parameter.value) &&
+    !isSet(parameter) &&
+    !Array.some(drawing, (seed) => seed.parameter.address === parameter.address)
       ? Result.succeed(Problem.cases.MissingValue.make({ address: parameter.address }))
       : Result.failVoid
   )
   yield* failIfAny([...unknown, ...conflicts, ...missing])
+  // Drawn only once the values are known to be good.
+  const seeds = yield* Effect.forEach(drawing, ({ parameter, spec }) =>
+    Effect.map(randomSeed(spec), (value) => ({ parameter, value }))
+  )
   return withValues(template.workflow, [...seeds, ...set])
 })
+
+// The parameter a name means, as `apply` reads it: the one at that address,
+// or else the only one with that name.
+const meaning = (parameters: ReadonlyArray<Parameter>, name: string): Option.Option<Parameter> => {
+  const atAddress = Array.filter(parameters, (parameter) => parameter.address === name)
+  const meant = Array.isReadonlyArrayNonEmpty(atAddress)
+    ? atAddress
+    : Array.filter(parameters, (parameter) => Array.contains(parameter.names, name))
+  return meant.length === 1 ? Array.head(meant) : Option.none()
+}
 
 /**
  * Reads values typed as text, such as `--set steps=30`, by the type of the
@@ -1069,41 +1442,11 @@ export const valuesFromText = (
   texts: Readonly<Record<string, string>>
 ): Record<string, unknown> =>
   Record.map(texts, (text, name) =>
-    Option.match(
-      Array.findFirst(parameters, (parameter) => parameter.address === name || Array.contains(parameter.names, name)),
-      {
-        onNone: () => text,
-        onSome: (parameter) => NodeSpec.fromText(parameter.spec, text)
-      }
-    )
+    Option.match(meaning(parameters, name), {
+      onNone: () => text,
+      onSome: (parameter) => NodeSpec.fromText(parameter.spec, text)
+    })
   )
-
-const outputNode = (template: Template, name: string): Result.Result<string, Problem> => {
-  if (Array.some(template.outputs, (output) => output.node === name)) {
-    return Result.succeed(name)
-  }
-  const titled = Array.filter(template.outputs, (output) => output.title === name)
-  if (!Array.isReadonlyArrayNonEmpty(titled)) {
-    // One name for each output node near it: its title when that is as near
-    // as its id and names no other output node, otherwise its id.
-    const namesOf = (output: OutputNode): ReadonlyArray<string> =>
-      Predicate.isUndefined(output.title) ? [output.node] : [output.title, output.node]
-    const uniquelyNamed = (output: OutputNode): ReadonlyArray<string> =>
-      Array.filter(
-        namesOf(output),
-        (each) =>
-          each === output.node || !Array.some(template.outputs, (other) => other !== output && other.title === each)
-      )
-    const closest = Array.map(
-      Closest.closest(name, template.outputs, (output) => namesOf(output)),
-      (output) => Option.getOrElse(Closest.nearestText(name, uniquelyNamed(output)), () => output.node)
-    )
-    return Result.fail(Problem.cases.UnknownOutput.make({ name, closest }))
-  }
-  return titled.length === 1
-    ? Result.succeed(titled[0].node)
-    : Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: Array.map(titled, (output) => output.node) }))
-}
 
 /**
  * The node ids of the output nodes named by id or by title, for running only
@@ -1131,6 +1474,6 @@ export const outputNodes = (
   template: Template,
   names: ReadonlyArray<string>
 ): Effect.Effect<ReadonlyArray<string>, TemplateInvalid> => {
-  const [found, unknown] = Array.separate(Array.map(names, (name) => outputNode(template, name)))
-  return Effect.as(failIfAny(unknown), Array.dedupe(found))
+  const { ids, problems } = resolveOutputs(template.outputs, names)
+  return Effect.as(failIfAny(problems), ids)
 }

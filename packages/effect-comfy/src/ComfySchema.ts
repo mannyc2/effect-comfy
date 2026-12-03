@@ -257,8 +257,37 @@ export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
   )
 
 /**
- * One prompt in the queue: its id, and the number that orders it. Queueing a
- * workflow returns one.
+ * Every file in a prompt's outputs, in node order: the entries of any kind
+ * that are `ImageRef`s. ComfyUI lists a video under `images` (with
+ * `animated`), a sound under `audio` and a 3D model under `3d`;
+ * VideoHelperSuite lists its videos under `gifs`. A file a node saved is in
+ * the `output` folder, a preview (`PreviewImage`'s) in `temp`. Fetch one with
+ * `GetImage`.
+ *
+ * **Example** (Finding every file among a prompt's outputs)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const outputs: ComfySchema.Outputs = {
+ *   "9": { images: [{ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }] },
+ *   "12": { audio: [{ filename: "ComfyUI_00001_.flac", subfolder: "audio", type: "output" }] },
+ *   "15": { text: ["a cat in a hat"] }
+ * }
+ *
+ * ComfySchema.filesOf(outputs).map((file) => file.filename) // => ["ComfyUI_00001_.png", "ComfyUI_00001_.flac"]
+ * ```
+ *
+ * @since 0.0.2
+ * @category utils
+ */
+export const filesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
+  Array.flatMap(Record.values(outputs), (output) =>
+    Array.flatMap(Record.values(output), (entries) => Array.getSomes(Array.map(entries, (entry) => decodeImage(entry))))
+  )
+
+/**
+ * One prompt in the queue: its id, and the number that orders it.
  *
  * @since 0.0.0
  * @category models
@@ -273,6 +302,27 @@ export const QueueEntry = Schema.Struct({
  * @category models
  */
 export type QueueEntry = typeof QueueEntry.Type
+
+/**
+ * A workflow ComfyUI queued: its place in the queue, and what ComfyUI left
+ * out. ComfyUI queues a workflow while any of its output nodes passes
+ * validation, and runs only those; `nodeErrors`, there only when it left
+ * some out, is its report on the nodes that failed, keyed by node id, as
+ * `PromptValidationError` has it.
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export const Queued = Schema.Struct({
+  ...QueueEntry.fields,
+  nodeErrors: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+})
+
+/**
+ * @since 0.0.2
+ * @category models
+ */
+export type Queued = typeof Queued.Type
 
 /**
  * The queue: the running prompt (ComfyUI runs one at a time) and the pending
@@ -342,7 +392,8 @@ export type HistoryEntry = typeof HistoryEntry.Type
  * `WatchPrompt` emit these and end with `Succeeded`, or fail with `RunFailed`
  * or `RunInterrupted`.
  *
- * - `Queued`: in the queue under `number`.
+ * - `Queued`: in the queue under `number`, with the `nodeErrors` of a workflow
+ *   ComfyUI queued without some of its outputs (see `Queued`).
  * - `Started`: ComfyUI began running it.
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
@@ -355,7 +406,7 @@ export type HistoryEntry = typeof HistoryEntry.Type
  * @category models
  */
 export const RunEvent = Schema.TaggedUnion({
-  Queued: QueueEntry.fields,
+  Queued: Queued.fields,
   Started: { promptId: PromptId },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
   Executing: { promptId: PromptId, node: Schema.String },

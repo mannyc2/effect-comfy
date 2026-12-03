@@ -23,7 +23,7 @@
  * MCP adapters:
  *
  * ```ts
- * RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose: ["GetQueue", "Run"] })
+ * RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose: ["GetQueue", "Run"] })
  * RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose: ["Run"] })
  * ```
  *
@@ -153,15 +153,13 @@ const fromHostStream = (stream: Stream.Stream<unknown, HostError>): Stream.Strea
 // handed over as a queue when asked, so its errors are mapped too.
 const asComfyClient = (call: HostCall): ComfyClient["Service"] => {
   const wrapped = (...[tag, payload, options]: Parameters<HostCall>) => {
-    if (options?.asQueue === true) {
-      const stream = call(tag, payload, { ...options, asQueue: false })
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- without asQueue, a streaming procedure returns a stream, and asQueue is only accepted for streaming procedures
-      return Stream.toQueue(fromHostStream(stream as Stream.Stream<unknown, HostError>), {
-        capacity: options.streamBufferSize ?? 16
-      })
+    const result = call(tag, payload, options?.asQueue === true ? { ...options, asQueue: false } : options)
+    if (!Stream.isStream(result)) {
+      return result.pipe(Effect.catch((error) => fromHost(error)))
     }
-    const result = call(tag, payload, options)
-    return Stream.isStream(result) ? fromHostStream(result) : result.pipe(Effect.catch((error) => fromHost(error)))
+    const stream = fromHostStream(result)
+    // 16 is RpcClient's own default buffer for a stream.
+    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: options.streamBufferSize ?? 16 }) : stream
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares ComfyRequestError, which is all fromHost adds; the rest of the result is the host client's own
   return wrapped as unknown as ComfyClient["Service"]

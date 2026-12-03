@@ -19,6 +19,34 @@ const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
 
 const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
 
+// The spec of a class with these inputs, as `/object_info` declares them.
+const classOf = (name: string, input: unknown, output: ReadonlyArray<string> = []) =>
+  Effect.map(Effect.orDie(Schema.decodeUnknownEffect(NodeSpec.NodeDefinition)({ name, output, input })), (definition) =>
+    NodeSpec.fromDefinition(name, definition)
+  )
+
+// The spec of a class as `/object_info` defines it, outputs and all.
+const definedAs = (name: string, definition: Readonly<Record<string, unknown>>) =>
+  Effect.map(Effect.orDie(Schema.decodeUnknownEffect(NodeSpec.NodeDefinition)({ name, ...definition })), (decoded) =>
+    NodeSpec.fromDefinition(name, decoded)
+  )
+
+// CustomCombo and SaveGLB as ComfyUI 0.46.4 declares them, which the editor
+// gives inputs of their own, and a class that makes a mesh to save.
+const givingClasses = Effect.all({
+  Mesh: classOf("Mesh", { required: { file: ["STRING", {}] } }, ["MESH"]),
+  CustomCombo: definedAs("CustomCombo", {
+    output: ["STRING", "INT"],
+    output_name: ["STRING", "INDEX"],
+    input: { required: { choice: ["COMBO", { multiselect: false, options: [] }] } }
+  }),
+  SaveGLB: definedAs("SaveGLB", {
+    output: [],
+    output_node: true,
+    input: { required: { mesh: ["MESH,FILE_3D"], filename_prefix: ["STRING", { default: "3d/ComfyUI" }] } }
+  })
+})
+
 const convert = Effect.fnUntraced(function* (workflow: unknown) {
   const editor = yield* EditorWorkflow.decode(workflow)
   return yield* EditorWorkflow.toApi(editor, yield* specs)
@@ -111,6 +139,35 @@ const savedAs = (images: unknown) => ({
 
 const withoutMeta = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>) =>
   Record.map(workflow, ({ class_type, inputs }) => ({ class_type, inputs }))
+
+// An EmptyLatentImage whose `width` widget, saved at `width`, link `link` feeds.
+const linkedLatent = (id: number, link: number, width: number) => ({
+  id,
+  type: "EmptyLatentImage",
+  inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link }],
+  widgets_values: [width, 512, 1]
+})
+
+// The loaded image, saved through a GetNode in `mode` that reads the SetNode
+// it was given to.
+const throughGetNode = (mode: number) =>
+  loadThenSave(
+    [
+      { id: 2, type: "SetNode", inputs: [{ name: "IMAGE", type: "IMAGE", link: 1 }], widgets_values: ["photo"] },
+      { id: 3, type: "GetNode", mode, widgets_values: ["photo"] }
+    ],
+    [
+      [1, 1, 0, 2, 0, "IMAGE"],
+      [9, 3, 0, 9, 0, "IMAGE"]
+    ]
+  )
+
+// What row `index` of LoadLoraModel's loras sends.
+const lora = (index: number, name: unknown, strength: number, enabled: boolean) => ({
+  [`loras.${index}.lora_name`]: name,
+  [`loras.${index}.strength`]: strength,
+  [`loras.${index}.enabled`]: enabled
+})
 
 describe("EditorWorkflow.toApi", () => {
   it.effect("converts the default workflow as Export (API) does", () =>
@@ -251,6 +308,23 @@ describe("EditorWorkflow.toApi", () => {
       })
   )
 
+  it.effect("keeps the first of links that share an id", () =>
+    Effect.gen(function* () {
+      const api = yield* convert({
+        nodes: [
+          { id: 1, type: "LoadImage", widgets_values: ["cat.png", "image"] },
+          { id: 2, type: "LoadImage", widgets_values: ["dog.png", "image"] },
+          { id: 9, type: "SaveImage", inputs: [{ name: "images", type: "IMAGE", link: 1 }], widgets_values: ["out"] }
+        ],
+        links: [
+          [1, 1, 0, 9, 0, "IMAGE"],
+          [1, 2, 0, 9, 0, "IMAGE"]
+        ]
+      })
+      assert.deepStrictEqual(api["9"]?.inputs, { images: ["1", 0], filename_prefix: "out" })
+    })
+  )
+
   it.effect("queues the inside of a bypassed instance nested in a subgraph, but not of one in the root graph", () =>
     Effect.gen(function* () {
       // As ComfyUI's editor does: its consumers read past it either way.
@@ -274,11 +348,94 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
-  it.effect("sends what the editor's own widgets send: the value saved by name, or the widget's own", () =>
+  it.effect("sends an instance's widget value, or its inner widget's, to every inner input it feeds, as it is", () =>
     Effect.gen(function* () {
-      // Types the editor draws its own widgets for, as ComfyUI declares them
-      // (ImageCropV2's crop_region, ImageCompare's compare_view, CameraAngle's
-      // view), none of which a spec can tell from a link.
+      const classes = { ...(yield* specs), Show: yield* classOf("Show", { required: { source: ["*", {}] } }) }
+      // The subgraph's `width` feeds a widget, which the editor shows on the
+      // instance, and a socket; its `text` feeds a dynamic prompt.
+      const size = {
+        id: "size",
+        inputs: [
+          { name: "width", type: "INT" },
+          { name: "text", type: "STRING" }
+        ],
+        outputs: [],
+        nodes: [
+          {
+            id: 2,
+            type: "EmptyLatentImage",
+            inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 1 }],
+            widgets_values: [640, 480, 1]
+          },
+          { id: 3, type: "Show", inputs: [{ name: "source", type: "*", link: 2 }] },
+          {
+            id: 4,
+            type: "CLIPTextEncode",
+            inputs: [{ name: "text", type: "STRING", widget: { name: "text" }, link: 3 }],
+            widgets_values: ["a {cat|dog}"]
+          }
+        ],
+        links: [
+          { id: 1, origin_id: -10, origin_slot: 0, target_id: 2, target_slot: 0, type: "INT" },
+          { id: 2, origin_id: -10, origin_slot: 0, target_id: 3, target_slot: 0, type: "INT" },
+          { id: 3, origin_id: -10, origin_slot: 1, target_id: 4, target_slot: 0, type: "STRING" }
+        ]
+      }
+      // A subgraph whose `width` feeds the widget an instance of `size`
+      // inside it shows.
+      const outer = {
+        id: "outer",
+        inputs: [{ name: "width", type: "INT" }],
+        outputs: [],
+        nodes: [
+          {
+            id: 5,
+            type: "size",
+            inputs: [
+              { name: "width", type: "INT", widget: { name: "width" }, link: 4 },
+              { name: "text", type: "STRING", widget: { name: "text" }, link: null }
+            ],
+            widgets_values: [800, "a {big|small} dog"]
+          }
+        ],
+        links: [{ id: 4, origin_id: -10, origin_slot: 0, target_id: 5, target_slot: 0, type: "INT" }]
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          // Saved with no values, so its widgets keep the inner widgets'.
+          { id: 10, type: "size", widgets_values: [] },
+          { id: 11, type: "size", widgets_values: [1024, "a {red|blue} hat"] },
+          { id: 12, type: "outer", widgets_values: [] }
+        ],
+        definitions: { subgraphs: [size, outer] }
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      // The editor sends the widget's value without the rewrites it makes
+      // to the inner widgets' own, such as picking one of a {cat|dog}.
+      assert.deepStrictEqual(
+        Record.map(api, ({ inputs }) => inputs),
+        {
+          "10:2": { width: 640, height: 480, batch_size: 1 },
+          "10:3": { source: 640 },
+          "10:4": { text: "a {cat|dog}" },
+          "11:2": { width: 1024, height: 480, batch_size: 1 },
+          "11:3": { source: 1024 },
+          "11:4": { text: "a {red|blue} hat" },
+          // Node 12's widget shows the nested instance's, which saved 800.
+          "12:5:2": { width: 800, height: 480, batch_size: 1 },
+          "12:5:3": { source: 800 },
+          "12:5:4": { text: "a {big|small} dog" }
+        }
+      )
+    })
+  )
+
+  it.effect("lays out and sends the editor's own widgets as it does", () =>
+    Effect.gen(function* () {
+      // Types the editor draws its own widgets for, as ComfyUI 0.46.4
+      // declares them (ImageCropV2's crop_region, ImageCompare's
+      // compare_view, Painter's mask and bg_color, CameraAngle's view), which
+      // a spec cannot tell from a link or a plain string.
       const definition = yield* Effect.orDie(
         Schema.decodeEffect(NodeSpec.NodeDefinition)({
           name: "Crop",
@@ -288,7 +445,9 @@ describe("EditorWorkflow.toApi", () => {
             required: {
               crop_region: ["BOUNDING_BOX", { default: { x: 0, y: 0, width: 512, height: 512 }, socketless: true }],
               compare_view: ["IMAGECOMPARE", { socketless: true }],
-              size: ["INT", { default: 64 }]
+              mask: ["STRING", { widgetType: "PAINTER", image_upload: true, default: "", socketless: true }],
+              size: ["INT", { default: 64 }],
+              bg_color: ["COLOR", { default: "#000000", socketless: true }]
             },
             optional: { view: ["STRING", { widgetType: "CAMERA_ANGLE_VIEW", default: "", socketless: true }] }
           }
@@ -297,22 +456,256 @@ describe("EditorWorkflow.toApi", () => {
       const region = { x: 8, y: 16, width: 100, height: 200 }
       const editor = yield* EditorWorkflow.decode({
         nodes: [
+          // The box saves its x, y, width and height fields after it; the
+          // comparison saves nothing, and the camera view is saved but never sent.
           {
             id: 1,
             type: "Crop",
-            widgets_values: [region, { before: "", after: "" }, 32, "front"],
-            widgets_values_named: {
-              crop_region: region,
-              compare_view: { before: "", after: "" },
-              size: 32,
-              view: "front"
-            }
-          }
+            widgets_values: [region, 8, 16, 100, 200, "mask.png [input]", 32, "#ff0000", "front"]
+          },
+          // Saved before the class had a color: the color starts at its default.
+          { id: 2, type: "Crop", widgets_values: [region, 8, 16, 100, 200, "", 32] }
         ],
         links: []
       })
       const api = yield* EditorWorkflow.toApi(editor, { Crop: NodeSpec.fromDefinition("Crop", definition) })
-      assert.deepStrictEqual(api["1"]?.inputs, { crop_region: region, compare_view: { __value__: ["", ""] }, size: 32 })
+      const sent = { crop_region: region, compare_view: { __value__: ["", ""] } }
+      assert.deepStrictEqual(api["1"]?.inputs, { ...sent, mask: "mask.png [input]", size: 32, bg_color: "#ff0000" })
+      assert.deepStrictEqual(api["2"]?.inputs, { ...sent, mask: "", size: 32, bg_color: "#000000" })
+    })
+  )
+
+  it.effect("adds the widgets the editor adds to ComfyUI's 3D classes, and refuses Load3D's render", () =>
+    Effect.gen(function* () {
+      // SaveGLB and Load3D, as ComfyUI 0.46.4 declares them.
+      const classes = {
+        SaveGLB: yield* classOf("SaveGLB", {
+          required: { mesh: ["MESH,FILE_3D"], filename_prefix: ["STRING", { default: "3d/ComfyUI" }] }
+        }),
+        Load3D: yield* classOf("Load3D", {
+          required: {
+            model_file: ["COMBO", { options: ["none", "3d/toy.glb"], file_upload: true }],
+            image: ["LOAD_3D", {}],
+            width: ["INT", { default: 1024 }],
+            height: ["INT", { default: 1024 }]
+          }
+        })
+      }
+      const saves = yield* EditorWorkflow.decode({
+        nodes: [
+          // The editor's 3D preview, after the class's inputs.
+          { id: 1, type: "SaveGLB", widgets_values: ["3d/out", ""] },
+          // Saved before the editor added it.
+          { id: 2, type: "SaveGLB", widgets_values: ["3d/old"] }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(saves, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, { filename_prefix: "3d/out", image: "" })
+      assert.deepStrictEqual(api["2"]?.inputs, { filename_prefix: "3d/old", image: "" })
+      // Load3D's three buttons come before its viewer.
+      const load = yield* EditorWorkflow.decode({
+        nodes: [
+          {
+            id: 3,
+            type: "Load3D",
+            widgets_values: ["3d/toy.glb", "upload3dmodel", "uploadExtraResources", "clear", "", 512, 256]
+          }
+        ]
+      })
+      const refused = yield* Effect.flip(EditorWorkflow.toApi(load, classes))
+      assert.deepStrictEqual(
+        Array.map(refused.problems, (problem) => EditorWorkflow.describeProblem(problem)),
+        ["Node 3's image: the editor renders the scene in its 3D viewer for this when it queues, which only it can do."]
+      )
+    })
+  )
+
+  it.effect("sends a CustomCombo's options and where its choice is among them, as the editor's extension does", () =>
+    Effect.gen(function* () {
+      // CustomCombo, as ComfyUI 0.46.4 declares it: the editor adds its index and options.
+      const classes = {
+        CustomCombo: yield* classOf("CustomCombo", {
+          required: { choice: ["COMBO", { multiselect: false, options: [] }] }
+        })
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          // The editor adds an option each time the last one is given a
+          // value, so they end at the first empty one, and its saved index is
+          // worked out again.
+          { id: 1, type: "CustomCombo", widgets_values: ["Turbo", 0, "Quality", "Default", "Turbo", "", "stale"] },
+          // Without an empty one, it adds one; a choice among none is at -1.
+          { id: 2, type: "CustomCombo", widgets_values: ["gone", 1, "a", "b"] }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, {
+        choice: "Turbo",
+        index: 2,
+        option1: "Quality",
+        option2: "Default",
+        option3: "Turbo",
+        option4: ""
+      })
+      assert.deepStrictEqual(api["2"]?.inputs, { choice: "gone", index: -1, option1: "a", option2: "b", option3: "" })
+    })
+  )
+
+  it.effect("makes a template of the inputs the editor gives a class itself, and carries them through", () =>
+    Effect.gen(function* () {
+      const classes = yield* givingClasses
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "Mesh", outputs: [{ name: "MESH", type: "MESH", links: [1] }], widgets_values: ["toy.glb"] },
+          {
+            id: 2,
+            type: "CustomCombo",
+            outputs: [{ name: "STRING", type: "STRING", links: [2] }],
+            widgets_values: ["Turbo", 0, "Quality", "Turbo", ""]
+          },
+          {
+            id: 3,
+            type: "SaveGLB",
+            inputs: [
+              { name: "mesh", type: "MESH", link: 1 },
+              { name: "filename_prefix", type: "STRING", widget: { name: "filename_prefix" }, link: 2 }
+            ],
+            widgets_values: ["3d/out", ""]
+          }
+        ],
+        links: [
+          [1, 1, 0, 3, 0, "MESH"],
+          [2, 2, 0, 3, 1, "STRING"]
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      const given = { choice: "Turbo", index: 1, option1: "Quality", option2: "Turbo", option3: "" }
+      assert.deepStrictEqual(api["2"]?.inputs, given)
+      assert.deepStrictEqual(api["3"]?.inputs, { mesh: ["1", 0], filename_prefix: ["2", 0], image: "" })
+      // None of them is a parameter, nor is the choice the editor works the index out from.
+      const template = yield* Template.make(api, classes)
+      assert.deepStrictEqual(
+        Array.map(template.parameters, (parameter) => parameter.address),
+        ["1.file"]
+      )
+      const applied = yield* Template.apply(template, { "1.file": "other.glb" })
+      assert.deepStrictEqual(applied["1"]?.inputs, { file: "other.glb" })
+      assert.deepStrictEqual(applied["2"]?.inputs, given)
+      assert.deepStrictEqual(applied["3"]?.inputs, api["3"]?.inputs)
+      const refused = yield* Effect.flip(Template.apply(template, { "2.choice": "Quality", "2.index": 0 }))
+      assert.deepStrictEqual(refused.problems, [
+        Template.Problem.cases.NotSettable.make({
+          name: "2.choice",
+          address: "2.choice",
+          reason: "the editor works out the node's index from it when it queues, which a template cannot do yet"
+        }),
+        Template.Problem.cases.NotSettable.make({
+          name: "2.index",
+          address: "2.index",
+          reason: "the editor gives the node this input and its value itself"
+        })
+      ])
+    })
+  )
+
+  it.effect("still refuses a misspelled input of a class the editor gives inputs of its own", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(
+        Template.make(
+          {
+            "1": { class_type: "Mesh", inputs: { file: "toy.glb" } },
+            "2": { class_type: "CustomCombo", inputs: { choice: "a", indx: 0, option0: "a", option1: "a" } },
+            "3": { class_type: "SaveGLB", inputs: { mesh: ["1", 0], filename_prefix: "3d/out", imag: "" } }
+          },
+          yield* givingClasses
+        )
+      )
+      assert.deepStrictEqual(failure.problems, [
+        Template.Problem.cases.UnknownInput.make({ node: "2", classType: "CustomCombo", input: "indx" }),
+        Template.Problem.cases.UnknownInput.make({ node: "2", classType: "CustomCombo", input: "option0" }),
+        Template.Problem.cases.UnknownInput.make({ node: "3", classType: "SaveGLB", input: "imag" })
+      ])
+    })
+  )
+
+  it.effect("sends no recording for RecordAudio, as the editor does for a workflow it opens", () =>
+    Effect.gen(function* () {
+      // RecordAudio, as ComfyUI 0.46.4 declares it: its recording and record button.
+      const classes = { RecordAudio: yield* classOf("RecordAudio", { required: { audio: ["AUDIO_RECORD", {}] } }) }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [{ id: 1, type: "RecordAudio", widgets_values: ["", ""] }]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, { audio: "" })
+    })
+  )
+
+  it.effect("sends each row of a DynamicGroup under its index, for as many rows as the editor holds", () =>
+    Effect.gen(function* () {
+      // LoadLoraModel, as ComfyUI 0.46.4 declares it. The editor saves the
+      // group's row count, which it never sends, then each row's fields.
+      const classes = {
+        LoadLoraModel: yield* classOf("LoadLoraModel", {
+          required: {
+            model: ["MODEL", {}],
+            loras: [
+              "COMFY_DYNAMICGROUP_V3",
+              {
+                template: {
+                  required: {
+                    lora_name: ["COMBO", { multiselect: false, options: [] }],
+                    strength: ["FLOAT", { default: 1, min: -100, max: 100, step: 0.01 }],
+                    enabled: ["BOOLEAN", { default: true }]
+                  }
+                },
+                min: 1,
+                max: 20,
+                group_name: "LoRA"
+              }
+            ]
+          }
+        }),
+        Name: yield* classOf("Name", { required: {} }, ["COMBO"])
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "LoadLoraModel", widgets_values: [2, "a.safetensors", 0.5, true, "b.safetensors", 1, false] },
+          // A group holds at least `min` rows; a field the save has no value
+          // for starts at its default.
+          { id: 2, type: "LoadLoraModel", widgets_values: [0, "a.safetensors"] },
+          // A linked field sends its link.
+          {
+            id: 3,
+            type: "LoadLoraModel",
+            inputs: [
+              { name: "model", type: "MODEL", link: null },
+              { name: "loras.0.lora_name", type: "COMBO", widget: { name: "loras.0.lora_name" }, link: 1 }
+            ],
+            widgets_values: [1, "a.safetensors", 0.75, true]
+          },
+          { id: 4, type: "Name" },
+          // Saved by name.
+          {
+            id: 5,
+            type: "LoadLoraModel",
+            widgets_values: {
+              loras: 1,
+              "loras.0.lora_name": "c.safetensors",
+              "loras.0.strength": 2,
+              "loras.0.enabled": false
+            }
+          }
+        ],
+        links: [[1, 4, 0, 3, 1, "COMBO"]]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, {
+        ...lora(0, "a.safetensors", 0.5, true),
+        ...lora(1, "b.safetensors", 1, false)
+      })
+      assert.deepStrictEqual(api["2"]?.inputs, lora(0, "a.safetensors", 1, true))
+      assert.deepStrictEqual(api["3"]?.inputs, lora(0, ["4", 0], 0.75, true))
+      assert.deepStrictEqual(api["5"]?.inputs, lora(0, "c.safetensors", 2, false))
     })
   )
 
@@ -398,6 +791,65 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("puts a PrimitiveNode's value only into the widgets it is linked to, as the editor does", () =>
+    Effect.gen(function* () {
+      // A subgraph whose `width` feeds the widget of the latent inside it.
+      const size = {
+        id: "size",
+        inputs: [{ name: "width", type: "INT" }],
+        outputs: [],
+        nodes: [
+          {
+            id: 6,
+            type: "EmptyLatentImage",
+            inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 1 }],
+            widgets_values: [320, 320, 1]
+          }
+        ],
+        links: [{ id: 1, origin_id: -10, origin_slot: 0, target_id: 6, target_slot: 0, type: "INT" }]
+      }
+      const passInt = yield* classOf("PassInt", { required: { value: ["INT", { forceInput: true }] } }, ["INT"])
+      const classes = { ...(yield* specs), PassInt: passInt }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "PrimitiveNode", widgets_values: [768, "fixed"] },
+          linkedLatent(2, 1, 768),
+          // Through a Reroute, a bypassed node or a subgraph's input, the
+          // value goes nowhere: the inputs it reaches keep their widgets' own
+          // values.
+          { id: 3, type: "Reroute", inputs: [{ name: "", type: "*", link: 2 }] },
+          linkedLatent(4, 3, 640),
+          { id: 5, type: "size", inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 4 }] },
+          { id: 7, type: "PassInt", mode: 4, inputs: [{ name: "value", type: "INT", link: 5 }] },
+          linkedLatent(8, 6, 256),
+          // A socket with no widget takes nothing from it.
+          { id: 9, type: "PassInt", inputs: [{ name: "value", type: "INT", link: 7 }] }
+        ],
+        links: [
+          [1, 1, 0, 2, 0, "INT"],
+          [2, 1, 0, 3, 0, "*"],
+          [3, 3, 0, 4, 0, "INT"],
+          [4, 1, 0, 5, 0, "INT"],
+          [5, 1, 0, 7, 0, "INT"],
+          [6, 7, 0, 8, 0, "INT"],
+          [7, 1, 0, 9, 0, "INT"]
+        ],
+        definitions: { subgraphs: [size] }
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(
+        Record.map(api, ({ inputs }) => inputs),
+        {
+          "2": { width: 768, height: 512, batch_size: 1 },
+          "4": { width: 640, height: 512, batch_size: 1 },
+          "5:6": { width: 320, height: 320, batch_size: 1 },
+          "8": { width: 256, height: 512, batch_size: 1 },
+          "9": {}
+        }
+      )
+    })
+  )
+
   it.effect("leaves muted nodes out and passes bypassed ones through", () =>
     Effect.gen(function* () {
       const api = yield* convert(
@@ -439,35 +891,116 @@ describe("EditorWorkflow.toApi", () => {
 
   it.effect("reads a GetNode through the SetNode of the same name", () =>
     Effect.gen(function* () {
-      const api = yield* convert(
-        loadThenSave(
-          [
-            { id: 2, type: "SetNode", inputs: [{ name: "IMAGE", type: "IMAGE", link: 1 }], widgets_values: ["photo"] },
-            { id: 3, type: "GetNode", widgets_values: ["photo"] }
-          ],
-          [
-            [1, 1, 0, 2, 0, "IMAGE"],
-            [9, 3, 0, 9, 0, "IMAGE"]
-          ]
-        )
-      )
+      const api = yield* convert(throughGetNode(0))
       assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
     })
   )
 
-  it.effect("reads widget values saved by name", () =>
+  it.effect("reads a bypassed GetNode, which KJNodes keeps active while the editor queues, but not a muted one", () =>
     Effect.gen(function* () {
-      const api = yield* convert({
+      assert.deepStrictEqual(yield* convert(throughGetNode(4)), { "1": loaded, "9": saved(["1", 0]) })
+      assert.deepStrictEqual(yield* convert(throughGetNode(2)), {
+        "1": loaded,
+        "9": { ...saved(undefined), inputs: { filename_prefix: "out" } }
+      })
+    })
+  )
+
+  it.effect("puts a muted or bypassed PrimitiveNode's value into its widgets, as the editor does", () =>
+    Effect.gen(function* () {
+      for (const mode of [2, 4]) {
+        const api = yield* convert({
+          nodes: [{ id: 1, type: "PrimitiveNode", mode, widgets_values: [768, "fixed"] }, linkedLatent(2, 1, 512)],
+          links: [[1, 1, 0, 2, 0, "INT"]]
+        })
+        assert.deepStrictEqual(api["2"]?.inputs, { width: 768, height: 512, batch_size: 1 })
+      }
+    })
+  )
+
+  it.effect("reads a custom node's values by name where a widget of its script's moves them", () =>
+    Effect.gen(function* () {
+      // A custom node's script can draw widgets of its own, here one before `batch_size`.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Latent",
+          python_module: "custom_nodes.example",
+          output: ["LATENT"],
+          input: {
+            required: {
+              width: ["INT", { default: 512 }],
+              height: ["INT", { default: 512 }],
+              batch_size: ["INT", { default: 1 }]
+            }
+          }
+        })
+      )
+      const classes = { Latent: NodeSpec.fromDefinition("Latent", definition) }
+      const named = yield* EditorWorkflow.decode({
         nodes: [
           {
             id: 1,
-            type: "EmptyLatentImage",
-            widgets_values: [1, 2, 3, 4],
-            widgets_values_named: { width: 640, height: 480, batch_size: 2, extra: true }
+            type: "Latent",
+            widgets_values: [640, 480, "preview", 2],
+            widgets_values_named: { width: 640, height: 480, preview: "preview", batch_size: 2 }
           }
         ]
       })
+      const api = yield* EditorWorkflow.toApi(named, classes)
       assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+      // Without names, it cannot tell whose the values are.
+      const unnamed = yield* EditorWorkflow.decode({
+        nodes: [{ id: 2, type: "Latent", widgets_values: [640, 480, "preview", 2] }]
+      })
+      const refused = yield* Effect.flip(EditorWorkflow.toApi(unnamed, classes))
+      assert.deepStrictEqual(refused.problems, [
+        EditorWorkflow.Problem.cases.WidgetsMismatch.make({ node: "2", classType: "Latent", expected: 3, actual: 4 })
+      ])
+    })
+  )
+
+  it.effect("skips values saved past the widgets of one of ComfyUI's classes, as the editor does", () =>
+    Effect.gen(function* () {
+      // An older editor saved a value for a widget it has since dropped.
+      const api = yield* convert({ nodes: [{ id: 1, type: "EmptyLatentImage", widgets_values: [640, 480, 2, "old"] }] })
+      assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+    })
+  )
+
+  it.effect("reads an object of values by name, a widget called length too, and as a list only when it is one", () =>
+    Effect.gen(function* () {
+      // EmptyHunyuanLatentVideo, as ComfyUI 0.46.4 declares it.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "EmptyHunyuanLatentVideo",
+          output: ["LATENT"],
+          input: {
+            required: {
+              width: ["INT", { default: 848, min: 16, max: 16384, step: 16 }],
+              height: ["INT", { default: 480, min: 16, max: 16384, step: 16 }],
+              length: ["INT", { default: 25, min: 1, max: 16384, step: 4 }],
+              batch_size: ["INT", { default: 1, min: 1, max: 4096 }]
+            }
+          }
+        })
+      )
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          // By name, as VideoHelperSuite's nodes save theirs.
+          { id: 1, type: "EmptyHunyuanLatentVideo", widgets_values: { width: 640, length: 81 } },
+          // A list kept as an object: each index, and their count.
+          { id: 2, type: "EmptyHunyuanLatentVideo", widgets_values: { 0: 640, 1: 360, 2: 33, 3: 2, length: 4 } },
+          // A count the object does not hold the values for is not a list's.
+          { id: 3, type: "EmptyLatentImage", widgets_values: { 0: 640, width: 768, length: 2 ** 40 } }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, {
+        ...(yield* specs),
+        EmptyHunyuanLatentVideo: NodeSpec.fromDefinition("EmptyHunyuanLatentVideo", definition)
+      })
+      assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, length: 81, batch_size: 1 })
+      assert.deepStrictEqual(api["2"]?.inputs, { width: 640, height: 360, length: 33, batch_size: 2 })
+      assert.deepStrictEqual(api["3"]?.inputs, { width: 768, height: 512, batch_size: 1 })
     })
   )
 
@@ -513,12 +1046,142 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("counts an upload button only where the editor adds one", () =>
+    Effect.gen(function* () {
+      const classes = {
+        // An image list that can be left out: the editor looks at required inputs only.
+        MaybeImage: yield* classOf("MaybeImage", {
+          required: { strength: ["FLOAT", { default: 1 }] },
+          optional: { image: [["a.png", "cat.png"], { image_upload: true }] }
+        }),
+        // Comfy.UploadAudio adds its button for a required input named `audio` only.
+        Clip: yield* classOf("Clip", {
+          required: { clip: ["COMBO", { options: ["a.wav", "b.wav"], audio_upload: true }], count: ["INT", {}] }
+        }),
+        // Load3D's model_file: its buttons are Load3D's own, not Comfy.UploadImage's.
+        Model: yield* classOf("Model", {
+          required: { model_file: ["COMBO", { options: ["none", "3d/a.glb"], file_upload: true }], size: ["INT", {}] }
+        }),
+        // A custom node that already declares `upload`: Comfy.UploadImage overwrites it rather than adding a second.
+        CustomUpload: yield* definedAs("CustomUpload", {
+          python_module: "custom_nodes.example",
+          output: ["IMAGE"],
+          input: {
+            required: {
+              image: [["a.png", "cat.png"], { image_upload: true }],
+              upload: ["IMAGEUPLOAD"],
+              count: ["INT", { default: 1 }]
+            }
+          }
+        })
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "MaybeImage", widgets_values: [0.5, "cat.png"] },
+          { id: 2, type: "Clip", widgets_values: ["b.wav", 3] },
+          { id: 3, type: "Model", widgets_values: ["3d/a.glb", 7] },
+          { id: 4, type: "CustomUpload", widgets_values: ["cat.png", "image", 5] }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, { strength: 0.5, image: "cat.png" })
+      assert.deepStrictEqual(api["2"]?.inputs, { clip: "b.wav", count: 3 })
+      assert.deepStrictEqual(api["3"]?.inputs, { model_file: "3d/a.glb", size: 7 })
+      assert.deepStrictEqual(api["4"]?.inputs, { image: "cat.png", count: 5 })
+      // Counting `upload` twice would hide a fourth saved widget value.
+      const extra = yield* EditorWorkflow.decode({
+        nodes: [{ id: 5, type: "CustomUpload", widgets_values: ["cat.png", "image", 5, "extra"] }]
+      })
+      const refused = yield* Effect.flip(EditorWorkflow.toApi(extra, classes))
+      assert.deepStrictEqual(refused.problems, [
+        EditorWorkflow.Problem.cases.WidgetsMismatch.make({
+          node: "5",
+          classType: "CustomUpload",
+          expected: 3,
+          actual: 4
+        })
+      ])
+    })
+  )
+
+  it.effect("sends a MultiCombo's choices as a list, and none when it saved none, as the editor does", () =>
+    Effect.gen(function* () {
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Tags",
+          output: ["STRING"],
+          input: {
+            required: {
+              tags: ["COMBO", { options: ["a", "b", "c"], default: ["b"], multiselect: true, multi_select: {} }],
+              count: ["INT", { default: 1 }]
+            }
+          }
+        })
+      )
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "Tags", widgets_values: [["a", "c"], 2] },
+          { id: 2, type: "Tags", widgets_values: [] }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, { Tags: NodeSpec.fromDefinition("Tags", definition) })
+      assert.deepStrictEqual(api["1"]?.inputs, { tags: { __value__: ["a", "c"] }, count: 2 })
+      assert.deepStrictEqual(api["2"]?.inputs, { tags: { __value__: [] }, count: 1 })
+    })
+  )
+
+  it.effect("rewrites what the editor rewrites when it queues, and refuses what only it can fill in", () =>
+    Effect.gen(function* () {
+      const classes = {
+        ...(yield* specs),
+        // Not one of the classes whose prefix the editor fills in.
+        SaveText: yield* classOf("SaveText", { required: { filename_prefix: ["STRING", { default: "text" }] } })
+      }
+      const workflow = {
+        nodes: [
+          // Comments go, a choice between options that give one text is
+          // made, and escaped braces lose their backslash.
+          {
+            id: 1,
+            type: "CLIPTextEncode",
+            widgets_values: ["a photo // of a dog\n/* note */{red} cat \\{x\\}{a|a}{||}"]
+          },
+          // ComfyUI fills in %year% and %width% itself.
+          { id: 2, type: "SaveImage", widgets_values: ["renders/%year%-%width%"] },
+          { id: 3, type: "SaveText", widgets_values: ["%date:yyyy%/%KSampler.seed%"] },
+          // Escapes inside `{...}` are unescaped once at the end, not per level.
+          { id: 4, type: "CLIPTextEncode", widgets_values: ["{\\\\\\{}"] }
+        ]
+      }
+      const api = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(workflow), classes)
+      assert.deepStrictEqual(api["1"]?.inputs, { text: "a photo \nred cat {x}a" })
+      assert.deepStrictEqual(api["2"]?.inputs, { filename_prefix: "renders/%year%-%width%" })
+      assert.deepStrictEqual(api["3"]?.inputs, { filename_prefix: "%date:yyyy%/%KSampler.seed%" })
+      assert.deepStrictEqual(api["4"]?.inputs, { text: "\\\\{" })
+      // The editor fills in a widget's value, by a node's title or class, and dates even with dots.
+      const problems = yield* problemsOf({
+        nodes: [
+          { id: 1, type: "KSampler", widgets_values: [7, "fixed", 20, 8, "euler", "normal", 1] },
+          { id: 2, type: "SaveImage", widgets_values: ["%KSampler.seed%/img"] },
+          { id: 3, type: "SaveImage", widgets_values: ["%date:yyyy.MM%/img"] }
+        ]
+      })
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => EditorWorkflow.describeProblem(problem)),
+        [
+          "Node 2's filename_prefix: the editor fills in %Node.widget% patterns here when it queues; write the prefix it should send.",
+          "Node 3's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send."
+        ]
+      )
+    })
+  )
+
   it.effect("reports every problem at once", () =>
     Effect.gen(function* () {
       const problems = yield* problemsOf({
         nodes: [
           { id: 1, type: "UpscaleModelLoader", widgets_values: ["4x.pth"] },
-          { id: 2, type: "EmptyLatentImage", widgets_values: [512, 512, 1, "lanczos"] },
+          { id: 2, type: "ExampleDynamic", widgets_values: [512, "lanczos"] },
           { id: 3, type: "CLIPTextEncode", widgets_values: ["a {cat|dog} in a hat"] },
           { id: 4, type: "SaveImage", widgets_values: ["%date:yyyy-MM-dd%/img"] },
           { id: 5, type: "GetNode", widgets_values: ["missing"] },
@@ -530,9 +1193,9 @@ describe("EditorWorkflow.toApi", () => {
         Array.map(problems, (problem) => EditorWorkflow.describeProblem(problem)),
         [
           "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
-          "Node 2 (EmptyLatentImage) saved 4 widget values where its class has 3. Open it in ComfyUI and save it again.",
-          "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send.",
-          "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send.",
+          "Node 2 (ExampleDynamic) saved 2 widget values where its class has 0. Open it in ComfyUI and save it again.",
+          "Node 3's text: the editor picks one option of each {a|b} at random here when it queues; write the text it should send.",
+          "Node 4's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send.",
           'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
         ]
       )
@@ -592,6 +1255,34 @@ describe("EditorWorkflow.toApi", () => {
       assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
     })
   )
+
+  it.effect("follows an editor-only class even when the server has a class of its name, as the editor does", () =>
+    Effect.gen(function* () {
+      // A custom node's own Reroute: the editor registers its Reroute after
+      // the server's classes, and it replaces this one.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Reroute",
+          output: ["*"],
+          input: { required: { value: ["*"] } }
+        })
+      )
+      const editor = yield* EditorWorkflow.decode(
+        loadThenSave(
+          [{ id: 2, type: "Reroute", inputs: [{ name: "", type: "*", link: 1 }] }],
+          [
+            [1, 1, 0, 2, 0, "IMAGE"],
+            [9, 2, 0, 9, 0, "IMAGE"]
+          ]
+        )
+      )
+      const api = yield* EditorWorkflow.toApi(editor, {
+        ...(yield* specs),
+        Reroute: NodeSpec.fromDefinition("Reroute", definition)
+      })
+      assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
+    })
+  )
 })
 
 describe("EditorWorkflow.describeProblem", () => {
@@ -624,9 +1315,9 @@ describe("EditorWorkflow.describeProblem", () => {
       EditorWorkflow.Problem.cases.QueueTimeValue.make({
         node: "4",
         input: "filename_prefix",
-        reason: "the editor fills in %…% patterns here when it queues; write the prefix it should send"
+        reason: "the editor fills in %date:…% patterns here when it queues; write the prefix it should send"
       }),
-      "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send."
+      "Node 4's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send."
     ],
     Unresolved: [
       EditorWorkflow.Problem.cases.Unresolved.make({

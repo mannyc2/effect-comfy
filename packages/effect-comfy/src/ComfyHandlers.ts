@@ -71,8 +71,8 @@ const handlers = ComfyRpcs.toLayer(
       Run: ({ workflow, ...queueing }) => prompts.run({ ...queueing, workflow: Effect.succeed(workflow) }),
       WatchPrompt: prompts.watch,
       QueueStatus: () => prompts.queueStatus,
-      DescribeTemplate: ({ settings, source }) =>
-        Effect.map(templates.load(source, settings), (template) => Template.describe(template)),
+      DescribeTemplate: ({ settings, source, uploading }) =>
+        Effect.map(templates.load(source, settings, { uploading }), (template) => Template.describe(template)),
       RunTemplate: templates.run,
       ListWorkflows: () => files.listWorkflows,
       GetWorkflow: ({ path }) => files.readWorkflow(path, EditorWorkflow.EditorWorkflow),

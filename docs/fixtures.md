@@ -50,6 +50,11 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
 - `test/recorded/Gallery.test.ts`: every template, converted by `EditorWorkflow.toApi` and by the
   editor, compared input by input. The report, `__snapshots__/gallery-<version>.txt`, gives each
   template's result: `same`, how it differs, or why the library refused it.
+- `test/recorded/Templates.test.ts`: every template the library converts, read by `Template.make`
+  and run by `Template.apply` with `randomizeSeeds`. The recording has no model or input files, so
+  each combo also offers the values the template gives it. The report,
+  `__snapshots__/templates-<version>.txt`, gives each template the problems `make` finds, or the
+  inputs `randomizeSeeds` draws anew and the inputs that hold a value but cannot be set.
 - `test/recorded/FakeConformance.test.ts`: sends every recorded request to `FakeComfy` and runs
   every scenario on it. The report, `__snapshots__/fake-<version>.txt`, lists where the fake answers
   otherwise, comparing status, kind of body, and message types and keys. Every difference must

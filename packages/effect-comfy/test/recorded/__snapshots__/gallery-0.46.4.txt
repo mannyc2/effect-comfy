@@ -1,21 +1,21 @@
 ComfyUI 0.46.4: 706 templates
-same: 622
-differs: 38
-refused: 46
+same: 695
+differs: 3
+refused: 8
 editor refuses: 0
 both refuse: 0
 
-3d_hunyuan3d-v2.1: differs: SaveGLB.image missing
-3d_hunyuan3d_image_to_model: differs: SaveGLB.image missing
-3d_hunyuan3d_multiview_to_model: refused: WidgetsMismatch SaveGLB (2 saved for 1)
-3d_hunyuan3d_multiview_to_model_turbo: refused: WidgetsMismatch SaveGLB (2 saved for 1)
-3d_idol_image_to_gaussian_splat: differs: SaveGLB.image missing; SaveGLB.image missing
-3d_moge_panorama_to_mesh: differs: SaveGLB.image missing
-3d_moge_perspective_to_mesh: differs: SaveGLB.image missing
+3d_hunyuan3d-v2.1: same
+3d_hunyuan3d_image_to_model: same
+3d_hunyuan3d_multiview_to_model: same
+3d_hunyuan3d_multiview_to_model_turbo: same
+3d_idol_image_to_gaussian_splat: same
+3d_moge_panorama_to_mesh: same
+3d_moge_perspective_to_mesh: same
 3d_pixal3d_multi_views: same
 3d_pixal3d_trellis2_image_to_model: same
-3d_triposplat_image_to_gaussian_splat: refused: WidgetsMismatch RenderSplat (9 saved for 8), WidgetsMismatch SaveGLB (2 saved for 1)
-3d_ultratex_texture_3d_model: differs: SaveGLB.image missing
+3d_triposplat_image_to_gaussian_splat: same
+3d_ultratex_texture_3d_model: same
 Image_capybara_v0_1_image_edit: same
 Image_capybara_v0_1_text_to_image: same
 api_anthropic_claude: same
@@ -37,10 +37,10 @@ api_bfl_flux_1_kontext_max_image: same
 api_bfl_flux_1_kontext_multiple_images_input: same
 api_bfl_flux_1_kontext_pro_image: same
 api_bfl_flux_pro_t2i: same
-api_bria_eraser: refused: WidgetsMismatch Painter (4 saved for 2)
+api_bria_eraser: same
 api_bria_expand_image: same
 api_bria_fibo2_t2i: same
-api_bria_genfill: refused: WidgetsMismatch Painter (4 saved for 2)
+api_bria_genfill: same
 api_bria_guided_remove_background: same
 api_bria_image_edit: same
 api_bria_image_outpainting: same
@@ -52,9 +52,9 @@ api_bria_video_replace_background: same
 api_bria_virtual_try_on: same
 api_bytedance_flf2v: same
 api_bytedance_image_to_video: same
-api_bytedance_seed: refused: WidgetsMismatch PreviewAny (3 saved for 0)
+api_bytedance_seed: same
 api_bytedance_seed_audio1_0_t2a: same
-api_bytedance_seed_audio1_0_ta2a: refused: WidgetsMismatch LoadAudio (3 saved for 2)
+api_bytedance_seed_audio1_0_ta2a: same
 api_bytedance_seed_audio1_0_ti2a: same
 api_bytedance_seedance2_5_flash_i2v: same
 api_bytedance_seedance2_5_flash_r2v: same
@@ -74,7 +74,7 @@ api_bytedance_vcube_video_enhance: same
 api_clarity_ai_crystal_upscale: same
 api_clarity_ai_crystal_video_upscale: same
 api_creatify_aurora_2_avatar: same
-api_elevenLabs_speech_to_text: refused: WidgetsMismatch PreviewAny (3 saved for 0)
+api_elevenLabs_speech_to_text: same
 api_elevenlabs_speech_to_speech: same
 api_elevenlabs_text_to_dialogue: same
 api_elevenlabs_text_to_sound_effects: same
@@ -98,19 +98,19 @@ api_gemini_decision: same
 api_google_gemini: same
 api_google_gemini_4_hydrogen: same
 api_google_gemini_image: same
-api_google_gemini_omni_flash_1_1_edit: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
-api_google_gemini_omni_flash_1_1_extend: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
-api_google_gemini_omni_flash_1_1_i2v: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
-api_google_gemini_omni_flash_1_1_r2v: refused: WidgetsMismatch GeminiVideoOmniV2 (8 saved for 7)
+api_google_gemini_omni_flash_1_1_edit: same
+api_google_gemini_omni_flash_1_1_extend: same
+api_google_gemini_omni_flash_1_1_i2v: same
+api_google_gemini_omni_flash_1_1_r2v: same
 api_google_gemini_omni_flash_1_1_t2v: same
 api_google_gemini_omni_flash_1_2_edit: same
 api_google_gemini_omni_flash_1_2_extend: same
 api_google_gemini_omni_flash_1_2_i2v: same
 api_google_gemini_omni_flash_1_2_r2v: same
 api_google_gemini_omni_flash_1_2_t2v: same
-api_google_gemini_omni_flash_i2v: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 14 more)
+api_google_gemini_omni_flash_i2v: differs: GeminiVideoOmniV2.model.aspect_ratio: "16:9", editor ["6",0]; GeminiVideoOmniV2.model.images.image_1 not sent by the editor; GeminiVideoOmniV2.model.images.image_2 not sent by the editor
 api_google_gemini_omni_flash_t2v: same
-api_google_gemini_omni_flash_video_edit: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 11 more)
+api_google_gemini_omni_flash_video_edit: same
 api_google_nano_banana2_image_edit: same
 api_google_nano_banana2_image_edit_continuation: same
 api_google_nano_banana2_text_to_image: same
@@ -137,7 +137,7 @@ api_happyhorse1_1_r2v: same
 api_happyhorse1_1_t2v: same
 api_heygen_avatar_6_i2v: same
 api_heygen_avatar_6_id2v: same
-api_heygen_avatar_video: refused: WidgetsMismatch ColorToRGBInt (1 saved for 0)
+api_heygen_avatar_video: same
 api_heygen_decision_1: same
 api_heygen_talking_photo: same
 api_heygen_text_to_speech: same
@@ -149,12 +149,12 @@ api_heygen_voice_1: same
 api_heygen_voice_1_instant_clone: same
 api_heygen_voice_1_turbo: same
 api_higgsfield_genjutsu_motion_transfer: same
-api_hunyuan3d_image_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
-api_hunyuan3d_model2uv: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
-api_hunyuan3d_part: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
-api_hunyuan3d_retopo_uv: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
-api_hunyuan3d_smart_topology: refused: WidgetsMismatch Load3D (7 saved for 3), WidgetsMismatch SaveGLB (2 saved for 1)
-api_hunyuan3d_text_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_hunyuan3d_image_to_model: same
+api_hunyuan3d_model2uv: refused: QueueTimeValue image
+api_hunyuan3d_part: refused: QueueTimeValue image
+api_hunyuan3d_retopo_uv: refused: QueueTimeValue image
+api_hunyuan3d_smart_topology: refused: QueueTimeValue image
+api_hunyuan3d_text_to_model: same
 api_ideogram_p_image_t2i: same
 api_ideogram_v4_5_image_edit: same
 api_ideogram_v4_5_precise_image_edit: same
@@ -216,15 +216,15 @@ api_magnific_image_upscale_creative: same
 api_magnific_image_upscale_precise: same
 api_magnific_skin_enhancer: same
 api_meshy7_1_image_to_model: same
-api_meshy7_1_text_to_model: differs: SaveGLB.image missing
-api_meshy7_image_to_model: differs: SaveGLB.image missing
-api_meshy7_text_to_model: refused: QueueTimeValue filename_prefix
-api_meshy_image_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
-api_meshy_image_to_relief: differs: SaveGLB.image missing
-api_meshy_multi_image_to_model: refused: QueueTimeValue filename_prefix
-api_meshy_t2_5_smart_topology_i2m: differs: SaveGLB.image missing
-api_meshy_t2_5_smart_topology_t2m: differs: SaveGLB.image missing
-api_meshy_text_to_model: refused: QueueTimeValue filename_prefix
+api_meshy7_1_text_to_model: same
+api_meshy7_image_to_model: same
+api_meshy7_text_to_model: same
+api_meshy_image_to_model: same
+api_meshy_image_to_relief: same
+api_meshy_multi_image_to_model: same
+api_meshy_t2_5_smart_topology_i2m: same
+api_meshy_t2_5_smart_topology_t2m: same
+api_meshy_text_to_model: same
 api_meta_muse_image_image_edit: same
 api_meta_muse_image_t2i: same
 api_minimax_h3_flf2v: same
@@ -272,15 +272,15 @@ api_openrouter_mai_image_26_flash: same
 api_openrouter_mai_image_26_flash_image_edit: same
 api_openrouter_mai_image_26_image_edit: same
 api_openrouter_mai_image_26_t2i: same
-api_patina_material_extract: refused: QueueTimeValue filename_prefix
-api_patina_material_i2m: refused: QueueTimeValue filename_prefix
-api_patina_material_t2m: refused: QueueTimeValue filename_prefix
-api_patina_pbr_maps: refused: QueueTimeValue filename_prefix
+api_patina_material_extract: same
+api_patina_material_i2m: same
+api_patina_material_t2m: same
+api_patina_pbr_maps: same
 api_pika_h3_flex_t2v: same
 api_pika_music: same
 api_pika_sfx: same
 api_pixverse6_i2v: same
-api_pixverse6_r2v: refused: WidgetsMismatch PixverseV6FusionVideoNode (11 saved for 10)
+api_pixverse6_r2v: same
 api_pixverse6_t2v: same
 api_pixverse_i2v: same
 api_pixverse_t2v: same
@@ -306,9 +306,9 @@ api_recraft_v4_style_reference: same
 api_recraft_v4_t2i: same
 api_recraft_v4_text_to_vector: same
 api_recraft_vector_gen: same
-api_rodin3d_gen2_5_image_to_3d: refused: WidgetsMismatch SaveGLB (2 saved for 1)
-api_rodin3d_gen2_5_text_to_3d: refused: WidgetsMismatch SaveGLB (2 saved for 1)
-api_rodin_gen2: differs: SaveGLB.image missing
+api_rodin3d_gen2_5_image_to_3d: same
+api_rodin3d_gen2_5_text_to_3d: same
+api_rodin_gen2: same
 api_rodin_image_to_model: same
 api_rodin_multiview_to_model: same
 api_runway_aleph2_video_edit: same
@@ -323,9 +323,9 @@ api_seedance2_0_r2v: same
 api_seedance2_0_r2v_4k: same
 api_seedance2_0_r2v_real_human: same
 api_seedance2_0_t2v: same
-api_seedance2_5_draft_i2v: refused: QueueTimeValue filename_prefix
-api_seedance2_5_draft_r2v: refused: QueueTimeValue filename_prefix
-api_seedance2_5_draft_t2v: refused: QueueTimeValue filename_prefix
+api_seedance2_5_draft_i2v: same
+api_seedance2_5_draft_r2v: same
+api_seedance2_5_draft_t2v: same
 api_seedance2_5_flf2v: same
 api_seedance2_5_i2v_1080p: same
 api_seedance2_5_r2v: same
@@ -348,20 +348,20 @@ api_topaz_image_enhance_wonder3_5: same
 api_topaz_image_enhance_wonder4: same
 api_topaz_starlight_precise25: same
 api_topaz_video_enhance: same
-api_tripo3_0_image_to_model: differs: SaveGLB.image missing
-api_tripo3_0_text_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_tripo3_0_image_to_model: same
+api_tripo3_0_text_to_model: same
 api_tripo3_1_image_to_model: same
-api_tripo3_1_multiview_to_model: differs: SaveGLB.image missing
-api_tripo3_1_text_to_model: differs: SaveGLB.image missing
-api_tripo_image_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
-api_tripo_multiview_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
-api_tripo_p1_image_to_model: differs: SaveGLB.image missing
-api_tripo_p1_mv_to_model: differs: SaveGLB.image missing
-api_tripo_p1_text_to_model: differs: SaveGLB.image missing
+api_tripo3_1_multiview_to_model: same
+api_tripo3_1_text_to_model: same
+api_tripo_image_to_model: same
+api_tripo_multiview_to_model: same
+api_tripo_p1_image_to_model: same
+api_tripo_p1_mv_to_model: same
+api_tripo_p1_text_to_model: same
 api_tripo_p2_image_to_model: same
 api_tripo_p2_multiview_to_model: same
 api_tripo_p2_text_to_model: same
-api_tripo_text_to_model: differs: SaveGLB.image missing; SaveGLB.image missing
+api_tripo_text_to_model: same
 api_typesafe_jev_decision: same
 api_veed_clean_audio: same
 api_veed_clean_audio_video: same
@@ -409,13 +409,13 @@ audio_ace_step_1_m2m_editing: same
 audio_ace_step_1_t2a_instrumentals: same
 audio_ace_step_1_t2a_song: same
 audio_minimax_music_3: same
-audio_stable_audio_3_medium: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 3 more)
-audio_stable_audio_3_medium_base: differs: CustomCombo.index missing; CustomCombo.option1 missing; CustomCombo.option2 missing (and 3 more)
+audio_stable_audio_3_medium: same
+audio_stable_audio_3_medium_base: same
 audio_stable_audio_example: same
 audio_yue2_music_cover: same
 audio_yue2_text2music: same
-basic_datatype_conversion: refused: WidgetsMismatch PreviewAny (3 saved for 0)
-basic_image_color_adjustment: refused: WidgetsMismatch ColorToRGBInt (1 saved for 0), WidgetsMismatch CurveEditor (1 saved for 0), WidgetsMismatch CustomCombo (11 saved for 1), WidgetsMismatch CustomCombo (5 saved for 1), WidgetsMismatch CustomCombo (7 saved for 1), WidgetsMismatch CustomCombo (8 saved for 1)
+basic_datatype_conversion: same
+basic_image_color_adjustment: same
 basic_mask_operations_and_compositing: same
 basic_switch_node: same
 breeze_tts2_tts: same
@@ -441,7 +441,7 @@ image-qwen_image_edit_2511_lora_inflation: same
 image_anima_base_v1: same
 image_anima_lllite_any_control_to_image: same
 image_anima_lllite_depth_control_to_image: same
-image_anima_lllite_image_inpainting: refused: WidgetsMismatch Painter (4 saved for 2)
+image_anima_lllite_image_inpainting: same
 image_anima_preview: same
 image_boogu_image_0_1_edit: same
 image_boogu_image_0_1_edit_int8: same
@@ -449,8 +449,8 @@ image_boogu_image_0_1_turbo_t2i: same
 image_chroma1_radiance_text_to_image: same
 image_chroma_text_to_image: same
 image_chrono_edit_14B: same
-image_ernie_image: differs: PreviewAny.source missing; PreviewAny.source missing
-image_ernie_image_turbo: differs: PreviewAny.source missing; PreviewAny.source missing
+image_ernie_image: same
+image_ernie_image_turbo: same
 image_fibo2_edit_dev_pe: same
 image_fibo2_edit_turbo_pe: same
 image_firered_image_edit1_1: same
@@ -471,8 +471,8 @@ image_flux3_klein_image_edit: same
 image_flux3_klein_t2i: same
 image_hidream_o1: same
 image_hidream_o1_dev: same
-image_ideogram4_t2i: refused: WidgetsMismatch CustomCombo (6 saved for 1)
-image_ideogram4_t2i_int8: refused: QueueTimeValue text, WidgetsMismatch CustomCombo (6 saved for 1)
+image_ideogram4_t2i: same
+image_ideogram4_t2i_int8: same
 image_joyai_image_edit: same
 image_kandinsky5_t2i: same
 image_krea2_turbo_int8_image_style_reference: same
@@ -492,7 +492,7 @@ image_marigold_v2_depth_estimation: same
 image_marigold_v2_surface_normal_estimation: same
 image_ming_image_01_design_image_edit: same
 image_ming_image_01_design_t2i: same
-image_minimax_h3_image_character_swap: differs: LoadLoraModel.loras.0.enabled missing; LoadLoraModel.loras.0.lora_name missing; LoadLoraModel.loras.0.strength missing
+image_minimax_h3_image_character_swap: same
 image_minimax_h3_image_edit: same
 image_minimax_h3_image_t2i: same
 image_minimax_h3_t2i: same
@@ -557,12 +557,12 @@ template-multistyle-magazine-cover-nanobananapro: same
 template-recraft_create_style: same
 template_character_portrait_relighting: same
 template_contact_sheet-step_1.app: same
-template_contact_sheet-step_3.app: differs: KlingFirstLastFrameNode.duration: 5, editor 3; KlingFirstLastFrameNode.duration: 5, editor 3; KlingFirstLastFrameNode.duration: 5, editor 3 (and 4 more)
+template_contact_sheet-step_3.app: same
 template_eric_exploded_view: same
 template_eric_seedance_5_subject_and_outfit_combine: same
 template_eric_thumbnail_generator: same
 template_image_speech_to_video: differs: CLIPTextEncode.text: ["478:319",0], editor ""
-template_ltx2_3_ic_lora_ingredients: differs: ComfySwitchNode.on_false missing
+template_ltx2_3_ic_lora_ingredients: same
 template_ltx2_3_style_transition: same
 template_product_placement: same
 template_qwen_Image_2512_360_lora: same
@@ -597,8 +597,8 @@ templates-textured_logo_elements: same
 templates-textured_logotype-v2.1: same
 templates_3d_match_game_art_style.app: same
 templates_doc_workbox_poster_recreator: same
-templates_graphic_design_recomposer: refused: WidgetsMismatch CustomCombo (5 saved for 1)
-templates_mjm_image_to_3d: refused: WidgetsMismatch SaveGLB (2 saved for 1)
+templates_graphic_design_recomposer: same
+templates_mjm_image_to_3d: same
 templates_mjm_looped_restyler: same
 templates_ohneis_i2v: same
 templates_rob_portrait_light_migration.app: same
@@ -618,7 +618,7 @@ utility_hitpaw_video_enhance: same
 utility_image_segment_sam3: same
 utility_image_segment_wevisone_vl: same
 utility_image_stitch: same
-utility_interpolation_image_upscale: refused: WidgetsMismatch ImageCompare (1 saved for 0)
+utility_interpolation_image_upscale: same
 utility_moge3_geometry_estimation: same
 utility_moge_depth_estimation: same
 utility_nanobanana_pro_ai_image_fix: same
@@ -643,8 +643,8 @@ utility_video_frame_interpolation: same
 utility_video_segment_sam3: same
 utility_void_video_inpainting: same
 utility_z_image_turbo_2k_upscaler.app: same
-video_bernini_r_image_editing: refused: WidgetsMismatch CustomCombo (8 saved for 1)
-video_bernini_r_video_editing: refused: WidgetsMismatch CustomCombo (15 saved for 1)
+video_bernini_r_image_editing: same
+video_bernini_r_video_editing: same
 video_capybara_v0_1_image_to_video: same
 video_capybara_v0_1_video_edit: same
 video_causal_forcing_i2v: same
@@ -684,9 +684,9 @@ video_pika_h3_flex_t2v: same
 video_wan2.1_alpha_t2v_14B: same
 video_wan2.1_fun_camera_v1.1_1.3B: same
 video_wan2.1_fun_camera_v1.1_14B: same
-video_wan21_scail2_character_replacement: differs: ComfyMathExpression.values.b missing; ComfyMathExpression.values.c missing; ComfyMathExpression.values.b missing (and 1 more)
-video_wan21_scail2_character_replacement_int8: differs: ComfyMathExpression.values.b missing; ComfyMathExpression.values.c missing; ComfyMathExpression.values.b missing (and 1 more)
-video_wan2_1_infinitetalk: refused: WidgetsMismatch Painter (4 saved for 2)
+video_wan21_scail2_character_replacement: same
+video_wan21_scail2_character_replacement_int8: same
+video_wan2_1_infinitetalk: same
 video_wan2_2_14B_flf2v: same
 video_wan2_2_14B_fun_camera: same
 video_wan2_2_14B_fun_control: same
@@ -700,7 +700,7 @@ video_wan2_2_5B_ti2v: same
 video_wan_animate2: same
 video_wan_animate2_distilled: same
 video_wan_ati: same
-video_wan_dancer: refused: WidgetsMismatch CustomCombo (7 saved for 1), WidgetsMismatch CustomCombo (8 saved for 1), WidgetsMismatch CustomCombo (9 saved for 1)
+video_wan_dancer: same
 video_wan_vace_14B_ref2v: same
 video_wan_vace_14B_t2v: same
 video_wan_vace_14B_v2v: same

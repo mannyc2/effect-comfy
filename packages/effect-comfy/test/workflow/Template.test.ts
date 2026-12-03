@@ -12,6 +12,21 @@ const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.N
 const make = (workflow: ApiWorkflow.ApiWorkflow, settings?: Template.Settings, options?: Template.MakeOptions) =>
   Effect.flatMap(specs, (all) => Template.make(workflow, all, settings, options))
 
+// The sample's classes and these, given as ComfyUI defines them.
+const withClasses = (definitions: Readonly<Record<string, unknown>>) =>
+  Effect.gen(function* () {
+    const decoded = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(definitions).pipe(Effect.orDie)
+    return { ...(yield* specs), ...NodeSpec.fromObjectInfo(decoded) }
+  })
+
+// PrimitiveInt as ComfyUI 0.46.4 defines it (its range, ±(2^63 - 1), as
+// JSON reads it): its value's control widget starts at `fixed`.
+const primitiveInt = {
+  name: "PrimitiveInt",
+  input: { required: { value: ["INT", { min: -(2 ** 63), max: 2 ** 63, control_after_generate: "fixed" }] } },
+  output: ["INT"]
+}
+
 const problemsOf = <A>(effect: Effect.Effect<A, Template.TemplateInvalid>) =>
   Effect.map(Effect.flip(effect), (error) => error.problems)
 
@@ -21,6 +36,12 @@ const parameterAt = (template: Template.Template, address: string) =>
   )
 
 const inputs = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>, node: string) => workflow[node]?.inputs ?? {}
+
+// A Random that fails the test when anything draws from it.
+const unused: Random.Random = {
+  nextIntUnsafe: () => assert.fail("drew a random number"),
+  nextDoubleUnsafe: () => assert.fail("drew a random number")
+}
 
 describe("Template.make", () => {
   it.effect("lists every input that takes a value, and the output nodes", () =>
@@ -58,7 +79,8 @@ describe("Template.make", () => {
         "2": {
           class_type: "ImageScaleBy",
           inputs: { image: ["1", 0], upscale_method: "area", scale_by: 2 }
-        }
+        },
+        "3": { class_type: "SaveImage", inputs: { images: ["2", 0], filename_prefix: "big" } }
       })
       const sharpen = parameterAt(template, "2.sharpen")
       assert.isFalse(sharpen.required)
@@ -115,6 +137,274 @@ describe("Template.make", () => {
         Template.describeProblem(problems[2] ?? assert.fail("no loop")),
         "Node 4 feeds itself in a loop, which ComfyUI cannot run. Remove one of the links."
       )
+    })
+  )
+
+  // Only a link to a missing node was checked, so ComfyUI was the first to
+  // refuse these, once the prompt was queued: a list it reads as a link
+  // that is none, an output the source's class lacks, and a required input
+  // linked to nothing on a node it runs.
+  it.effect("finds lists that are no link, links to outputs that are not there, and inputs left unlinked", () =>
+    Effect.gen(function* () {
+      const scale = { upscale_method: "area", scale_by: 2 }
+      const problems = yield* problemsOf(
+        make({
+          "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+          "2": { class_type: "ImageScaleBy", inputs: { ...scale, image: [1, 0] } },
+          "3": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 0.5] } },
+          "4": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", -1] } },
+          "5": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 0, 1] } },
+          "6": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 2] } },
+          "7": { class_type: "ImageScaleBy", inputs: scale },
+          "8": { class_type: "SaveImage", inputs: { images: ["7", 0], filename_prefix: "x" } },
+          "9": { class_type: "SaveImage", inputs: { filename_prefix: "y" } },
+          // No output node reads it, so ComfyUI never runs it.
+          "10": { class_type: "ImageScaleBy", inputs: scale }
+        })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "MalformedLink", node: "2", input: "image" },
+        { _tag: "MalformedLink", node: "3", input: "image" },
+        { _tag: "MalformedLink", node: "4", input: "image" },
+        { _tag: "MalformedLink", node: "5", input: "image" },
+        {
+          _tag: "MissingOutput",
+          node: "6",
+          input: "image",
+          source: "1",
+          classType: "LoadImage",
+          slot: 2,
+          outputs: 2
+        },
+        { _tag: "MissingInput", node: "7", classType: "ImageScaleBy", input: "image" },
+        { _tag: "MissingInput", node: "9", classType: "SaveImage", input: "images" }
+      ])
+      assert.strictEqual(
+        Template.describeProblem(problems[4] ?? assert.fail("no missing output")),
+        "Node 6's image is linked to output 2 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
+      )
+    })
+  )
+
+  // ComfyUI refuses a workflow with no output node ("Prompt has no outputs"),
+  // which `make` passed.
+  it.effect("refuses a workflow with no output node, unless a node it cannot read may be one", () =>
+    Effect.gen(function* () {
+      const scaled = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], upscale_method: "area", scale_by: 2 } }
+      }
+      assert.deepStrictEqual(yield* problemsOf(make(scaled)), [{ _tag: "NoOutputNode" }])
+      assert.deepStrictEqual(yield* problemsOf(make({})), [{ _tag: "NoOutputNode" }])
+      // A node of a class the server does not have, or an entry that is no
+      // node, may be the output node.
+      const unknown = yield* problemsOf(
+        make({ ...scaled, "3": { class_type: "SaveImageWebsocket", inputs: { images: ["2", 0] } } })
+      )
+      assert.deepStrictEqual(unknown, [{ _tag: "UnknownNodeClass", node: "3", classType: "SaveImageWebsocket" }])
+      const malformed = yield* problemsOf(make({ ...scaled, "3": { class_type: "SaveImage", inputs: "images" } }))
+      assert.deepStrictEqual(
+        Array.map(malformed, (problem) => Template.Problem.guards.MalformedNode(problem) && problem.node),
+        ["3"]
+      )
+    })
+  )
+
+  // ComfyUI runs each output node that misses no required link, on itself or
+  // on a node it reads from, reports the others when the workflow is queued,
+  // and refuses the workflow only when every output node misses one.
+  it.effect("refuses a required link left out only when every output node misses one", () =>
+    Effect.gen(function* () {
+      const workflow = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "whole" } },
+        "3": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 2 } },
+        "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "scaled" } }
+      }
+      const template = yield* make(workflow)
+      assert.deepStrictEqual(
+        Array.map(template.outputs, ({ node }) => node),
+        ["2", "4"]
+      )
+      const problems = yield* problemsOf(
+        make({ ...workflow, "2": { class_type: "SaveImage", inputs: { filename_prefix: "whole" } } })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "MissingInput", node: "2", classType: "SaveImage", input: "images" },
+        { _tag: "MissingInput", node: "3", classType: "ImageScaleBy", input: "image" }
+      ])
+    })
+  )
+
+  // An output node whose own branch has a broken link, a loop, or an unknown
+  // class cannot run either, so it must not hide another output's MissingInput.
+  it.effect("does not treat an output with a broken link, loop, or unknown class as complete", () =>
+    Effect.gen(function* () {
+      const brokenScale = {
+        "1": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 2 } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "a" } }
+      }
+      const withMissingSource = yield* problemsOf(
+        make({
+          ...brokenScale,
+          "3": { class_type: "SaveImage", inputs: { images: ["99", 0], filename_prefix: "b" } }
+        })
+      )
+      assert.deepStrictEqual(withMissingSource, [
+        { _tag: "MissingSource", node: "3", input: "images", source: "99" },
+        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+      ])
+
+      const withMalformed = yield* problemsOf(
+        make({
+          ...brokenScale,
+          "3": { class_type: "SaveImage", inputs: { images: [1, 0], filename_prefix: "b" } }
+        })
+      )
+      assert.deepStrictEqual(withMalformed, [
+        { _tag: "MalformedLink", node: "3", input: "images" },
+        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+      ])
+
+      const withMissingOutput = yield* problemsOf(
+        make({
+          ...brokenScale,
+          "3": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+          "4": { class_type: "SaveImage", inputs: { images: ["3", 5], filename_prefix: "b" } }
+        })
+      )
+      assert.deepStrictEqual(withMissingOutput, [
+        {
+          _tag: "MissingOutput",
+          node: "4",
+          input: "images",
+          source: "3",
+          classType: "LoadImage",
+          slot: 5,
+          outputs: 2
+        },
+        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+      ])
+
+      const withLoop = yield* problemsOf(
+        make({
+          ...brokenScale,
+          "3": { class_type: "ImageScaleBy", inputs: { image: ["3", 0], upscale_method: "area", scale_by: 2 } },
+          "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "b" } }
+        })
+      )
+      assert.deepStrictEqual(withLoop, [
+        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" },
+        { _tag: "Loop", nodes: ["3"] }
+      ])
+
+      const withUnknownClass = yield* problemsOf(
+        make({
+          ...brokenScale,
+          "3": { class_type: "CustomImage", inputs: {} },
+          "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "b" } }
+        })
+      )
+      assert.deepStrictEqual(withUnknownClass, [
+        { _tag: "UnknownNodeClass", node: "3", classType: "CustomImage" },
+        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+      ])
+    })
+  )
+
+  it.effect("checks MakeOptions.outputs against targeted output nodes while listing every output", () =>
+    Effect.gen(function* () {
+      const workflow = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": {
+          class_type: "SaveImage",
+          inputs: { images: ["1", 0], filename_prefix: "whole" },
+          _meta: { title: "Whole" }
+        },
+        "3": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 2 } },
+        "4": {
+          class_type: "SaveImage",
+          inputs: { images: ["3", 0], filename_prefix: "scaled" },
+          _meta: { title: "Scaled" }
+        }
+      }
+
+      // Targeting only the complete output succeeds, while template.outputs keeps all outputs.
+      const onlyComplete = yield* make(workflow, undefined, { outputs: ["Whole"] })
+      assert.deepStrictEqual(
+        Array.map(onlyComplete.outputs, ({ node }) => node),
+        ["2", "4"]
+      )
+
+      // Targeting only the incomplete output reports MissingInput.
+      assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs: ["Scaled"] })), [
+        { _tag: "MissingInput", node: "3", classType: "ImageScaleBy", input: "image" }
+      ])
+
+      // Targeting both succeeds because at least one targeted output is complete.
+      const both = yield* make(workflow, undefined, { outputs: ["Whole", "Scaled"] })
+      assert.deepStrictEqual(
+        Array.map(both.outputs, ({ node }) => node),
+        ["2", "4"]
+      )
+
+      // An empty target list always fails with NoOutputNode and skips MissingInput.
+      assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs: [] })), [{ _tag: "NoOutputNode" }])
+      assert.deepStrictEqual(
+        yield* problemsOf(
+          make(
+            {
+              "3": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 2 } },
+              "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "scaled" } }
+            },
+            undefined,
+            { outputs: [] }
+          )
+        ),
+        [{ _tag: "NoOutputNode" }]
+      )
+
+      // UnknownOutput is reported in one pass alongside value errors, without redundant NoOutputNode or MissingInput.
+      const badValueAndOutput = yield* problemsOf(
+        make(
+          {
+            ...workflow,
+            "3": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 100 } }
+          },
+          undefined,
+          { outputs: ["Whol"] }
+        )
+      )
+      assert.deepStrictEqual(badValueAndOutput, [
+        { _tag: "UnknownOutput", name: "Whol", closest: ["Whole"] },
+        {
+          _tag: "BadValue",
+          name: "3.scale_by",
+          address: "3.scale_by",
+          message: "Expected a value less than or equal to 8"
+        }
+      ])
+
+      // UnknownOutput is suppressed while a node class is unknown, but AmbiguousName is kept.
+      const withUnknownClass = yield* problemsOf(
+        make(
+          {
+            ...workflow,
+            "5": {
+              class_type: "SaveImage",
+              inputs: { images: ["1", 0], filename_prefix: "dup" },
+              _meta: { title: "Whole" }
+            },
+            "6": { class_type: "MissingOutputClass", inputs: {} }
+          },
+          undefined,
+          { outputs: ["Missing", "Whole"] }
+        )
+      )
+      assert.deepStrictEqual(withUnknownClass, [
+        { _tag: "UnknownNodeClass", node: "6", classType: "MissingOutputClass" },
+        { _tag: "AmbiguousName", name: "Whole", candidates: ["2", "5"] }
+      ])
     })
   )
 
@@ -183,6 +473,286 @@ describe("Template.make", () => {
           reason: "it chooses which other inputs the node has, which a template cannot change yet"
         })
       ])
+    })
+  )
+
+  // The inputs of a DynamicCombo's option were no parameters: they could not
+  // be set ("it takes a connection"), their values were not checked, and
+  // randomizeSeeds left their seeds alone.
+  it.effect("sets, checks and draws the inputs of the option a DynamicCombo holds, and checks its key", () =>
+    Effect.gen(function* () {
+      // A made-up class whose `mode` adds a step count and a seed, or a
+      // `codec` that is a DynamicCombo too.
+      const all = yield* withClasses({
+        Pick: {
+          name: "Pick",
+          input: {
+            required: {
+              mode: [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                  options: [
+                    {
+                      key: "fast",
+                      inputs: {
+                        required: {
+                          steps: ["INT", { default: 4, min: 1 }],
+                          seed: ["INT", { min: 0, max: 2 ** 32, control_after_generate: true }]
+                        }
+                      }
+                    },
+                    {
+                      key: "encode",
+                      inputs: {
+                        required: {
+                          codec: [
+                            "COMFY_DYNAMICCOMBO_V3",
+                            { options: [{ key: "h264", inputs: { optional: { crf: ["INT", { min: 0, max: 51 }] } } }] }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          output: [],
+          output_node: true
+        }
+      })
+      const fast = yield* Template.make(
+        { "1": { class_type: "Pick", inputs: { mode: "fast", "mode.steps": 4, "mode.seed": 7 } } },
+        all
+      )
+      assert.deepStrictEqual(
+        Array.map(fast.parameters, (parameter) => parameter.address),
+        ["1.mode.steps", "1.mode.seed"]
+      )
+      assert.deepStrictEqual(inputs(yield* Template.apply(fast, { "1.mode.steps": 8 }), "1"), {
+        mode: "fast",
+        "mode.steps": 8,
+        "mode.seed": 7
+      })
+      assert.deepStrictEqual(
+        Array.map(
+          yield* problemsOf(Template.apply(fast, { "1.mode.steps": 0 })),
+          (problem) => Template.Problem.guards.BadValue(problem) && problem.address
+        ),
+        ["1.mode.steps"]
+      )
+      const drawn = yield* Template.apply(fast, {}, { randomizeSeeds: true }).pipe(Random.withSeed("test"))
+      assert.notStrictEqual(inputs(drawn, "1")["mode.seed"], 7)
+      assert.strictEqual(inputs(drawn, "1")["mode.steps"], 4)
+
+      const encode = yield* Template.make(
+        { "1": { class_type: "Pick", inputs: { mode: "encode", "mode.codec": "h264", "mode.codec.crf": 23 } } },
+        all
+      )
+      assert.deepStrictEqual(
+        Array.map(encode.parameters, (parameter) => parameter.address),
+        ["1.mode.codec.crf"]
+      )
+
+      const problems = yield* problemsOf(
+        Template.make(
+          {
+            "1": { class_type: "Pick", inputs: { mode: "fast", "mode.steps": 0, "mode.seed": 7 } },
+            "2": { class_type: "Pick", inputs: { mode: "medium" } },
+            "3": { class_type: "Pick", inputs: { mode: "encode", "mode.codec": "h265" } }
+          },
+          all
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.describeProblem(problem)),
+        [
+          '"2.mode" (2.mode) is "medium", which is not one of the server\'s choices for it. Use one of its choices: "fast" or "encode".',
+          '"3.mode.codec" (3.mode.codec) is "h265", which is not one of the server\'s choices for it. Did you mean "h264"?',
+          '"1.mode.steps" (1.mode.steps): Expected a value greater than or equal to 1. Give it a value the input takes.'
+        ]
+      )
+    })
+  )
+
+  it.effect("reports an omitted required DynamicCombo as MissingInput, and allows an optional one", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({
+        ComboNode: {
+          name: "ComboNode",
+          input: {
+            required: {
+              mode: [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                  options: [
+                    {
+                      key: "nested",
+                      inputs: {
+                        required: {
+                          codec: ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "h264", inputs: {} }] }]
+                        }
+                      }
+                    },
+                    { key: "plain", inputs: {} }
+                  ]
+                }
+              ]
+            },
+            optional: {
+              extra: ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "on", inputs: {} }] }]
+            }
+          },
+          output: [],
+          output_node: true
+        }
+      })
+      assert.deepStrictEqual(yield* problemsOf(Template.make({ "1": { class_type: "ComboNode", inputs: {} } }, all)), [
+        { _tag: "MissingInput", node: "1", classType: "ComboNode", input: "mode" }
+      ])
+      assert.deepStrictEqual(
+        yield* problemsOf(Template.make({ "1": { class_type: "ComboNode", inputs: { mode: "nested" } } }, all)),
+        [{ _tag: "MissingInput", node: "1", classType: "ComboNode", input: "mode.codec" }]
+      )
+      const optionalOmitted = yield* Template.make({ "1": { class_type: "ComboNode", inputs: { mode: "plain" } } }, all)
+      assert.deepStrictEqual(optionalOmitted.parameters, [])
+    })
+  )
+
+  it.effect("expands, checks and sets DynamicGroup rows past min and when min is zero", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({
+        LoadLoras: {
+          name: "LoadLoras",
+          input: {
+            required: {
+              loras: [
+                "COMFY_DYNAMICGROUP_V3",
+                {
+                  min: 1,
+                  template: {
+                    required: {
+                      lora_name: ["COMBO", { options: ["a.safetensors", "b.safetensors"] }],
+                      strength: ["FLOAT", { default: 1, min: -10, max: 10 }]
+                    },
+                    optional: {
+                      mode: [
+                        "COMFY_DYNAMICCOMBO_V3",
+                        { options: [{ key: "clip", inputs: { required: { scale: ["FLOAT", { min: 0, max: 2 }] } } }] }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          output: [],
+          output_node: true
+        },
+        ZeroGroup: {
+          name: "ZeroGroup",
+          input: {
+            required: {
+              items: [
+                "COMFY_DYNAMICGROUP_V3",
+                {
+                  min: 0,
+                  template: {
+                    required: { label: ["STRING", { default: "" }], weight: ["INT", { min: 1, max: 10 }] }
+                  }
+                }
+              ]
+            }
+          },
+          output: [],
+          output_node: true
+        }
+      })
+
+      // Two rows past min=1: both rows (and nested DynamicCombo inside row 1) are exposed and settable.
+      const twoRows = yield* Template.make(
+        {
+          "1": {
+            class_type: "LoadLoras",
+            inputs: {
+              "loras.0.lora_name": "a.safetensors",
+              "loras.0.strength": 1,
+              "loras.1.lora_name": "b.safetensors",
+              "loras.1.strength": 0.5,
+              "loras.1.mode": "clip",
+              "loras.1.mode.scale": 1.25
+            }
+          }
+        },
+        all
+      )
+      assert.deepStrictEqual(
+        Array.map(twoRows.parameters, (parameter) => parameter.address),
+        [
+          "1.loras.0.lora_name",
+          "1.loras.0.strength",
+          "1.loras.1.lora_name",
+          "1.loras.1.strength",
+          "1.loras.1.mode.scale"
+        ]
+      )
+      const applied = yield* Template.apply(twoRows, { "1.loras.1.strength": 0.75, "1.loras.1.mode.scale": 1.5 })
+      assert.strictEqual(inputs(applied, "1")["loras.1.strength"], 0.75)
+      assert.strictEqual(inputs(applied, "1")["loras.1.mode.scale"], 1.5)
+
+      // Invalid choice and out-of-range value on row 1 (past min) are caught by make.
+      const badRow = yield* problemsOf(
+        Template.make(
+          {
+            "1": {
+              class_type: "LoadLoras",
+              inputs: {
+                "loras.0.lora_name": "a.safetensors",
+                "loras.0.strength": 1,
+                "loras.1.lora_name": "missing.safetensors",
+                "loras.1.strength": 99
+              }
+            }
+          },
+          all
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(badRow, (problem) => Template.describeProblem(problem)),
+        [
+          '"1.loras.1.lora_name" (1.loras.1.lora_name) is "missing.safetensors", which is not one of the server\'s choices for it. Use one of its choices: "a.safetensors" or "b.safetensors".',
+          '"1.loras.1.strength" (1.loras.1.strength): Expected a value less than or equal to 10. Give it a value the input takes.'
+        ]
+      )
+
+      // DynamicGroup with min=0: 0 rows exposes nothing and requires nothing; 2 rows exposes and checks both.
+      const zeroRows = yield* Template.make({ "1": { class_type: "ZeroGroup", inputs: {} } }, all)
+      assert.deepStrictEqual(zeroRows.parameters, [])
+      assert.deepStrictEqual(yield* Template.apply(zeroRows, {}), zeroRows.workflow)
+
+      const populatedZero = yield* Template.make(
+        {
+          "1": {
+            class_type: "ZeroGroup",
+            inputs: { "items.0.label": "first", "items.0.weight": 2, "items.1.label": "second", "items.1.weight": 5 }
+          }
+        },
+        all
+      )
+      assert.deepStrictEqual(
+        Array.map(populatedZero.parameters, (parameter) => parameter.address),
+        ["1.items.0.label", "1.items.0.weight", "1.items.1.label", "1.items.1.weight"]
+      )
+      const badZero = yield* problemsOf(
+        Template.make(
+          { "1": { class_type: "ZeroGroup", inputs: { "items.0.label": "first", "items.0.weight": 0 } } },
+          all
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(badZero, (problem) => Template.Problem.guards.BadValue(problem) && problem.address),
+        ["1.items.0.weight"]
+      )
     })
   )
 
@@ -293,9 +863,32 @@ describe("Template.describeProblem", () => {
       Template.Problem.cases.UnknownInput.make({ node: "5", classType: "EmptyLatentImage", input: "widht" }),
       'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
     ],
+    NoOutputNode: [
+      Template.Problem.cases.NoOutputNode.make({}),
+      "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep."
+    ],
+    MalformedLink: [
+      Template.Problem.cases.MalformedLink.make({ node: "3", input: "model" }),
+      'Node 3\'s model holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+    ],
     MissingSource: [
       Template.Problem.cases.MissingSource.make({ node: "3", input: "model", source: "40" }),
       "Node 3's model is linked to node 40, which this workflow does not have. Link it to a node that is there."
+    ],
+    MissingOutput: [
+      Template.Problem.cases.MissingOutput.make({
+        node: "6",
+        input: "clip",
+        source: "4",
+        classType: "CheckpointLoaderSimple",
+        slot: 3,
+        outputs: 3
+      }),
+      "Node 6's clip is linked to output 3 of node 4 (CheckpointLoaderSimple), which has outputs 0 to 2. Link it to an output that is there."
+    ],
+    MissingInput: [
+      Template.Problem.cases.MissingInput.make({ node: "9", classType: "SaveImage", input: "images" }),
+      "Node 9 (SaveImage) requires images, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API)."
     ],
     Loop: [
       Template.Problem.cases.Loop.make({ nodes: ["2", "3"] }),
@@ -589,11 +1182,104 @@ describe("Template.apply", () => {
     })
   )
 
+  // An input was read from a plain object, so an optional `constructor` the
+  // workflow left out held Object.prototype's function, which failed the
+  // input's check.
+  it.effect("leaves out an optional input named like an Object.prototype key", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({
+        Probe: {
+          name: "Probe",
+          input: {
+            required: { text: ["STRING", {}] },
+            optional: { constructor: ["STRING", {}], toString: ["INT", {}] }
+          },
+          output: [],
+          output_node: true
+        }
+      })
+      const template = yield* Template.make({ "1": { class_type: "Probe", inputs: { text: "a" } } }, all)
+      assert.isUndefined(parameterAt(template, "1.constructor").value)
+      assert.isUndefined(parameterAt(template, "1.toString").value)
+      assert.deepStrictEqual(inputs(yield* Template.apply(template, { "1.constructor": "b" }), "1"), {
+        text: "a",
+        constructor: "b"
+      })
+    })
+  )
+
+  // Node 1 titled "2" made "2.value" mean node 1's value as well as node 2's:
+  // `apply` found it ambiguous, so node 2's value could not be set, and
+  // `valuesFromText` read the text as node 1's integer.
+  it.effect("lets an address mean its own input, whatever another node's title makes of it", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({
+        PrimitiveInt: primitiveInt,
+        PrimitiveString: {
+          name: "PrimitiveString",
+          input: { required: { value: ["STRING", {}] } },
+          output: ["STRING"]
+        },
+        PreviewAny: {
+          name: "PreviewAny",
+          input: { required: { source: ["*", {}] } },
+          output: ["STRING"],
+          output_node: true
+        }
+      })
+      const template = yield* Template.make(
+        {
+          "1": { class_type: "PrimitiveInt", inputs: { value: 7 }, _meta: { title: "2" } },
+          "2": { class_type: "PrimitiveString", inputs: { value: "a cat" } },
+          "3": { class_type: "PreviewAny", inputs: { source: ["2", 0] } }
+        },
+        all
+      )
+      assert.deepStrictEqual(parameterAt(template, "1.value").names, [])
+      const values = Template.valuesFromText(template.parameters, { "2.value": "007" })
+      assert.deepStrictEqual(values, { "2.value": "007" })
+      const workflow = yield* Template.apply(template, values)
+      assert.deepStrictEqual(inputs(workflow, "1"), { value: 7 })
+      assert.deepStrictEqual(inputs(workflow, "2"), { value: "007" })
+
+      // Declaring settings under a node's own address works even when another
+      // node has that id as its title; giving that address to the other node is still ambiguous.
+      const withOwnDeclared = yield* Template.make(
+        {
+          "1": { class_type: "PrimitiveString", inputs: { value: "first" }, _meta: { title: "2" } },
+          "2": { class_type: "PrimitiveString", inputs: { value: "second" } },
+          "3": { class_type: "PreviewAny", inputs: { source: ["2", 0] } }
+        },
+        all,
+        { params: { "2.value": { input: "2.value", description: "second" } } }
+      )
+      assert.strictEqual(parameterAt(withOwnDeclared, "2.value").description, "second")
+      assert.deepStrictEqual(inputs(yield* Template.apply(withOwnDeclared, { "2.value": "updated" }), "2"), {
+        value: "updated"
+      })
+      assert.deepStrictEqual(
+        yield* problemsOf(
+          Template.make(
+            {
+              "1": { class_type: "PrimitiveString", inputs: { value: "first" }, _meta: { title: "2" } },
+              "2": { class_type: "PrimitiveString", inputs: { value: "second" } },
+              "3": { class_type: "PreviewAny", inputs: { source: ["2", 0] } }
+            },
+            all,
+            { params: { "2.value": { input: "1.value" } } }
+          )
+        ),
+        [{ _tag: "AmbiguousName", name: "2.value", candidates: ["1.value", "2.value"] }]
+      )
+    })
+  )
+
   it.effect("sets an optional input the workflow left out, and requires required ones", () =>
     Effect.gen(function* () {
       const template = yield* make({
         "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
-        "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], scale_by: 2 } }
+        "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], scale_by: 2 } },
+        "3": { class_type: "SaveImage", inputs: { images: ["2", 0], filename_prefix: "big" } }
       })
       const missing = yield* problemsOf(Template.apply(template, { "2.sharpen": true }))
       assert.deepStrictEqual(missing, [{ _tag: "MissingValue", address: "2.upscale_method" }])
@@ -620,6 +1306,111 @@ describe("Template.apply", () => {
       const given = yield* Template.apply(template, { "3.seed": 7 }, { randomizeSeeds: true })
       assert.strictEqual(inputs(given, "3")["seed"], 7)
     })
+  )
+
+  // A required seed the workflow left out was reported missing although a
+  // value was drawn for it, and seeds were drawn before the values were checked.
+  it.effect("draws a seed the workflow leaves out, and nothing when a value is wrong", () =>
+    Effect.gen(function* () {
+      const template = yield* make({
+        ...txt2img,
+        "3": {
+          class_type: "KSampler",
+          inputs: {
+            steps: 20,
+            cfg: 8,
+            sampler_name: "euler",
+            scheduler: "normal",
+            denoise: 1,
+            model: ["4", 0],
+            positive: ["6", 0],
+            negative: ["7", 0],
+            latent_image: ["5", 0]
+          }
+        }
+      })
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, {})), [
+        { _tag: "MissingValue", address: "3.seed" }
+      ])
+      const drawn = yield* Template.apply(template, {}, { randomizeSeeds: true }).pipe(Random.withSeed("test"))
+      assert.isTrue(Number.isSafeInteger(inputs(drawn, "3")["seed"]))
+      const refused = yield* problemsOf(
+        Template.apply(template, { "3.steps": 0 }, { randomizeSeeds: true }).pipe(
+          Effect.provideService(Random.Random, unused)
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(refused, (problem) => Template.Problem.guards.BadValue(problem) && problem.address),
+        ["3.steps"]
+      )
+    })
+  )
+
+  // PrimitiveInt's value has a control widget too, which starts at `fixed`:
+  // 76 gallery templates of ComfyUI 0.46.4 hold a width, a height, a step
+  // count or a frame rate in one, which randomizeSeeds overwrote.
+  it.effect("draws new values only for seeds whose control widget starts at randomize", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({ PrimitiveInt: primitiveInt })
+      const template = yield* Template.make(
+        {
+          ...txt2img,
+          "5": { class_type: "EmptyLatentImage", inputs: { width: ["10", 0], height: 512, batch_size: 1 } },
+          "10": { class_type: "PrimitiveInt", inputs: { value: 1024 }, _meta: { title: "Width" } }
+        },
+        all
+      )
+      const drawn = yield* Template.apply(template, {}, { randomizeSeeds: true }).pipe(Random.withSeed("test"))
+      assert.strictEqual(inputs(drawn, "10")["value"], 1024)
+      assert.notStrictEqual(inputs(drawn, "3")["seed"], inputs(template.workflow, "3")["seed"])
+    })
+  )
+
+  it.effect(
+    "leaves an omitted optional seed omitted, while drawing a present optional seed and an omitted required seed",
+    () =>
+      Effect.gen(function* () {
+        const all = yield* withClasses({
+          Seeded: {
+            name: "Seeded",
+            input: {
+              required: {
+                seed: ["INT", { min: 0, max: 2 ** 32, control_after_generate: true }]
+              },
+              optional: {
+                noise_seed: ["INT", { min: 0, max: 2 ** 32, control_after_generate: true }]
+              }
+            },
+            output: [],
+            output_node: true
+          }
+        })
+        const omittedOptional = yield* Template.make({ "1": { class_type: "Seeded", inputs: { seed: 7 } } }, all)
+        const kept = yield* Template.apply(omittedOptional, { "1.seed": 7 }, { randomizeSeeds: true }).pipe(
+          Effect.provideService(Random.Random, unused)
+        )
+        assert.isFalse(Record.has(inputs(kept, "1"), "noise_seed"))
+
+        // Omitted required seed is drawn, while omitted optional seed stays omitted.
+        const omittedBoth = yield* Template.make({ "1": { class_type: "Seeded", inputs: {} } }, all)
+        const drawnRequired = yield* Template.apply(omittedBoth, {}, { randomizeSeeds: true }).pipe(
+          Random.withSeed("test")
+        )
+        assert.isTrue(Number.isSafeInteger(inputs(drawnRequired, "1")["seed"]))
+        assert.isFalse(Record.has(inputs(drawnRequired, "1"), "noise_seed"))
+
+        // A present optional seed is drawn like any other seed.
+        const presentOptional = yield* Template.make(
+          { "1": { class_type: "Seeded", inputs: { seed: 7, noise_seed: 11 } } },
+          all
+        )
+        const drawnBoth = yield* Template.apply(presentOptional, { "1.seed": 7 }, { randomizeSeeds: true }).pipe(
+          Random.withSeed("test")
+        )
+        assert.strictEqual(inputs(drawnBoth, "1")["seed"], 7)
+        const noiseSeed = inputs(drawnBoth, "1")["noise_seed"]
+        assert.isTrue(Number.isSafeInteger(noiseSeed) && noiseSeed !== 11)
+      })
   )
 
   it.effect("reads typed text by the type of the input each name means", () =>
@@ -673,6 +1464,10 @@ describe("Template.outputNodes", () => {
     Effect.gen(function* () {
       const template = yield* make({ ...upscale, "5": saveImage("3") })
       assert.deepStrictEqual(yield* Template.outputNodes(template, ["3", "5"]), ["3", "5"])
+      // Suggesting node 5 must use its id, not its title "3" which resolves to node 3.
+      assert.deepStrictEqual(yield* problemsOf(Template.outputNodes(template, ["30"])), [
+        { _tag: "UnknownOutput", name: "30", closest: ["3", "5"] }
+      ])
     })
   )
 

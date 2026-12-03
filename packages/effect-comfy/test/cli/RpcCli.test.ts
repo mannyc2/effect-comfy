@@ -1,8 +1,10 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Array, Cause, DateTime, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Tool } from "effect/ai"
 import { Command } from "effect/cli"
-import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+import { FetchHttpClient, HttpClientError } from "effect/http"
+import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
 import { ComfyRpcs } from "../../src/index.ts"
 import { RpcCli } from "../../src/cli/index.ts"
@@ -26,11 +28,18 @@ import {
 
 const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemStats" | "QueuePrompt" | "Interrupt">) =>
   Effect.gen(function* () {
-    const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, { name: "comfy", client: yield* client, expose })
+    const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, { name: "comfy", client, expose })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
   }).pipe(Effect.scoped)
 
 const both = ["GetSystemStats", "QueuePrompt"] as const
+
+const stderr = Effect.map(TestConsole.errorLines, (lines) =>
+  Array.join(
+    Array.filter(lines, (line) => Predicate.isString(line)),
+    "\n"
+  )
+)
 
 layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   it.effect("derives a subcommand and flags from each procedure", () =>
@@ -85,6 +94,54 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     })
   )
 
+  it.effect("takes a boolean field as a flag of its own", () =>
+    Effect.gen(function* () {
+      yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front"], both)
+      const json = `{"workflow":${workflowJson},"front":true}`
+      yield* runCli(["queue-prompt", "--json", json, "--no-front"], both)
+      yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front", "false"], both)
+      assert.deepStrictEqual(
+        Array.map(yield* sentBodies, (body) => (Predicate.hasProperty(body, "front") ? body.front : undefined)),
+        [true, false, false]
+      )
+    })
+  )
+
+  it.effect("shows a refused input as a message rather than an error to report", () =>
+    Effect.gen(function* () {
+      const refusals = [
+        { args: ["queue-prompt", "--workflow", "{"], expose: both, shown: "--workflow: " },
+        { args: ["queue-prompt"], expose: both, shown: "queue-prompt: " },
+        { args: ["interrupt"], expose: ["Interrupt"] as const, shown: "interrupt can change or delete data" }
+      ]
+      for (const { args, expose, shown } of refusals) {
+        const error = yield* runCli(args, expose).pipe(Effect.flip)
+        assert.strictEqual(error[Runtime.errorReported], false)
+        assert.include(yield* stderr, shown)
+      }
+    })
+  )
+
+  it.effect("builds its client only for a command that sends a call", () =>
+    Effect.gen(function* () {
+      const built = yield* Ref.make(0)
+      const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, {
+        name: "comfy",
+        client: Effect.andThen(
+          Ref.update(built, (count) => count + 1),
+          client
+        ),
+        expose: ["GetSystemStats", "Interrupt"]
+      })
+      const run = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args)
+      yield* run(["--help"])
+      yield* run(["interrupt"]).pipe(Effect.exit)
+      assert.strictEqual(yield* Ref.get(built), 0)
+      yield* run(["get-system-stats"])
+      assert.strictEqual(yield* Ref.get(built), 1)
+    })
+  )
+
   it.effect("only adds subcommands for the exposed procedures", () =>
     Effect.gen(function* () {
       yield* runCli(["--help"], ["GetSystemStats"])
@@ -101,7 +158,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     Effect.gen(function* () {
       const cli = RpcCli.make(Guarded, {
         name: "comfy",
-        client: yield* guardedClient,
+        client: guardedClient,
         expose: ["GetSystemStats"],
         headers: Effect.succeed(authorization)
       })
@@ -113,7 +170,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 
   it.effect("prints an error from the server's middleware like a declared one", () =>
     Effect.gen(function* () {
-      const cli = RpcCli.make(Guarded, { name: "comfy", client: yield* guardedClient, expose: ["GetSystemStats"] })
+      const cli = RpcCli.make(Guarded, { name: "comfy", client: guardedClient, expose: ["GetSystemStats"] })
       const error = yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"]).pipe(Effect.flip)
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const [line] = yield* TestConsole.errorLines
@@ -122,8 +179,18 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   )
 })
 
-// A field that would become a flag the CLI already uses.
-class HelpRpcs extends RpcGroup.make(Rpc.make("Show", { payload: { help: Schema.String } })) {}
+// Fields that would become flags the CLI already uses: its own, their
+// one-letter aliases, and the `--no-` forms of the boolean ones.
+class HelpRpcs extends RpcGroup.make(
+  Rpc.make("Show", {
+    payload: { help: Schema.String, h: Schema.String, v: Schema.String, noHelp: Schema.String, noYes: Schema.String }
+  })
+) {}
+
+// A boolean field's `--no-` form, taken by another field.
+class NegatedRpcs extends RpcGroup.make(
+  Rpc.make("Show", { payload: { front: Schema.Boolean, noFront: Schema.String } }).annotate(Tool.Readonly, true)
+) {}
 
 // Names the CLI cannot use: tags and fields with no letter or digit, which
 // kebab case leaves empty, a field named like the `--json` flag, and two tags
@@ -146,6 +213,7 @@ const definitionError = (exit: Exit.Exit<void, unknown>) => {
 layer(
   Layer.mergeAll(
     HelpRpcs.toLayer({ Show: () => Effect.void }),
+    NegatedRpcs.toLayer({ Show: () => Effect.void }),
     UnusableRpcs.toLayer({
       _: () => Effect.void,
       ".": () => Effect.void,
@@ -161,21 +229,54 @@ layer(
     Effect.gen(function* () {
       const cli = RpcCli.make(HelpRpcs, {
         name: "show",
-        client: yield* RpcTest.makeClient(HelpRpcs, { flatten: true }),
+        client: RpcTest.makeClient(HelpRpcs, { flatten: true }),
         expose: ["Show"]
       })
       const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
       assert.deepStrictEqual(definitionError(exit).problems, [
-        'Show: field "help" would be --help, which the CLI reserves'
+        'Show: field "help" would be --help, which the CLI reserves',
+        'Show: field "h" would be --h, which the CLI reserves',
+        'Show: field "v" would be --v, which the CLI reserves',
+        'Show: field "noHelp" would be --no-help, which the CLI reserves',
+        'Show: field "noYes" would be --no-yes, which the CLI reserves'
       ])
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("dies with a DefinitionError when a field takes a boolean's --no- form", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(NegatedRpcs, {
+        name: "show",
+        client: RpcTest.makeClient(NegatedRpcs, { flatten: true }),
+        expose: ["Show"]
+      })
+      const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
+      assert.deepStrictEqual(definitionError(exit).problems, [
+        'Show: fields "front" and "noFront" would both be --no-front'
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("dies with the DefinitionError when run without a command, though no procedure became one", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(UnusableRpcs, {
+        name: "models",
+        client: RpcTest.makeClient(UnusableRpcs, { flatten: true }),
+        expose: ["_", "."]
+      })
+      const exit = yield* Command.runWith(cli, { version: "0.0.0" })([]).pipe(Effect.exit)
+      assert.deepStrictEqual(definitionError(exit).problems, [
+        '"_" would be a command with an empty name',
+        '"." would be a command with an empty name'
+      ])
+    })
   )
 
   it.effect("reports empty and repeated names in its DefinitionError, not the Effect CLI's own error", () =>
     Effect.gen(function* () {
       const cli = RpcCli.make(UnusableRpcs, {
         name: "models",
-        client: yield* RpcTest.makeClient(UnusableRpcs, { flatten: true }),
+        client: RpcTest.makeClient(UnusableRpcs, { flatten: true }),
         expose: ["_", ".", "models.list", "models_list", "Show"]
       })
       const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
@@ -192,12 +293,125 @@ layer(
   )
 })
 
+// Payloads of other shapes than a struct: a class and a value that is not an object.
+class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Point")({
+  x: Schema.Finite,
+  y: Schema.Finite
+}) {}
+
+class ShapeRpcs extends RpcGroup.make(
+  Rpc.make("Plot", { payload: Point, success: Schema.String }).annotate(Tool.Readonly, true),
+  Rpc.make("Shout", { payload: Schema.String, success: Schema.String }).annotate(Tool.Readonly, true),
+  // Fields JSON writes as strings, and one that may be null.
+  Rpc.make("Stamp", {
+    payload: { at: Schema.DateTimeUtc, link: Schema.URL, count: Schema.BigInt, note: Schema.NullOr(Schema.String) },
+    success: Schema.String
+  }).annotate(Tool.Readonly, true),
+  Rpc.make("Fetch", {
+    payload: { noCache: Schema.Boolean },
+    success: Schema.Boolean
+  }).annotate(Tool.Readonly, true)
+) {}
+
+const ShapeHandlers = ShapeRpcs.toLayer({
+  Plot: (point) => Effect.succeed(`${point.x},${point.y}`),
+  Shout: (word) => Effect.succeed(String.toUpperCase(word)),
+  Stamp: ({ at, link, count, note }) =>
+    Effect.succeed(`${DateTime.formatIso(at)} ${link.href} ${count} ${note === null ? "<null>" : `[${note}]`}`),
+  Fetch: ({ noCache }) => Effect.succeed(noCache)
+})
+
+const shapes = (args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const cli = RpcCli.make(ShapeRpcs, {
+      name: "shapes",
+      client: RpcTest.makeClient(ShapeRpcs, { flatten: true }),
+      expose: ["Plot", "Shout", "Stamp", "Fetch"]
+    })
+    yield* Command.runWith(cli, { version: "0.0.0" })(args)
+  }).pipe(Effect.scoped)
+
+layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { buildPerTest: true })(
+  "RpcCli payloads",
+  (it) => {
+    it.effect("takes the fields of a class payload as flags, including negative numbers", () =>
+      Effect.gen(function* () {
+        yield* shapes(["plot", "--x", "1", "--y", "2"])
+        yield* shapes(["plot", "--x", "-5", "--y", "-2.5"])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ['"1,2"', '"-5,-2.5"'])
+      })
+    )
+
+    it.effect("takes a payload that is not an object as --json", () =>
+      Effect.gen(function* () {
+        yield* shapes(["shout", "--json", '"hi"'])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ['"HI"'])
+      })
+    )
+
+    it.effect("takes a date, a URL, a bigint, null and empty strings as plain text", () =>
+      Effect.gen(function* () {
+        const base = [
+          "stamp",
+          "--at",
+          "2024-05-01T12:00:00Z",
+          "--link",
+          "https://example.com/a",
+          "--count",
+          "9007199254740993"
+        ]
+        yield* shapes([...base, "--note", "kept"])
+        yield* shapes([...base, "--note", "null"])
+        yield* shapes([...base, "--note", ""])
+        assert.deepStrictEqual(yield* TestConsole.logLines, [
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 [kept]"',
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 <null>"',
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 []"'
+        ])
+      })
+    )
+
+    it.effect("takes a no-prefixed boolean flag and its --no-no- negation", () =>
+      Effect.gen(function* () {
+        yield* shapes(["fetch", "--no-cache"])
+        yield* shapes(["fetch", "--no-no-cache"])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ["true", "false"])
+      })
+    )
+  }
+)
+
 layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("streaming procedures", (it) => {
   it.effect("print one line per element in the CLI", () =>
     Effect.gen(function* () {
-      const cli = RpcCli.make(CountRpcs, { name: "count", client: yield* countClient, expose: ["Count"] })
+      const cli = RpcCli.make(CountRpcs, { name: "count", client: countClient, expose: ["Count"] })
       yield* Command.runWith(cli, { version: "0.0.0" })(["count", "--to", "3"])
       assert.deepStrictEqual(yield* TestConsole.logLines, ["1", "2", "3"])
     }).pipe(Effect.scoped)
+  )
+})
+
+// A client whose server is not there: every call fails with an RpcClientError.
+const Unreachable = RpcClient.layerProtocolHttp({ url: "http://127.0.0.1:1/rpc" }).pipe(
+  Layer.provide([FetchHttpClient.layer, RpcSerialization.layerJson])
+)
+
+const parseClientError = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(RpcClientError.RpcClientError))
+)
+
+layer(Layer.mergeAll(Unreachable, NodeServices.layer, TestConsole.layer))("RpcCli without its server", (it) => {
+  it.effect("prints the client's error to stderr and fails as for a declared one", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(ShapeRpcs, {
+        name: "shapes",
+        client: RpcClient.make(ShapeRpcs, { flatten: true }),
+        expose: ["Shout"]
+      })
+      const error = yield* Command.runWith(cli, { version: "0.0.0" })(["shout", "--json", '"hi"']).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const printed = yield* parseClientError(yield* stderr)
+      assert.instanceOf(printed.reason, HttpClientError.HttpClientErrorSchema)
+    })
   )
 })

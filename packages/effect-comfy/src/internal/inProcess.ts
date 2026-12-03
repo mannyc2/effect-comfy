@@ -22,7 +22,10 @@ export const makeClient = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(
   // by the time a response is delivered; the Deferred only breaks the cycle.
   const toClient = yield* Deferred.make<(message: RpcMessage.FromServer<Rpcs>) => Effect.Effect<void>>()
   const server = yield* RpcServer.makeNoSerialization(group, {
-    onFromServer: (response) => Effect.flatMap(Deferred.await(toClient), (write) => write(response))
+    onFromServer: (response) => Effect.flatMap(Deferred.await(toClient), (write) => write(response)),
+    // Otherwise a defect in one call is sent to the whole client, which fails
+    // every other call in flight, the streams it follows included.
+    disableFatalDefects: true
   })
   const { client, write } = yield* RpcClient.makeNoSerialization(group, {
     supportsAck: true,

@@ -228,8 +228,10 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **MCP (`effect-comfy/mcp`: `RpcMcp`, `TemplateTools`).** Delete `packages/effect-comfy/src/mcp/`,
   `packages/effect-comfy/test/mcp/`, `examples/src/08-mcp-server.ts` and its test, and
   `apps/cli/src/commands/mcp.ts`. Then drop the `./mcp` entry from the package's `exports`, the
-  `mcp(...)` subcommand and the `tools` list from `apps/cli/src/Cli.ts`, the two `mcp` tests in
-  `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
+  `Mcp.mcp(...)` subcommand, `Mcp.ReadonlyTemplates` and the `tools` list from `apps/cli/src/Cli.ts`,
+  the five `mcp` tests in `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
+  In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
+  the library's entry points.
 - **Code generation (`NodeCodegen`, `comfy codegen`).** Delete
   `packages/effect-comfy/src/graph/NodeCodegen.ts` and its test, `apps/cli/src/commands/codegen.ts`
   and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
@@ -243,9 +245,11 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   test.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
-  `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json` and the lines in
-  `docs/effect-audit.md` that name the recorder. The library, its fake and the other tests do not
-  import any of it.
+  `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json`, the lines in
+  `docs/effect-audit.md` that name the recorder, and the `NodeCodegen on ComfyUI <version>` tests
+  at the end of `test/graph/NodeCodegen.test.ts` (along with its `Recording` and `Layer` imports),
+  which load the module written for each recording.
+  The library, its fake and the other tests do not import any of it.
 - **The command line (`effect-comfy/cli`: `RpcCli`).** The `comfy` app is built on it, so removing
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
