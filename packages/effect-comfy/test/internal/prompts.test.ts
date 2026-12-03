@@ -363,4 +363,43 @@ describe("Prompts.queueStatus", () => {
       assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [{ promptId: queued, number: 0 }] })
     }).pipe(Effect.scoped)
   )
+
+  it.effect("waits checkAfter from the end of a slow GET /queue rather than polling back to back", () =>
+    Effect.gen(function* () {
+      const gates = yield* Queue.unbounded<Deferred.Deferred<void>>()
+      const comfy = yield* handMade((request, path) =>
+        Effect.gen(function* () {
+          if (request.method !== "GET" || path !== "/queue") {
+            return yield* Effect.die(`no ${request.method} ${path}`)
+          }
+          const gate = yield* Deferred.make<void>()
+          yield* Queue.offer(gates, gate)
+          yield* Deferred.await(gate)
+          return answer(request, 200, { queue_running: [], queue_pending: [] })
+        })
+      )
+      const queues = yield* Stream.toQueue(comfy.prompts.queueStatus, { capacity: "unbounded" })
+
+      // Initial GET /queue takes longer than checkAfter (5s).
+      const first = yield* Queue.take(gates)
+      yield* TestClock.adjust("6 seconds")
+      yield* Deferred.succeed(first, undefined)
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [] })
+
+      // Next poll waits a full checkAfter (5s) after the initial read completed.
+      yield* TestClock.adjust("4 seconds")
+      assert.strictEqual(yield* Queue.size(gates), 0)
+      yield* TestClock.adjust("1 second")
+      const second = yield* Queue.take(gates)
+
+      // Subsequent slow GET /queue also resets its deadline after completing.
+      yield* TestClock.adjust("6 seconds")
+      yield* Deferred.succeed(second, undefined)
+      yield* TestClock.adjust("4 seconds")
+      assert.strictEqual(yield* Queue.size(gates), 0)
+      yield* TestClock.adjust("1 second")
+      const third = yield* Queue.take(gates)
+      yield* Deferred.succeed(third, undefined)
+    }).pipe(Effect.scoped)
+  )
 })

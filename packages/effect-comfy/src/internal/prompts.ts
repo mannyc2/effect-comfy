@@ -410,13 +410,12 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           // Events taken while a check found the end were sent before it:
           // ComfyUI sends a node's output, then writes the history.
           const check = Effect.gen(function* () {
-            yield* postpone
             const end = yield* checks.attempt(ending, Option.none<Step>())
             if (Option.isNone(end)) {
               return []
             }
             return Array.append(stepsBefore(prompt, yield* Queue.clear(events)), end.value)
-          })
+          }).pipe(Effect.ensuring(postpone))
 
           const reactTo = Effect.fnUntraced(function* (batch: ReadonlyArray<ServerEvent>) {
             yield* checks.hear
@@ -566,13 +565,13 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         const events = yield* Stream.toQueue(Stream.fromSubscription(subscription), { capacity: "unbounded" })
         const checks = yield* makeChecks
         const due = yield* Ref.make(Duration.sum(yield* now, checkAfter))
-        const read = Effect.andThen(
-          Effect.flatMap(now, (time) => Ref.set(due, Duration.sum(time, checkAfter))),
-          checks.attempt(
+        const postpone = Effect.flatMap(now, (time) => Ref.set(due, Duration.sum(time, checkAfter)))
+        const read = checks
+          .attempt(
             Effect.map(queue, (current): ReadonlyArray<ComfyQueue> => [current]),
             []
           )
-        )
+          .pipe(Effect.ensuring(postpone))
         // The events that came before the next read is due, or by then.
         const take = Effect.gen(function* () {
           const wait = Duration.subtract(yield* Ref.get(due), yield* now)
@@ -588,8 +587,9 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const overdue = Duration.isGreaterThanOrEqualTo(yield* now, yield* Ref.get(due))
           return overdue || Array.some(batch, (event) => changesQueue(event)) ? yield* read : []
         })
+        const initial = Effect.tap(queue, () => Effect.andThen(checks.hear, postpone))
         const changes = Stream.fromEffectRepeat(next).pipe(Stream.flattenIterable)
-        return Stream.concat(Stream.fromEffect(queue), changes).pipe(Stream.changesWith(Wire.sameQueue))
+        return Stream.concat(Stream.fromEffect(initial), changes).pipe(Stream.changesWith(Wire.sameQueue))
       })
     )
 
