@@ -44,13 +44,9 @@ import {
 } from "./FakeComfyNode.ts"
 import * as Nodes from "./fixtures/nodes.ts"
 
-// Test fixtures only.
-// oxlint-disable-next-line effecttsgo/global-json -- the values are literals in this file
-const toJson = (value: unknown): string => JSON.stringify(value)
-
 // Narrows to the expected error, or fails the test.
 const expectError = <S extends Schema.Top>(schema: S, value: unknown): S["Type"] =>
-  Schema.is(schema)(value) ? value : assert.fail(`unexpected error: ${toJson(value)}`)
+  Schema.is(schema)(value) ? value : assert.fail(`unexpected error: ${Formatter.format(value)}`)
 
 // The in-process client the library ships, over the fake ComfyUI.
 const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
@@ -591,7 +587,7 @@ function describeDecode() {
     it.effect("marks an ExecutionBlocked error as blocked", () =>
       Effect.sync(() => {
         const event = ComfyEvents.decodeFrame(
-          toJson({
+          Formatter.formatJson({
             type: "execution_error",
             data: {
               prompt_id: "p",
@@ -613,7 +609,7 @@ function describeDecode() {
     it.effect("reads a null node id as no node id", () =>
       Effect.sync(() => {
         const event = ComfyEvents.decodeFrame(
-          toJson({ type: "execution_interrupted", data: { prompt_id: "p", node_id: null } })
+          Formatter.formatJson({ type: "execution_interrupted", data: { prompt_id: "p", node_id: null } })
         )
         assert.deepStrictEqual(
           event,
@@ -1414,6 +1410,21 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("hands a stream over as a queue when asked, its errors mapped as a stream's are", () =>
+    Effect.gen(function* () {
+      const comfy = yield* remote(FakeComfy.token)
+      const events = yield* comfy("Run", { workflow: workflow("KSampler") }, { asQueue: true })
+      assert.strictEqual(tags(yield* Queue.collect(events)).at(-1), "Succeeded")
+      const refused = yield* (yield* remote(undefined))("QueueStatus", undefined, { asQueue: true })
+      assert.deepStrictEqual(
+        yield* Effect.flip(Queue.collect(refused)),
+        new ComfyError.ComfyRequestError({
+          reason: new ComfyError.ErrorStatus({ status: 401, message: "The ComfyUI host refused the token" })
+        })
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("refuses a wrong token without repeating it in the error", () =>
     Effect.gen(function* () {
       const wrong = "wrong-token-7f3a91"
@@ -2007,7 +2018,7 @@ layer(UnreachableComfyHost, { buildPerTest: true })("An unreachable ComfyUI", (i
       const error = yield* Effect.flip(comfy("ListModels", { folder: "checkpoints" }))
       // Equal to a fresh error, so nothing else crossed the wire.
       assert.deepStrictEqual(error, unreachable)
-      assert.notInclude(toJson(error), refusedAddress)
+      assert.notInclude(Formatter.formatJson(error), refusedAddress)
     }).pipe(Effect.scoped)
   )
 })

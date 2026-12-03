@@ -19,7 +19,7 @@
  * const Host = ComfyHost.layer({ token }).pipe(
  *   Layer.provide(ComfyConnection.layer({ baseUrl })),
  *   HttpRouter.serve,
- *   Layer.provide(NodeHttpServer.layer(createServer, { port: 8189 }))
+ *   Layer.provide(NodeHttpServer.layer(createServer, { port: 8189, host: "127.0.0.1" }))
  * )
  * ```
  *
