@@ -83,11 +83,18 @@ An input spec is `[TYPE]` or `[TYPE, options]`:
 | `MODEL`, `IMAGE`, `CLIP`, ...       | a link from another node's output of that type                                      |
 | `IMAGE,MASK`                        | a link from either type                                                             |
 | `*`                                 | a link from any type                                                                |
+| `COMFY_MATCHTYPE_V3`                | a link of the types `template.allowed_types` lists; its outputs are `*`             |
+| `COMFY_DYNAMICCOMBO_V3`             | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
+| `COMFY_DYNAMICGROUP_V3`             | `template`: the fields of each row, named `group.0.field`; `min`, the fewest rows   |
 | `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
 
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
-`display_name`. Hidden inputs are strings in V1 (`"prompt": "PROMPT"`) and one-element arrays in
-V3.
+`display_name`. `widgetType` names the widget the editor draws when it is not the type's own: the
+`FLOAT` widget for a `FLOAT,INT`, or one of the editor's own for a `STRING` (`PAINTER`,
+`CAMERA_ANGLE_VIEW`), which still sends a string. `socketless` means a widget with no socket. The
+editor draws its own widgets for types such as `COLOR`, `CURVE` or `BOUNDING_BOX`, which look like
+link types, so their `default` is the widget's. Hidden inputs are strings in V1
+(`"prompt": "PROMPT"`) and one-element arrays in V3.
 
 There is no version, hash or ETag on `/object_info`. `/system_stats` gives `comfyui_version`,
 but custom nodes change definitions without changing it. Combo lists also include the server's
@@ -138,7 +145,8 @@ decoder from `/object_info` to a normalized form, used by all three:
 ```ts
 // packages/effect-comfy/src/workflow/NodeSpec.ts (sketch)
 export type InputSpec =
-  | { readonly _tag: "Link"; readonly types: ReadonlyArray<string> } // "*" for any
+  // "*" for any; `default`: what the editor's own widget for the type starts at (`COLOR`)
+  | { readonly _tag: "Link"; readonly types: ReadonlyArray<string>; readonly default?: unknown }
   | {
       readonly _tag: "Int"
       readonly min?: number
@@ -159,10 +167,16 @@ export type InputSpec =
   | {
       readonly _tag: "Combo"
       readonly options: ReadonlyArray<string | number>
-      readonly upload?: "image" | "video" | "audio"
+      readonly upload?: "image" | "video" | "audio" | "model" // "model": a 3D model, `file_upload`
       readonly control: boolean
+      readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
-  | { readonly _tag: "Dynamic"; readonly type: string } // COMFY_*_V3: not settable in v1
+  | {
+      readonly _tag: "Dynamic" // COMFY_*_V3: not settable in v1
+      readonly type: string
+      readonly options?: ReadonlyArray<DynamicOption> // a DynamicCombo's keys and the inputs each adds
+      readonly group?: DynamicGroup // a DynamicGroup's fields, and the fewest rows it holds
+    }
   | { readonly _tag: "Unknown"; readonly type: string } // a custom widget type we don't model
 
 export interface NodeSpec {
@@ -184,8 +198,10 @@ export interface NodeSpec {
   `python_module`, `output_is_list` and nullable fields), accepting both combo forms and both
   hidden-input forms.
 - `NodeSpec.inputSchema(spec)` turns one `InputSpec` into an Effect `Schema`:
-  `Int` becomes `Schema.Int` with range checks, `Float` becomes `Schema.Finite` with range
-  checks, `Combo` becomes `Schema.Literals(options)`, `Link` and `Dynamic` are not settable.
+  `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1),
+  `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
+  (with `multiselect`, also a list of them, decoded as the `{ "__value__": [...] }` a prompt holds),
+  `Link` and `Dynamic` are not settable.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
 - It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
   ourselves.
@@ -258,7 +274,11 @@ either the template or **one** error listing **every** problem, so a broken temp
 one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
-- an input name the class doesn't declare (the silent-drop case);
+- an input name the class doesn't declare (the silent-drop case), except the inputs the editor
+  gives some classes itself and sends: the 3D view of `Preview3D` and `SaveGLB`, and a
+  CustomCombo's `index` and `option1`, `option2`, ... (`internal/editorInputs.ts`, which the
+  converter reads too). A template carries them as they are. A CustomCombo's `choice` is not
+  settable either: the editor works its `index` out from it when it queues;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
@@ -578,28 +598,55 @@ EditorWorkflow.toApi(editor, specs): Effect<ApiWorkflow, ConversionFailed>
 
 It needs `NodeSpec`s for every class in the file, and:
 
-1. **Widget order.** Widgets are the inputs that have a widget type and no `forceInput`, in
-   `input_order` order (required, then optional). `widgets_values` follows that order, with extra
-   entries the prompt never contains: one after an `INT` or `FLOAT` with `control_after_generate`
-   (and after an `INT` named `seed` or `noise_seed`), two after a combo with
-   `control_after_generate`, and an `upload` button value after an upload combo (so LoadImage
-   saves `["cat.png", "image"]`). Use `widgets_values_named` when present. An input of a type
-   the editor draws its own widget for (`BOUNDING_BOX`, `COLOR`, `CURVE`, ...) looks like a link
-   in `/object_info`; it takes the value saved under its name in `widgets_values_named`, except
-   for the few widgets that send something else (`IMAGECOMPARE` sends `["", ""]`,
-   `CAMERA_ANGLE_VIEW` sends nothing).
+1. **Widget order.** Widgets are the inputs that have a widget and no `forceInput`, in
+   `input_order` order (required, then optional). The editor finds an input's widget by its
+   `widgetType`, else its type: the value types' own, or one of the editor's for its own types
+   (`COLOR`, `CURVE`, `PAINTER`, `BOUNDING_BOX`, ...), which look like links in `/object_info`.
+   A `socketless` input of a type it does not know is taken to be a widget too. `widgets_values`
+   follows that order, with extra entries the prompt never contains: one after an `INT` or
+   `FLOAT` with `control_after_generate` (and after an `INT` named `seed` or `noise_seed`), two
+   after a combo with `control_after_generate`, a bounding box's four fields after it, and none
+   for widgets that only show something (`IMAGECOMPARE`, `RESOLUTION_PREVIEW`). A DynamicCombo's
+   value is followed by the widgets of the option it holds (`format.codec`), and a DynamicGroup
+   saves how many rows it holds, which it never sends, then each row's fields (`loras.0.strength`):
+   at least `min` rows, `min` for a count that is not a number. Some widgets send
+   something other than what they hold: `IMAGECOMPARE` sends `["", ""]`, `CAMERA_ANGLE_VIEW` and
+   the upload buttons nothing, a 3D view `""`, and a recording (`AUDIO_RECORD`) `""`, since a
+   saved workflow holds none. After all the class's inputs come the widgets the editor's
+   extensions add, which `input_order` does not list: an `upload` button when a required input is
+   a combo that uploads an image or a video, or is an `audio` that uploads audio (so LoadImage
+   saves `["cat.png", "image"]`), the 3D view of `Preview3D` and `SaveGLB`, and a CustomCombo's
+   index and options. Like the editor, the converter skips saved values past the widgets of one of
+   ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
+   skips only `null`s, since its script can add widgets that hold values before others. Use
+   `widgets_values_named` when the positions do not fit, or when there is no list. A
+   `widgets_values` object is read by name too, as VideoHelperSuite's nodes save theirs, unless it
+   holds only a list's indices and their `length` (a widget can be called `length`).
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
    when it serializes.
 3. **Virtual nodes.** Nodes that only exist in the editor go through a registry of handlers (below):
    `Reroute` is followed through its input, `PrimitiveNode`'s value is pushed into the widgets it
-   feeds, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only.
+   is linked to, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only. Like the
+   editor (`applyFirstWidgetValueToGraph`), a `PrimitiveNode` pushes its value no further: a socket
+   without a widget takes nothing from it, and an input it reaches through a Reroute, a bypassed
+   node or a subgraph's input keeps its own widget's value.
 4. **Modes.** Drop muted nodes (mode 2); their consumers lose that input. Drop bypassed nodes
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
-   match, else the first exact type match, else the first compatible one.
+   match, else the first exact type match, else the first compatible one. Two editor-only classes
+   are read whatever their mode: a `PrimitiveNode` has pushed its value into its widgets before the
+   editor reads any link (`applyToGraph` runs on every virtual node), and KJNodes' `GetNode`
+   reports a bypassed one as active while the editor queues (`get mode` in its `setgetnodes.js`),
+   since it has no input to pass on.
 5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
-   (`"12:5"`). An unlinked subgraph input takes the instance's promoted widget value. On load the
-   editor makes node ids unique across the root graph and every definition
+   (`"12:5"`). A subgraph input that feeds an inner widget, or the widget a nested instance shows,
+   shows as a widget on the instance (`SubgraphNode._resolveInputWidget` promotes the first such
+   widget). When the instance's input is not linked, every inner input the subgraph input feeds,
+   widget or socket, takes that widget's value: the one the instance saved (one per such input, in
+   order), or else the one the nested instance saved, or else the inner widget's own. The editor
+   sends it as it is, without the rewrites it makes to the inner widget's own value when it queues
+   (`ExecutableNodeDTO.resolveInput`). On load the editor makes node ids unique across the root
+   graph and every definition
    (`normalizeSubgraphDefinitions`): the first definition of an id wins, the first of the nodes
    sharing an id inside one wins, and an inner node whose id is taken gets the next free id after
    `last_node_id` (or a version 1 file's `state.lastNodeId`). A muted or bypassed instance in the
@@ -607,21 +654,30 @@ It needs `NodeSpec`s for every class in the file, and:
    (`SubgraphNode.getInnerNodes` ignores the mode), while its consumers read past it. A subgraph
    that contains itself is refused, as the editor fails to queue it.
 6. **Values.** Wrap list values as `{ "__value__": [...] }`. Titles go to `_meta.title`, falling
-   back to the class's display name.
+   back to the class's display name. A `dynamicPrompts` string goes as the editor's
+   `processDynamicPrompt` makes it: comments (`//` to the end of the line, `/* */`) dropped, a
+   `{a}` of one option replaced by it, and `\{`, `\}`, `\|` unescaped. A `filename_prefix` goes as
+   saved, except on the classes the editor fills patterns in for (`saveImageExtraOutput.ts`:
+   SaveImage, SaveVideo, SaveAudio and the other save classes), where `%date:…%` and
+   `%Node.widget%` are refused; ComfyUI fills in `%year%`, `%width%` and the like itself.
 
 Not supported in the first version, each reported by name:
 
 - legacy group nodes (`extra.groupNodes`): the editor converts them to subgraphs on load, so
   opening and saving the workflow fixes it;
-- values the editor computes at queue time: `{a|b}` choices in `dynamicPrompts` strings,
-  `%date%` in `filename_prefix`, and widgets with custom serialization (3D, webcam).
+- values the editor computes at queue time: a `{a|b}` choice in a `dynamicPrompts` string, which
+  it makes at random, `%date:…%` (the time) and `%Node.widget%` (another node's widget value)
+  patterns in a save class's `filename_prefix`, Load3D's render of its 3D viewer, and
+  WebcamCapture's picture. A `%Node.widget%` pattern is refused whether or not a node goes by that
+  name, since the editor gives nodes titles a workflow does not save.
 
 **Virtual node handlers.** A handler says how one editor-only class resolves: which input an output
 reads from, or that the node disappears. The handlers are a `Context.Reference` with the built-ins
 as its default (Reroute, PrimitiveNode, Note, MarkdownNote, and KJNodes' `GetNode` and `SetNode`,
 which pair by their name widget), so a caller adds one for another custom node by providing a
-layer, not by editing the converter. A class that is neither on the server nor in the registry
-still fails by name.
+layer, not by editing the converter. A handler wins over a server class of the same name, as in
+the editor, which registers its own classes after the server's. A class that is neither on the
+server nor in the registry still fails by name.
 
 `ConversionFailed` lists every unsupported node with its id, title and reason. comfy-cli's
 converter logs and skips nodes it can't convert, and the result then fails or, worse, runs a

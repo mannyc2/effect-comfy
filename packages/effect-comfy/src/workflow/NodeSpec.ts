@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 
@@ -96,12 +96,14 @@ export type Choice = typeof Choice.Type
 
 /**
  * Which kind of file a choice input can upload, from the editor's
- * `image_upload`, `video_upload` and `audio_upload` options.
+ * `image_upload` (and `animated_image_upload`), `video_upload`,
+ * `audio_upload` and `file_upload` options. `model` is a 3D model, as
+ * ComfyUI's `UploadType.model` names `file_upload`.
  *
  * @since 0.0.0
  * @category models
  */
-export const Upload = Schema.Literals(["image", "video", "audio"])
+export const Upload = Schema.Literals(["image", "video", "audio", "model"])
 
 /**
  * @since 0.0.0
@@ -132,6 +134,26 @@ export const DynamicOption = Schema.Struct({
 export type DynamicOption = typeof DynamicOption.Type
 
 /**
+ * The rows of a DynamicGroup input: each row has an input for each of the
+ * template's fields, as ComfyUI defines them (raw), and the group holds at
+ * least `min` rows. `optionInputs` reads them.
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export const DynamicGroup = Schema.Struct({
+  min: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  required: Schema.Record(Schema.String, Schema.Unknown),
+  optional: Schema.Record(Schema.String, Schema.Unknown)
+})
+
+/**
+ * @since 0.0.2
+ * @category models
+ */
+export type DynamicGroup = typeof DynamicGroup.Type
+
+/**
  * What one input takes.
  *
  * - `Link`: a connection from another node's output of one of `types`
@@ -140,22 +162,28 @@ export type DynamicOption = typeof DynamicOption.Type
  *   when the editor shows a "control after generate" widget after it, which
  *   is what marks a seed. `dynamicPrompts` means the editor rewrites the
  *   text when it queues it: it picks one of each `{a|b}` and drops comments.
+ *   A `Combo` with `multiselect` (a MultiCombo) takes a list of its choices.
  * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
  *   `group.field`. A DynamicCombo (`COMFY_DYNAMICCOMBO_V3`) has `options`:
  *   it takes one of their keys, and the inputs of the option it holds
- *   follow it, named under it (`format.codec`, see `optionInputs`). The
- *   other dynamic types take no value of their own.
+ *   follow it, named under it (`format.codec`, see `optionInputs`). A
+ *   DynamicGroup (`COMFY_DYNAMICGROUP_V3`) has `group`: rows of the same
+ *   fields follow it, named under it and the row's index
+ *   (`loras.0.strength`); the editor saves how many, which it never sends.
+ *   The dynamic types but a DynamicCombo take no value of their own.
  * - `Opaque`: a spec this module cannot read. It takes no value.
  *
  * Input types that are not one of the value types are links: ComfyUI cannot
- * tell a custom widget type from a custom link type, and neither can we.
- * `EditorWorkflow` reads such a widget's value from what a node saved.
+ * tell a custom widget type from a custom link type, and neither can we. The
+ * editor draws its own widget for some of them, such as a color (`COLOR`) or
+ * a curve (`CURVE`): `EditorWorkflow` knows those, and a `Link`'s `default`
+ * is the value ComfyUI gives such a widget.
  *
  * @since 0.0.0
  * @category models
  */
 export const InputSpec = Schema.TaggedUnion({
-  Link: { types: Schema.Array(Schema.String) },
+  Link: { types: Schema.Array(Schema.String), default: Schema.optional(Schema.Unknown) },
   Int: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
   Float: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
   String: { default: Schema.optional(Schema.String), multiline: Schema.Boolean, dynamicPrompts: Schema.Boolean },
@@ -164,9 +192,14 @@ export const InputSpec = Schema.TaggedUnion({
     options: Schema.Array(Choice),
     default: Schema.optional(Choice),
     upload: Schema.optional(Upload),
-    control: Schema.Boolean
+    control: Schema.Boolean,
+    multiselect: Schema.optional(Schema.Boolean)
   },
-  Dynamic: { type: Schema.String, options: Schema.optional(Schema.Array(DynamicOption)) },
+  Dynamic: {
+    type: Schema.String,
+    options: Schema.optional(Schema.Array(DynamicOption)),
+    group: Schema.optional(DynamicGroup)
+  },
   Opaque: { type: Schema.String }
 })
 
@@ -181,6 +214,11 @@ export type InputSpec = typeof InputSpec.Type
  * socket, never a widget, although its type takes a value; an optional
  * input with `defaultInput` is shown the same way.
  *
+ * `widgetType` names the widget the editor draws for the input when ComfyUI
+ * names one: a painted mask (`PAINTER`) for a `STRING`, or the `FLOAT` widget
+ * for an input that takes `FLOAT,INT`. `socketless` means the editor draws
+ * the widget only, with no socket to link it.
+ *
  * @since 0.0.0
  * @category models
  */
@@ -189,6 +227,8 @@ export const InputSlot = Schema.Struct({
   required: Schema.Boolean,
   forceInput: Schema.Boolean,
   tooltip: Schema.optional(Schema.String),
+  widgetType: Schema.optional(Schema.String),
+  socketless: Schema.optional(Schema.Boolean),
   spec: InputSpec
 })
 
@@ -262,11 +302,19 @@ const RawOptions = Schema.Struct({
   video_upload: NullAsMissing(Schema.Boolean),
   animated_image_upload: NullAsMissing(Schema.Boolean),
   audio_upload: NullAsMissing(Schema.Boolean),
+  file_upload: NullAsMissing(Schema.Boolean),
   tooltip: NullAsMissing(Schema.String),
-  widgetType: NullAsMissing(Schema.String)
+  widgetType: NullAsMissing(Schema.String),
+  socketless: NullAsMissing(Schema.Boolean),
+  multiselect: NullAsMissing(Schema.Boolean),
+  template: Schema.optional(Schema.Unknown)
 })
 
 type RawOptions = typeof RawOptions.Type
+
+// A MatchType input's template, as the editor reads it; one it cannot read
+// makes a socket of any type.
+const decodeMatchTemplate = Schema.decodeUnknownOption(Schema.Struct({ allowed_types: Schema.String }))
 
 const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
 
@@ -295,6 +343,22 @@ const decodeRawDynamicCombo = Schema.decodeUnknownOption(
   )
 )
 
+// `["COMFY_DYNAMICGROUP_V3", { template: { required, optional }, min }]`; the
+// editor holds no rows below `min`, 0 when left out.
+const decodeRawDynamicGroup = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Literal("COMFY_DYNAMICGROUP_V3"),
+      Schema.Struct({
+        template: Schema.Struct({ required: RawGroup, optional: RawGroup }),
+        min: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+        tooltip: NullAsMissing(Schema.String)
+      })
+    ]),
+    [Schema.Unknown]
+  )
+)
+
 const decodeHeadType = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]))
 
 const decodeFinite = Schema.decodeUnknownOption(Schema.Finite)
@@ -304,6 +368,16 @@ const decodeChoice = Schema.decodeUnknownOption(Choice)
 
 // ComfyUI's dynamic V3 input types. `COMFY_MATCHTYPE_V3` is not one: it is a
 // link whose type follows another input's.
+const matchType = "COMFY_MATCHTYPE_V3"
+
+const linkTypes = (type: string): ReadonlyArray<string> => {
+  const types = Array.filter(
+    Array.map(String.split(type, ","), (part) => String.trim(part)),
+    (part) => part !== ""
+  )
+  return Array.isReadonlyArrayNonEmpty(types) ? types : ["*"]
+}
+
 const dynamicTypes: ReadonlyArray<string> = [
   "COMFY_AUTOGROW_V3",
   "COMFY_DYNAMICCOMBO_V3",
@@ -317,11 +391,23 @@ const dynamicTypes: ReadonlyArray<string> = [
 const hasControl = (options: RawOptions, seedName: boolean): boolean =>
   Predicate.isNotNullish(options.control_after_generate) ? options.control_after_generate !== false : seedName
 
-// An animated image uploads like any other image.
+// The option that marks each kind, in the order they are tried. An animated
+// image uploads like any other image.
+const uploadOptions: ReadonlyArray<readonly [option: keyof RawOptions, kind: Upload]> = [
+  ["animated_image_upload", "image"],
+  ["image_upload", "image"],
+  ["video_upload", "video"],
+  ["audio_upload", "audio"],
+  ["file_upload", "model"]
+]
+
 const uploadOf = (options: RawOptions): Upload | undefined =>
-  options.animated_image_upload === true
-    ? "image"
-    : Option.getOrUndefined(Array.findFirst(Upload.literals, (kind) => options[`${kind}_upload`] === true))
+  Option.getOrUndefined(
+    Array.findFirst(uploadOptions, ([option, kind]) => (options[option] === true ? Option.some(kind) : Option.none()))
+  )
+
+// The types whose value ComfyUI checks, and the editor's widgets for them.
+const valueTypes: ReadonlyArray<string> = ["INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"]
 
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   const bounds = {
@@ -329,9 +415,13 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
     max: options.max,
     step: options.step
   }
-  // An input of several types, such as `FLOAT,INT`, is shown as the widget
-  // `widgetType` names.
-  const shown = Predicate.isString(head) && options.widgetType !== undefined ? options.widgetType : head
+  // An input of several types, such as `FLOAT,INT`, takes the value of the
+  // widget `widgetType` names. A widget of the editor's own, such as a painted
+  // mask (`PAINTER`) for a `STRING`, still sends the input's type.
+  const shown =
+    Predicate.isString(head) && options.widgetType !== undefined && Array.contains(valueTypes, options.widgetType)
+      ? options.widgetType
+      : head
   return Match.value(shown).pipe(
     Match.withReturnType<InputSpec>(),
     Match.when("INT", () =>
@@ -359,23 +449,39 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
       InputSpec.cases.Boolean.make({ default: Option.getOrUndefined(decodeBoolean(options.default)) })
     ),
     Match.when("COMBO", () => comboOf(options.options ?? [], options)),
-    // Any other type: a socket for a link, of one type or several.
+    // A socket of the types its template allows (`IMAGE,MASK`, or `*`), as
+    // the editor draws it; what is linked to it sets its outputs' type.
+    Match.when(matchType, () =>
+      InputSpec.cases.Link.make({
+        types: Option.match(decodeMatchTemplate(options.template), {
+          onNone: () => ["*"],
+          onSome: (template) => linkTypes(template.allowed_types)
+        })
+      })
+    ),
+    // Any other type: a socket for a link, of one type or several, with the
+    // value of the editor's own widget for it, if it draws one.
     Match.when(Match.string, (type) =>
       Array.contains(dynamicTypes, type)
         ? InputSpec.cases.Dynamic.make({ type })
-        : InputSpec.cases.Link.make({ types: Array.map(String.split(type, ","), (part) => String.trim(part)) })
+        : InputSpec.cases.Link.make({
+            types: linkTypes(type),
+            ...(Predicate.isNullish(options.default) ? {} : { default: options.default })
+          })
     ),
     // A list of choices, the older way to declare a combo.
     Match.orElse((choices) => comboOf(choices, options))
   )
 }
 
+// A MultiCombo is marked by `multiselect`, which ComfyUI checks a list by.
 const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
   InputSpec.cases.Combo.make({
     options,
     default: Option.getOrUndefined(decodeChoice(raw.default)),
     upload: uploadOf(raw),
-    control: hasControl(raw, false)
+    control: hasControl(raw, false),
+    ...(raw.multiselect === true ? { multiselect: true } : {})
   })
 
 /**
@@ -397,11 +503,15 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
  * @category decoding
  */
 export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
-  Option.match(decodeRawDynamicCombo(raw), {
-    onSome: ([type, { options, tooltip }]) => ({
-      name,
-      required,
-      forceInput: false,
+  Option.match(dynamicSpec(raw), {
+    onSome: ({ spec, tooltip }) => ({ name, required, forceInput: false, tooltip, spec }),
+    onNone: () => plainInputSlot(name, raw, required)
+  })
+
+// A DynamicCombo with its options, or a DynamicGroup with its fields.
+const dynamicSpec = (raw: unknown): Option.Option<{ readonly spec: InputSpec; readonly tooltip: string | undefined }> =>
+  Option.orElse(
+    Option.map(decodeRawDynamicCombo(raw), ([type, { options, tooltip }]) => ({
       tooltip,
       spec: InputSpec.cases.Dynamic.make({
         type,
@@ -411,17 +521,51 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
           optional: option.inputs?.optional ?? {}
         }))
       })
-    }),
-    onNone: () => plainInputSlot(name, raw, required)
+    })),
+    () =>
+      Option.map(decodeRawDynamicGroup(raw), ([type, { min, template, tooltip }]) => ({
+        tooltip,
+        spec: InputSpec.cases.Dynamic.make({
+          type,
+          group: { min: min ?? 0, required: template.required ?? {}, optional: template.optional ?? {} }
+        })
+      }))
+  )
+
+// The inputs of `fields`, each named under `prefix`: the required ones, then
+// the optional ones.
+const fieldInputs = (prefix: string, fields: DynamicOption | DynamicGroup): ReadonlyArray<InputSlot> => [
+  ...Array.map(Record.toEntries(fields.required), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, true)),
+  ...Array.map(Record.toEntries(fields.optional), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, false))
+]
+
+// How many rows the editor holds for a group given `count`: at least `min`,
+// and `min` when the count is not a number (`dynamicGroupWidget.ts`,
+// ComfyUI_frontend 1.59.6). It refuses to load more rows than it allocates:
+// 256, and no more than 4096 widgets' worth, 3 a field and 1 a row
+// (`dynamicGroupDiagnostics.ts`). A count past that reads as that many, so a
+// corrupt one allocates no more.
+const rowCount = (group: DynamicGroup, count: unknown): number => {
+  const fields = Record.size({ ...group.required, ...group.optional })
+  const allocated = Math.min(256, Math.floor(4096 / (fields * 3 + 1)))
+  const held = Option.match(decodeFinite(count), {
+    onNone: () => group.min,
+    onSome: (rows) => Math.max(group.min, Math.trunc(rows))
   })
+  return Math.min(allocated, held)
+}
 
 /**
- * The inputs a DynamicCombo adds when it holds `key`, each named under it
- * (`format` holding `auto` adds `format.codec`): the option's required
- * inputs, then its optional ones. Any other input, or a key that is not one
- * of its options, adds none.
+ * The inputs a dynamic input adds for the value it holds, each named under
+ * it. A DynamicCombo holding a key adds the option's inputs (`format` holding
+ * `auto` adds `format.codec`), and none for a key that is not one of its
+ * options. A DynamicGroup holding a count adds a row of its fields for each
+ * row the editor holds for it (`loras.0.strength`, `loras.1.strength`): at
+ * least `min`, `min` for a count that is not a number, and no more than the
+ * editor allocates (256, fewer for a group of many fields). Each adds the
+ * required inputs, then the optional ones. Any other input adds none.
  *
- * **Example** (Naming the inputs an option adds)
+ * **Example** (Naming the inputs an option and a group's rows add)
  *
  * ```ts import.meta.vitest
  * import { Array } from "effect"
@@ -432,28 +576,35 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
  *
  * Array.map(NodeSpec.optionInputs(format, "auto"), (slot) => slot.name) // => ["format.codec", "format.crf"]
  * NodeSpec.optionInputs(format, "gif") // => []
+ *
+ * const template = { required: { strength: ["FLOAT"] } }
+ * const loras = NodeSpec.inputSlot("loras", ["COMFY_DYNAMICGROUP_V3", { template, min: 1 }], true)
+ *
+ * Array.map(NodeSpec.optionInputs(loras, 2), (slot) => slot.name) // => ["loras.0.strength", "loras.1.strength"]
+ * Array.map(NodeSpec.optionInputs(loras, 0), (slot) => slot.name) // => ["loras.0.strength"]
  * ```
  *
  * @since 0.0.0
  * @category decoding
  */
-export const optionInputs = (slot: InputSlot, key: unknown): ReadonlyArray<InputSlot> =>
-  InputSpec.guards.Dynamic(slot.spec)
-    ? Option.match(
-        Array.findFirst(slot.spec.options ?? [], (option) => option.key === key),
-        {
-          onNone: () => [],
-          onSome: (option) => [
-            ...Array.map(Record.toEntries(option.required), ([name, raw]) =>
-              inputSlot(`${slot.name}.${name}`, raw, true)
-            ),
-            ...Array.map(Record.toEntries(option.optional), ([name, raw]) =>
-              inputSlot(`${slot.name}.${name}`, raw, false)
-            )
-          ]
-        }
-      )
-    : []
+export const optionInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> => {
+  if (!InputSpec.guards.Dynamic(slot.spec)) {
+    return []
+  }
+  const { group, options = [] } = slot.spec
+  if (group !== undefined) {
+    const rows = rowCount(group, value)
+    // `Array.makeBy` makes at least one.
+    return rows > 0 ? Array.flatten(Array.makeBy(rows, (row) => fieldInputs(`${slot.name}.${row}`, group))) : []
+  }
+  return Option.match(
+    Array.findFirst(options, (option) => option.key === value),
+    {
+      onNone: () => [],
+      onSome: (option) => fieldInputs(slot.name, option)
+    }
+  )
+}
 
 const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
   Option.match(decodeRawInput(raw), {
@@ -470,6 +621,8 @@ const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlo
       required,
       forceInput: options.forceInput === true || (!required && options.defaultInput === true),
       tooltip: options.tooltip,
+      ...(options.widgetType === undefined ? {} : { widgetType: options.widgetType }),
+      ...(options.socketless === true ? { socketless: true } : {}),
       spec: specOf(name, head, options)
     })
   })
@@ -520,10 +673,12 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     ),
     hidden: Record.keys(definition.input.hidden ?? {}),
     outputs: Array.map(definition.output, (raw, index) => {
-      const type = Predicate.isString(raw) ? raw : "COMBO"
+      const declared = Predicate.isString(raw) ? raw : "COMBO"
       return {
-        name: definition.output_name?.[index] ?? type,
-        type,
+        name: definition.output_name?.[index] ?? declared,
+        // A MatchType output gives what is linked to its inputs; the editor
+        // draws it as `*`, which links to any input.
+        type: declared === matchType ? "*" : declared,
         isList: definition.output_is_list?.[index] ?? false
       }
     })
@@ -556,12 +711,40 @@ export const fromObjectInfo = (objectInfo: ObjectInfo): Record<string, NodeSpec>
 // Values
 // -----------------------------------------------------------------------------
 
+// Any whole number, as ComfyUI's `int()` takes it. `Schema.Int` stops at
+// 2^53, and a seed goes up to 2^64 - 1: the editor sends one past 2^53 as the
+// nearest number JavaScript holds.
+const Integer = Schema.Finite.check(
+  Schema.makeFilter((n: number) => globalThis.Number.isInteger(n), {
+    expected: "an integer",
+    toJsonSchema: () => ({ type: "integer" }),
+    arbitraryConstraint: { number: "integer" }
+  })
+)
+
 const bounded = (
   schema: Schema.Codec<number>,
   spec: { readonly min?: number | undefined; readonly max?: number | undefined }
 ): Schema.Codec<number> => {
   const min = Predicate.isUndefined(spec.min) ? schema : schema.check(Schema.isGreaterThanOrEqualTo(spec.min))
   return Predicate.isUndefined(spec.max) ? min : min.check(Schema.isLessThanOrEqualTo(spec.max))
+}
+
+// A MultiCombo's value: one choice, or a list of them, which a prompt holds as
+// `{ "__value__": [...] }`, as the editor sends it: a bare list reads as a link.
+const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unknown> => {
+  const choice = Schema.Literals(options)
+  const sent = Schema.Struct({ __value__: Schema.Array(choice) })
+  return Schema.Union([
+    choice,
+    sent,
+    Schema.Array(choice).pipe(
+      Schema.decodeTo(sent, {
+        decode: SchemaGetter.transform((list) => ({ __value__: list })),
+        encode: SchemaGetter.transform(({ __value__: list }) => list)
+      })
+    )
+  ])
 }
 
 /**
@@ -571,8 +754,14 @@ const bounded = (
  * option keys too). `None` when the input takes no value (a link, another
  * dynamic input or an unreadable input).
  *
- * The integer check also rejects integers beyond 2^53, which JavaScript
- * cannot hold exactly.
+ * A `multiselect` choice list also takes a list of its choices, and decoding
+ * one gives it as a prompt holds it, `{ "__value__": [...] }`, which it takes
+ * too.
+ *
+ * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
+ * holds such a number only to the nearest one it can, as in the editor: the
+ * largest seed reads as 2^64, which this check takes, as its `max` reads the
+ * same, and ComfyUI refuses as past it.
  *
  * **Example** (Checking a value before it is sent)
  *
@@ -594,11 +783,12 @@ const bounded = (
  */
 export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown, unknown>> =>
   InputSpec.match(spec, {
-    Int: (int) => Option.some(bounded(Schema.Int, int)),
+    Int: (int) => Option.some(bounded(Integer, int)),
     Float: (float) => Option.some(bounded(Schema.Finite, float)),
     String: () => Option.some(Schema.String),
     Boolean: () => Option.some(Schema.Boolean),
-    Combo: (combo) => Option.some(Schema.Literals(combo.options)),
+    Combo: (combo) =>
+      Option.some(combo.multiselect === true ? someChoices(combo.options) : Schema.Literals(combo.options)),
     Link: () => Option.none(),
     Dynamic: ({ options }) =>
       Option.map(Option.fromUndefinedOr(options), (all) => Schema.Literals(Array.map(all, (option) => option.key))),
@@ -608,7 +798,8 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
 /**
  * Whether the input takes a value, so the editor saves it as a widget. A
  * template can set each of these but a DynamicCombo, whose option it cannot
- * switch yet.
+ * switch yet. A DynamicGroup takes none: the editor saves how many rows it
+ * holds, and sends the rows' fields.
  *
  * **Example** (Telling a widget from a socket)
  *
@@ -622,7 +813,20 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  * @since 0.0.0
  * @category values
  */
-export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))
+export const takesValue = (spec: InputSpec): boolean =>
+  // The same answer as `valueSchema`, without building the schema: a choice
+  // list's schema holds every choice, and the editor's converter asks this
+  // for each input of each node.
+  InputSpec.match(spec, {
+    Int: () => true,
+    Float: () => true,
+    String: () => true,
+    Boolean: () => true,
+    Combo: () => true,
+    Link: () => false,
+    Dynamic: ({ options }) => options !== undefined,
+    Opaque: () => false
+  })
 
 const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
 

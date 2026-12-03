@@ -472,8 +472,9 @@ describe("EditorWorkflow.toApi", () => {
         }
       }),
     // A muted node feeding a node that is kept is a rare shape, so run it often; even so a run of
-    // 3000 misses the planted bug now and then.
-    { arbitrary: { runs: 3000 } }
+    // 3000 misses the planted bug now and then. The runs take under a second alone, and more than
+    // the default five seconds beside the hook's typecheck and lint on a busy machine.
+    { arbitrary: { runs: 3000 }, timeout: 60_000 }
   )
 })
 
