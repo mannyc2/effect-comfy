@@ -616,8 +616,17 @@ const savedLink = (link: Link): readonly [number, SavedLink] =>
         }
       ]
 
-const linksById = (links: ReadonlyArray<Link> | undefined): ReadonlyMap<number, SavedLink> =>
-  new Map(Array.map(links ?? [], (link) => savedLink(link)))
+// The first link of each id, as LiteGraph reads them.
+const linksById = (links: ReadonlyArray<Link> | undefined): ReadonlyMap<number, SavedLink> => {
+  const byId = new Map<number, SavedLink>()
+  for (const link of links ?? []) {
+    const [id, saved] = savedLink(link)
+    if (!byId.has(id)) {
+      byId.set(id, saved)
+    }
+  }
+  return byId
+}
 
 const decodeDefinitions = Schema.decodeUnknownOption(Definitions)
 
@@ -1483,7 +1492,10 @@ const addedWidgets = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [name: st
     Record.toEntries(Option.getOrElse(Record.get(widgetsByClass, spec.classType), () => ({}))),
     ([name]) => !Array.some(spec.inputs, (slot) => slot.name === name)
   ),
-  ...(Array.some(spec.inputs, (slot) => addsUploadButton(slot)) ? [["upload", unsent(1)] as const] : [])
+  ...(!Array.some(spec.inputs, (slot) => slot.name === "upload") &&
+  Array.some(spec.inputs, (slot) => addsUploadButton(slot))
+    ? [["upload", unsent(1)] as const]
+    : [])
 ]
 
 // The input each saved widget value belongs to, or none for the entries the
@@ -1675,12 +1687,10 @@ const wrapList = (value: unknown): unknown => (Array.isArray(value) ? { __value_
 const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
 const escapes = /\\([{}|])/g
 
-// The text the editor sends for a dynamic prompt (`processDynamicPrompt` in
-// ComfyUI_frontend 1.59.6): without its comments, each `{...}` replaced by its
-// option, and `\{`, `\}` and `\|` unescaped. None when the options of a
-// `{a|b}` give different texts, as the editor picks one of them at random.
-const dynamicPrompt = (input: string): Option.Option<string> => {
-  const chars = String.split(String.replace(comments, "")(input), "")
+// Expands every `{...}` in `text` (already without comments), keeping escapes
+// intact so the outer call unescapes them once.
+const expandPrompt = (text: string): Option.Option<string> => {
+  const chars = String.split(text, "")
   let at = 0
   // The next character; past the end, the editor reads "undefined", as it
   // does for the character after a backslash at the end.
@@ -1714,7 +1724,7 @@ const dynamicPrompt = (input: string): Option.Option<string> => {
     // The editor picks an option at random, so the text is known only when
     // every option gives the same one.
     return Option.flatMap(
-      Option.all(Array.map(Array.append(options, option), (each) => dynamicPrompt(each))),
+      Option.all(Array.map(Array.append(options, option), (each) => expandPrompt(each))),
       (texts) => {
         const distinct = Array.dedupe(texts)
         return distinct.length === 1 ? Array.head(distinct) : Option.none()
@@ -1734,8 +1744,16 @@ const dynamicPrompt = (input: string): Option.Option<string> => {
       result += char === "\\" ? `\\${next()}` : char
     }
   }
-  return Option.some(String.replace(escapes, "$1")(result))
+  return Option.some(result)
 }
+
+// The text the editor sends for a dynamic prompt (`processDynamicPrompt` in
+// ComfyUI_frontend 1.59.6): without its comments, each `{...}` replaced by its
+// option, and `\{`, `\}` and `\|` unescaped once at the end. None when the
+// options of a `{a|b}` give different texts, as the editor picks one of them
+// at random.
+const dynamicPrompt = (input: string): Option.Option<string> =>
+  Option.map(expandPrompt(String.replace(comments, "")(input)), (text) => String.replace(escapes, "$1")(text))
 
 // The classes whose `filename_prefix` the editor fills patterns in when it
 // queues (`saveImageExtraOutput.ts`).
@@ -1772,11 +1790,10 @@ const patterns = /%([^%]+)%/g
 // nodes titles that the workflow does not save.
 const prefixPattern = (prefix: string): Option.Option<string> =>
   Array.findFirst(Array.fromIterable(String.matchAll(patterns)(prefix)), ([, text = ""]) => {
-    const parts = String.split(text, ".")
-    if (parts.length === 2) {
-      return Option.some("%Node.widget%")
+    if (String.startsWith("date:")(text)) {
+      return Option.some("%date:…%")
     }
-    return String.startsWith("date:")(parts[0]) ? Option.some("%date:…%") : Option.none()
+    return String.split(text, ".").length === 2 ? Option.some("%Node.widget%") : Option.none()
   })
 
 // What the editor sends for a value of input `slot` of a node of class

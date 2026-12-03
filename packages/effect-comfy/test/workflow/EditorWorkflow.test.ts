@@ -308,6 +308,23 @@ describe("EditorWorkflow.toApi", () => {
       })
   )
 
+  it.effect("keeps the first of links that share an id", () =>
+    Effect.gen(function* () {
+      const api = yield* convert({
+        nodes: [
+          { id: 1, type: "LoadImage", widgets_values: ["cat.png", "image"] },
+          { id: 2, type: "LoadImage", widgets_values: ["dog.png", "image"] },
+          { id: 9, type: "SaveImage", inputs: [{ name: "images", type: "IMAGE", link: 1 }], widgets_values: ["out"] }
+        ],
+        links: [
+          [1, 1, 0, 9, 0, "IMAGE"],
+          [1, 2, 0, 9, 0, "IMAGE"]
+        ]
+      })
+      assert.deepStrictEqual(api["9"]?.inputs, { images: ["1", 0], filename_prefix: "out" })
+    })
+  )
+
   it.effect("queues the inside of a bypassed instance nested in a subgraph, but not of one in the root graph", () =>
     Effect.gen(function* () {
       // As ComfyUI's editor does: its consumers read past it either way.
@@ -1044,19 +1061,46 @@ describe("EditorWorkflow.toApi", () => {
         // Load3D's model_file: its buttons are Load3D's own, not Comfy.UploadImage's.
         Model: yield* classOf("Model", {
           required: { model_file: ["COMBO", { options: ["none", "3d/a.glb"], file_upload: true }], size: ["INT", {}] }
+        }),
+        // A custom node that already declares `upload`: Comfy.UploadImage overwrites it rather than adding a second.
+        CustomUpload: yield* definedAs("CustomUpload", {
+          python_module: "custom_nodes.example",
+          output: ["IMAGE"],
+          input: {
+            required: {
+              image: [["a.png", "cat.png"], { image_upload: true }],
+              upload: ["IMAGEUPLOAD"],
+              count: ["INT", { default: 1 }]
+            }
+          }
         })
       }
       const editor = yield* EditorWorkflow.decode({
         nodes: [
           { id: 1, type: "MaybeImage", widgets_values: [0.5, "cat.png"] },
           { id: 2, type: "Clip", widgets_values: ["b.wav", 3] },
-          { id: 3, type: "Model", widgets_values: ["3d/a.glb", 7] }
+          { id: 3, type: "Model", widgets_values: ["3d/a.glb", 7] },
+          { id: 4, type: "CustomUpload", widgets_values: ["cat.png", "image", 5] }
         ]
       })
       const api = yield* EditorWorkflow.toApi(editor, classes)
       assert.deepStrictEqual(api["1"]?.inputs, { strength: 0.5, image: "cat.png" })
       assert.deepStrictEqual(api["2"]?.inputs, { clip: "b.wav", count: 3 })
       assert.deepStrictEqual(api["3"]?.inputs, { model_file: "3d/a.glb", size: 7 })
+      assert.deepStrictEqual(api["4"]?.inputs, { image: "cat.png", count: 5 })
+      // Counting `upload` twice would hide a fourth saved widget value.
+      const extra = yield* EditorWorkflow.decode({
+        nodes: [{ id: 5, type: "CustomUpload", widgets_values: ["cat.png", "image", 5, "extra"] }]
+      })
+      const refused = yield* Effect.flip(EditorWorkflow.toApi(extra, classes))
+      assert.deepStrictEqual(refused.problems, [
+        EditorWorkflow.Problem.cases.WidgetsMismatch.make({
+          node: "5",
+          classType: "CustomUpload",
+          expected: 3,
+          actual: 4
+        })
+      ])
     })
   )
 
@@ -1104,24 +1148,29 @@ describe("EditorWorkflow.toApi", () => {
           },
           // ComfyUI fills in %year% and %width% itself.
           { id: 2, type: "SaveImage", widgets_values: ["renders/%year%-%width%"] },
-          { id: 3, type: "SaveText", widgets_values: ["%date:yyyy%/%KSampler.seed%"] }
+          { id: 3, type: "SaveText", widgets_values: ["%date:yyyy%/%KSampler.seed%"] },
+          // Escapes inside `{...}` are unescaped once at the end, not per level.
+          { id: 4, type: "CLIPTextEncode", widgets_values: ["{\\\\\\{}"] }
         ]
       }
       const api = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(workflow), classes)
       assert.deepStrictEqual(api["1"]?.inputs, { text: "a photo \nred cat {x}a" })
       assert.deepStrictEqual(api["2"]?.inputs, { filename_prefix: "renders/%year%-%width%" })
       assert.deepStrictEqual(api["3"]?.inputs, { filename_prefix: "%date:yyyy%/%KSampler.seed%" })
-      // The editor fills in a widget's value, by a node's title or class.
+      assert.deepStrictEqual(api["4"]?.inputs, { text: "\\\\{" })
+      // The editor fills in a widget's value, by a node's title or class, and dates even with dots.
       const problems = yield* problemsOf({
         nodes: [
           { id: 1, type: "KSampler", widgets_values: [7, "fixed", 20, 8, "euler", "normal", 1] },
-          { id: 2, type: "SaveImage", widgets_values: ["%KSampler.seed%/img"] }
+          { id: 2, type: "SaveImage", widgets_values: ["%KSampler.seed%/img"] },
+          { id: 3, type: "SaveImage", widgets_values: ["%date:yyyy.MM%/img"] }
         ]
       })
       assert.deepStrictEqual(
         Array.map(problems, (problem) => EditorWorkflow.describeProblem(problem)),
         [
-          "Node 2's filename_prefix: the editor fills in %Node.widget% patterns here when it queues; write the prefix it should send."
+          "Node 2's filename_prefix: the editor fills in %Node.widget% patterns here when it queues; write the prefix it should send.",
+          "Node 3's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send."
         ]
       )
     })
