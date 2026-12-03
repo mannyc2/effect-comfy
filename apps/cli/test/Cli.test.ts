@@ -825,7 +825,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       }
     }).pipe(Effect.scoped)
   )
+})
 
+// Runs `comfy get-system-stats` as the binary does, with this configuration.
+const statsThrough = (config: Record<string, string>) =>
+  Effect.gen(function* () {
+    yield* configured(["get-system-stats"]).pipe(withConfig(config))
+    const [line] = yield* stdoutLines
+    return line ?? ""
+  })
+
+// `Cli.layerClient` and `Cli.layerConnection` call ComfyUI with `fetch`.
+layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
+  buildPerTest: true
+})("Cli.layerClient and Cli.layerConnection", (it) => {
   it.effect("mcp --readonly refuses workflow templates without reading files or connecting", () =>
     Effect.gen(function* () {
       const error = yield* configured(["mcp", "--readonly", "draw.json"]).pipe(
@@ -837,19 +850,6 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.isTrue(Array.some(yield* stderrLines, (line) => String.includes(readonlyTemplates)(line)))
     }).pipe(Effect.scoped)
   )
-})
-
-// Runs `comfy get-system-stats` as the binary does, with this configuration.
-const statsThrough = (config: Record<string, string>) =>
-  Effect.gen(function* () {
-    yield* configured(["get-system-stats"]).pipe(withConfig(config))
-    const [line] = yield* stdoutLines
-    return line ?? ""
-  })
-
-layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
-  buildPerTest: true
-})("Cli.layerClient and Cli.layerConnection", (it) => {
   it.effect("calls ComfyUI at COMFYUI_URL", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
