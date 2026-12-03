@@ -27,12 +27,19 @@ describe("publishOrder", () => {
 })
 
 // Each stub notes its arguments in `$CALLS`. npm's `view` prints `$NPM_HAS`,
-// the version npm has; bun's `pm pack` fails, prints text that names no
-// file, or packs `$TARBALLS/package.tgz` and prints its path, as `$BUN_PACK`
-// says.
+// the version npm has, or exits 1 when it is empty (matching `npm view` E404
+// for an unpublished version); bun's `pm pack` fails, prints text that names
+// no file, or packs `$TARBALLS/package.tgz` and prints its path, as
+// `$BUN_PACK` says.
 const npmStub = `#!/bin/sh
 echo "npm $*" >> "$CALLS"
-if [ "$1" = view ]; then printf '%s' "$NPM_HAS"; fi
+if [ "$1" = view ]; then
+  if [ -n "$NPM_HAS" ]; then
+    printf '%s' "$NPM_HAS"
+  else
+    exit 1
+  fi
+fi
 `
 
 const bunStub = `#!/bin/sh
