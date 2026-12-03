@@ -3,7 +3,7 @@
  * workflows a user saved, and the template gallery.
  */
 import { Array, Context, Effect, Layer, Schema } from "effect"
-import { HttpBody } from "effect/http"
+import { HttpBody, HttpClientRequest } from "effect/http"
 import type { FolderType, GalleryEntry, GalleryName, ImageRef, WorkflowEntry, WorkflowPath } from "../ComfySchema.ts"
 import { type ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
@@ -53,7 +53,7 @@ export class Files extends Context.Service<
 export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
   Files,
   Effect.gen(function* () {
-    const { client, getJson } = yield* ComfyHttp
+    const { client, getJson, send } = yield* ComfyHttp
 
     const image = (ref: ImageRef) =>
       client.get("/view", { urlParams: ref }).pipe(
@@ -124,8 +124,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
       )
 
     const deleteWorkflow = (path: WorkflowPath) =>
-      client.del(Wire.workflowUrl(path)).pipe(
-        Effect.asVoid,
+      send(HttpClientRequest.delete(Wire.workflowUrl(path))).pipe(
         Effect.catchTag("ComfyRequestError", (error) =>
           errorByStatus(error, { 404: () => new WorkflowNotFound({ path }) })
         )
