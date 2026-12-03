@@ -15,7 +15,8 @@
  *   object, and flags given as well override its fields; a payload that is
  *   not an object (a string, an array) is given as `--json` alone. The result
  *   is decoded with the procedure's own payload schema before anything is
- *   sent, so the CLI rejects what the server would reject.
+ *   sent, so the CLI rejects what the server would reject, and a value it
+ *   rejects is shown as a message.
  * - A procedure that can change or delete data (`Tool.Destructive`, which
  *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
  *   reading MCP clients give those hints) runs only with `--yes`. Without it
@@ -23,9 +24,10 @@
  * - `headers` runs before every call, so a CLI talking to a remote host can
  *   send a token (from `Config`) to the host's RPC middleware.
  * - The result is printed as JSON; a streaming procedure prints one JSON line
- *   per element. A declared error, or an error from the server's middleware, is
- *   printed as JSON to stderr and fails the command with `ProcedureFailed`,
- *   which `runMain` does not print again.
+ *   per element. A declared error, an error from the server's middleware, or
+ *   the client's `RpcClientError` (the server could not be reached, or its
+ *   answer read) is printed as JSON to stderr and fails the command with
+ *   `ProcedureFailed`, which `runMain` does not print again.
  * - Names the CLI cannot use (a procedure missing from the group, a tag or
  *   field with no letter or digit, whose name would be empty, a field whose
  *   flag the CLI reserves, two flags or commands with one name) make every
@@ -55,7 +57,7 @@ import {
 import { Tool } from "effect/ai"
 import { CliError, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
-import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
+import { type Rpc, type RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import {
   type Call,
   callStream,
@@ -79,9 +81,10 @@ export {
 } from "../internal/erasedRpc.ts"
 
 /**
- * A procedure answered with one of its declared errors, or its middleware
- * refused the call. The error itself has already been printed to stderr, so
- * `runMain` exits with code 1 and prints nothing more.
+ * A procedure answered with one of its declared errors, its middleware refused
+ * the call, or the client could not reach it (`RpcClientError`). The error
+ * itself has already been printed to stderr, so `runMain` exits with code 1
+ * and prints nothing more.
  *
  * @since 0.0.0
  * @category errors
@@ -103,7 +106,16 @@ export class ProcedureFailed extends Schema.TaggedError<ProcedureFailed, { reado
 export class InvalidFlag extends Schema.TaggedError<InvalidFlag, { readonly brand: unique symbol }>()("InvalidFlag", {
   flag: Schema.String,
   message: Schema.String
-}) {}
+}) {
+  /**
+   * What the Effect CLI shows the user in place of the error.
+   *
+   * @since 0.0.0
+   */
+  override get [CliError.userMessage](): string {
+    return `--${this.flag}: ${this.message}`
+  }
+}
 
 /**
  * The payload built from `--json` and the flags does not match the
@@ -119,7 +131,16 @@ export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly br
     command: Schema.String,
     message: Schema.String
   }
-) {}
+) {
+  /**
+   * What the Effect CLI shows the user in place of the error.
+   *
+   * @since 0.0.0
+   */
+  override get [CliError.userMessage](): string {
+    return `${this.command}: ${this.message}`
+  }
+}
 
 /**
  * A command that can change or delete data on the server was run without
@@ -137,6 +158,15 @@ export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequire
    */
   override get message(): string {
     return `${this.command} can change or delete data on the server. Run it again with --yes to go ahead.`
+  }
+
+  /**
+   * What the Effect CLI shows the user in place of the error.
+   *
+   * @since 0.0.0
+   */
+  override get [CliError.userMessage](): string {
+    return this.message
   }
 }
 
@@ -200,6 +230,11 @@ const jsonEncoder = (
   space: number | undefined
 ): ((value: unknown) => Effect.Effect<string, Schema.SchemaError>) =>
   Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(schema), { space }))
+
+// What every Effect RPC client fails with when the server cannot be reached
+// or its answer read, whatever the procedure declares.
+const isClientError = Schema.is(RpcClientError.RpcClientError)
+const encodeClientError = jsonEncoder(RpcClientError.RpcClientError, 2)
 
 // The fields of an object payload, each of which can be a flag.
 const fieldsOf = (procedure: Procedure): ReadonlyArray<Field> =>
@@ -311,6 +346,10 @@ const procedureCommand = <EC, RC, EH, RH>(
   const encodeSuccess = jsonEncoder(procedure.success, procedure.stream ? undefined : 2)
   const encodeError = jsonEncoder(procedure.error, 2)
   const isDeclaredError = Schema.is(procedure.error)
+  const printFailure = Effect.fnUntraced(function* (json: Effect.Effect<string, Schema.SchemaError>) {
+    yield* Console.error(yield* json)
+    return yield* new ProcedureFailed({ tag: procedure.tag })
+  })
 
   // The `--json` object, with each flag given replacing its field.
   const readObject = Effect.fnUntraced(function* (input: FlagInput) {
@@ -352,11 +391,10 @@ const procedureCommand = <EC, RC, EH, RH>(
         Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
         Effect.catch((error) =>
           isDeclaredError(error)
-            ? Effect.gen(function* () {
-                yield* Console.error(yield* encodeError(error))
-                return yield* new ProcedureFailed({ tag: procedure.tag })
-              })
-            : Effect.die(error)
+            ? printFailure(encodeError(error))
+            : isClientError(error)
+              ? printFailure(encodeClientError(error))
+              : Effect.die(error)
         )
       )
     }, Effect.scoped)

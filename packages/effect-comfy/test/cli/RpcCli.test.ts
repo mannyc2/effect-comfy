@@ -3,7 +3,8 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Cause, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { Command } from "effect/cli"
-import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+import { FetchHttpClient, HttpClientError } from "effect/http"
+import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
 import { ComfyRpcs } from "../../src/index.ts"
 import { RpcCli } from "../../src/cli/index.ts"
@@ -32,6 +33,13 @@ const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemSta
   }).pipe(Effect.scoped)
 
 const both = ["GetSystemStats", "QueuePrompt"] as const
+
+const stderr = Effect.map(TestConsole.errorLines, (lines) =>
+  Array.join(
+    Array.filter(lines, (line) => Predicate.isString(line)),
+    "\n"
+  )
+)
 
 layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   it.effect("derives a subcommand and flags from each procedure", () =>
@@ -83,6 +91,21 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       // A read-only procedure has no --yes to give.
       yield* runCli(["get-system-stats"], ["GetSystemStats"])
       assert.isTrue(Exit.isFailure(yield* Effect.exit(runCli(["get-system-stats", "--yes"], ["GetSystemStats"]))))
+    })
+  )
+
+  it.effect("shows a refused input as a message rather than an error to report", () =>
+    Effect.gen(function* () {
+      const refusals = [
+        { args: ["queue-prompt", "--workflow", "{"], expose: both, shown: "--workflow: " },
+        { args: ["queue-prompt"], expose: both, shown: "queue-prompt: " },
+        { args: ["interrupt"], expose: ["Interrupt"] as const, shown: "interrupt can change or delete data" }
+      ]
+      for (const { args, expose, shown } of refusals) {
+        const error = yield* runCli(args, expose).pipe(Effect.flip)
+        assert.strictEqual(error[Runtime.errorReported], false)
+        assert.include(yield* stderr, shown)
+      }
     })
   )
 
@@ -280,5 +303,30 @@ layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("str
       yield* Command.runWith(cli, { version: "0.0.0" })(["count", "--to", "3"])
       assert.deepStrictEqual(yield* TestConsole.logLines, ["1", "2", "3"])
     }).pipe(Effect.scoped)
+  )
+})
+
+// A client whose server is not there: every call fails with an RpcClientError.
+const Unreachable = RpcClient.layerProtocolHttp({ url: "http://127.0.0.1:1/rpc" }).pipe(
+  Layer.provide([FetchHttpClient.layer, RpcSerialization.layerJson])
+)
+
+const parseClientError = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(RpcClientError.RpcClientError))
+)
+
+layer(Layer.mergeAll(Unreachable, NodeServices.layer, TestConsole.layer))("RpcCli without its server", (it) => {
+  it.effect("prints the client's error to stderr and fails as for a declared one", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(ShapeRpcs, {
+        name: "shapes",
+        client: RpcClient.make(ShapeRpcs, { flatten: true }),
+        expose: ["Shout"]
+      })
+      const error = yield* Command.runWith(cli, { version: "0.0.0" })(["shout", "--json", '"hi"']).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      const printed = yield* parseClientError(yield* stderr)
+      assert.instanceOf(printed.reason, HttpClientError.HttpClientErrorSchema)
+    })
   )
 })

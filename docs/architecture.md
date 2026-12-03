@@ -412,7 +412,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   builds the client when it runs, once its input is checked, so `--help` or a refused command
   connects nowhere. `headers` runs before every call. `RpcCli.subcommands` gives
   the same commands without a root, to sit beside hand-written ones. An error from the server's
-  middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP).
+  middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP), and
+  so, in the CLI, is the client's `RpcClientError` when the server cannot be reached.
+  `InvalidFlag`, `InvalidInput` and `ConfirmationRequired` carry a `CliError.userMessage`, so the
+  Effect CLI shows each as a message, not as an error with its stack.
 - `src/mcp/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in
   `expose` as MCP tools. A tool is named after its procedure tag, with any character outside
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
