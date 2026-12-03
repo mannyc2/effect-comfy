@@ -99,6 +99,7 @@ import {
   Context,
   Effect,
   HashSet,
+  Latch,
   Layer,
   Option,
   Order,
@@ -460,6 +461,12 @@ interface Prompts {
    * starts.
    */
   readonly interrupted: boolean
+  /**
+   * ComfyUI's `last_node_id`: the node the running prompt started last, when
+   * the prompt has a client id. It is cleared as the prompt ends, however it
+   * ends.
+   */
+  readonly lastNode: Option.Option<string>
 }
 
 // Python's `<` on two queue items, `(number, prompt_id, prompt, ...)`: by
@@ -480,6 +487,8 @@ const remainingIn = ({ pending, running }: Prompts) => running.length + pending.
 interface Client {
   readonly clientId: string
   readonly writer: Socket.Writer
+  /** Opens once the initial `status` and reconnect `executing` frames have been written. */
+  readonly greeted: Latch.Latch
   /** Whether ComfyUI sends to it: not once a later socket took its client id. */
   readonly current: boolean
 }
@@ -491,12 +500,6 @@ interface State {
   readonly sockets: SubscriptionRef.SubscriptionRef<ReadonlyArray<Client>>
   /** ComfyUI's count, which numbers the prompts sent without a `number`. */
   readonly counter: Ref.Ref<number>
-  /**
-   * ComfyUI's `last_node_id`: the node the running prompt started last, when
-   * the prompt has a client id. It is cleared as the prompt ends, however it
-   * ends.
-   */
-  readonly lastNode: Ref.Ref<Option.Option<string>>
   /** The files in ComfyUI's input, output and temp folders, by path (`/ComfyUI/input/a.png`). */
   readonly images: Ref.Ref<Readonly<Record<string, Uint8Array>>>
   /** The folders ComfyUI made in the user's, by path in it, which stay when the files in them go. */
@@ -514,9 +517,21 @@ const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | und
   const sockets = yield* SubscriptionRef.get(state.sockets)
   yield* Effect.forEach(
     Array.filter(sockets, (socket) => socket.current && (clientId === undefined || socket.clientId === clientId)),
-    (socket) => Effect.ignore(socket.writer.write(message)),
+    (socket) => Effect.andThen(socket.greeted.await, Effect.ignore(socket.writer.write(message))),
     { discard: true }
   )
+})
+
+// Sends a newly upgraded socket its initial `status` and, when a prompt of
+// its client is running a node, the reconnect `executing` frame.
+const greet = Effect.fnUntraced(function* (state: State, writer: Socket.Writer, clientId: string) {
+  const prompts = yield* SubscriptionRef.get(state.prompts)
+  yield* writer.write(statusFrame(remainingIn(prompts), clientId))
+  // A client that reconnects while its prompt runs is told the node the
+  // prompt started last, with no prompt id.
+  if (Option.isSome(prompts.lastNode) && Array.some(prompts.running, (job) => job.clientId === clientId)) {
+    yield* writer.write(frame("executing", { node: prompts.lastNode.value }))
+  }
 })
 
 const succeededStatus = { status_str: "success", completed: true }
@@ -545,11 +560,11 @@ const FakeLayer = Layer.effectContext(
         pending: { items: [], lessThan: runsBefore },
         history: [],
         released: false,
-        interrupted: false
+        interrupted: false,
+        lastNode: Option.none()
       }),
       sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
       counter: yield* Ref.make(0),
-      lastNode: yield* Ref.make(Option.none<string>()),
       images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
         [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
         // The images the samples' `LoadImage` offers.
@@ -585,7 +600,10 @@ const FakeLayer = Layer.effectContext(
       )
       return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
         onNone: () => [Option.none(), prompts],
-        onSome: ([job, pending]) => [Option.some(job), { ...prompts, pending, running: [job], interrupted: false }]
+        onSome: ([job, pending]) => [
+          Option.some(job),
+          { ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() }
+        ]
       })
     })
 
@@ -617,7 +635,7 @@ const FakeLayer = Layer.effectContext(
         job.clientId === undefined
           ? Effect.void
           : Effect.andThen(
-              Ref.set(state.lastNode, Option.some(node)),
+              SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, lastNode: Option.some(node) })),
               send("executing", { node, display_node: node, prompt_id: promptId })
             )
       const output = { images: [outputImage] }
@@ -629,11 +647,11 @@ const FakeLayer = Layer.effectContext(
         outputs: Record<string, unknown>,
         status: { readonly status_str: string; readonly completed: boolean }
       ) {
-        yield* Ref.set(state.lastNode, Option.none())
         const sent = yield* Ref.get(messages)
         yield* SubscriptionRef.update(state.prompts, (prompts) => ({
           ...prompts,
           running: [],
+          lastNode: Option.none(),
           history: addToHistory(prompts.history, promptId, {
             prompt: queueItem(job),
             outputs,
@@ -1614,25 +1632,25 @@ const Routes = Layer.mergeAll(
       const socket = yield* Effect.orDie(request.upgrade)
       const writer = yield* socket.writer
       const reader = yield* Effect.orDie(socket.reader)
+      const greeted = yield* Latch.make(false)
       // ComfyUI sends nothing more to an earlier socket with the same client
-      // id, which it leaves open, then greets the new one.
-      yield* SubscriptionRef.update(state.sockets, (sockets) => [
-        ...Array.map(sockets, (s) => (s.clientId === clientId ? { ...s, current: false } : s)),
-        { clientId, writer, current: true }
-      ])
-      // When the socket closes, it is forgotten, and only it: ComfyUI forgets
-      // whichever socket has its client id by then.
-      yield* Effect.addFinalizer(() =>
-        SubscriptionRef.update(state.sockets, (sockets) => Array.filter(sockets, (s) => s.writer !== writer))
+      // id, which it leaves open, then greets the new one. Broadcasts wait for
+      // `greeted` so they cannot overtake the initial `status` and reconnect
+      // `executing` frames.
+      yield* Effect.acquireRelease(
+        SubscriptionRef.update(state.sockets, (sockets) => [
+          ...Array.map(sockets, (s) => (s.clientId === clientId ? { ...s, current: false } : s)),
+          { clientId, writer, greeted, current: true }
+        ]),
+        // When the socket closes, it is forgotten, and only it: ComfyUI forgets
+        // whichever socket has its client id by then.
+        () =>
+          Effect.andThen(
+            SubscriptionRef.update(state.sockets, (sockets) => Array.filter(sockets, (s) => s.writer !== writer)),
+            greeted.open
+          )
       )
-      const prompts = yield* SubscriptionRef.get(state.prompts)
-      yield* writer.write(statusFrame(remainingIn(prompts), clientId))
-      // A client that reconnects while its prompt runs is told the node the
-      // prompt started last, with no prompt id.
-      const lastNode = yield* Ref.get(state.lastNode)
-      if (Option.isSome(lastNode) && Array.some(prompts.running, (job) => job.clientId === clientId)) {
-        yield* writer.write(frame("executing", { node: lastNode.value }))
-      }
+      yield* Effect.ensuring(greet(state, writer, clientId), greeted.open)
       const hello = Option.filter(
         Option.flatMap(yield* Effect.option(reader.pull), (chunk) => Array.head(chunk)),
         (message) => Predicate.isString(message)

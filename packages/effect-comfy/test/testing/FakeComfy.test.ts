@@ -497,6 +497,20 @@ const interruptedOnceRunning = Effect.flatMap(busyRunning, (promptId) =>
   Effect.andThen(postJson("/interrupt", { prompt_id: promptId }), endedAs(promptId))
 )
 
+// Reconnects as a running Busy prompt's client while interrupting it, so the
+// greeting races with `execution_interrupted` and the final `status` / `executing`.
+const reconnectedWhileInterrupting = Effect.fnUntraced(function* (clientId: string) {
+  const first = yield* greeted(`?clientId=${clientId}`)
+  const promptId = yield* ComfySchema.randomPromptId
+  yield* postJson("/prompt", { prompt: scenario("Busy"), prompt_id: promptId, client_id: clientId })
+  yield* Stream.runHead(Stream.filter(messagesOf(first.reader), (message) => message.type === "executing"))
+  const [reconnected] = yield* Effect.all(
+    [greeted(`?clientId=${clientId}`), postJson("/interrupt", { prompt_id: promptId })],
+    { concurrency: 2 }
+  )
+  return [reconnected.clientId, yield* endedAs(promptId)] as const
+})
+
 // Every fiber of the fake yields after 16 steps rather than 2048, so that a
 // request can come between the steps of the prompt it runs, as it can when
 // the server is busy. (A lost interrupt was lost here each time.)
@@ -514,6 +528,20 @@ layer(Interleaved, { buildPerTest: true })("FakeComfy interrupt, between the ste
           Array.makeBy(3, () => "interrupted")
         )
       }).pipe(Effect.scoped),
+    { timeout: 30_000 }
+  )
+
+  it.effect(
+    "greets a reconnecting socket before any concurrent prompt broadcasts",
+    () =>
+      Effect.gen(function* () {
+        const ids = ["x-1", "x-2", "x-3"]
+        const results = yield* Effect.forEach(ids, (clientId) => Effect.scoped(reconnectedWhileInterrupting(clientId)))
+        assert.deepStrictEqual(
+          results,
+          Array.map(ids, (clientId) => [clientId, "interrupted"] as const)
+        )
+      }),
     { timeout: 30_000 }
   )
 })
