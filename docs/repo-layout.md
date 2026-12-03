@@ -163,12 +163,17 @@ Why this shape:
   (`effect-comfy`, `cli`), `examples`, `effect-comfy:docs` for the examples in the library's JSDoc
   (`packages/effect-comfy/vitest.docs.config.ts`), and `scripts` for `scripts/**/*.test.ts`.
   `bun run test` runs them all, and `vitest --project effect-comfy` runs one.
-- **Build:** `bun run --filter './packages/*' build`, each package `tsc -b tsconfig.build.json`.
-- **Gate:** `bun run check` stays the one command for the hook and CI. Apps that depend on Effect
-  UI snapshots run in a separate CI job that does not block releases, until Effect UI is on npm.
+- **Build:** `bun run build` runs the `build` of every package and of `apps/cli`, each
+  `tsc -b tsconfig.json` into an emptied `dist/`.
+- **Gate:** `bun run check`, which CI's `check` job runs on Node 24 and `main` requires; the
+  pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
+  CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
+  support, and `main` does not require it. Apps that depend on Effect UI snapshots run in a
+  separate CI job that does not block releases, until Effect UI is on npm.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.
 - **Release:** keep Alchemy. `alchemy.run.ts` loops over non-private workspace packages: `bun pm pack` and
-  `npm publish` of the tarball when npm lacks that version, then one GitHub Release. Version both packages
+  `npm publish` of the tarball when npm lacks that version, each after the packages it depends on
+  (`scripts/publish.ts`), then one GitHub Release. Version both packages
   in lockstep while there are two; switch to Changesets if they start to move independently. Each
   new npm package needs its own trusted-publisher setup on npmjs.com (a step only the owner can
   do).
@@ -235,7 +240,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Code generation (`NodeCodegen`, `comfy codegen`).** Delete
   `packages/effect-comfy/src/graph/NodeCodegen.ts` and its test, `apps/cli/src/commands/codegen.ts`
   and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
-  subcommand in `apps/cli/src/Cli.ts`, its test in `apps/cli/test/Cli.test.ts` and the codegen
+  subcommand in `apps/cli/src/Cli.ts`, its two tests in `apps/cli/test/Cli.test.ts` and the codegen
   lines of the saved node list test there, the
   `NodeCodegen` property in `test/Properties.test.ts`, the generated module among the valid cases
   of `no-invisible-characters` in `scripts/lint/plugin.test.ts`, and the example's row in
@@ -257,8 +262,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 
 ## Trade-offs
 
-- **More files at the root, more moving parts in CI and release**, for a project with one
-  published package today. The split pays off once the binary or the apps exist.
+- **More files at the root, more moving parts in CI and release**, which pay off now that both
+  `effect-comfy` and `effect-comfy-cli` are published from the workspace.
 - **The custom export condition is our own convention**, not Effect's. It exists only because we
   publish with `npm publish`. If we switch to `bun publish` or pnpm, check whether it applies
   `publishConfig.exports` and drop the condition.

@@ -103,7 +103,9 @@ export const generateImage = Effect.fnUntraced(function* (options: {
   yield* fs.makeDirectory(options.outDir, { recursive: true })
   return yield* Effect.forEach(ComfySchema.imagesOf(outputs), (image) =>
     Effect.gen(function* () {
-      const file = path.join(options.outDir, image.filename)
+      // ComfyUI names the file: keep its last part, so a name with a folder
+      // in it (`../x.png`) is still saved in `outDir`.
+      const file = path.join(options.outDir, path.basename(image.filename))
       yield* fs.writeFile(file, yield* comfy("GetImage", image))
       yield* Console.log(`Saved ${file}`)
       return file

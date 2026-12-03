@@ -5,7 +5,8 @@ Rules for anyone (human or agent) changing this repo. `CLAUDE.md` points here.
 ## What this is
 
 `effect-comfy`: a TypeScript client for [ComfyUI](https://github.com/comfyanonymous/ComfyUI),
-built on Effect 4 and published to npm as a single ESM package.
+built on Effect 4 and published to npm as the `effect-comfy` library and `effect-comfy-cli` binary
+(`comfy`).
 
 ## Stack (pinned exactly in the root package.json)
 
