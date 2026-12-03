@@ -79,6 +79,7 @@ the host's disk and runs even when that disk is full. The recorder is `scripts/f
 | `Session.ts`   | Requests and WebSocket transcripts, with timestamps and memory sizes normalized                                   |
 | `Scenarios.ts` | The prompts, the scenarios and the list of requests                                                               |
 | `Record.ts`    | Records everything, in an order that keeps the server's state known, and writes the folder                        |
+| `Check.ts`     | What `--check` compares, and the change it reports for each file                                                  |
 
 ```sh
 bun run fixtures:update               # Docker on this machine
@@ -100,9 +101,10 @@ recording takes a minute or two after the image is built.
 Recording twice writes the same files. The recorder fixes timestamps and memory sizes, sorts what
 ComfyUI sends in set order, and seeds the editor's random ids; `manifest.json` lists every such
 fix. How many progress messages an interrupted prompt gets depends on timing. `--check` therefore
-compares transcripts by their signature (each message type with its keys) and every other file byte
-for byte, against the files the version's folder held before the run: in a fresh checkout, the
-committed recording.
+compares a transcript's messages by their signature (each message type with its keys) and the rest
+of it exactly (the prompts it queued, the requests it made and ComfyUI's answers), and every other
+file byte for byte, against the files the version's folder held before the run: in a fresh
+checkout, the committed recording.
 `.github/workflows/fixtures.yml` runs `--check` on GitHub's runners when the stack, the recorder or
 a recording changes, every week, and by hand. When the check fails, it uploads what it recorded.
 
