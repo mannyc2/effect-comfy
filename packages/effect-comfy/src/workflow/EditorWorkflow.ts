@@ -18,7 +18,8 @@
  *   never sees: the "control after generate" choice after a seed (two
  *   entries after a choice list with one), and the upload button's value
  *   after the required inputs of a class that uploads. A node that saved
- *   `widgets_values_named` is read by name instead. An input of a type the
+ *   `widgets_values_named`, or an object keyed by name in place of the list,
+ *   is read by name instead. An input of a type the
  *   editor draws its own widget for (a bounding box, a color, a curve), which
  *   the class's spec cannot tell from a link, takes the value saved under its
  *   name there.
@@ -1226,10 +1227,20 @@ const byName = (spec: NodeSpec.NodeSpec, values: Readonly<Record<string, unknown
   return Array.getSomes(widgetsOf(widgetLayout(spec, saved), saved))
 }
 
-const decodeLength = Schema.decodeUnknownOption(Schema.Int)
+// The values of an object that holds a list: an entry for each index below its
+// `length`, and nothing else. One keyed by widget name can have a `length`
+// too, a video's frame count, and a count it does not hold values for is
+// not read, so it allocates nothing.
+const listLike = (values: Readonly<Record<string, unknown>>): Option.Option<ReadonlyArray<unknown>> => {
+  const count = Record.size(values) - 1
+  if (!Option.exists(Record.get(values, "length"), (length) => length === count)) {
+    return Option.none()
+  }
+  return count === 0 ? Option.some([]) : Option.all(Array.makeBy(count, (index) => Record.get(values, `${index}`)))
+}
 
 // The saved values in order, or else the object that keys them by widget
-// name. Some custom nodes save an object with numbered keys and a `length`.
+// name, as VideoHelperSuite's nodes save theirs.
 const positional = (
   values: Node["widgets_values"]
 ): Result.Result<ReadonlyArray<unknown>, Readonly<Record<string, unknown>>> => {
@@ -1239,9 +1250,9 @@ const positional = (
   if (isList(values)) {
     return Result.succeed(values)
   }
-  return Option.match(decodeLength(values["length"]), {
+  return Option.match(listLike(values), {
     onNone: () => Result.fail(values),
-    onSome: (length) => Result.succeed(length <= 0 ? [] : Array.makeBy(length, (index) => values[`${index}`]))
+    onSome: (list) => Result.succeed(list)
   })
 }
 

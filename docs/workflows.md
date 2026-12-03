@@ -566,7 +566,9 @@ It needs `NodeSpec`s for every class in the file, and:
    entries the prompt never contains: one after an `INT` or `FLOAT` with `control_after_generate`
    (and after an `INT` named `seed` or `noise_seed`), two after a combo with
    `control_after_generate`, and an `upload` button value after an upload combo (so LoadImage
-   saves `["cat.png", "image"]`). Use `widgets_values_named` when present. An input of a type
+   saves `["cat.png", "image"]`). Use `widgets_values_named` when present. A `widgets_values`
+   object is read by name too, as VideoHelperSuite's nodes save theirs, unless it holds only a
+   list's indices and their `length` (a widget can be called `length`). An input of a type
    the editor draws its own widget for (`BOUNDING_BOX`, `COLOR`, `CURVE`, ...) looks like a link
    in `/object_info`; it takes the value saved under its name in `widgets_values_named`, except
    for the few widgets that send something else (`IMAGECOMPARE` sends `["", ""]`,

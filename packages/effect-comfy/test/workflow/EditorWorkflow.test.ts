@@ -471,6 +471,43 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("reads an object of values by name, a widget called length too, and as a list only when it is one", () =>
+    Effect.gen(function* () {
+      // EmptyHunyuanLatentVideo, as ComfyUI 0.46.4 declares it.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "EmptyHunyuanLatentVideo",
+          output: ["LATENT"],
+          input: {
+            required: {
+              width: ["INT", { default: 848, min: 16, max: 16384, step: 16 }],
+              height: ["INT", { default: 480, min: 16, max: 16384, step: 16 }],
+              length: ["INT", { default: 25, min: 1, max: 16384, step: 4 }],
+              batch_size: ["INT", { default: 1, min: 1, max: 4096 }]
+            }
+          }
+        })
+      )
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          // By name, as VideoHelperSuite's nodes save theirs.
+          { id: 1, type: "EmptyHunyuanLatentVideo", widgets_values: { width: 640, length: 81 } },
+          // A list kept as an object: each index, and their count.
+          { id: 2, type: "EmptyHunyuanLatentVideo", widgets_values: { 0: 640, 1: 360, 2: 33, 3: 2, length: 4 } },
+          // A count the object does not hold the values for is not a list's.
+          { id: 3, type: "EmptyLatentImage", widgets_values: { 0: 640, width: 768, length: 2 ** 40 } }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, {
+        ...(yield* specs),
+        EmptyHunyuanLatentVideo: NodeSpec.fromDefinition("EmptyHunyuanLatentVideo", definition)
+      })
+      assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, length: 81, batch_size: 1 })
+      assert.deepStrictEqual(api["2"]?.inputs, { width: 640, height: 360, length: 33, batch_size: 2 })
+      assert.deepStrictEqual(api["3"]?.inputs, { width: 768, height: 512, batch_size: 1 })
+    })
+  )
+
   it.effect("reads widget values by position when they fit, as the editor does, whatever the names say", () =>
     Effect.gen(function* () {
       const api = yield* convert({
