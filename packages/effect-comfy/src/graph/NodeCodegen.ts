@@ -26,7 +26,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, pipe, Predicate, Record, Schema, String, Tuple } from "effect"
+import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
 import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
@@ -58,13 +58,14 @@ export interface Generated {
 
 const metadataName = "generatedFrom"
 
-// What Codegen takes as an identifier: Codegen.propertyKey writes a name bare
-// exactly when it is one, so its grammar stays Effect's. `__proto__` is one too,
-// which propertyKey writes as `["__proto__"]` and Module.declare still takes.
-// A name with an invisible character in it (a joiner, a Hangul filler, a
-// variation selector) is one to JavaScript, but is not written bare here.
-const isIdentifier = (name: string): boolean =>
-  !hasInvisible(name) && (name === "__proto__" || Codegen.propertyKey(name) === name)
+// Whether the module declares a class under its own name: an identifier that
+// Codegen does not reserve (`delete` is a keyword) and that is not the
+// metadata's. Codegen answers, in a module of its own, so the grammar and the
+// reserved words stay Effect's. A name with an invisible character in it (a
+// joiner, a Hangul filler, a variation selector) is an identifier to
+// JavaScript, but is not written bare here.
+const keepsName = (name: string): boolean =>
+  !hasInvisible(name) && new Codegen.Module([metadataName]).declare(name).name === name
 
 // The name Module.declare is asked for: it keeps an invisible character that
 // may stand in an identifier, so each becomes `_`, as other characters do.
@@ -257,13 +258,7 @@ const fingerprint = (text: string): number => {
 
 const hashOf = (text: string): string => String.padStart(8, "0")((fingerprint(text) >>> 0).toString(16))
 
-// The module declares names in this order, each taking the first free one:
-// identifiers first, so a class whose name is one keeps it and a made-up name
-// never takes another class's real one; then by name.
-const declarationOrder = Order.combine(
-  Order.mapInput(Order.Boolean, (spec: NodeSpec) => !isIdentifier(spec.classType)),
-  Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
-)
+const byName = Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 
 const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
 
@@ -273,7 +268,9 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
  * The module is built with Effect's `Codegen.Module`, which gives each class
  * its export name (made an identifier, with a number added when it is taken
  * or reserved) and the `Graph` import its own (`Graph1` when a class takes
- * `Graph`).
+ * `Graph`). A class whose name is an identifier that is not reserved keeps
+ * it, and no other class is given it: `delete`, a keyword, is exported as
+ * `delete2` when another class is called `delete1`.
  *
  * **Example** (Writing the server's node classes as a module)
  *
@@ -299,7 +296,13 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
   const module = new Codegen.Module()
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
   const metadata = module.declare(metadataName, { exact: true })
-  const nodes = Array.map(Array.sort(Record.values(specs), declarationOrder), (spec) => {
+  // The classes that keep their names are declared first, each by name, so a
+  // name made up for another class (`delete1` for `delete`) is never one a
+  // class really has, which the module would export twice.
+  const [keeping, renaming] = Array.partition(Array.sort(Record.values(specs), byName), (spec) =>
+    keepsName(spec.classType) ? Result.succeed(spec) : Result.fail(spec)
+  )
+  const nodes = Array.map([...keeping, ...renaming], (spec) => {
     const binding = module.declare(declaredName(spec.classType))
     const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
     module.define(binding, [declaration])

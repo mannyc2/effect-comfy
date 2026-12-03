@@ -25,6 +25,27 @@ const spec = (classType: string, fields: Partial<NodeSpec.NodeSpec> = {}): NodeS
 // A module's last declaration as `generate` writes it, with `hashes` as written.
 const declaring = (hashes: string) => `export const generatedFrom = {\n  hashes: ${hashes}\n}\n`
 
+const importFrom = new URL("../../src/graph/index.ts", import.meta.url).href
+
+// Loads a generated module as Node does, with `Graph` from this package: a
+// module that declares or exports a name twice fails here as it would there.
+const load = (source: string) =>
+  Effect.promise(
+    (): Promise<unknown> => import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(source)}`)
+  ).pipe(
+    Effect.flatMap((module) => Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown))(module)),
+    Effect.orDie
+  )
+
+const GeneratedNode = Schema.Struct({ classType: Schema.String })
+
+// The class a module exports under `name`, if any.
+const exportedClass = (exports: Readonly<Record<string, unknown>>, name: string) =>
+  Option.map(
+    Option.flatMap(Record.get(exports, name), (value) => Schema.decodeUnknownOption(GeneratedNode)(value)),
+    (node) => node.classType
+  )
+
 // The generated declaration of one class: the module puts a blank line between them.
 const declarationOf = (source: string, classType: string) =>
   Option.getOrElse(
@@ -128,11 +149,29 @@ describe("NodeCodegen", () => {
     assert.include(
       source,
       `export {
-  delete1 as "delete",
-  Image_Save_pysssss1 as "Image Save|pysssss"
+  Image_Save_pysssss1 as "Image Save|pysssss",
+  delete1 as "delete"
 }`
     )
   })
+
+  it.effect("never gives a class a made-up name that another class really has", () =>
+    Effect.gen(function* () {
+      // `delete` is a keyword and `generatedFrom` names the module's metadata,
+      // so each is declared under a made-up name, which must not be `delete1`
+      // or `generatedFrom1`: other classes are called that, and a module that
+      // exports a name twice does not load.
+      const classTypes = ["delete", "delete1", "generatedFrom", "generatedFrom1", "a b", "a_b", "a_b1", "Graph"]
+      const { source } = NodeCodegen.generate(
+        Record.fromEntries(Array.map(classTypes, (classType) => [classType, spec(classType)])),
+        { importFrom }
+      )
+      const exports = yield* load(source)
+      for (const classType of Array.filter(classTypes, (name) => name !== "generatedFrom")) {
+        assert.deepStrictEqual(exportedClass(exports, classType), Option.some(classType), classType)
+      }
+    })
+  )
 
   it("keeps a class named Graph under its own name, and imports Graph under another", () => {
     const { source } = NodeCodegen.generate({ Graph: spec("Graph") })

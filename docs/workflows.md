@@ -486,10 +486,10 @@ const workflow = Graph.build((graph) => {
   names one. A value shown as a socket (`forceInput`) has no default.
 - **Escape hatch.** `graph.node("Any Class", inputs)` adds a node without generated types and
   returns `.output(slot)`, for a class the generated file doesn't know yet.
-- **Names.** Class names that aren't identifiers (`Image Save|pysssss`), or that clash with
-  another export, are exported under a sanitized name and also by their real name
-  (`Nodes["Image Save|pysssss"]`). Class names are unique in ComfyUI, so a flat namespace is
-  enough. A repeated output name gets its slot (`IMAGE_1`).
+- **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words
+  (`delete`), or clash with another export, are exported under a sanitized name that no class
+  really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
+  in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`).
 - **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
   name, as `"values.value0"`, each a value or an output.
 - **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
