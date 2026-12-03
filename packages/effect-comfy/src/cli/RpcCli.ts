@@ -32,7 +32,9 @@
  *   command die with a `DefinitionError`, which lists them all.
  *
  * The CLI calls procedures through any flat client for the group, so the same
- * commands can run the handlers in-process or talk to a remote host.
+ * commands can run the handlers in-process or talk to a remote host. A
+ * command builds the client when it runs, once its input is checked, so
+ * `--help`, or a command refused for its input, connects nowhere.
  *
  * @since 0.0.0
  */
@@ -51,7 +53,7 @@ import {
   String
 } from "effect"
 import { Tool } from "effect/ai"
-import { Command, Flag } from "effect/cli"
+import { CliError, Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
 import {
@@ -269,8 +271,8 @@ const jsonFlag = (procedure: Procedure): Option.Option<Flag.Flag<Option.Option<s
       )
   })
 
-const procedureCommand = <EH, RH>(
-  call: Call,
+const procedureCommand = <EC, RC, EH, RH>(
+  client: Effect.Effect<Call, EC, RC>,
   procedure: Procedure,
   headers: Effect.Effect<Headers.Input, EH, RH> | undefined,
   definitions: Effect.Effect<void>
@@ -343,6 +345,8 @@ const procedureCommand = <EH, RH>(
       if (confirmed["yes"] === false) {
         return yield* new ConfirmationRequired({ command: name })
       }
+      // Built only now, once the input is known to be sent.
+      const call = yield* client
       const options = headers === undefined ? undefined : { headers: yield* headers }
       return yield* callStream(call, procedure.tag, payload, options).pipe(
         Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
@@ -355,7 +359,7 @@ const procedureCommand = <EH, RH>(
             : Effect.die(error)
         )
       )
-    })
+    }, Effect.scoped)
   )
   return procedure.description === undefined ? command : Command.withDescription(command, procedure.description)
 }
@@ -364,51 +368,23 @@ const procedureCommand = <EH, RH>(
  * @since 0.0.0
  * @category models
  */
-export interface Options<Rpcs extends Rpc.Any, E, EH, RH> {
-  readonly client: RpcClient.RpcClient.Flat<Rpcs, E>
+export interface Options<Rpcs extends Rpc.Any, E, EC, RC, EH, RH> {
+  /**
+   * The client the commands call through. A command builds it when it runs,
+   * once its input is checked, in a scope that closes when the command ends,
+   * so a command that is never run, or `--help`, builds no client.
+   */
+  readonly client: Effect.Effect<RpcClient.RpcClient.Flat<Rpcs, E>, EC, RC>
   /** The procedures that get a subcommand. */
   readonly expose: ReadonlyArray<Rpcs["_tag"]>
   /** Headers sent with every call, such as `authorization` for a remote host. */
   readonly headers?: Effect.Effect<Headers.Input, EH, RH> | undefined
 }
 
-/**
- * One command per procedure in `expose`, calling them through `client`. Use
- * this to put the derived commands beside hand-written ones under one root.
- *
- * **Example** (Putting derived commands beside a hand-written one)
- *
- * ```ts import.meta.vitest
- * import { Array, Effect, Schema } from "effect"
- * import { Command } from "effect/cli"
- * import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
- * import { RpcCli } from "effect-comfy/cli"
- *
- * class Greeter extends RpcGroup.make(
- *   Rpc.make("Greet", { payload: { name: Schema.String }, success: Schema.String })
- * ) {}
- *
- * const names = Effect.gen(function* () {
- *   const client = yield* RpcTest.makeClient(Greeter, { flatten: true })
- *   const derived = RpcCli.subcommands(Greeter, { client, expose: ["Greet"] })
- *   const cli = Command.make("studio").pipe(Command.withSubcommands([Command.make("paint"), ...derived]))
- *   return Array.flatMap(cli.subcommands, (group) => Array.map(group.commands, (command) => command.name))
- * })
- *
- * const handlers = Greeter.toLayer({ Greet: ({ name }) => Effect.succeed(`Hello, ${name}`) })
- *
- * Effect.runSync(names.pipe(Effect.scoped, Effect.provide(handlers))) // => ["paint", "greet"]
- * ```
- *
- * @since 0.0.0
- * @category constructors
- */
-export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
-  group: RpcGroup.RpcGroup<Rpcs>,
-  options: Options<Rpcs, E, EH, RH>
-) => {
-  const call = erase(options.client)
-  const { selected, problems: unknown } = exposed(procedures(group), options.expose)
+// The problems with the names `options` give the CLI, and the procedures
+// that get a command.
+const definitionsOf = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>, expose: ReadonlyArray<string>) => {
+  const { selected, problems: unknown } = exposed(procedures(group), expose)
   // An empty name is reported once, and not again as a clash.
   const [named, unnamed] = Array.partition(selected, (procedure) =>
     String.isEmpty(commandName(procedure)) ? Result.fail(procedure.tag) : Result.succeed(procedure)
@@ -423,19 +399,62 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
       (earlier, later, name) => `"${earlier.tag}" and "${later.tag}" would both be the command ${name}`
     )
   ]
-  // The error type adds the procedure's declared error, checked at runtime.
-  const definitions: Effect.Effect<void> = Array.isArrayNonEmpty(problems)
-    ? Effect.die(new DefinitionError({ problems }))
-    : Effect.void
-  return Array.map(
-    firstOfEachName(selected, (procedure) => commandName(procedure)),
-    (procedure) => procedureCommand(call, procedure, options.headers, definitions)
-  )
+  return {
+    // Run by every command first, so each of them dies with the problems.
+    definitions: Array.isArrayNonEmpty(problems) ? Effect.die(new DefinitionError({ problems })) : Effect.void,
+    commanded: firstOfEachName(selected, (procedure) => commandName(procedure))
+  }
+}
+
+const derive = <Rpcs extends Rpc.Any, E, EC, RC, EH, RH>(
+  options: Options<Rpcs, E, EC, RC, EH, RH>,
+  definitions: Effect.Effect<void>,
+  commanded: ReadonlyArray<Procedure>
+) => {
+  const client = Effect.map(options.client, (flat) => erase(flat))
+  return Array.map(commanded, (procedure) => procedureCommand(client, procedure, options.headers, definitions))
+}
+
+/**
+ * One command per procedure in `expose`, calling them through `client`. Use
+ * this to put the derived commands beside hand-written ones under one root.
+ * A command dies with the `DefinitionError` when it runs, so when no
+ * procedure in `expose` can be a command, there is no command to report it.
+ *
+ * **Example** (Putting derived commands beside a hand-written one)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Schema } from "effect"
+ * import { Command } from "effect/cli"
+ * import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+ * import { RpcCli } from "effect-comfy/cli"
+ *
+ * class Greeter extends RpcGroup.make(
+ *   Rpc.make("Greet", { payload: { name: Schema.String }, success: Schema.String })
+ * ) {}
+ *
+ * const client = RpcTest.makeClient(Greeter, { flatten: true })
+ * const derived = RpcCli.subcommands(Greeter, { client, expose: ["Greet"] })
+ * const cli = Command.make("studio").pipe(Command.withSubcommands([Command.make("paint"), ...derived]))
+ *
+ * Array.flatMap(cli.subcommands, (group) => Array.map(group.commands, (command) => command.name)) // => ["paint", "greet"]
+ * ```
+ *
+ * @since 0.0.0
+ * @category constructors
+ */
+export const subcommands = <Rpcs extends Rpc.Any, E, EC = never, RC = never, EH = never, RH = never>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  options: Options<Rpcs, E, EC, RC, EH, RH>
+) => {
+  const { commanded, definitions } = definitionsOf(group, options.expose)
+  return derive(options, definitions, commanded)
 }
 
 /**
  * Builds a command with one subcommand per procedure in `expose`, calling them
- * through `client`.
+ * through `client`. Run without a subcommand, it shows its help, or dies with
+ * the `DefinitionError` as its subcommands do.
  *
  * **Example** (A command-line program for an RPC group)
  *
@@ -451,9 +470,13 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
  * const Greet = Rpc.make("Greet", { payload: { name: Schema.String }, success: Schema.String })
  * class Greeter extends RpcGroup.make(Greet.annotate(Tool.Readonly, true)) {}
  *
+ * const cli = RpcCli.make(Greeter, {
+ *   name: "greeter",
+ *   client: RpcTest.makeClient(Greeter, { flatten: true }),
+ *   expose: ["Greet"]
+ * })
+ *
  * const program = Effect.gen(function* () {
- *   const client = yield* RpcTest.makeClient(Greeter, { flatten: true })
- *   const cli = RpcCli.make(Greeter, { name: "greeter", client, expose: ["Greet"] })
  *   yield* Command.runWith(cli, { version: "1.0.0" })(["greet", "--name", "Ada"])
  *   return yield* TestConsole.logLines
  * })
@@ -461,19 +484,22 @@ export const subcommands = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
  * const handlers = Greeter.toLayer({ Greet: ({ name }) => Effect.succeed(`Hello, ${name}`) })
  * const Env = Layer.mergeAll(handlers, NodeServices.layer, TestConsole.layer)
  *
- * await Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(Env))) // => ['"Hello, Ada"']
+ * await Effect.runPromise(program.pipe(Effect.provide(Env))) // => ['"Hello, Ada"']
  * ```
  *
  * @since 0.0.0
  * @category constructors
  */
-export const make = <Rpcs extends Rpc.Any, E, EH = never, RH = never>(
+export const make = <Rpcs extends Rpc.Any, E, EC = never, RC = never, EH = never, RH = never>(
   group: RpcGroup.RpcGroup<Rpcs>,
-  options: Options<Rpcs, E, EH, RH> & {
+  options: Options<Rpcs, E, EC, RC, EH, RH> & {
     readonly name: string
     readonly description?: string | undefined
   }
 ) => {
-  const root = Command.make(options.name).pipe(Command.withSubcommands(subcommands(group, options)))
+  const { commanded, definitions } = definitionsOf(group, options.expose)
+  const root = Command.make(options.name, {}, () =>
+    Effect.andThen(definitions, Effect.fail(new CliError.ShowHelp({ commandPath: [options.name], errors: [] })))
+  ).pipe(Command.withSubcommands(derive(options, definitions, commanded)))
   return options.description === undefined ? root : Command.withDescription(root, options.description)
 }

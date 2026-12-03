@@ -14,10 +14,7 @@ const Env = ComfyClient.layerFromConnection.pipe(
   Layer.provideMerge(NodeServices.layer)
 )
 
-const run = (...args: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    yield* Command.runWith(yield* studio, { version: "1.0.0" })(args)
-  })
+const run = (...args: ReadonlyArray<string>) => Command.runWith(studio, { version: "1.0.0" })(args)
 
 // Enough of `get-system-stats`' JSON to check it.
 const SystemStatsLine = Schema.fromJsonString(Schema.Struct({ system: Schema.Struct({ os: Schema.String }) }))

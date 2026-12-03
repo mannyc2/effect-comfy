@@ -27,7 +27,7 @@ import {
 
 const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemStats" | "QueuePrompt" | "Interrupt">) =>
   Effect.gen(function* () {
-    const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, { name: "comfy", client: yield* client, expose })
+    const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, { name: "comfy", client, expose })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
   }).pipe(Effect.scoped)
 
@@ -86,6 +86,26 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     })
   )
 
+  it.effect("builds its client only for a command that sends a call", () =>
+    Effect.gen(function* () {
+      const built = yield* Ref.make(0)
+      const cli = RpcCli.make(ComfyRpcs.ComfyRpcs, {
+        name: "comfy",
+        client: Effect.andThen(
+          Ref.update(built, (count) => count + 1),
+          client
+        ),
+        expose: ["GetSystemStats", "Interrupt"]
+      })
+      const run = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args)
+      yield* run(["--help"])
+      yield* run(["interrupt"]).pipe(Effect.exit)
+      assert.strictEqual(yield* Ref.get(built), 0)
+      yield* run(["get-system-stats"])
+      assert.strictEqual(yield* Ref.get(built), 1)
+    })
+  )
+
   it.effect("only adds subcommands for the exposed procedures", () =>
     Effect.gen(function* () {
       yield* runCli(["--help"], ["GetSystemStats"])
@@ -102,7 +122,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     Effect.gen(function* () {
       const cli = RpcCli.make(Guarded, {
         name: "comfy",
-        client: yield* guardedClient,
+        client: guardedClient,
         expose: ["GetSystemStats"],
         headers: Effect.succeed(authorization)
       })
@@ -114,7 +134,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 
   it.effect("prints an error from the server's middleware like a declared one", () =>
     Effect.gen(function* () {
-      const cli = RpcCli.make(Guarded, { name: "comfy", client: yield* guardedClient, expose: ["GetSystemStats"] })
+      const cli = RpcCli.make(Guarded, { name: "comfy", client: guardedClient, expose: ["GetSystemStats"] })
       const error = yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"]).pipe(Effect.flip)
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const [line] = yield* TestConsole.errorLines
@@ -162,7 +182,7 @@ layer(
     Effect.gen(function* () {
       const cli = RpcCli.make(HelpRpcs, {
         name: "show",
-        client: yield* RpcTest.makeClient(HelpRpcs, { flatten: true }),
+        client: RpcTest.makeClient(HelpRpcs, { flatten: true }),
         expose: ["Show"]
       })
       const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
@@ -172,11 +192,26 @@ layer(
     }).pipe(Effect.scoped)
   )
 
+  it.effect("dies with the DefinitionError when run without a command, though no procedure became one", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(UnusableRpcs, {
+        name: "models",
+        client: RpcTest.makeClient(UnusableRpcs, { flatten: true }),
+        expose: ["_", "."]
+      })
+      const exit = yield* Command.runWith(cli, { version: "0.0.0" })([]).pipe(Effect.exit)
+      assert.deepStrictEqual(definitionError(exit).problems, [
+        '"_" would be a command with an empty name',
+        '"." would be a command with an empty name'
+      ])
+    })
+  )
+
   it.effect("reports empty and repeated names in its DefinitionError, not the Effect CLI's own error", () =>
     Effect.gen(function* () {
       const cli = RpcCli.make(UnusableRpcs, {
         name: "models",
-        client: yield* RpcTest.makeClient(UnusableRpcs, { flatten: true }),
+        client: RpcTest.makeClient(UnusableRpcs, { flatten: true }),
         expose: ["_", ".", "models.list", "models_list", "Show"]
       })
       const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
@@ -213,7 +248,7 @@ const shapes = (args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const cli = RpcCli.make(ShapeRpcs, {
       name: "shapes",
-      client: yield* RpcTest.makeClient(ShapeRpcs, { flatten: true }),
+      client: RpcTest.makeClient(ShapeRpcs, { flatten: true }),
       expose: ["Plot", "Shout"]
     })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
@@ -241,7 +276,7 @@ layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { bu
 layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("streaming procedures", (it) => {
   it.effect("print one line per element in the CLI", () =>
     Effect.gen(function* () {
-      const cli = RpcCli.make(CountRpcs, { name: "count", client: yield* countClient, expose: ["Count"] })
+      const cli = RpcCli.make(CountRpcs, { name: "count", client: countClient, expose: ["Count"] })
       yield* Command.runWith(cli, { version: "0.0.0" })(["count", "--to", "3"])
       assert.deepStrictEqual(yield* TestConsole.logLines, ["1", "2", "3"])
     }).pipe(Effect.scoped)

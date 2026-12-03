@@ -405,7 +405,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   alone. A reserved flag (`json`, `help`, `version`, `wizard`, `completions`,
   `log-level`), two fields with one flag, two procedures with one command name, or an `expose`
   entry the group lacks make every command die with a `DefinitionError`. `ProcedureFailed` sets
-  `Runtime.errorReported` to `false`. `headers` runs before every call. `RpcCli.subcommands` gives
+  `Runtime.errorReported` to `false`. `client` is an effect, as `RpcMcp.layer`'s is: a command
+  builds the client when it runs, once its input is checked, so `--help` or a refused command
+  connects nowhere. `headers` runs before every call. `RpcCli.subcommands` gives
   the same commands without a root, to sit beside hand-written ones. An error from the server's
   middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP).
 - `src/mcp/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in

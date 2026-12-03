@@ -103,7 +103,7 @@ behind a host. A host that cannot be reached is `ComfyUnreachable`, and a refuse
 `ErrorStatus` 401. A `Run` whose connection to the host drops is treated as one whose ComfyUI
 stopped answering: its prompt is left running when the caller has its id. The client also drives
 the adapters:
-`RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose })` and
+`RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })` and
 `RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.

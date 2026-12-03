@@ -210,19 +210,20 @@ export interface Options<E> {
 export const run =
   <E>(options: Options<E>) =>
   (args: ReadonlyArray<string>): Effect.Effect<void, Failure<E>, Requirements> =>
-    Effect.flatMap(Effect.service(ComfyClient.ComfyClient), (client) =>
-      Command.runWith(
-        Command.make("comfy").pipe(
-          Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
-          Command.withSubcommands([
-            ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
-            runCommand,
-            mcp({ version: options.version, tools }),
-            Serve.serve(options.server),
-            codegen,
-            convert
-          ])
-        ),
-        { version: options.version }
-      )(args)
-    )
+    Command.runWith(
+      Command.make("comfy").pipe(
+        Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
+        Command.withSubcommands([
+          ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, {
+            client: Effect.service(ComfyClient.ComfyClient),
+            expose: commands
+          }),
+          runCommand,
+          mcp({ version: options.version, tools }),
+          Serve.serve(options.server),
+          codegen,
+          convert
+        ])
+      ),
+      { version: options.version }
+    )(args)
