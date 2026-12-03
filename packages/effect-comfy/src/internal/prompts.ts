@@ -175,15 +175,20 @@ const entryOf = (place: Place): QueueEntry =>
 const wasInterrupted = (place: Place): boolean =>
   Place.$is("Finished")(place) && HistoryEntry.guards.Interrupted(place.entry)
 
-// What a reaction asks for: the steps to emit, after a check if need be. A
-// recheck is done for the whole batch, after every reaction.
-const perform = (reaction: Reaction, check: Effect.Effect<ReadonlyArray<Step>, ComfyRequestError | PromptNotFound>) =>
-  Reaction.$match(reaction, {
-    Emit: ({ step }) => Effect.succeed<ReadonlyArray<Step>>([step]),
-    Skip: () => Effect.succeed<ReadonlyArray<Step>>([]),
-    ReadHistory: () => check,
-    Recheck: () => Effect.succeed<ReadonlyArray<Step>>([])
-  })
+// The steps a batch's reactions emit, stopping at the first step that ends
+// the prompt.
+const emittedSteps = (reactions: ReadonlyArray<Reaction>): ReadonlyArray<Step> => {
+  const steps: Array<Step> = []
+  for (const reaction of reactions) {
+    if (Reaction.$is("Emit")(reaction)) {
+      steps.push(reaction.step)
+      if (isLast(reaction.step)) {
+        break
+      }
+    }
+  }
+  return steps
+}
 
 // The steps of events that came before a prompt's end was found: their end,
 // and any check they ask for, give way to the end already found.
@@ -420,24 +425,18 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const reactTo = Effect.fnUntraced(function* (batch: ReadonlyArray<ServerEvent>) {
             yield* checks.hear
             const reactions = Array.map(batch, (event) => react(prompt, event))
-            // Once a step ends the prompt, the rest of the batch asks for
-            // nothing: a check it asked for (ComfyUI sends `executing` with no
-            // node after an error) could only fail the stream in its place.
-            const steps = yield* Effect.reduce(
-              reactions,
-              (): ReadonlyArray<Step> => [],
-              (done, reaction) =>
-                Array.some(done, (step) => isLast(step))
-                  ? Effect.succeed(done)
-                  : Effect.map(perform(reaction, check), (more) => Array.appendAll(done, more))
-            )
+            // Emit every step in the batch first, stopping at the first that
+            // ends the prompt. Any check the batch asked for (`executing` with
+            // no node, a reconnect, or a status change) runs at most once after
+            // them, and never once a step already ended the prompt.
+            const steps = emittedSteps(reactions)
             if (Array.isReadonlyArrayNonEmpty(steps)) {
               yield* postpone
             }
-            const rechecks =
-              Array.some(reactions, (reaction) => Reaction.$is("Recheck")(reaction)) &&
+            const needsCheck =
+              Array.some(reactions, (reaction) => Reaction.$is("Check")(reaction)) &&
               !Array.some(steps, (step) => isLast(step))
-            return rechecks ? Array.appendAll(steps, yield* check) : steps
+            return needsCheck ? Array.appendAll(steps, yield* check) : steps
           })
 
           // The events that came before the check is due, or by then.

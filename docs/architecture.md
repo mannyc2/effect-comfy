@@ -222,9 +222,10 @@ How the handlers do it:
   queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again.
 - Events are read in batches, through a `Queue` (`Stream.toQueue`): a take that times out
   consumes nothing, where one from the `PubSub` subscription would lose what it had taken.
-  `executing` with no node (the end of a prompt) leads to a `/history/{id}` check. A reconnect,
-  and, for prompts another client queued, a `status` message, lead to one check after the rest of
-  their batch, which is how `WatchPrompt` learns that a prompt it cannot see the events of has
+  `executing` with no node (the end of a prompt), a reconnect, and, for prompts another client
+  queued, a `status` message each ask for a `/history/{id}` check: the batch emits every event
+  first (stopping at any error or interrupt) and then runs at most one check if the prompt has not
+  already ended, which is how `WatchPrompt` learns that a prompt it cannot see the events of has
   finished. A stream that goes `checkAfter` (5 s) without news of its prompt (a step, or a check)
   checks as well, so a prompt still ends while the socket is down, or while it is busy with other
   prompts. A check reads the history, then the queue, then the history again: a prompt in neither
