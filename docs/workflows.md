@@ -274,7 +274,11 @@ either the template or **one** error listing **every** problem, so a broken temp
 one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
-- an input name the class doesn't declare (the silent-drop case);
+- an input name the class doesn't declare (the silent-drop case), except the inputs the editor
+  gives some classes itself and sends: the 3D view of `Preview3D` and `SaveGLB`, and a
+  CustomCombo's `index` and `option1`, `option2`, ... (`internal/editorInputs.ts`, which the
+  converter reads too). A template carries them as they are. A CustomCombo's `choice` is not
+  settable either: the editor works its `index` out from it when it queues;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this

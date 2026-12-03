@@ -512,6 +512,103 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("makes a template of the inputs the editor gives a class itself, and carries them through", () =>
+    Effect.gen(function* () {
+      // SaveGLB and CustomCombo as ComfyUI 0.46.4 declares them, and a mesh to save.
+      const saveGlb = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "SaveGLB",
+          output: [],
+          output_node: true,
+          input: { required: { mesh: ["MESH,FILE_3D"], filename_prefix: ["STRING", { default: "3d/ComfyUI" }] } }
+        })
+      )
+      const classes = {
+        Mesh: yield* classOf("Mesh", { required: { file: ["STRING", {}] } }, ["MESH"]),
+        CustomCombo: yield* classOf("CustomCombo", {
+          required: { choice: ["COMBO", { multiselect: false, options: [] }] }
+        }),
+        SaveGLB: NodeSpec.fromDefinition("SaveGLB", saveGlb)
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "Mesh", outputs: [{ name: "MESH", type: "MESH", links: [1] }], widgets_values: ["toy.glb"] },
+          {
+            id: 2,
+            type: "CustomCombo",
+            outputs: [{ name: "STRING", type: "STRING", links: [2] }],
+            widgets_values: ["Turbo", 0, "Quality", "Turbo", ""]
+          },
+          {
+            id: 3,
+            type: "SaveGLB",
+            inputs: [
+              { name: "mesh", type: "MESH", link: 1 },
+              { name: "filename_prefix", type: "STRING", widget: { name: "filename_prefix" }, link: 2 }
+            ],
+            widgets_values: ["3d/out", ""]
+          }
+        ],
+        links: [
+          [1, 1, 0, 3, 0, "MESH"],
+          [2, 2, 0, 3, 1, "STRING"]
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      const given = { choice: "Turbo", index: 1, option1: "Quality", option2: "Turbo", option3: "" }
+      assert.deepStrictEqual(api["2"]?.inputs, given)
+      assert.deepStrictEqual(api["3"]?.inputs, { mesh: ["1", 0], filename_prefix: ["2", 0], image: "" })
+      // None of them is a parameter, nor is the choice the editor works the index out from.
+      const template = yield* Template.make(api, classes)
+      assert.deepStrictEqual(
+        Array.map(template.parameters, (parameter) => parameter.address),
+        ["1.file"]
+      )
+      const applied = yield* Template.apply(template, { "1.file": "other.glb" })
+      assert.deepStrictEqual(applied["1"]?.inputs, { file: "other.glb" })
+      assert.deepStrictEqual(applied["2"]?.inputs, given)
+      assert.deepStrictEqual(applied["3"]?.inputs, api["3"]?.inputs)
+      const refused = yield* Effect.flip(Template.apply(template, { "2.choice": "Quality", "2.index": 0 }))
+      assert.deepStrictEqual(refused.problems, [
+        Template.Problem.cases.NotSettable.make({
+          name: "2.choice",
+          address: "2.choice",
+          reason: "the editor works out the node's index from it when it queues, which a template cannot do yet"
+        }),
+        Template.Problem.cases.NotSettable.make({
+          name: "2.index",
+          address: "2.index",
+          reason: "the editor gives the node this input and its value itself"
+        })
+      ])
+    })
+  )
+
+  it.effect("still refuses a misspelled input of a class the editor gives inputs of its own", () =>
+    Effect.gen(function* () {
+      const classes = {
+        CustomCombo: yield* classOf("CustomCombo", {
+          required: { choice: ["COMBO", { multiselect: false, options: [] }] }
+        }),
+        SaveGLB: yield* classOf("SaveGLB", { required: { mesh: ["MESH"], filename_prefix: ["STRING", {}] } })
+      }
+      const failure = yield* Effect.flip(
+        Template.make(
+          {
+            "2": { class_type: "CustomCombo", inputs: { choice: "a", indx: 0, option0: "a", option1: "a" } },
+            "3": { class_type: "SaveGLB", inputs: { filename_prefix: "3d/out", imag: "" } }
+          },
+          classes
+        )
+      )
+      assert.deepStrictEqual(failure.problems, [
+        Template.Problem.cases.UnknownInput.make({ node: "2", classType: "CustomCombo", input: "indx" }),
+        Template.Problem.cases.UnknownInput.make({ node: "2", classType: "CustomCombo", input: "option0" }),
+        Template.Problem.cases.UnknownInput.make({ node: "3", classType: "SaveGLB", input: "imag" })
+      ])
+    })
+  )
+
   it.effect("sends no recording for RecordAudio, as the editor does for a workflow it opens", () =>
     Effect.gen(function* () {
       // RecordAudio, as ComfyUI 0.46.4 declares it: its recording and record button.

@@ -89,6 +89,7 @@ import {
   String
 } from "effect"
 import type { ApiNode } from "./ApiWorkflow.ts"
+import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 import * as Template from "./Template.ts"
@@ -1357,7 +1358,7 @@ const valueOf = (widgets: ReadonlyArray<Widget>, name: string): Option.Option<un
 
 // CustomCombo's options (`customWidgets.ts`): `option1`, `option2`, ...
 const comboOption = (index: number): NodeSpec.InputSlot => ({
-  name: `option${index + 1}`,
+  name: EditorInputs.customComboOption(index),
   required: false,
   forceInput: false,
   spec: NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false })
@@ -1376,7 +1377,7 @@ const comboIndex = (sent: Readonly<Record<string, unknown>>, widgets: ReadonlyAr
       onSome: (choice) =>
         Option.getOrElse(
           Array.findFirstIndex(
-            Array.filter(widgets, ([slot]) => String.startsWith("option")(slot.name)),
+            Array.filter(widgets, ([slot]) => EditorInputs.isCustomComboOption(slot.name)),
             ([, option]) => option === choice
           ),
           () => -1
@@ -1386,8 +1387,14 @@ const comboIndex = (sent: Readonly<Record<string, unknown>>, widgets: ReadonlyAr
 
 // What the editor's own extensions draw for inputs of some of ComfyUI's
 // classes, in place of their type's widget. An input a class lacks is added
-// after its inputs, as `input_order` does not list it.
-const classWidgets: Readonly<Record<string, Readonly<Record<string, Drawn>>>> = {
+// after its inputs, as `input_order` does not list it. The inputs are
+// `EditorInputs.classWidgets`', which `Template.make` takes for the same
+// reason: a widget missing from either does not compile.
+const classWidgets: {
+  readonly [Class in keyof typeof EditorInputs.classWidgets]: Readonly<
+    Record<(typeof EditorInputs.classWidgets)[Class][number], Drawn>
+  >
+} = {
   // Load3D's viewer: its upload, extra resources and clear buttons, then the
   // scene, which the editor renders and uploads when it queues (load3d.ts).
   Load3D: {
@@ -1399,6 +1406,8 @@ const classWidgets: Readonly<Record<string, Readonly<Record<string, Drawn>>>> = 
   // Followed by its options, `comboOptions`.
   CustomCombo: { index: { saves: 1, sends: Sends.Computed({ value: (sent, widgets) => comboIndex(sent, widgets) }) } }
 }
+
+const widgetsByClass: Readonly<Record<string, Readonly<Record<string, Drawn>>>> = classWidgets
 
 // The type a spec names.
 const specType = (spec: NodeSpec.InputSpec): string =>
@@ -1450,7 +1459,7 @@ const drawnAs = (slot: NodeSpec.InputSlot): Option.Option<Drawn> => {
 // widgets for some of them.
 const drawnIn = (spec: NodeSpec.NodeSpec): ((slot: NodeSpec.InputSlot) => Option.Option<Drawn>) => {
   const patched = Option.getOrElse(
-    Record.get(classWidgets, spec.classType),
+    Record.get(widgetsByClass, spec.classType),
     (): Readonly<Record<string, Drawn>> => ({})
   )
   return (slot) => Option.orElse(Record.get(patched, slot.name), () => drawnAs(slot))
@@ -1471,7 +1480,7 @@ const addsUploadButton = (slot: NodeSpec.InputSlot): boolean =>
 // does not list: a 3D preview, and an upload button.
 const addedWidgets = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [name: string, drawn: Drawn]> => [
   ...Array.filter(
-    Record.toEntries(Option.getOrElse(Record.get(classWidgets, spec.classType), () => ({}))),
+    Record.toEntries(Option.getOrElse(Record.get(widgetsByClass, spec.classType), () => ({}))),
     ([name]) => !Array.some(spec.inputs, (slot) => slot.name === name)
   ),
   ...(Array.some(spec.inputs, (slot) => addsUploadButton(slot)) ? [["upload", unsent(1)] as const] : [])
