@@ -25,6 +25,7 @@ import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Closest from "./internal/closest.ts"
 import * as DecimalText from "./internal/decimalText.ts"
+import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
 
@@ -248,15 +249,18 @@ const MAX_LISTED_CHOICES = 10
  * - `BadSettings`: the settings a saved workflow carries are not readable.
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node).
- * - `UnknownInput`: the node sets an input its class does not declare.
+ * - `UnknownInput`: the node sets an input its class does not declare, other
+ *   than one the editor gives the class itself and sends (SaveGLB's 3D view,
+ *   CustomCombo's index and options), which a template carries as it is.
  * - `MissingSource`: an input is linked to a node the workflow does not have.
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownName`: a name matches no input; `closest` holds the names nearest
  *   to it.
  * - `AmbiguousName`: a name matches several inputs, listed in `candidates`.
  * - `NotSettable`: the input is connected to another node, takes a
- *   connection rather than a value, or is a DynamicCombo, whose option a
- *   template cannot switch yet.
+ *   connection rather than a value, is a DynamicCombo, whose option a
+ *   template cannot switch yet, or is one the editor gives the class itself,
+ *   or works another out from (CustomCombo's choice, which its index follows).
  * - `BadValue`: the value fails the input's checks. For text given to an `Int`
  *   or `Float`, the message says why it reads as no number: `Expected a
  *   decimal number, got "0x10"`.
@@ -467,10 +471,12 @@ const titledName = (title: string, input: string): string => `${title}.${input}`
 const titleOf = (apiNode: ApiNode): string | undefined => apiNode._meta?.title
 
 // An input the workflow sets but its class does not declare. A class with a
-// dynamic input accepts the dotted names that input expands into.
+// dynamic input accepts the dotted names that input expands into, and the
+// editor gives some classes inputs of their own, which it sends.
 const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
   !Array.some(spec.inputs, (slot) => slot.name === input) &&
   !Array.contains(spec.hidden, input) &&
+  !EditorInputs.givenByEditor(spec.classType, input) &&
   !Array.some(
     spec.inputs,
     (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(`${slot.name}.`)(input)
@@ -611,6 +617,10 @@ const resolve = (
           onSome: (node) => node.inputs
         })
         const value = inputs[target.input]
+        const classType = Option.match(Record.get(workflow, target.node), {
+          onNone: () => "",
+          onSome: (node) => node.class_type
+        })
         return Result.fail(
           Problem.cases.NotSettable.make({
             name,
@@ -619,7 +629,14 @@ const resolve = (
               ? `it is connected to node ${value[0]}`
               : choosesInputs(inputs, target.input)
                 ? "it chooses which other inputs the node has, which a template cannot change yet"
-                : "it takes a connection, not a value"
+                : Option.match(EditorInputs.workedOutFrom(classType, target.input), {
+                    onSome: (other) =>
+                      `the editor works out the node's ${other} from it when it queues, which a template cannot do yet`,
+                    onNone: () =>
+                      EditorInputs.givenByEditor(classType, target.input)
+                        ? "the editor gives the node this input and its value itself"
+                        : "it takes a connection, not a value"
+                  })
           })
         )
       }
@@ -643,8 +660,14 @@ const parametersOf = (
     parameters: Array.filterMap(spec.inputs, (slot) => {
       const value = apiNode.inputs[slot.name]
       // A DynamicCombo stays unsettable: switching its option would leave the
-      // old option's inputs in the prompt and add none of the new one's.
-      if (!NodeSpec.takesValue(slot.spec) || NodeSpec.InputSpec.guards.Dynamic(slot.spec) || Array.isArray(value)) {
+      // old option's inputs in the prompt and add none of the new one's. So
+      // does an input the editor works another out from, which would go stale.
+      if (
+        !NodeSpec.takesValue(slot.spec) ||
+        NodeSpec.InputSpec.guards.Dynamic(slot.spec) ||
+        Array.isArray(value) ||
+        Option.isSome(EditorInputs.workedOutFrom(apiNode.class_type, slot.name))
+      ) {
         return Result.failVoid
       }
       return Result.succeed<Parameter>({
