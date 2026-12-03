@@ -1,7 +1,7 @@
 /**
- * The versions the docs name, checked against the ones the package files pin,
- * so a bump that forgets a doc fails the gate instead of misleading the next
- * reader.
+ * The versions the docs and CI name, checked against the ones the package
+ * files pin, so a bump that forgets a doc fails the gate instead of
+ * misleading the next reader.
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
@@ -86,6 +86,9 @@ layer(NodeServices.layer)("docs", (it) => {
       const readme = yield* read("README.md")
       assert.include(readme, `Bun](https://bun.sh) ${bun} or newer`)
       assert.include(readme, `Node ${String.replace(/\.0$/, "")(node)} or newer`)
+      // CI runs the tests on the oldest Node the packages support.
+      assert.include(yield* read(".github/workflows/ci.yml"), `node-version: ${node}\n`)
+      assert.include(agents, `on Node ${node}, the oldest`)
     })
   )
 })

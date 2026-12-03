@@ -24,8 +24,9 @@ built on Effect 4 and published to npm as a single ESM package.
 | Bun                               | 1.4.5             | Package manager and script runner                             |
 
 Node: the published packages support Node `>=22.19`. Development uses Bun; tsc, oxlint and vitest
-still run on Node underneath, and CI uses Node 24 (`.nvmrc`) so `npm publish` can use trusted
-publishing.
+still run on Node underneath, and CI's `check` uses Node 24 (`.nvmrc`) so `npm publish` can use
+trusted publishing. CI's `node-22` job runs the tests and `check:dist` on Node 22.19.0, the oldest
+the packages support.
 
 ## Commands
 

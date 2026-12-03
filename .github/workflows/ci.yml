@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # The gate: alchemy.repo.ts makes `main` require this job by its name.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -21,3 +22,21 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run check
+
+  # The published packages support Node from 22.19.0 (`engines`), while the
+  # gate runs on .nvmrc's Node 24, which npm's trusted publishing needs. This
+  # runs the tests, and the packed packages, on the oldest Node they support.
+  node-22:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+      - run: bun run build
+      - run: bun run check:dist
