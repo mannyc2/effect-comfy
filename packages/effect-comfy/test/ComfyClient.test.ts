@@ -1524,11 +1524,39 @@ const lastPrompt = Effect.flatMap(posted("/prompt"), (bodies) =>
 
 const inline = (source: ApiWorkflow.ApiWorkflow) => ComfySchema.TemplateSource.cases.Inline.make({ workflow: source })
 
+// `http` with LoadImage listing the images `images` holds when it is asked,
+// and `asked` counting how often it is.
+const listing = (
+  images: MutableRef.MutableRef<ReadonlyArray<string>>,
+  asked: MutableRef.MutableRef<number>,
+  http: HttpClient.HttpClient
+): HttpClient.HttpClient =>
+  HttpClient.make((request) =>
+    new URL(request.url).pathname === "/object_info/LoadImage"
+      ? Effect.sync(() => {
+          MutableRef.update(asked, (times) => times + 1)
+          const LoadImage = {
+            name: "LoadImage",
+            display_name: "Load Image",
+            category: "image",
+            python_module: "nodes",
+            output_node: false,
+            input: { required: { image: [MutableRef.get(images), { image_upload: true }] } },
+            input_order: { required: ["image"] },
+            output: ["IMAGE", "MASK"],
+            output_is_list: [false, false],
+            output_name: ["IMAGE", "MASK"]
+          }
+          return HttpClientResponse.fromWeb(request, Response.json({ LoadImage }))
+        })
+      : http.execute(request)
+  )
+
 const problemsOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.map(Effect.flip(effect), (error) => expectError(Template.TemplateInvalid, error).problems)
 
 layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
-  it.effect("lists the parameters and outputs, fetching each class once until the socket reconnects", () =>
+  it.effect("lists the parameters and outputs, fetching each class once a minute, and again after a reconnect", () =>
     Effect.gen(function* () {
       const comfy = yield* client
       const { classRequests } = yield* FakeComfy.Fake
@@ -1538,9 +1566,13 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
       assert.strictEqual((yield* Ref.get(classRequests)).length, 6)
 
-      yield* (yield* ComfyConnection.ComfyConnection).events
+      yield* TestClock.adjust("1 minute")
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
       assert.strictEqual((yield* Ref.get(classRequests)).length, 12)
+
+      yield* (yield* ComfyConnection.ComfyConnection).events
+      yield* comfy("DescribeTemplate", { source: inline(txt2img) })
+      assert.strictEqual((yield* Ref.get(classRequests)).length, 18)
     }).pipe(Effect.scoped)
   )
 
@@ -1647,6 +1679,53 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
         ["1.image"]
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks a value the kept classes lack once more, against the classes the server has now", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const images = MutableRef.make<ReadonlyArray<string>>(["cat.png"])
+      const asked = MutableRef.make(0)
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provideMerge(
+            ComfyConnection.layer({ baseUrl }).pipe(
+              Layer.provide(Layer.succeed(HttpClient.HttpClient, listing(images, asked, yield* HttpClient.HttpClient)))
+            )
+          )
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      // Connected first, so that the run's socket is no reconnect that drops
+      // the kept classes.
+      yield* Context.get(context, ComfyConnection.ComfyConnection).events
+      yield* comfy("DescribeTemplate", { source: inline(upscale) })
+      // Images are uploaded, through another client say, while the server runs.
+      MutableRef.set(images, ["cat.png", "dog.png"])
+      const elsewhere = {
+        ...upscale,
+        "1": { class_type: "LoadImage", inputs: { image: "dog.png" }, _meta: { title: "Photo" } }
+      }
+      yield* comfy("DescribeTemplate", { source: inline(elsewhere) })
+      assert.strictEqual(MutableRef.get(asked), 2)
+      MutableRef.set(images, ["cat.png", "dog.png", "bird.png"])
+      const events = yield* Stream.runCollect(
+        comfy("RunTemplate", { source: inline(upscale), params: { "Photo.image": "bird.png" } })
+      )
+      assert.strictEqual(tags(events).at(-1), "Succeeded")
+      assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "bird.png")
+      assert.strictEqual(MutableRef.get(asked), 3)
+
+      // An image the server does not have either is refused after one more look.
+      const problems = yield* problemsOf(
+        Stream.runDrain(comfy("RunTemplate", { source: inline(upscale), params: { "Photo.image": "fish.png" } }))
+      )
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.value),
+        ["fish.png"]
+      )
+      assert.strictEqual(MutableRef.get(asked), 4)
     }).pipe(Effect.scoped)
   )
 
