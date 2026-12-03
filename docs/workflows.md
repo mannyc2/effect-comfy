@@ -87,8 +87,12 @@ An input spec is `[TYPE]` or `[TYPE, options]`:
 | `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
 
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
-`display_name`. Hidden inputs are strings in V1 (`"prompt": "PROMPT"`) and one-element arrays in
-V3.
+`display_name`. `widgetType` names the widget the editor draws when it is not the type's own: the
+`FLOAT` widget for a `FLOAT,INT`, or one of the editor's own for a `STRING` (`PAINTER`,
+`CAMERA_ANGLE_VIEW`), which still sends a string. `socketless` means a widget with no socket. The
+editor draws its own widgets for types such as `COLOR`, `CURVE` or `BOUNDING_BOX`, which look like
+link types, so their `default` is the widget's. Hidden inputs are strings in V1
+(`"prompt": "PROMPT"`) and one-element arrays in V3.
 
 There is no version, hash or ETag on `/object_info`. `/system_stats` gives `comfyui_version`,
 but custom nodes change definitions without changing it. Combo lists also include the server's
@@ -139,7 +143,8 @@ decoder from `/object_info` to a normalized form, used by all three:
 ```ts
 // packages/effect-comfy/src/workflow/NodeSpec.ts (sketch)
 export type InputSpec =
-  | { readonly _tag: "Link"; readonly types: ReadonlyArray<string> } // "*" for any
+  // "*" for any; `default`: what the editor's own widget for the type starts at (`COLOR`)
+  | { readonly _tag: "Link"; readonly types: ReadonlyArray<string>; readonly default?: unknown }
   | {
       readonly _tag: "Int"
       readonly min?: number
@@ -565,19 +570,27 @@ EditorWorkflow.toApi(editor, specs): Effect<ApiWorkflow, ConversionFailed>
 
 It needs `NodeSpec`s for every class in the file, and:
 
-1. **Widget order.** Widgets are the inputs that have a widget type and no `forceInput`, in
-   `input_order` order (required, then optional). `widgets_values` follows that order, with extra
-   entries the prompt never contains: one after an `INT` or `FLOAT` with `control_after_generate`
-   (and after an `INT` named `seed` or `noise_seed`), two after a combo with
-   `control_after_generate`, and an `upload` button value after the required inputs when one of
-   them is a combo that uploads an image or a video, or is an `audio` that uploads audio (so LoadImage
-   saves `["cat.png", "image"]`). Use `widgets_values_named` when present. A `widgets_values`
-   object is read by name too, as VideoHelperSuite's nodes save theirs, unless it holds only a
-   list's indices and their `length` (a widget can be called `length`). An input of a type
-   the editor draws its own widget for (`BOUNDING_BOX`, `COLOR`, `CURVE`, ...) looks like a link
-   in `/object_info`; it takes the value saved under its name in `widgets_values_named`, except
-   for the few widgets that send something else (`IMAGECOMPARE` sends `["", ""]`,
-   `CAMERA_ANGLE_VIEW` sends nothing).
+1. **Widget order.** Widgets are the inputs that have a widget and no `forceInput`, in
+   `input_order` order (required, then optional). The editor finds an input's widget by its
+   `widgetType`, else its type: the value types' own, or one of the editor's for its own types
+   (`COLOR`, `CURVE`, `PAINTER`, `BOUNDING_BOX`, ...), which look like links in `/object_info`.
+   A `socketless` input of a type it does not know is taken to be a widget too. `widgets_values`
+   follows that order, with extra entries the prompt never contains: one after an `INT` or
+   `FLOAT` with `control_after_generate` (and after an `INT` named `seed` or `noise_seed`), two
+   after a combo with `control_after_generate`, a bounding box's four fields after it, and none
+   for widgets that only show something (`IMAGECOMPARE`, `RESOLUTION_PREVIEW`). Some widgets send
+   something other than what they hold: `IMAGECOMPARE` sends `["", ""]`, `CAMERA_ANGLE_VIEW` and
+   the upload buttons nothing, a 3D view `""`, and a recording (`AUDIO_RECORD`) `""`, since a
+   saved workflow holds none. After all the class's inputs come the widgets the editor's
+   extensions add, which `input_order` does not list: an `upload` button when a required input is
+   a combo that uploads an image or a video, or is an `audio` that uploads audio (so LoadImage
+   saves `["cat.png", "image"]`), the 3D view of `Preview3D` and `SaveGLB`, and a CustomCombo's
+   index and options. Like the editor, the converter skips saved values past the widgets of one of
+   ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
+   skips only `null`s, since its script can add widgets that hold values before others. Use
+   `widgets_values_named` when the positions do not fit, or when there is no list. A
+   `widgets_values` object is read by name too, as VideoHelperSuite's nodes save theirs, unless it
+   holds only a list's indices and their `length` (a widget can be called `length`).
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
    when it serializes.
@@ -604,7 +617,7 @@ Not supported in the first version, each reported by name:
 - legacy group nodes (`extra.groupNodes`): the editor converts them to subgraphs on load, so
   opening and saving the workflow fixes it;
 - values the editor computes at queue time: `{a|b}` choices in `dynamicPrompts` strings,
-  `%date%` in `filename_prefix`, and widgets with custom serialization (3D, webcam).
+  `%date%` in `filename_prefix`, Load3D's render of its 3D viewer, and WebcamCapture's picture.
 
 **Virtual node handlers.** A handler says how one editor-only class resolves: which input an output
 reads from, or that the node disappears. The handlers are a `Context.Reference` with the built-ins

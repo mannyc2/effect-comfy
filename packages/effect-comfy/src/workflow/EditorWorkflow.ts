@@ -16,13 +16,16 @@
  * - **Widgets.** `widgets_values` holds one entry per widget, in the order
  *   the editor builds them from the node's class, with entries the prompt
  *   never sees: the "control after generate" choice after a seed (two
- *   entries after a choice list with one), and the upload button's value
- *   after the required inputs of a class that uploads. A node that saved
- *   `widgets_values_named`, or an object keyed by name in place of the list,
- *   is read by name instead. An input of a type the
- *   editor draws its own widget for (a bounding box, a color, a curve), which
- *   the class's spec cannot tell from a link, takes the value saved under its
- *   name there.
+ *   entries after a choice list with one), a bounding box's fields. The
+ *   editor draws its own widgets for types of its own (a color, a curve, a
+ *   painted mask), which the class's spec cannot tell from links, and some
+ *   send something other than what they hold. After the class's inputs come
+ *   the widgets the editor's extensions add: an upload button, a 3D view,
+ *   a CustomCombo's options. Values saved past the widgets of one of
+ *   ComfyUI's classes are skipped, as the editor skips them; for a custom
+ *   node's class, only `null`s are. A node whose values do not fit by
+ *   position but saved `widgets_values_named`, or that saved an object keyed
+ *   by name in place of the list, is read by name instead.
  * - **Links.** A linked input becomes `[node, slot]` and replaces the
  *   widget's value. Inputs are matched by name, since an exported file
  *   drops the slots of unlinked widgets.
@@ -50,9 +53,10 @@
  * It refuses what it cannot convert faithfully, listing every case in one
  * `ConversionFailed`: legacy group nodes, a subgraph that contains itself
  * (which the editor cannot queue either), classes the server does not have,
- * widget values that do not fit the class, and values the editor rewrites
- * at queue time (`{a|b}` choices and comments in dynamic prompts,
- * `%date%`-style patterns in `filename_prefix`).
+ * widget values that do not fit the class, and values the editor makes at
+ * queue time (`{a|b}` choices and comments in dynamic prompts,
+ * `%date%`-style patterns in `filename_prefix`, Load3D's render of its 3D
+ * viewer, WebcamCapture's picture).
  *
  * @since 0.0.0
  */
@@ -292,7 +296,9 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
  *   has `expected`, so they cannot be matched to inputs (the class changed
  *   since the workflow was saved, or a custom node adds widgets). As in the
  *   editor, a save with fewer values is fine when the widgets it lacks have
- *   defaults, and trailing `null`s are the editor's own display widgets.
+ *   defaults, and values past the widgets of one of ComfyUI's classes are
+ *   skipped. Past those of a custom node's class, only `null`s are, as its
+ *   script's display widgets save them.
  * - `QueueTimeValue`: the editor would rewrite this value when it queues
  *   the workflow, so sending it as saved would run something else.
  * - `Unresolved`: a linked input could not be followed to its source.
@@ -1117,29 +1123,194 @@ const followingNode = (
 // Widgets
 // -----------------------------------------------------------------------------
 
-const isWidget = (slot: NodeSpec.InputSlot) => !slot.forceInput && NodeSpec.takesValue(slot.spec)
+// A widget's value, with the input it belongs to: one of the class's own
+// inputs, or one that an option of a DynamicCombo or an editor extension adds.
+type Widget = readonly [NodeSpec.InputSlot, unknown]
 
-// The input each saved widget value belongs to, or none for the entries the
-// prompt never sees and for the editor's own button.
-type Entry = Option.Option<NodeSpec.InputSlot>
+// What a widget sends when the editor queues the workflow.
+type Sends = Data.TaggedEnum<{
+  // The value it holds: the one saved for it, or else its default.
+  Held: {}
+  // A value of its own, whatever the node saved.
+  Fixed: { readonly value: unknown }
+  // A value its extension works out when the editor queues, from the inputs
+  // the node sends (a linked one as `[node, slot]`) and its other widgets.
+  Computed: {
+    readonly value: (sent: Readonly<Record<string, unknown>>, widgets: ReadonlyArray<Widget>) => unknown
+  }
+  // Nothing: it only shows something, or it is a button.
+  Nothing: {}
+  // A value the editor makes when it queues, which only it can.
+  QueueTime: { readonly reason: string }
+}>
 
-const one: ReadonlyArray<Entry> = [Option.none()]
-const two: ReadonlyArray<Entry> = [Option.none(), Option.none()]
-const none: ReadonlyArray<Entry> = []
+const Sends = Data.taggedEnum<Sends>()
 
-// The entries the editor saves after a widget's own value: its "control
-// after generate" choice, and a choice list's filter.
-const extrasAfter = (spec: NodeSpec.InputSpec): ReadonlyArray<Entry> =>
+// The widgets the editor draws for an input: the values they save (the
+// input's own first, for widgets that send what they hold) and what they send.
+interface Drawn {
+  readonly saves: number
+  readonly sends: Sends
+}
+
+const held = (saves: number): Drawn => ({ saves, sends: Sends.Held() })
+const unsent = (saves: number): Drawn => ({ saves, sends: Sends.Nothing() })
+const fixed = (saves: number, value: unknown): Drawn => ({ saves, sends: Sends.Fixed({ value }) })
+const atQueue = (saves: number, reason: string): Drawn => ({ saves, sends: Sends.QueueTime({ reason }) })
+
+// A 3D view: its own value is always empty. For a viewer, the editor sends
+// its camera instead, which ComfyUI's 3D preview and save nodes do without:
+// they start from a view of their own.
+const view3d = fixed(1, "")
+
+// The widgets the editor draws for types of its own (ComfyUI_frontend
+// 1.59.6), by type. The value types' widgets are `valueWidget`'s.
+const editorWidgets: Readonly<Record<string, Drawn>> = {
+  COLOR: held(1),
+  COLORS: held(1),
+  BOUNDING_BOXES: held(1),
+  CURVE: held(1),
+  COMPOSITOR: held(1),
+  VIDEO_EDIT: held(1),
+  PAINTER: held(1),
+  RANGE: held(1),
+  TEXTAREA: held(1),
+  MARKDOWN: held(1),
+  CHART: held(1),
+  GALLERIA: held(1),
+  LIGHT_INFO_PREVIEW: held(1),
+  COMFY_BRANCH_SELECTOR: held(1),
+  COMFY_BRANCH_INPUT_NAMES: held(1),
+  // The box, then its x, y, width and height fields, saved but not sent.
+  BOUNDING_BOX: held(5),
+  // Filled in only when the node runs.
+  IMAGECOMPARE: fixed(0, ["", ""]),
+  RESOLUTION_PREVIEW: unsent(0),
+  CAMERA_INFO_STATE: unsent(0),
+  AUDIO_UI: unsent(0),
+  CAMERA_ANGLE_VIEW: unsent(1),
+  // The upload buttons of Comfy.UploadImage and Comfy.UploadAudio.
+  IMAGEUPLOAD: unsent(1),
+  AUDIOUPLOAD: unsent(1),
+  PREVIEW_3D: view3d,
+  LOAD_3D: view3d,
+  LOAD_3D_ADVANCED: view3d,
+  WEBCAM: atQueue(
+    1,
+    "the editor takes a picture with the webcam for this when it queues; load one with LoadImage instead"
+  ),
+  // The recording, then its record button. A recording is never saved, so
+  // the editor sends no file name, which ComfyUI fails on only if the node
+  // runs.
+  AUDIO_RECORD: fixed(2, "")
+}
+
+const valueOf = (widgets: ReadonlyArray<Widget>, name: string): Option.Option<unknown> =>
+  Option.map(
+    Array.findFirst(widgets, ([slot]) => slot.name === name),
+    ([, value]) => value
+  )
+
+// CustomCombo's options (`customWidgets.ts`): `option1`, `option2`, ...
+const comboOption = (index: number): NodeSpec.InputSlot => ({
+  name: `option${index + 1}`,
+  required: false,
+  forceInput: false,
+  spec: NodeSpec.InputSpec.cases.String.make({ multiline: false, dynamicPrompts: false })
+})
+
+// CustomCombo's index: where its choice is among its options, or -1. A
+// choice fed by a link counts as the value its widget holds.
+const comboIndex = (sent: Readonly<Record<string, unknown>>, widgets: ReadonlyArray<Widget>): number =>
+  Option.match(
+    Option.orElse(
+      Option.filter(Record.get(sent, "choice"), (choice) => !Array.isArray(choice)),
+      () => valueOf(widgets, "choice")
+    ),
+    {
+      onNone: () => -1,
+      onSome: (choice) =>
+        Option.getOrElse(
+          Array.findFirstIndex(
+            Array.filter(widgets, ([slot]) => String.startsWith("option")(slot.name)),
+            ([, option]) => option === choice
+          ),
+          () => -1
+        )
+    }
+  )
+
+// What the editor's own extensions draw for inputs of some of ComfyUI's
+// classes, in place of their type's widget. An input a class lacks is added
+// after its inputs, as `input_order` does not list it.
+const classWidgets: Readonly<Record<string, Readonly<Record<string, Drawn>>>> = {
+  // Load3D's viewer: its upload, extra resources and clear buttons, then the
+  // scene, which the editor renders and uploads when it queues (load3d.ts).
+  Load3D: {
+    image: atQueue(4, "the editor renders the scene in its 3D viewer for this when it queues, which only it can do")
+  },
+  // A 3D preview (load3dLazy.ts).
+  Preview3D: { image: view3d },
+  SaveGLB: { image: view3d },
+  // Followed by its options, `comboOptions`.
+  CustomCombo: { index: { saves: 1, sends: Sends.Computed({ value: (sent, widgets) => comboIndex(sent, widgets) }) } }
+}
+
+// The type a spec names.
+const specType = (spec: NodeSpec.InputSpec): string =>
   NodeSpec.InputSpec.match(spec, {
-    Int: ({ control }) => (control ? one : none),
-    Float: ({ control }) => (control ? one : none),
-    Combo: ({ control }) => (control ? two : none),
-    String: () => none,
-    Boolean: () => none,
-    Link: () => none,
-    Dynamic: () => none,
-    Opaque: () => none
+    Link: ({ types }) => Array.join(types, ","),
+    Int: () => "INT",
+    Float: () => "FLOAT",
+    String: () => "STRING",
+    Boolean: () => "BOOLEAN",
+    Combo: () => "COMBO",
+    Dynamic: ({ type }) => type,
+    Opaque: ({ type }) => type
   })
+
+// A value type's widget saves its value, then its "control after generate"
+// choice, and a choice list's filter after that.
+const valueWidget = (spec: NodeSpec.InputSpec): Drawn =>
+  NodeSpec.InputSpec.match(spec, {
+    Int: ({ control }) => held(control ? 2 : 1),
+    Float: ({ control }) => held(control ? 2 : 1),
+    Combo: ({ control }) => held(control ? 3 : 1),
+    String: () => held(1),
+    Boolean: () => held(1),
+    Link: () => held(1),
+    Dynamic: () => held(1),
+    Opaque: () => held(1)
+  })
+
+// The widgets the editor draws for an input, by the type it looks them up by:
+// the one `widgetType` names, or else the input's own. A widget type the
+// converter does not know, such as a custom node's, is taken to save its
+// value and send it, as is one ComfyUI draws without a socket. Any other
+// input is a socket only.
+const drawnAs = (slot: NodeSpec.InputSlot): Option.Option<Drawn> => {
+  if (slot.forceInput) {
+    return Option.none()
+  }
+  const own = specType(slot.spec)
+  const type = slot.widgetType ?? own
+  return Option.orElse(Record.get(editorWidgets, type), () => {
+    if (type === own && NodeSpec.takesValue(slot.spec)) {
+      return Option.some(valueWidget(slot.spec))
+    }
+    return type !== own || slot.socketless === true ? Option.some(held(1)) : Option.none()
+  })
+}
+
+// How the editor draws the inputs of a class, with its own extensions'
+// widgets for some of them.
+const drawnIn = (spec: NodeSpec.NodeSpec): ((slot: NodeSpec.InputSlot) => Option.Option<Drawn>) => {
+  const patched = Option.getOrElse(
+    Record.get(classWidgets, spec.classType),
+    (): Readonly<Record<string, Drawn>> => ({})
+  )
+  return (slot) => Option.orElse(Record.get(patched, slot.name), () => drawnAs(slot))
+}
 
 // The editor adds an `upload` button to a class with a required choice list
 // that uploads an image or a video (Comfy.UploadImage), or a required `audio`
@@ -1152,8 +1323,26 @@ const addsUploadButton = (slot: NodeSpec.InputSlot): boolean =>
     slot.spec.upload === "video" ||
     (slot.spec.upload === "audio" && slot.name === "audio"))
 
+// The widgets the editor adds after the inputs of a class, which `input_order`
+// does not list: a 3D preview, and an upload button.
+const addedWidgets = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [name: string, drawn: Drawn]> => [
+  ...Array.filter(
+    Record.toEntries(Option.getOrElse(Record.get(classWidgets, spec.classType), () => ({}))),
+    ([name]) => !Array.some(spec.inputs, (slot) => slot.name === name)
+  ),
+  ...(Array.some(spec.inputs, (slot) => addsUploadButton(slot)) ? [["upload", unsent(1)] as const] : [])
+]
+
+// The input each saved widget value belongs to, or none for the entries the
+// prompt never sees, such as a seed's control or a button.
+type Entry = Option.Option<NodeSpec.InputSlot>
+
+// `count` entries the prompt never sees.
+const unused = (count: number): ReadonlyArray<Entry> => (count > 0 ? Array.replicate(Option.none(), count) : [])
+
 // What the editor starts a widget at: its default, or else the first choice,
-// the minimum, or the type's empty value.
+// the minimum, or the type's empty value. The editor's own widget for a
+// type of its own starts at the default ComfyUI gives it.
 const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
   NodeSpec.InputSpec.match(slot.spec, {
     Int: ({ default: value, min }) => Option.some(value ?? min ?? 0),
@@ -1164,7 +1353,7 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     Combo: ({ default: value, multiselect, options }) =>
       multiselect === true ? Option.some([]) : Option.fromNullishOr(value ?? options[0]),
     Dynamic: ({ options }) => Option.fromNullishOr(options?.[0]?.key),
-    Link: () => Option.none(),
+    Link: ({ default: value }) => Option.fromUndefinedOr(value),
     Opaque: () => Option.none()
   })
 
@@ -1175,53 +1364,68 @@ type Saved = Data.TaggedEnum<{
 
 const Saved = Data.taggedEnum<Saved>()
 
+// The value saved for the widget `name` at position `index`.
+const savedValue = (saved: Saved, index: number, name: string): Option.Option<unknown> =>
+  Saved.$match(saved, {
+    ByPosition: ({ values }) => Array.get(values, index),
+    ByName: ({ values }) => Record.get(values, name)
+  })
+
 // The value the widget of input `slot`, at position `index`, starts at: the
 // one saved for it, or else its default.
 const valueAt = (saved: Saved, index: number, slot: NodeSpec.InputSlot): Option.Option<unknown> =>
-  Option.orElse(
-    Saved.$match(saved, {
-      ByPosition: ({ values }) => Array.get(values, index),
-      ByName: ({ values }) => Record.get(values, slot.name)
-    }),
-    () => widgetDefault(slot)
-  )
+  Option.orElse(savedValue(saved, index, slot.name), () => widgetDefault(slot))
 
-// A DynamicCombo's value is followed by the widgets of the option it holds,
-// named under it (`format.codec`), so the layout depends on the values.
-const widgetEntries = (slots: ReadonlyArray<NodeSpec.InputSlot>, saved: Saved, start: number): ReadonlyArray<Entry> =>
-  Array.reduce(
-    Array.filter(slots, (slot) => isWidget(slot)),
-    Array.empty<Entry>(),
-    (entries, slot) => {
-      const own: ReadonlyArray<Entry> = [Option.some(slot), ...extrasAfter(slot.spec)]
-      const at = start + entries.length
-      const chosen = Option.match(valueAt(saved, at, slot), {
-        onNone: () => [],
-        onSome: (value) => NodeSpec.optionInputs(slot, value)
-      })
-      return [...entries, ...own, ...widgetEntries(chosen, saved, at + own.length)]
-    }
-  )
-
-// A class that uploads gets an `upload` button after its required inputs.
-const widgetLayout = (spec: NodeSpec.NodeSpec, saved: Saved): ReadonlyArray<Entry> => {
-  const required = widgetEntries(
-    Array.filter(spec.inputs, (slot) => slot.required),
-    saved,
-    0
-  )
-  const button = Array.some(spec.inputs, (slot) => addsUploadButton(slot)) ? one : none
-  const optional = widgetEntries(
-    Array.filter(spec.inputs, (slot) => !slot.required),
-    saved,
-    required.length + button.length
-  )
-  return [...required, ...button, ...optional]
+// The entries the editor saves for the widgets of `slots`, from position
+// `start`. A DynamicCombo's value is followed by the widgets of the option it
+// holds, named under it (`format.codec`), so the layout depends on the values.
+const widgetEntries = (
+  drawn: (slot: NodeSpec.InputSlot) => Option.Option<Drawn>,
+  slots: ReadonlyArray<NodeSpec.InputSlot>,
+  saved: Saved,
+  start: number
+): ReadonlyArray<Entry> => {
+  const [, entries] = Array.mapAccum(slots, start, (at, slot) => {
+    const own = Option.match(drawn(slot), {
+      onNone: () => [],
+      onSome: ({ saves, sends }): ReadonlyArray<Entry> =>
+        Sends.$is("Held")(sends) ? [Option.some(slot), ...unused(saves - 1)] : unused(saves)
+    })
+    const chosen = Array.isReadonlyArrayNonEmpty(own)
+      ? Option.match(valueAt(saved, at, slot), {
+          onNone: () => [],
+          onSome: (value) => NodeSpec.optionInputs(slot, value)
+        })
+      : []
+    const all = [...own, ...widgetEntries(drawn, chosen, saved, at + own.length)]
+    return [at + all.length, all] as const
+  })
+  return Array.flatten(entries)
 }
 
-// A widget's value, with the input it belongs to: one of the class's own
-// inputs, or one the option of a DynamicCombo adds.
-type Widget = readonly [NodeSpec.InputSlot, unknown]
+// The options of a CustomCombo, saved from position `start` on. As the editor
+// loads the node, its extension adds an option each time the last one is
+// given a value, so they run to the first empty one, or else end with a new
+// empty one.
+const comboOptions = (saved: Saved, start: number): ReadonlyArray<Entry> => {
+  let count = 0
+  while (
+    Option.exists(savedValue(saved, start + count, comboOption(count).name), (value) => Predicate.isTruthy(value))
+  ) {
+    count++
+  }
+  return Array.makeBy(count + 1, (index) => Option.some(comboOption(index)))
+}
+
+// The entries the editor saves for a node: its inputs' widgets, then those it
+// adds after them.
+const widgetLayout = (spec: NodeSpec.NodeSpec, saved: Saved): ReadonlyArray<Entry> => {
+  const entries = [
+    ...widgetEntries(drawnIn(spec), spec.inputs, saved, 0),
+    ...Array.flatMap(addedWidgets(spec), ([, { saves }]) => unused(saves))
+  ]
+  return spec.classType === "CustomCombo" ? [...entries, ...comboOptions(saved, entries.length)] : entries
+}
 
 // Each widget of the layout with the value it starts at, or none when it has
 // neither a saved value nor a default.
@@ -1268,10 +1472,18 @@ const positional = (
   })
 }
 
+// A class ComfyUI ships, whose widgets the editor draws itself: those of a
+// custom node's class can come from the custom node's own script.
+const shipsWithComfyUI = (spec: NodeSpec.NodeSpec) =>
+  spec.module === "nodes" || String.startsWith("comfy_")(spec.module)
+
 // The editor assigns saved values to widgets by position, so a widget the
 // save has no value for, such as an input the class gained since, starts at
-// its default; and it skips saved values past its widgets. Those are only
-// taken as the editor's own when empty (`null`), as for a display widget.
+// its default; and it skips saved values past its widgets, such as those of
+// widgets an older editor drew. For a custom node's class, those are only
+// taken as the editor's own when empty (`null`), as for a display widget its
+// script adds: one that holds a value is a widget the converter does not
+// know, which can come before others and move their values.
 // The names it saves beside them are used only when the positions do not fit
 // the class: where the two disagree, the editor queues the positional value.
 const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.Result<ReadonlyArray<Widget>, Problem> =>
@@ -1281,7 +1493,8 @@ const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.R
       const saved = Saved.ByPosition({ values })
       const layout = widgetLayout(spec, saved)
       const widgets = Option.all(widgetsOf(layout, saved))
-      if (Option.isSome(widgets) && Array.every(Array.drop(values, layout.length), (value) => value === null)) {
+      const past = Array.drop(values, layout.length)
+      if (Option.isSome(widgets) && (shipsWithComfyUI(spec) || Array.every(past, (value) => value === null))) {
         return Result.succeed(widgets.value)
       }
       return node.widgets_values_named === undefined
@@ -1300,14 +1513,6 @@ const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.R
 // -----------------------------------------------------------------------------
 // Values
 // -----------------------------------------------------------------------------
-
-// What the editor's own widgets of these types send, whatever the node saved,
-// as ComfyUI's gallery recordings show: the image comparison is filled in
-// only when the node runs, and the camera angle view is drawn, never sent.
-const editorWidgets: Readonly<Record<string, Option.Option<unknown>>> = {
-  IMAGECOMPARE: Option.some(["", ""]),
-  CAMERA_ANGLE_VIEW: Option.none()
-}
 
 // A list would read as a link; ComfyUI unwraps `__value__`.
 const wrapList = (value: unknown): unknown => (Array.isArray(value) ? { __value__: value } : value)
@@ -1338,18 +1543,7 @@ const queueTimeReason = (slot: NodeSpec.InputSlot, value: unknown): Option.Optio
 type ApiInput = readonly [name: string, value: unknown]
 
 const slotType = (input: InputSlot, slot: NodeSpec.InputSlot): string =>
-  Predicate.isString(input.type)
-    ? input.type
-    : NodeSpec.InputSpec.match(slot.spec, {
-        Link: ({ types }) => Array.join(types, ","),
-        Int: () => "INT",
-        Float: () => "FLOAT",
-        String: () => "STRING",
-        Boolean: () => "BOOLEAN",
-        Combo: () => "COMBO",
-        Dynamic: ({ type }) => type,
-        Opaque: ({ type }) => type
-      })
+  Predicate.isString(input.type) ? input.type : specType(slot.spec)
 
 // One real node, with its inputs resolved.
 const convertNode = (
@@ -1361,7 +1555,10 @@ const convertNode = (
   const widgets = widgetValues(node, id, spec)
   const saved = Result.getOrElse(widgets, (): ReadonlyArray<Widget> => [])
   const savedByName = Record.fromEntries(Array.map(saved, ([slot, raw]) => [slot.name, raw] as const))
-  const declared = (name: string) => Array.some(spec.inputs, (slot) => slot.name === name)
+  const drawn = drawnIn(spec)
+  const added = addedWidgets(spec)
+  const declared = (name: string) =>
+    Array.some(spec.inputs, (slot) => slot.name === name) || Array.some(added, ([widget]) => widget === name)
   const editorInputs = node.inputs ?? []
   const feedingInput = (index: number, type: string) => feeding(conversion, vertex, index, type, HashSet.empty())
   const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
@@ -1387,27 +1584,37 @@ const convertNode = (
       }),
       (result) => Result.map(result, (resolved): ApiInput => [name, resolved])
     )
-  // A type the editor draws its own widget for (a bounding box, a color, a
-  // curve) reads as a link in the class's spec; the node saved its value by
-  // name, which the widget sends unless `editorWidgets` says otherwise.
-  const namedValue = (slot: NodeSpec.InputSlot) =>
-    Option.flatMap(Option.fromUndefinedOr(node.widgets_values_named), (values) => Record.get(values, slot.name))
-  const customWidget = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
-    NodeSpec.InputSpec.match(slot.spec, {
-      Link: ({ types }) => Option.getOrElse(Record.get(editorWidgets, Array.join(types, ",")), () => namedValue(slot)),
-      Opaque: () => namedValue(slot),
-      Int: () => Option.none(),
-      Float: () => Option.none(),
-      String: () => Option.none(),
-      Boolean: () => Option.none(),
-      Combo: () => Option.none(),
-      Dynamic: () => Option.none()
+  // What a widget sends, by what it is, unless it works its value out from
+  // the others (`computed` below); `holds` reads the value it holds.
+  const sending = (
+    name: string,
+    sends: Sends,
+    holds: () => Option.Option<Result.Result<unknown, Problem>>
+  ): Option.Option<Result.Result<unknown, Problem>> =>
+    Sends.$match(sends, {
+      Held: holds,
+      Fixed: ({ value: own }) => Option.some(Result.succeed(wrapList(own))),
+      Computed: () => Option.none(),
+      Nothing: () => Option.none(),
+      QueueTime: ({ reason }) =>
+        Option.some(Result.fail(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason })))
     })
+  // An input of a type the converter knows no widget for can still have one,
+  // a custom node's own, whose value the node saved by name.
   const fromWidget = (slot: NodeSpec.InputSlot) =>
-    Option.map(
-      Option.orElse(Record.get(savedByName, slot.name), () => customWidget(slot)),
-      (raw) => value(slot, raw)
-    )
+    Option.match(drawn(slot), {
+      onNone: () =>
+        NodeSpec.InputSpec.guards.Link(slot.spec) || NodeSpec.InputSpec.guards.Opaque(slot.spec)
+          ? Option.map(
+              Option.flatMap(Option.fromUndefinedOr(node.widgets_values_named), (values) =>
+                Record.get(values, slot.name)
+              ),
+              (raw) => value(slot, raw)
+            )
+          : Option.none(),
+      onSome: ({ sends }) =>
+        sending(slot.name, sends, () => Option.map(Record.get(savedByName, slot.name), (raw) => value(slot, raw)))
+    })
   const inputs = Array.getSomes(
     Array.map(spec.inputs, (slot) =>
       fromSource(
@@ -1421,6 +1628,14 @@ const convertNode = (
         ),
         (given) => value(slot, given),
         () => fromWidget(slot)
+      )
+    )
+  )
+  const addedInputs = Array.getSomes(
+    Array.map(added, ([name, { sends }]) =>
+      Option.map(
+        sending(name, sends, () => Option.none()),
+        (result) => Result.map(result, (resolved): ApiInput => [name, resolved])
       )
     )
   )
@@ -1450,15 +1665,31 @@ const convertNode = (
   )
   const [resolved, unresolved] = Array.separate([
     ...inputs,
+    ...addedInputs,
     ...Array.map(dynamic, ([, result]) => result),
     ...optionWidgets
   ])
+  const sent = Record.fromEntries(resolved)
+  // The widgets that work their value out from the others, unless a link
+  // feeds them.
+  const computed = Array.filterMap(
+    [
+      ...Array.getSomes(
+        Array.map(spec.inputs, (slot) => Option.map(drawn(slot), (each) => [slot.name, each] as const))
+      ),
+      ...added
+    ],
+    ([name, { sends }]): Result.Result<ApiInput, void> =>
+      Sends.$is("Computed")(sends) && !Record.has(sent, name)
+        ? Result.succeed([name, wrapList(sends.value(sent, saved))])
+        : Result.failVoid
+  )
   return orProblems(
     [
       id,
       {
         class_type: spec.classType,
-        inputs: Record.fromEntries(resolved),
+        inputs: { ...sent, ...Record.fromEntries(computed) },
         _meta: { title: node.title ?? spec.displayName }
       }
     ],

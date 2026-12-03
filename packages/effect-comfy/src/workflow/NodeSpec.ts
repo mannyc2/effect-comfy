@@ -151,14 +151,16 @@ export type DynamicOption = typeof DynamicOption.Type
  * - `Opaque`: a spec this module cannot read. It takes no value.
  *
  * Input types that are not one of the value types are links: ComfyUI cannot
- * tell a custom widget type from a custom link type, and neither can we.
- * `EditorWorkflow` reads such a widget's value from what a node saved.
+ * tell a custom widget type from a custom link type, and neither can we. The
+ * editor draws its own widget for some of them, such as a color (`COLOR`) or
+ * a curve (`CURVE`): `EditorWorkflow` knows those, and a `Link`'s `default`
+ * is the value ComfyUI gives such a widget.
  *
  * @since 0.0.0
  * @category models
  */
 export const InputSpec = Schema.TaggedUnion({
-  Link: { types: Schema.Array(Schema.String) },
+  Link: { types: Schema.Array(Schema.String), default: Schema.optional(Schema.Unknown) },
   Int: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
   Float: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
   String: { default: Schema.optional(Schema.String), multiline: Schema.Boolean, dynamicPrompts: Schema.Boolean },
@@ -185,6 +187,11 @@ export type InputSpec = typeof InputSpec.Type
  * socket, never a widget, although its type takes a value; an optional
  * input with `defaultInput` is shown the same way.
  *
+ * `widgetType` names the widget the editor draws for the input when ComfyUI
+ * names one: a painted mask (`PAINTER`) for a `STRING`, or the `FLOAT` widget
+ * for an input that takes `FLOAT,INT`. `socketless` means the editor draws
+ * the widget only, with no socket to link it.
+ *
  * @since 0.0.0
  * @category models
  */
@@ -193,6 +200,8 @@ export const InputSlot = Schema.Struct({
   required: Schema.Boolean,
   forceInput: Schema.Boolean,
   tooltip: Schema.optional(Schema.String),
+  widgetType: Schema.optional(Schema.String),
+  socketless: Schema.optional(Schema.Boolean),
   spec: InputSpec
 })
 
@@ -269,6 +278,7 @@ const RawOptions = Schema.Struct({
   file_upload: NullAsMissing(Schema.Boolean),
   tooltip: NullAsMissing(Schema.String),
   widgetType: NullAsMissing(Schema.String),
+  socketless: NullAsMissing(Schema.Boolean),
   multiselect: NullAsMissing(Schema.Boolean),
   template: Schema.optional(Schema.Unknown)
 })
@@ -350,15 +360,22 @@ const uploadOf = (options: RawOptions): Upload | undefined =>
     Array.findFirst(uploadOptions, ([option, kind]) => (options[option] === true ? Option.some(kind) : Option.none()))
   )
 
+// The types whose value ComfyUI checks, and the editor's widgets for them.
+const valueTypes: ReadonlyArray<string> = ["INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"]
+
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   const bounds = {
     min: options.min,
     max: options.max,
     step: options.step
   }
-  // An input of several types, such as `FLOAT,INT`, is shown as the widget
-  // `widgetType` names.
-  const shown = Predicate.isString(head) && options.widgetType !== undefined ? options.widgetType : head
+  // An input of several types, such as `FLOAT,INT`, takes the value of the
+  // widget `widgetType` names. A widget of the editor's own, such as a painted
+  // mask (`PAINTER`) for a `STRING`, still sends the input's type.
+  const shown =
+    Predicate.isString(head) && options.widgetType !== undefined && Array.contains(valueTypes, options.widgetType)
+      ? options.widgetType
+      : head
   return Match.value(shown).pipe(
     Match.withReturnType<InputSpec>(),
     Match.when("INT", () =>
@@ -396,11 +413,15 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
         })
       })
     ),
-    // Any other type: a socket for a link, of one type or several.
+    // Any other type: a socket for a link, of one type or several, with the
+    // value of the editor's own widget for it, if it draws one.
     Match.when(Match.string, (type) =>
       Array.contains(dynamicTypes, type)
         ? InputSpec.cases.Dynamic.make({ type })
-        : InputSpec.cases.Link.make({ types: linkTypes(type) })
+        : InputSpec.cases.Link.make({
+            types: linkTypes(type),
+            ...(Predicate.isNullish(options.default) ? {} : { default: options.default })
+          })
     ),
     // A list of choices, the older way to declare a combo.
     Match.orElse((choices) => comboOf(choices, options))
@@ -509,6 +530,8 @@ const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlo
       required,
       forceInput: options.forceInput === true || (!required && options.defaultInput === true),
       tooltip: options.tooltip,
+      ...(options.widgetType === undefined ? {} : { widgetType: options.widgetType }),
+      ...(options.socketless === true ? { socketless: true } : {}),
       spec: specOf(name, head, options)
     })
   })

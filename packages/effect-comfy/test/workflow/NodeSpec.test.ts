@@ -105,6 +105,30 @@ describe("NodeSpec", () => {
     })
   )
 
+  it("reads the widget the editor draws for an input by its type, and keeps a socketless widget", () => {
+    // Painter's mask and ColorToRGBInt's color, as ComfyUI 0.46.4 declares them.
+    const mask = NodeSpec.inputSlot(
+      "mask",
+      ["STRING", { widgetType: "PAINTER", image_upload: true, default: "", socketless: true, multiline: false }],
+      true
+    )
+    assert.deepStrictEqual(mask.spec, { _tag: "String", default: "", multiline: false, dynamicPrompts: false })
+    assert.strictEqual(mask.widgetType, "PAINTER")
+    assert.strictEqual(mask.socketless, true)
+    const color = NodeSpec.inputSlot("color", ["COLOR", { default: "#ffffff", socketless: true }], true)
+    assert.deepStrictEqual(color.spec, { _tag: "Link", types: ["COLOR"], default: "#ffffff" })
+    assert.strictEqual(color.socketless, true)
+    // LTXVEmptyLatentAudio's frame_rate takes either type, in the FLOAT widget.
+    const frameRate = NodeSpec.inputSlot("frame_rate", ["FLOAT,INT", { default: 25, widgetType: "FLOAT" }], true)
+    assert.isTrue(NodeSpec.InputSpec.guards.Float(frameRate.spec))
+    assert.strictEqual(frameRate.socketless, undefined)
+    // A V3 node writes a missing default as null.
+    assert.deepStrictEqual(NodeSpec.inputSlot("box", ["BOUNDING_BOX", { default: null }], true).spec, {
+      _tag: "Link",
+      types: ["BOUNDING_BOX"]
+    })
+  })
+
   it.effect("orders inputs as the editor does and keeps nulls from V3 nodes out", () =>
     Effect.gen(function* () {
       const { ExampleDynamic, ImageScaleBy, SaveImage } = yield* specs
