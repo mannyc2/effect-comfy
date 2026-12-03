@@ -79,7 +79,10 @@ export type Settings = typeof Settings.Type
 // -----------------------------------------------------------------------------
 
 /**
- * An input a template can set.
+ * An input a template can set. The inputs a DynamicCombo's option adds are
+ * parameters too, named under it (`resize_type.width` when `resize_type`
+ * holds an option with a `width`); the DynamicCombo itself is not, since
+ * which option it holds decides which inputs the node has.
  *
  * - `address`: `<node>.<input>`, always unique.
  * - `names`: the other names it answers to: `<title>.<input>` when its node's
@@ -261,9 +264,10 @@ const MAX_LISTED_CHOICES = 10
  *   or `Float`, the message says why it reads as no number: `Expected a
  *   decimal number, got "0x10"`.
  * - `UnknownChoice`: the value is not in the input's choice list (such as a
- *   model file the server does not have); `choices` holds the choices nearest
- *   to it, all of them when none is near and there are few, or how many
- *   there are (see `Choices`).
+ *   model file the server does not have), or a DynamicCombo holds a key none
+ *   of its options has; `choices` holds the choices nearest to it, all of
+ *   them when none is near and there are few, or how many there are (see
+ *   `Choices`).
  * - `Conflict`: several names set the same input.
  * - `MissingValue`: a required input has no value.
  * - `NotUploadable`: a file was given for an input that does not take uploads.
@@ -493,38 +497,59 @@ const choicesFor = (value: NodeSpec.Choice, options: ReadonlyArray<NodeSpec.Choi
 
 const isNumberInput = NodeSpec.InputSpec.isAnyOf(["Int", "Float"])
 
+// An input a value is checked against: a parameter, or a DynamicCombo, whose
+// value `make` checks although a template cannot set it.
+interface Checked {
+  readonly address: string
+  readonly spec: NodeSpec.InputSpec
+}
+
 // The message for a value that fails its input. Text given for a number, as
 // `valuesFromText` leaves text that reads as no number, says why it does not
 // read as one (`0x10` is not decimal) rather than only that it is no number.
-const messageFor = (parameter: Parameter, value: unknown, message: string): string =>
-  isNumberInput(parameter.spec) && Predicate.isString(value)
+const messageFor = (input: Checked, value: unknown, message: string): string =>
+  isNumberInput(input.spec) && Predicate.isString(value)
     ? Result.match(DecimalText.decode(value), {
         onFailure: (error) => `${error.message}, got "${value}"`,
         onSuccess: () => message
       })
     : message
 
-// Why a value fails its input: missing from a combo's choice list, with the
-// choices to offer instead, or failing another check. (A DynamicCombo, the other
-// input with a choice list, is never a parameter.)
-const badValue = (parameter: Parameter, name: string, value: unknown, message: string): Problem =>
-  NodeSpec.InputSpec.guards.Combo(parameter.spec) && isChoice(value)
+// The choices an input takes, when it has a list: a combo's, or the keys of
+// a DynamicCombo's options.
+const choiceListOf: (spec: NodeSpec.InputSpec) => Option.Option<ReadonlyArray<NodeSpec.Choice>> =
+  NodeSpec.InputSpec.match({
+    Combo: ({ options }) => Option.some(options),
+    Dynamic: ({ options }) =>
+      Option.map(Option.fromUndefinedOr(options), (all) => Array.map(all, (option) => option.key)),
+    Link: () => Option.none(),
+    Int: () => Option.none(),
+    Float: () => Option.none(),
+    String: () => Option.none(),
+    Boolean: () => Option.none(),
+    Opaque: () => Option.none()
+  })
+
+// Why a value fails its input: missing from its choice list, with the
+// choices to offer instead, or failing another check.
+const badValue = (input: Checked, name: string, value: unknown, message: string): Problem => {
+  const options = choiceListOf(input.spec)
+  return Option.isSome(options) && isChoice(value)
     ? Problem.cases.UnknownChoice.make({
         name,
-        address: parameter.address,
+        address: input.address,
         value,
-        choices: choicesFor(value, parameter.spec.options)
+        choices: choicesFor(value, options.value)
       })
-    : Problem.cases.BadValue.make({ name, address: parameter.address, message: messageFor(parameter, value, message) })
+    : Problem.cases.BadValue.make({ name, address: input.address, message: messageFor(input, value, message) })
+}
 
-const decodeValue = (parameter: Parameter, name: string, value: unknown): Result.Result<unknown, Problem> =>
-  Option.match(NodeSpec.valueSchema(parameter.spec), {
+const decodeValue = (input: Checked, name: string, value: unknown): Result.Result<unknown, Problem> =>
+  Option.match(NodeSpec.valueSchema(input.spec), {
     onNone: () =>
-      Result.fail(Problem.cases.NotSettable.make({ name, address: parameter.address, reason: "it takes no value" })),
+      Result.fail(Problem.cases.NotSettable.make({ name, address: input.address, reason: "it takes no value" })),
     onSome: (schema) =>
-      Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) =>
-        badValue(parameter, name, value, error.message)
-      )
+      Result.mapError(Schema.decodeUnknownResult(schema)(value), (error) => badValue(input, name, value, error.message))
   })
 
 // Whether the input is a DynamicCombo: the node also has the inputs of the
@@ -627,6 +652,21 @@ const resolve = (
   )
 }
 
+// A node's input slots: its class's own, each DynamicCombo followed by the
+// inputs of the option it holds, named under it (`format`, `format.codec`,
+// then `format.codec.encoding`), as ComfyUI expands them to check a prompt.
+const slotsOf = (
+  slots: ReadonlyArray<NodeSpec.InputSlot>,
+  inputs: Readonly<Record<string, unknown>>
+): ReadonlyArray<NodeSpec.InputSlot> =>
+  Array.flatMap(slots, (slot) => [
+    slot,
+    ...slotsOf(NodeSpec.optionInputs(slot, Option.getOrUndefined(Record.get(inputs, slot.name))), inputs)
+  ])
+
+const isDynamicCombo = (slot: NodeSpec.InputSlot): boolean =>
+  NodeSpec.InputSpec.guards.Dynamic(slot.spec) && Predicate.isNotUndefined(slot.spec.options)
+
 const parametersOf = (
   node: string,
   apiNode: ApiNode,
@@ -634,14 +674,29 @@ const parametersOf = (
   uniqueTitle: boolean
 ): { readonly parameters: ReadonlyArray<Parameter>; readonly problems: ReadonlyArray<Problem> } => {
   const title = titleOf(apiNode)
+  const slots = slotsOf(spec.inputs, apiNode.inputs)
   return {
-    problems: Array.filterMap(Record.keys(apiNode.inputs), (input) =>
-      isUndeclared(spec, input)
-        ? Result.succeed(Problem.cases.UnknownInput.make({ node, classType: apiNode.class_type, input }))
-        : Result.failVoid
-    ),
-    parameters: Array.filterMap(spec.inputs, (slot) => {
-      const value = apiNode.inputs[slot.name]
+    problems: [
+      ...Array.filterMap(Record.keys(apiNode.inputs), (input) =>
+        isUndeclared(spec, input)
+          ? Result.succeed(Problem.cases.UnknownInput.make({ node, classType: apiNode.class_type, input }))
+          : Result.failVoid
+      ),
+      // A DynamicCombo that holds none of its options' keys: ComfyUI then
+      // checks none of the option's inputs, and the node fails when it runs.
+      ...Array.filterMap(slots, (slot) => {
+        const address = addressOf(node, slot.name)
+        return Option.match(Record.get(apiNode.inputs, slot.name), {
+          onNone: () => Result.failVoid,
+          onSome: (value) =>
+            isDynamicCombo(slot) && !Array.isArray(value)
+              ? Result.flip(decodeValue({ address, spec: slot.spec }, address, value))
+              : Result.failVoid
+        })
+      })
+    ],
+    parameters: Array.filterMap(slots, (slot) => {
+      const value = Option.getOrUndefined(Record.get(apiNode.inputs, slot.name))
       // A DynamicCombo stays unsettable: switching its option would leave the
       // old option's inputs in the prompt and add none of the new one's.
       if (!NodeSpec.takesValue(slot.spec) || NodeSpec.InputSpec.guards.Dynamic(slot.spec) || Array.isArray(value)) {
@@ -735,10 +790,11 @@ export interface MakeOptions {
  *
  * It fails with every problem it finds: entries that are not nodes, classes
  * missing from `specs`, inputs a class does not declare, current values that
- * fail their input's checks (such as a model file the server does not have),
- * links to nodes the workflow does not have, nodes that feed each other in a loop,
- * and settings that name no input, a connected input, or an input another
- * name already means.
+ * fail their input's checks (such as a model file the server does not have,
+ * or a DynamicCombo key none of its options has), links to nodes the
+ * workflow does not have, nodes that feed each other in a loop, and settings
+ * that name no input, a connected input, or an input another name already
+ * means.
  *
  * **Example** (Listing a workflow's parameters and output nodes)
  *

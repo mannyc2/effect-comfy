@@ -207,6 +207,105 @@ describe("Template.make", () => {
     })
   )
 
+  // The inputs of a DynamicCombo's option were no parameters: they could not
+  // be set ("it takes a connection"), their values were not checked, and
+  // randomizeSeeds left their seeds alone.
+  it.effect("sets, checks and draws the inputs of the option a DynamicCombo holds, and checks its key", () =>
+    Effect.gen(function* () {
+      // A made-up class whose `mode` adds a step count and a seed, or a
+      // `codec` that is a DynamicCombo too.
+      const all = yield* withClasses({
+        Pick: {
+          name: "Pick",
+          input: {
+            required: {
+              mode: [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                  options: [
+                    {
+                      key: "fast",
+                      inputs: {
+                        required: {
+                          steps: ["INT", { default: 4, min: 1 }],
+                          seed: ["INT", { min: 0, max: 2 ** 32, control_after_generate: true }]
+                        }
+                      }
+                    },
+                    {
+                      key: "encode",
+                      inputs: {
+                        required: {
+                          codec: [
+                            "COMFY_DYNAMICCOMBO_V3",
+                            { options: [{ key: "h264", inputs: { optional: { crf: ["INT", { min: 0, max: 51 }] } } }] }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          output: [],
+          output_node: true
+        }
+      })
+      const fast = yield* Template.make(
+        { "1": { class_type: "Pick", inputs: { mode: "fast", "mode.steps": 4, "mode.seed": 7 } } },
+        all
+      )
+      assert.deepStrictEqual(
+        Array.map(fast.parameters, (parameter) => parameter.address),
+        ["1.mode.steps", "1.mode.seed"]
+      )
+      assert.deepStrictEqual(inputs(yield* Template.apply(fast, { "1.mode.steps": 8 }), "1"), {
+        mode: "fast",
+        "mode.steps": 8,
+        "mode.seed": 7
+      })
+      assert.deepStrictEqual(
+        Array.map(
+          yield* problemsOf(Template.apply(fast, { "1.mode.steps": 0 })),
+          (problem) => Template.Problem.guards.BadValue(problem) && problem.address
+        ),
+        ["1.mode.steps"]
+      )
+      const drawn = yield* Template.apply(fast, {}, { randomizeSeeds: true }).pipe(Random.withSeed("test"))
+      assert.notStrictEqual(inputs(drawn, "1")["mode.seed"], 7)
+      assert.strictEqual(inputs(drawn, "1")["mode.steps"], 4)
+
+      const encode = yield* Template.make(
+        { "1": { class_type: "Pick", inputs: { mode: "encode", "mode.codec": "h264", "mode.codec.crf": 23 } } },
+        all
+      )
+      assert.deepStrictEqual(
+        Array.map(encode.parameters, (parameter) => parameter.address),
+        ["1.mode.codec.crf"]
+      )
+
+      const problems = yield* problemsOf(
+        Template.make(
+          {
+            "1": { class_type: "Pick", inputs: { mode: "fast", "mode.steps": 0, "mode.seed": 7 } },
+            "2": { class_type: "Pick", inputs: { mode: "medium" } },
+            "3": { class_type: "Pick", inputs: { mode: "encode", "mode.codec": "h265" } }
+          },
+          all
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.describeProblem(problem)),
+        [
+          '"2.mode" (2.mode) is "medium", which is not one of the server\'s choices for it. Use one of its choices: "fast" or "encode".',
+          '"3.mode.codec" (3.mode.codec) is "h265", which is not one of the server\'s choices for it. Did you mean "h264"?',
+          '"1.mode.steps" (1.mode.steps): Expected a value greater than or equal to 1. Give it a value the input takes.'
+        ]
+      )
+    })
+  )
+
   it.effect("adds declared names, descriptions and defaults", () =>
     Effect.gen(function* () {
       const template = yield* make(txt2img, {

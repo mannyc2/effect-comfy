@@ -263,7 +263,8 @@ one pass:
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
-  server).
+  server), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
+  the option's inputs, and the node would fail when it runs).
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
@@ -273,7 +274,10 @@ export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("Temp
 
 Each parameter carries its address, the other names it answers to, its title, class, current
 value (the default) and its `InputSpec`, from which `NodeSpec.valueSchema` gives the schema a value
-must pass. Outputs are the workflow's output nodes, with id and title. `Template.describe` drops
+must pass. The inputs a DynamicCombo's option adds are parameters like any other, named under it
+(ResizeImageMaskNode's `resize_type.width`), at any depth (SaveVideo's
+`format.codec.encoding.crf`); a DynamicCombo itself is not, since its option decides which inputs
+the node has. Outputs are the workflow's output nodes, with id and title. `Template.describe` drops
 the workflow, which the caller already has, and is what `DescribeTemplate` returns.
 
 ### Setting values and running
