@@ -1,8 +1,11 @@
-import { assert, describe, it } from "@effect/vitest"
-import { Array, Duration, Effect, Option, Record, Schema, String } from "effect"
+import { NodeServices } from "@effect/platform-node"
+import { assert, describe, it, layer } from "@effect/vitest"
+import { Array, Duration, Effect, FileSystem, Layer, Option, Path, Record, Schema, String } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { NodeCodegen } from "../../src/graph/index.ts"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { generatedFrom } from "../fixtures/nodes.ts"
+import * as Recording from "../recorded/Recording.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
 // The fixture is known to decode; a failure there is a broken test, not a result.
@@ -569,3 +572,125 @@ export const Join_er = Graph.node("Join\\u200Der", {
     assert.deepStrictEqual(Record.keys(NodeCodegen.selectModules(all, [])), ["Core", "Extra", "Kj", "Other"])
   })
 })
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+// What the compiler prints for the module of `classes`, so nothing when it
+// compiles, under the repo's settings, which are as strict as a user's can be
+// (`exactOptionalPropertyTypes`, `noUnusedLocals`), with `Graph` from this
+// package's source. Loading a module finds a name declared or exported twice;
+// only the compiler finds a key written twice, or a default that is not one of
+// its choices.
+const typeCheck = Effect.fnUntraced(function* (classes: Readonly<Record<string, NodeSpec.NodeSpec>>) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const root = yield* Effect.orDie(path.fromFileUrl(new URL("../../../../", import.meta.url)))
+  const graph = yield* Effect.orDie(path.fromFileUrl(new URL(importFrom)))
+  const directory = yield* fs.makeTempDirectoryScoped()
+  const config = yield* encodeJson({
+    extends: path.join(root, "tsconfig.base.json"),
+    // Checked, not built, from files inside the repo and outside it.
+    compilerOptions: {
+      composite: false,
+      declaration: false,
+      declarationMap: false,
+      incremental: false,
+      noEmit: true,
+      rootDir: "/",
+      allowImportingTsExtensions: true,
+      rewriteRelativeImportExtensions: false,
+      types: [],
+      plugins: []
+    },
+    files: ["nodes.ts"]
+  })
+  yield* fs.writeFileString(path.join(directory, "package.json"), '{ "type": "module" }')
+  yield* fs.writeFileString(path.join(directory, "tsconfig.json"), config)
+  yield* fs.writeFileString(
+    path.join(directory, "nodes.ts"),
+    NodeCodegen.generate(classes, { importFrom: graph }).source
+  )
+  return yield* spawner.string(
+    ChildProcess.make(path.join(root, "node_modules", ".bin", "tsc"), [
+      "--project",
+      path.join(directory, "tsconfig.json"),
+      "--pretty",
+      "false"
+    ]),
+    { includeStderr: true }
+  )
+})
+
+// Classes made to collide, as object_info would list them: names that are a
+// keyword, the metadata's or made up for another class, an input in both
+// groups, a default that is not one of its choices, a repeated output, a
+// DynamicCombo, and text that would end a comment or a string early.
+const collisions = {
+  delete: { name: "delete", input: {}, output: [] },
+  delete1: { name: "delete1", input: {}, output: [] },
+  generatedFrom: { name: "generatedFrom", input: {}, output: [] },
+  generatedFrom1: { name: "generatedFrom1", input: {}, output: [] },
+  Graph: { name: "Graph", input: {}, output: [] },
+  "Image Save|pysssss": { name: "Image Save|pysssss", input: {}, output: [] },
+  Image_Save_pysssss: { name: "Image_Save_pysssss", input: {}, output: [] },
+  Pick: {
+    name: "Pick",
+    description: "Ends */ a comment",
+    input: {
+      required: {
+        image: ["IMAGE"],
+        method: [["a", "b"], { default: "c" }],
+        seed: ["INT", { default: 0, min: 0, max: 2 ** 64 }],
+        quoted: [['say "hi"', "back\\slash", "line\nbreak"]],
+        format: [
+          "COMFY_DYNAMICCOMBO_V3",
+          { options: [{ key: "png", inputs: { required: { bits: [["8", "16"]] } } }, { key: "exr" }] }
+        ],
+        images: ["COMFY_AUTOGROW_V3", { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image" } }]
+      },
+      optional: { image: ["MASK"], ["__proto__"]: ["INT", { default: 1 }] }
+    },
+    output: ["IMAGE", "IMAGE", "IMAGE"],
+    output_name: ["IMAGE", "IMAGE_2", "IMAGE"]
+  }
+}
+
+layer(NodeServices.layer)("NodeCodegen's modules, compiled", (platform) => {
+  platform.effect(
+    "type-check for classes made to collide",
+    () =>
+      Effect.gen(function* () {
+        const classes = NodeSpec.fromObjectInfo(yield* Schema.decodeEffect(NodeSpec.ObjectInfo)(collisions))
+        assert.strictEqual(yield* typeCheck(classes), "")
+      }),
+    { timeout: 60_000 }
+  )
+})
+
+// The module `comfy codegen` writes for a clean ComfyUI, as a user gets it.
+for (const version of Recording.recorded) {
+  layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(
+    `NodeCodegen on ComfyUI ${version}`,
+    (recorded) => {
+      recorded.effect(
+        "writes a module of every class, which loads and type-checks",
+        () =>
+          Effect.gen(function* () {
+            const recording = yield* Recording.Recording
+            const classes = NodeSpec.fromObjectInfo(
+              yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(yield* recording.objectInfo)
+            )
+            const exports = yield* load(NodeCodegen.generate(classes, { importFrom }).source)
+            const unexported = Array.filter(
+              Record.keys(classes),
+              (classType) => !Option.contains(exportedClass(exports, classType), classType)
+            )
+            assert.deepStrictEqual(unexported, [])
+            assert.strictEqual(yield* typeCheck(classes), "")
+          }),
+        { timeout: 120_000 }
+      )
+    }
+  )
+}
