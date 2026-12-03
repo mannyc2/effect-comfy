@@ -25,6 +25,28 @@ const classOf = (name: string, input: unknown, output: ReadonlyArray<string> = [
     NodeSpec.fromDefinition(name, definition)
   )
 
+// The spec of a class as `/object_info` defines it, outputs and all.
+const definedAs = (name: string, definition: Readonly<Record<string, unknown>>) =>
+  Effect.map(Effect.orDie(Schema.decodeUnknownEffect(NodeSpec.NodeDefinition)({ name, ...definition })), (decoded) =>
+    NodeSpec.fromDefinition(name, decoded)
+  )
+
+// CustomCombo and SaveGLB as ComfyUI 0.46.4 declares them, which the editor
+// gives inputs of their own, and a class that makes a mesh to save.
+const givingClasses = Effect.all({
+  Mesh: classOf("Mesh", { required: { file: ["STRING", {}] } }, ["MESH"]),
+  CustomCombo: definedAs("CustomCombo", {
+    output: ["STRING", "INT"],
+    output_name: ["STRING", "INDEX"],
+    input: { required: { choice: ["COMBO", { multiselect: false, options: [] }] } }
+  }),
+  SaveGLB: definedAs("SaveGLB", {
+    output: [],
+    output_node: true,
+    input: { required: { mesh: ["MESH,FILE_3D"], filename_prefix: ["STRING", { default: "3d/ComfyUI" }] } }
+  })
+})
+
 const convert = Effect.fnUntraced(function* (workflow: unknown) {
   const editor = yield* EditorWorkflow.decode(workflow)
   return yield* EditorWorkflow.toApi(editor, yield* specs)
@@ -514,22 +536,7 @@ describe("EditorWorkflow.toApi", () => {
 
   it.effect("makes a template of the inputs the editor gives a class itself, and carries them through", () =>
     Effect.gen(function* () {
-      // SaveGLB and CustomCombo as ComfyUI 0.46.4 declares them, and a mesh to save.
-      const saveGlb = yield* Effect.orDie(
-        Schema.decodeEffect(NodeSpec.NodeDefinition)({
-          name: "SaveGLB",
-          output: [],
-          output_node: true,
-          input: { required: { mesh: ["MESH,FILE_3D"], filename_prefix: ["STRING", { default: "3d/ComfyUI" }] } }
-        })
-      )
-      const classes = {
-        Mesh: yield* classOf("Mesh", { required: { file: ["STRING", {}] } }, ["MESH"]),
-        CustomCombo: yield* classOf("CustomCombo", {
-          required: { choice: ["COMBO", { multiselect: false, options: [] }] }
-        }),
-        SaveGLB: NodeSpec.fromDefinition("SaveGLB", saveGlb)
-      }
+      const classes = yield* givingClasses
       const editor = yield* EditorWorkflow.decode({
         nodes: [
           { id: 1, type: "Mesh", outputs: [{ name: "MESH", type: "MESH", links: [1] }], widgets_values: ["toy.glb"] },
@@ -586,19 +593,14 @@ describe("EditorWorkflow.toApi", () => {
 
   it.effect("still refuses a misspelled input of a class the editor gives inputs of its own", () =>
     Effect.gen(function* () {
-      const classes = {
-        CustomCombo: yield* classOf("CustomCombo", {
-          required: { choice: ["COMBO", { multiselect: false, options: [] }] }
-        }),
-        SaveGLB: yield* classOf("SaveGLB", { required: { mesh: ["MESH"], filename_prefix: ["STRING", {}] } })
-      }
       const failure = yield* Effect.flip(
         Template.make(
           {
+            "1": { class_type: "Mesh", inputs: { file: "toy.glb" } },
             "2": { class_type: "CustomCombo", inputs: { choice: "a", indx: 0, option0: "a", option1: "a" } },
-            "3": { class_type: "SaveGLB", inputs: { filename_prefix: "3d/out", imag: "" } }
+            "3": { class_type: "SaveGLB", inputs: { mesh: ["1", 0], filename_prefix: "3d/out", imag: "" } }
           },
-          classes
+          yield* givingClasses
         )
       )
       assert.deepStrictEqual(failure.problems, [
