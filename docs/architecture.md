@@ -164,13 +164,14 @@ How the handlers do it:
 
 - `ComfyConnection` owns one WebSocket (`effect/socket`) per client id, opened on first use. It
   decodes frames with `Schema`, publishes them on a `PubSub`, and reconnects with backoff (100 ms
-  doubling, at most 5 s), publishing `Connected` each time. A try fails when the socket does not
-  open, or ComfyUI sends nothing, within `connectTimeout`; a connection that closes within a
-  second counts as a failed try too, so only one that stayed up reconnects at once and starts the
-  backoff over. The `connectTimeout` and `reconnect` options of `ComfyConnection.layer` change
-  both; `checkAfter` and `unreachableAfter` set how a stream following a prompt, and `QueueStatus`,
-  check on ComfyUI (below). The layer dies with `InvalidOption` when any of the three durations is
-  not longer than zero, or `checkAfter` is not shorter than `unreachableAfter`.
+  doubling, at most 5 s), publishing `Connected` each time. A try shares one `connectTimeout`
+  budget across opening the socket and receiving ComfyUI's first message; a connection that closes
+  within a second counts as a failed try too, so only one that stayed up reconnects at once and
+  starts the backoff over. The `connectTimeout` and `reconnect` options of `ComfyConnection.layer`
+  change both; `checkAfter` and `unreachableAfter` set how a stream following a prompt, and
+  `QueueStatus`, check on ComfyUI (below). The layer dies with `InvalidOption` when any of the
+  three durations is not a finite duration longer than zero, or `checkAfter` is not shorter than
+  `unreachableAfter`.
   `ComfyConnection.state` streams the socket's state (`Idle`, `Connecting`, `Connected`,
   `Reconnecting`, `GaveUp` when the `reconnect` schedule ends), from a `SubscriptionRef`, and the
   layer runs the `ConnectionHooks` it finds with `Effect.serviceOption` (`onConnect`, and
@@ -188,7 +189,9 @@ How the handlers do it:
   address and a host does not pass it to its callers. An `ErrorStatus` also keeps the `body`
   ComfyUI answered with, as sent up to its first 4096 characters: its API documents few of its
   error answers, and the body says why it refused. A host drops the body, since an error page (a
-  proxy's, say) can name ComfyUI's address.
+  proxy's, say) can name ComfyUI's address, and drops Python `traceback` entries from validation
+  `nodeErrors` (on both rejected prompts and queued prompts with outputs left out) so server paths
+  stay off the wire while error types, messages, details and input names remain.
 - `Run` owns only the prompt it queues itself, from the moment it posts it: when its stream stops
   before the prompt ends, a finalizer takes the prompt off the queue (`POST /queue` with `delete`)
   or, once it runs, interrupts it (`POST /interrupt` with its `prompt_id`). A prompt it found under
@@ -219,9 +222,10 @@ How the handlers do it:
   queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again.
 - Events are read in batches, through a `Queue` (`Stream.toQueue`): a take that times out
   consumes nothing, where one from the `PubSub` subscription would lose what it had taken.
-  `executing` with no node (the end of a prompt) leads to a `/history/{id}` check. A reconnect,
-  and, for prompts another client queued, a `status` message, lead to one check after the rest of
-  their batch, which is how `WatchPrompt` learns that a prompt it cannot see the events of has
+  `executing` with no node (the end of a prompt), a reconnect, and, for prompts another client
+  queued, a `status` message each ask for a `/history/{id}` check: the batch emits every event
+  first (stopping at any error or interrupt) and then runs at most one check if the prompt has not
+  already ended, which is how `WatchPrompt` learns that a prompt it cannot see the events of has
   finished. A stream that goes `checkAfter` (5 s) without news of its prompt (a step, or a check)
   checks as well, so a prompt still ends while the socket is down, or while it is busy with other
   prompts. A check reads the history, then the queue, then the history again: a prompt in neither

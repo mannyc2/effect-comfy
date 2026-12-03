@@ -96,8 +96,7 @@ const follow = Effect.fnUntraced(function* (scenario: string, id: string) {
     Follow.Reaction.$match(Follow.react(followed, event), {
       Emit: ({ step }) => Effect.succeedSome(step),
       Skip: () => Effect.succeedNone,
-      ReadHistory: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone),
-      Recheck: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
+      Check: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
     })
   )
   return Array.getSomes(steps)
