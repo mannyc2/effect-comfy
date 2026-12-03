@@ -130,8 +130,12 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           const outputs =
             payload.outputs === undefined ? undefined : yield* Template.outputNodes(template, payload.outputs)
           // Check every value before any file reaches the server, with the
-          // given file names standing in for the names the server will choose.
-          yield* Template.apply(template, params, { uploaded: Record.map(uploads, (upload) => upload.filename) })
+          // given file names standing in for the names the server will choose,
+          // and seeds drawn as the run will draw them.
+          yield* Template.apply(template, params, {
+            randomizeSeeds: payload.randomizeSeeds,
+            uploaded: Record.map(uploads, (upload) => upload.filename)
+          })
           // Made only when the workflow is queued: a retry whose prompt
           // ComfyUI already has uploads nothing again.
           const workflow = Effect.gen(function* () {

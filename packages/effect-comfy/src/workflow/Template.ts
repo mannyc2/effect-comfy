@@ -930,11 +930,12 @@ export const make: (
  * How `apply` treats inputs the caller does not set.
  *
  * - `randomizeSeeds`: draw a new value from `Random` for every seed that
- *   `values` does not set, within its range and below 2^53. A seed is an
- *   integer input whose "control after generate" widget starts at
- *   `randomize` (`NodeSpec`'s `controlMode`), as KSampler's `seed` does; one
- *   that starts `fixed`, such as PrimitiveInt's `value`, keeps its value.
- *   Off by default, so a template runs as saved.
+ *   `values` does not set, within its range and below 2^53, including a
+ *   required one the workflow leaves out. A seed is an integer input whose
+ *   "control after generate" widget starts at `randomize` (`NodeSpec`'s
+ *   `controlMode`), as KSampler's `seed` does; one that starts `fixed`, such
+ *   as PrimitiveInt's `value`, keeps its value. Nothing is drawn when a value
+ *   is refused. Off by default, so a template runs as saved.
  * - `uploaded`: file names the server gave uploaded files, by the name of
  *   the input each one is for. Only inputs that take uploads (such as
  *   LoadImage's `image`) accept them, and their choice list is not checked,
@@ -1031,21 +1032,27 @@ export const apply: (
   const [set, unknown] = Array.separate([...given, ...files])
   const conflicts = conflictsOf(set)
   const isSet = (parameter: Parameter) => Array.some(set, (entry) => entry.parameter.address === parameter.address)
-  const seeds =
+  // The seeds to draw: those no value sets. A required seed the workflow
+  // leaves out is not missing when one is drawn for it.
+  const drawing =
     options?.randomizeSeeds === true
-      ? yield* Effect.forEach(
-          Array.filterMap(template.parameters, (parameter) =>
-            isSet(parameter) ? Result.failVoid : Result.map(seedSpec(parameter), (spec) => ({ parameter, spec }))
-          ),
-          ({ parameter, spec }) => Effect.map(randomSeed(spec), (value) => ({ parameter, value }))
+      ? Array.filterMap(template.parameters, (parameter) =>
+          isSet(parameter) ? Result.failVoid : Result.map(seedSpec(parameter), (spec) => ({ parameter, spec }))
         )
       : []
   const missing = Array.filterMap(template.parameters, (parameter) =>
-    parameter.required && Predicate.isUndefined(parameter.value) && !isSet(parameter)
+    parameter.required &&
+    Predicate.isUndefined(parameter.value) &&
+    !isSet(parameter) &&
+    !Array.some(drawing, (seed) => seed.parameter.address === parameter.address)
       ? Result.succeed(Problem.cases.MissingValue.make({ address: parameter.address }))
       : Result.failVoid
   )
   yield* failIfAny([...unknown, ...conflicts, ...missing])
+  // Drawn only once the values are known to be good.
+  const seeds = yield* Effect.forEach(drawing, ({ parameter, spec }) =>
+    Effect.map(randomSeed(spec), (value) => ({ parameter, value }))
+  )
   return withValues(template.workflow, [...seeds, ...set])
 })
 

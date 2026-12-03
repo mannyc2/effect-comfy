@@ -1443,6 +1443,31 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("draws a seed the workflow leaves out when asked to randomize seeds", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const sampler = {
+        class_type: "KSampler",
+        inputs: {
+          steps: 20,
+          cfg: 8,
+          sampler_name: "euler",
+          scheduler: "normal",
+          denoise: 1,
+          model: ["4", 0],
+          positive: ["6", 0],
+          negative: ["7", 0],
+          latent_image: ["5", 0]
+        }
+      }
+      const source = inline({ ...txt2img, "3": sampler })
+      const problems = yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source })))
+      assert.deepStrictEqual(problems, [{ _tag: "MissingValue", address: "3.seed" }])
+      yield* Stream.runDrain(comfy("RunTemplate", { source, randomizeSeeds: true }))
+      assert.isTrue(Number.isSafeInteger((yield* lastPrompt).prompt["3"]?.inputs["seed"]))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("runs only the outputs asked for, by title or id", () =>
     Effect.gen(function* () {
       const comfy = yield* client

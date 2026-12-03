@@ -37,6 +37,12 @@ const parameterAt = (template: Template.Template, address: string) =>
 
 const inputs = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>, node: string) => workflow[node]?.inputs ?? {}
 
+// A Random that fails the test when anything draws from it.
+const unused: Random.Random = {
+  nextIntUnsafe: () => assert.fail("drew a random number"),
+  nextDoubleUnsafe: () => assert.fail("drew a random number")
+}
+
 describe("Template.make", () => {
   it.effect("lists every input that takes a value, and the output nodes", () =>
     Effect.gen(function* () {
@@ -634,6 +640,44 @@ describe("Template.apply", () => {
 
       const given = yield* Template.apply(template, { "3.seed": 7 }, { randomizeSeeds: true })
       assert.strictEqual(inputs(given, "3")["seed"], 7)
+    })
+  )
+
+  // A required seed the workflow left out was reported missing although a
+  // value was drawn for it, and seeds were drawn before the values were checked.
+  it.effect("draws a seed the workflow leaves out, and nothing when a value is wrong", () =>
+    Effect.gen(function* () {
+      const template = yield* make({
+        ...txt2img,
+        "3": {
+          class_type: "KSampler",
+          inputs: {
+            steps: 20,
+            cfg: 8,
+            sampler_name: "euler",
+            scheduler: "normal",
+            denoise: 1,
+            model: ["4", 0],
+            positive: ["6", 0],
+            negative: ["7", 0],
+            latent_image: ["5", 0]
+          }
+        }
+      })
+      assert.deepStrictEqual(yield* problemsOf(Template.apply(template, {})), [
+        { _tag: "MissingValue", address: "3.seed" }
+      ])
+      const drawn = yield* Template.apply(template, {}, { randomizeSeeds: true }).pipe(Random.withSeed("test"))
+      assert.isTrue(Number.isSafeInteger(inputs(drawn, "3")["seed"]))
+      const refused = yield* problemsOf(
+        Template.apply(template, { "3.steps": 0 }, { randomizeSeeds: true }).pipe(
+          Effect.provideService(Random.Random, unused)
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(refused, (problem) => Template.Problem.guards.BadValue(problem) && problem.address),
+        ["3.steps"]
+      )
     })
   )
 
