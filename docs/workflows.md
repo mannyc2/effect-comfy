@@ -83,6 +83,7 @@ An input spec is `[TYPE]` or `[TYPE, options]`:
 | `MODEL`, `IMAGE`, `CLIP`, ...       | a link from another node's output of that type                                      |
 | `IMAGE,MASK`                        | a link from either type                                                             |
 | `*`                                 | a link from any type                                                                |
+| `COMFY_MATCHTYPE_V3`                | a link of the types `template.allowed_types` lists; its outputs are `*`             |
 | `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
 
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and

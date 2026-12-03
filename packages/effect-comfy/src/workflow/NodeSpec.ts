@@ -266,10 +266,17 @@ const RawOptions = Schema.Struct({
   audio_upload: NullAsMissing(Schema.Boolean),
   tooltip: NullAsMissing(Schema.String),
   widgetType: NullAsMissing(Schema.String),
-  multiselect: NullAsMissing(Schema.Boolean)
+  multiselect: NullAsMissing(Schema.Boolean),
+  template: Schema.optional(Schema.Unknown)
 })
 
 type RawOptions = typeof RawOptions.Type
+
+// A MatchType input's template, as the editor reads it; one it cannot read
+// makes a socket of any type.
+const decodeMatchTemplate = Schema.decodeUnknownOption(
+  Schema.Struct({ allowed_types: Schema.String, template_id: Schema.String })
+)
 
 const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
 
@@ -307,6 +314,11 @@ const decodeChoice = Schema.decodeUnknownOption(Choice)
 
 // ComfyUI's dynamic V3 input types. `COMFY_MATCHTYPE_V3` is not one: it is a
 // link whose type follows another input's.
+const matchType = "COMFY_MATCHTYPE_V3"
+
+const linkTypes = (type: string): ReadonlyArray<string> =>
+  Array.map(String.split(type, ","), (part) => String.trim(part))
+
 const dynamicTypes: ReadonlyArray<string> = [
   "COMFY_AUTOGROW_V3",
   "COMFY_DYNAMICCOMBO_V3",
@@ -362,11 +374,21 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
       InputSpec.cases.Boolean.make({ default: Option.getOrUndefined(decodeBoolean(options.default)) })
     ),
     Match.when("COMBO", () => comboOf(options.options ?? [], options)),
+    // A socket of the types its template allows (`IMAGE,MASK`, or `*`), as
+    // the editor draws it; what is linked to it sets its outputs' type.
+    Match.when(matchType, () =>
+      InputSpec.cases.Link.make({
+        types: Option.match(decodeMatchTemplate(options.template), {
+          onNone: () => ["*"],
+          onSome: (template) => linkTypes(template.allowed_types)
+        })
+      })
+    ),
     // Any other type: a socket for a link, of one type or several.
     Match.when(Match.string, (type) =>
       Array.contains(dynamicTypes, type)
         ? InputSpec.cases.Dynamic.make({ type })
-        : InputSpec.cases.Link.make({ types: Array.map(String.split(type, ","), (part) => String.trim(part)) })
+        : InputSpec.cases.Link.make({ types: linkTypes(type) })
     ),
     // A list of choices, the older way to declare a combo.
     Match.orElse((choices) => comboOf(choices, options))
@@ -525,10 +547,12 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     ),
     hidden: Record.keys(definition.input.hidden ?? {}),
     outputs: Array.map(definition.output, (raw, index) => {
-      const type = Predicate.isString(raw) ? raw : "COMBO"
+      const declared = Predicate.isString(raw) ? raw : "COMBO"
       return {
-        name: definition.output_name?.[index] ?? type,
-        type,
+        name: definition.output_name?.[index] ?? declared,
+        // A MatchType output gives what is linked to its inputs; the editor
+        // draws it as `*`, which links to any input.
+        type: declared === matchType ? "*" : declared,
         isList: definition.output_is_list?.[index] ?? false
       }
     })

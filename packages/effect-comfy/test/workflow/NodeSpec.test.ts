@@ -136,6 +136,36 @@ describe("NodeSpec", () => {
     })
   })
 
+  it.effect("reads a MatchType input as a link of the types its template allows, and its output as any type", () =>
+    Effect.gen(function* () {
+      // ComfySwitchNode, as ComfyUI 0.46.4 declares it.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "ComfySwitchNode",
+          output: ["COMFY_MATCHTYPE_V3"],
+          output_name: ["output"],
+          input: {
+            required: { switch: ["BOOLEAN", {}] },
+            optional: {
+              on_false: ["COMFY_MATCHTYPE_V3", { lazy: true, template: { template_id: "switch", allowed_types: "*" } }],
+              on_true: ["COMFY_MATCHTYPE_V3", { lazy: true, template: { template_id: "switch", allowed_types: "*" } }]
+            }
+          }
+        })
+      )
+      const spec = NodeSpec.fromDefinition("ComfySwitchNode", definition)
+      assert.deepStrictEqual(inputOf(spec, "on_false").spec, { _tag: "Link", types: ["*"] })
+      assert.deepStrictEqual(spec.outputs, [{ name: "output", type: "*", isList: false }])
+      // ResizeImageMaskNode's input, and one whose template the editor cannot read.
+      const input = ["COMFY_MATCHTYPE_V3", { template: { template_id: "input_type", allowed_types: "IMAGE,MASK" } }]
+      assert.deepStrictEqual(NodeSpec.inputSlot("input", input, true).spec, { _tag: "Link", types: ["IMAGE", "MASK"] })
+      assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["COMFY_MATCHTYPE_V3", {}], true).spec, {
+        _tag: "Link",
+        types: ["*"]
+      })
+    })
+  )
+
   it("keeps a spec it cannot read as opaque", () => {
     assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["INT", { min: "low" }], true).spec, {
       _tag: "Opaque",
