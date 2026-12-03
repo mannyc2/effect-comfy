@@ -677,14 +677,15 @@ const defaults = (inputs: Inputs): Record<string, unknown> =>
  * @category constructors
  */
 export const build = (define: (graph: Builder) => void): Record<string, ApiNode> => {
-  let nodes: ReadonlyArray<readonly [string, ApiNode]> = []
+  // Added to in place: a copy per node would make a large workflow quadratic.
+  const nodes: Array<readonly [string, ApiNode]> = []
   const append = (classType: string, inputs: Readonly<Record<string, unknown>>, title: string): string => {
     const id = `${nodes.length + 1}`
     const given = Record.map(
       Record.filter(inputs, (value) => Predicate.isNotUndefined(value)),
       (value) => toApiValue(value)
     )
-    nodes = Array.append(nodes, [id, { class_type: classType, inputs: given, _meta: { title } }])
+    nodes.push([id, { class_type: classType, inputs: given, _meta: { title } }])
     return id
   }
   define({
