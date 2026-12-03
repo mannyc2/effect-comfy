@@ -31,7 +31,8 @@
  *   test calls `release`, or until the prompt is deleted from the queue. One
  *   due to run before it, such as a `front` one, still runs.
  * - `Busy`: the prompt starts, then runs until the test calls `release`
- *   (and succeeds) or ComfyUI is asked to interrupt it.
+ *   (and succeeds) or ComfyUI is asked to interrupt it, at any time after it
+ *   started.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400. The fake
  *   checks nothing else about a workflow; of the rest of the body, it checks
  *   what ComfyUI does before it validates the workflow: that `float()` takes
@@ -48,9 +49,10 @@
  * Only a node's `class_type` counts: the same words in an input, a title or a
  * file name change nothing.
  *
- * `POST /interrupt` interrupts the running prompt (only the one named, when
- * the body names one, as ComfyUI does), and `POST /queue` deletes pending
- * prompts (one for each id it is sent) or clears them all, so they never run.
+ * `POST /interrupt` interrupts the running prompt (only the one it names,
+ * when its `prompt_id` is one Python takes as true, as ComfyUI does), and
+ * `POST /queue` deletes pending prompts (one for each id it is sent) or
+ * clears them all, so they never run.
  * Every query parameter is read as aiohttp's `query.get` reads it: the first
  * of a repeated one.
  *
@@ -78,7 +80,6 @@ import {
   Array,
   Bytes,
   Context,
-  Deferred,
   Effect,
   HashSet,
   Layer,
@@ -306,8 +307,6 @@ const Deletion = Schema.Struct({
   clear: Schema.optional(Schema.Boolean)
 })
 
-const InterruptBody = Schema.Struct({ prompt_id: Schema.optional(Schema.String) })
-
 // ComfyUI reads `number`, `front`, `prompt` and `prompt_id` itself, as Python
 // values, so the fake does too.
 const PromptBody = Schema.Struct({
@@ -432,6 +431,12 @@ interface Prompts {
   readonly history: History
   /** Whether the test called `release`. */
   readonly released: boolean
+  /**
+   * Whether ComfyUI was asked to interrupt the running prompt since it
+   * started: its `interrupt_processing` flag, which it clears as a prompt
+   * starts.
+   */
+  readonly interrupted: boolean
 }
 
 // Python's `<` on two queue items, `(number, prompt_id, prompt, ...)`: by
@@ -460,8 +465,6 @@ interface State {
   readonly sockets: Ref.Ref<ReadonlyArray<Client>>
   /** ComfyUI's count, which numbers the prompts sent without a `number`. */
   readonly counter: Ref.Ref<number>
-  /** Ends the running `Busy` prompt as interrupted. */
-  readonly interrupt: Ref.Ref<Option.Option<Deferred.Deferred<void>>>
   /** The files in ComfyUI's input, output and temp folders, by path (`/ComfyUI/input/a.png`). */
   readonly images: Ref.Ref<Readonly<Record<string, Uint8Array>>>
   /** The folders ComfyUI made in the user's, by path in it, which stay when the files in them go. */
@@ -508,11 +511,11 @@ const FakeLayer = Layer.effectContext(
         running: [],
         pending: { items: [], lessThan: runsBefore },
         history: [],
-        released: false
+        released: false,
+        interrupted: false
       }),
       sockets: yield* Ref.make<ReadonlyArray<Client>>([]),
       counter: yield* Ref.make(0),
-      interrupt: yield* Ref.make(Option.none<Deferred.Deferred<void>>()),
       images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
         [pathOf([...outputFolder, outputImage.filename])]: imageBytes
       }),
@@ -524,25 +527,20 @@ const FakeLayer = Layer.effectContext(
       sendTo(state, undefined, statusFrame(remainingIn(prompts)))
     )
 
-    const released = SubscriptionRef.changes(state.prompts).pipe(
-      Stream.filter((prompts) => prompts.released),
-      Stream.take(1),
-      Stream.runDrain
+    // Whether the running prompt ends interrupted (true) or released (false):
+    // it waits for either, and an interrupt asked for since it started counts
+    // however early it came. When both have come, the interrupt wins, as a
+    // node that checks for one before it finishes would see it.
+    const busy = SubscriptionRef.changes(state.prompts).pipe(
+      Stream.filter((prompts) => prompts.interrupted || prompts.released),
+      Stream.runHead,
+      Effect.map((found) => Option.exists(found, (prompts) => prompts.interrupted))
     )
-
-    // Whether the running prompt runs until something interrupts it (true),
-    // or until the test releases it (false).
-    const busy = Effect.gen(function* () {
-      const stop = yield* Deferred.make<void>()
-      yield* Ref.set(state.interrupt, Option.some(stop))
-      const stopped = yield* Effect.raceFirst(Effect.as(Deferred.await(stop), true), Effect.as(released, false))
-      yield* Ref.set(state.interrupt, Option.none())
-      return stopped
-    })
 
     // `PromptQueue.get`: the worker takes the least pending prompt, first in
     // the heap, and runs it, unless it is a `Waits` prompt the test has not
-    // released.
+    // released. As the prompt starts, ComfyUI forgets any interrupt asked for
+    // before (`execute_async`).
     const take = SubscriptionRef.modify(state.prompts, (prompts): readonly [Option.Option<Job>, Prompts] => {
       const held = Option.exists(
         Array.head(prompts.pending.items),
@@ -550,7 +548,7 @@ const FakeLayer = Layer.effectContext(
       )
       return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
         onNone: () => [Option.none(), prompts],
-        onSome: ([job, pending]) => [Option.some(job), { ...prompts, pending, running: [job] }]
+        onSome: ([job, pending]) => [Option.some(job), { ...prompts, pending, running: [job], interrupted: false }]
       })
     })
 
@@ -1314,15 +1312,36 @@ const Routes = Layer.mergeAll(
     "POST",
     "/interrupt",
     Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
       const state = yield* FakeState
-      const body = yield* recordPost("/interrupt", InterruptBody)
-      const { running } = yield* SubscriptionRef.get(state.prompts)
-      // As ComfyUI does: a prompt id that is not running interrupts nothing.
-      const targeted = body.prompt_id === undefined || Array.some(running, (job) => job.promptId === body.prompt_id)
-      const stop = yield* Ref.get(state.interrupt)
-      if (targeted && Option.isSome(stop)) {
-        yield* Deferred.succeed(stop.value, undefined)
+      const fake = yield* Fake
+      const posted = yield* Effect.option(decodeJson(yield* Effect.orDie(request.text)))
+      if (Option.isSome(posted)) {
+        yield* Ref.update(fake.posts, (all) => [...all, { path: "/interrupt", body: posted.value }])
       }
+      // ComfyUI reads a body that is not JSON as `{}`, and fails on JSON that
+      // is not an object, which has no `get`.
+      const body = Option.match(posted, {
+        onNone: () => Option.some(Record.empty<string, unknown>()),
+        onSome: (value) => decodeObject(value)
+      })
+      if (Option.isNone(body)) {
+        return serverError
+      }
+      // A `prompt_id` Python takes as true interrupts only that prompt, and
+      // only while it runs; without one, whatever runs is interrupted. The
+      // fake checks and interrupts in one step, where ComfyUI's route lets go
+      // of the queue's lock between the two, so that its interrupt can land
+      // on a prompt that started in between.
+      const promptId = Option.filter(Record.get(body.value, "prompt_id"), (id) => Python.truthy(id))
+      yield* SubscriptionRef.update(state.prompts, (prompts) =>
+        Option.match(promptId, {
+          onNone: () => true,
+          onSome: (id) => Array.some(prompts.running, (job) => job.promptId === id)
+        })
+          ? { ...prompts, interrupted: true }
+          : prompts
+      )
       return empty()
     })
   ),

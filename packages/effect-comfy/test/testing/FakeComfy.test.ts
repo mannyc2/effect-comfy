@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Exit, Layer, Option, Order, Record, Ref, Schema, Stream, String } from "effect"
+import { Array, Effect, Exit, Layer, Option, Order, Record, Ref, References, Schema, Stream, String } from "effect"
 import { HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
@@ -94,10 +94,10 @@ const textOf = <E, R>(
 
 const serverError = [500, "500 Internal Server Error\n\nServer got itself in trouble"] as const
 
-// The number and id of each pending prompt, in the order `GET /queue` lists them.
-const Pending = Schema.Struct({
-  queue_pending: Schema.Array(Schema.TupleWithRest(Schema.Tuple([Schema.Finite, Schema.String]), [Schema.Unknown]))
-})
+// Queue items, as `GET /queue` lists them: number, prompt id, prompt, ...
+const QueueItems = Schema.Array(Schema.TupleWithRest(Schema.Tuple([Schema.Finite, Schema.String]), [Schema.Unknown]))
+
+const Queued = Schema.Struct({ queue_running: QueueItems, queue_pending: QueueItems })
 
 const jsonAt = (url: string) => Effect.flatMap(get(url), (response) => response.json)
 
@@ -115,9 +115,17 @@ const walked = (query: string) =>
     )
   )
 
+// The number and id of each pending prompt, in the order `GET /queue` lists them.
 const pendingAt = Effect.flatMap(jsonAt("/queue"), (body) =>
-  Effect.map(Schema.decodeUnknownEffect(Pending)(body), (queue) =>
+  Effect.map(Schema.decodeUnknownEffect(Queued)(body), (queue) =>
     Array.map(queue.queue_pending, ([number, promptId]) => [number, promptId] as const)
+  )
+)
+
+// The ids of the running prompts.
+const runningAt = Effect.flatMap(jsonAt("/queue"), (body) =>
+  Effect.map(Schema.decodeUnknownEffect(Queued)(body), (queue) =>
+    Array.map(queue.queue_running, ([, promptId]) => promptId)
   )
 )
 
@@ -369,6 +377,101 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
         Array.map(fronts, ([, number]) => number)
       )
     }).pipe(Effect.scoped)
+  )
+})
+
+// Queues a Busy prompt and waits until `GET /queue` lists it as running.
+const busyRunning = Effect.gen(function* () {
+  const promptId = yield* ComfySchema.randomPromptId
+  yield* postJson("/prompt", { prompt: scenario("Busy"), prompt_id: promptId })
+  yield* Effect.repeat(runningAt, { until: (running) => Array.contains(running, promptId) })
+  return promptId
+})
+
+// How a prompt ended: `succeeded`, `interrupted`, or `failed` otherwise.
+const endedAs = (promptId: string) =>
+  Effect.match(finished(promptId), {
+    onSuccess: () => "succeeded",
+    onFailure: (error) => (Schema.is(ComfyError.RunInterrupted)(error) ? "interrupted" : "failed")
+  })
+
+// Asks to interrupt a Busy prompt as soon as it runs, and tells how it ended.
+const interruptedOnceRunning = Effect.flatMap(busyRunning, (promptId) =>
+  Effect.andThen(postJson("/interrupt", { prompt_id: promptId }), endedAs(promptId))
+)
+
+// Every fiber of the fake yields after 16 steps rather than 2048, so that a
+// request can come between the steps of the prompt it runs, as it can when
+// the server is busy. (A lost interrupt was lost here each time.)
+const Interleaved = Env.pipe(Layer.provide(Layer.succeed(References.MaxOpsBeforeYield, 16)))
+
+layer(Interleaved, { buildPerTest: true })("FakeComfy interrupt, between the steps of a prompt", (it) => {
+  it.effect(
+    "interrupts a running Busy prompt however soon after it started the interrupt comes",
+    () =>
+      Effect.gen(function* () {
+        // Were an interrupt lost, its prompt would run on and the test time out.
+        const endings = yield* Effect.forEach(Array.range(1, 3), () => interruptedOnceRunning)
+        assert.deepStrictEqual(
+          endings,
+          Array.makeBy(3, () => "interrupted")
+        )
+      }).pipe(Effect.scoped),
+    { timeout: 30_000 }
+  )
+})
+
+layer(Env, { buildPerTest: true })("FakeComfy interrupt", (it) => {
+  it.effect(
+    "reads POST /interrupt's body as ComfyUI does: a prompt id Python takes as true stops only that prompt",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeComfy.Fake
+        const interrupt = (request: HttpClientRequest.HttpClientRequest) =>
+          Effect.flatMap(busyRunning, (promptId) =>
+            Effect.andThen(textOf(execute(request)), (answered) =>
+              Effect.map(endedAs(promptId), (ending) => [...answered, ending] as const)
+            )
+          )
+        const post = HttpClientRequest.post("/interrupt")
+        const ofJson = (body: unknown) => HttpClientRequest.bodyJsonUnsafe(post, body)
+        // Without a prompt id, or with one Python takes as false, or with a body
+        // that is not JSON, which ComfyUI reads as `{}`: the running prompt stops.
+        const stopping = [
+          ofJson({}),
+          ofJson({ prompt_id: null }),
+          ofJson({ prompt_id: "" }),
+          ofJson({ prompt_id: 0 }),
+          HttpClientRequest.bodyText(post, "stop"),
+          post
+        ]
+        assert.deepStrictEqual(
+          yield* Effect.forEach(stopping, (request) => interrupt(request)),
+          Array.makeBy(stopping.length, () => [200, "", "interrupted"] as const)
+        )
+        const named = yield* busyRunning
+        assert.deepStrictEqual(yield* textOf(postJson("/interrupt", { prompt_id: named })), [200, ""])
+        assert.strictEqual(yield* endedAs(named), "interrupted")
+
+        // Asked while nothing runs, an interrupt is forgotten as the next prompt
+        // starts, as in ComfyUI's `execute_async`.
+        yield* postJson("/interrupt", {})
+        const spared = yield* busyRunning
+        // Another prompt's id stops nothing, nor does one that is not a string.
+        // JSON that is not an object fails, as Python's `get` raises on it.
+        const sparing = [{ prompt_id: yield* ComfySchema.randomPromptId }, { prompt_id: 1 }, { prompt_id: [spared] }]
+        assert.deepStrictEqual(
+          yield* Effect.forEach(sparing, (body) => textOf(postJson("/interrupt", body))),
+          Array.makeBy(sparing.length, () => [200, ""] as const)
+        )
+        const failing = [[], null, "stop", 1, [{ prompt_id: spared }]]
+        assert.deepStrictEqual(
+          yield* Effect.forEach(failing, (body) => textOf(postJson("/interrupt", body))),
+          Array.makeBy(failing.length, () => serverError)
+        )
+        yield* fake.release
+        assert.strictEqual(yield* endedAs(spared), "succeeded")
+      }).pipe(Effect.scoped)
   )
 })
 
