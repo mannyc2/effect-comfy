@@ -6,8 +6,9 @@
  * once: its payload, success, error, description and MCP hints.
  *
  * This module holds the contract only; `ComfySchema` holds the values and
- * errors it is written in. `ComfyHandlers` implements it against a ComfyUI
- * server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP tools.
+ * `ComfyError` the errors it is written in. `ComfyHandlers` implements it
+ * against a ComfyUI server; `RpcCli` and `RpcMcp` turn it into a CLI and MCP
+ * tools.
  *
  * @since 0.0.0
  */

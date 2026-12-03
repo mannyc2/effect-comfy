@@ -14,7 +14,7 @@
  *   message can carry a file path or a prompt.
  *
  * ```ts
- * const Served = ComfyRpcs.ComfyRpcs.middleware(RpcGuards.HideDefects).middleware(RpcGuards.BearerToken)
+ * const Served = ComfyRpcs.ComfyRpcs.middleware(RpcGuards.BearerToken).middleware(RpcGuards.HideDefects)
  * RpcServer.layer(Served).pipe(
  *   Layer.provide([ComfyHandlers.layer, RpcGuards.layerHideDefects, RpcGuards.layerBearerToken(token)])
  * )
@@ -22,7 +22,7 @@
  *
  * @since 0.0.0
  */
-import { Cause, Effect, Layer, Option, Redacted, Schema, String } from "effect"
+import { Array, Cause, Effect, Layer, Option, Redacted, Schema, String } from "effect"
 import { Digest, Mac } from "effect/crypto"
 import { Headers } from "effect/http"
 import { RpcMiddleware } from "effect/rpc"
@@ -50,9 +50,17 @@ export class BearerToken extends RpcMiddleware.Service<BearerToken>()("effect-co
 
 const utf8 = new TextEncoder()
 
+// ASCII control characters (0x00-0x1f and 0x7f) are invalid in HTTP headers.
+const hasControlChar = (text: string): boolean =>
+  Array.some(String.split(text, ""), (char) =>
+    Option.exists(String.charCodeAt(char, 0), (code) => code < 0x20 || code === 0x7f)
+  )
+
 /**
  * Accepts calls that carry `token`. Dies with an `IllegalArgumentError` when
- * `token` is empty or only whitespace, which any caller could send.
+ * `token` is empty or only whitespace, has leading or trailing whitespace
+ * (which HTTP strips from header values), or contains an ASCII control
+ * character (which an HTTP header cannot carry).
  *
  * The header and the expected value are compared as SHA-256 digests, which
  * always have the same length, in time that does not depend on where they
@@ -65,14 +73,29 @@ export const layerBearerToken = (token: Redacted.Redacted): Layer.Layer<BearerTo
   Layer.effect(
     BearerToken,
     Effect.gen(function* () {
-      if (String.isEmpty(String.trim(Redacted.value(token)))) {
+      const raw = Redacted.value(token)
+      if (String.isEmpty(String.trim(raw))) {
         return yield* Effect.die(
           new Cause.IllegalArgumentError("The bearer token is empty, so any caller could send it")
         )
       }
+      if (String.trim(raw) !== raw) {
+        return yield* Effect.die(
+          new Cause.IllegalArgumentError(
+            "The bearer token has leading or trailing whitespace, which HTTP strips from the header"
+          )
+        )
+      }
+      if (hasControlChar(raw)) {
+        return yield* Effect.die(
+          new Cause.IllegalArgumentError(
+            "The bearer token contains an ASCII control character, which an HTTP header cannot carry"
+          )
+        )
+      }
       const { digest } = yield* Digest.Digest
       const sha256 = (text: string) => digest(Digest.sha256, utf8.encode(text))
-      const expected = yield* sha256(`Bearer ${Redacted.value(token)}`)
+      const expected = yield* sha256(`Bearer ${raw}`)
       return BearerToken.of((effect, { headers }) =>
         Effect.flatMap(sha256(Option.getOrElse(Headers.get(headers, "authorization"), () => "")), (given) =>
           Mac.timingSafeEqual(given, expected)

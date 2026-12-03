@@ -4,7 +4,7 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Array, Context, Effect, Layer, Match, Option, Predicate, type Schema, String } from "effect"
+import { Array, Context, Effect, Layer, Match, Option, Predicate, type Schema, Stream, String } from "effect"
 import {
   HttpBody,
   HttpClient,
@@ -162,9 +162,10 @@ export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effec
       HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
     )
     // A body that breaks off after a 2xx changes nothing: ComfyUI has done
-    // what was asked.
+    // what was asked. Draining the stream frees the connection without
+    // buffering the body in memory.
     const send = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.flatMap(client.execute(request), (response) => Effect.ignore(response.arrayBuffer))
+      Effect.flatMap(client.execute(request), (response) => Effect.ignore(Stream.runDrain(response.stream)))
     return ComfyHttp.of({
       client,
       raw,

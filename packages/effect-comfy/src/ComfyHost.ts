@@ -45,7 +45,7 @@ import * as RpcGuards from "./RpcGuards.ts"
  * @since 0.0.0
  * @category groups
  */
-export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.HideDefects).middleware(RpcGuards.BearerToken) {}
+export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.BearerToken).middleware(RpcGuards.HideDefects) {}
 
 /**
  * @since 0.0.0
@@ -54,7 +54,8 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.HideDefects).middle
 export interface Options {
   /**
    * The token every caller must send as `authorization: Bearer <token>`. The
-   * layer dies when it is empty or only whitespace.
+   * layer dies when it is empty, has leading or trailing whitespace, or
+   * contains an ASCII control character.
    */
   readonly token: Redacted.Redacted
   /** Where the WebSocket is served. Defaults to `/rpc`. */
