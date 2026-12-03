@@ -69,7 +69,7 @@ describe("PngMetadata", () => {
 
   // Texts were kept in a plain object, which already "has" `constructor` and
   // `__proto__`, so a chunk with such a keyword was dropped.
-  it.effect("reads a keyword Object.prototype has like any other, and keeps the first of two", () =>
+  it.effect("reads a keyword Object.prototype has like any other, and keeps the last of two", () =>
     Effect.gen(function* () {
       const image = png(
         pngText("__proto__", "a"),
@@ -80,8 +80,15 @@ describe("PngMetadata", () => {
       const texts = yield* PngMetadata.textChunks(image)
       assert.deepStrictEqual(
         Array.map(["__proto__", "constructor", "toString"], (keyword) => Record.get(texts, keyword)),
-        [Option.some("a"), Option.some("b"), Option.some("c")]
+        [Option.some("a"), Option.some("b"), Option.some("d")]
       )
+    })
+  )
+
+  it.effect("keeps the last prompt chunk when a file holds several, even if an earlier one is invalid", () =>
+    Effect.gen(function* () {
+      const image = png(pngText("prompt", "{not valid json"), pngText("prompt", prompt))
+      assert.deepStrictEqual(yield* PngMetadata.workflow(image), promptWorkflow)
     })
   )
 
@@ -125,6 +132,28 @@ describe("PngMetadata", () => {
         [
           pngChunk("iTXt", join(encode("parameters\0"), [0, 0], encode("en"))),
           `The PNG's iTXt chunk "parameters" cannot be read: it ends before its text`
+        ],
+        [
+          pngChunk("iTXt", join(encode("parameters\0"), [2, 0], encode("\0\0"), encode("x"))),
+          `The PNG's iTXt chunk "parameters" cannot be read: it has compression flag 2, which PNG does not define`
+        ],
+        [
+          pngChunk("iTXt", join(encode("parameters\0"), [0, 0], encode("\0\0"), [0xff, 0xfe])),
+          `The PNG's iTXt chunk "parameters" cannot be read: it is not valid UTF-8`
+        ],
+        [
+          pngChunk(
+            "iTXt",
+            join(encode("parameters\0"), [1, 0], encode("\0\0"), yield* deflate(Uint8Array.from([0xff])))
+          ),
+          `The PNG's iTXt chunk "parameters" cannot be read: it is not valid UTF-8`
+        ],
+        [pngChunk("tEXt", encode("without-nul")), `The PNG's tEXt chunk cannot be read: it has no keyword separator`],
+        [pngChunk("tEXt", encode("\0value")), `The PNG's tEXt chunk cannot be read: its keyword is empty`],
+        [pngChunk("zTXt", encode("without-nul")), `The PNG's zTXt chunk cannot be read: it has no keyword separator`],
+        [
+          pngChunk("zTXt", join([0, 0], yield* deflate(encode("x")))),
+          `The PNG's zTXt chunk cannot be read: its keyword is empty`
         ]
       ] as const
       for (const [chunk, message] of unreadable) {

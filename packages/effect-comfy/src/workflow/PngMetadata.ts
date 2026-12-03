@@ -15,7 +15,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Bytes, Effect, Option, Record, Ref, Schema, Stream } from "effect"
+import { Array, Bytes, Effect, Option, Record, Ref, Result, Schema, Stream } from "effect"
 import { ApiWorkflow } from "./ApiWorkflow.ts"
 
 /**
@@ -41,7 +41,13 @@ const CRC = 4
 const MAX_INFLATED_MIB = 64
 
 const latin1 = new TextDecoder("latin1")
-const utf8 = new TextDecoder("utf-8")
+const utf8 = new TextDecoder("utf-8", { fatal: true })
+
+const decodeUtf8 = (bytes: Uint8Array): Effect.Effect<string, string> =>
+  Effect.try({
+    try: () => utf8.decode(bytes),
+    catch: () => "it is not valid UTF-8"
+  })
 
 // One chunk that holds text: its keyword, and its text, which a compressed
 // chunk inflates only when it is read, into the bytes `room` has left.
@@ -82,11 +88,11 @@ const inflate = (compressed: Uint8Array, room: Ref.Ref<number>): Effect.Effect<U
 const inflatedText = (
   data: Uint8Array,
   method: number,
-  decode: (inflated: Uint8Array) => string,
+  decode: (inflated: Uint8Array) => Effect.Effect<string, string>,
   room: Ref.Ref<number>
 ): Effect.Effect<string, string> =>
   method === 0
-    ? Effect.map(inflate(data, room), (inflated) => decode(inflated))
+    ? Effect.flatMap(inflate(data, room), (inflated) => decode(inflated))
     : Effect.fail(`it is compressed with method ${method}, which PNG does not define`)
 
 // The text in the data after a chunk's keyword and its NUL, as the chunk's
@@ -97,7 +103,8 @@ const readText = (type: string, rest: Uint8Array): ((room: Ref.Ref<number>) => E
     return (room) =>
       Option.match(Option.fromUndefinedOr(rest[0]), {
         onNone: () => Effect.fail("it ends before its text"),
-        onSome: (method) => inflatedText(rest.subarray(1), method, (inflated) => latin1.decode(inflated), room)
+        onSome: (method) =>
+          inflatedText(rest.subarray(1), method, (inflated) => Effect.succeed(latin1.decode(inflated)), room)
       })
   }
   // A compression flag and method, then a language tag and a translated
@@ -112,8 +119,10 @@ const readText = (type: string, rest: Uint8Array): ((room: Ref.Ref<number>) => E
         onNone: () => Effect.fail("it ends before its text"),
         onSome: (bytes) =>
           flag === 0
-            ? Effect.succeed(utf8.decode(bytes))
-            : inflatedText(bytes, method, (inflated) => utf8.decode(inflated), room)
+            ? decodeUtf8(bytes)
+            : flag === 1
+              ? inflatedText(bytes, method, (inflated) => decodeUtf8(inflated), room)
+              : Effect.fail(`it has compression flag ${flag}, which PNG does not define`)
       })
   }
   // `tEXt`, and ComfyUI's `comf`, laid out the same way.
@@ -122,37 +131,46 @@ const readText = (type: string, rest: Uint8Array): ((room: Ref.Ref<number>) => E
 
 const textTypes = ["tEXt", "comf", "zTXt", "iTXt"]
 
-// The chunk of `type` with `data` when it holds text under a keyword.
-const textChunkOf = (type: string, data: Uint8Array): Option.Option<TextChunk> => {
+// The chunk of `type` with `data` when it is a text chunk: a readable keyword
+// and lazy text decoder, or why its keyword header cannot be read.
+const textChunkOf = (type: string, data: Uint8Array): Option.Option<Result.Result<TextChunk, InvalidPng>> => {
   if (!Array.contains(textTypes, type)) {
     return Option.none()
   }
-  return Option.map(
-    Option.filter(splitAtNul(data), ([name]) => name.length > 0),
-    ([name, rest]): TextChunk => {
-      const keyword = latin1.decode(name)
-      const read = readText(type, rest)
-      return {
-        keyword,
-        text: (room) =>
-          Effect.mapError(
-            read(room),
-            (reason) => new InvalidPng({ message: `The PNG's ${type} chunk "${keyword}" cannot be read: ${reason}` })
+  return Option.some(
+    Option.match(splitAtNul(data), {
+      onNone: () =>
+        Result.fail(new InvalidPng({ message: `The PNG's ${type} chunk cannot be read: it has no keyword separator` })),
+      onSome: ([name, rest]) => {
+        if (name.length === 0) {
+          return Result.fail(
+            new InvalidPng({ message: `The PNG's ${type} chunk cannot be read: its keyword is empty` })
           )
+        }
+        const keyword = latin1.decode(name)
+        const read = readText(type, rest)
+        return Result.succeed<TextChunk>({
+          keyword,
+          text: (room) =>
+            Effect.mapError(
+              read(room),
+              (reason) => new InvalidPng({ message: `The PNG's ${type} chunk "${keyword}" cannot be read: ${reason}` })
+            )
+        })
       }
-    }
+    })
   )
 }
 
-// Every chunk that holds text, in file order, up to the IEND chunk.
+// Every text chunk, in file order, up to the IEND chunk.
 const textChunksOf = Effect.fnUntraced(function* (
   bytes: Uint8Array
-): Effect.fn.Return<ReadonlyArray<TextChunk>, InvalidPng> {
+): Effect.fn.Return<ReadonlyArray<Result.Result<TextChunk, InvalidPng>>, InvalidPng> {
   if (!Bytes.Equivalence(bytes.subarray(0, signature.length), signature)) {
     return yield* new InvalidPng({ message: "This file is not a PNG" })
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const chunks: Array<TextChunk> = []
+  const chunks: Array<Result.Result<TextChunk, InvalidPng>> = []
   let offset = signature.length
   while (offset + HEADER <= bytes.length) {
     const length = view.getUint32(offset)
@@ -179,7 +197,7 @@ const roomToInflate = Ref.make(MAX_INFLATED_MIB * 1024 * 1024)
 /**
  * Every text chunk, keyword to text: `tEXt`, ComfyUI's `comf`, and `zTXt` and
  * `iTXt`, whose compressed text may inflate to 64 MiB for the whole file. A
- * keyword that appears twice keeps its first text, and a text chunk that
+ * keyword that appears twice keeps its last text, and a text chunk that
  * cannot be read fails the whole read.
  *
  * **Example** (Reading the text chunks of a saved image)
@@ -201,7 +219,8 @@ const roomToInflate = Ref.make(MAX_INFLATED_MIB * 1024 * 1024)
 export const textChunks = Effect.fnUntraced(function* (
   bytes: Uint8Array
 ): Effect.fn.Return<Record<string, string>, InvalidPng> {
-  const chunks = Array.dedupeWith(yield* textChunksOf(bytes), (a, b) => a.keyword === b.keyword)
+  const valid = yield* Effect.forEach(yield* textChunksOf(bytes), (chunk) => Effect.fromResult(chunk))
+  const chunks = Record.values(Record.fromIterableBy(valid, (chunk) => chunk.keyword))
   const room = yield* roomToInflate
   const texts = yield* Effect.forEach(chunks, (chunk) =>
     Effect.map(chunk.text(room), (text) => [chunk.keyword, text] as const)
@@ -214,9 +233,9 @@ export const textChunks = Effect.fnUntraced(function* (
 const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkflow))
 
 /**
- * The API-format workflow in the `prompt` chunk of a PNG that ComfyUI saved.
- * Only that chunk's text is read, so another chunk that cannot be read does
- * not stop it.
+ * The API-format workflow in the `prompt` chunk of a PNG that ComfyUI saved
+ * (the last one when the file holds several). Only that chunk's text is read,
+ * so another chunk that cannot be read does not stop it.
  *
  * **Example** (Reading the workflow an image was made with)
  *
@@ -235,7 +254,9 @@ const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkf
  */
 export const workflow = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.fn.Return<ApiWorkflow, InvalidPng> {
   const chunk = yield* Effect.fromOption(
-    Array.findFirst(yield* textChunksOf(bytes), (each) => each.keyword === "prompt")
+    Array.findLast(yield* textChunksOf(bytes), (each) =>
+      Result.isSuccess(each) && each.success.keyword === "prompt" ? Option.some(each.success) : Option.none()
+    )
   ).pipe(
     Effect.mapError(
       () =>
