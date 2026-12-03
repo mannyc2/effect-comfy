@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Result, Schema } from "effect"
+import { Array, Effect, Option, Record, Result, Schema } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
@@ -157,6 +157,34 @@ describe("NodeSpec", () => {
       assert.isFalse(NodeSpec.takesValue(inputOf(KSampler, "model").spec))
     })
   )
+
+  it("says an input takes a value exactly when it has a schema for one", () => {
+    // Keyed by tag, so a new kind of input does not type-check until it is listed here.
+    const examples: { readonly [Tag in NodeSpec.InputSpec["_tag"]]: ReadonlyArray<NodeSpec.InputSpec> } = {
+      Link: [NodeSpec.InputSpec.cases.Link.make({ types: ["MODEL"] })],
+      Int: [NodeSpec.InputSpec.cases.Int.make({ min: 1, control: true })],
+      Float: [NodeSpec.InputSpec.cases.Float.make({ control: false })],
+      String: [NodeSpec.InputSpec.cases.String.make({ multiline: true, dynamicPrompts: true })],
+      Boolean: [NodeSpec.InputSpec.cases.Boolean.make({})],
+      Combo: [
+        NodeSpec.InputSpec.cases.Combo.make({ options: ["a", 2], control: false }),
+        NodeSpec.InputSpec.cases.Combo.make({ options: [], control: false })
+      ],
+      Dynamic: [
+        NodeSpec.InputSpec.cases.Dynamic.make({ type: "COMFY_AUTOGROW_V3" }),
+        NodeSpec.InputSpec.cases.Dynamic.make({
+          type: "COMFY_DYNAMICCOMBO_V3",
+          options: [{ key: "auto", required: {}, optional: {} }]
+        })
+      ],
+      Opaque: [NodeSpec.InputSpec.cases.Opaque.make({ type: "WEIRD" })]
+    }
+    for (const [kind, kindSpecs] of Record.toEntries(examples)) {
+      for (const spec of kindSpecs) {
+        assert.strictEqual(NodeSpec.takesValue(spec), Option.isSome(NodeSpec.valueSchema(spec)), kind)
+      }
+    }
+  })
 
   it.effect("reads typed text by the input's type, leaving what does not fit for the check", () =>
     Effect.gen(function* () {

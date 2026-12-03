@@ -622,7 +622,20 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  * @since 0.0.0
  * @category values
  */
-export const takesValue = (spec: InputSpec): boolean => Option.isSome(valueSchema(spec))
+export const takesValue = (spec: InputSpec): boolean =>
+  // The same answer as `valueSchema`, without building the schema: a choice
+  // list's schema holds every choice, and the editor's converter asks this
+  // for each input of each node.
+  InputSpec.match(spec, {
+    Int: () => true,
+    Float: () => true,
+    String: () => true,
+    Boolean: () => true,
+    Combo: () => true,
+    Link: () => false,
+    Dynamic: ({ options }) => options !== undefined,
+    Opaque: () => false
+  })
 
 const numberFromText = (text: string): unknown => Result.getOrElse(DecimalText.decode(text), () => text)
 
