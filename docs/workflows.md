@@ -605,8 +605,9 @@ Not supported in the first version, each reported by name:
 reads from, or that the node disappears. The handlers are a `Context.Reference` with the built-ins
 as its default (Reroute, PrimitiveNode, Note, MarkdownNote, and KJNodes' `GetNode` and `SetNode`,
 which pair by their name widget), so a caller adds one for another custom node by providing a
-layer, not by editing the converter. A class that is neither on the server nor in the registry
-still fails by name.
+layer, not by editing the converter. A handler wins over a server class of the same name, as in
+the editor, which registers its own classes after the server's. A class that is neither on the
+server nor in the registry still fails by name.
 
 `ConversionFailed` lists every unsupported node with its id, title and reason. comfy-cli's
 converter logs and skips nodes it can't convert, and the result then fails or, worse, runs a

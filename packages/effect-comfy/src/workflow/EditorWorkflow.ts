@@ -543,9 +543,11 @@ export const builtinVirtualNodes: Readonly<Record<string, VirtualNode>> = {
 }
 
 /**
- * The handlers `toApi` uses for classes the server does not have. Provide
- * this reference with `builtinVirtualNodes` plus your own to convert
- * workflows that use another custom node's editor-only class.
+ * The handlers `toApi` uses for editor-only classes. Provide this reference
+ * with `builtinVirtualNodes` plus your own to convert workflows that use
+ * another custom node's editor-only class. A handler is used even where the
+ * server has a class of the same name: the editor registers its own classes
+ * after the server's, and each replaces the server's class of its name.
  *
  * The client reads it once, when its layer is built (for a remote client,
  * the host's layer), so provide it to that layer, not around a call.
@@ -1091,12 +1093,12 @@ const followingNode = (
       onSome: (input) => feeding(conversion, vertex, input, type, seen)
     })
   }
-  if (Record.has(conversion.specs, node.type)) {
-    return Source.Output({ node: id, slot })
-  }
+  // A handler comes before the server's class of the same name, as in
+  // `convertGraph`: the editor registers its own classes after the server's,
+  // and each replaces the server's class of its name.
   return Option.match(Record.get(conversion.virtual, node.type), {
-    // The node itself is reported as an unknown class.
-    onNone: () => noSource,
+    // A node of a class the server does not have is reported as unknown.
+    onNone: () => (Record.has(conversion.specs, node.type) ? Source.Output({ node: id, slot }) : noSource),
     onSome: (handler) =>
       Resolution.match(handler(node, slot, siblings.nodes), {
         Follow: (follow) =>
@@ -1494,7 +1496,8 @@ const usesGroupNodes = (editor: EditorWorkflow): boolean =>
 /**
  * Converts a workflow in the editor's format to the API format, with the
  * `NodeSpec`s of its classes (`classTypes` lists them). Editor-only classes
- * the server does not have are resolved by `VirtualNodes`.
+ * are resolved by `VirtualNodes`, even where the server has a class of the
+ * same name, as the editor's own class replaces the server's.
  *
  * **Example** (Converting a workflow with a subgraph)
  *

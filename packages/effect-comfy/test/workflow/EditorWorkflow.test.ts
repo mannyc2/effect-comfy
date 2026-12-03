@@ -629,6 +629,34 @@ describe("EditorWorkflow.toApi", () => {
       assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
     })
   )
+
+  it.effect("follows an editor-only class even when the server has a class of its name, as the editor does", () =>
+    Effect.gen(function* () {
+      // A custom node's own Reroute: the editor registers its Reroute after
+      // the server's classes, and it replaces this one.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Reroute",
+          output: ["*"],
+          input: { required: { value: ["*"] } }
+        })
+      )
+      const editor = yield* EditorWorkflow.decode(
+        loadThenSave(
+          [{ id: 2, type: "Reroute", inputs: [{ name: "", type: "*", link: 1 }] }],
+          [
+            [1, 1, 0, 2, 0, "IMAGE"],
+            [9, 2, 0, 9, 0, "IMAGE"]
+          ]
+        )
+      )
+      const api = yield* EditorWorkflow.toApi(editor, {
+        ...(yield* specs),
+        Reroute: NodeSpec.fromDefinition("Reroute", definition)
+      })
+      assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
+    })
+  )
 })
 
 describe("EditorWorkflow.describeProblem", () => {
