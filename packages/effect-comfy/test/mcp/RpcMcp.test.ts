@@ -135,6 +135,59 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
   )
 })
 
+// Payloads of every shape: an object without fields, a class, and a value
+// that is not an object.
+class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Point")({
+  x: Schema.Finite,
+  y: Schema.Finite
+}) {}
+
+class ShapeRpcs extends RpcGroup.make(
+  Rpc.make("Tick", { payload: {}, success: Schema.Struct({ ticked: Schema.Boolean }) }),
+  Rpc.make("Plot", { payload: Point, success: Schema.Struct({ at: Schema.String }) }),
+  Rpc.make("Shout", { payload: Schema.String, success: Schema.String })
+) {}
+
+const ShapeHandlers = ShapeRpcs.toLayer({
+  Tick: () => Effect.succeed({ ticked: true }),
+  Plot: (point) => Effect.succeed({ at: `${point.x},${point.y}` }),
+  Shout: (word) => Effect.succeed(String.toUpperCase(word))
+})
+
+const shapes = (expose: ReadonlyArray<"Tick" | "Plot" | "Shout">) =>
+  McpTest.makeClient(RpcMcp.layer(ShapeRpcs, { client: RpcTest.makeClient(ShapeRpcs, { flatten: true }), expose }), {
+    protocols: [McpProtocol.v2025_11_25]
+  })
+
+layer(ShapeHandlers)("RpcMcp payloads", (it) => {
+  it.effect("gives an object payload without fields an object input schema, as MCP requires", () =>
+    Effect.gen(function* () {
+      const session = yield* shapes(["Tick", "Plot"])
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => tool.inputSchema.type),
+        ["object", "object"]
+      )
+      const ticked = yield* session.callTool({ name: "Tick", arguments: {} })
+      assert.deepStrictEqual(ticked.structuredContent, { ticked: true })
+      const plotted = yield* session.callTool({ name: "Plot", arguments: { x: 1, y: 2 } })
+      assert.deepStrictEqual(plotted.structuredContent, { at: "1,2" })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with a DefinitionError for a payload that is not an object", () =>
+    Effect.gen(function* () {
+      const error = yield* shapes(["Shout"]).pipe(Effect.flip)
+      assert.deepStrictEqual(
+        error,
+        new RpcMcp.DefinitionError({
+          problems: ['"Shout" takes a payload that is not an object, and an MCP tool takes its arguments as one']
+        })
+      )
+    }).pipe(Effect.scoped)
+  )
+})
+
 layer(CountHandlers)("streaming procedures", (it) => {
   it.effect("send MCP progress and return the count and last element", () =>
     Effect.gen(function* () {

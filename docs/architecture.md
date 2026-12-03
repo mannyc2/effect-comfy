@@ -400,7 +400,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front true`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
-  flags override its fields. A reserved flag (`json`, `help`, `version`, `wizard`, `completions`,
+  flags override its fields; the flags are the fields of the payload's encoded form, so a
+  `Schema.Class` payload has them too, and a payload that is not an object is given as `--json`
+  alone. A reserved flag (`json`, `help`, `version`, `wizard`, `completions`,
   `log-level`), two fields with one flag, two procedures with one command name, or an `expose`
   entry the group lacks make every command die with a `DefinitionError`. `ProcedureFailed` sets
   `Runtime.errorReported` to `false`. `headers` runs before every call. `RpcCli.subcommands` gives
@@ -409,8 +411,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/mcp/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in
   `expose` as MCP tools. A tool is named after its procedure tag, with any character outside
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
-  one group). A name over 64 characters, two tools with one name, or an `expose` entry the group
-  lacks fail the layer with a `DefinitionError`. A success that isn't an object comes back as
+  one group). A name over 64 characters, two tools with one name, an `expose` entry the group
+  lacks, or a payload that is not an object (MCP takes a tool's arguments as one) fail the layer
+  with a `DefinitionError`. A success that isn't an object comes back as
   `{ value }`. By default each call forwards the MCP request's `authorization` header; `headers`
   replaces that.
 - `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`)

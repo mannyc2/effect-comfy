@@ -1,6 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Cause, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Tool } from "effect/ai"
 import { Command } from "effect/cli"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
@@ -191,6 +192,51 @@ layer(
     }).pipe(Effect.scoped)
   )
 })
+
+// Payloads of other shapes than a struct: a class and a value that is not an object.
+class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Point")({
+  x: Schema.Finite,
+  y: Schema.Finite
+}) {}
+
+class ShapeRpcs extends RpcGroup.make(
+  Rpc.make("Plot", { payload: Point, success: Schema.String }).annotate(Tool.Readonly, true),
+  Rpc.make("Shout", { payload: Schema.String, success: Schema.String }).annotate(Tool.Readonly, true)
+) {}
+
+const ShapeHandlers = ShapeRpcs.toLayer({
+  Plot: (point) => Effect.succeed(`${point.x},${point.y}`),
+  Shout: (word) => Effect.succeed(String.toUpperCase(word))
+})
+
+const shapes = (args: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const cli = RpcCli.make(ShapeRpcs, {
+      name: "shapes",
+      client: yield* RpcTest.makeClient(ShapeRpcs, { flatten: true }),
+      expose: ["Plot", "Shout"]
+    })
+    yield* Command.runWith(cli, { version: "0.0.0" })(args)
+  }).pipe(Effect.scoped)
+
+layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { buildPerTest: true })(
+  "RpcCli payloads",
+  (it) => {
+    it.effect("takes the fields of a class payload as flags", () =>
+      Effect.gen(function* () {
+        yield* shapes(["plot", "--x", "1", "--y", "2"])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ['"1,2"'])
+      })
+    )
+
+    it.effect("takes a payload that is not an object as --json", () =>
+      Effect.gen(function* () {
+        yield* shapes(["shout", "--json", '"hi"'])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ['"HI"'])
+      })
+    )
+  }
+)
 
 layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("streaming procedures", (it) => {
   it.effect("print one line per element in the CLI", () =>

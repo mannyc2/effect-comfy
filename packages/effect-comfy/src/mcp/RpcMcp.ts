@@ -9,8 +9,10 @@
  *   64 characters, two procedures with one name, or a tag missing from the
  *   group fail the layer with a `DefinitionError`.
  * - The description is the `OpenRpc.Description` annotation, and the input
- *   schema the payload schema (a procedure without a payload takes no
- *   arguments).
+ *   schema the payload schema (a procedure without a payload, or whose
+ *   payload is an object without fields, takes no arguments). MCP takes a
+ *   tool's arguments as one object, so a payload that is not an object (a
+ *   string, an array, a union) fails the layer with a `DefinitionError`.
  * - The procedure's annotations are copied onto the tool, so annotating an RPC
  *   with `Tool.Readonly`, `Tool.Destructive`, `Tool.Idempotent` or
  *   `Tool.OpenWorld` sets the MCP hints.
@@ -32,7 +34,7 @@
  * @since 0.0.0
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Effect, Layer, Record, Schema, SchemaAST, type Scope, Stream } from "effect"
+import { Array, Effect, Layer, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
@@ -42,6 +44,7 @@ import {
   DefinitionError,
   erase,
   exposed,
+  Input,
   type Procedure,
   procedures
 } from "../internal/erasedRpc.ts"
@@ -75,10 +78,20 @@ const isObjectAst = (ast: SchemaAST.AST): boolean => {
 
 const wrapsValue = (procedure: Procedure) => !procedure.stream && !isObjectAst(procedure.success.ast)
 
+// MCP takes a tool's arguments as one object. The JSON Schema of an object
+// without fields (`Schema.Struct({})` takes any value but null) is not one, so
+// such a tool takes `Tool.EmptyParams`.
+const takesArguments = (procedure: Procedure): boolean =>
+  Input.$match(procedure.input, {
+    None: () => false,
+    Object: ({ fields, otherKeys }) => Array.isReadonlyArrayNonEmpty(fields) || otherKeys,
+    Value: () => true
+  })
+
 const toTool = (procedure: Procedure) =>
   Tool.make(toolName(procedure.tag), {
     ...(procedure.description === undefined ? {} : { description: procedure.description }),
-    parameters: procedure.fields === undefined ? Tool.EmptyParams : procedure.payload,
+    parameters: takesArguments(procedure) ? procedure.payload : Tool.EmptyParams,
     success: procedure.stream
       ? streamSummary(procedure.success)
       : wrapsValue(procedure)
@@ -92,18 +105,32 @@ const toTool = (procedure: Procedure) =>
 // toolkit against the tool's failure schema.
 type Handler = (params: unknown) => Effect.Effect<unknown, unknown, McpSchema.McpRequestContext>
 
+// The payload to send for a tool's arguments: none, the arguments themselves,
+// or, for an object without fields, its payload decoded from `{}`, which is a
+// `Schema.Class` instance where the payload is one.
+const payloadFor = (procedure: Procedure): ((params: unknown) => Effect.Effect<unknown>) => {
+  if (takesArguments(procedure)) {
+    return (params) => Effect.succeed(params)
+  }
+  if (Input.$is("None")(procedure.input)) {
+    return () => Effect.undefined
+  }
+  const empty = Effect.orDie(Schema.decodeEffect(Schema.toCodecJson(procedure.payload))({}))
+  return () => empty
+}
+
 const handlerFor = (
   call: Call,
   procedure: Procedure,
   server: McpServer.McpServer["Service"],
   headers: Effect.Effect<Headers.Input>
 ): Handler => {
-  const payloadOf = (params: unknown) => (procedure.fields === undefined ? undefined : params)
+  const payloadOf = payloadFor(procedure)
   if (!procedure.stream) {
     const wrap = wrapsValue(procedure)
     return (params) =>
-      Effect.flatMap(headers, (sent) => {
-        const result = call(procedure.tag, payloadOf(params), { headers: sent })
+      Effect.flatMap(Effect.zip(headers, payloadOf(params)), ([sent, payload]) => {
+        const result = call(procedure.tag, payload, { headers: sent })
         if (Stream.isStream(result)) {
           return Effect.die("expected a unary procedure")
         }
@@ -112,8 +139,8 @@ const handlerFor = (
   }
   const encodeElement = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(procedure.success)))
   return (params) =>
-    Effect.flatMap(headers, (sent) =>
-      summarize(server, callStream(call, procedure.tag, payloadOf(params), { headers: sent }), (element) =>
+    Effect.flatMap(Effect.zip(headers, payloadOf(params)), ([sent, payload]) =>
+      summarize(server, callStream(call, procedure.tag, payload, { headers: sent }), (element) =>
         encodeElement(element)
       )
     )
@@ -150,6 +177,13 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
             name: procedure.tag,
             ifEmpty: "a procedure's tag is empty, and its tool is named after its tag"
           }))
+        ),
+        ...Array.filterMap(selected, (procedure) =>
+          Input.$is("Value")(procedure.input)
+            ? Result.succeed(
+                `"${procedure.tag}" takes a payload that is not an object, and an MCP tool takes its arguments as one`
+              )
+            : Result.failVoid
         )
       ]
       if (Array.isArrayNonEmpty(problems)) {

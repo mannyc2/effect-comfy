@@ -190,17 +190,19 @@ export const layer = <RH = never>(
           ),
         { concurrency: 4 }
       )
-      const tools = Array.map(described, ({ description, template }) =>
-        Tool.make(toolName(template.name), {
+      const tools = Array.map(described, ({ description, template }) => {
+        const inputs = fields(description)
+        return Tool.make(toolName(template.name), {
           description: toolDescription(template.name, description),
-          parameters: Schema.Struct(fields(description)),
+          // The JSON Schema of a struct without fields is not an object, which MCP requires.
+          parameters: Record.isEmptyRecord(inputs) ? Tool.EmptyParams : Schema.Struct(inputs),
           success: Success,
           failure: Failure,
           dependencies: [McpSchema.McpRequestContext]
         })
           .annotate(Tool.Readonly, false)
           .annotate(Tool.Destructive, false)
-      )
+      })
       const handlers = Record.fromEntries(
         Array.map(
           described,

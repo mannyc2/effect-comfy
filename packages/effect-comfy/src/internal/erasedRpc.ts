@@ -4,7 +4,7 @@
  * side; adapters re-check everything they read with `Schema`.
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Context, type Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
+import { Array, Context, Data, type Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
 import type { Headers } from "effect/http"
 import { OpenRpc, Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
 
@@ -12,7 +12,8 @@ import { OpenRpc, Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/r
  * An adapter was built from names it cannot use: a procedure that is not in
  * the group, an empty command or flag name, a flag the CLI reserves, two flags
  * or commands with one name, or an MCP tool name that is empty, too long or
- * taken twice.
+ * taken twice; or an MCP tool was asked for a procedure whose payload is not
+ * an object.
  */
 export class DefinitionError extends Schema.TaggedError<DefinitionError, { readonly brand: unique symbol }>()(
   "DefinitionError",
@@ -32,20 +33,35 @@ export type Codec = Schema.Codec<unknown, unknown>
 
 const codec = (ast: SchemaAST.AST): Codec => Schema.make<Codec>(ast)
 
-/** A payload field. */
+/** A payload field, as its encoded form has it. */
 export interface Field {
   readonly name: string
   readonly schema: Codec
   readonly optional: boolean
 }
 
+/**
+ * What a procedure takes, read from its payload's encoded form, which is what
+ * a caller writes: so a `Schema.Class` payload is an object with its fields,
+ * as a `Schema.Struct` is.
+ */
+export type Input = Data.TaggedEnum<{
+  /** No payload. */
+  None: {}
+  /** An object: its named fields, and whether it takes other keys too, as a record does. */
+  Object: { readonly fields: ReadonlyArray<Field>; readonly otherKeys: boolean }
+  /** A value that is not an object: a string, an array, a union. */
+  Value: {}
+}>
+
+export const Input = Data.taggedEnum<Input>()
+
 /** A procedure as the adapters see it. */
 export interface Procedure {
   readonly tag: string
   readonly description: string | undefined
   readonly annotations: Context.Context<never>
-  /** `undefined` when the procedure takes no payload. */
-  readonly fields: ReadonlyArray<Field> | undefined
+  readonly input: Input
   readonly payload: Codec
   /** For a streaming procedure, the schema of one element. */
   readonly success: Codec
@@ -68,16 +84,29 @@ export interface CallOptions {
   readonly headers?: Headers.Input | undefined
 }
 
-const fieldsOf = (ast: SchemaAST.AST): ReadonlyArray<Field> | undefined =>
-  SchemaAST.isVoid(ast)
-    ? undefined
-    : SchemaAST.isObjects(ast)
-      ? Array.filterMap(ast.propertySignatures, ({ name, type }) =>
-          Predicate.isString(name)
-            ? Result.succeed({ name, schema: codec(type), optional: SchemaAST.isOptional(type) })
-            : Result.failVoid
-        )
-      : []
+// The encoded form of a schema, through any `Schema.suspend` at its root.
+const encodedOf = (ast: SchemaAST.AST): SchemaAST.AST => {
+  const encoded = SchemaAST.toEncoded(ast)
+  return SchemaAST.isSuspend(encoded) ? encodedOf(encoded.thunk()) : encoded
+}
+
+const inputOf = (payload: SchemaAST.AST): Input => {
+  const encoded = encodedOf(payload)
+  if (SchemaAST.isVoid(encoded)) {
+    return Input.None()
+  }
+  if (!SchemaAST.isObjects(encoded)) {
+    return Input.Value()
+  }
+  return Input.Object({
+    fields: Array.filterMap(encoded.propertySignatures, ({ name, type }) =>
+      Predicate.isString(name)
+        ? Result.succeed({ name, schema: codec(type), optional: SchemaAST.isOptional(type) })
+        : Result.failVoid
+    ),
+    otherKeys: Array.isReadonlyArrayNonEmpty(encoded.indexSignatures)
+  })
+}
 
 /** Lists the procedures of a group with their schemas. */
 export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>): ReadonlyArray<Procedure> =>
@@ -90,7 +119,7 @@ export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>)
       tag,
       description: Context.getOrUndefined(rpc.annotations, OpenRpc.Description),
       annotations: rpc.annotations,
-      fields: fieldsOf(rpc.payloadSchema.ast),
+      input: inputOf(rpc.payloadSchema.ast),
       payload: codec(rpc.payloadSchema.ast),
       success: codec(streamed === undefined ? rpc.successSchema.ast : streamed.success.ast),
       // Every way a call can fail: the declared error, the stream's error and each middleware's error.
