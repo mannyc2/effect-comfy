@@ -53,10 +53,18 @@ const Env = ComfyClient.layerFromConnection.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto))
 )
 
+const server = ({ host }: Cli.Address) => NodeHttpServer.layer(createServer, { port: 0, host })
+
+// `comfy` with the client and connection each test provides.
 const comfy = Cli.run({
   version: "0.0.0",
-  server: ({ host }) => NodeHttpServer.layer(createServer, { port: 0, host })
+  server,
+  client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
+  connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
 })
+
+// `comfy` as the binary runs it, configured by the environment variables.
+const configured = Cli.run({ version: "0.0.0", server, client: Cli.layerClient, connection: Cli.layerConnection })
 
 const withConfig = (config: Record<string, string>) =>
   Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
@@ -615,18 +623,17 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
   )
 })
 
-// Runs `comfy get-system-stats` with the client and connection from `Cli.layer`.
+// Runs `comfy get-system-stats` as the binary does, with this configuration.
 const statsThrough = (config: Record<string, string>) =>
   Effect.gen(function* () {
-    const context = yield* Layer.build(Cli.layer).pipe(withConfig(config))
-    yield* comfy(["get-system-stats"]).pipe(Effect.provideContext(context))
+    yield* configured(["get-system-stats"]).pipe(withConfig(config))
     const [line] = yield* stdoutLines
     return line ?? ""
-  }).pipe(Effect.scoped)
+  })
 
 layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
   buildPerTest: true
-})("Cli.layer", (it) => {
+})("Cli.layerClient and Cli.layerConnection", (it) => {
   it.effect("calls ComfyUI at COMFYUI_URL", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
@@ -634,23 +641,51 @@ layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.l
     })
   )
 
-  it.effect("gives the client and serve one connection", () =>
-    Effect.gen(function* () {
-      const { baseUrl } = yield* ComfyConnection.ComfyConnection
-      const fake = yield* FakeComfy.Fake
-      const context = yield* Layer.build(Cli.layer).pipe(withConfig({ COMFYUI_URL: baseUrl.href }))
-      const comfyClient = Context.get(context, ComfyClient.ComfyClient)
-      const connection = Context.get(context, ComfyConnection.ComfyConnection)
-      yield* comfyClient("QueuePrompt", { workflow: {} })
-      const posts = yield* Ref.get(fake.posts)
-      assert.deepInclude(posts.at(-1)?.body, { client_id: connection.clientId })
-    }).pipe(Effect.scoped)
-  )
-
   it.effect("calls the host at COMFY_HOST_URL with COMFY_HOST_TOKEN", () =>
     Effect.gen(function* () {
       const url = yield* FakeComfy.hostUrl
       assert.include(yield* statsThrough({ COMFY_HOST_URL: url, COMFY_HOST_TOKEN: "s3cret" }), "RTX 4090")
     })
+  )
+
+  it.effect("reads the configuration only for a command that calls ComfyUI", () =>
+    Effect.gen(function* () {
+      const broken = withConfig({ COMFYUI_URL: "gpu.lan:8188", COMFY_HOST_URL: "not a url" })
+      const { file } = yield* writeFiles({
+        "object_info.json": yield* toJson(Samples.objectInfo),
+        "txt2img.json": yield* toJson(Samples.txt2imgEditor)
+      })
+      const savedList = ["--object-info", file("object_info.json")]
+      yield* configured(["--help"]).pipe(broken)
+      yield* configured(["--version"]).pipe(broken)
+      yield* configured(["convert", file("txt2img.json"), ...savedList]).pipe(broken)
+      yield* configured(["codegen", "--out", file("nodes.ts"), ...savedList]).pipe(broken)
+      // A command refused for want of --yes says so, rather than what is wrong with the configuration.
+      const unconfirmed = yield* Effect.flip(configured(["delete-workflow", "--path", "a.json"]).pipe(broken))
+      assert.instanceOf(unconfirmed, RpcCli.ConfirmationRequired)
+
+      for (const args of [
+        ["get-system-stats"],
+        ["convert", file("txt2img.json")],
+        ["codegen", "--out", file("nodes.ts")]
+      ]) {
+        const failed = yield* Effect.flip(configured(args).pipe(broken))
+        assert.instanceOf(failed, Config.ConfigError)
+        assert.include(failed.message, "COMFY_HOST_URL")
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve reads no COMFY_HOST_URL, which only the client calls", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const config = withConfig({ COMFYUI_URL: baseUrl.href, COMFY_HOST_TOKEN: "chosen", COMFY_HOST_URL: "not a url" })
+      yield* Effect.forkScoped(configured(["serve"]).pipe(config))
+      const line = yield* awaitStderr(/^comfy serve: RPC at/)
+      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
+      const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      assert.strictEqual(stats.system.comfyui_version, FakeComfy.systemStats.system.comfyui_version)
+    }).pipe(Effect.scoped)
   )
 })

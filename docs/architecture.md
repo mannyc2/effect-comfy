@@ -267,7 +267,7 @@ The contract decides the operations; the client keeps its plain service API.
   - `ComfyClient.layer`: the handlers in-process (`RpcTest.makeClient`), talking to ComfyUI
     directly. This is what most library users want.
   - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
-    so the client and a `ComfyHost` share one WebSocket and client id (what `comfy` does).
+    so the client and a `ComfyHost` can share one WebSocket and client id.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
     only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect.
@@ -396,7 +396,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   lines, then the output images saved), `comfy mcp` (stdio), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`
   (both take `--object-info <file>`, a saved node list, and then call no server) and `comfy serve` (requires
   `COMFY_HOST_TOKEN` and never prints it). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
-  sends every other command through a host instead.
+  sends every other command through a host instead. `Cli.run` takes the client and the connection
+  as layers (`Cli.layerClient`, `Cli.layerConnection`), which a command builds only when it calls
+  ComfyUI or serves it, so `--help` and a command refused for want of `--yes` read no
+  configuration and connect nowhere.
 - `src/cli/RpcCli.ts`: `RpcCli.make(group, { name, client, expose, headers? })` derives
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front true`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
@@ -439,7 +442,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   token, with a remote client's connection hooks, and with a caller whose connection to it drops
   (before and after the caller has the prompt's id) or who stops its stream.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
-  `serve` without a token and with one, `mcp` over stdio, and `Cli.layer` both ways.
+  `serve` without a token and with one, `mcp` over stdio, `Cli.layerClient` both ways, and the
+  commands that read no configuration.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
   `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost

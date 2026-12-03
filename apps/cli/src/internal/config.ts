@@ -16,10 +16,14 @@ const comfyUrl = Config.schema(HttpUrl, "COMFYUI_URL").pipe(Config.withDefault(n
 /** `COMFY_HOST_TOKEN`: the host's token, for both sides. */
 export const hostToken = Config.option(Config.Redacted("COMFY_HOST_TOKEN"))
 
-/** Where the calls go: ComfyUI, or a `comfy serve` host, and as which user. */
-export const endpoints = Config.all({
+/** ComfyUI, and the user whose saved workflows to use. */
+export const comfyEndpoint = Config.all({
   baseUrl: comfyUrl,
-  host: Config.option(Config.URL("COMFY_HOST_URL")),
-  token: hostToken,
   user: Config.option(Config.String("COMFYUI_USER"))
+})
+
+/** The `comfy serve` host the calls go to instead, when one is set, and its token. */
+export const hostEndpoint = Config.all({
+  host: Config.option(Config.URL("COMFY_HOST_URL")),
+  token: hostToken
 })

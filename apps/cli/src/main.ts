@@ -23,9 +23,14 @@ const Platform = Layer.mergeAll(
   Layer.succeed(Logger.LogToStderr, true)
 )
 
-const comfy = Cli.run({ version, server: ({ port, host }) => NodeHttpServer.layer(createServer, { port, host }) })
+const comfy = Cli.run({
+  version,
+  server: ({ port, host }) => NodeHttpServer.layer(createServer, { port, host }),
+  client: Cli.layerClient,
+  connection: Cli.layerConnection
+})
 
 Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
   return yield* comfy(yield* stdio.args)
-}).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(Platform))), NodeRuntime.runMain)
+}).pipe(Effect.provide(Platform), NodeRuntime.runMain)
