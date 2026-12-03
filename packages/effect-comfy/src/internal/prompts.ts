@@ -400,7 +400,17 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           const reactTo = Effect.fnUntraced(function* (batch: ReadonlyArray<ServerEvent>) {
             yield* checks.hear
             const reactions = Array.map(batch, (event) => react(prompt, event))
-            const steps = Array.flatten(yield* Effect.forEach(reactions, (reaction) => perform(reaction, check)))
+            // Once a step ends the prompt, the rest of the batch asks for
+            // nothing: a check it asked for (ComfyUI sends `executing` with no
+            // node after an error) could only fail the stream in its place.
+            const steps = yield* Effect.reduce(
+              reactions,
+              (): ReadonlyArray<Step> => [],
+              (done, reaction) =>
+                Array.some(done, (step) => isLast(step))
+                  ? Effect.succeed(done)
+                  : Effect.map(perform(reaction, check), (more) => Array.appendAll(done, more))
+            )
             if (Array.isReadonlyArrayNonEmpty(steps)) {
               yield* postpone
             }

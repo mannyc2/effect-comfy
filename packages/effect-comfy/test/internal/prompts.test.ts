@@ -7,10 +7,26 @@
  * reports where ComfyUI has it.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Context, Effect, Exit, Layer, Number, Option, Record, Ref, Schema, String } from "effect"
-import { HttpBody, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
+import {
+  Array,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Number,
+  Option,
+  PubSub,
+  Queue,
+  Record,
+  Ref,
+  Schema,
+  Stream,
+  String
+} from "effect"
+import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
-import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
+import { ComfyConnection, ComfyError, ComfyEvents, ComfySchema } from "../../src/index.ts"
 import * as ComfyHttp from "../../src/internal/http.ts"
 import * as Prompts from "../../src/internal/prompts.ts"
 
@@ -162,5 +178,79 @@ describe("Prompts.queuePrompt", () => {
           }
         }
       }).pipe(Effect.scoped)
+  )
+})
+
+const postedBody = (request: HttpClientRequest.HttpClientRequest) =>
+  request.body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(request.body.body) : ""
+
+// A ComfyUI that queues every prompt as number 1, lists an empty queue, and
+// answers `GET /history` with something that is not JSON. Its events come
+// from the test, all at once, as a socket delivers frames that arrive
+// together.
+const unreadableHistory = Effect.gen(function* () {
+  const pubsub = yield* PubSub.unbounded<ComfyEvents.ServerEvent>()
+  const server = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      const path = new URL(request.url).pathname
+      if (request.method === "POST" && path === "/prompt") {
+        const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
+        return answer(request, 200, { prompt_id, number: 1 })
+      }
+      if (request.method === "GET" && path === "/queue") {
+        return answer(request, 200, { queue_running: [], queue_pending: [] })
+      }
+      if (request.method === "GET" && String.startsWith("/history/")(path)) {
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("<html>not json", { headers: { "content-type": "application/json" } })
+        )
+      }
+      return yield* Effect.die(`no ${request.method} ${path}`)
+    })
+  )
+  const connection = ComfyConnection.ComfyConnection.of({
+    baseUrl: new URL("http://comfy.test"),
+    clientId: "client",
+    http: HttpClient.mapRequest(server, (request) => HttpClientRequest.prependUrl(request, "http://comfy.test")),
+    events: PubSub.subscribe(pubsub),
+    connects: Effect.succeed(1),
+    state: Stream.make(ComfyConnection.ConnectionState.cases.Connected.make({})),
+    checkAfter: Duration.seconds(5),
+    unreachableAfter: Duration.seconds(30)
+  })
+  const context = yield* Layer.build(
+    Prompts.layer.pipe(
+      Layer.provide(ComfyHttp.layer),
+      Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection))
+    )
+  )
+  return {
+    prompts: Context.get(context, Prompts.Prompts),
+    send: (events: ReadonlyArray<ComfyEvents.ServerEvent>) => PubSub.publishAll(pubsub, events)
+  }
+})
+
+describe("Prompts.run", () => {
+  it.effect("ends with the failure its events report, though the check they also ask for fails", () =>
+    Effect.gen(function* () {
+      const comfy = yield* unreadableHistory
+      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed({}) }), {
+        capacity: "unbounded"
+      })
+      const first = yield* Queue.take(events)
+      const promptId = ComfySchema.RunEvent.guards.Queued(first) ? first.promptId : assert.fail("not Queued")
+      const failure = { promptId, nodeId: "3", nodeType: "KSampler", exceptionType: "RuntimeError" }
+      // ComfyUI reports the error, writes the history, then sends `executing`
+      // with no node, which asks for the history.
+      yield* comfy.send([
+        ComfyEvents.ServerEvent.cases.ExecutionError.make({ ...failure, message: "out of memory" }),
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId, node: null })
+      ])
+      assert.deepStrictEqual(
+        yield* Effect.flip(Queue.collect(events)),
+        new ComfyError.RunFailed({ ...failure, message: "out of memory" })
+      )
+    }).pipe(Effect.scoped)
   )
 })
