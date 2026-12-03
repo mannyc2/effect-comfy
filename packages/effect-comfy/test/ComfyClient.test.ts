@@ -362,6 +362,12 @@ const gate = (
     })
   )
 
+// `http` with a bug: a request to `path` dies.
+const diesOn = (path: string, http: HttpClient.HttpClient): HttpClient.HttpClient =>
+  HttpClient.make((request) =>
+    new URL(request.url).pathname === path ? Effect.die(`a bug reading ${path}`) : http.execute(request)
+  )
+
 // A client of the fake over a network the test cuts and restores, with its
 // connection. The path of every request the network keeps from the fake or
 // its answer is kept; while the sockets are cut, every WebSocket is refused.
@@ -540,6 +546,28 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       const failed = expectError(ComfyError.PromptValidationError, error)
       assert.strictEqual(failed.errorType, "prompt_outputs_failed_validation")
       assert.deepStrictEqual(Record.keys(failed.nodeErrors), ["9"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a call that dies from ending the client's other calls", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provide(
+            ComfyConnection.layer({ baseUrl }).pipe(
+              Layer.provide(Layer.succeed(HttpClient.HttpClient, diesOn("/embeddings", http)))
+            )
+          )
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      const queues = yield* inBackground(comfy("QueueStatus", undefined))
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [] })
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(comfy("ListEmbeddings", undefined))))
+      const queued = yield* comfy("QueuePrompt", { workflow: workflow("Waits") })
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [queued] })
     }).pipe(Effect.scoped)
   )
 })
@@ -1304,6 +1332,26 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       )
       const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
       assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a call that dies from ending the caller's other calls", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const host = yield* Layer.build(
+        hostThrough(
+          ComfyConnection.layer({ baseUrl }).pipe(
+            Layer.provide(Layer.succeed(HttpClient.HttpClient, diesOn("/embeddings", http)))
+          )
+        )
+      )
+      const caller = yield* remoteToCut(yield* Effect.provide(FakeComfy.hostUrl, host))
+      const queues = yield* inBackground(caller.comfy("QueueStatus", undefined))
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [] })
+      assert.isTrue(Exit.hasDies(yield* Effect.exit(caller.comfy("ListEmbeddings", undefined))))
+      const queued = yield* caller.comfy("QueuePrompt", { workflow: workflow("Waits") })
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [queued] })
     }).pipe(Effect.scoped)
   )
 
