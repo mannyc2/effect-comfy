@@ -6,6 +6,8 @@
  * a temporary folder, next to links to the repo's copies of its dependencies.
  * Then:
  *
+ * - Each package must hold its `LICENSE` and the files its source maps map
+ *   from, and declarations only when it has entry points to import.
  * - Node imports every entry point the packages export.
  * - `tsc` type-checks a module that imports every entry point and exports
  *   each value they export, with `skipLibCheck: false` and without the
@@ -124,6 +126,72 @@ const install = Effect.fnUntraced(function* (pkg: Package, tarballs: string, mod
   const target = path.join(modules, pkg.manifest.name)
   yield* fs.makeDirectory(target, { recursive: true })
   yield* run(`unpack ${pkg.manifest.name}`, target, "tar", ["-xzf", tarball, "--strip-components=1"])
+  const step = `contents of ${pkg.manifest.name}`
+  const problems = yield* Effect.mapError(
+    contentProblems(pkg.manifest, target),
+    (error) => new CheckError({ step, message: error.message })
+  )
+  yield* Array.match(problems, {
+    onEmpty: () => Effect.void,
+    onNonEmpty: (all) => Effect.fail(new CheckError({ step, message: Array.join(all, "; ") }))
+  })
+})
+
+const SourceMap = Schema.fromJsonString(
+  Schema.Struct({ sourceRoot: Schema.optional(Schema.String), sources: Schema.Array(Schema.String) })
+)
+
+// The comment by which a compiled file names its source map.
+const sourceMappingUrl = /\/\/# sourceMappingURL=(\S+)\s*$/u
+
+// What keeps an unpacked package from holding what it needs, and nothing it
+// cannot use: its license, the source map each compiled file names and the
+// files each map maps from, and declarations only when it has entry points to
+// import.
+const contentProblems = Effect.fnUntraced(function* (manifest: Manifest, target: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const files = yield* fs.readDirectory(target, { recursive: true })
+  const lacking = (paths: ReadonlyArray<string>) => Array.dedupe(Array.filter(paths, (p) => !Array.contains(files, p)))
+  const compiled = Array.filter(files, (file) => String.endsWith(".js")(file) || String.endsWith(".d.ts")(file))
+  const named = yield* Effect.forEach(compiled, (file) =>
+    Effect.map(fs.readFileString(path.join(target, file)), (text) =>
+      Option.map(
+        Option.flatMap(String.match(sourceMappingUrl)(text), (match) => Option.fromNullishOr(match[1])),
+        (url) => path.relative(target, path.resolve(target, path.dirname(file), url))
+      )
+    )
+  )
+  const maps = Array.filter(files, (file) => String.endsWith(".map")(file))
+  const sources = yield* Effect.forEach(maps, (map) =>
+    Effect.map(
+      Effect.flatMap(fs.readFileString(path.join(target, map)), (text) => Schema.decodeEffect(SourceMap)(text)),
+      (decoded) =>
+        Array.map(decoded.sources, (source) =>
+          path.relative(target, path.resolve(target, path.dirname(map), decoded.sourceRoot ?? "", source))
+        )
+    )
+  )
+  const unnamed = lacking(Array.getSomes(named))
+  const unmapped = lacking(Array.flatten(sources))
+  const declarations = Array.filter(files, (file) => String.endsWith(".d.ts")(file))
+  return Array.getSomes([
+    Array.contains(files, "LICENSE") ? Option.none() : Option.some("no LICENSE"),
+    Option.map(
+      Array.head(unnamed),
+      (first) => `${unnamed.length} source maps its files name but it does not hold, such as ${first}`
+    ),
+    Option.map(
+      Array.head(unmapped),
+      (first) => `source maps of ${unmapped.length} files it does not hold, such as ${first}`
+    ),
+    manifest.exports === undefined
+      ? Option.map(
+          Array.head(declarations),
+          (first) => `declarations, such as ${first}, but no entry point to import them from`
+        )
+      : Option.none()
+  ])
 })
 
 // Links a dependency the packages do not include to the repo's copy of it.
