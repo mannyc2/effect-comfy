@@ -2,9 +2,10 @@
  * Every template of ComfyUI's gallery that the library converts, read as a
  * template and run with new seeds.
  *
- * The recorded server has no model or input files, so each template is read
- * against node classes that also offer the files it names, as a server that
- * has them would.
+ * The recorded server has no model or input files and no GPU, so each
+ * template is read against node classes that also offer what it names of
+ * those: files, and attention backends that need a GPU. Any other choice the
+ * server lacks refuses the template, as a server with them would refuse it.
  *
  * The report, `__snapshots__/templates-<version>.txt`, has a line per
  * template: the problems `Template.make` finds, or the inputs that hold a
@@ -14,19 +15,103 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal, Layer, Option, Order, Random, Record, Result, Schema } from "effect"
+import { Array, Effect, Equal, Layer, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
 
 const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Finite]))
-const isChoice = Schema.is(NodeSpec.Choice)
 
 // Each `Class.input` once, sorted.
 const listed = (names: ReadonlyArray<string>): string => Array.join(Array.dedupe(Array.sort(names, Order.String)), ", ")
 
-// The node classes `workflow` uses, each combo also offering the values the
-// workflow gives it: the model and image files the recorded server does not
-// have.
+// What a template names that the recorded server lacks: a file, whose name
+// has an extension (`SD1.5/model.safetensors`), or an attention backend that
+// needs a GPU (`comfy kitchen attention`).
+const lacked = (classType: string, input: string, value: unknown): value is string =>
+  Predicate.isString(value) &&
+  (/\.\w+$/u.test(value) || (classType === "ModelAttentionBackend" && input === "attention"))
+
+// A combo as object_info defines it: `[[...choices], options]` in older
+// nodes, `["COMBO", { options: [...choices] }]` in newer ones.
+const decodeListed = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(Schema.Tuple([Schema.Array(NodeSpec.Choice)]), [Schema.Unknown])
+)
+const decodeCombo = Schema.decodeUnknownOption(
+  Schema.Tuple([
+    Schema.Literal("COMBO"),
+    Schema.StructWithRest(Schema.Struct({ options: Schema.Array(NodeSpec.Choice) }), [
+      Schema.Record(Schema.String, Schema.Unknown)
+    ])
+  ])
+)
+
+// The definition of a dynamic input's field, also offering `values` when it
+// is a combo.
+const offerField = (raw: unknown, values: ReadonlyArray<string>): unknown =>
+  Option.getOrElse(
+    Option.orElse(
+      Option.map(decodeListed(raw), ([choices, ...rest]) => [Array.union(choices, values), ...rest]),
+      () =>
+        Option.map(decodeCombo(raw), ([type, options]) => [
+          type,
+          { ...options, options: Array.union(options.options, values) }
+        ])
+    ),
+    () => raw
+  )
+
+// `slot`, each combo in it also offering the values `lackedFor` finds for
+// it: the slot's own, or the fields a dynamic input adds, named under it in
+// every row (`loras.0.lora_name`) or option (`format.codec`).
+const offerSlot = (
+  slot: NodeSpec.InputSlot,
+  lackedFor: (named: (input: string) => boolean) => ReadonlyArray<string>
+): NodeSpec.InputSlot => {
+  const spec = slot.spec
+  if (NodeSpec.InputSpec.guards.Combo(spec)) {
+    return {
+      ...slot,
+      spec: {
+        ...spec,
+        options: Array.union(
+          spec.options,
+          lackedFor((input) => input === slot.name)
+        )
+      }
+    }
+  }
+  if (!NodeSpec.InputSpec.guards.Dynamic(spec)) {
+    return slot
+  }
+  const fields = (raws: Readonly<Record<string, unknown>>) =>
+    Record.map(raws, (raw, field) =>
+      offerField(
+        raw,
+        lackedFor((input) => String.startsWith(`${slot.name}.`)(input) && String.endsWith(`.${field}`)(input))
+      )
+    )
+  return {
+    ...slot,
+    spec: {
+      ...spec,
+      options:
+        spec.options === undefined
+          ? undefined
+          : Array.map(spec.options, (option) => ({
+              ...option,
+              required: fields(option.required),
+              optional: fields(option.optional)
+            })),
+      group:
+        spec.group === undefined
+          ? undefined
+          : { ...spec.group, required: fields(spec.group.required), optional: fields(spec.group.optional) }
+    }
+  }
+}
+
+// The node classes `workflow` uses, each combo also offering what the
+// workflow gives it that the recorded server lacks.
 const offering = (
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
   workflow: Template.Template["workflow"]
@@ -36,27 +121,22 @@ const offering = (
     Array.filterMap(Array.dedupe(Array.map(nodes, (node) => node.class_type)), (classType) =>
       Result.map(
         Result.fromOption(Record.get(specs, classType), () => undefined),
-        (spec) =>
-          [
+        (spec) => {
+          const lackedFor = (named: (input: string) => boolean): ReadonlyArray<string> =>
+            Array.dedupe(
+              Array.flatMap(nodes, (node) =>
+                node.class_type === classType
+                  ? Array.filterMap(Record.toEntries(node.inputs), ([input, value]) =>
+                      named(input) && lacked(classType, input, value) ? Result.succeed(value) : Result.failVoid
+                    )
+                  : []
+              )
+            )
+          return [
             classType,
-            {
-              ...spec,
-              inputs: Array.map(spec.inputs, (slot) => {
-                if (!NodeSpec.InputSpec.guards.Combo(slot.spec)) {
-                  return slot
-                }
-                const given = Array.filterMap(nodes, (node) =>
-                  node.class_type === classType
-                    ? Result.fromOption(
-                        Option.filter(Record.get(node.inputs, slot.name), (value) => isChoice(value)),
-                        () => undefined
-                      )
-                    : Result.failVoid
-                )
-                return { ...slot, spec: { ...slot.spec, options: Array.union(slot.spec.options, given) } }
-              })
-            }
+            { ...spec, inputs: Array.map(spec.inputs, (slot) => offerSlot(slot, (named) => lackedFor(named))) }
           ] as const
+        }
       )
     )
   )

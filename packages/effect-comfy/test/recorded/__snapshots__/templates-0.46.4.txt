@@ -1,6 +1,6 @@
 ComfyUI 0.46.4: 706 templates
-read: 692
-refused: 6
+read: 693
+refused: 5
 not converted: 8
 
 3d_hunyuan3d-v2.1: seeds KSampler.seed; not settable SaveGLB.image
@@ -484,7 +484,7 @@ image_marigold_v2_depth_estimation: seeds none; not settable ImageCompare.compar
 image_marigold_v2_surface_normal_estimation: seeds none; not settable ImageCompare.compare_view
 image_ming_image_01_design_image_edit: seeds RandomNoise.noise_seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
 image_ming_image_01_design_t2i: seeds RandomNoise.noise_seed
-image_minimax_h3_image_character_swap: refused: UnknownChoice 63.loras.0.lora_name
+image_minimax_h3_image_character_swap: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_minimax_h3_image_edit: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_minimax_h3_image_t2i: seeds KSampler.seed
 image_minimax_h3_t2i: seeds RandomNoise.noise_seed
