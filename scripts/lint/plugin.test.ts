@@ -52,8 +52,8 @@ const Step = Data.taggedEnum()
 const shapes = [Shape.cases.Circle.make({ radius: 1 })]
 `
 
-// A file of the library's, so that its relative imports name the library's files.
-const librarySource = `${import.meta.dirname}/../../packages/effect-comfy/src/Probe.ts`
+// A file among the fixtures, so that its relative imports name them.
+const fixture = `${import.meta.dirname}/fixtures/Probe.ts`
 
 tester.run("no-point-free", plugin.rules["no-point-free"], {
   valid: [
@@ -94,7 +94,18 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     // Its cases are schemas, and its tag a value.
     tagged + "Array.append([], Shape.cases.Circle)\nArray.append([], Shape.tag)",
     // Something that only looks like one is not known to be one.
-    'import { Array } from "effect"\nconst Shape = { guards: { Circle: (u) => true } }\nArray.filter([], Shape.guards.Circle)'
+    'import { Array } from "effect"\nconst Shape = { guards: { Circle: (u) => true } }\nArray.filter([], Shape.guards.Circle)',
+    // An exported Order is passed as a value, as Effect's own are; so are a number and a const
+    // declared next to a function.
+    {
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport { byLength, limit, none } from "./functions.ts"\nArray.sort([], byLength)\nArray.append([], limit)\nArray.append([], none)'
+    },
+    // An import of a file that is not there tells nothing, and breaks nothing.
+    {
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport * as Missing from "./missing.ts"\nimport { Shape, helper } from "./missing.ts"\nArray.map([], Missing.helper)\nArray.map([], helper)\nArray.filter([], Shape.guards.Circle)'
+    }
   ],
   invalid: [
     // A tagged union's members that are functions, and calls of them that give back one.
@@ -141,28 +152,93 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
         { message: /such as \(x\) => Step\.\$match\(x, \.\.\.\)/ }
       ]
     },
-    // Exported from one of the library's files, read through a namespace of a package's entry point.
+    // Exported by the library, read through the namespaces of its packages' entry points, which
+    // the rule finds by their `package.json`: a tagged union, a function, and one an `export`
+    // list passes on.
     {
-      code: 'import { Array } from "effect"\nimport { ComfySchema } from "effect-comfy"\nArray.filter([], ComfySchema.RunEvent.guards.Preview)\nArray.map([], ComfySchema.TemplateSource.cases.Inline.make)',
+      code: 'import { Array, Effect } from "effect"\nimport { ComfySchema } from "effect-comfy"\nimport { RpcMcp } from "effect-comfy/mcp"\nimport { PngMetadata } from "effect-comfy/workflow"\nArray.filter([], ComfySchema.RunEvent.guards.Preview)\nArray.map([], ComfySchema.TemplateSource.cases.Inline.make)\nEffect.flatMap(Effect.succeed(new Uint8Array()), PngMetadata.workflow)\nArray.map([], RpcMcp.toolName)',
       errors: [
         { message: /ComfySchema\.RunEvent\.guards\.Preview point-free/ },
-        { message: /ComfySchema\.TemplateSource\.cases\.Inline\.make point-free/ }
+        { message: /ComfySchema\.TemplateSource\.cases\.Inline\.make point-free/ },
+        { message: /PngMetadata\.workflow point-free/ },
+        { message: /RpcMcp\.toolName point-free/ }
       ]
     },
-    // Or imported from the file by name.
+    // A tagged union or enum exported by one of the repo's files, imported by name.
     {
-      filename: librarySource,
-      code: 'import { Array } from "effect"\nimport { RunEvent } from "./ComfySchema.ts"\nimport { Reaction } from "./internal/follow.ts"\nArray.filter([], RunEvent.guards.Preview)\nArray.map([], Reaction.Skip)',
-      errors: [{ message: /RunEvent\.guards\.Preview point-free/ }, { message: /Reaction\.Skip point-free/ }]
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport { Shape, Step } from "./tagged.ts"\nArray.filter([], Shape.guards.Circle)\nArray.map([], Step.Done)',
+      errors: [{ message: /Shape\.guards\.Circle point-free/ }, { message: /Step\.Done point-free/ }]
+    },
+    // A union piped through `Schema.toTaggedUnion`, on one line or over several, as oxfmt writes
+    // it, or by `pipe` called as a function.
+    {
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport { Annotated, Piped, RunEvent, Short } from "./tagged.ts"\nArray.filter([], Short.guards.Started)\nArray.filter([], RunEvent.guards.Started)\nArray.filter([], Annotated.guards.Started)\nArray.filter([], Piped.guards.Started)',
+      errors: [
+        { message: /Short\.guards\.Started point-free/ },
+        { message: /RunEvent\.guards\.Started point-free/ },
+        { message: /Annotated\.guards\.Started point-free/ },
+        { message: /Piped\.guards\.Started point-free/ }
+      ]
+    },
+    // One whose comment follows a regex literal that holds a backtick.
+    {
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport * as Tagged from "./tagged.ts"\nArray.filter([], Tagged.Commented.guards.Started)',
+      errors: [{ message: /Tagged\.Commented\.guards\.Started point-free/ }]
+    },
+    // An exported arrow whose type parameters nest or start on their own line, a function, and
+    // one built by `Effect.fn` or by a call of Effect's that gives back a function.
+    {
+      filename: fixture,
+      code: 'import { Array, Effect } from "effect"\nimport * as Functions from "./functions.ts"\nArray.map([], Functions.link)\nArray.map([], Functions.combo)\nEffect.flatMap(Effect.void, Functions.firstOr)\nArray.map([], Functions.declared)\nEffect.flatMap(Effect.void, Functions.traced)\nArray.map([], Functions.decode)',
+      errors: [
+        { message: /Functions\.link point-free/ },
+        { message: /Functions\.combo point-free/ },
+        { message: /Functions\.firstOr point-free/ },
+        { message: /Functions\.declared point-free/ },
+        { message: /Functions\.traced point-free/ },
+        { message: /Functions\.decode point-free/ }
+      ]
+    },
+    // Arrows whose defaults hold a bracket or a comparison, a second declarator, a name outside ASCII.
+    {
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport { café, matches, positive, twice } from "./functions.ts"\nArray.filter([], matches)\nArray.filter([], positive)\nArray.map([], twice)\nArray.map([], café)',
+      errors: [
+        { message: /matches point-free/ },
+        { message: /positive point-free/ },
+        { message: /twice point-free/ },
+        { message: /café point-free/ }
+      ]
+    },
+    // Passed on by `export { … }` lists, with or without `from`, or by `export *`.
+    {
+      filename: fixture,
+      code: 'import { Array } from "effect"\nimport * as Reexports from "./reexports.ts"\nimport { parse, twice } from "./reexports.ts"\nArray.map([], Reexports.helper)\nArray.map([], Reexports.renamed)\nArray.map([], parse)\nArray.map([], twice)\nArray.filter([], Reexports.Shape.guards.Circle)',
+      errors: [
+        { message: /Reexports\.helper point-free/ },
+        { message: /Reexports\.renamed point-free/ },
+        { message: /parse point-free/ },
+        { message: /twice point-free/ },
+        { message: /Reexports\.Shape\.guards\.Circle point-free/ }
+      ]
     },
     // Or read through a namespace that a barrel, imported by its path, exports.
     {
-      filename: librarySource,
-      code: 'import { Array, Effect } from "effect"\nimport { ComfySchema } from "./index.ts"\nArray.filter([], ComfySchema.RunEvent.guards.Preview)\nEffect.flatMap(Effect.void, ComfySchema.outputsOf)',
-      errors: [
-        { message: /ComfySchema\.RunEvent\.guards\.Preview point-free/ },
-        { message: /ComfySchema\.outputsOf point-free/ }
-      ]
+      filename: fixture,
+      code: 'import { Array, Effect } from "effect"\nimport { Functions, Tagged } from "./index.ts"\nArray.filter([], Tagged.Shape.guards.Circle)\nEffect.flatMap(Effect.void, Functions.firstOr)',
+      errors: [{ message: /Tagged\.Shape\.guards\.Circle point-free/ }, { message: /Functions\.firstOr point-free/ }]
+    },
+    // A function of a module that an entry point of Effect's holds, imported by its own path.
+    {
+      code: 'import { Effect } from "effect"\nimport { toURL } from "effect/http/HttpServerRequest"\nimport * as Request from "effect/http/HttpServerRequest"\nEffect.map(Effect.void, toURL)\nEffect.map(Effect.void, Request.toURL)',
+      errors: [{ message: /toURL point-free/ }, { message: /Request\.toURL point-free/ }]
+    },
+    {
+      code: 'import { Array } from "effect"\nimport { ChildProcess } from "effect/process"\nArray.map([], ChildProcess.make)',
+      errors: [{ message: /ChildProcess\.make point-free/ }]
     },
     {
       code: imports + "Array.filter([1, 'a'], Predicate.isString)",
@@ -270,13 +346,6 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     {
       code: imports + "const add = (a) => (b) => a + b\nArray.map([1], add(1))",
       errors: [{ message: /add\(\.\.\.\) point-free/ }]
-    },
-    {
-      // A namespace of a workspace package, through its barrel.
-      code:
-        imports +
-        'import { PngMetadata } from "effect-comfy/workflow"\nEffect.flatMap(Effect.succeed(new Uint8Array()), PngMetadata.workflow)',
-      errors: [{ message: /PngMetadata\.workflow point-free/ }]
     },
     {
       code: 'import { flow } from "effect"\nflow((n) => n, (n) => n)',
