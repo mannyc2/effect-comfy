@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Array, Cause, DateTime, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { Command } from "effect/cli"
 import { FetchHttpClient, HttpClientError } from "effect/http"
@@ -94,6 +94,18 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     })
   )
 
+  it.effect("takes a boolean field as a flag of its own", () =>
+    Effect.gen(function* () {
+      yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front"], both)
+      const json = `{"workflow":${workflowJson},"front":true}`
+      yield* runCli(["queue-prompt", "--json", json, "--no-front"], both)
+      assert.deepStrictEqual(
+        Array.map(yield* sentBodies, (body) => (Predicate.hasProperty(body, "front") ? body.front : undefined)),
+        [true, false]
+      )
+    })
+  )
+
   it.effect("shows a refused input as a message rather than an error to report", () =>
     Effect.gen(function* () {
       const refusals = [
@@ -166,8 +178,18 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
   )
 })
 
-// A field that would become a flag the CLI already uses.
-class HelpRpcs extends RpcGroup.make(Rpc.make("Show", { payload: { help: Schema.String } })) {}
+// Fields that would become flags the CLI already uses: its own, their
+// one-letter aliases, and the `--no-` forms of the boolean ones.
+class HelpRpcs extends RpcGroup.make(
+  Rpc.make("Show", {
+    payload: { help: Schema.String, h: Schema.String, v: Schema.String, noHelp: Schema.String, noYes: Schema.String }
+  })
+) {}
+
+// A boolean field's `--no-` form, taken by another field.
+class NegatedRpcs extends RpcGroup.make(
+  Rpc.make("Show", { payload: { front: Schema.Boolean, noFront: Schema.String } }).annotate(Tool.Readonly, true)
+) {}
 
 // Names the CLI cannot use: tags and fields with no letter or digit, which
 // kebab case leaves empty, a field named like the `--json` flag, and two tags
@@ -190,6 +212,7 @@ const definitionError = (exit: Exit.Exit<void, unknown>) => {
 layer(
   Layer.mergeAll(
     HelpRpcs.toLayer({ Show: () => Effect.void }),
+    NegatedRpcs.toLayer({ Show: () => Effect.void }),
     UnusableRpcs.toLayer({
       _: () => Effect.void,
       ".": () => Effect.void,
@@ -210,7 +233,25 @@ layer(
       })
       const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
       assert.deepStrictEqual(definitionError(exit).problems, [
-        'Show: field "help" would be --help, which the CLI reserves'
+        'Show: field "help" would be --help, which the CLI reserves',
+        'Show: field "h" would be --h, which the CLI reserves',
+        'Show: field "v" would be --v, which the CLI reserves',
+        'Show: field "noHelp" would be --no-help, which the CLI reserves',
+        'Show: field "noYes" would be --no-yes, which the CLI reserves'
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("dies with a DefinitionError when a field takes a boolean's --no- form", () =>
+    Effect.gen(function* () {
+      const cli = RpcCli.make(NegatedRpcs, {
+        name: "show",
+        client: RpcTest.makeClient(NegatedRpcs, { flatten: true }),
+        expose: ["Show"]
+      })
+      const exit = yield* Command.runWith(cli, { version: "0.0.0" })(["show"]).pipe(Effect.exit)
+      assert.deepStrictEqual(definitionError(exit).problems, [
+        'Show: fields "front" and "noFront" would both be --no-front'
       ])
     }).pipe(Effect.scoped)
   )
@@ -259,12 +300,18 @@ class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Poin
 
 class ShapeRpcs extends RpcGroup.make(
   Rpc.make("Plot", { payload: Point, success: Schema.String }).annotate(Tool.Readonly, true),
-  Rpc.make("Shout", { payload: Schema.String, success: Schema.String }).annotate(Tool.Readonly, true)
+  Rpc.make("Shout", { payload: Schema.String, success: Schema.String }).annotate(Tool.Readonly, true),
+  // Fields JSON writes as strings, and one that may be null.
+  Rpc.make("Stamp", {
+    payload: { at: Schema.DateTimeUtc, link: Schema.URL, count: Schema.BigInt, note: Schema.NullOr(Schema.String) },
+    success: Schema.String
+  }).annotate(Tool.Readonly, true)
 ) {}
 
 const ShapeHandlers = ShapeRpcs.toLayer({
   Plot: (point) => Effect.succeed(`${point.x},${point.y}`),
-  Shout: (word) => Effect.succeed(String.toUpperCase(word))
+  Shout: (word) => Effect.succeed(String.toUpperCase(word)),
+  Stamp: ({ at, link, count, note }) => Effect.succeed(`${DateTime.formatIso(at)} ${link.href} ${count} ${note}`)
 })
 
 const shapes = (args: ReadonlyArray<string>) =>
@@ -272,7 +319,7 @@ const shapes = (args: ReadonlyArray<string>) =>
     const cli = RpcCli.make(ShapeRpcs, {
       name: "shapes",
       client: RpcTest.makeClient(ShapeRpcs, { flatten: true }),
-      expose: ["Plot", "Shout"]
+      expose: ["Plot", "Shout", "Stamp"]
     })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
   }).pipe(Effect.scoped)
@@ -291,6 +338,25 @@ layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { bu
       Effect.gen(function* () {
         yield* shapes(["shout", "--json", '"hi"'])
         assert.deepStrictEqual(yield* TestConsole.logLines, ['"HI"'])
+      })
+    )
+
+    it.effect("takes a date, a URL, a bigint and a field that may be null as plain text", () =>
+      Effect.gen(function* () {
+        yield* shapes([
+          "stamp",
+          "--at",
+          "2024-05-01T12:00:00Z",
+          "--link",
+          "https://example.com/a",
+          "--count",
+          "9007199254740993",
+          "--note",
+          "kept"
+        ])
+        assert.deepStrictEqual(yield* TestConsole.logLines, [
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 kept"'
+        ])
       })
     )
   }

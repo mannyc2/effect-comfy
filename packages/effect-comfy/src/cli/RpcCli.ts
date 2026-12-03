@@ -8,9 +8,11 @@
  *   `get-system-stats`), and their help text is the `OpenRpc.Description`
  *   annotation.
  * - The flags are the fields of the payload as a caller writes it, so a
- *   `Schema.Class` payload has them as a `Schema.Struct` does. A field whose
- *   type is a string, number, boolean or literal takes its value as a plain
- *   string (`--max-items 10`). Any other field takes JSON
+ *   `Schema.Class` payload has them as a `Schema.Struct` does. A field that
+ *   JSON writes as a string, number, boolean or literal, or as one of them or
+ *   null, takes its value as plain text (`--max-items 10`); that includes a
+ *   date, a URL and a bigint. A boolean field is a flag of its own: `--front`,
+ *   `--no-front` or `--front false`. Any other field takes JSON
  *   (`--workflow '{"3": {...}}'`). `--json` takes the whole payload as one
  *   object, and flags given as well override its fields; a payload that is
  *   not an object (a string, an array) is given as `--json` alone. The result
@@ -31,7 +33,10 @@
  * - Names the CLI cannot use (a procedure missing from the group, a tag or
  *   field with no letter or digit, whose name would be empty, a field whose
  *   flag the CLI reserves, two flags or commands with one name) make every
- *   command die with a `DefinitionError`, which lists them all.
+ *   command die with a `DefinitionError`, which lists them all. The CLI
+ *   reserves `--json` and `--yes`, the Effect CLI's built-in flags with their
+ *   one-letter aliases (`-h`, `-v`), and the `--no-` form of each boolean
+ *   among them.
  *
  * The CLI calls procedures through any flat client for the group, so the same
  * commands can run the handlers in-process or talk to a remote host. A
@@ -55,7 +60,7 @@ import {
   String
 } from "effect"
 import { Tool } from "effect/ai"
-import { CliError, Command, Flag } from "effect/cli"
+import { CliError, Command, CommandSpec, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import { type Rpc, type RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import {
@@ -173,7 +178,7 @@ export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequire
 // Command and flag names: `GetSystemStats` is `get-system-stats`, `promptId` is `--prompt-id`.
 const kebabCase = String.kebabCase
 
-const isPlainLeaf = (ast: SchemaAST.AST): boolean =>
+const isPlainValue = (ast: SchemaAST.AST): boolean =>
   SchemaAST.isString(ast) ||
   SchemaAST.isNumber(ast) ||
   SchemaAST.isBoolean(ast) ||
@@ -181,11 +186,43 @@ const isPlainLeaf = (ast: SchemaAST.AST): boolean =>
   SchemaAST.isEnum(ast) ||
   SchemaAST.isTemplateLiteral(ast) ||
   (SchemaAST.isUnion(ast) &&
-    Array.some(ast.types, (member) => isPlainLeaf(member)) &&
-    Array.every(ast.types, (member) => SchemaAST.isUndefined(member) || isPlainLeaf(member)))
+    Array.some(ast.types, (member) => isPlainValue(member)) &&
+    Array.every(
+      ast.types,
+      (member) => SchemaAST.isUndefined(member) || SchemaAST.isNull(member) || isPlainValue(member)
+    ))
 
-/** Flags every command has, or that the Effect CLI reads before any command. */
-const RESERVED_FLAGS = new Set(["json", "yes", "help", "version", "wizard", "completions", "log-level"])
+// Read by the field's JSON form, in which a date, a URL or a bigint is a
+// string too, rather than by its type.
+const takesText = (field: Codec): boolean => isPlainValue(SchemaAST.toEncoded(Schema.toCodecJson(field).ast))
+
+// A boolean, or a boolean that may be left out; not one that may be null,
+// which a flag of its own could not set.
+const isBooleanField = (field: Codec): boolean =>
+  SchemaAST.isBoolean(field.ast) ||
+  (SchemaAST.isUnion(field.ast) &&
+    Array.some(field.ast.types, (member) => SchemaAST.isBoolean(member)) &&
+    Array.every(field.ast.types, (member) => SchemaAST.isBoolean(member) || SchemaAST.isUndefined(member)))
+
+/**
+ * Flags every command has, or that the Effect CLI reads before any command,
+ * by every name they answer to: a one-letter alias and the `--no-` form of a
+ * boolean too.
+ */
+const RESERVED_FLAGS: ReadonlySet<string> = new Set([
+  "json",
+  "yes",
+  "no-yes",
+  ...Option.match(CommandSpec.resolve(Command.make("builtins"), ["builtins"]), {
+    onNone: () => [],
+    onSome: (spec) =>
+      Array.flatMap(spec.flags, (flag) => [
+        flag.name,
+        ...flag.aliases,
+        ...Option.toArray(Option.fromUndefinedOr(flag.negation))
+      ])
+  })
+])
 
 // The config key of the `--json` flag; no payload field can be named this.
 const JSON_KEY = "~json"
@@ -217,7 +254,7 @@ const readJsonValue = readJson((json) => parseJson(json), undefined)
 // Reads one flag into the JSON form of its field, so that it can be merged
 // with `--json` and the whole payload decoded once.
 const flagReader = (field: Codec): ((input: string) => Effect.Effect<unknown, Schema.SchemaError>) => {
-  if (!isPlainLeaf(field.ast)) {
+  if (!takesText(field)) {
     return parseJson
   }
   const decode = Schema.decodeUnknownEffect(Schema.toCodecStringTree(field))
@@ -240,24 +277,36 @@ const encodeClientError = jsonEncoder(RpcClientError.RpcClientError, 2)
 const fieldsOf = (procedure: Procedure): ReadonlyArray<Field> =>
   Input.$is("Object")(procedure.input) ? procedure.input.fields : []
 
+// The names a field's flag answers to: its own, and for a boolean the `--no-`
+// form that sets it to false.
+const flagNames = (field: Field): ReadonlyArray<string> => {
+  const flag = kebabCase(field.name)
+  return isBooleanField(field.schema) ? [flag, `no-${flag}`] : [flag]
+}
+
+const reservedName = (field: Field): Option.Option<string> =>
+  Array.findFirst(flagNames(field), (flag) => RESERVED_FLAGS.has(flag))
+
 /**
  * What is wrong with the flag names of one procedure. An empty name is
  * reported once, and not again as a clash.
  */
 const flagProblems = (procedure: Procedure): ReadonlyArray<string> => {
-  const [flags, empty] = Array.partition(fieldsOf(procedure), ({ name: field }) => {
-    const flag = kebabCase(field)
-    return String.isEmpty(flag) ? Result.fail(field) : Result.succeed({ field, flag })
-  })
+  const [named, empty] = Array.partition(fieldsOf(procedure), (field) =>
+    String.isEmpty(kebabCase(field.name)) ? Result.fail(field.name) : Result.succeed(field)
+  )
+  const names = Array.flatMap(named, (field) => Array.map(flagNames(field), (flag) => ({ field: field.name, flag })))
   return [
     ...Array.map(empty, (field) => `${procedure.tag}: field "${field}" would be a flag with an empty name`),
-    ...Array.filterMap(flags, ({ field, flag }) =>
-      RESERVED_FLAGS.has(flag)
-        ? Result.succeed(`${procedure.tag}: field "${field}" would be --${flag}, which the CLI reserves`)
-        : Result.failVoid
+    ...Array.filterMap(named, (field) =>
+      Option.match(reservedName(field), {
+        onNone: () => Result.failVoid,
+        onSome: (flag) =>
+          Result.succeed(`${procedure.tag}: field "${field.name}" would be --${flag}, which the CLI reserves`)
+      })
     ),
     ...clashes(
-      flags,
+      names,
       ({ flag }) => flag,
       (earlier, later, flag) =>
         `${procedure.tag}: fields "${earlier.field}" and "${later.field}" would both be --${flag}`
@@ -281,9 +330,26 @@ const firstOfEachName = <A>(items: ReadonlyArray<A>, nameOf: (item: A) => string
 // `json` or `yes` would give its command that flag twice.
 const flaggedFields = (procedure: Procedure): ReadonlyArray<Field> =>
   firstOfEachName(
-    Array.filter(fieldsOf(procedure), (field) => !RESERVED_FLAGS.has(kebabCase(field.name))),
+    Array.filter(fieldsOf(procedure), (field) => Option.isNone(reservedName(field))),
     (field) => kebabCase(field.name)
   )
+
+// A field's flag, read as text. A boolean's is a flag of its own, given bare
+// to set it, with `--no-` to clear it, or with a value as any other flag.
+const fieldFlag = (field: Field): Flag.Flag<Option.Option<string>> => {
+  const name = kebabCase(field.name)
+  if (isBooleanField(field.schema)) {
+    return Flag.Boolean(name).pipe(
+      Flag.withDescription(field.name),
+      Flag.optional,
+      Flag.map((value) => Option.map(value, (set) => (set ? "true" : "false")))
+    )
+  }
+  return Flag.String(name).pipe(
+    Flag.withDescription(takesText(field.schema) ? field.name : `${field.name} (JSON)`),
+    Flag.optional
+  )
+}
 
 // `--json`: the whole payload, which flags given as well override the fields
 // of when it is an object. A payload that is not an object has no other flag.
@@ -320,17 +386,7 @@ const procedureCommand = <EC, RC, EH, RH>(
     read: flagReader(field.schema)
   }))
   const flags: Record<string, Flag.Flag<Option.Option<string>>> = Record.fromEntries([
-    ...Array.map(
-      fields,
-      (field) =>
-        [
-          field.name,
-          Flag.String(kebabCase(field.name)).pipe(
-            Flag.withDescription(isPlainLeaf(field.schema.ast) ? field.name : `${field.name} (JSON)`),
-            Flag.optional
-          )
-        ] as const
-    ),
+    ...Array.map(fields, (field) => [field.name, fieldFlag(field)] as const),
     ...Option.toArray(Option.map(jsonFlag(procedure), (flag) => [JSON_KEY, flag] as const))
   ])
   const confirmation: Record<string, Flag.Flag<boolean>> = needsConfirmation(procedure)
