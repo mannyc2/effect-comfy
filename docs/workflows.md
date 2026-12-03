@@ -361,9 +361,9 @@ Three inputs need more than a value:
   once a file is uploaded for it.
 - **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
   `partial_execution_targets`, so a template with a preview branch and a final save can run only
-  the save. ComfyUI checks only those, so it refuses a run whose every named output node misses a
-  required link; `make` cannot tell, since it checks the whole workflow, where one output node
-  that misses none is enough.
+  the save. ComfyUI checks only those, and `RunTemplate` passes `outputs` to `Template.make` too
+  (`MakeOptions.outputs`), so an unknown output, an empty list (`NoOutputNode`), or a run whose
+  every named output node misses a required input fails before any file is uploaded or queued.
 
 The procedures, beside `Run` in `ComfyRpcs`:
 

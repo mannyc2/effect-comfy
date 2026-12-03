@@ -53,7 +53,7 @@ export interface ApiGraph {
 // ComfyUI reads the output as an index into the class's outputs, so a
 // fraction fails there, and a negative number counts from the end, which no
 // editor or export writes.
-const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))]))
+export const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))]))
 
 /** Reads the links of a workflow's nodes, given by id with their inputs. */
 export const fromNodes = (

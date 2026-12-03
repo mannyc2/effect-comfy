@@ -248,37 +248,58 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           const uploads = payload.uploads ?? {}
           const params = payload.params ?? {}
           const source = yield* fetchSource(payload.source)
-          const { template, outputs } = yield* checked(
+          const { applied, outputs, template } = yield* checked(
             source,
             Effect.fnUntraced(function* (onApi: (api: ApiWorkflow) => Effect.Effect<void>) {
               // An input given a file need not hold one the server has: the
               // workflow may come from a server that had another image.
-              const made = yield* make(source, payload.settings, { uploading: Record.keys(uploads) }, onApi)
+              const made = yield* make(
+                source,
+                payload.settings,
+                { uploading: Record.keys(uploads), outputs: payload.outputs },
+                onApi
+              )
               const nodes =
                 payload.outputs === undefined ? undefined : yield* Template.outputNodes(made, payload.outputs)
               // Check every value before any file reaches the server, with the
               // given file names standing in for the names the server will choose,
-              // and seeds drawn as the run will draw them.
-              yield* Template.apply(made, params, {
+              // and draw each seed once for the run.
+              const checkedWorkflow = yield* Template.apply(made, params, {
                 randomizeSeeds: payload.randomizeSeeds,
                 uploaded: Record.map(uploads, (upload) => upload.filename)
               })
-              return { template: made, outputs: nodes }
+              return { template: made, applied: checkedWorkflow, outputs: nodes }
             })
           )
           // Made only when the workflow is queued: a retry whose prompt
           // ComfyUI already has uploads nothing again.
-          const workflow = Effect.gen(function* () {
-            const uploaded = yield* Effect.all(
-              Record.map(uploads, (upload) =>
-                Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
-                  Wire.uploadedName(answer)
+          const workflow = Record.isEmptyReadonlyRecord(uploads)
+            ? Effect.succeed(applied)
+            : Effect.gen(function* () {
+                const uploaded = yield* Effect.all(
+                  Record.map(uploads, (upload) =>
+                    Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
+                      Wire.uploadedName(answer)
+                    )
+                  ),
+                  { concurrency: CONCURRENCY }
                 )
-              ),
-              { concurrency: CONCURRENCY }
-            )
-            return yield* Template.apply(template, params, { randomizeSeeds: payload.randomizeSeeds, uploaded })
-          })
+                // `applied` already holds `params` and the drawn seeds; only
+                // the uploaded file names replace their stand-ins.
+                const ready: Template.Template = {
+                  ...template,
+                  workflow: applied,
+                  parameters: Array.map(template.parameters, (parameter) => ({
+                    ...parameter,
+                    value: Option.getOrUndefined(
+                      Option.flatMap(Record.get(applied, parameter.node), (node) =>
+                        Record.get(node.inputs, parameter.input)
+                      )
+                    )
+                  }))
+                }
+                return yield* Template.apply(ready, {}, { uploaded })
+              })
           return prompts.run({
             workflow,
             front: payload.front,

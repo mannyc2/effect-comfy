@@ -17,6 +17,7 @@ import {
   Predicate,
   PubSub,
   Queue,
+  Random,
   Record,
   Redacted,
   Ref,
@@ -2193,6 +2194,90 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       )
       assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
       assert.deepStrictEqual(yield* posted("/prompt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses an incomplete or empty outputs target before uploading or queueing anything", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const partial = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Photo" } },
+        "2": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 2 } },
+        "3": {
+          class_type: "SaveImage",
+          inputs: { images: ["1", 0], filename_prefix: "whole" },
+          _meta: { title: "Whole" }
+        },
+        "4": {
+          class_type: "SaveImage",
+          inputs: { images: ["2", 0], filename_prefix: "scaled" },
+          _meta: { title: "Scaled" }
+        }
+      }
+      const uploads = { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } }
+      const incomplete = yield* problemsOf(
+        Stream.runDrain(comfy("RunTemplate", { source: inline(partial), outputs: ["Scaled"], uploads }))
+      )
+      assert.deepStrictEqual(incomplete, [
+        { _tag: "MissingInput", node: "2", classType: "ImageScaleBy", input: "image" }
+      ])
+      assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
+      assert.deepStrictEqual(yield* posted("/prompt"), [])
+
+      const empty = yield* problemsOf(
+        Stream.runDrain(comfy("RunTemplate", { source: inline(partial), outputs: [], uploads }))
+      )
+      assert.deepStrictEqual(empty, [{ _tag: "NoOutputNode" }])
+      assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
+      assert.deepStrictEqual(yield* posted("/prompt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("draws from Random only once per seed, with or without uploads", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const draws = MutableRef.make(0)
+      const spyRandom: Random.Random = {
+        nextIntUnsafe: () => {
+          MutableRef.update(draws, (count) => count + 1)
+          return 1
+        },
+        nextDoubleUnsafe: () => {
+          const index = MutableRef.getAndUpdate(draws, (count) => count + 1)
+          return index === 0 ? 0.25 : 0.75
+        }
+      }
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provideMerge(
+            ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, http)))
+          ),
+          Layer.provide(Layer.succeed(Random.Random, spyRandom))
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+
+      yield* Stream.runDrain(comfy("RunTemplate", { source: inline(txt2img), randomizeSeeds: true }))
+      assert.strictEqual(MutableRef.get(draws), 1)
+      const seedWithoutUploads = (yield* lastPrompt).prompt["3"]?.inputs["seed"]
+
+      MutableRef.set(draws, 0)
+      const withImage = {
+        ...txt2img,
+        "10": { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Photo" } }
+      }
+      yield* Stream.runDrain(
+        comfy("RunTemplate", {
+          source: inline(withImage),
+          uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } },
+          randomizeSeeds: true
+        })
+      )
+      assert.strictEqual(MutableRef.get(draws), 1)
+      const postedWithUploads = yield* lastPrompt
+      assert.strictEqual(postedWithUploads.prompt["10"]?.inputs["image"], "new.png")
+      assert.strictEqual(postedWithUploads.prompt["3"]?.inputs["seed"], seedWithoutUploads)
     }).pipe(Effect.scoped)
   )
 })

@@ -17,9 +17,8 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
+import * as ApiGraph from "../../src/workflow/internal/apiGraph.ts"
 import * as Recording from "./Recording.ts"
-
-const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Finite]))
 
 // Each `Class.input` once, sorted.
 const listed = (names: ReadonlyArray<string>): string => Array.join(Array.dedupe(Array.sort(names, Order.String)), ", ")
@@ -45,24 +44,194 @@ const decodeCombo = Schema.decodeUnknownOption(
   ])
 )
 
-// The definition of a dynamic input's field, also offering `values` when it
-// is a combo.
-const offerField = (raw: unknown, values: ReadonlyArray<string>): unknown =>
-  Option.getOrElse(
-    Option.orElse(
-      Option.map(decodeListed(raw), ([choices, ...rest]) => [Array.union(choices, values), ...rest]),
-      () =>
-        Option.map(decodeCombo(raw), ([type, options]) => [
-          type,
-          { ...options, options: Array.union(options.options, values) }
-        ])
-    ),
-    () => raw
+const RawFields = Schema.Record(Schema.String, Schema.Unknown)
+
+const decodeDynamicCombo = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Literal("COMFY_DYNAMICCOMBO_V3"),
+      Schema.StructWithRest(
+        Schema.Struct({
+          options: Schema.Array(
+            Schema.StructWithRest(
+              Schema.Struct({
+                key: Schema.String,
+                inputs: Schema.optional(
+                  Schema.NullOr(
+                    Schema.StructWithRest(
+                      Schema.Struct({
+                        required: Schema.optional(Schema.NullOr(RawFields)),
+                        optional: Schema.optional(Schema.NullOr(RawFields))
+                      }),
+                      [Schema.Record(Schema.String, Schema.Unknown)]
+                    )
+                  )
+                )
+              }),
+              [Schema.Record(Schema.String, Schema.Unknown)]
+            )
+          )
+        }),
+        [Schema.Record(Schema.String, Schema.Unknown)]
+      )
+    ]),
+    [Schema.Unknown]
   )
+)
+
+const decodeDynamicGroup = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Literal("COMFY_DYNAMICGROUP_V3"),
+      Schema.StructWithRest(
+        Schema.Struct({
+          template: Schema.StructWithRest(
+            Schema.Struct({
+              required: Schema.optional(Schema.NullOr(RawFields)),
+              optional: Schema.optional(Schema.NullOr(RawFields))
+            }),
+            [Schema.Record(Schema.String, Schema.Unknown)]
+          )
+        }),
+        [Schema.Record(Schema.String, Schema.Unknown)]
+      )
+    ]),
+    [Schema.Unknown]
+  )
+)
+
+const decodeRowIndex = Schema.decodeUnknownOption(
+  Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d*)$/u)).pipe(
+    Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt()))
+  )
+)
+
+type Strip = (input: string) => Option.Option<string>
+
+const stripCombo = (name: string, input: string): Option.Option<string> =>
+  String.startsWith(`${name}.`)(input) ? Option.some(String.slice(name.length + 1)(input)) : Option.none()
+
+const stripGroup = (name: string, input: string): Option.Option<string> =>
+  Option.flatMap(stripCombo(name, input), (rest) =>
+    Option.flatMap(String.indexOf(".")(rest), (dot) =>
+      dot + 1 < rest.length && Option.isSome(decodeRowIndex(String.slice(0, dot)(rest)))
+        ? Option.some(String.slice(dot + 1)(rest))
+        : Option.none()
+    )
+  )
+
+const offerFields = (
+  raws: Readonly<Record<string, unknown>>,
+  strip: Strip,
+  lackedFor: (named: (input: string) => boolean) => ReadonlyArray<string>
+): Record<string, unknown> =>
+  Record.map(raws, (raw, field) =>
+    offerField(
+      raw,
+      field,
+      (input) => strip(input),
+      (named) => lackedFor(named)
+    )
+  )
+
+// The definition of a dynamic input's field, also offering lacked values when
+// it is a combo or holds nested dynamic combos or groups.
+const offerField = (
+  raw: unknown,
+  field: string,
+  strip: Strip,
+  lackedFor: (named: (input: string) => boolean) => ReadonlyArray<string>
+): unknown => {
+  const values = () => lackedFor((input) => Option.contains(strip(input), field))
+  const listedChoices = decodeListed(raw)
+  if (Option.isSome(listedChoices)) {
+    const [choices, ...rest] = listedChoices.value
+    return [Array.union(choices, values()), ...rest]
+  }
+  const combo = decodeCombo(raw)
+  if (Option.isSome(combo)) {
+    const [type, options] = combo.value
+    return [type, { ...options, options: Array.union(options.options, values()) }]
+  }
+  const dynamicCombo = decodeDynamicCombo(raw)
+  if (Option.isSome(dynamicCombo)) {
+    const [type, config, ...rest] = dynamicCombo.value
+    const childStrip: Strip = (input) => Option.flatMap(strip(input), (after) => stripCombo(field, after))
+    return [
+      type,
+      {
+        ...config,
+        options: Array.map(config.options, (option) =>
+          Predicate.isNullish(option.inputs)
+            ? option
+            : {
+                ...option,
+                inputs: {
+                  ...option.inputs,
+                  ...(Predicate.isNullish(option.inputs.required)
+                    ? {}
+                    : {
+                        required: offerFields(
+                          option.inputs.required,
+                          (input) => childStrip(input),
+                          (named) => lackedFor(named)
+                        )
+                      }),
+                  ...(Predicate.isNullish(option.inputs.optional)
+                    ? {}
+                    : {
+                        optional: offerFields(
+                          option.inputs.optional,
+                          (input) => childStrip(input),
+                          (named) => lackedFor(named)
+                        )
+                      })
+                }
+              }
+        )
+      },
+      ...rest
+    ]
+  }
+  const dynamicGroup = decodeDynamicGroup(raw)
+  if (Option.isSome(dynamicGroup)) {
+    const [type, config, ...rest] = dynamicGroup.value
+    const childStrip: Strip = (input) => Option.flatMap(strip(input), (after) => stripGroup(field, after))
+    return [
+      type,
+      {
+        ...config,
+        template: {
+          ...config.template,
+          ...(Predicate.isNullish(config.template.required)
+            ? {}
+            : {
+                required: offerFields(
+                  config.template.required,
+                  (input) => childStrip(input),
+                  (named) => lackedFor(named)
+                )
+              }),
+          ...(Predicate.isNullish(config.template.optional)
+            ? {}
+            : {
+                optional: offerFields(
+                  config.template.optional,
+                  (input) => childStrip(input),
+                  (named) => lackedFor(named)
+                )
+              })
+        }
+      },
+      ...rest
+    ]
+  }
+  return raw
+}
 
 // `slot`, each combo in it also offering the values `lackedFor` finds for
 // it: the slot's own, or the fields a dynamic input adds, named under it in
-// every row (`loras.0.lora_name`) or option (`format.codec`).
+// every row (`loras.0.lora_name`) or option (`format.codec`), at any depth.
 const offerSlot = (
   slot: NodeSpec.InputSlot,
   lackedFor: (named: (input: string) => boolean) => ReadonlyArray<string>
@@ -83,13 +252,6 @@ const offerSlot = (
   if (!NodeSpec.InputSpec.guards.Dynamic(spec)) {
     return slot
   }
-  const fields = (raws: Readonly<Record<string, unknown>>) =>
-    Record.map(raws, (raw, field) =>
-      offerField(
-        raw,
-        lackedFor((input) => String.startsWith(`${slot.name}.`)(input) && String.endsWith(`.${field}`)(input))
-      )
-    )
   return {
     ...slot,
     spec: {
@@ -99,13 +261,33 @@ const offerSlot = (
           ? undefined
           : Array.map(spec.options, (option) => ({
               ...option,
-              required: fields(option.required),
-              optional: fields(option.optional)
+              required: offerFields(
+                option.required,
+                (input) => stripCombo(slot.name, input),
+                (named) => lackedFor(named)
+              ),
+              optional: offerFields(
+                option.optional,
+                (input) => stripCombo(slot.name, input),
+                (named) => lackedFor(named)
+              )
             })),
       group:
         spec.group === undefined
           ? undefined
-          : { ...spec.group, required: fields(spec.group.required), optional: fields(spec.group.optional) }
+          : {
+              ...spec.group,
+              required: offerFields(
+                spec.group.required,
+                (input) => stripGroup(slot.name, input),
+                (named) => lackedFor(named)
+              ),
+              optional: offerFields(
+                spec.group.optional,
+                (input) => stripGroup(slot.name, input),
+                (named) => lackedFor(named)
+              )
+            }
     }
   }
 }
@@ -142,16 +324,35 @@ const offering = (
   )
 }
 
-// The slots a node has with these inputs: its class's own, and those of the
-// option each DynamicCombo among them holds.
+const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string, unknown>>): unknown => {
+  const explicit = Option.getOrUndefined(Record.get(inputs, slot.name))
+  if (!NodeSpec.InputSpec.guards.Dynamic(slot.spec) || slot.spec.group === undefined) {
+    return explicit
+  }
+  const indices = Array.filterMap(Record.keys(inputs), (key) =>
+    Result.fromOption(
+      Option.flatMap(stripCombo(slot.name, key), (rest) =>
+        Option.flatMap(String.indexOf(".")(rest), (dot) =>
+          dot + 1 < rest.length ? decodeRowIndex(String.slice(0, dot)(rest)) : Option.none()
+        )
+      ),
+      () => undefined
+    )
+  )
+  if (!Array.isReadonlyArrayNonEmpty(indices)) {
+    return explicit
+  }
+  const fromRows = Math.max(slot.spec.group.min, Array.max(indices, Order.Number) + 1)
+  return Predicate.isNumber(explicit) && Number.isFinite(explicit) ? Math.max(fromRows, Math.trunc(explicit)) : fromRows
+}
+
+// The slots a node has with these inputs: its class's own, and those of each
+// DynamicCombo's option and each DynamicGroup's rows.
 const slotsOf = (
   slots: ReadonlyArray<NodeSpec.InputSlot>,
   inputs: Readonly<Record<string, unknown>>
 ): ReadonlyArray<NodeSpec.InputSlot> =>
-  Array.flatMap(slots, (slot) => [
-    slot,
-    ...slotsOf(NodeSpec.optionInputs(slot, Option.getOrUndefined(Record.get(inputs, slot.name))), inputs)
-  ])
+  Array.flatMap(slots, (slot) => [slot, ...slotsOf(NodeSpec.optionInputs(slot, dynamicValueOf(slot, inputs)), inputs)])
 
 // The inputs `template` holds a value for but cannot set: neither a link nor
 // a parameter, nor a DynamicCombo, which chooses which other inputs its node
@@ -171,7 +372,9 @@ const unsettable = (
         (slot) => slot.name === input && NodeSpec.InputSpec.guards.Dynamic(slot.spec) && slot.spec.options !== undefined
       )
       const settable = Array.some(template.parameters, (parameter) => parameter.address === `${node}.${input}`)
-      return isLink(value) || choosing || settable ? Result.failVoid : Result.succeed(`${apiNode.class_type}.${input}`)
+      return ApiGraph.isLink(value) || choosing || settable
+        ? Result.failVoid
+        : Result.succeed(`${apiNode.class_type}.${input}`)
     })
   })
 
