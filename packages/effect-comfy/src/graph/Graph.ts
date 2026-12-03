@@ -553,9 +553,15 @@ export interface Builder {
   readonly node: (classType: string, inputs: Readonly<Record<string, unknown>>, options?: AddOptions) => Untyped
 }
 
-// An output becomes ComfyUI's `[node, slot]` link.
+// An output becomes ComfyUI's `[node, slot]` link. ComfyUI reads any other
+// list as a link too, so a list value is sent as `{ "__value__": [...] }`,
+// which it unwraps, as the editor sends one.
 const toApiValue = (value: unknown): unknown =>
-  isOutput(value) ? [value[OutputTypeId].node, value[OutputTypeId].slot] : value
+  isOutput(value)
+    ? [value[OutputTypeId].node, value[OutputTypeId].slot]
+    : Array.isArray(value)
+      ? { __value__: value }
+      : value
 
 const defaults = (inputs: Inputs): Record<string, unknown> =>
   Record.filterMap(inputs, (input) => ("default" in input ? Result.succeed(input.default) : Result.failVoid))
@@ -563,7 +569,9 @@ const defaults = (inputs: Inputs): Record<string, unknown> =>
 /**
  * Builds an API-format workflow. Nodes get the ids `"1"`, `"2"`, ... in the
  * order they are added. An input left out, or given as `undefined`, gets its
- * default when it has one, as the editor sends its widget's value.
+ * default when it has one, as the editor sends its widget's value. A list
+ * value is sent as `{ "__value__": [...] }`, as the editor sends one, since
+ * ComfyUI reads a bare list as a link.
  *
  * Outputs belong to the workflow they were added to; one passed to another
  * `build` links to whatever node has its id there.

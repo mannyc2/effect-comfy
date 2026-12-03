@@ -486,6 +486,8 @@ const workflow = Graph.build((graph) => {
   first option when that is unset or empty (`""`, `0`), as in the editor. A default that is not
   one of the options is none: the server refuses a value not in the list, so the input must be
   given. A value shown as a socket (`forceInput`) has no default.
+- **Lists.** A list value (a palette, bounding boxes, a multiselect) is sent as
+  `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link.
 - **Escape hatch.** `graph.node("Any Class", inputs)` adds a node without generated types and
   returns `.output(slot)`, for a class the generated file doesn't know yet.
 - **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words

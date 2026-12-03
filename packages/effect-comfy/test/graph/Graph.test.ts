@@ -111,6 +111,26 @@ describe("Graph.build", () => {
     })
   })
 
+  it("sends a list value as __value__, which ComfyUI does not read as a link", () => {
+    // What the editor queued for these in the recorded gallery (ImageCompare, BuildJsonPromptIdeogram).
+    const Palette = Graph.node("BuildJsonPromptIdeogram", {
+      inputs: {
+        color_palette: Graph.opaque("COLORS"),
+        boxes: { type: "BOUNDING_BOXES", required: false, default: [] }
+      },
+      outputs: []
+    })
+    const workflow = Graph.build((graph) => {
+      graph.node("ImageCompare", { compare_view: ["", ""] })
+      graph.add(Palette, { color_palette: ["#0a1628", "#ffffff"] })
+    })
+    assert.deepStrictEqual(workflow["1"]?.inputs, { compare_view: { __value__: ["", ""] } })
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      color_palette: { __value__: ["#0a1628", "#ffffff"] },
+      boxes: { __value__: [] }
+    })
+  })
+
   it("takes an output where a value goes", () => {
     const workflow = Graph.build((graph) => {
       const seed = graph.node("RandomSeed", {}).output(0)
