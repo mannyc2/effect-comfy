@@ -4,12 +4,12 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Array, Context, Effect, Layer, Match, Option, Predicate, type Schema, String } from "effect"
+import { Array, Context, Effect, Layer, Match, Option, Predicate, type Schema, Stream, String } from "effect"
 import {
   HttpBody,
   HttpClient,
   type HttpClientError,
-  type HttpClientRequest,
+  HttpClientRequest,
   HttpClientResponse,
   type UrlParams
 } from "effect/http"
@@ -142,10 +142,13 @@ export class ComfyHttp extends Context.Service<
       schema: S,
       urlParams?: UrlParams.Input
     ) => Effect.Effect<S["Type"], ComfyRequestError>
+    /**
+     * Sends a request whose answer says nothing but its status. The body is
+     * read anyway, so the connection is free for the next request rather than
+     * held until the response is garbage collected.
+     */
+    readonly send: (request: HttpClientRequest.HttpClientRequest) => Effect.Effect<void, ComfyRequestError>
     readonly postJson: (path: string, body: unknown) => Effect.Effect<void, ComfyRequestError>
-    readonly execute: (
-      request: HttpClientRequest.HttpClientRequest
-    ) => Effect.Effect<HttpClientResponse.HttpClientResponse, ComfyRequestError>
   }
 >()("effect-comfy/internal/ComfyHttp") {}
 
@@ -158,13 +161,18 @@ export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effec
       HttpClient.filterStatusOk,
       HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
     )
+    // A body that breaks off after a 2xx changes nothing: ComfyUI has done
+    // what was asked. Draining the stream frees the connection without
+    // buffering the body in memory.
+    const send = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.flatMap(client.execute(request), (response) => Effect.ignore(Stream.runDrain(response.stream)))
     return ComfyHttp.of({
       client,
       raw,
       getJson: (path, schema, urlParams) =>
         Effect.flatMap(client.get(path, { urlParams }), (response) => decodeJson(response, schema)),
-      postJson: (path, body) => Effect.asVoid(client.post(path, { body: HttpBody.jsonUnsafe(body) })),
-      execute: client.execute
+      send,
+      postJson: (path, body) => send(HttpClientRequest.post(path, { body: HttpBody.jsonUnsafe(body) }))
     })
   })
 )

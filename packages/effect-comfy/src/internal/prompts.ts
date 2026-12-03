@@ -64,11 +64,11 @@ import {
 import { HttpBody, HttpClientResponse } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
-import { HistoryEntry, PromptId, type Queue as ComfyQueue, QueueEntry, RunEvent } from "../ComfySchema.ts"
+import { HistoryEntry, PromptId, type Queue as ComfyQueue, QueueEntry, type Queued, RunEvent } from "../ComfySchema.ts"
 import {
   ComfyRequestError,
   PromptNotFound,
-  PromptValidationError,
+  type PromptValidationError,
   type RunFailed,
   type RunInterrupted
 } from "../ComfyError.ts"
@@ -111,13 +111,13 @@ export class Prompts extends Context.Service<
       readonly promptId?: PromptId | undefined
       readonly maxItems?: number | undefined
     }) => Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError>
-    readonly queuePrompt: (queueing: Queueing) => Effect.Effect<QueueEntry, ComfyRequestError | PromptValidationError>
+    readonly queuePrompt: (queueing: Queueing) => Effect.Effect<Queued, ComfyRequestError | PromptValidationError>
     readonly run: <E>(running: Running<E>) => Stream.Stream<RunEvent, E | PromptValidationError | FollowError>
     readonly watch: (watching: {
       readonly promptId: PromptId
       readonly previews?: boolean | undefined
     }) => Stream.Stream<RunEvent, FollowError>
-    /** The queue now, after every change, and every `checkAfter` without an event. */
+    /** The queue now, after every change, and whenever `checkAfter` passes without a read. */
     readonly queueStatus: Stream.Stream<ComfyQueue, ComfyRequestError>
   }
 >()("effect-comfy/internal/Prompts") {}
@@ -136,6 +136,16 @@ export const CallerGone = Context.Reference<(cause: Cause.Cause<unknown>) => boo
   }
 )
 
+/**
+ * Whether validation `nodeErrors` keep ComfyUI's Python `traceback` entries.
+ * `ComfyHost` turns it off: tracebacks carry server file paths that the host's
+ * callers must not learn, while error types, messages, details and input names
+ * stay.
+ */
+export const KeepTracebacks = Context.Reference<boolean>("effect-comfy/internal/KeepTracebacks", {
+  defaultValue: () => true
+})
+
 // How long cancelling a prompt may take before it is given up, so a stream
 // over a ComfyUI that stopped answering still ends.
 const cancelTimeout = Duration.seconds(10)
@@ -150,7 +160,7 @@ const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E |
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
 type Place = Data.TaggedEnum<{
-  Queued: { readonly entry: QueueEntry; readonly own: boolean }
+  Queued: { readonly entry: Queued; readonly own: boolean }
   Finished: { readonly entry: HistoryEntry }
 }>
 
@@ -165,15 +175,20 @@ const entryOf = (place: Place): QueueEntry =>
 const wasInterrupted = (place: Place): boolean =>
   Place.$is("Finished")(place) && HistoryEntry.guards.Interrupted(place.entry)
 
-// What a reaction asks for: the steps to emit, after a check if need be. A
-// recheck is done for the whole batch, after every reaction.
-const perform = (reaction: Reaction, check: Effect.Effect<ReadonlyArray<Step>, ComfyRequestError | PromptNotFound>) =>
-  Reaction.$match(reaction, {
-    Emit: ({ step }) => Effect.succeed<ReadonlyArray<Step>>([step]),
-    Skip: () => Effect.succeed<ReadonlyArray<Step>>([]),
-    ReadHistory: () => check,
-    Recheck: () => Effect.succeed<ReadonlyArray<Step>>([])
-  })
+// The steps a batch's reactions emit, stopping at the first step that ends
+// the prompt.
+const emittedSteps = (reactions: ReadonlyArray<Reaction>): ReadonlyArray<Step> => {
+  const steps: Array<Step> = []
+  for (const reaction of reactions) {
+    if (Reaction.$is("Emit")(reaction)) {
+      steps.push(reaction.step)
+      if (isLast(reaction.step)) {
+        break
+      }
+    }
+  }
+  return steps
+}
 
 // The steps of events that came before a prompt's end was found: their end,
 // and any check they ask for, give way to the end already found.
@@ -238,17 +253,28 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       readonly client_id: string
       readonly partial_execution_targets: ReadonlyArray<string> | undefined
     }) {
+      const keepTracebacks = yield* KeepTracebacks
       const response = yield* raw.post("/prompt", { body: HttpBody.jsonUnsafe(body) })
       return yield* HttpClientResponse.matchStatus(response, {
         400: (rejected) =>
-          Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), ({ error, node_errors }) =>
+          Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), (rejection) =>
             Effect.fail(
-              new PromptValidationError({ message: error.message, errorType: error.type, nodeErrors: node_errors })
+              Wire.toRejection(
+                keepTracebacks
+                  ? rejection
+                  : { ...rejection, node_errors: Wire.withoutTracebacks(rejection.node_errors) }
+              )
             )
           ),
         orElse: (answer) =>
           Effect.flatMap(HttpClientResponse.filterStatusOk(answer), (accepted) =>
-            decodeJson(accepted, Wire.PromptAccepted)
+            Effect.map(decodeJson(accepted, Wire.PromptAccepted), (read) =>
+              Wire.toQueued(
+                keepTracebacks || read.nodeErrors === undefined
+                  ? read
+                  : { ...read, nodeErrors: Wire.withoutTracebacks(read.nodeErrors) }
+              )
+            )
           )
       })
     })
@@ -389,25 +415,28 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           // Events taken while a check found the end were sent before it:
           // ComfyUI sends a node's output, then writes the history.
           const check = Effect.gen(function* () {
-            yield* postpone
             const end = yield* checks.attempt(ending, Option.none<Step>())
             if (Option.isNone(end)) {
               return []
             }
             return Array.append(stepsBefore(prompt, yield* Queue.clear(events)), end.value)
-          })
+          }).pipe(Effect.ensuring(postpone))
 
           const reactTo = Effect.fnUntraced(function* (batch: ReadonlyArray<ServerEvent>) {
             yield* checks.hear
             const reactions = Array.map(batch, (event) => react(prompt, event))
-            const steps = Array.flatten(yield* Effect.forEach(reactions, (reaction) => perform(reaction, check)))
+            // Emit every step in the batch first, stopping at the first that
+            // ends the prompt. Any check the batch asked for (`executing` with
+            // no node, a reconnect, or a status change) runs at most once after
+            // them, and never once a step already ended the prompt.
+            const steps = emittedSteps(reactions)
             if (Array.isReadonlyArrayNonEmpty(steps)) {
               yield* postpone
             }
-            const rechecks =
-              Array.some(reactions, (reaction) => Reaction.$is("Recheck")(reaction)) &&
+            const needsCheck =
+              Array.some(reactions, (reaction) => Reaction.$is("Check")(reaction)) &&
               !Array.some(steps, (step) => isLast(step))
-            return rechecks ? Array.appendAll(steps, yield* check) : steps
+            return needsCheck ? Array.appendAll(steps, yield* check) : steps
           })
 
           // The events that came before the check is due, or by then.
@@ -524,32 +553,42 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         })
       )
 
-    // The queue is read again on a queue change or a reconnect, and every
-    // `checkAfter` without an event, so it keeps coming while the socket is
-    // down; a read ComfyUI does not answer is let go as a check is.
+    // The queue is read again on a queue change or a reconnect, and whenever
+    // `checkAfter` passes without a read, so it keeps coming while the socket
+    // is down, and a read ComfyUI did not answer is made again though other
+    // events (a running prompt's progress) keep coming. A read ComfyUI does
+    // not answer is let go as a check is.
     const queueStatus = Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* connection.events
         const events = yield* Stream.toQueue(Stream.fromSubscription(subscription), { capacity: "unbounded" })
         const checks = yield* makeChecks
-        const read = checks.attempt(
-          Effect.map(queue, (current): ReadonlyArray<ComfyQueue> => [current]),
-          []
-        )
-        const changes = Stream.fromEffectRepeat(Effect.timeoutOption(Queue.takeAll(events), checkAfter)).pipe(
-          Stream.mapEffect((taken) =>
-            Option.match(taken, {
-              onNone: () => read,
-              onSome: (batch) =>
-                Effect.andThen(
-                  checks.hear,
-                  Array.some(batch, (event) => changesQueue(event)) ? read : Effect.succeed([])
-                )
-            })
-          ),
-          Stream.flattenIterable
-        )
-        return Stream.concat(Stream.fromEffect(queue), changes).pipe(Stream.changesWith(Wire.sameQueue))
+        const due = yield* Ref.make(Duration.sum(yield* now, checkAfter))
+        const postpone = Effect.flatMap(now, (time) => Ref.set(due, Duration.sum(time, checkAfter)))
+        const read = checks
+          .attempt(
+            Effect.map(queue, (current): ReadonlyArray<ComfyQueue> => [current]),
+            []
+          )
+          .pipe(Effect.ensuring(postpone))
+        // The events that came before the next read is due, or by then.
+        const take = Effect.gen(function* () {
+          const wait = Duration.subtract(yield* Ref.get(due), yield* now)
+          return Duration.isPositive(wait)
+            ? Option.getOrElse(yield* Effect.timeoutOption(Queue.takeAll(events), wait), () => [])
+            : yield* Queue.clear(events)
+        })
+        const next = Effect.gen(function* () {
+          const batch = yield* take
+          if (Array.isReadonlyArrayNonEmpty(batch)) {
+            yield* checks.hear
+          }
+          const overdue = Duration.isGreaterThanOrEqualTo(yield* now, yield* Ref.get(due))
+          return overdue || Array.some(batch, (event) => changesQueue(event)) ? yield* read : []
+        })
+        const initial = Effect.tap(queue, () => Effect.andThen(checks.hear, postpone))
+        const changes = Stream.fromEffectRepeat(next).pipe(Stream.flattenIterable)
+        return Stream.concat(Stream.fromEffect(initial), changes).pipe(Stream.changesWith(Wire.sameQueue))
       })
     )
 

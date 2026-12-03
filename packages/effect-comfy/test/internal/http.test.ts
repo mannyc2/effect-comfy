@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Context, Effect, Layer, Schema, String } from "effect"
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
+import { Array, Context, Effect, Layer, MutableRef, Schema, String } from "effect"
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyConnection, ComfyError } from "../../src/index.ts"
 import * as ComfyHttp from "../../src/internal/http.ts"
@@ -28,16 +28,19 @@ const server = HttpClient.make((request) => {
   return Effect.succeed(HttpClientResponse.fromWeb(request, answers[path] ?? new Response(null, { status: 404 })))
 })
 
-const http = Effect.map(
-  Layer.build(
-    ComfyHttp.layer.pipe(
-      Layer.provide(ComfyConnection.layer({ baseUrl: new URL("http://comfy.test") })),
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, server)),
-      Layer.provide(Socket.layerWebSocketConstructorGlobal)
-    )
-  ),
-  (context) => Context.get(context, ComfyHttp.ComfyHttp)
-)
+const httpOn = (answering: HttpClient.HttpClient) =>
+  Effect.map(
+    Layer.build(
+      ComfyHttp.layer.pipe(
+        Layer.provide(ComfyConnection.layer({ baseUrl: new URL("http://comfy.test") })),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, answering)),
+        Layer.provide(Socket.layerWebSocketConstructorGlobal)
+      )
+    ),
+    (context) => Context.get(context, ComfyHttp.ComfyHttp)
+  )
+
+const http = httpOn(server)
 
 const Count = Schema.Struct({ count: Schema.Int })
 
@@ -88,6 +91,47 @@ describe("ComfyHttp", () => {
       for (const error of [down, busy, garbled, shape]) {
         assert.isFalse(String.includes("comfy.test")(error.message), error.message)
       }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("drains the body stream of an answer the call needs only the status of", () =>
+    Effect.gen(function* () {
+      // ComfyUI answers these with no body, but a proxy in front of it may
+      // send one, which would hold the connection until it is read.
+      const answers = MutableRef.make<ReadonlyArray<Response>>([])
+      const drained = MutableRef.make(0)
+      const { postJson, send } = yield* httpOn(
+        HttpClient.make((request) => {
+          const path = new URL(request.url).pathname
+          if (path === "/empty") {
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })))
+          }
+          const chunks = [new Uint8Array([1, 2]), new Uint8Array([3, 4])]
+          let index = 0
+          const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              const chunk = chunks[index++]
+              if (chunk !== undefined) {
+                controller.enqueue(chunk)
+              } else {
+                MutableRef.update(drained, (count) => count + 1)
+                controller.close()
+              }
+            }
+          })
+          const answer = new Response(body)
+          MutableRef.update(answers, (earlier) => [...earlier, answer])
+          return Effect.succeed(HttpClientResponse.fromWeb(request, answer))
+        })
+      )
+      yield* postJson("/interrupt", {})
+      yield* send(HttpClientRequest.delete("/userdata/workflows%2Fold.json"))
+      yield* send(HttpClientRequest.post("/empty"))
+      assert.deepStrictEqual(
+        Array.map(MutableRef.get(answers), (answer) => answer.bodyUsed),
+        [true, true]
+      )
+      assert.strictEqual(MutableRef.get(drained), 2)
     }).pipe(Effect.scoped)
   )
 })
