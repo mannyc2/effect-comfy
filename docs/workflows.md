@@ -479,8 +479,11 @@ const workflow = Graph.build((graph) => {
   the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
   option, an empty list, or values that look like file names) become `string`, because baking a
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
-  does the former and that is its main weakness. A value input also takes an output of its type,
-  for a value another node computes.
+  does the former and that is its main weakness. A file name is one with an extension
+  (`SD1.5/model.safetensors`); a slash alone is not, since fixed lists hold choices such as
+  `hed/pidi/scribble/ted`. A list of folders (the input subfolders `LoadImageDataSetFromFolder`
+  offers) cannot be told from a fixed list, so it is typed by the folders the server had. A value
+  input also takes an output of its type, for a value another node computes.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph.build`
   sends the default, as the editor would. A default that may be `undefined`
   (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so

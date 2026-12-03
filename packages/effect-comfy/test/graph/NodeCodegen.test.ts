@@ -175,6 +175,30 @@ describe("NodeCodegen", () => {
     assert.include(source, 'unset: Graph.combo(["a", "b"], { default: "a" })')
   })
 
+  it("types a fixed list whose choices hold a slash by its choices, and a list of files in folders as files", () => {
+    const { source } = NodeCodegen.generate({
+      Pick: spec("Pick", {
+        inputs: [
+          // Fixed lists of ComfyUI 0.46.4 (SetUnionControlNetType, FluxKontextMultiReferenceLatentMethod, KlingTextToVideoNode).
+          choice("type", ["auto", "hed/pidi/scribble/ted"]),
+          choice("method", ["offset", "uxo/uno"]),
+          choice("mode", ["pro mode / 5s duration / kling-v2-5-turbo"]),
+          // A server's models, in folders as it lists them.
+          choice("checkpoint", ["SD1.5/model.safetensors", "sdxl.safetensors"]),
+          choice("windows", ["SD1.5\\model.ckpt"])
+        ]
+      })
+    })
+    assert.include(source, 'type: Graph.combo(["auto", "hed/pidi/scribble/ted"], { default: "auto" }),')
+    assert.include(source, 'method: Graph.combo(["offset", "uxo/uno"], { default: "offset" }),')
+    assert.include(
+      source,
+      'mode: Graph.combo(["pro mode / 5s duration / kling-v2-5-turbo"], { default: "pro mode / 5s duration / kling-v2-5-turbo" }),'
+    )
+    assert.include(source, "checkpoint: Graph.file(),")
+    assert.include(source, "windows: Graph.file()\n")
+  })
+
   it("writes an input that is both required and optional once, as the required one", () => {
     // An object literal cannot have a key twice in TypeScript (TS1117), and
     // ComfyUI reads such an input as required (`get_input_info` looks there first).

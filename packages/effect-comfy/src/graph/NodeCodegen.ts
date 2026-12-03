@@ -14,12 +14,14 @@
  *
  * Choice lists that list server files are typed as any string (`Graph.file`):
  * a list with an upload option, an empty list, or one whose choices look like
- * file names. A class's description and an input's tooltip become doc
- * comments, so an editor shows them on hover; they come from the server
- * the module is generated from. A character of the server's that takes no
- * room on screen (a zero-width or direction-changing character, a filler) is
- * never written raw: a string holds its escape, a doc comment the escape's
- * text, and a name that holds one is quoted or made an identifier without it.
+ * file names, with an extension (`SD1.5/model.safetensors`). A list of folders
+ * cannot be told from a fixed list, and is typed by its choices. A class's
+ * description and an input's tooltip become doc comments, so an editor shows
+ * them on hover; they come from the server the module is generated from. A
+ * character of the server's that takes no room on screen (a zero-width or
+ * direction-changing character, a filler) is never written raw: a string
+ * holds its escape, a doc comment the escape's text, and a name that holds
+ * one is quoted or made an identifier without it.
  *
  * Everything here is pure: `generate` builds its `Codegen.Module` and
  * prints it in one call.
@@ -129,9 +131,11 @@ const documented = (text: string | undefined, fragment: Fragment): Fragment =>
   )}${fragment}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
-// `.png`), or has a folder in it; sampler and scheduler names do neither.
+// `.png`), in a folder or not; sampler and scheduler names do not. A slash
+// alone says nothing: ComfyUI's own fixed lists hold choices such as
+// `hed/pidi/scribble/ted` and `pro mode / 5s duration / kling-v2-5-turbo`.
 const looksLikeFile = (choice: string | number): boolean =>
-  Predicate.isString(choice) && (/\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice) || /[/\\]/.test(choice))
+  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice)
 
 type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
 
