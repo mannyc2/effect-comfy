@@ -929,10 +929,12 @@ export const make: (
 /**
  * How `apply` treats inputs the caller does not set.
  *
- * - `randomizeSeeds`: draw a new value from `Random` for every seed (an
- *   integer input with a "control after generate" widget) that `values`
- *   does not set, within its range and below 2^53. Off by default, so a
- *   template runs as saved.
+ * - `randomizeSeeds`: draw a new value from `Random` for every seed that
+ *   `values` does not set, within its range and below 2^53. A seed is an
+ *   integer input whose "control after generate" widget starts at
+ *   `randomize` (`NodeSpec`'s `controlMode`), as KSampler's `seed` does; one
+ *   that starts `fixed`, such as PrimitiveInt's `value`, keeps its value.
+ *   Off by default, so a template runs as saved.
  * - `uploaded`: file names the server gave uploaded files, by the name of
  *   the input each one is for. Only inputs that take uploads (such as
  *   LoadImage's `image`) accept them, and their choice list is not checked,
@@ -946,9 +948,14 @@ export interface ApplyOptions {
   readonly uploaded?: Readonly<Record<string, string>> | undefined
 }
 
-// A seed is an integer input with a "control after generate" widget.
+// A seed is an integer input whose "control after generate" widget starts at
+// `randomize`, so the editor draws it anew after each run. One that starts
+// `fixed`, as PrimitiveInt's `value` does, holds a width or a step count as
+// often as a seed.
 const seedSpec = (parameter: Parameter) =>
-  NodeSpec.InputSpec.guards.Int(parameter.spec) && parameter.spec.control
+  NodeSpec.InputSpec.guards.Int(parameter.spec) &&
+  parameter.spec.control &&
+  (parameter.spec.controlMode ?? "randomize") === "randomize"
     ? Result.succeed(parameter.spec)
     : Result.failVoid
 

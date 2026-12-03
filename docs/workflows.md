@@ -146,6 +146,7 @@ export type InputSpec =
       readonly step?: number
       readonly default?: number
       readonly control: boolean
+      readonly controlMode?: "fixed" | "increment" | "decrement" | "randomize" // where the control starts
     }
   | {
       readonly _tag: "Float"
@@ -300,11 +301,17 @@ A misspelled name in `params` or `outputs` is only checked by `RunTemplate`, whi
 
 Three inputs need more than a value:
 
-- **Seeds.** An `Int` with `control_after_generate` is a seed. API format doesn't record whether
-  the editor would have randomized it, so the default is to keep the file's value, which keeps
-  runs reproducible; `randomizeSeeds: true` (`--randomize-seeds` in the CLI) draws new ones with Effect's `Random`, so tests can fix them. JavaScript
-  numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn seeds stay
-  below 2^53. A larger seed already in a file has lost precision when the JSON was parsed.
+- **Seeds.** An `Int` whose "control after generate" widget starts at `randomize` is a seed: one
+  declared with `control_after_generate: true`, or named `seed` or `noise_seed`. A class can name
+  another mode for it to start in (`NodeSpec`'s `controlMode`): ComfyUI 0.46 starts PrimitiveInt's
+  `value` and SeedNode's `seed` at `fixed`, and a PrimitiveInt holds a width, a height or a step
+  count as often as a seed, so neither is drawn. The mode a widget was left in, which an editor-format
+  file saves, is not read. API format doesn't record whether the editor would have randomized a seed,
+  so the default is to keep the file's value, which keeps runs reproducible; `randomizeSeeds: true`
+  (`--randomize-seeds` in the CLI) draws new ones with Effect's `Random`, so tests can fix them.
+  JavaScript numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn
+  seeds stay below 2^53. A larger seed already in a file has lost precision when the JSON was
+  parsed.
 - **Uploads.** A combo with `image_upload` (LoadImage's `image`) also accepts bytes. The handler
   first checks every value with the given file names standing in, so nothing is uploaded for a
   run that would be rejected. Then it uploads the files and sets the names the server answers

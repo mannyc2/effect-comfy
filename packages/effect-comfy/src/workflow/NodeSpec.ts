@@ -112,6 +112,21 @@ export type Upload = typeof Upload.Type
 const Bound = Schema.optional(Schema.Finite)
 
 /**
+ * What a "control after generate" widget does to its input's value after
+ * each run: keep it, step it up or down, or draw a new one.
+ *
+ * @since 0.0.0
+ * @category models
+ */
+export const ControlMode = Schema.Literals(["fixed", "increment", "decrement", "randomize"])
+
+/**
+ * @since 0.0.0
+ * @category models
+ */
+export type ControlMode = typeof ControlMode.Type
+
+/**
  * One choice of a DynamicCombo input: its key, and the inputs choosing it
  * adds, as ComfyUI defines them (raw, so a choice can hold another
  * DynamicCombo). `optionInputs` reads them.
@@ -137,9 +152,13 @@ export type DynamicOption = typeof DynamicOption.Type
  * - `Link`: a connection from another node's output of one of `types`
  *   (`"*"` takes any type).
  * - `Int`, `Float`, `String`, `Boolean`, `Combo`: a value. `control` is true
- *   when the editor shows a "control after generate" widget after it, which
- *   is what marks a seed. `dynamicPrompts` means the editor rewrites the
- *   text when it queues it: it picks one of each `{a|b}` and drops comments.
+ *   when the editor shows a "control after generate" widget after it. An
+ *   `Int`'s `controlMode` is the mode that widget starts in: `randomize`,
+ *   which marks a seed, unless the class names another (`PrimitiveInt`'s
+ *   `value` starts `fixed`). A spec with `control` and no `controlMode`
+ *   starts at `randomize`, as the editor's does. `dynamicPrompts` means the
+ *   editor rewrites the text when it queues it: it picks one of each `{a|b}`
+ *   and drops comments.
  * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
  *   `group.field`. A DynamicCombo (`COMFY_DYNAMICCOMBO_V3`) has `options`:
  *   it takes one of their keys, and the inputs of the option it holds
@@ -156,7 +175,14 @@ export type DynamicOption = typeof DynamicOption.Type
  */
 export const InputSpec = Schema.TaggedUnion({
   Link: { types: Schema.Array(Schema.String) },
-  Int: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
+  Int: {
+    default: Bound,
+    min: Bound,
+    max: Bound,
+    step: Bound,
+    control: Schema.Boolean,
+    controlMode: Schema.optional(ControlMode)
+  },
   Float: { default: Bound, min: Bound, max: Bound, step: Bound, control: Schema.Boolean },
   String: { default: Schema.optional(Schema.String), multiline: Schema.Boolean, dynamicPrompts: Schema.Boolean },
   Boolean: { default: Schema.optional(Schema.Boolean) },
@@ -317,6 +343,14 @@ const dynamicTypes: ReadonlyArray<string> = [
 const hasControl = (options: RawOptions, seedName: boolean): boolean =>
   Predicate.isNotNullish(options.control_after_generate) ? options.control_after_generate !== false : seedName
 
+const decodeControlMode = Schema.decodeUnknownOption(ControlMode)
+
+// The mode an INT's control widget starts in: the one the option names, or
+// `randomize` for `true`, for a seed named so, and for any other text (a
+// group node's name for the widget).
+const controlModeOf = (options: RawOptions): ControlMode =>
+  Option.getOrElse(decodeControlMode(options.control_after_generate), () => "randomize")
+
 // An animated image uploads like any other image.
 const uploadOf = (options: RawOptions): Upload | undefined =>
   options.animated_image_upload === true
@@ -334,13 +368,12 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
   const shown = Predicate.isString(head) && options.widgetType !== undefined ? options.widgetType : head
   return Match.value(shown).pipe(
     Match.withReturnType<InputSpec>(),
-    Match.when("INT", () =>
-      InputSpec.cases.Int.make({
-        default: Option.getOrUndefined(decodeFinite(options.default)),
-        ...bounds,
-        control: hasControl(options, name === "seed" || name === "noise_seed")
-      })
-    ),
+    Match.when("INT", () => {
+      const int = { default: Option.getOrUndefined(decodeFinite(options.default)), ...bounds }
+      return hasControl(options, name === "seed" || name === "noise_seed")
+        ? InputSpec.cases.Int.make({ ...int, control: true, controlMode: controlModeOf(options) })
+        : InputSpec.cases.Int.make({ ...int, control: false })
+    }),
     Match.when("FLOAT", () =>
       InputSpec.cases.Float.make({
         default: Option.getOrUndefined(decodeFinite(options.default)),

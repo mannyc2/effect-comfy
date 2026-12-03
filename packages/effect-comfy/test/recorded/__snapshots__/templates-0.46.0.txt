@@ -8,8 +8,8 @@ not converted: 49
 3d_idol_image_to_gaussian_splat: seeds KSampler.seed, VAEDecodeTripoSplat.seed; not settable CreateCameraInfo.mode.distance, CreateCameraInfo.mode.pitch, CreateCameraInfo.mode.yaw, RenderSplat.background
 3d_moge_panorama_to_mesh: seeds none; not settable ResizeImageMaskNode.resize_type.longer_size
 3d_moge_perspective_to_mesh: seeds none
-3d_pixal3d_multi_views: seeds KSampler.seed, PrimitiveInt.value; not settable ImageCropToMask.background, ImageCropV2.crop_region, Preview3DAdvanced.viewport_state, RemeshMesh.sign_mode.fill, RemeshMesh.sign_mode.qef, Save3DAdvanced.viewport_state, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
-3d_pixal3d_trellis2_image_to_model: seeds KSampler.seed, PrimitiveInt.value; not settable ImageCropToMask.background, Preview3DAdvanced.viewport_state, RemeshMesh.sign_mode.fill, RemeshMesh.sign_mode.qef, Save3DAdvanced.viewport_state
+3d_pixal3d_multi_views: seeds KSampler.seed; not settable ImageCropToMask.background, ImageCropV2.crop_region, Preview3DAdvanced.viewport_state, RemeshMesh.sign_mode.fill, RemeshMesh.sign_mode.qef, Save3DAdvanced.viewport_state, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
+3d_pixal3d_trellis2_image_to_model: seeds KSampler.seed; not settable ImageCropToMask.background, Preview3DAdvanced.viewport_state, RemeshMesh.sign_mode.fill, RemeshMesh.sign_mode.qef, Save3DAdvanced.viewport_state
 Image_capybara_v0_1_image_edit: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.width
 Image_capybara_v0_1_text_to_image: seeds RandomNoise.noise_seed
 api_anthropic_claude: seeds ClaudeNode.seed; not settable ClaudeNode.model.max_tokens, ClaudeNode.model.reasoning_effort, ClaudeNode.model.temperature
@@ -349,22 +349,22 @@ api_wan_text_to_video: seeds WanTextToVideoApi.seed
 api_wavespeed_flshvsr_video_upscale: seeds none
 api_wavespeed_image_upscale: seeds none; not settable ImageCompare.compare_view
 api_wavespeed_seedvr2_ai_image_fix: seeds none; not settable ImageCompare.compare_view
-audio_ace_step1_5_xl_base: seeds PrimitiveInt.value; not settable SaveAudioAdvanced.format.quality
-audio_ace_step1_5_xl_sft: seeds PrimitiveInt.value
-audio_ace_step1_5_xl_turbo: seeds PrimitiveInt.value; not settable SaveAudioAdvanced.format.quality
+audio_ace_step1_5_xl_base: seeds none; not settable SaveAudioAdvanced.format.quality
+audio_ace_step1_5_xl_sft: seeds none
+audio_ace_step1_5_xl_turbo: seeds none; not settable SaveAudioAdvanced.format.quality
 audio_ace_step_1_5_checkpoint: seeds KSampler.seed, TextEncodeAceStepAudio1.5.seed
 audio_ace_step_1_5_split: seeds KSampler.seed, TextEncodeAceStepAudio1.5.seed; not settable SaveAudioAdvanced.format.quality
 audio_ace_step_1_5_split_4b: seeds KSampler.seed, TextEncodeAceStepAudio1.5.seed
-audio_ace_step_1_5_split_llm: seeds GeminiNodeV2.seed, SeedNode.seed; not settable GeminiNodeV2.model.max_output_tokens, GeminiNodeV2.model.temperature, GeminiNodeV2.model.thinking_level, GeminiNodeV2.model.top_p
+audio_ace_step_1_5_split_llm: seeds GeminiNodeV2.seed; not settable GeminiNodeV2.model.max_output_tokens, GeminiNodeV2.model.temperature, GeminiNodeV2.model.thinking_level, GeminiNodeV2.model.top_p
 audio_ace_step_1_m2m_editing: seeds KSampler.seed
 audio_ace_step_1_t2a_instrumentals: seeds KSampler.seed
 audio_ace_step_1_t2a_song: seeds KSampler.seed
-audio_minimax_music_3: seeds SeedNode.seed; not settable SaveAudioAdvanced.format.quality
+audio_minimax_music_3: seeds none; not settable SaveAudioAdvanced.format.quality
 audio_stable_audio_3_medium: seeds KSampler.seed; not settable SaveAudioAdvanced.format.quality, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 audio_stable_audio_3_medium_base: seeds KSampler.seed; not settable SaveAudioAdvanced.format.quality, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 audio_stable_audio_example: seeds KSampler.seed
-audio_yue2_music_cover: seeds SeedNode.seed
-audio_yue2_text2music: seeds SeedNode.seed
+audio_yue2_music_cover: seeds none
+audio_yue2_text2music: seeds none
 basic_mask_operations_and_compositing: seeds none
 basic_switch_node: seeds KSampler.seed
 breeze_tts2_tts: seeds BreezeTextToSpeech.seed, BreezeVoiceClone.seed; not settable BreezeTextToSpeech.delivery.speaker_boost, BreezeTextToSpeech.language.model, BreezeVoiceSelector.language.voice, RecordAudio.audio
@@ -387,32 +387,32 @@ hidream_i1_fast: seeds KSampler.seed
 hidream_i1_full: seeds KSampler.seed
 hunyuan_video_text_to_video: seeds RandomNoise.noise_seed
 image-qwen_image_edit_2511_lora_inflation: seeds KSampler.seed
-image_anima_base_v1: seeds KSampler.seed, PrimitiveInt.value
-image_anima_lllite_any_control_to_image: seeds KSampler.seed, PrimitiveInt.value; not settable ImageCompare.compare_view, ResizeImageMaskNode.resize_type.megapixels
-image_anima_lllite_depth_control_to_image: seeds KSampler.seed, PrimitiveInt.value; not settable DA3Render.output.apply_sky_clip, DA3Render.output.normalization, ImageCompare.compare_view, ResizeImageMaskNode.resize_type.megapixels
+image_anima_base_v1: seeds KSampler.seed
+image_anima_lllite_any_control_to_image: seeds KSampler.seed; not settable ImageCompare.compare_view, ResizeImageMaskNode.resize_type.megapixels
+image_anima_lllite_depth_control_to_image: seeds KSampler.seed; not settable DA3Render.output.apply_sky_clip, DA3Render.output.normalization, ImageCompare.compare_view, ResizeImageMaskNode.resize_type.megapixels
 image_anima_preview: seeds KSampler.seed
 image_boogu_image_0_1_edit: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view, ResizeImageMaskNode.resize_type.megapixels
 image_boogu_image_0_1_edit_int8: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view, ResizeImageMaskNode.resize_type.megapixels, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_boogu_image_0_1_turbo_t2i: seeds KSampler.seed
 image_chroma1_radiance_text_to_image: seeds RandomNoise.noise_seed
 image_chroma_text_to_image: seeds RandomNoise.noise_seed
-image_chrono_edit_14B: seeds KSampler.seed, PrimitiveInt.value
+image_chrono_edit_14B: seeds KSampler.seed
 image_ernie_image: seeds KSampler.seed; not settable TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 image_ernie_image_turbo: seeds KSampler.seed; not settable TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 image_fibo2_edit_dev_pe: seeds KSampler.seed; not settable ImageCompare.compare_view, TextGenerateV2.sampling_mode.min_p, TextGenerateV2.sampling_mode.presence_penalty, TextGenerateV2.sampling_mode.repetition_penalty, TextGenerateV2.sampling_mode.seed, TextGenerateV2.sampling_mode.temperature, TextGenerateV2.sampling_mode.top_k, TextGenerateV2.sampling_mode.top_p
 image_fibo2_edit_turbo_pe: seeds KSampler.seed; not settable ImageCompare.compare_view, TextGenerateV2.sampling_mode.min_p, TextGenerateV2.sampling_mode.presence_penalty, TextGenerateV2.sampling_mode.repetition_penalty, TextGenerateV2.sampling_mode.seed, TextGenerateV2.sampling_mode.temperature, TextGenerateV2.sampling_mode.top_k, TextGenerateV2.sampling_mode.top_p
-image_firered_image_edit1_1: seeds KSampler.seed, PrimitiveInt.value; not settable ResizeImageMaskNode.resize_type.megapixels
+image_firered_image_edit1_1: seeds KSampler.seed; not settable ResizeImageMaskNode.resize_type.megapixels
 image_flux.1_fill_dev_OneReward: seeds KSampler.seed
-image_flux2: seeds PrimitiveInt.value, RandomNoise.noise_seed
-image_flux2_fp8: seeds PrimitiveInt.value, RandomNoise.noise_seed
+image_flux2: seeds RandomNoise.noise_seed
+image_flux2_fp8: seeds RandomNoise.noise_seed
 image_flux2_klein_9b_kv_image_edit: seeds RandomNoise.noise_seed
 image_flux2_klein_image_edit_4b_base: seeds RandomNoise.noise_seed
 image_flux2_klein_image_edit_4b_distilled: seeds RandomNoise.noise_seed
 image_flux2_klein_image_edit_9b_base: seeds RandomNoise.noise_seed
 image_flux2_klein_image_edit_9b_distilled: seeds RandomNoise.noise_seed
-image_flux2_klein_text_to_image: seeds PrimitiveInt.value, RandomNoise.noise_seed
-image_flux2_text_to_image: seeds PrimitiveInt.value, RandomNoise.noise_seed
-image_flux2_text_to_image_9b: seeds PrimitiveInt.value, RandomNoise.noise_seed
+image_flux2_klein_text_to_image: seeds RandomNoise.noise_seed
+image_flux2_text_to_image: seeds RandomNoise.noise_seed
+image_flux2_text_to_image_9b: seeds RandomNoise.noise_seed
 image_flux3_klein_distilled_image_edit: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view, ReferenceMultiLatent.resolution.megapixels, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 image_flux3_klein_distilled_t2i: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 image_flux3_klein_image_edit: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view, ReferenceMultiLatent.resolution.megapixels, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
@@ -429,8 +429,8 @@ image_lens_turbo_t2i: seeds SamplerCustom.noise_seed
 image_longcat_image_edit: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_longcat_text_to_image: seeds KSampler.seed
 image_lotus_depth_v1_1: seeds none
-image_mage_flow_edit_int8: seeds KSampler.seed, PrimitiveInt.value; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
-image_mage_flow_edit_turbo_int8: seeds KSampler.seed, PrimitiveInt.value; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
+image_mage_flow_edit_int8: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
+image_mage_flow_edit_turbo_int8: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_mage_flow_t2i_int8: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_mage_flow_turbo_t2i_int8: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_marigold_v2_albedo_estimation: seeds none; not settable ImageCompare.compare_view, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
@@ -454,9 +454,9 @@ image_ovis_text_to_image: seeds KSampler.seed
 image_p_h3_image_edit: seeds RandomNoise.noise_seed; not settable ImageCompare.compare_view
 image_p_h3_t2i: seeds RandomNoise.noise_seed
 image_pixeldit_t2i: seeds KSampler.seed
-image_qwen_Image_2512: seeds KSampler.seed, PrimitiveInt.value
-image_qwen_Image_2512_controlnet: seeds KSampler.seed, PrimitiveInt.value; not settable ResizeImageMaskNode.resize_type.megapixels
-image_qwen_image: seeds KSampler.seed, PrimitiveInt.value
+image_qwen_Image_2512: seeds KSampler.seed
+image_qwen_Image_2512_controlnet: seeds KSampler.seed; not settable ResizeImageMaskNode.resize_type.megapixels
+image_qwen_image: seeds KSampler.seed
 image_qwen_image_2512_with_2steps_lora: seeds KSampler.seed
 image_qwen_image_2_1_background_removal: seeds KSampler.seed; not settable ImageCompare.compare_view, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_qwen_image_2_1_image_edit: seeds KSampler.seed; not settable ComfySwitchNode.on_false, ImageCompare.compare_view, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
@@ -464,16 +464,16 @@ image_qwen_image_2_1_t2i: seeds KSampler.seed; not settable ComfySwitchNode.on_f
 image_qwen_image_2_1_turbo_image_edit: seeds RandomNoise.noise_seed; not settable ComfySwitchNode.on_false, ImageCompare.compare_view, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 image_qwen_image_2_1_turbo_t2i: seeds RandomNoise.noise_seed; not settable ComfySwitchNode.on_false, SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space, TextGenerate.sampling_mode.min_p, TextGenerate.sampling_mode.presence_penalty, TextGenerate.sampling_mode.repetition_penalty, TextGenerate.sampling_mode.seed, TextGenerate.sampling_mode.temperature, TextGenerate.sampling_mode.top_k, TextGenerate.sampling_mode.top_p
 image_qwen_image_controlnet_patch: seeds KSampler.seed
-image_qwen_image_edit: seeds KSampler.seed, PrimitiveInt.value
-image_qwen_image_edit_2509: seeds KSampler.seed, PrimitiveInt.value; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
+image_qwen_image_edit: seeds KSampler.seed
+image_qwen_image_edit_2509: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_qwen_image_edit_2509_relight: seeds KSampler.seed
-image_qwen_image_edit_2511: seeds KSampler.seed, PrimitiveInt.value
-image_qwen_image_edit_2511_int8: seeds KSampler.seed, PrimitiveInt.value; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
+image_qwen_image_edit_2511: seeds KSampler.seed
+image_qwen_image_edit_2511_int8: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
 image_qwen_image_instantx_controlnet: seeds KSampler.seed
 image_qwen_image_instantx_inpainting_controlnet: seeds KSampler.seed
 image_qwen_image_layered: seeds KSampler.seed
 image_qwen_image_layered_control: seeds KSampler.seed
-image_qwen_image_union_control_lora: seeds KSampler.seed, PrimitiveInt.value
+image_qwen_image_union_control_lora: seeds KSampler.seed
 image_sdxl_simple: seeds KSampler.seed
 image_to_video_wan: seeds KSampler.seed
 image_z_image: seeds KSampler.seed; not settable SaveImageAdvanced.format.bit_depth, SaveImageAdvanced.format.channels, SaveImageAdvanced.format.input_color_space
@@ -503,21 +503,21 @@ template_contact_sheet-step_3.app: seeds GeminiNode.seed, KlingFirstLastFrameNod
 template_eric_exploded_view: seeds ByteDance2FirstLastFrameNode.seed, GeminiNanoBanana2V2.seed; not settable ByteDance2FirstLastFrameNode.model.duration, ByteDance2FirstLastFrameNode.model.generate_audio, ByteDance2FirstLastFrameNode.model.prompt, ByteDance2FirstLastFrameNode.model.ratio, ByteDance2FirstLastFrameNode.model.resolution, GeminiNanoBanana2V2.model.aspect_ratio, GeminiNanoBanana2V2.model.resolution, GeminiNanoBanana2V2.model.thinking_level
 template_eric_seedance_5_subject_and_outfit_combine: seeds ByteDanceSeedreamNodeV2.seed; not settable ByteDanceSeedreamNodeV2.model.fail_on_partial, ByteDanceSeedreamNodeV2.model.height, ByteDanceSeedreamNodeV2.model.max_images, ByteDanceSeedreamNodeV2.model.size_preset, ByteDanceSeedreamNodeV2.model.width
 template_eric_thumbnail_generator: seeds GeminiNanoBanana2.seed
-template_image_speech_to_video: seeds ElevenLabsTextToSpeech.seed, GeminiNode.seed, PrimitiveInt.value, RandomNoise.noise_seed; not settable ElevenLabsTextToSpeech.model.similarity_boost, ElevenLabsTextToSpeech.model.speed, ResizeImageMaskNode.resize_type.crop
-template_ltx2_3_ic_lora_ingredients: seeds KSampler.seed, PrimitiveInt.value; not settable TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-template_ltx2_3_style_transition: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+template_image_speech_to_video: seeds ElevenLabsTextToSpeech.seed, GeminiNode.seed, RandomNoise.noise_seed; not settable ElevenLabsTextToSpeech.model.similarity_boost, ElevenLabsTextToSpeech.model.speed, ResizeImageMaskNode.resize_type.crop
+template_ltx2_3_ic_lora_ingredients: seeds KSampler.seed; not settable TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+template_ltx2_3_style_transition: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
 template_product_placement: seeds GeminiNanoBanana2V2.seed, GeminiNode.seed, KlingVideoNode.seed; not settable GeminiNanoBanana2V2.model.aspect_ratio, GeminiNanoBanana2V2.model.resolution, GeminiNanoBanana2V2.model.thinking_level, KlingVideoNode.model.aspect_ratio, KlingVideoNode.model.resolution, KlingVideoNode.multi_shot.duration, KlingVideoNode.multi_shot.negative_prompt
-template_qwen_Image_2512_360_lora: seeds KSampler.seed, PrimitiveInt.value
-template_qwen_image_edit_2511_systms_action: seeds KSampler.seed, PrimitiveInt.value
+template_qwen_Image_2512_360_lora: seeds KSampler.seed
+template_qwen_image_edit_2511_systms_action: seeds KSampler.seed
 template_qwen_image_illustration_lora: seeds KSampler.seed
-template_qwen_multiangle.app: seeds KSampler.seed, PrimitiveInt.value
+template_qwen_multiangle.app: seeds KSampler.seed
 template_seedance2_0_viral_videos_character_swap: seeds ByteDance2ReferenceNodeV2.seed, OpenAIGPTImageNodeV2.seed; not settable ByteDance2ReferenceNodeV2.model.auto_downscale, ByteDance2ReferenceNodeV2.model.auto_upscale, ByteDance2ReferenceNodeV2.model.duration, ByteDance2ReferenceNodeV2.model.generate_audio, ByteDance2ReferenceNodeV2.model.ratio, ByteDance2ReferenceNodeV2.model.resolution, GeminiNodeV3.model.max_output_tokens, GeminiNodeV3.model.prompt, GeminiNodeV3.model.seed, GeminiNodeV3.model.system_prompt, GeminiNodeV3.model.thinking_level, GeminiNodeV3.model.video_processing, OpenAIGPTImageNodeV2.model.background, OpenAIGPTImageNodeV2.model.custom_height, OpenAIGPTImageNodeV2.model.custom_width, OpenAIGPTImageNodeV2.model.quality, OpenAIGPTImageNodeV2.model.size
 template_seedance2_storyboard_to_video: seeds ByteDance2ReferenceNodeV2.seed, OpenAIGPTImageNodeV2.seed; not settable ByteDance2ReferenceNodeV2.model.auto_downscale, ByteDance2ReferenceNodeV2.model.auto_upscale, ByteDance2ReferenceNodeV2.model.duration, ByteDance2ReferenceNodeV2.model.generate_audio, ByteDance2ReferenceNodeV2.model.ratio, ByteDance2ReferenceNodeV2.model.resolution, GeminiNodeV3.model.max_output_tokens, GeminiNodeV3.model.prompt, GeminiNodeV3.model.seed, GeminiNodeV3.model.system_prompt, GeminiNodeV3.model.thinking_level, GeminiNodeV3.model.video_processing, OpenAIGPTImageNodeV2.model.background, OpenAIGPTImageNodeV2.model.custom_height, OpenAIGPTImageNodeV2.model.custom_width, OpenAIGPTImageNodeV2.model.quality, OpenAIGPTImageNodeV2.model.size
 template_seedance_2_0_plus_llm_prompt_helper: seeds ByteDance2ReferenceNode.seed, GeminiNode.seed; not settable ByteDance2ReferenceNode.model.auto_downscale, ByteDance2ReferenceNode.model.auto_upscale, ByteDance2ReferenceNode.model.duration, ByteDance2ReferenceNode.model.generate_audio, ByteDance2ReferenceNode.model.ratio, ByteDance2ReferenceNode.model.resolution
 template_sferro21_product_ad.app: seeds GeminiImage2Node.seed
 template_sirolim_image_script_video: seeds GeminiNanoBanana2.seed, GeminiNode.seed, KlingOmniProImageToVideoNode.seed; not settable KlingOmniProImageToVideoNode.storyboards.storyboard_1_duration, KlingOmniProImageToVideoNode.storyboards.storyboard_2_duration, KlingOmniProImageToVideoNode.storyboards.storyboard_3_duration
 template_sugar_coated_gummy_style_qwen: seeds KSampler.seed
-templates-1_click_multiple_character_angles-v1.0: seeds KSampler.seed, PrimitiveInt.value
+templates-1_click_multiple_character_angles-v1.0: seeds KSampler.seed
 templates-1_click_multiple_scene_angles-v1.0: seeds KSampler.seed
 templates-1_input-multiple_styles_prompt.app: seeds GrokImageEditNodeV2.seed; not settable GrokImageEditNodeV2.model.aspect_ratio, GrokImageEditNodeV2.model.number_of_images, GrokImageEditNodeV2.model.resolution
 templates-3D_logo_texture_animation: seeds ByteDanceFirstLastFrameNode.seed, GeminiImage2Node.seed, GeminiNode.seed
@@ -529,7 +529,7 @@ templates-character_sheet: seeds GeminiImage2Node.seed
 templates-color_illustration: seeds GeminiImage2Node.seed
 templates-image_to_real: seeds KSampler.seed
 templates-photo_to_product_vid: seeds ByteDanceSeedreamNode.seed, MinimaxHailuoVideoNode.seed
-templates-portrait_light_migration: seeds KSampler.seed, PrimitiveInt.value
+templates-portrait_light_migration: seeds KSampler.seed
 templates-product_ad-v2.0: seeds GeminiImage2Node.seed
 templates-product_scene_relight: seeds ByteDanceSeedreamNode.seed
 templates-subject_holding_product.app: seeds GeminiImage2Node.seed
@@ -540,7 +540,7 @@ templates_3d_match_game_art_style.app: seeds GeminiImage2Node.seed; not settable
 templates_doc_workbox_poster_recreator: seeds GeminiImage2Node.seed
 templates_mjm_looped_restyler: seeds GeminiImageNode.seed, KSamplerAdvanced.noise_seed; not settable GeminiNodeV3.model.max_output_tokens, GeminiNodeV3.model.prompt, GeminiNodeV3.model.seed, GeminiNodeV3.model.system_prompt, GeminiNodeV3.model.thinking_level, GeminiNodeV3.model.video_processing
 templates_ohneis_i2v: seeds GeminiImage2Node.seed, KSampler.seed
-templates_rob_portrait_light_migration.app: seeds KSampler.seed, PrimitiveInt.value
+templates_rob_portrait_light_migration.app: seeds KSampler.seed
 text_to_video_wan: seeds KSampler.seed
 txt_to_image_to_video: seeds KSampler.seed
 utility-bria_remove_video_background: seeds BriaRemoveVideoBackground.seed
@@ -567,20 +567,20 @@ utility_recraft_crisp_image_upscale: seeds none; not settable ImageCompare.compa
 utility_relayvsr_video_x2_upscale: seeds KSampler.seed
 utility_relayvsr_video_x4_upscale: seeds KSampler.seed
 utility_sam3d_body: seeds none; not settable BuildPoseFile.format.bone_smooth_window, BuildPoseFile.format.mesh_style.face_style, BuildPoseFile.format.mesh_style.hand_marker_radius_m, BuildPoseFile.format.mesh_style.hand_stick_radius_m, BuildPoseFile.format.mesh_style.include_hands, BuildPoseFile.format.mesh_style.marker_radius_m, BuildPoseFile.format.mesh_style.material_roughness, BuildPoseFile.format.mesh_style.stick_radius_m, SAM3DBody_Render.render_style.opacity, SAM3DBody_Render.render_style.person_palette_falloff, SAM3DBody_Render.render_style.region, Save3DAdvanced.viewport_state
-utility_sdpose_multi_person: seeds PrimitiveInt.value
-utility_sdpose_multi_person_video: seeds PrimitiveInt.value
+utility_sdpose_multi_person: seeds none
+utility_sdpose_multi_person_video: seeds none
 utility_sdpose_ood_image_to_pose: seeds none; not settable ResizeImageMaskNode.resize_type.longer_size
 utility_sdpose_ood_video_to_pose_map: seeds none; not settable ResizeImageMaskNode.resize_type.longer_size
 utility_seedvr2_3b_int8_upscale_image: seeds KSampler.seed; not settable ImageCompare.compare_view, ResizeImageMaskNode.resize_type.multiplier
 utility_seedvr2_3b_int8_upscale_video: seeds KSampler.seed; not settable ResizeImageMaskNode.resize_type.multiplier
 utility_seedvr2_7b_int8_upscale_image: seeds KSampler.seed; not settable ImageCompare.compare_view, ResizeImageMaskNode.resize_type.multiplier
 utility_topaz_illustration_upscale: seeds none; not settable ImageCompare.compare_view, TopazImageEnhanceV2.model.color_preservation, TopazImageEnhanceV2.model.creativity, TopazImageEnhanceV2.model.crop_to_fill, TopazImageEnhanceV2.model.face_enhancement, TopazImageEnhanceV2.model.face_enhancement_creativity, TopazImageEnhanceV2.model.face_enhancement_strength, TopazImageEnhanceV2.model.face_preservation, TopazImageEnhanceV2.model.prompt, TopazImageEnhanceV2.model.subject_detection
-utility_video_frame_interpolation: seeds PrimitiveInt.value
+utility_video_frame_interpolation: seeds none
 utility_video_segment_sam3: seeds none
-utility_void_video_inpainting: seeds PrimitiveInt.value, RandomNoise.noise_seed
+utility_void_video_inpainting: seeds RandomNoise.noise_seed
 utility_z_image_turbo_2k_upscaler.app: seeds KSampler.seed; not settable ImageCompare.compare_view
-video_capybara_v0_1_image_to_video: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_capybara_v0_1_video_edit: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+video_capybara_v0_1_image_to_video: seeds RandomNoise.noise_seed
+video_capybara_v0_1_video_edit: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
 video_causal_forcing_i2v: seeds RandomNoise.noise_seed
 video_fasth3_ominiref_r2v: seeds RandomNoise.noise_seed; not settable BlockSparseAttention.selection.keep_percent
 video_fastvideo_fasth3_i2v: seeds RandomNoise.noise_seed; not settable BlockSparseAttention.selection.keep_percent
@@ -588,58 +588,58 @@ video_fastvideo_fasth3_t2v: seeds RandomNoise.noise_seed; not settable BlockSpar
 video_humo: seeds KSampler.seed
 video_hunyuan_video_1.5_720p_i2v: seeds RandomNoise.noise_seed
 video_hunyuan_video_1.5_720p_t2v: seeds RandomNoise.noise_seed
-video_kandinsky5_i2v: seeds KSampler.seed, PrimitiveInt.value
+video_kandinsky5_i2v: seeds KSampler.seed
 video_kandinsky5_t2v: seeds KSampler.seed
-video_ltx2_3_flf2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
-video_ltx2_3_i2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_3_ia2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_3_ic_lora: seeds KSampler.seed, PrimitiveInt.value; not settable ComfySwitchNode.on_false, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_3_id_lora: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size
-video_ltx2_3_t2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_5_flf2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_5_i2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_5_t2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
-video_ltx2_canny_to_video: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
-video_ltx2_depth_to_video: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
-video_ltx2_i2v: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.longer_size, ResizeImageMaskNode.resize_type.width
-video_ltx2_i2v_distilled: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.longer_size, ResizeImageMaskNode.resize_type.width
-video_ltx2_i2v_lora: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_ltx2_t2v: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_ltx2_t2v_distilled: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_minimax_h3_fun_controlnet_union: seeds PrimitiveInt.value, RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.longer_size
-video_minimax_h3_i2v: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_minimax_h3_i2v_continuation: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_minimax_h3_multiframe_reference: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_minimax_h3_r2v: seeds PrimitiveInt.value, RandomNoise.noise_seed
-video_minimax_h3_t2v: seeds PrimitiveInt.value, RandomNoise.noise_seed
+video_ltx2_3_flf2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+video_ltx2_3_i2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_3_ia2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_3_ic_lora: seeds KSampler.seed; not settable ComfySwitchNode.on_false, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_3_id_lora: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size
+video_ltx2_3_t2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_5_flf2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_5_i2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.longer_size, TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_5_t2v: seeds RandomNoise.noise_seed; not settable TextGenerateLTX2Prompt.sampling_mode.min_p, TextGenerateLTX2Prompt.sampling_mode.presence_penalty, TextGenerateLTX2Prompt.sampling_mode.repetition_penalty, TextGenerateLTX2Prompt.sampling_mode.seed, TextGenerateLTX2Prompt.sampling_mode.temperature, TextGenerateLTX2Prompt.sampling_mode.top_k, TextGenerateLTX2Prompt.sampling_mode.top_p
+video_ltx2_canny_to_video: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+video_ltx2_depth_to_video: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+video_ltx2_i2v: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.longer_size, ResizeImageMaskNode.resize_type.width
+video_ltx2_i2v_distilled: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.longer_size, ResizeImageMaskNode.resize_type.width
+video_ltx2_i2v_lora: seeds RandomNoise.noise_seed
+video_ltx2_t2v: seeds RandomNoise.noise_seed
+video_ltx2_t2v_distilled: seeds RandomNoise.noise_seed
+video_minimax_h3_fun_controlnet_union: seeds RandomNoise.noise_seed; not settable ResizeImageMaskNode.resize_type.longer_size
+video_minimax_h3_i2v: seeds RandomNoise.noise_seed
+video_minimax_h3_i2v_continuation: seeds RandomNoise.noise_seed
+video_minimax_h3_multiframe_reference: seeds RandomNoise.noise_seed
+video_minimax_h3_r2v: seeds RandomNoise.noise_seed
+video_minimax_h3_t2v: seeds RandomNoise.noise_seed
 video_pika_h3_flex_fl2va: seeds RandomNoise.noise_seed
 video_pika_h3_flex_ref2va: seeds RandomNoise.noise_seed
 video_pika_h3_flex_t2v: seeds RandomNoise.noise_seed
 video_wan2.1_alpha_t2v_14B: seeds KSampler.seed
 video_wan2.1_fun_camera_v1.1_1.3B: seeds KSampler.seed
 video_wan2.1_fun_camera_v1.1_14B: seeds KSampler.seed
-video_wan21_scail2_character_replacement: seeds PrimitiveInt.value, SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
-video_wan21_scail2_character_replacement_int8: seeds PrimitiveInt.value, SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+video_wan21_scail2_character_replacement: seeds SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
+video_wan21_scail2_character_replacement_int8: seeds SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop
 video_wan2_2_14B_flf2v: seeds KSamplerAdvanced.noise_seed
 video_wan2_2_14B_fun_camera: seeds KSamplerAdvanced.noise_seed
 video_wan2_2_14B_fun_control: seeds KSamplerAdvanced.noise_seed
 video_wan2_2_14B_fun_inpaint: seeds KSamplerAdvanced.noise_seed
-video_wan2_2_14B_i2v: seeds KSamplerAdvanced.noise_seed, PrimitiveInt.value
-video_wan2_2_14B_s2v: seeds KSampler.seed, PrimitiveInt.value
-video_wan2_2_14B_t2v: seeds KSamplerAdvanced.noise_seed, PrimitiveInt.value
+video_wan2_2_14B_i2v: seeds KSamplerAdvanced.noise_seed
+video_wan2_2_14B_s2v: seeds KSampler.seed
+video_wan2_2_14B_t2v: seeds KSamplerAdvanced.noise_seed
 video_wan2_2_5B_fun_control: seeds KSampler.seed
 video_wan2_2_5B_fun_inpaint: seeds KSampler.seed
 video_wan2_2_5B_ti2v: seeds KSampler.seed
-video_wan_animate2: seeds PrimitiveInt.value, SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.width
+video_wan_animate2: seeds SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.width
 video_wan_animate2_distilled: seeds SamplerCustom.noise_seed; not settable ResizeImageMaskNode.resize_type.crop, ResizeImageMaskNode.resize_type.height, ResizeImageMaskNode.resize_type.width
 video_wan_ati: seeds KSampler.seed
 video_wan_vace_14B_ref2v: seeds KSampler.seed
 video_wan_vace_14B_t2v: seeds KSampler.seed
 video_wan_vace_14B_v2v: seeds KSampler.seed
-video_wan_vace_flf2v: seeds KSampler.seed, PrimitiveInt.value
-video_wan_vace_inpainting: seeds KSampler.seed, PrimitiveInt.value; not settable ResizeImageMaskNode.resize_type.crop
-video_wan_vace_outpainting: seeds KSampler.seed, PrimitiveInt.value
-video_wanmove_480p: seeds KSampler.seed, PrimitiveInt.value
+video_wan_vace_flf2v: seeds KSampler.seed
+video_wan_vace_inpainting: seeds KSampler.seed; not settable ResizeImageMaskNode.resize_type.crop
+video_wan_vace_outpainting: seeds KSampler.seed
+video_wanmove_480p: seeds KSampler.seed
 wan2.1_flf2v_720_f16: seeds KSampler.seed
 wan2.1_fun_control: seeds KSampler.seed
 wan2.1_fun_inp: seeds KSampler.seed

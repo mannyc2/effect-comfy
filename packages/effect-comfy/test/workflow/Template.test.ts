@@ -12,6 +12,21 @@ const specs = Schema.decodeUnknownEffect(Schema.Record(Schema.String, NodeSpec.N
 const make = (workflow: ApiWorkflow.ApiWorkflow, settings?: Template.Settings, options?: Template.MakeOptions) =>
   Effect.flatMap(specs, (all) => Template.make(workflow, all, settings, options))
 
+// The sample's classes and these, given as ComfyUI defines them.
+const withClasses = (definitions: Readonly<Record<string, unknown>>) =>
+  Effect.gen(function* () {
+    const decoded = yield* Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(definitions).pipe(Effect.orDie)
+    return { ...(yield* specs), ...NodeSpec.fromObjectInfo(decoded) }
+  })
+
+// PrimitiveInt as ComfyUI 0.46.4 defines it (its range, ±(2^63 - 1), as
+// JSON reads it): its value's control widget starts at `fixed`.
+const primitiveInt = {
+  name: "PrimitiveInt",
+  input: { required: { value: ["INT", { min: -(2 ** 63), max: 2 ** 63, control_after_generate: "fixed" }] } },
+  output: ["INT"]
+}
+
 const problemsOf = <A>(effect: Effect.Effect<A, Template.TemplateInvalid>) =>
   Effect.map(Effect.flip(effect), (error) => error.problems)
 
@@ -619,6 +634,26 @@ describe("Template.apply", () => {
 
       const given = yield* Template.apply(template, { "3.seed": 7 }, { randomizeSeeds: true })
       assert.strictEqual(inputs(given, "3")["seed"], 7)
+    })
+  )
+
+  // PrimitiveInt's value has a control widget too, which starts at `fixed`:
+  // 76 gallery templates of ComfyUI 0.46.4 hold a width, a height, a step
+  // count or a frame rate in one, which randomizeSeeds overwrote.
+  it.effect("draws new values only for seeds whose control widget starts at randomize", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({ PrimitiveInt: primitiveInt })
+      const template = yield* Template.make(
+        {
+          ...txt2img,
+          "5": { class_type: "EmptyLatentImage", inputs: { width: ["10", 0], height: 512, batch_size: 1 } },
+          "10": { class_type: "PrimitiveInt", inputs: { value: 1024 }, _meta: { title: "Width" } }
+        },
+        all
+      )
+      const drawn = yield* Template.apply(template, {}, { randomizeSeeds: true }).pipe(Random.withSeed("test"))
+      assert.strictEqual(inputs(drawn, "10")["value"], 1024)
+      assert.notStrictEqual(inputs(drawn, "3")["seed"], inputs(template.workflow, "3")["seed"])
     })
   )
 
