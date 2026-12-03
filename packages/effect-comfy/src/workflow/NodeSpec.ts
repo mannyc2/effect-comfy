@@ -115,13 +115,13 @@ const Bound = Schema.optional(Schema.Finite)
  * What a "control after generate" widget does to its input's value after
  * each run: keep it, step it up or down, or draw a new one.
  *
- * @since 0.0.0
+ * @since 0.0.2
  * @category models
  */
 export const ControlMode = Schema.Literals(["fixed", "increment", "decrement", "randomize"])
 
 /**
- * @since 0.0.0
+ * @since 0.0.2
  * @category models
  */
 export type ControlMode = typeof ControlMode.Type
