@@ -219,13 +219,26 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
 
 const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
 
-// Output names, made unique by adding the slot to a repeated one.
-const outputNames = (spec: NodeSpec): ReadonlyArray<string> =>
-  Array.map(spec.outputs, (output, slot) =>
-    Array.some(Array.take(spec.outputs, slot), (earlier) => outputName(earlier) === outputName(output))
-      ? `${outputName(output)}_${slot}`
-      : outputName(output)
-  )
+// `name` with `_<slot>` added until it is not taken.
+const freeName = (name: string, slot: number, taken: (name: string) => boolean): string =>
+  taken(name) ? freeName(`${name}_${slot}`, slot, taken) : name
+
+// Output names, all different, since `build` hands each output back under its
+// name: the first output with a name keeps it, and a later one gets its slot
+// added (`IMAGE_1`), more than once when another output is called that.
+const outputNames = (spec: NodeSpec): ReadonlyArray<string> => {
+  const own = Array.map(spec.outputs, (output) => outputName(output))
+  return Array.reduce(own, Array.empty<string>(), (given, name, slot) => [
+    ...given,
+    Array.contains(Array.take(own, slot), name)
+      ? freeName(
+          `${name}_${slot}`,
+          slot,
+          (candidate) => Array.contains(own, candidate) || Array.contains(given, candidate)
+        )
+      : name
+  ])
+}
 
 const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
   const outputs = Array.zipWith(

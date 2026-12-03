@@ -46,6 +46,12 @@ const exportedClass = (exports: Readonly<Record<string, unknown>>, name: string)
     (node) => node.classType
   )
 
+// The module for a class whose outputs, all images, have these names.
+const outputsOf = (names: ReadonlyArray<string>) =>
+  NodeCodegen.generate({
+    Pick: spec("Pick", { outputs: Array.map(names, (name) => ({ name, type: "IMAGE", isList: false })) })
+  }).source
+
 // The generated declaration of one class: the module puts a blank line between them.
 const declarationOf = (source: string, classType: string) =>
   Option.getOrElse(
@@ -131,6 +137,27 @@ describe("NodeCodegen", () => {
     ["IMAGE", "IMAGE"],
     ["IMAGE_1", "IMAGE"],
     ["MASK", "MASK"]
+  ]`
+    )
+  })
+
+  it("gives each repeated output a name no other output has", () => {
+    // The third output, a second IMAGE, would be IMAGE_2, which the second output is already called.
+    assert.include(
+      outputsOf(["IMAGE", "IMAGE_2", "IMAGE"]),
+      `outputs: [
+    ["IMAGE", "IMAGE"],
+    ["IMAGE_2", "IMAGE"],
+    ["IMAGE_2_2", "IMAGE"]
+  ]`
+    )
+    // A later output keeps its own name, so the repeated one before it does without.
+    assert.include(
+      outputsOf(["IMAGE", "IMAGE", "IMAGE_1"]),
+      `outputs: [
+    ["IMAGE", "IMAGE"],
+    ["IMAGE_1_1", "IMAGE"],
+    ["IMAGE_1", "IMAGE"]
   ]`
     )
   })

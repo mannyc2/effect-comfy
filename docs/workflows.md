@@ -489,7 +489,8 @@ const workflow = Graph.build((graph) => {
 - **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words
   (`delete`), or clash with another export, are exported under a sanitized name that no class
   really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
-  in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`).
+  in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`),
+  added again when another output is already called that.
 - **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
   name, as `"values.value0"`, each a value or an output.
 - **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
