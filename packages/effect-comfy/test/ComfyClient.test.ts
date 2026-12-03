@@ -268,6 +268,41 @@ const defectOf = (options: Partial<ComfyConnection.Options>) =>
 const invalidOption = (option: string, value: string, expected: string) =>
   new ComfyConnection.InvalidOption({ option, value, expected })
 
+// Where a connection to `baseUrl` sends a request for `/prompt`, then where it
+// opens its WebSocket, on a network that refuses both.
+const addressesOf = (baseUrl: string) =>
+  Effect.gen(function* () {
+    const addresses = MutableRef.make<ReadonlyArray<string>>([])
+    const reach = (address: string) => MutableRef.update(addresses, (all) => [...all, address])
+    const services = yield* Layer.build(
+      ComfyConnection.layer({ baseUrl: new URL(baseUrl), clientId: "me", reconnect: Schedule.recurs(0) }).pipe(
+        Layer.provide([
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request, url) =>
+              Effect.andThen(
+                Effect.sync(() => reach(url.href)),
+                Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
+                  })
+                )
+              )
+            )
+          ),
+          Layer.succeed(Socket.WebSocketConstructor, (url) => {
+            reach(url)
+            return refusedSocket
+          })
+        ])
+      )
+    )
+    const connection = Context.get(services, ComfyConnection.ComfyConnection)
+    yield* Effect.exit(connection.http.get("/prompt"))
+    yield* Effect.exit(Effect.scoped(connection.events))
+    return MutableRef.get(addresses)
+  })
+
 layer(Layer.empty)("ComfyConnection settings", (it) => {
   it.effect("tries the WebSocket again on its schedule, and stops waiting after the connect timeout", () =>
     Effect.gen(function* () {
@@ -388,6 +423,24 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       assert.strictEqual(yield* server.attempts, 1)
       yield* TestClock.adjust("2 seconds")
       assert.strictEqual(yield* server.attempts, 3)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reaches ComfyUI under the base URL's path, on its host, without the base's query or fragment", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* addressesOf("http://127.0.0.1:8188"), [
+        "http://127.0.0.1:8188/prompt",
+        "ws://127.0.0.1:8188/ws?clientId=me"
+      ])
+      assert.deepStrictEqual(yield* addressesOf("https://comfy.test/proxy/comfy/?token=a#top"), [
+        "https://comfy.test/proxy/comfy/prompt",
+        "wss://comfy.test/proxy/comfy/ws?clientId=me"
+      ])
+      // A path that starts with two slashes, as a host does after a scheme.
+      assert.deepStrictEqual(yield* addressesOf("http://comfy.test//other.test/"), [
+        "http://comfy.test//other.test/prompt",
+        "ws://comfy.test//other.test/ws?clientId=me"
+      ])
     }).pipe(Effect.scoped)
   )
 

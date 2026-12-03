@@ -38,6 +38,7 @@ import {
   Layer,
   Number,
   Option,
+  pipe,
   PubSub,
   Ref,
   Schedule,
@@ -47,7 +48,7 @@ import {
   String,
   SubscriptionRef
 } from "effect"
-import { HttpClient, HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientRequest, Url } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
 import { ComfyRequestError, ComfyUnreachable } from "./ComfyError.ts"
@@ -58,7 +59,10 @@ import { secureRandom } from "./internal/random.ts"
  * @category models
  */
 export interface Options {
-  /** ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for servers behind a proxy. */
+  /**
+   * ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for
+   * servers behind a proxy; a query or a fragment is left out.
+   */
   readonly baseUrl: URL
   /** The WebSocket client id. A random one is made when it is left out. */
   readonly clientId?: string | undefined
@@ -218,12 +222,19 @@ export class InvalidOption extends Schema.TaggedError<InvalidOption, { readonly 
 
 const trimSlash = String.replace(/\/+$/, "")
 
-const webSocketUrl = (baseUrl: URL, clientId: string): string => {
-  const url = new URL(`${trimSlash(baseUrl.pathname)}/ws`, baseUrl)
-  url.protocol = baseUrl.protocol === "https:" ? "wss:" : "ws:"
-  url.searchParams.set("clientId", clientId)
-  return url.href
-}
+// The base URL without its query and fragment, which no request sends: a
+// request's path goes after the base's path, not into its query.
+const rootOf = (baseUrl: URL): URL => pipe(baseUrl, Url.setSearch(""), Url.setHash(""))
+
+const webSocketUrl = (root: URL, clientId: string): string =>
+  pipe(
+    root,
+    Url.setProtocol(root.protocol === "https:" ? "wss:" : "ws:"),
+    // Set as the path: resolved against the base instead, a path that starts
+    // with `//` would name another host.
+    Url.setPathname(`${trimSlash(root.pathname)}/ws`),
+    Url.setUrlParams({ clientId })
+  ).href
 
 // The defaults of `connectTimeout` and `reconnect`. The jitter keeps many
 // clients from reconnecting in step after ComfyUI restarts.
@@ -289,7 +300,8 @@ export const layer = (
       }
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
-      const base = trimSlash(options.baseUrl.href)
+      const root = rootOf(options.baseUrl)
+      const base = trimSlash(root.href)
       const relative = HttpClient.mapRequest(yield* HttpClient.HttpClient, (request) =>
         HttpClientRequest.prependUrl(request, base)
       )
@@ -298,7 +310,7 @@ export const layer = (
         user === undefined
           ? relative
           : HttpClient.mapRequest(relative, (request) => HttpClientRequest.setHeader(request, "comfy-user", user))
-      const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId), { openTimeout: connectTimeout })
+      const makeSocket = Socket.makeWebSocket(webSocketUrl(root, clientId), { openTimeout: connectTimeout })
       const constructor = yield* Socket.WebSocketConstructor
 
       // Unbounded on purpose: a stream that misses an event can miss how its
