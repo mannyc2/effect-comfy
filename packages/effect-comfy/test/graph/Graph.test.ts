@@ -111,6 +111,26 @@ describe("Graph.build", () => {
     })
   })
 
+  it("sends a list value as __value__, which ComfyUI does not read as a link", () => {
+    // What the editor queued for these in the recorded gallery (ImageCompare, BuildJsonPromptIdeogram).
+    const Palette = Graph.node("BuildJsonPromptIdeogram", {
+      inputs: {
+        color_palette: Graph.opaque("COLORS"),
+        boxes: { type: "BOUNDING_BOXES", required: false, default: [] }
+      },
+      outputs: []
+    })
+    const workflow = Graph.build((graph) => {
+      graph.node("ImageCompare", { compare_view: ["", ""] })
+      graph.add(Palette, { color_palette: ["#0a1628", "#ffffff"] })
+    })
+    assert.deepStrictEqual(workflow["1"]?.inputs, { compare_view: { __value__: ["", ""] } })
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      color_palette: { __value__: ["#0a1628", "#ffffff"] },
+      boxes: { __value__: [] }
+    })
+  })
+
   it("takes an output where a value goes", () => {
     const workflow = Graph.build((graph) => {
       const seed = graph.node("RandomSeed", {}).output(0)
@@ -124,6 +144,58 @@ describe("Graph.combo", () => {
   it("keeps its own choices over an options setting", () => {
     const settings = { default: "a", options: ["z"] } as const
     assert.deepStrictEqual(Graph.combo(["a", "b"], settings).options, ["a", "b"])
+  })
+})
+
+describe("Graph.int", () => {
+  it("sends nothing for a default given as undefined, which is no default", () => {
+    const Seeded = Graph.node("Seeded", {
+      inputs: { seed: Graph.optional(Graph.int({ default: undefined })) },
+      outputs: []
+    })
+    const workflow = Graph.build((graph) => {
+      graph.add(Seeded, {})
+      graph.add(Seeded, { seed: undefined })
+    })
+    assert.deepStrictEqual(workflow["1"]?.inputs, {})
+    assert.isFalse("seed" in (workflow["1"]?.inputs ?? {}))
+    assert.deepStrictEqual(workflow["2"]?.inputs, {})
+    assert.isFalse("seed" in (workflow["2"]?.inputs ?? {}))
+  })
+})
+
+// As ComfyUI 0.46.4 lists SaveImageAdvanced, with its format a DynamicCombo.
+const SaveImageAdvanced = Graph.node("SaveImageAdvanced", {
+  inputs: {
+    images: Graph.link("IMAGE"),
+    filename_prefix: Graph.string({ default: "ComfyUI" }),
+    format: Graph.dynamicCombo(["png", "exr", "avif"])
+  },
+  outputs: [["images", "IMAGE"]]
+})
+
+describe("Graph.dynamicCombo", () => {
+  it("takes its option under its own name, and the inputs the option adds as dotted names", () => {
+    const workflow = Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      graph.add(SaveImageAdvanced, {
+        images: photo.IMAGE,
+        filename_prefix: "front_view",
+        format: "png",
+        "format.bit_depth": "8-bit",
+        "format.input_color_space": "sRGB",
+        "format.channels": "auto"
+      })
+    })
+    // What the editor queued for it in the recorded gallery (3d_pixal3d_multi_views).
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      filename_prefix: "front_view",
+      images: ["1", 0],
+      format: "png",
+      "format.bit_depth": "8-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "auto"
+    })
   })
 })
 
@@ -157,6 +229,69 @@ export const typeErrors = () =>
     graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: 1 })
   })
 
+// A class made from values that may be missing, as code reading a server's
+// specs makes one: under exactOptionalPropertyTypes an optional option still
+// takes undefined, as Effect's do.
+const fromSpecs = (title: string | undefined, seed: number | undefined, upload: "image" | undefined) =>
+  Graph.node("FromSpecs", {
+    title,
+    inputs: {
+      seed: Graph.int({ default: seed, min: undefined, max: undefined, control: undefined }),
+      cfg: Graph.float({ default: undefined }),
+      text: Graph.string({ default: undefined }),
+      flag: Graph.boolean({ default: undefined }),
+      method: Graph.combo(["a", "b"], { default: undefined }),
+      image: Graph.file({ upload }),
+      steps: Graph.int({ default: 20 })
+    },
+    outputs: []
+  })
+
+// Never run: each line is checked by the compiler.
+export const undefinedOptions = (
+  title: string | undefined,
+  maybeInt: { readonly default: 5 } | undefined,
+  maybeFloat: { readonly default: 1.5 } | undefined,
+  maybeString: { readonly default: "a" } | undefined,
+  maybeBoolean: { readonly default: false } | undefined,
+  maybeCombo: { readonly default: "a" } | undefined,
+  unionInt: { readonly default: 5 } | { readonly min: 0 },
+  bothDefaults: { readonly default: 5 } | { readonly default: 10 }
+) => {
+  const FromSpecs = fromSpecs(title, undefined, undefined)
+  // Options that may be undefined, or a union where one branch lacks a default, give no default.
+  const seed: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(maybeInt)
+  const cfg: Graph.Input<number | Graph.Output<"FLOAT">, false> = Graph.float(maybeFloat)
+  const text: Graph.Input<string | Graph.Output<"STRING">, false> = Graph.string(maybeString)
+  const flag: Graph.Input<boolean | Graph.Output<"BOOLEAN">, false> = Graph.boolean(maybeBoolean)
+  const method: Graph.Combo<readonly ["a", "b"], false> = Graph.combo(["a", "b"], maybeCombo)
+  const steps: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(unionInt)
+  const batch: Graph.Input<number | Graph.Output<"INT">, true> = Graph.int(bothDefaults)
+  const omitted: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int()
+  const explicit: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(undefined)
+  const MaybeSeed = Graph.node("MaybeSeed", { inputs: { seed: Graph.int(maybeInt) }, outputs: [] })
+  return [
+    seed,
+    cfg,
+    text,
+    flag,
+    method,
+    steps,
+    batch,
+    omitted,
+    explicit,
+    Graph.build((graph) => {
+      // A default that may be undefined is none, as `build` sends nothing for it, so each input must be given.
+      // @ts-expect-error seed, cfg, text, flag and method may have no default
+      graph.add(FromSpecs, { image: "cat.png" }, { title })
+      graph.add(FromSpecs, { seed: 1, cfg: 1, text: "", flag: true, method: "a", image: "cat.png" }, { title })
+      // @ts-expect-error options that may be undefined give no default, so seed must be given
+      graph.add(MaybeSeed, {})
+      graph.add(MaybeSeed, { seed: 5 })
+    })
+  ]
+}
+
 const Device = Graph.node("Device", {
   inputs: { device: Graph.optional(Graph.combo(["default", "cpu"])) },
   outputs: []
@@ -182,6 +317,38 @@ export const comboOptions = () => {
       graph.add(Device, { device: "cpu" })
       // @ts-expect-error "gpu" is not one of the choices
       graph.add(Device, { device: "gpu" })
+    })
+  ]
+}
+
+const Remesh = Graph.node("Remesh", {
+  inputs: { sign_mode: Graph.optional(Graph.dynamicCombo(["solid", "hollow"])) },
+  outputs: []
+})
+
+// Never run: each line is checked by the compiler.
+export const dynamicCombos = () => {
+  // A DynamicCombo's options are its literal keys, in its class or through optional.
+  const formats: readonly ["png", "exr", "avif"] = SaveImageAdvanced.inputs.format.options
+  const modes: readonly ["solid", "hollow"] = Remesh.inputs.sign_mode.options
+  return [
+    formats,
+    modes,
+    Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      const untyped = graph.node("PrimitiveNode", {}).output(0)
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "exr", "format.bit_depth": "16-bit float" })
+      // @ts-expect-error the option decides which inputs follow, so it must be given
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, "format.bit_depth": "8-bit" })
+      // @ts-expect-error "gif" is not one of the options
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "gif" })
+      // @ts-expect-error ComfyUI matches a link against no key, so it takes none, even one of any type
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: untyped })
+      // An optional one can be left out, and still takes only its keys.
+      graph.add(Remesh, {})
+      graph.add(Remesh, { sign_mode: "solid", "sign_mode.fill": 20 })
+      // @ts-expect-error "open" is not one of the options
+      graph.add(Remesh, { sign_mode: "open" })
     })
   ]
 }
@@ -221,6 +388,8 @@ export const optionalInputs = () => {
     // A dynamic input stays one: it still takes dotted names.
     Graph.build((graph) => {
       graph.add(Join, { "values.value0": "a cat" })
+      // @ts-expect-error a growing input takes nothing under its own name
+      graph.add(Join, { values: "a cat" })
     })
   ]
 }
