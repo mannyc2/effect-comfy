@@ -254,7 +254,17 @@ const MAX_LISTED_CHOICES = 10
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node).
  * - `UnknownInput`: the node sets an input its class does not declare.
+ * - `MalformedLink`: an input holds a list that is not a link, the id of a
+ *   node and the number of one of its outputs. ComfyUI reads every list as
+ *   a link.
  * - `MissingSource`: an input is linked to a node the workflow does not have.
+ * - `MissingOutput`: an input is linked to an output that its source node's
+ *   class does not have; `outputs` is how many it has.
+ * - `MissingInput`: a required input that takes no value a template can set
+ *   is missing: a link, or a widget only the editor fills, such as a 3D
+ *   viewer's state (`NodeSpec` reads both as links). It is reported on the
+ *   nodes ComfyUI runs, the output nodes and every node they read from;
+ *   ComfyUI never runs another node, so it does not check one.
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownName`: a name matches no input; `closest` holds the names nearest
  *   to it.
@@ -287,7 +297,17 @@ export const Problem = Schema.TaggedUnion({
   MalformedNode: { node: Schema.String, message: Schema.String },
   UnknownNodeClass: { node: Schema.String, classType: Schema.String },
   UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  MalformedLink: { node: Schema.String, input: Schema.String },
   MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  MissingOutput: {
+    node: Schema.String,
+    input: Schema.String,
+    source: Schema.String,
+    classType: Schema.String,
+    slot: Schema.Int,
+    outputs: Schema.Int
+  },
+  MissingInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
   UnknownName: { name: Schema.String, closest: NearestNames },
   AmbiguousName: { name: Schema.String, candidates: Schema.Array(Schema.String) },
@@ -401,8 +421,16 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
   UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
   UnknownInput: ({ classType, input, node }) =>
     `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  MalformedLink: ({ input, node }) =>
+    `Node ${node}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].`,
   MissingSource: ({ input, node, source }) =>
     `Node ${node}'s ${input} is linked to node ${source}, which this workflow does not have. Link it to a node that is there.`,
+  MissingOutput: ({ classType, input, node, outputs, slot, source }) =>
+    `Node ${node}'s ${input} is linked to output ${slot} of node ${source} (${classType}), which ${
+      outputs === 0 ? "has no outputs" : outputs === 1 ? "has only output 0" : `has outputs 0 to ${outputs - 1}`
+    }. Link it to an output that is there.`,
+  MissingInput: ({ classType, input, node }) =>
+    `Node ${node} (${classType}) requires ${input}, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API).`,
   Loop: ({ nodes }) =>
     `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
   UnknownName: ({ closest, name }) =>
@@ -728,6 +756,64 @@ const parametersOf = (
   }
 }
 
+// What ComfyUI would refuse in a workflow's links: lists that are no link,
+// links to a node or an output that is not there, loops, and required inputs
+// read as links that the workflow leaves out. ComfyUI checks the last only on
+// the nodes it runs, the output nodes and every node they read from: a node
+// beside them, linked to nothing, never runs.
+const linkProblemsOf = (
+  nodes: Readonly<Record<string, ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  outputs: ReadonlyArray<OutputNode>
+): ReadonlyArray<Problem> => {
+  const links = ApiGraph.fromNodes(nodes)
+  const classOf = (node: string) =>
+    Option.flatMap(Record.get(nodes, node), (apiNode) =>
+      Option.map(Record.get(specs, apiNode.class_type), (spec) => ({ apiNode, spec }))
+    )
+  const running = HashSet.fromIterable(
+    ApiGraph.upstream(
+      links.graph,
+      Array.map(outputs, ({ node }) => node)
+    )
+  )
+  return [
+    ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
+    ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
+    ...Array.filterMap(links.links, (link) =>
+      Option.match(classOf(link.source), {
+        onNone: () => Result.failVoid,
+        onSome: ({ apiNode, spec }) =>
+          link.slot < spec.outputs.length
+            ? Result.failVoid
+            : Result.succeed(
+                Problem.cases.MissingOutput.make({
+                  ...link,
+                  classType: apiNode.class_type,
+                  outputs: spec.outputs.length
+                })
+              )
+      })
+    ),
+    ...Array.flatMap(Record.keys(nodes), (node) =>
+      HashSet.has(running, node)
+        ? Option.match(classOf(node), {
+            onNone: () => [],
+            onSome: ({ apiNode, spec }) =>
+              Array.filterMap(slotsOf(spec.inputs, apiNode.inputs), (slot) =>
+                slot.required && NodeSpec.InputSpec.guards.Link(slot.spec) && !Record.has(apiNode.inputs, slot.name)
+                  ? Result.succeed(
+                      Problem.cases.MissingInput.make({ node, classType: apiNode.class_type, input: slot.name })
+                    )
+                  : Result.failVoid
+              )
+          })
+        : []
+    ),
+    ...Array.map(ApiGraph.loops(links.graph), (loop) => Problem.cases.Loop.make({ nodes: loop }))
+  ]
+}
+
 /** Reports every input that more than one name gives a value. */
 const conflictsOf = (values: ReadonlyArray<{ readonly name: string; readonly parameter: Parameter }>): Array<Problem> =>
   Array.filterMap(Record.toEntries(Array.groupBy(values, ({ parameter }) => parameter.address)), ([target, group]) =>
@@ -802,10 +888,12 @@ export interface MakeOptions {
  * It fails with every problem it finds: entries that are not nodes, classes
  * missing from `specs`, inputs a class does not declare, current values that
  * fail their input's checks (such as a model file the server does not have,
- * or a DynamicCombo key none of its options has), links to nodes the
- * workflow does not have, nodes that feed each other in a loop, and settings
- * that name no input, a connected input, or an input another name already
- * means.
+ * or a DynamicCombo key none of its options has), lists that are no link,
+ * links to nodes the workflow does not have or to outputs their class does
+ * not have, required links left out on a node ComfyUI runs, nodes that feed
+ * each other in a loop, and settings that name no
+ * input, a connected input, or an input another name already means. It does
+ * not check that a link's output has the type its input takes.
  *
  * **Example** (Listing a workflow's parameters and output nodes)
  *
@@ -893,11 +981,11 @@ export const make: (
         parametersOf(node, apiNode, spec, Option.contains(Record.get(titleCounts, titleOf(apiNode) ?? ""), 1))
     })
   )
-  const links = ApiGraph.fromNodes(nodes)
-  const linkProblems = [
-    ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
-    ...Array.map(ApiGraph.loops(links.graph), (loop) => Problem.cases.Loop.make({ nodes: loop }))
-  ]
+  const outputs = Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>
+    Option.exists(Record.get(specs, apiNode.class_type), (spec) => spec.outputNode)
+      ? Result.succeed({ node, classType: apiNode.class_type, title: titleOf(apiNode) })
+      : Result.failVoid
+  )
   // Every input's address: those the workflow sets, and those of the
   // optional inputs it leaves out.
   const addresses = HashSet.fromIterable<string>([
@@ -988,7 +1076,7 @@ export const make: (
   yield* failIfAny([
     ...malformed,
     ...Array.flatMap(read, ({ problems }) => problems),
-    ...linkProblems,
+    ...linkProblemsOf(nodes, specs, outputs),
     ...badDeclarations,
     ...conflicts,
     ...badValues
@@ -998,11 +1086,7 @@ export const make: (
     settings,
     description: settings?.description,
     parameters,
-    outputs: Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>
-      Option.exists(Record.get(specs, apiNode.class_type), (spec) => spec.outputNode)
-        ? Result.succeed({ node, classType: apiNode.class_type, title: titleOf(apiNode) })
-        : Result.failVoid
-    )
+    outputs
   }
 })
 

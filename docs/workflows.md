@@ -267,7 +267,16 @@ one pass:
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
   server), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
-  the option's inputs, and the node would fail when it runs).
+  the option's inputs, and the node would fail when it runs);
+- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), a
+  link to a node the workflow doesn't have or to an output its class doesn't have, or nodes that
+  feed each other in a loop;
+- a required link left out on a node ComfyUI runs: an output node, or one it reads from. ComfyUI
+  runs no other node, so a node left unconnected beside the graph is not checked. A widget only
+  the editor fills, such as a 3D viewer's state, reads as a link too, so a workflow converted from
+  a saved one lacks it; export such a workflow from the editor instead.
+
+Whether a link's output has the type its input takes is not checked.
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {

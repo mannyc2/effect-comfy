@@ -1,6 +1,6 @@
 ComfyUI 0.46.0: 689 templates
-read: 637
-refused: 3
+read: 634
+refused: 6
 not converted: 49
 
 3d_hunyuan3d-v2.1: seeds KSampler.seed
@@ -397,8 +397,8 @@ image_boogu_image_0_1_turbo_t2i: seeds KSampler.seed
 image_chroma1_radiance_text_to_image: seeds RandomNoise.noise_seed
 image_chroma_text_to_image: seeds RandomNoise.noise_seed
 image_chrono_edit_14B: seeds KSampler.seed
-image_ernie_image: seeds KSampler.seed
-image_ernie_image_turbo: seeds KSampler.seed
+image_ernie_image: refused: MissingInput PreviewAny.source
+image_ernie_image_turbo: refused: MissingInput PreviewAny.source
 image_fibo2_edit_dev_pe: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_fibo2_edit_turbo_pe: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_firered_image_edit1_1: seeds KSampler.seed
@@ -603,7 +603,7 @@ video_ltx2_canny_to_video: seeds RandomNoise.noise_seed
 video_ltx2_depth_to_video: seeds RandomNoise.noise_seed
 video_ltx2_i2v: seeds RandomNoise.noise_seed
 video_ltx2_i2v_distilled: seeds RandomNoise.noise_seed
-video_ltx2_i2v_lora: seeds RandomNoise.noise_seed
+video_ltx2_i2v_lora: refused: MissingInput SaveVideo.video
 video_ltx2_t2v: seeds RandomNoise.noise_seed
 video_ltx2_t2v_distilled: seeds RandomNoise.noise_seed
 video_minimax_h3_fun_controlnet_union: seeds RandomNoise.noise_seed

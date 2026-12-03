@@ -1,6 +1,6 @@
 ComfyUI 0.46.4: 706 templates
-read: 656
-refused: 4
+read: 650
+refused: 10
 not converted: 46
 
 3d_hunyuan3d-v2.1: seeds KSampler.seed
@@ -278,8 +278,8 @@ api_recraft_v4_t2i: seeds RecraftV4TextToImageNode.seed
 api_recraft_v4_text_to_vector: seeds RecraftV4TextToVectorNode.seed
 api_recraft_vector_gen: seeds RecraftTextToVectorNode.seed
 api_rodin_gen2: seeds none
-api_rodin_image_to_model: seeds none
-api_rodin_multiview_to_model: seeds none
+api_rodin_image_to_model: refused: MissingInput Preview3DAdvanced.viewport_state
+api_rodin_multiview_to_model: refused: MissingInput Preview3DAdvanced.viewport_state
 api_runway_aleph2_video_edit: seeds RunwayAleph2VideoToVideoNode.seed
 api_runway_gen4_turbo_image_to_video: seeds RunwayImageToVideoNodeGen4.seed
 api_runway_reference_to_image: seeds none
@@ -314,7 +314,7 @@ api_topaz_image_enhance_wonder3_5: seeds none; not settable ImageCompare.compare
 api_topaz_image_enhance_wonder4: seeds none; not settable ImageCompare.compare_view
 api_topaz_starlight_precise25: seeds none
 api_topaz_video_enhance: seeds none
-api_tripo3_0_image_to_model: seeds none
+api_tripo3_0_image_to_model: refused: MissingInput Preview3DAdvanced.viewport_state
 api_tripo3_0_text_to_model: seeds none
 api_tripo3_1_image_to_model: seeds none; not settable Save3DAdvanced.viewport_state
 api_tripo3_1_multiview_to_model: seeds none
@@ -412,8 +412,8 @@ image_boogu_image_0_1_turbo_t2i: seeds KSampler.seed
 image_chroma1_radiance_text_to_image: seeds RandomNoise.noise_seed
 image_chroma_text_to_image: seeds RandomNoise.noise_seed
 image_chrono_edit_14B: seeds KSampler.seed
-image_ernie_image: seeds KSampler.seed
-image_ernie_image_turbo: seeds KSampler.seed
+image_ernie_image: refused: MissingInput PreviewAny.source
+image_ernie_image_turbo: refused: MissingInput PreviewAny.source
 image_fibo2_edit_dev_pe: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_fibo2_edit_turbo_pe: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_firered_image_edit1_1: seeds KSampler.seed
@@ -623,7 +623,7 @@ video_ltx2_canny_to_video: seeds RandomNoise.noise_seed
 video_ltx2_depth_to_video: seeds RandomNoise.noise_seed
 video_ltx2_i2v: seeds RandomNoise.noise_seed
 video_ltx2_i2v_distilled: seeds RandomNoise.noise_seed
-video_ltx2_i2v_lora: seeds RandomNoise.noise_seed
+video_ltx2_i2v_lora: refused: MissingInput SaveVideo.video
 video_ltx2_t2v: seeds RandomNoise.noise_seed
 video_ltx2_t2v_distilled: seeds RandomNoise.noise_seed
 video_minimax_h3_fun_controlnet_union: seeds RandomNoise.noise_seed

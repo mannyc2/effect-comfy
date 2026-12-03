@@ -139,6 +139,52 @@ describe("Template.make", () => {
     })
   )
 
+  // Only a link to a missing node was checked, so ComfyUI was the first to
+  // refuse these, once the prompt was queued: a list it reads as a link
+  // that is none, an output the source's class lacks, and a required input
+  // linked to nothing on a node it runs.
+  it.effect("finds lists that are no link, links to outputs that are not there, and inputs left unlinked", () =>
+    Effect.gen(function* () {
+      const scale = { upscale_method: "area", scale_by: 2 }
+      const problems = yield* problemsOf(
+        make({
+          "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+          "2": { class_type: "ImageScaleBy", inputs: { ...scale, image: [1, 0] } },
+          "3": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 0.5] } },
+          "4": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", -1] } },
+          "5": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 0, 1] } },
+          "6": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 2] } },
+          "7": { class_type: "ImageScaleBy", inputs: scale },
+          "8": { class_type: "SaveImage", inputs: { images: ["7", 0], filename_prefix: "x" } },
+          "9": { class_type: "SaveImage", inputs: { filename_prefix: "y" } },
+          // No output node reads it, so ComfyUI never runs it.
+          "10": { class_type: "ImageScaleBy", inputs: scale }
+        })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "MalformedLink", node: "2", input: "image" },
+        { _tag: "MalformedLink", node: "3", input: "image" },
+        { _tag: "MalformedLink", node: "4", input: "image" },
+        { _tag: "MalformedLink", node: "5", input: "image" },
+        {
+          _tag: "MissingOutput",
+          node: "6",
+          input: "image",
+          source: "1",
+          classType: "LoadImage",
+          slot: 2,
+          outputs: 2
+        },
+        { _tag: "MissingInput", node: "7", classType: "ImageScaleBy", input: "image" },
+        { _tag: "MissingInput", node: "9", classType: "SaveImage", input: "images" }
+      ])
+      assert.strictEqual(
+        Template.describeProblem(problems[4] ?? assert.fail("no missing output")),
+        "Node 6's image is linked to output 2 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
+      )
+    })
+  )
+
   it.effect("recognizes the editor's format, as EditorWorkflow does, also without links", () =>
     Effect.gen(function* () {
       for (const workflow of [{ nodes: [], links: [], version: 0.4 }, { nodes: [] }]) {
@@ -413,9 +459,28 @@ describe("Template.describeProblem", () => {
       Template.Problem.cases.UnknownInput.make({ node: "5", classType: "EmptyLatentImage", input: "widht" }),
       'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
     ],
+    MalformedLink: [
+      Template.Problem.cases.MalformedLink.make({ node: "3", input: "model" }),
+      'Node 3\'s model holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+    ],
     MissingSource: [
       Template.Problem.cases.MissingSource.make({ node: "3", input: "model", source: "40" }),
       "Node 3's model is linked to node 40, which this workflow does not have. Link it to a node that is there."
+    ],
+    MissingOutput: [
+      Template.Problem.cases.MissingOutput.make({
+        node: "6",
+        input: "clip",
+        source: "4",
+        classType: "CheckpointLoaderSimple",
+        slot: 3,
+        outputs: 3
+      }),
+      "Node 6's clip is linked to output 3 of node 4 (CheckpointLoaderSimple), which has outputs 0 to 2. Link it to an output that is there."
+    ],
+    MissingInput: [
+      Template.Problem.cases.MissingInput.make({ node: "9", classType: "SaveImage", input: "images" }),
+      "Node 9 (SaveImage) requires images, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API)."
     ],
     Loop: [
       Template.Problem.cases.Loop.make({ nodes: ["2", "3"] }),
