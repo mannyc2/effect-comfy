@@ -115,7 +115,7 @@ export class InvalidFlag extends Schema.TaggedError<InvalidFlag, { readonly bran
   /**
    * What the Effect CLI shows the user in place of the error.
    *
-   * @since 0.0.0
+   * @since 0.0.2
    */
   override get [CliError.userMessage](): string {
     return `--${this.flag}: ${this.message}`
@@ -140,7 +140,7 @@ export class InvalidInput extends Schema.TaggedError<InvalidInput, { readonly br
   /**
    * What the Effect CLI shows the user in place of the error.
    *
-   * @since 0.0.0
+   * @since 0.0.2
    */
   override get [CliError.userMessage](): string {
     return `${this.command}: ${this.message}`
@@ -168,7 +168,7 @@ export class ConfirmationRequired extends Schema.TaggedError<ConfirmationRequire
   /**
    * What the Effect CLI shows the user in place of the error.
    *
-   * @since 0.0.0
+   * @since 0.0.2
    */
   override get [CliError.userMessage](): string {
     return this.message

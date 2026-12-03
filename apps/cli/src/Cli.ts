@@ -139,7 +139,7 @@ export type Address = Serve.Address
  * the client calls when `COMFY_HOST_URL` is unset. Nothing connects until a
  * call.
  *
- * @since 0.0.0
+ * @since 0.0.2
  * @category layers
  */
 export const layerConnection: Layer.Layer<
@@ -157,7 +157,7 @@ export const layerConnection: Layer.Layer<
  * `COMFY_HOST_TOKEN`, when it is set, and ComfyUI over `layerConnection`
  * otherwise.
  *
- * @since 0.0.0
+ * @since 0.0.2
  * @category layers
  */
 export const layerClient: Layer.Layer<
