@@ -67,7 +67,7 @@ import { Unauthorized } from "./RpcGuards.ts"
  *   Layer.provide(NodeHttpServer.layerTest)
  * )
  *
- * await Effect.runPromise(Effect.provide(models, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned.safetensors"]
+ * await Effect.runPromise(Effect.provide(models, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"]
  * ```
  *
  * @since 0.0.0

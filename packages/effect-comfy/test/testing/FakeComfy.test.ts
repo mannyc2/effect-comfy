@@ -1,9 +1,25 @@
+import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Exit, Layer, Option, Order, Record, Ref, Schema, Stream, String } from "effect"
-import { HttpClientError, HttpClientRequest } from "effect/http"
+import {
+  Array,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Order,
+  Predicate,
+  Record,
+  Ref,
+  References,
+  Schema,
+  Scope,
+  Stream,
+  String
+} from "effect"
+import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
-import { FakeComfy } from "../../src/testing/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 
 const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
@@ -94,10 +110,10 @@ const textOf = <E, R>(
 
 const serverError = [500, "500 Internal Server Error\n\nServer got itself in trouble"] as const
 
-// The number and id of each pending prompt, in the order `GET /queue` lists them.
-const Pending = Schema.Struct({
-  queue_pending: Schema.Array(Schema.TupleWithRest(Schema.Tuple([Schema.Finite, Schema.String]), [Schema.Unknown]))
-})
+// Queue items, as `GET /queue` lists them: number, prompt id, prompt, ...
+const QueueItems = Schema.Array(Schema.TupleWithRest(Schema.Tuple([Schema.Finite, Schema.String]), [Schema.Unknown]))
+
+const Queued = Schema.Struct({ queue_running: QueueItems, queue_pending: QueueItems })
 
 const jsonAt = (url: string) => Effect.flatMap(get(url), (response) => response.json)
 
@@ -107,6 +123,11 @@ const view = (query: string) => statusAt(`/view?filename=${query}`)
 
 const listing = (dir: string) => textOf(get(`/userdata?dir=${dir}`))
 
+// Saves a file at a user data path, sent as this encoded segment: what
+// ComfyUI answers, the path it saved at.
+const saveAt = (segment: string) =>
+  answer(execute(HttpClientRequest.post(`/userdata/${segment}`).pipe(HttpClientRequest.bodyText("{}"))))
+
 // What `GET /v2/userdata` lists, a folder marked as one.
 const walked = (query: string) =>
   Effect.flatMap(jsonAt(`/v2/userdata${query}`), (body) =>
@@ -115,29 +136,99 @@ const walked = (query: string) =>
     )
   )
 
+// The number and id of each pending prompt, in the order `GET /queue` lists them.
 const pendingAt = Effect.flatMap(jsonAt("/queue"), (body) =>
-  Effect.map(Schema.decodeUnknownEffect(Pending)(body), (queue) =>
+  Effect.map(Schema.decodeUnknownEffect(Queued)(body), (queue) =>
     Array.map(queue.queue_pending, ([number, promptId]) => [number, promptId] as const)
+  )
+)
+
+// The ids of the running prompts.
+const runningAt = Effect.flatMap(jsonAt("/queue"), (body) =>
+  Effect.map(Schema.decodeUnknownEffect(Queued)(body), (queue) =>
+    Array.map(queue.queue_running, ([, promptId]) => promptId)
   )
 )
 
 const Names = Schema.Array(Schema.String)
 
+const NodeClasses = Schema.Record(Schema.String, Schema.Unknown)
+
+const WithInputs = Schema.Struct({ input: Schema.Struct({ required: Schema.Record(Schema.String, Schema.Unknown) }) })
+
+const Combo = Schema.TupleWithRest(Schema.Tuple([Names]), [Schema.Unknown])
+
+// The choices of a node class's combo input, as an `/object_info` route
+// sends them.
+const choicesAt = (url: string, nodeClass: string, input: string) =>
+  Effect.gen(function* () {
+    const classes = yield* Schema.decodeUnknownEffect(NodeClasses)(yield* jsonAt(url))
+    const definition = yield* Schema.decodeUnknownEffect(WithInputs)(
+      Option.getOrUndefined(Record.get(classes, nodeClass))
+    )
+    const [choices] = yield* Schema.decodeUnknownEffect(Combo)(
+      Option.getOrUndefined(Record.get(definition.input.required, input))
+    )
+    return choices
+  })
+
 const Status = Schema.fromJsonString(
   Schema.Struct({ type: Schema.Literal("status"), data: Schema.Struct({ sid: Schema.String }) })
 )
 
-// The client id the fake greets a socket opened with this query by.
-const greetedAs = (query: string) =>
+// A WebSocket to the fake, opened with this query, which closes with the
+// scope: its reader.
+const connect = (query: string) =>
   Effect.gen(function* () {
     const { baseUrl } = yield* ComfyConnection.ComfyConnection
     const url = new URL(`/ws${query}`, baseUrl)
     url.protocol = "ws:"
     const socket = yield* Socket.makeWebSocket(url.href)
-    const reader = yield* socket.reader
+    return yield* socket.reader
+  })
+
+// A WebSocket to the fake, opened with this query and greeted, which closes
+// with the scope: its reader, and the client id the fake greeted it by.
+const greeted = (query: string) =>
+  Effect.gen(function* () {
+    const reader = yield* connect(query)
     const [greeting] = yield* reader.pull
     const status = yield* Schema.decodeUnknownEffect(Status)(greeting)
-    return status.data.sid
+    return { reader, clientId: status.data.sid }
+  })
+
+const greetedAs = (query: string) => Effect.map(greeted(query), (socket) => socket.clientId)
+
+// The text messages a socket gets, from now until it closes.
+const textMessages = (reader: Socket.Reader) =>
+  Stream.filter(Stream.flattenIterable(Stream.fromEffectRepeat(reader.pull)), (message) => Predicate.isString(message))
+
+const Message = Schema.fromJsonString(Schema.Struct({ type: Schema.String, data: Schema.Unknown }))
+
+// The JSON messages a socket gets, from now until it closes.
+const messagesOf = (reader: Socket.Reader) =>
+  Stream.mapEffect(textMessages(reader), (text) => Schema.decodeEffect(Message)(text))
+
+// The types of the first messages a socket gets, with the data of each
+// `executing`.
+const firstMessages = (reader: Socket.Reader, count: number) =>
+  Effect.map(Stream.runCollect(Stream.take(messagesOf(reader), count)), (messages) =>
+    Array.map(messages, (message) => (message.type === "executing" ? [message.type, message.data] : message.type))
+  )
+
+// The types of the messages kept in a prompt's history entry.
+const HistoryMessages = Schema.Record(
+  Schema.String,
+  Schema.Struct({ status: Schema.Struct({ messages: Schema.Array(Schema.Tuple([Schema.String, Schema.Unknown])) }) })
+)
+
+const historyMessages = (promptId: string) =>
+  Effect.gen(function* () {
+    const entries = yield* Schema.decodeUnknownEffect(HistoryMessages)(yield* jsonAt(`/history/${promptId}`))
+    return Option.match(Record.get(entries, promptId), {
+      onNone: () => [],
+      onSome: (entry) => Array.map(entry.status.messages, ([type]) => type)
+    })
   })
 
 // What a request through the fake's connection came to: its status, or
@@ -149,6 +240,20 @@ const outcome = <E, R>(request: Effect.Effect<{ readonly status: number }, E, R>
       onFailure: () => "dropped"
     })
   )
+
+// The fake on @effect/platform-node's test server, whose `HttpClient` reaches
+// the server by a path.
+const OnTestServer = FakeComfy.layer.pipe(Layer.provideMerge(NodeHttpServer.layerTest))
+
+layer(OnTestServer)("FakeComfy beside the caller's services", (it) => {
+  it.effect("leaves the caller's HttpClient as it is, and keeps the one that loses requests to its connection", () =>
+    Effect.gen(function* () {
+      assert.strictEqual((yield* HttpClient.get("/system_stats")).status, 200)
+      const lost = yield* Effect.flip(postPrompt(scenario("DropsReply")))
+      assert.instanceOf(lost.reason, HttpClientError.TransportError)
+    })
+  )
+})
 
 layer(Env, { buildPerTest: true })("FakeComfy scenarios", (it) => {
   it.effect("ignores the scenario words outside class types: in inputs, titles and other class names", () =>
@@ -372,6 +477,273 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
   )
 })
 
+// Queues a Busy prompt and waits until `GET /queue` lists it as running.
+const busyRunning = Effect.gen(function* () {
+  const promptId = yield* ComfySchema.randomPromptId
+  yield* postJson("/prompt", { prompt: scenario("Busy"), prompt_id: promptId })
+  yield* Effect.repeat(runningAt, { until: (running) => Array.contains(running, promptId) })
+  return promptId
+})
+
+// How a prompt ended: `succeeded`, `interrupted`, or `failed` otherwise.
+const endedAs = (promptId: string) =>
+  Effect.match(finished(promptId), {
+    onSuccess: () => "succeeded",
+    onFailure: (error) => (Schema.is(ComfyError.RunInterrupted)(error) ? "interrupted" : "failed")
+  })
+
+// Asks to interrupt a Busy prompt as soon as it runs, and tells how it ended.
+const interruptedOnceRunning = Effect.flatMap(busyRunning, (promptId) =>
+  Effect.andThen(postJson("/interrupt", { prompt_id: promptId }), endedAs(promptId))
+)
+
+// Reconnects as a running Busy prompt's client while interrupting it, so the
+// greeting races with `execution_interrupted` and the final `status` / `executing`.
+const reconnectedWhileInterrupting = Effect.fnUntraced(function* (clientId: string) {
+  const first = yield* greeted(`?clientId=${clientId}`)
+  const promptId = yield* ComfySchema.randomPromptId
+  yield* postJson("/prompt", { prompt: scenario("Busy"), prompt_id: promptId, client_id: clientId })
+  yield* Stream.runHead(Stream.filter(messagesOf(first.reader), (message) => message.type === "executing"))
+  const [reconnected] = yield* Effect.all(
+    [greeted(`?clientId=${clientId}`), postJson("/interrupt", { prompt_id: promptId })],
+    { concurrency: 2 }
+  )
+  return [reconnected.clientId, yield* endedAs(promptId)] as const
+})
+
+// Every fiber of the fake yields after 16 steps rather than 2048, so that a
+// request can come between the steps of the prompt it runs, as it can when
+// the server is busy. (A lost interrupt was lost here each time.)
+const Interleaved = Env.pipe(Layer.provide(Layer.succeed(References.MaxOpsBeforeYield, 16)))
+
+layer(Interleaved, { buildPerTest: true })("FakeComfy interrupt, between the steps of a prompt", (it) => {
+  it.effect(
+    "interrupts a running Busy prompt however soon after it started the interrupt comes",
+    () =>
+      Effect.gen(function* () {
+        // Were an interrupt lost, its prompt would run on and the test time out.
+        const endings = yield* Effect.forEach(Array.range(1, 3), () => interruptedOnceRunning)
+        assert.deepStrictEqual(
+          endings,
+          Array.makeBy(3, () => "interrupted")
+        )
+      }).pipe(Effect.scoped),
+    { timeout: 30_000 }
+  )
+
+  it.effect(
+    "greets a reconnecting socket before any concurrent prompt broadcasts",
+    () =>
+      Effect.gen(function* () {
+        const ids = ["x-1", "x-2", "x-3"]
+        const results = yield* Effect.forEach(ids, (clientId) => Effect.scoped(reconnectedWhileInterrupting(clientId)))
+        assert.deepStrictEqual(
+          results,
+          Array.map(ids, (clientId) => [clientId, "interrupted"] as const)
+        )
+      }),
+    { timeout: 30_000 }
+  )
+})
+
+layer(Env, { buildPerTest: true })("FakeComfy interrupt", (it) => {
+  it.effect(
+    "reads POST /interrupt's body as ComfyUI does: a prompt id Python takes as true stops only that prompt",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeComfy.Fake
+        const interrupt = (request: HttpClientRequest.HttpClientRequest) =>
+          Effect.flatMap(busyRunning, (promptId) =>
+            Effect.andThen(textOf(execute(request)), (answered) =>
+              Effect.map(endedAs(promptId), (ending) => [...answered, ending] as const)
+            )
+          )
+        const post = HttpClientRequest.post("/interrupt")
+        const ofJson = (body: unknown) => HttpClientRequest.bodyJsonUnsafe(post, body)
+        // Without a prompt id, or with one Python takes as false, or with a body
+        // that is not JSON, which ComfyUI reads as `{}`: the running prompt stops.
+        const stopping = [
+          ofJson({}),
+          ofJson({ prompt_id: null }),
+          ofJson({ prompt_id: "" }),
+          ofJson({ prompt_id: 0 }),
+          HttpClientRequest.bodyText(post, "stop"),
+          post
+        ]
+        assert.deepStrictEqual(
+          yield* Effect.forEach(stopping, (request) => interrupt(request)),
+          Array.makeBy(stopping.length, () => [200, "", "interrupted"] as const)
+        )
+        const named = yield* busyRunning
+        assert.deepStrictEqual(yield* textOf(postJson("/interrupt", { prompt_id: named })), [200, ""])
+        assert.strictEqual(yield* endedAs(named), "interrupted")
+
+        // Asked while nothing runs, an interrupt is forgotten as the next prompt
+        // starts, as in ComfyUI's `execute_async`.
+        yield* postJson("/interrupt", {})
+        const spared = yield* busyRunning
+        // Another prompt's id stops nothing, nor does one that is not a string.
+        // JSON that is not an object fails, as Python's `get` raises on it.
+        const sparing = [{ prompt_id: yield* ComfySchema.randomPromptId }, { prompt_id: 1 }, { prompt_id: [spared] }]
+        assert.deepStrictEqual(
+          yield* Effect.forEach(sparing, (body) => textOf(postJson("/interrupt", body))),
+          Array.makeBy(sparing.length, () => [200, ""] as const)
+        )
+        const failing = [[], null, "stop", 1, [{ prompt_id: spared }]]
+        assert.deepStrictEqual(
+          yield* Effect.forEach(failing, (body) => textOf(postJson("/interrupt", body))),
+          Array.makeBy(failing.length, () => serverError)
+        )
+        yield* fake.release
+        assert.strictEqual(yield* endedAs(spared), "succeeded")
+      }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
+  it.effect("forgets a WebSocket once it closes, and only that one, whichever has its client id", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const listed = (clientIds: string) =>
+        Stream.runHead(Stream.filter(fake.clients, (open) => Array.join(open, " ") === clientIds))
+      const first = yield* Scope.make()
+      yield* Scope.provide(greeted("?clientId=x"), first)
+      const { reader } = yield* greeted("?clientId=x")
+      yield* greeted("?clientId=y")
+      yield* listed("x x y")
+      yield* Scope.close(first, Exit.void)
+      yield* listed("x y")
+      // The socket that took over `x` still gets its prompts' messages.
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* postJson("/prompt", { prompt: plain("x"), prompt_id: promptId, client_id: "x" })
+      const message = yield* Stream.runHead(
+        Stream.filter(textMessages(reader), (text) => String.includes(promptId)(text))
+      )
+      assert.isTrue(Option.isSome(message))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("closes every WebSocket when told to, one whose client id a later socket took too", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const earlier = yield* greeted("?clientId=x")
+      const later = yield* greeted("?clientId=x")
+      yield* fake.dropSockets
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(earlier.reader)))))
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(later.reader)))))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("tells a client that reconnects while its prompt runs which node runs, with no prompt id", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const first = yield* greeted("?clientId=x")
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* postJson("/prompt", { prompt: scenario("Busy"), prompt_id: promptId, client_id: "x" })
+      yield* Stream.runHead(Stream.filter(messagesOf(first.reader), (message) => message.type === "executing"))
+      assert.deepStrictEqual(yield* firstMessages(yield* connect("?clientId=x"), 2), [
+        "status",
+        ["executing", { node: "3" }]
+      ])
+      // Another client is not told: the next message it gets is the queue's,
+      // as the prompt ends.
+      const other = yield* connect("?clientId=y")
+      yield* fake.release
+      yield* finished(promptId)
+      assert.deepStrictEqual(yield* firstMessages(other, 2), ["status", "status"])
+      // Nor is the prompt's client, once the prompt has ended.
+      const after = yield* connect("?clientId=x")
+      yield* postPrompt(plain("next"))
+      assert.deepStrictEqual(yield* firstMessages(after, 2), ["status", "status"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends of a prompt without a client id only its progress and interrupt, to every socket", () =>
+    Effect.gen(function* () {
+      const sockets = [yield* greeted("?clientId=a"), yield* greeted("?clientId=b")]
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* postJson("/prompt", { prompt: scenario("Interrupted"), prompt_id: promptId })
+      const seen = yield* Effect.forEach(sockets, (socket) =>
+        Stream.runCollect(
+          Stream.takeUntil(
+            Stream.filter(messagesOf(socket.reader), (message) => message.type !== "status"),
+            (message) => message.type === "execution_interrupted"
+          )
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(seen, (messages) => Array.map(messages, (message) => message.type)),
+        Array.makeBy(2, () => ["progress_state", "progress", "progress_state", "execution_interrupted"])
+      )
+      // A client that watches it still learns how it ended, from the history,
+      // which keeps the messages that were not sent.
+      assert.strictEqual(yield* endedAs(promptId), "interrupted")
+      assert.deepStrictEqual(yield* historyMessages(promptId), [
+        "execution_start",
+        "execution_cached",
+        "execution_interrupted"
+      ])
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("FakeComfy node classes and models", (it) => {
+  it.effect("lists every model folder it names, the checkpoints being those CheckpointLoaderSimple offers", () =>
+    Effect.gen(function* () {
+      const folders = yield* Schema.decodeUnknownEffect(Names)(yield* jsonAt("/models"))
+      assert.deepStrictEqual(folders, ["checkpoints", "loras", "vae"])
+      const checkpoints = yield* choicesAt("/object_info", "CheckpointLoaderSimple", "ckpt_name")
+      assert.deepStrictEqual(yield* Effect.forEach(folders, (folder) => answer(get(`/models/${folder}`))), [
+        { status: 200, body: checkpoints },
+        { status: 200, body: [] },
+        { status: 200, body: [] }
+      ])
+      // Not a folder, though an object has it.
+      assert.deepStrictEqual(
+        yield* Effect.forEach(["nope", "toString", "__proto__"], (folder) => statusAt(`/models/${folder}`)),
+        [404, 404, 404]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("offers LoadImage the images in its input folder, uploads included, as ComfyUI's INPUT_TYPES does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      // At the start, the samples' node classes as they are, with images that are there.
+      assert.deepStrictEqual(
+        yield* Schema.decodeUnknownEffect(NodeClasses)(yield* jsonAt("/object_info")),
+        Samples.objectInfo
+      )
+      assert.deepStrictEqual(
+        yield* Effect.forEach(["cat.png", "dog.png"], (name) => view(`${name}&type=input`)),
+        [200, 200]
+      )
+      const image = new Uint8Array([1, 2, 3])
+      yield* Effect.forEach(
+        [
+          { filename: "fixture.png" },
+          // Python sorts text by code point, so `Z` before `c`; and takes `JPG` for `jpg`.
+          { filename: "Zebra.JPG" },
+          { filename: "still.webp" },
+          // Not an image, by the text after the last `.`.
+          { filename: "notes.txt" },
+          { filename: "png.README" },
+          { filename: "png" },
+          { filename: "webp" },
+          // Not in the input folder itself.
+          { filename: "nested.png", subfolder: "sub" },
+          { filename: "elsewhere.png", type: "output" as const }
+        ],
+        (upload) => comfy("UploadImage", { image, ...upload }),
+        { discard: true }
+      )
+      const offered = ["Zebra.JPG", "cat.png", "dog.png", "fixture.png", "still.webp"]
+      assert.deepStrictEqual(yield* choicesAt("/object_info/LoadImage", "LoadImage", "image"), offered)
+      assert.deepStrictEqual(yield* choicesAt("/object_info", "LoadImage", "image"), offered)
+    }).pipe(Effect.scoped)
+  )
+})
+
 layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
   it.effect("lists each folder once, by its whole path from the user's folder", () =>
     Effect.gen(function* () {
@@ -571,6 +943,17 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
         assert.strictEqual(yield* statusAt("/userdata/workflows%2F..%2Fworkflows%2Ftxt2img.json"), 200)
         assert.strictEqual(yield* statusAt("/userdata/workflows%2F..%2F..%2Fother%2Fx.json"), 403)
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("decodes a user data path once more than the router, as ComfyUI does once more than aiohttp", () =>
+    Effect.gen(function* () {
+      // As recorded from ComfyUI: `%2541` is `%41` in `match_info`, then `A`.
+      assert.deepStrictEqual(yield* saveAt("workflows%2Fa%2541.json"), { status: 200, body: "workflows/aA.json" })
+      // `%252541` is `%2541`, then `%41`, which ComfyUI decodes no more.
+      assert.deepStrictEqual(yield* saveAt("workflows%2Fb%252541.json"), { status: 200, body: "workflows/b%41.json" })
+      assert.strictEqual(yield* statusAt("/userdata/workflows%2Fb%252541.json"), 200)
+      assert.strictEqual(yield* statusAt("/userdata/workflows%2FbA.json"), 404)
+    }).pipe(Effect.scoped)
   )
 
   it.effect("lists any user data folder at /v2/userdata, folders first, then by name, as ComfyUI does", () =>

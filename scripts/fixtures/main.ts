@@ -11,27 +11,11 @@
  * what ComfyUI sends cannot go unnoticed.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import {
-  Array,
-  Bytes,
-  Config,
-  Console,
-  Effect,
-  Equivalence,
-  FileSystem,
-  HashMap,
-  Layer,
-  Logger,
-  Option,
-  Order,
-  Path,
-  Result,
-  Schema,
-  String
-} from "effect"
+import { Array, Config, Effect, HashMap, Layer, Logger, type Option, Path, Result, String } from "effect"
 import { Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
-import { root, signature, Transcript } from "../../packages/effect-comfy/test/recorded/Recording.ts"
+import { root } from "../../packages/effect-comfy/test/recorded/Recording.ts"
+import { compare, filesIn } from "./Check.ts"
 import * as DevTools from "./DevTools.ts"
 import * as Editor from "./Editor.ts"
 import { record } from "./Record.ts"
@@ -92,82 +76,6 @@ const recorder = (options: {
       )
     })
   )
-
-/** The recording differs from the one it replaced. */
-class RecordingChanged extends Schema.TaggedError<RecordingChanged, { readonly brand: unique symbol }>()(
-  "RecordingChanged",
-  {
-    /** Each file that changed, and how (`http.json: other bytes`). */
-    changes: Schema.Array(Schema.String)
-  }
-) {
-  override get message() {
-    return `${this.changes.length} files changed`
-  }
-}
-
-const decodeTranscript = Schema.decodeEffect(Schema.fromJsonString(Transcript))
-const sameSignature = Array.makeEquivalence(Equivalence.String)
-
-// The files under `dir`, by their path in it, with their contents.
-const filesIn = Effect.fnUntraced(function* (dir: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  if (!(yield* fs.exists(dir))) {
-    return HashMap.empty<string, Uint8Array>()
-  }
-  const names = yield* fs.readDirectory(dir, { recursive: true })
-  const files = yield* Effect.filter(names, (name) =>
-    Effect.map(fs.stat(path.join(dir, name)), (info) => info.type === "File")
-  )
-  return HashMap.fromIterable(
-    yield* Effect.forEach(files, (name) =>
-      Effect.map(fs.readFile(path.join(dir, name)), (bytes) => [name, bytes] as const)
-    )
-  )
-})
-
-// How one file of the new recording differs from the one it replaced:
-// byte for byte, except a transcript, whose timing differs between runs and
-// which is compared by its signature.
-const fileChange = Effect.fnUntraced(function* (
-  name: string,
-  before: Option.Option<Uint8Array>,
-  after: Option.Option<Uint8Array>
-) {
-  if (Option.isNone(before)) {
-    return Option.some(`${name}: new`)
-  }
-  if (Option.isNone(after)) {
-    return Option.some(`${name}: no longer recorded`)
-  }
-  if (!String.startsWith("transcripts/")(name)) {
-    return Bytes.Equivalence(before.value, after.value) ? Option.none() : Option.some(`${name}: other bytes`)
-  }
-  const text = new TextDecoder()
-  const [old, recorded] = yield* Effect.all([
-    decodeTranscript(text.decode(before.value)),
-    decodeTranscript(text.decode(after.value))
-  ])
-  return sameSignature(signature(old.frames), signature(recorded.frames))
-    ? Option.none()
-    : Option.some(`${name}: other messages`)
-})
-
-// What changed in the recording at `dir` since `before`, the files it had
-// when the run started: in CI's fresh checkout, the committed recording.
-const compare = Effect.fnUntraced(function* (dir: string, before: HashMap.HashMap<string, Uint8Array>) {
-  const after = yield* filesIn(dir)
-  const names = Array.sort(Array.dedupe([...HashMap.keys(before), ...HashMap.keys(after)]), Order.String)
-  const changed = Array.getSomes(
-    yield* Effect.forEach(names, (name) => fileChange(name, HashMap.get(before, name), HashMap.get(after, name)))
-  )
-  if (Array.isReadonlyArrayNonEmpty(changed)) {
-    yield* Console.error(`The recording differs from the one it replaced:\n${Array.join(changed, "\n")}`)
-    return yield* new RecordingChanged({ changes: changed })
-  }
-  return yield* Console.log("The recording matches the one it replaced.")
-})
 
 const fixtures = Command.make(
   "fixtures",

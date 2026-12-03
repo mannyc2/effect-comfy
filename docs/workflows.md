@@ -112,7 +112,9 @@ model and image files, so the raw response changes whenever someone adds a model
 | `DELETE /userdata/{file}`                 | 204, or 404                                                                  |
 
 - `{file}` is one path segment, so `workflows/a.json` is sent as `workflows%2Fa.json`. The server
-  unquotes it and refuses paths outside the user's folder. A literal `%` must be sent as `%25`.
+  unquotes it, then once more when it still holds a `%` (`user_manager.py`), and refuses paths
+  outside the user's folder. A literal `%` must be sent as `%2525`: sent as `%25`, `a%41.json` is
+  saved as `aA.json`.
 - The user is `default` unless the server runs with `--multi-user`; then the `comfy-user` header
   names a user id from `POST /users`. An unknown user is a 403 on `/v2/userdata` and an
   unhandled error (500) elsewhere **(inferred)**.

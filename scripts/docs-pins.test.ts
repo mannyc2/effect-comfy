@@ -1,7 +1,7 @@
 /**
- * The versions the docs name, checked against the ones the package files pin,
- * so a bump that forgets a doc fails the gate instead of misleading the next
- * reader.
+ * The versions the docs and CI name, checked against the ones the package
+ * files pin, so a bump that forgets a doc fails the gate instead of
+ * misleading the next reader.
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
@@ -42,12 +42,20 @@ layer(NodeServices.layer)("docs", (it) => {
     Effect.gen(function* () {
       const root = yield* manifest("package.json")
       const library = yield* manifest("packages/effect-comfy/package.json")
+      const cli = yield* manifest("apps/cli/package.json")
       const pins = root.devDependencies ?? {}
       const effect = Record.get(pins, "effect")
       assert.isTrue(Option.isSome(effect))
       const bun = String.replace("bun@", "")(root.packageManager ?? "")
       const node = String.replace(">=", "")(root.engines?.node ?? "")
       const peer = String.replace("^", "")(library.peerDependencies?.["effect"] ?? "")
+      assert.isDefined(root.engines?.node, "engines.node in package.json")
+      assert.strictEqual(
+        library.engines?.node,
+        root.engines?.node,
+        "engines.node in packages/effect-comfy/package.json"
+      )
+      assert.strictEqual(cli.engines?.node, root.engines?.node, "engines.node in apps/cli/package.json")
 
       // AGENTS.md's stack table: each backticked tool against its pin.
       const agents = yield* read("AGENTS.md")
@@ -86,6 +94,9 @@ layer(NodeServices.layer)("docs", (it) => {
       const readme = yield* read("README.md")
       assert.include(readme, `Bun](https://bun.sh) ${bun} or newer`)
       assert.include(readme, `Node ${String.replace(/\.0$/, "")(node)} or newer`)
+      // CI runs the tests on the oldest Node the packages support.
+      assert.include(yield* read(".github/workflows/ci.yml"), `node-version: ${node}\n`)
+      assert.include(agents, `on Node ${node}, the oldest`)
     })
   )
 })

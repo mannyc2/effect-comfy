@@ -61,7 +61,7 @@ Requires [Bun](https://bun.sh) 1.4.5 or newer and Node 22.19 or newer.
 
 ```sh
 bun install     # also patches TypeScript and oxlint with the Effect language service
-bun run check   # typecheck, lint, test, build, across every package
+bun run check   # typecheck, lint, test, build, across every package, then check the packed packages
 ```
 
 Effect's source, at the version this package pins, is vendored in `repos/effect` (a squashed

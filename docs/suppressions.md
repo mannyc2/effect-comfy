@@ -14,7 +14,6 @@ The list should only shrink.
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
 - `packages/effect-comfy/src/mcp/RpcMcp.ts`, `oxlint-disable effecttsgo/any-unknown-in-error-context`: erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema
-- `packages/effect-comfy/src/testing/FakeComfy.ts`, `oxlint-disable-next-line effecttsgo/global-json`: the fixtures are plain values this file controls, so stringifying cannot throw
 - `packages/effect-comfy/src/workflow/Template.ts`, `oxlint-disable-next-line no-underscore-dangle`: ComfyUI's own field name
 - `packages/effect-comfy/test/FakeComfyNode.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes

@@ -1,12 +1,13 @@
 /**
  * The fake ComfyUI on Node's HTTP server, listening on a free port, with
- * Node's WebSocket for the tests' own clients, which send headers.
+ * Node's WebSocket for the tests' own clients, which send headers, and
+ * `fetch` for their HTTP.
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes Node's createServer
 import { createServer } from "node:http"
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
-import { HttpClient, HttpClientError, HttpRouter } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientError, HttpRouter } from "effect/http"
 import { ComfyConnection, ComfyHost } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 
@@ -15,7 +16,10 @@ const NodeServer = Layer.merge(
   NodeSocket.layerWebSocketConstructor
 )
 
-export const FakeComfyNode = FakeComfy.layer.pipe(Layer.provideMerge(NodeServer))
+export const FakeComfyNode = FakeComfy.layer.pipe(
+  Layer.provideMerge(NodeServer),
+  Layer.provideMerge(FetchHttpClient.layer)
+)
 
 /** Where the unreachable ComfyUI is, as only its host knows. */
 export const refusedAddress = "10.1.2.3:8188"

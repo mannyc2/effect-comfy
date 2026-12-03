@@ -24,8 +24,9 @@ built on Effect 4 and published to npm as a single ESM package.
 | Bun                               | 1.4.5             | Package manager and script runner                             |
 
 Node: the published packages support Node `>=22.19`. Development uses Bun; tsc, oxlint and vitest
-still run on Node underneath, and CI uses Node 24 (`.nvmrc`) so `npm publish` can use trusted
-publishing.
+still run on Node underneath, and CI's `check` uses Node 24 (`.nvmrc`) so `npm publish` can use
+trusted publishing. CI's `node-22` job runs the tests and `check:dist` on Node 22.19.0, the oldest
+the packages support.
 
 ## Commands
 
@@ -37,7 +38,8 @@ bun run lint           # oxlint (type-aware, Effect rules) + oxfmt --check
 bun run fix            # autofix lint + format
 bun run test           # vitest, JSDoc examples included (not `bun test`, which is Bun's own runner)
 bun run build          # emit each package's dist/ from its src/
-bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
+bun run check:dist     # pack the published packages, then import and type-check them as a user would
+bun run check          # typecheck + lint + test + build + check:dist (CI's gate; the hook runs the first three)
 bun run fixtures:update # record a clean ComfyUI in Docker into test/fixtures/comfyui (docs/fixtures.md)
 ```
 
@@ -78,6 +80,8 @@ examples/            runnable examples for library users, each tested against Fa
 docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, fixtures.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
+  check-dist.ts      `bun run check:dist`: the built packages as npm users get them
+  publish.ts         how `alchemy.run.ts` publishes each package, and in what order
   comfyui/           Dockerfile and compose.yaml: a clean, pinned ComfyUI and headless Chrome
   fixtures/          the recorder behind `bun run fixtures:update`
   docs-pins.test.ts  fails when a doc names a version the package files do not pin
@@ -240,12 +244,14 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 
 1. Bump the version in a PR:
    `npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy --workspace apps/cli`.
-   Published packages share one version; bump them together.
+   Published packages share one version; bump them together. Set the same version in
+   `apps/cli/src/internal/version.ts`, which `comfy --version` prints; a test fails until you do.
 2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
    It runs `bun run check`, then `alchemy.run.ts`: every workspace package that is not `private` is
    packed with `bun pm pack` (which turns `workspace:*` into real versions) and published with
-   `npm publish` (skipped if npm already has that version), then the `v<version>` tag (the
-   `effect-comfy` version) and GitHub Release with generated notes.
+   `npm publish` (skipped if npm already has that version), each after the packages it depends
+   on (`scripts/publish.ts`), then the `v<version>` tag (the `effect-comfy` version) and GitHub
+   Release with generated notes.
 3. `bun run release:plan` previews the stack locally without changing anything.
 
 npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets. Each
