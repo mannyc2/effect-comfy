@@ -1,8 +1,8 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Queue, Schema, String } from "effect"
-import { McpProtocol, McpTest } from "effect/ai"
+import { type McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
-import { ComfyRpcs } from "../../src/index.ts"
+import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcMcp } from "../../src/mcp/index.ts"
 import {
   authorization,
@@ -19,6 +19,17 @@ import {
 } from "../ComfyRpcEnv.ts"
 
 const both = ["GetSystemStats", "QueuePrompt"] as const
+
+// The text of a tool result's one content block.
+const textOf = (result: McpSchema.CallToolResult) =>
+  Effect.map(
+    Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ text: Schema.String })]))(result.content),
+    ([{ text }]) => text
+  )
+
+const parseValidationError = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(ComfyError.PromptValidationError))
+)
 
 const guardedTools = (headers: { readonly authorization?: string }) =>
   McpTest.makeClient(
@@ -65,6 +76,10 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       assert.deepStrictEqual(ok.structuredContent, { promptId: generatedId, number: 0 })
       const failed = yield* session.callTool({ name: "QueuePrompt", arguments: { workflow: badWorkflow } })
       assert.isTrue(failed.isError)
+      // The whole error, not only its message: the agent needs the node errors to fix the workflow.
+      const error = yield* parseValidationError(yield* textOf(failed))
+      assert.strictEqual(error.errorType, "prompt_outputs_failed_validation")
+      assert.deepInclude(error.nodeErrors["9"], { class_type: "BadNode" })
     }).pipe(Effect.scoped)
   )
 

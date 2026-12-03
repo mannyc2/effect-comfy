@@ -98,6 +98,10 @@ const toTool = (procedure: Procedure) =>
         ? Schema.Struct({ value: procedure.success })
         : procedure.success,
     failure: procedure.error,
+    // In "error" mode, McpServer sends an error's message alone when it has
+    // one, which leaves out what the agent needs to act on it: ComfyUI's node
+    // errors, the node that raised, the status and body of a refused request.
+    failureMode: "return",
     dependencies: [McpSchema.McpRequestContext]
   }).annotateMerge(procedure.annotations)
 

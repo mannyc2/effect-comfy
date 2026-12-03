@@ -19,7 +19,7 @@
  * - The tool runs the template to the end, sends each event as an MCP
  *   progress notification (when the caller asked for progress), and returns
  *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
- *   error becomes an `isError` tool result.
+ *   error becomes an `isError` tool result carrying the encoded error.
  *
  * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
  * characters, two templates with one name, or a name in `reserved` fail the
@@ -198,6 +198,8 @@ export const layer = <RH = never>(
           parameters: Record.isEmptyRecord(inputs) ? Tool.EmptyParams : Schema.Struct(inputs),
           success: Success,
           failure: Failure,
+          // The whole error, as `RpcMcp` sends it, not only its message.
+          failureMode: "return",
           dependencies: [McpSchema.McpRequestContext]
         })
           .annotate(Tool.Readonly, false)

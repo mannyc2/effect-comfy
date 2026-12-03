@@ -1,7 +1,7 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Ref, Schema } from "effect"
-import { McpProtocol, McpTest } from "effect/ai"
-import { ComfyClient, ComfySchema } from "../../src/index.ts"
+import { Array, Effect, Layer, Option, Record, Ref, Schema } from "effect"
+import { type McpSchema, McpProtocol, McpTest } from "effect/ai"
+import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { ApiWorkflow } from "../../src/workflow/index.ts"
@@ -34,6 +34,17 @@ const queuedInputs = (node: string) =>
     )
     return prompt[node]?.inputs ?? {}
   })
+
+// The text of a tool result's one content block.
+const textOf = (result: McpSchema.CallToolResult) =>
+  Effect.map(
+    Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ text: Schema.String })]))(result.content),
+    ([{ text }]) => text
+  )
+
+const parseWorkflowNotFound = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(ComfyError.WorkflowNotFound))
+)
 
 layer(Env)("TemplateTools names", (it) => {
   it.effect("says which name is empty: a reserved one, or a template's, by its source", () =>
@@ -83,6 +94,19 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.notStrictEqual(result.isError, true)
       assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("returns a declared error as an error result carrying the whole error", () =>
+    Effect.gen(function* () {
+      const saved = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
+      const session = yield* connect([{ name: "saved", source: saved }], [])
+      // Deleted in the editor while the MCP server runs.
+      yield* Ref.update((yield* FakeComfy.Fake).files, (files) => Record.remove(files, "workflows/txt2img.json"))
+      const result = yield* session.callTool({ name: "saved", arguments: {} })
+      assert.isTrue(result.isError)
+      const error = yield* parseWorkflowNotFound(yield* textOf(result))
+      assert.strictEqual(error.path, "txt2img.json")
     }).pipe(Effect.scoped)
   )
 })
