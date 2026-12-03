@@ -482,8 +482,10 @@ const workflow = Graph.build((graph) => {
   does the former and that is its main weakness. A value input also takes an output of its type,
   for a value another node computes.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph.build`
-  sends the default, as the editor would. A combo's default is its first option unless the server
-  names one. A value shown as a socket (`forceInput`) has no default.
+  sends the default, as the editor would. A combo's default is the one the server names, or its
+  first option when that is unset or empty (`""`, `0`), as in the editor. A default that is not
+  one of the options is none: the server refuses a value not in the list, so the input must be
+  given. A value shown as a socket (`forceInput`) has no default.
 - **Escape hatch.** `graph.node("Any Class", inputs)` adds a node without generated types and
   returns `.output(slot)`, for a class the generated file doesn't know yet.
 - **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words

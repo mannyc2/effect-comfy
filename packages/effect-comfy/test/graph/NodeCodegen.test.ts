@@ -46,6 +46,14 @@ const exportedClass = (exports: Readonly<Record<string, unknown>>, name: string)
     (node) => node.classType
   )
 
+// A required choice input.
+const choice = (name: string, options: ReadonlyArray<string | number>, initial?: string | number) => ({
+  name,
+  required: true,
+  forceInput: false,
+  spec: NodeSpec.InputSpec.cases.Combo.make({ options, default: initial, control: false })
+})
+
 // The module for a class whose outputs, all images, have these names.
 const outputsOf = (names: ReadonlyArray<string>) =>
   NodeCodegen.generate({
@@ -139,6 +147,27 @@ describe("NodeCodegen", () => {
     ["MASK", "MASK"]
   ]`
     )
+  })
+
+  it("starts a choice where the editor does, and gives none whose default is not a choice", () => {
+    const { source } = NodeCodegen.generate({
+      Pick: spec("Pick", {
+        inputs: [
+          // `Graph.combo(["a", "b"], { default: "c" })` does not compile, and the server refuses "c".
+          choice("stale", ["a", "b"], "c"),
+          choice("number", [1, 2], "1"),
+          // The editor skips an empty default (`if (inputSpec.default)`) and starts at the first choice.
+          choice("empty", ["a", ""], ""),
+          choice("zero", [1, 0], 0),
+          choice("unset", ["a", "b"])
+        ]
+      })
+    })
+    assert.include(source, 'stale: Graph.combo(["a", "b"]),')
+    assert.include(source, "number: Graph.combo([1, 2]),")
+    assert.include(source, 'empty: Graph.combo(["a", ""], { default: "a" }),')
+    assert.include(source, "zero: Graph.combo([1, 0], { default: 1 }),")
+    assert.include(source, 'unset: Graph.combo(["a", "b"], { default: "a" })')
   })
 
   it("gives each repeated output a name no other output has", () => {

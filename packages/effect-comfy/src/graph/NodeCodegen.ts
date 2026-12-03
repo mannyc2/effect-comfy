@@ -28,7 +28,7 @@
  */
 import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
-import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
+import { type Choice, InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Writing
@@ -133,10 +133,21 @@ const documented = (text: string | undefined, fragment: Fragment): Fragment =>
 const looksLikeFile = (choice: string | number): boolean =>
   Predicate.isString(choice) && (/\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice) || /[/\\]/.test(choice))
 
-const isFileList = (combo: Extract<InputSpec, { readonly _tag: "Combo" }>): boolean =>
+type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
+
+const isFileList = (combo: ComboSpec): boolean =>
   combo.upload !== undefined ||
   !Array.isReadonlyArrayNonEmpty(combo.options) ||
   Array.some(combo.options, (choice) => looksLikeFile(choice))
+
+// The choice the editor starts a combo at: its default, unless that is empty
+// (`""` or `0`), which the editor skips for the first choice. A default that is
+// not one of the choices is none: the server refuses a value not in the list,
+// and `Graph.combo` would not compile with it, so `build` asks for a choice.
+const startingChoice = (combo: ComboSpec): Choice | undefined => {
+  const start = Predicate.isTruthy(combo.default) ? combo.default : combo.options[0]
+  return start !== undefined && Array.contains(combo.options, start) ? start : undefined
+}
 
 // A whole number past 2^53 is written as the exact value it holds. The
 // shortest text that reads back as it, which is what `literal` writes, has
@@ -207,8 +218,7 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
               Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
-            // The editor starts a choice at its default, or else at the first choice.
-            ...optionsArgument([["default", fallback(combo.default ?? combo.options[0])]])
+            ...optionsArgument([["default", fallback(startingChoice(combo))]])
           ]),
     Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
     Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
