@@ -185,6 +185,32 @@ describe("Template.make", () => {
     })
   )
 
+  // ComfyUI runs each output node that misses no required link, on itself or
+  // on a node it reads from, reports the others when the workflow is queued,
+  // and refuses the workflow only when every output node misses one.
+  it.effect("refuses a required link left out only when every output node misses one", () =>
+    Effect.gen(function* () {
+      const workflow = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "whole" } },
+        "3": { class_type: "ImageScaleBy", inputs: { upscale_method: "area", scale_by: 2 } },
+        "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "scaled" } }
+      }
+      const template = yield* make(workflow)
+      assert.deepStrictEqual(
+        Array.map(template.outputs, ({ node }) => node),
+        ["2", "4"]
+      )
+      const problems = yield* problemsOf(
+        make({ ...workflow, "2": { class_type: "SaveImage", inputs: { filename_prefix: "whole" } } })
+      )
+      assert.deepStrictEqual(problems, [
+        { _tag: "MissingInput", node: "2", classType: "SaveImage", input: "images" },
+        { _tag: "MissingInput", node: "3", classType: "ImageScaleBy", input: "image" }
+      ])
+    })
+  )
+
   it.effect("recognizes the editor's format, as EditorWorkflow does, also without links", () =>
     Effect.gen(function* () {
       for (const workflow of [{ nodes: [], links: [], version: 0.4 }, { nodes: [] }]) {

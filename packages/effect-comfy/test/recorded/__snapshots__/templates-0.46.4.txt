@@ -1,6 +1,6 @@
 ComfyUI 0.46.4: 706 templates
-read: 650
-refused: 10
+read: 651
+refused: 9
 not converted: 46
 
 3d_hunyuan3d-v2.1: seeds KSampler.seed
@@ -314,7 +314,7 @@ api_topaz_image_enhance_wonder3_5: seeds none; not settable ImageCompare.compare
 api_topaz_image_enhance_wonder4: seeds none; not settable ImageCompare.compare_view
 api_topaz_starlight_precise25: seeds none
 api_topaz_video_enhance: seeds none
-api_tripo3_0_image_to_model: refused: MissingInput Preview3DAdvanced.viewport_state
+api_tripo3_0_image_to_model: seeds none
 api_tripo3_0_text_to_model: seeds none
 api_tripo3_1_image_to_model: seeds none; not settable Save3DAdvanced.viewport_state
 api_tripo3_1_multiview_to_model: seeds none

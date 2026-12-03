@@ -262,9 +262,11 @@ const MAX_LISTED_CHOICES = 10
  *   class does not have; `outputs` is how many it has.
  * - `MissingInput`: a required input that takes no value a template can set
  *   is missing: a link, or a widget only the editor fills, such as a 3D
- *   viewer's state (`NodeSpec` reads both as links). It is reported on the
- *   nodes ComfyUI runs, the output nodes and every node they read from;
- *   ComfyUI never runs another node, so it does not check one.
+ *   viewer's state (`NodeSpec` reads both as links). ComfyUI runs each output
+ *   node that is complete, missing none of these on itself or on a node it
+ *   reads from, and reports the rest when the workflow is queued. So these
+ *   are reported only when no output node is complete, on every output node
+ *   and every node one reads from; ComfyUI never runs another node.
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownName`: a name matches no input; `closest` holds the names nearest
  *   to it.
@@ -758,9 +760,12 @@ const parametersOf = (
 
 // What ComfyUI would refuse in a workflow's links: lists that are no link,
 // links to a node or an output that is not there, loops, and required inputs
-// read as links that the workflow leaves out. ComfyUI checks the last only on
-// the nodes it runs, the output nodes and every node they read from: a node
-// beside them, linked to nothing, never runs.
+// read as links that the workflow leaves out. ComfyUI checks each output node
+// with the nodes it reads from: it runs the outputs that pass and reports the
+// others in its answer, and refuses the workflow only when none passes. So a
+// required link left out is reported only when no output node is complete,
+// that is, when each misses one, on itself or on a node it reads from. A node
+// that no output node reads from never runs, and is not checked.
 const linkProblemsOf = (
   nodes: Readonly<Record<string, ApiNode>>,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
@@ -771,11 +776,26 @@ const linkProblemsOf = (
     Option.flatMap(Record.get(nodes, node), (apiNode) =>
       Option.map(Record.get(specs, apiNode.class_type), (spec) => ({ apiNode, spec }))
     )
-  const running = HashSet.fromIterable(
-    ApiGraph.upstream(
-      links.graph,
-      Array.map(outputs, ({ node }) => node)
-    )
+  const ends = Array.map(outputs, ({ node }) => node)
+  const running = HashSet.fromIterable(ApiGraph.upstream(links.graph, ends))
+  const missingInputs = Array.flatMap(Record.keys(nodes), (node) =>
+    HashSet.has(running, node)
+      ? Option.match(classOf(node), {
+          onNone: () => [],
+          onSome: ({ apiNode, spec }) =>
+            Array.filterMap(slotsOf(spec.inputs, apiNode.inputs), (slot) =>
+              slot.required && NodeSpec.InputSpec.guards.Link(slot.spec) && !Record.has(apiNode.inputs, slot.name)
+                ? Result.succeed(
+                    Problem.cases.MissingInput.make({ node, classType: apiNode.class_type, input: slot.name })
+                  )
+                : Result.failVoid
+            )
+        })
+      : []
+  )
+  const incomplete = HashSet.fromIterable(Array.map(missingInputs, ({ node }) => node))
+  const someComplete = Array.some(ends, (end) =>
+    Array.every(ApiGraph.upstream(links.graph, [end]), (node) => !HashSet.has(incomplete, node))
   )
   return [
     ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
@@ -795,21 +815,7 @@ const linkProblemsOf = (
               )
       })
     ),
-    ...Array.flatMap(Record.keys(nodes), (node) =>
-      HashSet.has(running, node)
-        ? Option.match(classOf(node), {
-            onNone: () => [],
-            onSome: ({ apiNode, spec }) =>
-              Array.filterMap(slotsOf(spec.inputs, apiNode.inputs), (slot) =>
-                slot.required && NodeSpec.InputSpec.guards.Link(slot.spec) && !Record.has(apiNode.inputs, slot.name)
-                  ? Result.succeed(
-                      Problem.cases.MissingInput.make({ node, classType: apiNode.class_type, input: slot.name })
-                    )
-                  : Result.failVoid
-              )
-          })
-        : []
-    ),
+    ...(someComplete ? [] : missingInputs),
     ...Array.map(ApiGraph.loops(links.graph), (loop) => Problem.cases.Loop.make({ nodes: loop }))
   ]
 }
@@ -890,10 +896,14 @@ export interface MakeOptions {
  * fail their input's checks (such as a model file the server does not have,
  * or a DynamicCombo key none of its options has), lists that are no link,
  * links to nodes the workflow does not have or to outputs their class does
- * not have, required links left out on a node ComfyUI runs, nodes that feed
- * each other in a loop, and settings that name no
+ * not have, nodes that feed each other in a loop, and settings that name no
  * input, a connected input, or an input another name already means. It does
  * not check that a link's output has the type its input takes.
+ *
+ * A required link left out fails it only when every output node misses one,
+ * on itself or on a node it reads from. ComfyUI runs the output nodes that
+ * miss none and reports the rest when the workflow is queued, so `outputs`
+ * lists every output node, complete or not.
  *
  * **Example** (Listing a workflow's parameters and output nodes)
  *
