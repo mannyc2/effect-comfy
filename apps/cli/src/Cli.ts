@@ -11,9 +11,10 @@
  *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
  *   template, checking every value against the server first; `--params`
  *   lists what can be set.
- * - `comfy mcp [templates...]`: the procedures in `tools` as an MCP server
- *   over stdio, plus one tool per workflow given (as `run` takes them),
- *   named after its file.
+ * - `comfy mcp [--readonly] [templates...]`: the procedures in `tools` as an
+ *   MCP server over stdio, plus one tool per workflow given (as `run` takes
+ *   them), named after its file. With `--readonly`, exposes only the
+ *   `Tool.Readonly` procedures and refuses workflow templates.
  * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket,
  *   bounding each message with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`
  *   (default 32 MiB).
@@ -53,7 +54,7 @@ import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
-import { mcp } from "./commands/mcp.ts"
+import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { comfyEndpoint, hostEndpoint } from "./internal/config.ts"
@@ -185,6 +186,7 @@ export type Failure<E> =
   | E
   | CliError.CliError
   | Config.ConfigError
+  | Mcp.ReadonlyTemplates
   | Serve.MissingToken
   | UnsafeOutputPath
   | Cause.IllegalArgumentError
@@ -236,7 +238,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.withSubcommands([
       ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
       Command.provide(runCommand, options.client),
-      Command.provide(mcp({ version: options.version, tools }), options.client),
+      Mcp.mcp({ version: options.version, tools, client }),
       Command.provide(Serve.serve(options.server), options.connection),
       codegen(client),
       convert(client)

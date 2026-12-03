@@ -36,6 +36,7 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { NodeCodegen } from "effect-comfy/graph"
 import { ApiWorkflow, EditorWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
+import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
@@ -86,10 +87,26 @@ const toJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 const ToolsListed = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.Literal(2),
-    result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })) })
+    result: Schema.Struct({
+      tools: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          annotations: Schema.optional(Schema.Struct({ readOnlyHint: Schema.optional(Schema.Boolean) }))
+        })
+      )
+    })
   })
 )
 const decodeToolsListed = Schema.decodeUnknownOption(ToolsListed)
+
+const decodeRpcError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Literal(2),
+      error: Schema.Struct({ code: Schema.Int, message: Schema.String })
+    })
+  )
+)
 
 /** Writes files in a temporary directory, which also takes the outputs. */
 const writeFiles = Effect.fnUntraced(function* (files: Record<string, string | Uint8Array>) {
@@ -774,6 +791,50 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 12)
       // Seeds the call leaves out are drawn anew.
       assert.notStrictEqual((yield* queuedInputs("3"))["seed"], 156680208700286)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("mcp --readonly serves only the read-only tools and refuses non-readonly calls", () =>
+    Effect.gen(function* () {
+      const listed = yield* mcpAnswer(["mcp", "--readonly"], { jsonrpc: "2.0", id: 2, method: "tools/list" })
+      const tools = Option.map(decodeToolsListed(listed), (message) => message.result.tools)
+      assert.deepStrictEqual(
+        Option.map(tools, (all) => Array.map(all, (tool) => tool.name)),
+        Option.some([
+          "GetSystemStats",
+          "GetObjectInfo",
+          "ListModelFolders",
+          "ListModels",
+          "ListEmbeddings",
+          "GetQueue",
+          "GetHistory",
+          "WatchPrompt",
+          "DescribeTemplate",
+          "ListWorkflows",
+          "GetWorkflow",
+          "ListTemplates"
+        ])
+      )
+      assert.isTrue(Option.exists(tools, (all) => Array.every(all, (tool) => tool.annotations?.readOnlyHint === true)))
+      for (const params of [
+        { name: "Run", arguments: { workflow: Samples.txt2img } },
+        { name: "ClearQueue", arguments: {} }
+      ]) {
+        const answer = yield* mcpAnswer(["mcp", "--readonly"], { jsonrpc: "2.0", id: 2, method: "tools/call", params })
+        assert.isTrue(Option.isSome(decodeRpcError(answer)))
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("mcp --readonly refuses workflow templates without reading files or connecting", () =>
+    Effect.gen(function* () {
+      const error = yield* configured(["mcp", "--readonly", "draw.json"]).pipe(
+        withConfig({ COMFY_HOST_URL: "not a url" }),
+        Effect.flip
+      )
+      assert.instanceOf(error, ReadonlyTemplates)
+      assert.strictEqual(error[Runtime.errorReported], false)
+      assert.isTrue(Array.some(yield* stderrLines, (line) => String.includes(readonlyTemplates)(line)))
     }).pipe(Effect.scoped)
   )
 })
