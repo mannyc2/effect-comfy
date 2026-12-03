@@ -616,14 +616,22 @@ It needs `NodeSpec`s for every class in the file, and:
    (`SubgraphNode.getInnerNodes` ignores the mode), while its consumers read past it. A subgraph
    that contains itself is refused, as the editor fails to queue it.
 6. **Values.** Wrap list values as `{ "__value__": [...] }`. Titles go to `_meta.title`, falling
-   back to the class's display name.
+   back to the class's display name. A `dynamicPrompts` string goes as the editor's
+   `processDynamicPrompt` makes it: comments (`//` to the end of the line, `/* */`) dropped, a
+   `{a}` of one option replaced by it, and `\{`, `\}`, `\|` unescaped. A `filename_prefix` goes as
+   saved, except on the classes the editor fills patterns in for (`saveImageExtraOutput.ts`:
+   SaveImage, SaveVideo, SaveAudio and the other save classes), where `%date:…%` and
+   `%Node.widget%` are refused; ComfyUI fills in `%year%`, `%width%` and the like itself.
 
 Not supported in the first version, each reported by name:
 
 - legacy group nodes (`extra.groupNodes`): the editor converts them to subgraphs on load, so
   opening and saving the workflow fixes it;
-- values the editor computes at queue time: `{a|b}` choices in `dynamicPrompts` strings,
-  `%date%` in `filename_prefix`, Load3D's render of its 3D viewer, and WebcamCapture's picture.
+- values the editor computes at queue time: a `{a|b}` choice in a `dynamicPrompts` string, which
+  it makes at random, `%date:…%` (the time) and `%Node.widget%` (another node's widget value)
+  patterns in a save class's `filename_prefix`, Load3D's render of its 3D viewer, and
+  WebcamCapture's picture. A `%Node.widget%` pattern is refused whether or not a node goes by that
+  name, since the editor gives nodes titles a workflow does not save.
 
 **Virtual node handlers.** A handler says how one editor-only class resolves: which input an output
 reads from, or that the node disappears. The handlers are a `Context.Reference` with the built-ins

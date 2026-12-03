@@ -51,16 +51,19 @@
  *   graph, but queues the inside of one nested in a subgraph, as if active,
  *   while its consumers still read past it.
  * - **Values.** A list value is sent as `{ "__value__": [...] }`, so ComfyUI
- *   does not read it as a link. `_meta.title` is the node's title, or its
+ *   does not read it as a link. A dynamic prompt is sent as the editor sends
+ *   it: without its comments, a `{a}` of one option replaced by it, and
+ *   `\{`, `\}` and `\|` unescaped. `_meta.title` is the node's title, or its
  *   class's display name.
  *
  * It refuses what it cannot convert faithfully, listing every case in one
  * `ConversionFailed`: legacy group nodes, a subgraph that contains itself
  * (which the editor cannot queue either), classes the server does not have,
  * widget values that do not fit the class, and values the editor makes at
- * queue time (`{a|b}` choices and comments in dynamic prompts,
- * `%date%`-style patterns in `filename_prefix`, Load3D's render of its 3D
- * viewer, WebcamCapture's picture).
+ * queue time (a `{a|b}` choice in a dynamic prompt, which it makes at
+ * random, a `%date:…%` or `%Node.widget%` pattern in the `filename_prefix`
+ * of a class it fills them in for, such as SaveImage, Load3D's render of its
+ * 3D viewer, WebcamCapture's picture).
  *
  * @since 0.0.0
  */
@@ -1602,23 +1605,134 @@ const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.R
 // A list would read as a link; ComfyUI unwraps `__value__`.
 const wrapList = (value: unknown): unknown => (Array.isArray(value) ? { __value__: value } : value)
 
-const choicesOrComments = /\{[^{}]*\|[^{}]*\}|\/\/|\/\*/
-const replacements = /%[^%]+%/
+const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
+const escapes = /\\([{}|])/g
 
-// Why the editor would rewrite this value when it queues the workflow.
-const queueTimeReason = (slot: NodeSpec.InputSlot, value: unknown): Option.Option<string> => {
-  if (!Predicate.isString(value)) {
-    return Option.none()
-  }
-  if (NodeSpec.InputSpec.guards.String(slot.spec) && slot.spec.dynamicPrompts && choicesOrComments.test(value)) {
-    return Option.some(
-      "the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send"
+// The text the editor sends for a dynamic prompt (`processDynamicPrompt` in
+// ComfyUI_frontend 1.59.6): without its comments, each `{...}` replaced by its
+// option, and `\{`, `\}` and `\|` unescaped. None when the options of a
+// `{a|b}` give different texts, as the editor picks one of them at random.
+const dynamicPrompt = (input: string): Option.Option<string> => {
+  const chars = String.split(String.replace(comments, "")(input), "")
+  let at = 0
+  // The next character; past the end, the editor reads "undefined", as it
+  // does for the character after a backslash at the end.
+  const next = (): string => Option.getOrElse(Array.get(chars, at++), () => "undefined")
+  // The text of a `{...}`, read from after its `{`.
+  const block = (): Option.Option<string> => {
+    const options: Array<string> = []
+    let option = ""
+    let depth = 0
+    while (at < chars.length) {
+      const char = next()
+      if (char === "\\") {
+        option += `\\${next()}`
+        continue
+      }
+      if (char === "}" && depth === 0) {
+        break
+      }
+      if (char === "|" && depth === 0) {
+        options.push(option)
+        option = ""
+        continue
+      }
+      if (char === "{") {
+        depth++
+      } else if (char === "}") {
+        depth--
+      }
+      option += char
+    }
+    // The editor picks an option at random, so the text is known only when
+    // every option gives the same one.
+    return Option.flatMap(
+      Option.all(Array.map(Array.append(options, option), (each) => dynamicPrompt(each))),
+      (texts) => {
+        const distinct = Array.dedupe(texts)
+        return distinct.length === 1 ? Array.head(distinct) : Option.none()
+      }
     )
   }
-  if (slot.name === "filename_prefix" && replacements.test(value)) {
-    return Option.some("the editor fills in %…% patterns here when it queues; write the prefix it should send")
+  let result = ""
+  while (at < chars.length) {
+    const char = next()
+    if (char === "{") {
+      const chosen = block()
+      if (Option.isNone(chosen)) {
+        return chosen
+      }
+      result += chosen.value
+    } else {
+      result += char === "\\" ? `\\${next()}` : char
+    }
   }
-  return Option.none()
+  return Option.some(String.replace(escapes, "$1")(result))
+}
+
+// The classes whose `filename_prefix` the editor fills patterns in when it
+// queues (`saveImageExtraOutput.ts`).
+const fillsPrefix: ReadonlyArray<string> = [
+  "SaveImage",
+  "SaveImageAdvanced",
+  "SaveSVGNode",
+  "SaveVideo",
+  "SaveAnimatedWEBP",
+  "SaveWEBM",
+  "SaveAudio",
+  "SaveAudioMP3",
+  "SaveAudioOpus",
+  "SaveAudioAdvanced",
+  "SaveGLB",
+  "Save3DAdvanced",
+  "SaveGaussianSplat",
+  "SavePointCloud",
+  "SaveAnimatedPNG",
+  "CLIPSave",
+  "VAESave",
+  "ModelSave",
+  "LoraSave",
+  "SaveLatent"
+]
+
+const patterns = /%([^%]+)%/g
+
+// A pattern of this prefix that the editor fills in when it queues
+// (`applyTextReplacements`): `%date:…%` takes the time, and `%Node.widget%`
+// the value of a widget of the node of that title or search-and-replace name.
+// It leaves any other, such as `%year%` or `%width%`, for ComfyUI to fill in.
+// Whether a node goes by the name is not checked, since the editor gives
+// nodes titles that the workflow does not save.
+const prefixPattern = (prefix: string): Option.Option<string> =>
+  Array.findFirst(Array.fromIterable(String.matchAll(patterns)(prefix)), ([, text = ""]) => {
+    const parts = String.split(text, ".")
+    if (parts.length === 2) {
+      return Option.some("%Node.widget%")
+    }
+    return String.startsWith("date:")(parts[0]) ? Option.some("%date:…%") : Option.none()
+  })
+
+// What the editor sends for a value of input `slot` of a node of class
+// `classType`, which it rewrites for some inputs when it queues, or why only
+// the editor can make it.
+const queued = (classType: string, slot: NodeSpec.InputSlot, value: unknown): Result.Result<unknown, string> => {
+  if (!Predicate.isString(value)) {
+    return Result.succeed(value)
+  }
+  if (NodeSpec.InputSpec.guards.String(slot.spec) && slot.spec.dynamicPrompts) {
+    return Result.fromOption(
+      dynamicPrompt(value),
+      () => "the editor picks one option of each {a|b} at random here when it queues; write the text it should send"
+    )
+  }
+  if (slot.name === "filename_prefix" && Array.contains(fillsPrefix, classType)) {
+    return Option.match(prefixPattern(value), {
+      onNone: () => Result.succeed(value),
+      onSome: (pattern) =>
+        Result.fail(`the editor fills in ${pattern} patterns here when it queues; write the prefix it should send`)
+    })
+  }
+  return Result.succeed(value)
 }
 
 // -----------------------------------------------------------------------------
@@ -1647,9 +1761,9 @@ const convertNode = (
   const editorInputs = node.inputs ?? []
   const feedingInput = (index: number, type: string) => feeding(conversion, vertex, index, type, HashSet.empty())
   const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
-    Option.match(queueTimeReason(slot, raw), {
-      onNone: () => Result.succeed(wrapList(raw)),
-      onSome: (reason) => Result.fail(Problem.cases.QueueTimeValue.make({ node: id, input: slot.name, reason }))
+    Result.mapBoth(queued(spec.classType, slot, raw), {
+      onSuccess: (sent) => wrapList(sent),
+      onFailure: (reason) => Problem.cases.QueueTimeValue.make({ node: id, input: slot.name, reason })
     })
   // Input `name` read from what feeds it: a link, a value given by `read`, a
   // subgraph's widget value, which the editor sends as it is, or `otherwise`

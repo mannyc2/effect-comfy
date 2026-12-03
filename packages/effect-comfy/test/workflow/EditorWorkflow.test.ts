@@ -819,6 +819,47 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("rewrites what the editor rewrites when it queues, and refuses what only it can fill in", () =>
+    Effect.gen(function* () {
+      const classes = {
+        ...(yield* specs),
+        // Not one of the classes whose prefix the editor fills in.
+        SaveText: yield* classOf("SaveText", { required: { filename_prefix: ["STRING", { default: "text" }] } })
+      }
+      const workflow = {
+        nodes: [
+          // Comments go, a choice between options that give one text is
+          // made, and escaped braces lose their backslash.
+          {
+            id: 1,
+            type: "CLIPTextEncode",
+            widgets_values: ["a photo // of a dog\n/* note */{red} cat \\{x\\}{a|a}{||}"]
+          },
+          // ComfyUI fills in %year% and %width% itself.
+          { id: 2, type: "SaveImage", widgets_values: ["renders/%year%-%width%"] },
+          { id: 3, type: "SaveText", widgets_values: ["%date:yyyy%/%KSampler.seed%"] }
+        ]
+      }
+      const api = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(workflow), classes)
+      assert.deepStrictEqual(api["1"]?.inputs, { text: "a photo \nred cat {x}a" })
+      assert.deepStrictEqual(api["2"]?.inputs, { filename_prefix: "renders/%year%-%width%" })
+      assert.deepStrictEqual(api["3"]?.inputs, { filename_prefix: "%date:yyyy%/%KSampler.seed%" })
+      // The editor fills in a widget's value, by a node's title or class.
+      const problems = yield* problemsOf({
+        nodes: [
+          { id: 1, type: "KSampler", widgets_values: [7, "fixed", 20, 8, "euler", "normal", 1] },
+          { id: 2, type: "SaveImage", widgets_values: ["%KSampler.seed%/img"] }
+        ]
+      })
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => EditorWorkflow.describeProblem(problem)),
+        [
+          "Node 2's filename_prefix: the editor fills in %Node.widget% patterns here when it queues; write the prefix it should send."
+        ]
+      )
+    })
+  )
+
   it.effect("reports every problem at once", () =>
     Effect.gen(function* () {
       const problems = yield* problemsOf({
@@ -837,8 +878,8 @@ describe("EditorWorkflow.toApi", () => {
         [
           "Node 1 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 1.",
           "Node 2 (ExampleDynamic) saved 2 widget values where its class has 0. Open it in ComfyUI and save it again.",
-          "Node 3's text: the editor picks one of each {a|b} and drops comments here when it queues; write the text it should send.",
-          "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send.",
+          "Node 3's text: the editor picks one option of each {a|b} at random here when it queues; write the text it should send.",
+          "Node 4's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send.",
           'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
         ]
       )
@@ -958,9 +999,9 @@ describe("EditorWorkflow.describeProblem", () => {
       EditorWorkflow.Problem.cases.QueueTimeValue.make({
         node: "4",
         input: "filename_prefix",
-        reason: "the editor fills in %…% patterns here when it queues; write the prefix it should send"
+        reason: "the editor fills in %date:…% patterns here when it queues; write the prefix it should send"
       }),
-      "Node 4's filename_prefix: the editor fills in %…% patterns here when it queues; write the prefix it should send."
+      "Node 4's filename_prefix: the editor fills in %date:…% patterns here when it queues; write the prefix it should send."
     ],
     Unresolved: [
       EditorWorkflow.Problem.cases.Unresolved.make({

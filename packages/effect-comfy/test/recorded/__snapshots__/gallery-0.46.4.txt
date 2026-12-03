@@ -1,7 +1,7 @@
 ComfyUI 0.46.4: 706 templates
-same: 683
+same: 693
 differs: 5
-refused: 18
+refused: 8
 editor refuses: 0
 both refuse: 0
 
@@ -218,13 +218,13 @@ api_magnific_skin_enhancer: same
 api_meshy7_1_image_to_model: same
 api_meshy7_1_text_to_model: same
 api_meshy7_image_to_model: same
-api_meshy7_text_to_model: refused: QueueTimeValue filename_prefix
+api_meshy7_text_to_model: same
 api_meshy_image_to_model: same
 api_meshy_image_to_relief: same
-api_meshy_multi_image_to_model: refused: QueueTimeValue filename_prefix
+api_meshy_multi_image_to_model: same
 api_meshy_t2_5_smart_topology_i2m: same
 api_meshy_t2_5_smart_topology_t2m: same
-api_meshy_text_to_model: refused: QueueTimeValue filename_prefix
+api_meshy_text_to_model: same
 api_meta_muse_image_image_edit: same
 api_meta_muse_image_t2i: same
 api_minimax_h3_flf2v: same
@@ -272,10 +272,10 @@ api_openrouter_mai_image_26_flash: same
 api_openrouter_mai_image_26_flash_image_edit: same
 api_openrouter_mai_image_26_image_edit: same
 api_openrouter_mai_image_26_t2i: same
-api_patina_material_extract: refused: QueueTimeValue filename_prefix
-api_patina_material_i2m: refused: QueueTimeValue filename_prefix
-api_patina_material_t2m: refused: QueueTimeValue filename_prefix
-api_patina_pbr_maps: refused: QueueTimeValue filename_prefix
+api_patina_material_extract: same
+api_patina_material_i2m: same
+api_patina_material_t2m: same
+api_patina_pbr_maps: same
 api_pika_h3_flex_t2v: same
 api_pika_music: same
 api_pika_sfx: same
@@ -323,9 +323,9 @@ api_seedance2_0_r2v: same
 api_seedance2_0_r2v_4k: same
 api_seedance2_0_r2v_real_human: same
 api_seedance2_0_t2v: same
-api_seedance2_5_draft_i2v: refused: QueueTimeValue filename_prefix
-api_seedance2_5_draft_r2v: refused: QueueTimeValue filename_prefix
-api_seedance2_5_draft_t2v: refused: QueueTimeValue filename_prefix
+api_seedance2_5_draft_i2v: same
+api_seedance2_5_draft_r2v: same
+api_seedance2_5_draft_t2v: same
 api_seedance2_5_flf2v: same
 api_seedance2_5_i2v_1080p: same
 api_seedance2_5_r2v: same
