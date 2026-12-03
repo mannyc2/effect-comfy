@@ -256,11 +256,15 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
     spec.outputs,
     (name, output) => `[${literal(name)}, ${literal(output.type)}]`
   )
+  // An input in both the required and the optional group is written once, as
+  // the required one, which comes first and is the one ComfyUI reads: an
+  // object literal with a key twice does not compile.
+  const inputs = Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name)
   return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
     property(
       "inputs",
-      block(Array.map(spec.inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
+      block(Array.map(inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
     ),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))

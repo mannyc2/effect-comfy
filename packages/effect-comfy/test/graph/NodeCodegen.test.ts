@@ -170,6 +170,19 @@ describe("NodeCodegen", () => {
     assert.include(source, 'unset: Graph.combo(["a", "b"], { default: "a" })')
   })
 
+  it("writes an input that is both required and optional once, as the required one", () => {
+    // An object literal cannot have a key twice in TypeScript (TS1117), and
+    // ComfyUI reads such an input as required (`get_input_info` looks there first).
+    const { source } = NodeCodegen.generate({
+      Twice: NodeSpec.fromDefinition("Twice", {
+        name: "Twice",
+        input: { required: { image: ["IMAGE"] }, optional: { image: ["MASK"] } },
+        output: ["IMAGE"]
+      })
+    })
+    assert.include(source, `  inputs: {\n    image: Graph.link("IMAGE")\n  },`)
+  })
+
   it("gives each repeated output a name no other output has", () => {
     // The third output, a second IMAGE, would be IMAGE_2, which the second output is already called.
     assert.include(
