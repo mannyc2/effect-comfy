@@ -5,6 +5,7 @@ import {
   Context,
   DateTime,
   Deferred,
+  Duration,
   Effect,
   Exit,
   Fiber,
@@ -207,6 +208,29 @@ const unopenedSocket: Socket.WebSocketLike = { ...refusedSocket, readyState: 0 }
 // not ComfyUI, or a proxy that took the socket and lost ComfyUI.
 const silentSocket: Socket.WebSocketLike = { ...refusedSocket, readyState: 1 }
 
+// A WebSocket that stays connecting until the test opens it, then says nothing.
+const openableSilentSocket = (onOpenReady: (open: () => void) => void): Socket.WebSocketLike => {
+  const listeners = new Map<string, (event: Socket.WebSocketEvent) => void>()
+  const socket = {
+    readyState: 0,
+    addEventListener: (type: string, listener: (event: Socket.WebSocketEvent) => void) => {
+      listeners.set(type, listener)
+      if (type === "open") {
+        onOpenReady(() => {
+          socket.readyState = 1
+          listeners.get("open")?.({})
+        })
+      }
+    },
+    removeEventListener: (type: string) => {
+      listeners.delete(type)
+    },
+    close: () => undefined,
+    send: () => undefined
+  }
+  return socket
+}
+
 // A WebSocket that opens and answers the client's first message with
 // ComfyUI's status, then closes, as a proxy that cannot keep it does.
 const shortLivedSocket = (): Socket.WebSocketLike => {
@@ -296,7 +320,7 @@ const addressesOf = (baseUrl: string) =>
     const connection = Context.get(services, ComfyConnection.ComfyConnection)
     yield* Effect.exit(connection.http.get("/prompt"))
     yield* Effect.exit(Effect.scoped(connection.events))
-    return MutableRef.get(addresses)
+    return { baseUrl: connection.baseUrl.href, addresses: MutableRef.get(addresses) }
   })
 
 layer(Layer.empty)("ComfyConnection settings", (it) => {
@@ -346,12 +370,23 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       }).pipe(Effect.scoped)
   )
 
-  it.effect("refuses checks that are not longer than zero, or not sooner than giving up", () =>
+  it.effect("refuses checks that are not finite and longer than zero, or not sooner than giving up", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* defectOf({ checkAfter: 0 }), invalidOption("checkAfter", "0", "longer than zero"))
+      assert.deepStrictEqual(
+        yield* defectOf({ checkAfter: 0 }),
+        invalidOption("checkAfter", "0", "a finite duration longer than zero")
+      )
       assert.deepStrictEqual(
         yield* defectOf({ unreachableAfter: "-1 second" }),
-        invalidOption("unreachableAfter", '"-1 second"', "longer than zero")
+        invalidOption("unreachableAfter", '"-1 second"', "a finite duration longer than zero")
+      )
+      assert.deepStrictEqual(
+        yield* defectOf({ checkAfter: Duration.infinity }),
+        invalidOption("checkAfter", Formatter.format(Duration.infinity), "a finite duration longer than zero")
+      )
+      assert.deepStrictEqual(
+        yield* defectOf({ unreachableAfter: Duration.infinity }),
+        invalidOption("unreachableAfter", Formatter.format(Duration.infinity), "a finite duration longer than zero")
       )
       assert.deepStrictEqual(
         yield* defectOf({ checkAfter: "1 minute" }),
@@ -361,15 +396,19 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("refuses a connect timeout that is not longer than zero", () =>
+  it.effect("refuses a connect timeout that is not finite and longer than zero", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(
         yield* defectOf({ connectTimeout: 0 }),
-        invalidOption("connectTimeout", "0", "longer than zero")
+        invalidOption("connectTimeout", "0", "a finite duration longer than zero")
       )
       assert.deepStrictEqual(
         yield* defectOf({ connectTimeout: "-5 seconds" }),
-        invalidOption("connectTimeout", '"-5 seconds"', "longer than zero")
+        invalidOption("connectTimeout", '"-5 seconds"', "a finite duration longer than zero")
+      )
+      assert.deepStrictEqual(
+        yield* defectOf({ connectTimeout: Duration.infinity }),
+        invalidOption("connectTimeout", Formatter.format(Duration.infinity), "a finite duration longer than zero")
       )
     }).pipe(Effect.scoped)
   )
@@ -402,6 +441,39 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("shares one connectTimeout budget across opening the socket and waiting for the first message", () =>
+    Effect.gen(function* () {
+      const openers = MutableRef.make<ReadonlyArray<() => void>>([])
+      const server = yield* socketServer(
+        () => openableSilentSocket((open) => MutableRef.update(openers, (all) => [...all, open])),
+        {
+          connectTimeout: "3 seconds",
+          reconnect: Schedule.spaced("1 second")
+        }
+      )
+      yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      yield* TestClock.adjust("2 seconds")
+      assert.strictEqual(yield* server.attempts, 1)
+      // Opening 2 seconds into the 3-second budget leaves 1 second for the first message.
+      MutableRef.get(openers)[0]?.()
+      yield* TestClock.adjust("500 millis")
+      assert.strictEqual(yield* server.attempts, 1)
+      yield* TestClock.adjust("1500 millis")
+      assert.strictEqual(yield* server.attempts, 2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cleans up its subscription immediately when events fails inside a long-lived scope", () =>
+    Effect.gen(function* () {
+      const server = yield* refusingServer({ connectTimeout: "1 second", reconnect: Schedule.recurs(0) })
+      const callerScope = yield* Scope.make()
+      const exit = yield* Effect.exit(Scope.provide(server.connection.events, callerScope))
+      assert.isTrue(Exit.isFailure(exit))
+      assert.isTrue(Predicate.isTagged(callerScope.state, "Empty"))
+      yield* Scope.close(callerScope, Exit.void)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("tries again on the schedule, not at once, after a socket that closed soon after it connected", () =>
     Effect.gen(function* () {
       const server = yield* socketServer(() => shortLivedSocket(), { reconnect: Schedule.spaced("1 second") })
@@ -424,19 +496,24 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
 
   it.effect("reaches ComfyUI under the base URL's path, on its host, without the base's query or fragment", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(yield* addressesOf("http://127.0.0.1:8188"), [
-        "http://127.0.0.1:8188/prompt",
-        "ws://127.0.0.1:8188/ws?clientId=me"
-      ])
-      assert.deepStrictEqual(yield* addressesOf("https://comfy.test/proxy/comfy/?token=a#top"), [
-        "https://comfy.test/proxy/comfy/prompt",
-        "wss://comfy.test/proxy/comfy/ws?clientId=me"
-      ])
+      assert.deepStrictEqual(yield* addressesOf("http://127.0.0.1:8188"), {
+        baseUrl: "http://127.0.0.1:8188/",
+        addresses: ["http://127.0.0.1:8188/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
+      })
+      assert.deepStrictEqual(yield* addressesOf("https://comfy.test/proxy/comfy/?token=a#top"), {
+        baseUrl: "https://comfy.test/proxy/comfy/",
+        addresses: ["https://comfy.test/proxy/comfy/prompt", "wss://comfy.test/proxy/comfy/ws?clientId=me"]
+      })
+      // A wss: base URL keeps wss: on the WebSocket.
+      assert.deepStrictEqual(yield* addressesOf("wss://comfy.test/proxy/?token=a#top"), {
+        baseUrl: "wss://comfy.test/proxy/",
+        addresses: ["wss://comfy.test/proxy/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
+      })
       // A path that starts with two slashes, as a host does after a scheme.
-      assert.deepStrictEqual(yield* addressesOf("http://comfy.test//other.test/"), [
-        "http://comfy.test//other.test/prompt",
-        "ws://comfy.test//other.test/ws?clientId=me"
-      ])
+      assert.deepStrictEqual(yield* addressesOf("http://comfy.test//other.test/"), {
+        baseUrl: "http://comfy.test//other.test/",
+        addresses: ["http://comfy.test//other.test/prompt", "ws://comfy.test//other.test/ws?clientId=me"]
+      })
     }).pipe(Effect.scoped)
   )
 

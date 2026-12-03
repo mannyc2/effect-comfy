@@ -27,6 +27,7 @@
  */
 import {
   Array,
+  Cause,
   Clock,
   Context,
   Duration,
@@ -43,7 +44,7 @@ import {
   Ref,
   Schedule,
   Schema,
-  type Scope,
+  Scope,
   type Stream,
   String,
   SubscriptionRef
@@ -68,9 +69,9 @@ export interface Options {
   readonly clientId?: string | undefined
   /**
    * How long `events` waits for the WebSocket to connect, and how long one
-   * try waits for the socket to open, then for ComfyUI's first message,
-   * before it counts as failed. Defaults to 10 seconds; it must be longer
-   * than zero.
+   * try has in total to open the socket and receive ComfyUI's first message
+   * before it counts as failed. Defaults to 10 seconds; it must be a finite
+   * duration longer than zero.
    */
   readonly connectTimeout?: Duration.Input | undefined
   /**
@@ -88,8 +89,8 @@ export interface Options {
    * for the prompt, or a check) before it checks on it in the history and
    * the queue, so a prompt still ends when its events are lost, as when the
    * WebSocket is down. `QueueStatus` reads the queue at least as often,
-   * whatever events come. Defaults to 5 seconds; it must be longer than zero
-   * and shorter than `unreachableAfter`.
+   * whatever events come. Defaults to 5 seconds; it must be a finite duration
+   * longer than zero and shorter than `unreachableAfter`.
    */
   readonly checkAfter?: Duration.Input | undefined
   /**
@@ -102,7 +103,7 @@ export interface Options {
    * caller's prompt id, or the one `Queued` reported) leaves the prompt on
    * the server, for a `Run` with that id to follow to its end. A check that
    * fails for good, such as with `InvalidAnswer`, fails the stream at once.
-   * Defaults to 30 seconds; it must be longer than zero.
+   * Defaults to 30 seconds; it must be a finite duration longer than zero.
    */
   readonly unreachableAfter?: Duration.Input | undefined
   /**
@@ -229,7 +230,7 @@ const rootOf = (baseUrl: URL): URL => pipe(baseUrl, Url.setSearch(""), Url.setHa
 const webSocketUrl = (root: URL, clientId: string): string =>
   pipe(
     root,
-    Url.setProtocol(root.protocol === "https:" ? "wss:" : "ws:"),
+    Url.setProtocol(root.protocol === "https:" || root.protocol === "wss:" ? "wss:" : "ws:"),
     // Set as the path: resolved against the base instead, a path that starts
     // with `//` would name another host.
     Url.setPathname(`${trimSlash(root.pathname)}/ws`),
@@ -261,19 +262,22 @@ const defaultUnreachableAfter = Duration.seconds(30)
 const invalid = (option: string, input: unknown, expected: string) =>
   Effect.die(new InvalidOption({ option, value: Formatter.format(input), expected }))
 
-// A zero or negative wait would check back to back, or give up at once.
+// A zero, negative or infinite wait would check back to back, give up at
+// once, or wait forever.
 const positiveDuration = (option: string, input: Duration.Input) =>
   Option.match(Duration.fromInput(input), {
     onNone: () => invalid(option, input, "a duration"),
     onSome: (duration) =>
-      Duration.isPositive(duration) ? Effect.succeed(duration) : invalid(option, input, "longer than zero")
+      Duration.isFinite(duration) && Duration.isPositive(duration)
+        ? Effect.succeed(duration)
+        : invalid(option, input, "a finite duration longer than zero")
   })
 
 /**
  * Dies with `InvalidOption` when `connectTimeout`, `checkAfter` or
- * `unreachableAfter` is not a duration longer than zero, or `checkAfter` is
- * not shorter than `unreachableAfter`. Runs the `ConnectionHooks` in its
- * context, if any.
+ * `unreachableAfter` is not a finite duration longer than zero, or
+ * `checkAfter` is not shorter than `unreachableAfter`. Runs the
+ * `ConnectionHooks` in its context, if any.
  *
  * @since 0.0.0
  * @category layers
@@ -302,6 +306,8 @@ export const layer = (
       const clientId = options.clientId ?? (yield* random.uuidV4())
       const root = rootOf(options.baseUrl)
       const base = trimSlash(root.href)
+      // Logs never carry credentials from the base URL.
+      const loggedBase = trimSlash(pipe(root, Url.setUsername(""), Url.setPassword("")).href)
       const relative = HttpClient.mapRequest(yield* HttpClient.HttpClient, (request) =>
         HttpClientRequest.prependUrl(request, base)
       )
@@ -351,13 +357,20 @@ export const layer = (
       // Fails when the socket cannot connect, or closes soon after it did;
       // succeeds when a connection that was up for a while closes.
       const connectOnce = Effect.gen(function* () {
+        const deadline = Duration.sum(yield* now, connectTimeout)
+        const withinBudget = <A, E>(effect: Effect.Effect<A, E>) =>
+          Effect.flatMap(now, (time) => {
+            const left = Duration.subtract(deadline, time)
+            return Duration.isPositive(left) ? Effect.timeout(effect, left) : Effect.fail(new Cause.TimeoutError())
+          })
         const socket = yield* makeSocket
         const writer = yield* socket.writer
         const reader = yield* socket.reader
-        yield* writer.write(featureFlags)
+        yield* withinBudget(writer.write(featureFlags))
         // ComfyUI answers a connection with a status message. A server that
-        // takes the socket and says nothing is waited for as long as the open.
-        const first = yield* Effect.timeout(reader.pull, connectTimeout)
+        // takes the socket and says nothing gets only the time left in this
+        // try's `connectTimeout` budget.
+        const first = yield* withinBudget(reader.pull)
         const since = yield* now
         yield* up
         yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
@@ -373,7 +386,7 @@ export const layer = (
         Effect.tapError((error) =>
           Effect.logDebug("Could not connect to ComfyUI's WebSocket, or it closed at once; retrying", error)
         ),
-        Effect.annotateLogs({ comfyui: base, clientId }),
+        Effect.annotateLogs({ comfyui: loggedBase, clientId }),
         Effect.provideService(Socket.WebSocketConstructor, constructor)
       )
 
@@ -389,17 +402,27 @@ export const layer = (
 
       // A socket that gave up leaves nothing to wait for.
       const gaveUp = Effect.andThen(FiberHandle.awaitEmpty(socketFiber), unreachable())
-      const events = Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(pubsub)
-        yield* start
-        yield* Effect.raceFirst(connected.await, gaveUp).pipe(
-          Effect.timeoutOrElse({ duration: connectTimeout, orElse: () => unreachable() })
-        )
-        return subscription
-      })
+      const events = Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          // Forked from the caller's scope so a failed or interrupted wait
+          // unsubscribes at once instead of leaving an orphaned unbounded
+          // subscription in a long-lived scope.
+          const subscriptionScope = yield* Scope.fork(yield* Scope.Scope)
+          const subscription = yield* Scope.provide(PubSub.subscribe(pubsub), subscriptionScope)
+          yield* restore(
+            Effect.andThen(
+              start,
+              Effect.raceFirst(connected.await, gaveUp).pipe(
+                Effect.timeoutOrElse({ duration: connectTimeout, orElse: () => unreachable() })
+              )
+            )
+          ).pipe(Effect.onError((cause) => Scope.close(subscriptionScope, Exit.failCause(cause))))
+          return subscription
+        })
+      )
 
       return ComfyConnection.of({
-        baseUrl: options.baseUrl,
+        baseUrl: root,
         clientId,
         http,
         events,
