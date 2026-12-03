@@ -178,22 +178,24 @@ const decodeToolCalled = Schema.decodeUnknownEffect(
   )
 )
 
+// A client's first message, with id 1, asking for this protocol version.
+const initialize = (protocolVersion: string) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "0" } }
+})
+
 /**
- * Starts `comfy` with these arguments as an MCP server, initializes a session,
- * sends one request with id 2, and returns the line that answers it.
+ * Starts `comfy` with these arguments as an MCP server, sends these messages,
+ * and returns the line that answers the one with this id.
  */
-const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, request: unknown) {
+const mcpReply = Effect.fnUntraced(function* (
+  args: ReadonlyArray<string>,
+  messages: ReadonlyArray<unknown>,
+  id: number
+) {
   const output = yield* Queue.unbounded<string>()
-  const messages = [
-    {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } }
-    },
-    { jsonrpc: "2.0", method: "notifications/initialized" },
-    request
-  ]
   const stdin = Stream.fromIterable(
     yield* Effect.forEach(messages, (message) => Effect.map(toJson(message), (line) => `${line}\n`))
   ).pipe(Stream.encodeText, Stream.concat(Stream.never))
@@ -209,13 +211,40 @@ const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, requ
   const fiber = yield* Effect.forkScoped(comfy(args).pipe(Effect.provideService(Stdio.Stdio, stdio)))
   const answer = yield* Stream.fromQueue(output).pipe(
     Stream.splitLines,
-    Stream.filter((line) => String.includes(`"id":2`)(line)),
+    Stream.filter((line) => String.includes(`"id":${id}`)(line)),
     Stream.runHead,
     TestClock.withLive
   )
   yield* Fiber.interrupt(fiber)
   return Option.getOrElse(answer, () => "")
 })
+
+/**
+ * Starts `comfy` with these arguments as an MCP server, initializes a session,
+ * sends one request with id 2, and returns the line that answers it.
+ */
+const mcpAnswer = (args: ReadonlyArray<string>, request: unknown) =>
+  mcpReply(args, [initialize("2025-11-25"), { jsonrpc: "2.0", method: "notifications/initialized" }, request], 2)
+
+const decodeInitialized = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ protocolVersion: Schema.String }) }))
+)
+
+// A `GetSystemStats` tool result, read from its one text block.
+const decodeTextResult = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Struct({
+        content: Schema.Tuple([
+          Schema.Struct({
+            text: Schema.fromJsonString(Schema.Struct({ system: Schema.Struct({ comfyui_version: Schema.String }) }))
+          })
+        ]),
+        structuredContent: Schema.optional(Schema.Unknown)
+      })
+    })
+  )
+)
 
 layer(Env, { buildPerTest: true })("comfy", (it) => {
   it.effect("derives a subcommand per procedure", () =>
@@ -288,6 +317,35 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         Array.map(message.result.tools, (tool) => tool.name)
       )
       assert.deepStrictEqual(names, Option.some([...Cli.tools]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("mcp speaks the older protocol versions MCP clients still ask for", () =>
+    Effect.gen(function* () {
+      for (const version of ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]) {
+        const answer = yield* mcpReply(["mcp"], [initialize(version)], 1)
+        assert.deepStrictEqual(
+          Option.map(decodeInitialized(answer), (initialized) => initialized.result.protocolVersion),
+          Option.some(version)
+        )
+      }
+      // The oldest has no structured output: the result is the text.
+      const called = yield* mcpReply(
+        ["mcp"],
+        [
+          initialize("2024-11-05"),
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "GetSystemStats", arguments: {} } }
+        ],
+        2
+      )
+      assert.deepStrictEqual(
+        Option.map(decodeTextResult(called), ({ result }) => [
+          result.content[0].text.system.comfyui_version,
+          result.structuredContent
+        ]),
+        Option.some([FakeComfy.systemStats.system.comfyui_version, undefined])
+      )
     }).pipe(Effect.scoped)
   )
 

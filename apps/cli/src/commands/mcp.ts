@@ -43,7 +43,14 @@ export const mcp = (options: {
         McpServer.layerStdio({
           name: "effect-comfy",
           version: options.version,
-          protocols: [McpProtocol.v2025_11_25, McpProtocol.v2025_06_18],
+          // A client asking for a version not listed is answered with the
+          // first, and drops the session when it does not speak it.
+          protocols: [
+            McpProtocol.v2025_11_25,
+            McpProtocol.v2025_06_18,
+            McpProtocol.v2025_03_26,
+            McpProtocol.v2024_11_05
+          ],
           // Built before the server reads its first request, so every tool
           // is listed from the start.
           registrations: Layer.mergeAll(
