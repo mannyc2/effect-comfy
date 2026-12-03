@@ -63,6 +63,12 @@ describe("closest", () => {
     assert.deepStrictEqual(near("steps", ["stepz", "seeds"]), ["stepz"])
   })
 
+  // Every text ends with no text, so "" was taken as a name after its node
+  // in any candidate ending in a separator.
+  it("suggests nothing for no text", () => {
+    assert.deepStrictEqual(near("", ["models/", "3.", "C:\\", "a"]), [])
+  })
+
   it("suggests a candidate once, by the nearest of its texts", () => {
     const steps = { address: "3.steps", names: ["KSampler.steps"] }
     const seed = { address: "3.seed", names: ["KSampler.seed"] }
