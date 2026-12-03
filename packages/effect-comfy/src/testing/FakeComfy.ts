@@ -7,8 +7,13 @@
  * `main.py`, `comfy_execution/progress.py`, and against what ComfyUI 0.46.0
  * answered when recorded, in `test/recorded/FakeConformance.test.ts`). A
  * prompt's events go only to the socket whose client id queued it, with the
- * prompt's workflow metadata in their data; `status` goes to every socket. A
- * client whose first message is its `feature_flags` gets the server's.
+ * prompt's workflow metadata in their data; `status` goes to every socket. Of
+ * a prompt queued without a client id, every socket gets what ComfyUI sends
+ * every socket of one, its progress, previews and interrupt, and none gets the
+ * rest. A socket that connects while a prompt with its client id runs a node
+ * is told that node, as ComfyUI tells a client that reconnects (`executing`,
+ * with no prompt id). A client whose first message is its `feature_flags`
+ * gets the server's.
  *
  * The queue is ComfyUI's `PromptQueue`: a Python heap, which runs the lowest
  * number first, then the lowest id, and which `GET /queue` lists as it holds
@@ -486,6 +491,12 @@ interface State {
   readonly sockets: SubscriptionRef.SubscriptionRef<ReadonlyArray<Client>>
   /** ComfyUI's count, which numbers the prompts sent without a `number`. */
   readonly counter: Ref.Ref<number>
+  /**
+   * ComfyUI's `last_node_id`: the node the running prompt started last, when
+   * the prompt has a client id. It is cleared as the prompt ends, however it
+   * ends.
+   */
+  readonly lastNode: Ref.Ref<Option.Option<string>>
   /** The files in ComfyUI's input, output and temp folders, by path (`/ComfyUI/input/a.png`). */
   readonly images: Ref.Ref<Readonly<Record<string, Uint8Array>>>
   /** The folders ComfyUI made in the user's, by path in it, which stay when the files in them go. */
@@ -538,6 +549,7 @@ const FakeLayer = Layer.effectContext(
       }),
       sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
       counter: yield* Ref.make(0),
+      lastNode: yield* Ref.make(Option.none<string>()),
       images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
         [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
         // The images the samples' `LoadImage` offers.
@@ -583,25 +595,41 @@ const FakeLayer = Layer.effectContext(
       const timestamp = 1_764_000_000_000
       // As ComfyUI's `send_sync` does while the prompt runs, every message
       // carries the prompt's workflow metadata; the history keeps the data
-      // without it.
-      const send = (type: string, data: Record<string, unknown>) =>
+      // without it. Its progress, previews and interrupt go to the prompt's
+      // client, or to every client when it has none (`sid=None`). The rest
+      // ComfyUI sends only to a client the prompt names.
+      const sendOrBroadcast = (type: string, data: Record<string, unknown>) =>
         sendTo(state, job.clientId, frame(type, { ...job.workflow, ...data }))
+      const send = (type: string, data: Record<string, unknown>) =>
+        job.clientId === undefined ? Effect.void : sendOrBroadcast(type, data)
       const messages = yield* Ref.make<ReadonlyArray<readonly [string, unknown]>>([])
-      const record = (type: string, data: Record<string, unknown>) =>
+      // ComfyUI's `add_message`: kept for the history, and sent.
+      const record = (type: string, data: Record<string, unknown>, deliver = send) =>
         Effect.andThen(
           Ref.update(messages, (all) => [...all, [type, data] as const]),
-          send(type, data)
+          deliver(type, data)
         )
       const nodeState = (value: number, max: number) =>
-        send("progress_state", { prompt_id: promptId, nodes: { "3": { value, max, state: "running" } } })
+        sendOrBroadcast("progress_state", { prompt_id: promptId, nodes: { "3": { value, max, state: "running" } } })
+      // A node starts: ComfyUI tells the prompt's client, and keeps the node to
+      // tell that client again should it reconnect.
+      const executing = (node: string) =>
+        job.clientId === undefined
+          ? Effect.void
+          : Effect.andThen(
+              Ref.set(state.lastNode, Option.some(node)),
+              send("executing", { node, display_node: node, prompt_id: promptId })
+            )
       const output = { images: [outputImage] }
 
-      // `task_done` writes the history and updates the queue, then the
-      // worker tells the client the prompt is over.
+      // `execute_async` forgets the node as it ends, then `task_done` writes
+      // the history and updates the queue, then the worker tells the client
+      // the prompt is over.
       const finish = Effect.fnUntraced(function* (
         outputs: Record<string, unknown>,
         status: { readonly status_str: string; readonly completed: boolean }
       ) {
+        yield* Ref.set(state.lastNode, Option.none())
         const sent = yield* Ref.get(messages)
         yield* SubscriptionRef.update(state.prompts, (prompts) => ({
           ...prompts,
@@ -625,13 +653,16 @@ const FakeLayer = Layer.effectContext(
         const nodes = Option.match(decodeObject(job.prompt), { onNone: () => [], onSome: (all) => Record.keys(all) })
         yield* record("execution_cached", { nodes, prompt_id: promptId, timestamp })
         yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
-        yield* send("progress_state", { prompt_id: promptId, nodes: { "9": { value: 1, max: 1, state: "finished" } } })
+        yield* sendOrBroadcast("progress_state", {
+          prompt_id: promptId,
+          nodes: { "9": { value: 1, max: 1, state: "finished" } }
+        })
         yield* record("execution_success", { prompt_id: promptId, timestamp })
         yield* finish({ "9": output }, succeededStatus)
         return
       }
       yield* record("execution_cached", { nodes: ["4"], prompt_id: promptId, timestamp })
-      yield* send("executing", { node: "3", display_node: "3", prompt_id: promptId })
+      yield* executing("3")
       yield* nodeState(0, 1)
 
       if (picks(job.scenarios, "Fails")) {
@@ -650,23 +681,21 @@ const FakeLayer = Layer.effectContext(
         yield* finish({}, failedStatus)
         return
       }
-      yield* send("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
+      yield* sendOrBroadcast("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
       yield* nodeState(1, 2)
 
       if (picks(job.scenarios, "Interrupted") || (picks(job.scenarios, "Busy") && (yield* busy))) {
-        yield* record("execution_interrupted", {
-          prompt_id: promptId,
-          node_id: "3",
-          node_type: "KSampler",
-          executed: ["4"],
-          timestamp
-        })
+        yield* record(
+          "execution_interrupted",
+          { prompt_id: promptId, node_id: "3", node_type: "KSampler", executed: ["4"], timestamp },
+          (type, data) => sendOrBroadcast(type, data)
+        )
         yield* finish({}, failedStatus)
         return
       }
       yield* sendTo(state, job.clientId, previewFrame(promptId, "3", job.workflow))
-      yield* send("progress", { value: 2, max: 2, prompt_id: promptId, node: "3" })
-      yield* send("executing", { node: "9", display_node: "9", prompt_id: promptId })
+      yield* sendOrBroadcast("progress", { value: 2, max: 2, prompt_id: promptId, node: "3" })
+      yield* executing("9")
       yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
       yield* record("execution_success", { prompt_id: promptId, timestamp })
       yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
@@ -1596,8 +1625,14 @@ const Routes = Layer.mergeAll(
       yield* Effect.addFinalizer(() =>
         SubscriptionRef.update(state.sockets, (sockets) => Array.filter(sockets, (s) => s.writer !== writer))
       )
-      const remaining = remainingIn(yield* SubscriptionRef.get(state.prompts))
-      yield* writer.write(statusFrame(remaining, clientId))
+      const prompts = yield* SubscriptionRef.get(state.prompts)
+      yield* writer.write(statusFrame(remainingIn(prompts), clientId))
+      // A client that reconnects while its prompt runs is told the node the
+      // prompt started last, with no prompt id.
+      const lastNode = yield* Ref.get(state.lastNode)
+      if (Option.isSome(lastNode) && Array.some(prompts.running, (job) => job.clientId === clientId)) {
+        yield* writer.write(frame("executing", { node: lastNode.value }))
+      }
       const hello = Option.filter(
         Option.flatMap(yield* Effect.option(reader.pull), (chunk) => Array.head(chunk)),
         (message) => Predicate.isString(message)

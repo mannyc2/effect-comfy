@@ -176,15 +176,22 @@ const Status = Schema.fromJsonString(
   Schema.Struct({ type: Schema.Literal("status"), data: Schema.Struct({ sid: Schema.String }) })
 )
 
-// A WebSocket to the fake, opened with this query and greeted, which closes
-// with the scope: its reader, and the client id the fake greeted it by.
-const greeted = (query: string) =>
+// A WebSocket to the fake, opened with this query, which closes with the
+// scope: its reader.
+const connect = (query: string) =>
   Effect.gen(function* () {
     const { baseUrl } = yield* ComfyConnection.ComfyConnection
     const url = new URL(`/ws${query}`, baseUrl)
     url.protocol = "ws:"
     const socket = yield* Socket.makeWebSocket(url.href)
-    const reader = yield* socket.reader
+    return yield* socket.reader
+  })
+
+// A WebSocket to the fake, opened with this query and greeted, which closes
+// with the scope: its reader, and the client id the fake greeted it by.
+const greeted = (query: string) =>
+  Effect.gen(function* () {
+    const reader = yield* connect(query)
     const [greeting] = yield* reader.pull
     const status = yield* Schema.decodeUnknownEffect(Status)(greeting)
     return { reader, clientId: status.data.sid }
@@ -195,6 +202,34 @@ const greetedAs = (query: string) => Effect.map(greeted(query), (socket) => sock
 // The text messages a socket gets, from now until it closes.
 const textMessages = (reader: Socket.Reader) =>
   Stream.filter(Stream.flattenIterable(Stream.fromEffectRepeat(reader.pull)), (message) => Predicate.isString(message))
+
+const Message = Schema.fromJsonString(Schema.Struct({ type: Schema.String, data: Schema.Unknown }))
+
+// The JSON messages a socket gets, from now until it closes.
+const messagesOf = (reader: Socket.Reader) =>
+  Stream.mapEffect(textMessages(reader), (text) => Schema.decodeEffect(Message)(text))
+
+// The types of the first messages a socket gets, with the data of each
+// `executing`.
+const firstMessages = (reader: Socket.Reader, count: number) =>
+  Effect.map(Stream.runCollect(Stream.take(messagesOf(reader), count)), (messages) =>
+    Array.map(messages, (message) => (message.type === "executing" ? [message.type, message.data] : message.type))
+  )
+
+// The types of the messages kept in a prompt's history entry.
+const HistoryMessages = Schema.Record(
+  Schema.String,
+  Schema.Struct({ status: Schema.Struct({ messages: Schema.Array(Schema.Tuple([Schema.String, Schema.Unknown])) }) })
+)
+
+const historyMessages = (promptId: string) =>
+  Effect.gen(function* () {
+    const entries = yield* Schema.decodeUnknownEffect(HistoryMessages)(yield* jsonAt(`/history/${promptId}`))
+    return Option.match(Record.get(entries, promptId), {
+      onNone: () => [],
+      onSome: (entry) => Array.map(entry.status.messages, ([type]) => type)
+    })
+  })
 
 // What a request through the fake's connection came to: its status, or
 // `dropped` when the connection lost it.
@@ -568,6 +603,58 @@ layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
       yield* fake.dropSockets
       assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(earlier.reader)))))
       assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(later.reader)))))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("tells a client that reconnects while its prompt runs which node runs, with no prompt id", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const first = yield* greeted("?clientId=x")
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* postJson("/prompt", { prompt: scenario("Busy"), prompt_id: promptId, client_id: "x" })
+      yield* Stream.runHead(Stream.filter(messagesOf(first.reader), (message) => message.type === "executing"))
+      assert.deepStrictEqual(yield* firstMessages(yield* connect("?clientId=x"), 2), [
+        "status",
+        ["executing", { node: "3" }]
+      ])
+      // Another client is not told: the next message it gets is the queue's,
+      // as the prompt ends.
+      const other = yield* connect("?clientId=y")
+      yield* fake.release
+      yield* finished(promptId)
+      assert.deepStrictEqual(yield* firstMessages(other, 2), ["status", "status"])
+      // Nor is the prompt's client, once the prompt has ended.
+      const after = yield* connect("?clientId=x")
+      yield* postPrompt(plain("next"))
+      assert.deepStrictEqual(yield* firstMessages(after, 2), ["status", "status"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends of a prompt without a client id only its progress and interrupt, to every socket", () =>
+    Effect.gen(function* () {
+      const sockets = [yield* greeted("?clientId=a"), yield* greeted("?clientId=b")]
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* postJson("/prompt", { prompt: scenario("Interrupted"), prompt_id: promptId })
+      const seen = yield* Effect.forEach(sockets, (socket) =>
+        Stream.runCollect(
+          Stream.takeUntil(
+            Stream.filter(messagesOf(socket.reader), (message) => message.type !== "status"),
+            (message) => message.type === "execution_interrupted"
+          )
+        )
+      )
+      assert.deepStrictEqual(
+        Array.map(seen, (messages) => Array.map(messages, (message) => message.type)),
+        Array.makeBy(2, () => ["progress_state", "progress", "progress_state", "execution_interrupted"])
+      )
+      // A client that watches it still learns how it ended, from the history,
+      // which keeps the messages that were not sent.
+      assert.strictEqual(yield* endedAs(promptId), "interrupted")
+      assert.deepStrictEqual(yield* historyMessages(promptId), [
+        "execution_start",
+        "execution_cached",
+        "execution_interrupted"
+      ])
     }).pipe(Effect.scoped)
   )
 })
