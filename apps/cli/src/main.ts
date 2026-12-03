@@ -11,8 +11,7 @@ import { Effect, Layer, Logger, Stdio } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import * as Cli from "./Cli.ts"
-
-const version = "0.0.1"
+import { version } from "./internal/version.ts"
 
 const Platform = Layer.mergeAll(
   NodeServices.layer,

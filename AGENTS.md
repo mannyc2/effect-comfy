@@ -234,7 +234,8 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 
 1. Bump the version in a PR:
    `npm version <patch|minor|major> --no-git-tag-version --workspace packages/effect-comfy --workspace apps/cli`.
-   Published packages share one version; bump them together.
+   Published packages share one version; bump them together. Set the same version in
+   `apps/cli/src/internal/version.ts`, which `comfy --version` prints; a test fails until you do.
 2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
    It runs `bun run check`, then `alchemy.run.ts`: every workspace package that is not `private` is
    packed with `bun pm pack` (which turns `workspace:*` into real versions) and published with
