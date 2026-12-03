@@ -22,8 +22,16 @@ export const firstOr = <const Items extends ReadonlyArray<Readonly<Record<string
   fallback: Items[number]
 ): Effect.Effect<Items[number]> => Effect.succeed(Option.getOrElse(Array.head(items), () => fallback))
 
-// Built by a call of Effect's that gives back a function.
+// Built by a call of Effect's that gives back a function, with or without type arguments.
 export const decode = Schema.decodeUnknownResult(Schema.FiniteFromString)
+
+export const decodeGeneric = Schema.decodeUnknownResult<typeof Schema.FiniteFromString>(Schema.FiniteFromString)
+
+// Typed as an object with call signatures, without semicolons as oxfmt writes one.
+export const callable: {
+  readonly tag: "fn"
+  (text: string): string
+} = Object.assign((text: string): string => text, { tag: "fn" as const })
 
 export const traced = Effect.fn("traced")(function* (n: number) {
   return yield* Effect.succeed(n)

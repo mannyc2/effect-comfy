@@ -21,7 +21,7 @@
  * `export default`, a destructured export (`export const { a } = b`) and a
  * name spelled with a Unicode escape are not read.
  */
-import { Array, Option, String } from "effect"
+import { Array, Option, Record, String } from "effect"
 import { closing, depthsOf, entriesOf } from "./declarations.ts"
 
 /** A top-level `const` or `function` of a file, exported or not, as its text spells it. */
@@ -60,9 +60,13 @@ const namePart = /^[$\p{ID_Continue}]$/u
 const startsExpression: ReadonlySet<string> = new Set([
   // The start of the text.
   "",
-  ...String.split("( [ { , ; : = => ? ! & | + - * % < > ~ ^", " "),
+  "control)",
+  ...String.split("( [ { , ; : = => ? ! & | + - * / % < > ~ ^", " "),
   ...String.split("return typeof instanceof in of new delete void throw case do else yield await extends", " ")
 ])
+
+// The keywords whose `(...)` header can be followed directly by a regex literal, `if (x) /a/`.
+const controlKeywords: ReadonlySet<string> = new Set(["if", "while", "for", "with"])
 
 const openerOf: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{" }
 
@@ -74,7 +78,8 @@ const openerOf: Readonly<Record<string, string>> = { ")": "(", "]": "[", "}": "{
  */
 const kindsOf = (text: string): Array<Kind> => {
   const kinds: Array<Kind> = []
-  // The brackets open, each with where it opened; `${` is a template's substitution.
+  // The brackets open, each with where it opened; `${` is a template's substitution, and
+  // `control(` is the `(` of an `if`, `while`, `for` or `with` header.
   const open: Array<readonly [bracket: string, at: number]> = []
   let mode: "code" | "string" | "template" | "regex" | "class" | "line" | "block" = "code"
   let quote = ""
@@ -157,6 +162,9 @@ const kindsOf = (text: string): Array<Kind> => {
       } else if (char === "=" && next === ">") {
         take(kind, 2)
         previous = "=>"
+      } else if ((char === "+" && next === "+") || (char === "-" && next === "-")) {
+        take(kind, 2)
+        previous = `${char}${next}`
       } else if (char === ")" || char === "]" || char === "}") {
         closeStrayAngles()
         if (char === "}" && last() === "${") {
@@ -165,11 +173,12 @@ const kindsOf = (text: string): Array<Kind> => {
           take("literal")
           mode = "template"
         } else {
-          if (last() === openerOf[char]) {
+          const isControl = char === ")" && last() === "control("
+          if (isControl || last() === openerOf[char]) {
             open.pop()
           }
           take(kind)
-          previous = char
+          previous = isControl ? "control)" : char
         }
       } else if (
         char === "(" ||
@@ -177,13 +186,13 @@ const kindsOf = (text: string): Array<Kind> => {
         char === "{" ||
         (char === "<" && (namePart.test(text[i - 1] ?? "") || startsExpression.has(previous)))
       ) {
-        open.push([char, i])
+        open.push([char === "(" && controlKeywords.has(previous) ? "control(" : char, i])
         take(kind)
         previous = char
       } else if (char === ">" && last() === "<") {
         open.pop()
         take(kind)
-        previous = char
+        previous = ")"
       } else if (char === "<" || char === ">") {
         take("operator")
         previous = char
@@ -192,7 +201,8 @@ const kindsOf = (text: string): Array<Kind> => {
         while (i < text.length && namePart.test(text[i] ?? "")) {
           take(kind)
         }
-        previous = String.slice(start, i)(text)
+        const word = String.slice(start, i)(text)
+        previous = previous === "." ? "a" : previous === "for" && word === "await" ? "for" : word
       } else {
         take(kind)
         previous = /\s/u.test(char) ? previous : char
@@ -203,24 +213,27 @@ const kindsOf = (text: string): Array<Kind> => {
   return kinds
 }
 
+const shapeFrom = (text: string, kinds: ReadonlyArray<Kind>): string =>
+  Array.join(
+    Array.makeBy(text.length, (i) => (kinds[i] === "code" ? (text[i] ?? "") : " ")),
+    ""
+  )
+
 /**
  * `text` with what its literals and comments hold, and its `<` and `>` that
  * compare, blanked out, so that `depthsOf` and `closing` read the brackets of
  * its code alone, at the same indexes.
  */
-const shapeOf = (text: string): string => {
-  const kinds = kindsOf(text)
-  return Array.join(
-    Array.makeBy(text.length, (i) => (kinds[i] === "code" ? (text[i] ?? "") : " ")),
-    ""
-  )
-}
+const shapeOf = (text: string): string => shapeFrom(text, kindsOf(text))
 
-/** `text`, some TypeScript, without its comments. */
+/** `text`, some TypeScript, without its comments (replaced with spaces, keeping line breaks). */
 const withoutComments = (text: string): string => {
   const kinds = kindsOf(text)
   return Array.join(
-    Array.makeBy(text.length, (i) => (kinds[i] === "comment" ? "" : (text[i] ?? ""))),
+    Array.makeBy(text.length, (i) => {
+      const char = text[i] ?? ""
+      return kinds[i] === "comment" && char !== "\n" ? " " : char
+    }),
     ""
   )
 }
@@ -244,15 +257,24 @@ const partsOf = (code: string, separator: string): Array<string> => {
 
 /** The first `=` of `text` outside brackets and literals that assigns: not `=>`, `==` or a comparison. */
 const assignmentIn = (text: string): Option.Option<number> => {
-  const shape = shapeOf(text)
+  const kinds = kindsOf(text)
+  const shape = shapeFrom(text, kinds)
   const depths = depthsOf(shape)
   return Array.findFirstIndex(
     Array.makeBy(text.length, (i) => i),
-    (i) =>
-      depths[i] === 0 &&
-      shape[i] === "=" &&
-      !String.includes(text[i + 1] ?? "")("=>") &&
-      !String.includes(text[i - 1] ?? "")("=!<>")
+    (i) => {
+      const prev = text[i - 1] ?? ""
+      const next = text[i + 1] ?? ""
+      return (
+        depths[i] === 0 &&
+        shape[i] === "=" &&
+        next !== "=" &&
+        next !== ">" &&
+        prev !== "=" &&
+        prev !== "!" &&
+        !(kinds[i - 1] === "operator" && (prev === "<" || prev === ">"))
+      )
+    }
   )
 }
 
@@ -306,7 +328,7 @@ const statementsOf = (text: string): Array<string> => {
       while (end < lines.length && continuesStatement.test(lines[end] ?? "")) {
         end++
       }
-      statements.push(withoutComments(Array.join(Array.take(Array.drop(lines, i), end - i), "\n")))
+      statements.push(String.trim(withoutComments(Array.join(lines.slice(i, end), "\n"))))
       i = end
     }
   }
@@ -326,29 +348,33 @@ export const sourceModuleOf = (text: string): SourceModule => {
     }
   }
   for (const statement of statementsOf(text)) {
-    const namespace = String.match(/^import \* as ([$_\p{ID_Start}][$\p{ID_Continue}]*) from "([^"]+)"/u)(statement)
-    const named = String.match(/^import (?:[$_\p{ID_Start}][$\p{ID_Continue}]*, )?\{([^}]*)\} from "([^"]+)"/u)(
+    const namespace = String.match(
+      /^import\s+\*\s+as\s+([$_\p{ID_Start}][$\p{ID_Continue}]*)\s+from\s*(["'])([^"']+)\2/u
+    )(statement)
+    const named = String.match(
+      /^import(?:\s+[$_\p{ID_Start}][$\p{ID_Continue}]*\s*,)?\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2/u
+    )(statement)
+    const list = String.match(/^export\s*\{([^}]*)\}(?:\s*from\s*(["'])([^"']+)\2)?\s*;?$/u)(statement)
+    const all = String.match(/^export\s*\*\s*from\s*(["'])([^"']+)\1/u)(statement)
+    const fn = String.match(/^(export\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([$_\p{ID_Start}][$\p{ID_Continue}]*)/u)(
       statement
     )
-    const list = String.match(/^export \{([^}]*)\}(?: from "([^"]+)")?/u)(statement)
-    const all = String.match(/^export \* from "([^"]+)"/u)(statement)
-    const fn = String.match(/^(export )?(?:async )?function\*? ?([$_\p{ID_Start}][$\p{ID_Continue}]*)/u)(statement)
-    const constant = String.match(/^(export )?const /u)(statement)
+    const constant = String.match(/^(export\s+)?const\s+/u)(statement)
     if (Option.isSome(namespace)) {
-      const [, local = "", from = ""] = namespace.value
+      const [, local = "", , from = ""] = namespace.value
       imports.push([local, [from, "*"]])
     } else if (Option.isSome(named)) {
-      const [, entries = "", from = ""] = named.value
+      const [, entries = "", , from = ""] = named.value
       for (const [name, local] of entriesOf(entries)) {
         imports.push([local, [from, name]])
       }
     } else if (Option.isSome(list)) {
-      const [, entries = "", from = ""] = list.value
+      const [, entries = "", , from = ""] = list.value
       for (const [name, exported] of entriesOf(entries)) {
         exports.push([exported, [from, name]])
       }
     } else if (Option.isSome(all)) {
-      reexports.push(all.value[1] ?? "")
+      reexports.push(all.value[2] ?? "")
     } else if (Option.isSome(fn)) {
       const [, exported, name = ""] = fn.value
       declare({ name, isFunctionDeclaration: true, type: "", init: "" }, exported !== undefined)
@@ -372,49 +398,63 @@ export const sourceModuleOf = (text: string): SourceModule => {
 /**
  * The declaration that `name`, an export of the module at `file`, names, and
  * the file that holds it: followed through `export { … }` lists, with or
- * without `from`, the imports a list passes on, and `export * from`, a few
- * modules deep at most, which also ends a cycle. `sourceAt` reads a module,
- * and `pathOf` gives the file an import path names from `file`, if it is one
- * of this repo's.
+ * without `from`, the imports a list passes on, and `export * from`, visiting
+ * each module and name at most once and a few modules deep at most. `sourceAt`
+ * reads a module, and `pathOf` gives the file an import path names from
+ * `file`, if it is one of this repo's.
  */
 export const exportedDeclarationOf = (
   sourceAt: (file: string) => SourceModule,
   pathOf: (from: string, file: string) => Option.Option<string>,
   file: string,
-  name: string,
-  hops = 0
+  name: string
 ): Option.Option<readonly [declaration: SourceDeclaration, file: string]> => {
-  if (hops > 8) {
-    return Option.none()
+  const visited = new Set<string>()
+  const walk = (
+    at: string,
+    exported: string,
+    hops: number
+  ): Option.Option<readonly [declaration: SourceDeclaration, file: string]> => {
+    const key = `${at}\0${exported}`
+    if (hops > 8 || visited.has(key)) {
+      return Option.none()
+    }
+    visited.add(key)
+    const module = sourceAt(at)
+    const exportedBy = (from: string, target: string) =>
+      Option.flatMap(pathOf(from, at), (path) => walk(path, target, hops + 1))
+    return Option.match(Option.fromUndefinedOr(module.exports.get(exported)), {
+      onNone: () => Array.findFirst(module.reexports, (from) => exportedBy(from, exported)),
+      onSome: ([from, local]) =>
+        from !== ""
+          ? exportedBy(from, local)
+          : Option.orElse(
+              Option.map(
+                Option.fromUndefinedOr(module.declarations.get(local)),
+                (declaration) => [declaration, at] as const
+              ),
+              // A name the file imports and passes on: `import { a } from "./a.ts"`, then `export { a }`.
+              () =>
+                Option.flatMap(Option.fromUndefinedOr(module.imports.get(local)), ([importedFrom, imported]) =>
+                  imported === "*" ? Option.none() : exportedBy(importedFrom, imported)
+                )
+            )
+    })
   }
-  const module = sourceAt(file)
-  const exportedBy = (from: string, exported: string) =>
-    Option.flatMap(pathOf(from, file), (path) => exportedDeclarationOf(sourceAt, pathOf, path, exported, hops + 1))
-  return Option.match(Option.fromUndefinedOr(module.exports.get(name)), {
-    onNone: () => Array.findFirst(module.reexports, (from) => exportedBy(from, name)),
-    onSome: ([from, local]) =>
-      from !== ""
-        ? exportedBy(from, local)
-        : Option.orElse(
-            Option.map(
-              Option.fromUndefinedOr(module.declarations.get(local)),
-              (declaration) => [declaration, file] as const
-            ),
-            // A name the file imports and passes on: `import { a } from "./a.ts"`, then `export { a }`.
-            () =>
-              Option.flatMap(Option.fromUndefinedOr(module.imports.get(local)), ([importedFrom, imported]) =>
-                imported === "*" ? Option.none() : exportedBy(importedFrom, imported)
-              )
-          )
-  })
+  return walk(file, name, 0)
 }
 
-/** Whether `init`, a const's value, writes out a function: an arrow, `async`, or `function`. */
+/** Whether `init`, a const's value, writes out a function: an arrow or a `function` expression. */
 export const isFunctionExpression = (init: string): boolean => {
-  if (/^(?:async\b|function\b)/u.test(init)) {
+  const trimmed = String.trim(init)
+  if (/^(?:async[ \t]+)?function\b/u.test(trimmed)) {
     return true
   }
-  const shape = shapeOf(init)
+  if (/^(?:async[ \t]+)?[$_\p{ID_Start}][$\p{ID_Continue}]*[ \t]*=>/u.test(trimmed)) {
+    return true
+  }
+  const body = String.replace(/^async[ \t]*(?=[<(])/u, "")(trimmed)
+  const shape = shapeOf(body)
   const typeParameters = String.startsWith("<")(shape) ? closing(shape, 0) + 1 : 0
   const rest = String.slice(typeParameters)(shape)
   const parameters = typeParameters + rest.length - String.trimStart(rest).length
@@ -426,22 +466,69 @@ export const isFunctionExpression = (init: string): boolean => {
   return String.startsWith("=>")(after) || String.startsWith(":")(after)
 }
 
+const skipSpaces = (text: string, from: number): number => {
+  let i = from
+  while (i < text.length && /\s/u.test(text[i] ?? "")) {
+    i++
+  }
+  return i
+}
+
 /**
  * The callee and the number of arguments of `init` when it is one call of a
  * name or a chain of members and nothing more: `Schema.decodeUnknownResult(schema)`,
  * not `f(a).pipe(g)`, nor one with a spread argument, whose count is unknown.
  */
-export const callOf = (init: string): Option.Option<readonly [callee: ReadonlyArray<string>, argumentCount: number]> =>
-  Option.flatMap(
-    String.match(/^([$_\p{ID_Start}][$\p{ID_Continue}]*(?:\.[$_\p{ID_Start}][$\p{ID_Continue}]*)*)\(/u)(init),
+export const callOf = (
+  init: string
+): Option.Option<readonly [callee: ReadonlyArray<string>, argumentCount: number]> => {
+  const trimmed = String.replace(/\s*;?$/u, "")(String.trim(init))
+  return Option.flatMap(
+    String.match(/^([$_\p{ID_Start}][$\p{ID_Continue}]*(?:\.[$_\p{ID_Start}][$\p{ID_Continue}]*)*)/u)(trimmed),
     ([whole, callee = ""]) => {
-      const shape = shapeOf(init)
-      const open = whole.length - 1
+      const shape = shapeOf(trimmed)
+      const afterCallee = skipSpaces(trimmed, whole.length)
+      const open = shape[afterCallee] === "<" ? skipSpaces(trimmed, closing(shape, afterCallee) + 1) : afterCallee
+      if (shape[open] !== "(") {
+        return Option.none()
+      }
       const close = closing(shape, open)
-      const passed = partsOf(String.slice(open + 1, close)(init), ",")
-      return String.trim(String.slice(close + 1)(shape)) === "" &&
+      if (close >= trimmed.length) {
+        return Option.none()
+      }
+      const passed = partsOf(String.slice(open + 1, close)(trimmed), ",")
+      return String.trim(String.slice(close + 1)(trimmed)) === "" &&
         !Array.some(passed, (argument) => String.startsWith("...")(argument))
         ? Option.some([String.split(callee, "."), passed.length] as const)
         : Option.none()
     }
   )
+}
+
+/** What a value built by `Schema.TaggedUnion` or `Data.taggedEnum` is, which says which of its members are functions. */
+export type Tagged = "TaggedUnion" | "TaggedEnum"
+
+/**
+ * The Effect functions, by their module and name, that build a `Tagged` value.
+ * `Schema.toTaggedUnion(tag)` makes one too, as the last step of a pipe.
+ */
+export const makesTagged: Readonly<Record<string, Tagged>> = {
+  "Schema.TaggedUnion": "TaggedUnion",
+  "Data.taggedEnum": "TaggedEnum"
+}
+
+/**
+ * The `Tagged` value an exported const of one of this repo's files builds,
+ * written as the repo writes one: `Schema.TaggedUnion({...})`,
+ * `Data.taggedEnum<A>()`, or a pipe whose last step is `Schema.toTaggedUnion(tag)`,
+ * `x.pipe(...)` or `pipe(x, ...)`, with that step on the pipe's line or, as
+ * oxfmt writes a long pipe, on a line of its own.
+ */
+export const taggedOfInit = (init: string): Option.Option<Tagged> => {
+  const trimmed = String.replace(/\s*;?$/u, "")(String.trim(init))
+  return /(?:^|\.)pipe\((?:[\s\S]*,)?\s*Schema\.toTaggedUnion\([^()]*\)\s*\)$/u.test(trimmed)
+    ? Option.some("TaggedUnion")
+    : Option.flatMap(String.match(/^(Schema\.TaggedUnion|Data\.taggedEnum)\b/u)(trimmed), ([, maker = ""]) =>
+        Record.get(makesTagged, maker)
+      )
+}

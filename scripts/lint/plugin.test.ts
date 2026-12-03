@@ -192,14 +192,16 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     // one built by `Effect.fn` or by a call of Effect's that gives back a function.
     {
       filename: fixture,
-      code: 'import { Array, Effect } from "effect"\nimport * as Functions from "./functions.ts"\nArray.map([], Functions.link)\nArray.map([], Functions.combo)\nEffect.flatMap(Effect.void, Functions.firstOr)\nArray.map([], Functions.declared)\nEffect.flatMap(Effect.void, Functions.traced)\nArray.map([], Functions.decode)',
+      code: 'import { Array, Effect } from "effect"\nimport * as Functions from "./functions.ts"\nArray.map([], Functions.link)\nArray.map([], Functions.combo)\nEffect.flatMap(Effect.void, Functions.firstOr)\nArray.map([], Functions.declared)\nEffect.flatMap(Effect.void, Functions.traced)\nArray.map([], Functions.decode)\nArray.map([], Functions.decodeGeneric)\nArray.map([], Functions.callable)',
       errors: [
         { message: /Functions\.link point-free/ },
         { message: /Functions\.combo point-free/ },
         { message: /Functions\.firstOr point-free/ },
         { message: /Functions\.declared point-free/ },
         { message: /Functions\.traced point-free/ },
-        { message: /Functions\.decode point-free/ }
+        { message: /Functions\.decode point-free/ },
+        { message: /Functions\.decodeGeneric point-free/ },
+        { message: /Functions\.callable point-free/ }
       ]
     },
     // Arrows whose defaults hold a bracket or a comparison, a second declarator, a name outside ASCII.

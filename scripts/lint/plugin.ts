@@ -82,10 +82,13 @@ import {
   type SourceDeclaration,
   type SourceImports,
   type SourceModule,
+  type Tagged,
   callOf,
   exportedDeclarationOf,
   isFunctionExpression,
-  sourceModuleOf
+  makesTagged,
+  sourceModuleOf,
+  taggedOfInit
 } from "./sources.ts"
 
 /** An ESTree node as oxlint hands it over. */
@@ -202,54 +205,33 @@ const moduleAt = (file: string): Module => {
 /**
  * The signatures of what `path` names in the module of `file`: `["String",
  * "split"]` in effect's `index.d.ts` is `split` in `String.d.ts`. Namespaces
- * and aliases are followed to the file that declares the function, a few
- * files deep at most, which also ends a cycle.
+ * and aliases are followed to the file that declares the function, visiting
+ * each file and path at most once and a few files deep at most.
  */
-const signaturesAt = (file: string, path: ReadonlyArray<string>, hops = 0): ReadonlyArray<Signature> => {
-  const [name, ...rest] = path
-  if (name === undefined || hops > 8) {
-    return []
+const signaturesAt = (file: string, path: ReadonlyArray<string>): ReadonlyArray<Signature> => {
+  const visited = new Set<string>()
+  const walk = (at: string, current: ReadonlyArray<string>, hops: number): ReadonlyArray<Signature> => {
+    const [name, ...rest] = current
+    const key = `${at}\0${Array.join(current, "\0")}`
+    if (name === undefined || hops > 8 || visited.has(key)) {
+      return []
+    }
+    visited.add(key)
+    const module = moduleAt(at)
+    // The file's imports spell the `.d.ts` file of a module as its source, `./Parser.ts`.
+    const fileOf = (from: string) => (from === "" ? at : resolve(dirname(at), String.replace(/\.ts$/u, ".d.ts")(from)))
+    return Option.match(Option.fromUndefinedOr(module.declarations.get(name)), {
+      onNone: () => Array.flatMap(module.reexports, (from) => walk(fileOf(from), current, hops + 1)),
+      onSome: (declaration) =>
+        Match.valueTags(declaration, {
+          Function: ({ signatures }) => (Array.isReadonlyArrayEmpty(rest) ? signatures : []),
+          Namespace: ({ from }) => walk(fileOf(from), rest, hops + 1),
+          Alias: (alias) => walk(fileOf(alias.from), [...alias.path, ...rest], hops + 1)
+        })
+    })
   }
-  const module = moduleAt(file)
-  // The file's imports spell the `.d.ts` file of a module as its source, `./Parser.ts`.
-  const fileOf = (from: string) =>
-    from === "" ? file : resolve(dirname(file), String.replace(/\.ts$/u, ".d.ts")(from))
-  return Option.match(Option.fromUndefinedOr(module.declarations.get(name)), {
-    onNone: () => Array.flatMap(module.reexports, (from) => signaturesAt(fileOf(from), path, hops + 1)),
-    onSome: (declaration) =>
-      Match.valueTags(declaration, {
-        Function: ({ signatures }) => (Array.isReadonlyArrayEmpty(rest) ? signatures : []),
-        Namespace: ({ from }) => signaturesAt(fileOf(from), rest, hops + 1),
-        Alias: (alias) => signaturesAt(fileOf(alias.from), [...alias.path, ...rest], hops + 1)
-      })
-  })
+  return walk(file, path, 0)
 }
-
-/** What a value built by `Schema.TaggedUnion` or `Data.taggedEnum` is, which says which of its members are functions. */
-type Tagged = "TaggedUnion" | "TaggedEnum"
-
-/**
- * The Effect functions, by their module and name, that build a `Tagged` value.
- * `Schema.toTaggedUnion(tag)` makes one too, as the last step of a pipe.
- */
-const makesTagged: Readonly<Record<string, Tagged>> = {
-  "Schema.TaggedUnion": "TaggedUnion",
-  "Data.taggedEnum": "TaggedEnum"
-}
-
-/**
- * The `Tagged` value an exported const of one of this repo's files builds,
- * written as the repo writes one: `Schema.TaggedUnion({...})`,
- * `Data.taggedEnum<A>()`, or a pipe whose last step is `Schema.toTaggedUnion(tag)`,
- * `x.pipe(...)` or `pipe(x, ...)`, with that step on the pipe's line or, as
- * oxfmt writes a long pipe, on a line of its own.
- */
-const taggedOfInit = (init: string): Option.Option<Tagged> =>
-  /(?:^|\.)pipe\((?:[\s\S]*,)?\s*Schema\.toTaggedUnion\([^()]*\)\s*\)$/u.test(init)
-    ? Option.some("TaggedUnion")
-    : Option.flatMap(String.match(/^(Schema\.TaggedUnion|Data\.taggedEnum)\b/u)(init), ([, maker = ""]) =>
-        Record.get(makesTagged, maker)
-      )
 
 const signature = (minArguments: number, maxArguments: number, returnsFunction: boolean): Signature => ({
   minArguments,
