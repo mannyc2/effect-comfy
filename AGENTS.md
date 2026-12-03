@@ -37,7 +37,8 @@ bun run lint           # oxlint (type-aware, Effect rules) + oxfmt --check
 bun run fix            # autofix lint + format
 bun run test           # vitest, JSDoc examples included (not `bun test`, which is Bun's own runner)
 bun run build          # emit each package's dist/ from its src/
-bun run check          # typecheck + lint + test + build (the gate CI and the hook run)
+bun run check:dist     # pack the published packages, then import and type-check them as a user would
+bun run check          # typecheck + lint + test + build + check:dist (CI's gate; the hook runs the first three)
 bun run fixtures:update # record a clean ComfyUI in Docker into test/fixtures/comfyui (docs/fixtures.md)
 ```
 
@@ -78,6 +79,7 @@ examples/            runnable examples for library users, each tested against Fa
 docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, fixtures.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
+  check-dist.ts      `bun run check:dist`: the built packages as npm users get them
   comfyui/           Dockerfile and compose.yaml: a clean, pinned ComfyUI and headless Chrome
   fixtures/          the recorder behind `bun run fixtures:update`
   docs-pins.test.ts  fails when a doc names a version the package files do not pin

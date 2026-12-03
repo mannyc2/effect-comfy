@@ -1604,8 +1604,8 @@ const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.lay
 
 /**
  * The fake ComfyUI and the host, served by the `HttpServer` the caller
- * provides, plus a `ComfyConnection` to the fake. The server must listen on
- * TCP at 127.0.0.1.
+ * provides, plus a `ComfyConnection` to the fake and `Fake`, to look inside
+ * it. The server must listen on TCP at 127.0.0.1.
  *
  * **Example** (Testing code that runs a workflow, with no ComfyUI running)
  *
@@ -1632,14 +1632,15 @@ const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.lay
  * @since 0.0.0
  * @category layers
  */
-export const layer = HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ token })), {
-  disableListenLog: true,
-  disableLogger: true
-}).pipe(
-  Layer.provideMerge(Connection),
-  Layer.provideMerge(FakeLayer),
-  Layer.provide(Socket.layerWebSocketConstructorGlobal)
-)
+export const layer: Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, HttpServer.HttpServer> =
+  HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ token })), {
+    disableListenLog: true,
+    disableLogger: true
+  }).pipe(
+    Layer.provideMerge(Connection),
+    Layer.provideMerge(FakeLayer),
+    Layer.provide(Socket.layerWebSocketConstructorGlobal)
+  )
 
 /**
  * The host's RPC WebSocket URL. It reads the fake's address from its

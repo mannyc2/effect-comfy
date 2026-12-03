@@ -1,0 +1,235 @@
+/**
+ * Checks the published packages as npm users get them, after `bun run build`.
+ *
+ * Each workspace package that is not private is packed with `bun pm pack`, as
+ * the release packs it, and unpacked into the `node_modules` of a consumer in
+ * a temporary folder, next to links to the repo's copies of its dependencies.
+ * Then:
+ *
+ * - Node imports every entry point the packages export.
+ * - `tsc` type-checks a module that imports every entry point and exports
+ *   each value they export, with `skipLibCheck: false` and without the
+ *   `@effect-comfy/source` condition, so against `dist/`, as Effect's
+ *   `check-dist-types` does. It also writes the module's declarations, which
+ *   must name each value's type: a public type that uses one the package
+ *   does not export fails here (TS4023), as it fails for a user who exports
+ *   such a value from a project that writes declarations.
+ * - Each package's `bin` runs with `--version`, which prints its version.
+ *
+ *   node scripts/check-dist.ts
+ */
+import { NodeRuntime, NodeServices } from "@effect/platform-node"
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Result, Schema, Stream, String } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+
+class CheckError extends Schema.TaggedError<CheckError, { readonly brand: unique symbol }>()("CheckError", {
+  step: Schema.String,
+  message: Schema.String
+}) {}
+
+const Manifest = Schema.Struct({
+  name: Schema.String,
+  version: Schema.String,
+  private: Schema.optional(Schema.Boolean),
+  exports: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  bin: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String))
+})
+type Manifest = typeof Manifest.Type
+
+const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Manifest))
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+// What the runner prints: for each entry point, the names it exports, each
+// with the names a namespace among them exports (none for any other value).
+const Exported = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Array(Schema.String)))
+)
+
+// Imports each entry point named on its command line, and prints `Exported`.
+const runner = `const exported = {}
+for (const specifier of process.argv.slice(2)) {
+  const entry = await import(specifier)
+  exported[specifier] = Object.fromEntries(
+    Object.entries(entry).map(([name, value]) => [
+      name,
+      Object.prototype.toString.call(value) === "[object Module]" ? Object.keys(value) : []
+    ])
+  )
+}
+process.stdout.write(JSON.stringify(exported))
+`
+
+// Runs a command, and gives what it printed on stdout, or fails with that
+// unless it exits with 0. Its stderr goes to ours.
+const run = Effect.fnUntraced(function* (step: string, cwd: string, command: string, args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const [stdout, code] = yield* Effect.scoped(
+    Effect.flatMap(spawner.spawn(ChildProcess.make(command, args, { cwd, stderr: "inherit" })), (handle) =>
+      Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 2 })
+    )
+  ).pipe(Effect.mapError((error) => new CheckError({ step, message: error.message })))
+  return code === ChildProcessSpawner.ExitCode(0)
+    ? String.trim(stdout)
+    : yield* new CheckError({ step, message: `${command} exited with ${code}\n${stdout}` })
+})
+
+interface Package {
+  readonly dir: string
+  readonly manifest: Manifest
+}
+
+// The workspace packages npm gets: those under packages/ and apps/ that are
+// not private.
+const published = Effect.fnUntraced(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const dirs = yield* Effect.forEach(["packages", "apps"], (group) =>
+    Effect.map(fs.readDirectory(path.join(root, group)), (names) =>
+      Array.map(Array.sort(names, String.Order), (name) => path.join(root, group, name))
+    )
+  )
+  const manifests = yield* Effect.forEach(Array.flatten(dirs), (dir) =>
+    Effect.map(Effect.option(fs.readFileString(path.join(dir, "package.json"))), (text) => [dir, text] as const)
+  )
+  const all = yield* Effect.forEach(
+    Array.filterMap(manifests, ([dir, text]) =>
+      Option.match(text, { onNone: () => Result.failVoid, onSome: (json) => Result.succeed([dir, json] as const) })
+    ),
+    ([dir, json]) =>
+      Effect.map(
+        Effect.mapError(
+          decodeManifest(json),
+          (error) => new CheckError({ step: `read ${dir}`, message: error.message })
+        ),
+        (manifest): Package => ({ dir, manifest })
+      )
+  )
+  return Array.filter(all, (pkg) => pkg.manifest.private !== true)
+})
+
+// Packs a package as the release does, and unpacks it where Node and tsc
+// find it by name.
+const install = Effect.fnUntraced(function* (pkg: Package, tarballs: string, modules: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const tarball = yield* run(`pack ${pkg.manifest.name}`, pkg.dir, "bun", [
+    "pm",
+    "pack",
+    "--quiet",
+    "--destination",
+    tarballs
+  ])
+  const target = path.join(modules, pkg.manifest.name)
+  yield* fs.makeDirectory(target, { recursive: true })
+  yield* run(`unpack ${pkg.manifest.name}`, target, "tar", ["-xzf", tarball, "--strip-components=1"])
+})
+
+// Links a dependency the packages do not include to the repo's copy of it.
+const link = Effect.fnUntraced(function* (root: string, modules: string, name: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const copy = yield* fs.realPath(path.join(root, "node_modules", name))
+  const linked = path.join(modules, name)
+  yield* fs.makeDirectory(path.dirname(linked), { recursive: true })
+  yield* fs.symlink(copy, linked)
+})
+
+// The specifiers of a package's entry points, from its `exports`.
+const entryPoints = (manifest: Manifest): ReadonlyArray<string> =>
+  Array.filterMap(Record.keys(manifest.exports ?? {}), (key) =>
+    key === "./package.json" || String.includes("*")(key)
+      ? Result.failVoid
+      : Result.succeed(key === "." ? manifest.name : `${manifest.name}${String.slice(1)(key)}`)
+  )
+
+// A module that imports every entry point and exports each value they export,
+// so that writing its declarations names the type of each.
+const consumerModule = (exported: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>>) => {
+  const entries = Record.toEntries(exported)
+  const imports = Array.map(entries, ([specifier], i) => `import * as E${i} from "${specifier}"`)
+  const values = Array.flatMap(entries, ([, names], i) =>
+    Array.flatMap(Record.toEntries(names), ([name, members]) =>
+      Array.isReadonlyArrayNonEmpty(members)
+        ? Array.map(members, (member) => `export const e${i}_${name}_${member} = E${i}.${name}.${member}`)
+        : [`export const e${i}_${name} = E${i}.${name}`]
+    )
+  )
+  return Array.join([...imports, ...values, ""], "\n")
+}
+
+const main = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const root = yield* path.fromFileUrl(new URL("..", import.meta.url))
+  const packages = yield* published(root)
+  const names = Array.map(packages, (pkg) => pkg.manifest.name)
+
+  const temp = yield* fs.makeTempDirectoryScoped({ prefix: "effect-comfy-dist-" })
+  const consumer = path.join(temp, "consumer")
+  const modules = path.join(consumer, "node_modules")
+  yield* Effect.forEach(packages, (pkg) => install(pkg, path.join(temp, "tarballs"), modules), { discard: true })
+  const dependencies = Array.dedupe(
+    Array.flatMap(packages, ({ manifest }) =>
+      Array.filter(
+        [...Record.keys(manifest.dependencies ?? {}), ...Record.keys(manifest.peerDependencies ?? {})],
+        (name) => !Array.contains(names, name)
+      )
+    )
+  )
+  yield* Effect.forEach(dependencies, (name) => link(root, modules, name), { discard: true })
+  yield* fs.writeFileString(
+    path.join(consumer, "package.json"),
+    yield* encodeJson({ name: "consumer", private: true, type: "module" })
+  )
+
+  const specifiers = Array.flatMap(packages, ({ manifest }) => entryPoints(manifest))
+  yield* fs.writeFileString(path.join(consumer, "runner.mjs"), runner)
+  const exported = yield* Effect.mapError(
+    Schema.decodeEffect(Exported)(
+      yield* run("import every entry point", consumer, "node", ["runner.mjs", ...specifiers])
+    ),
+    (error) => new CheckError({ step: "import every entry point", message: error.message })
+  )
+  yield* Console.log(`Imported ${Array.join(specifiers, ", ")}`)
+
+  yield* fs.writeFileString(path.join(consumer, "consumer.ts"), consumerModule(exported))
+  yield* fs.writeFileString(
+    path.join(consumer, "tsconfig.json"),
+    yield* encodeJson({
+      compilerOptions: {
+        strict: true,
+        target: "ES2022",
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        skipLibCheck: false,
+        declaration: true,
+        emitDeclarationOnly: true,
+        outDir: "out",
+        types: ["node"],
+        typeRoots: [path.join(root, "node_modules", "@types")]
+      },
+      files: ["consumer.ts"]
+    })
+  )
+  yield* run("type-check a consumer", consumer, path.join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"])
+  yield* Console.log("Type-checked a consumer that exports every value, against dist/")
+
+  yield* Effect.forEach(
+    packages,
+    ({ manifest }) =>
+      Effect.forEach(Record.toEntries(manifest.bin ?? {}), ([bin, file]) =>
+        Effect.flatMap(
+          run(`${bin} --version`, consumer, "node", [path.join(modules, manifest.name, file), "--version"]),
+          (printed) =>
+            printed === `${bin} v${manifest.version}`
+              ? Console.log(`${bin} --version: ${printed}`)
+              : new CheckError({ step: `${bin} --version`, message: `printed "${printed}", not v${manifest.version}` })
+        )
+      ),
+    { discard: true }
+  )
+})
+
+main.pipe(Effect.scoped, Effect.provide(NodeServices.layer), NodeRuntime.runMain)
