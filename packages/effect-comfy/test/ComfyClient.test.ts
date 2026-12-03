@@ -1478,6 +1478,11 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         ...upscale,
         "1": { class_type: "LoadImage", inputs: { image: "bird.png" }, _meta: { title: "Photo" } }
       }
+      const problems = yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source: inline(elsewhere) })))
+      assert.deepStrictEqual(
+        Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["1.image"]
+      )
       const events = yield* Stream.runCollect(
         comfy("RunTemplate", {
           source: inline(elsewhere),
@@ -1486,11 +1491,6 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       )
       assert.strictEqual(tags(events).at(-1), "Succeeded")
       assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "bird.png")
-      const problems = yield* problemsOf(Stream.runDrain(comfy("RunTemplate", { source: inline(elsewhere) })))
-      assert.deepStrictEqual(
-        Array.map(problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
-        ["1.image"]
-      )
     }).pipe(Effect.scoped)
   )
 

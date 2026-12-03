@@ -19,7 +19,7 @@ import {
 import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
-import { FakeComfy } from "../../src/testing/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 
 const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
@@ -146,6 +146,26 @@ const runningAt = Effect.flatMap(jsonAt("/queue"), (body) =>
 )
 
 const Names = Schema.Array(Schema.String)
+
+const NodeClasses = Schema.Record(Schema.String, Schema.Unknown)
+
+const WithInputs = Schema.Struct({ input: Schema.Struct({ required: Schema.Record(Schema.String, Schema.Unknown) }) })
+
+const Combo = Schema.TupleWithRest(Schema.Tuple([Names]), [Schema.Unknown])
+
+// The choices of a node class's combo input, as an `/object_info` route
+// sends them.
+const choicesAt = (url: string, nodeClass: string, input: string) =>
+  Effect.gen(function* () {
+    const classes = yield* Schema.decodeUnknownEffect(NodeClasses)(yield* jsonAt(url))
+    const definition = yield* Schema.decodeUnknownEffect(WithInputs)(
+      Option.getOrUndefined(Record.get(classes, nodeClass))
+    )
+    const [choices] = yield* Schema.decodeUnknownEffect(Combo)(
+      Option.getOrUndefined(Record.get(definition.input.required, input))
+    )
+    return choices
+  })
 
 const Status = Schema.fromJsonString(
   Schema.Struct({ type: Schema.Literal("status"), data: Schema.Struct({ sid: Schema.String }) })
@@ -543,6 +563,61 @@ layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
       yield* fake.dropSockets
       assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(earlier.reader)))))
       assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(later.reader)))))
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("FakeComfy node classes and models", (it) => {
+  it.effect("lists every model folder it names, the checkpoints being those CheckpointLoaderSimple offers", () =>
+    Effect.gen(function* () {
+      const folders = yield* Schema.decodeUnknownEffect(Names)(yield* jsonAt("/models"))
+      assert.deepStrictEqual(folders, ["checkpoints", "loras", "vae"])
+      const checkpoints = yield* choicesAt("/object_info", "CheckpointLoaderSimple", "ckpt_name")
+      assert.deepStrictEqual(yield* Effect.forEach(folders, (folder) => answer(get(`/models/${folder}`))), [
+        { status: 200, body: checkpoints },
+        { status: 200, body: [] },
+        { status: 200, body: [] }
+      ])
+      // Not a folder, though an object has it.
+      assert.deepStrictEqual(
+        yield* Effect.forEach(["nope", "toString", "__proto__"], (folder) => statusAt(`/models/${folder}`)),
+        [404, 404, 404]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("offers LoadImage the images in its input folder, uploads included, as ComfyUI's INPUT_TYPES does", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      // At the start, the samples' node classes as they are, with images that are there.
+      assert.deepStrictEqual(
+        yield* Schema.decodeUnknownEffect(NodeClasses)(yield* jsonAt("/object_info")),
+        Samples.objectInfo
+      )
+      assert.deepStrictEqual(
+        yield* Effect.forEach(["cat.png", "dog.png"], (name) => view(`${name}&type=input`)),
+        [200, 200]
+      )
+      const image = new Uint8Array([1, 2, 3])
+      yield* Effect.forEach(
+        [
+          { filename: "fixture.png" },
+          // Python sorts text by code point, so `Z` before `c`; and takes `JPG` for `jpg`.
+          { filename: "Zebra.JPG" },
+          { filename: "still.webp" },
+          // Not an image, by the text after the last `.`.
+          { filename: "notes.txt" },
+          { filename: "png.README" },
+          // Not in the input folder itself.
+          { filename: "nested.png", subfolder: "sub" },
+          { filename: "elsewhere.png", type: "output" as const }
+        ],
+        (upload) => comfy("UploadImage", { image, ...upload }),
+        { discard: true }
+      )
+      const offered = ["Zebra.JPG", "cat.png", "dog.png", "fixture.png", "still.webp"]
+      assert.deepStrictEqual(yield* choicesAt("/object_info/LoadImage", "LoadImage", "image"), offered)
+      assert.deepStrictEqual(yield* choicesAt("/object_info", "LoadImage", "image"), offered)
     }).pipe(Effect.scoped)
   )
 })

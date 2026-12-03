@@ -62,12 +62,18 @@
  * Every query parameter is read as aiohttp's `query.get` reads it: the first
  * of a repeated one.
  *
+ * Its node classes are those of `Samples.objectInfo`, and its model folders
+ * are `checkpoints`, which holds the checkpoints `CheckpointLoaderSimple`
+ * offers, and `loras` and `vae`, which are empty.
+ *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
- * images, which `GET /view` serves, and serves a template gallery
- * (`gallery`). Its folders sit where a ComfyUI started in `/ComfyUI` keeps
- * them (`output`, `input`, `temp`, and `user/default` for the user's data),
- * and it resolves the paths it is sent as ComfyUI does, with Python's
+ * images, which `GET /view` serves and, once in the input folder itself,
+ * `LoadImage` offers (as it offers `cat.png` and `dog.png`, there from the
+ * start), and serves a template gallery (`gallery`). Its folders sit where a
+ * ComfyUI started in `/ComfyUI` keeps them (`output`, `input`, `temp`, and
+ * `user/default` for the user's data), and it resolves the paths it is sent
+ * as ComfyUI does, with Python's
  * `os.path`: a path that climbs out of its folder is refused, unless it
  * climbs back in. As ComfyUI does, it makes the folder of each user data path
  * it is sent, even one it only reads, so a folder stays when its last file
@@ -508,9 +514,10 @@ const failedStatus = { status_str: "error", completed: false }
 // The parts of the paths of ComfyUI's folders, as if it were started in
 // `/ComfyUI`, by the `type` that names them.
 const outputFolder = ["ComfyUI", "output"]
+const inputFolder = ["ComfyUI", "input"]
 const comfyFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
   output: outputFolder,
-  input: ["ComfyUI", "input"],
+  input: inputFolder,
   temp: ["ComfyUI", "temp"]
 }
 
@@ -532,7 +539,10 @@ const FakeLayer = Layer.effectContext(
       sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
       counter: yield* Ref.make(0),
       images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
-        [pathOf([...outputFolder, outputImage.filename])]: imageBytes
+        [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
+        // The images the samples' `LoadImage` offers.
+        [pathOf([...inputFolder, "cat.png"])]: imageBytes,
+        [pathOf([...inputFolder, "dog.png"])]: imageBytes
       }),
       folders: yield* Ref.make(HashSet.empty<string>()),
       succeeded: yield* Ref.make(HashSet.empty<string>())
@@ -993,6 +1003,33 @@ const uploadName = (
   )
 }
 
+// The extensions Python's `mimetypes` takes for an image's from its own
+// table (`guess_type` with `strict=False`, in Python 3.12, with no system
+// `mime.types`), with `webp`, which ComfyUI's `extension_mimetypes_cache`
+// starts with.
+const imageExtensions = HashSet.fromIterable(
+  String.split(
+    "avif bmp gif heic heif ico ief jpe jpeg jpg pbm pct pgm pic pict png pnm ppm ras rgb svg tif tiff webp xbm xpm xwd",
+    " "
+  )
+)
+
+// The choices of `LoadImage`, which ComfyUI lists each time it lists the
+// node classes: the files in the input folder itself, not in a folder below
+// it, that `filter_files_content_types` takes for images, by the text after
+// their last `.`, sorted as Python sorts text.
+const inputImages = (stored: Readonly<Record<string, Uint8Array>>): ReadonlyArray<string> => {
+  const folder = `${pathOf(inputFolder)}/`
+  const names = Array.filterMap(Record.keys(stored), (path) => {
+    const name = String.slice(folder.length)(path)
+    const extension = String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => name))
+    return String.startsWith(folder)(path) && !String.includes("/")(name) && HashSet.has(imageExtensions, extension)
+      ? Result.succeed(name)
+      : Result.failVoid
+  })
+  return Array.sort(names, Python.strOrder)
+}
+
 // The parts of a multipart body, each with its bytes when it is a file. As
 // in ComfyUI, a part with a file name is a file, whatever its type.
 const multipartParts = (raw: Uint8Array, headers: Headers.Headers) =>
@@ -1013,9 +1050,40 @@ const decodeFeatureFlags = Schema.decodeUnknownOption(
 )
 const isFeatureFlags = (message: string) => Option.isSome(decodeFeatureFlags(message))
 
+// The node classes as `GET /object_info` sends them: the samples', with
+// `LoadImage` offering the images in the input folder now, as ComfyUI calls
+// `LoadImage.INPUT_TYPES` on each request.
+const nodeClasses = Effect.gen(function* () {
+  const state = yield* FakeState
+  const choices = inputImages(yield* Ref.get(state.images))
+  return Option.match(
+    Option.flatMap(Record.get(objectInfo, "LoadImage"), (definition) => decodeObject(definition)),
+    {
+      onNone: () => objectInfo,
+      onSome: (fields) => ({
+        ...objectInfo,
+        LoadImage: { ...fields, input: { required: { image: [choices, { image_upload: true }] } } }
+      })
+    }
+  )
+})
+
+// The model folders ComfyUI knows, with the files in each, which
+// `GET /models/{folder}` lists. The checkpoints are those the samples'
+// `CheckpointLoaderSimple` offers, as ComfyUI lists the same folder for both.
+const modelFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
+  checkpoints: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"],
+  loras: [],
+  vae: []
+}
+
 const Routes = Layer.mergeAll(
   HttpRouter.add("GET", "/system_stats", json(systemStats)),
-  HttpRouter.add("GET", "/object_info", json(objectInfo)),
+  HttpRouter.add(
+    "GET",
+    "/object_info",
+    Effect.map(nodeClasses, (classes) => json(classes))
+  ),
   HttpRouter.add(
     "GET",
     "/object_info/:nodeClass",
@@ -1025,7 +1093,7 @@ const Routes = Layer.mergeAll(
       yield* Ref.update(fake.classRequests, (all) => [...all, nodeClass])
       // ComfyUI answers a class it does not have with an empty object.
       return json(
-        Option.match(Record.get(objectInfo, nodeClass), {
+        Option.match(Record.get(yield* nodeClasses, nodeClass), {
           onNone: () => ({}),
           onSome: (definition) => ({ [nodeClass]: definition })
         })
@@ -1043,12 +1111,15 @@ const Routes = Layer.mergeAll(
   HttpRouter.add("GET", "/features", json(serverFeatures)),
   HttpRouter.add("GET", "/users", json({ storage: "server", migrated: true })),
   HttpRouter.add("GET", "/settings", json({ "Comfy.TutorialCompleted": true })),
-  HttpRouter.add("GET", "/models", json(["checkpoints", "loras", "vae"])),
+  HttpRouter.add("GET", "/models", json(Record.keys(modelFolders))),
   HttpRouter.add(
     "GET",
     "/models/:folder",
-    Effect.map(HttpRouter.params, ({ folder }) =>
-      folder === "checkpoints" ? json(["sd_xl_base_1.0.safetensors", "v1-5-pruned.safetensors"]) : empty(404)
+    Effect.map(HttpRouter.params, ({ folder = "" }) =>
+      Option.match(Record.get(modelFolders, folder), {
+        onNone: () => empty(404),
+        onSome: (files) => json(files)
+      })
     )
   ),
   HttpRouter.add("GET", "/embeddings", json(["easynegative"])),
@@ -1666,7 +1737,7 @@ export const layer: Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, H
  *
  * const Fake = FakeComfy.layer.pipe(Layer.provideMerge(NodeHttpServer.layerTest))
  *
- * await Effect.runPromise(Effect.provide(remote, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned.safetensors"]
+ * await Effect.runPromise(Effect.provide(remote, Fake)) // => ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"]
  * ```
  *
  * @since 0.0.0
