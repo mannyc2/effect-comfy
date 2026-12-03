@@ -32,7 +32,7 @@ import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
 import { Graph } from "../src/graph/index.ts"
-import { ApiWorkflow, Template } from "../src/workflow/index.ts"
+import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
 import {
@@ -1731,6 +1731,27 @@ const listing = (
       : http.execute(request)
   )
 
+const editorWithAddedNode = (widgets: ReadonlyArray<unknown>) => ({
+  version: 0.4,
+  nodes: [
+    {
+      id: 1,
+      type: "AddedNode",
+      inputs: [],
+      outputs: [{ name: "IMAGE", type: "IMAGE", links: [1] }],
+      widgets_values: widgets
+    },
+    {
+      id: 2,
+      type: "SaveImage",
+      inputs: [{ name: "images", type: "IMAGE", link: 1 }],
+      outputs: [],
+      widgets_values: ["out"]
+    }
+  ],
+  links: [[1, 1, 0, 2, 0, "IMAGE"]]
+})
+
 const problemsOf = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.map(Effect.flip(effect), (error) => expectError(Template.TemplateInvalid, error).problems)
 
@@ -1905,6 +1926,126 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         ["fish.png"]
       )
       assert.strictEqual(MutableRef.get(asked), 4)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fetches only the failing class again when a template check finds an unknown choice", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const images = MutableRef.make<ReadonlyArray<string>>(["cat.png"])
+      const asked = MutableRef.make(0)
+      const fetched = MutableRef.make<ReadonlyArray<string>>([])
+      const wrapped = listing(images, asked, yield* HttpClient.HttpClient)
+      const spy = HttpClient.make((request) => {
+        const path = new URL(request.url).pathname
+        if (String.startsWith("/object_info/")(path)) {
+          MutableRef.update(fetched, (all) => [...all, String.slice("/object_info/".length)(path)])
+        }
+        return wrapped.execute(request)
+      })
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provideMerge(
+            ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, spy)))
+          )
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      yield* Context.get(context, ComfyConnection.ComfyConnection).events
+      yield* comfy("DescribeTemplate", { source: inline(upscale) })
+      assert.deepStrictEqual(Array.sort(MutableRef.get(fetched), Order.String), [
+        "ImageScaleBy",
+        "LoadImage",
+        "SaveImage"
+      ])
+      MutableRef.set(fetched, [])
+      MutableRef.set(images, ["cat.png", "dog.png"])
+      const elsewhere = {
+        ...upscale,
+        "1": { class_type: "LoadImage", inputs: { image: "dog.png" }, _meta: { title: "Photo" } }
+      }
+      yield* comfy("DescribeTemplate", { source: inline(elsewhere) })
+      assert.deepStrictEqual(MutableRef.get(fetched), ["LoadImage"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fetches a missing or updated class again when converting an editor workflow", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const stage = MutableRef.make<"missing" | "oneWidget" | "twoWidgets">("missing")
+      const fetched = MutableRef.make<ReadonlyArray<string>>([])
+      const customInfo = HttpClient.make((request) => {
+        const path = new URL(request.url).pathname
+        if (String.startsWith("/object_info/")(path)) {
+          MutableRef.update(fetched, (all) => [...all, String.slice("/object_info/".length)(path)])
+        }
+        if (path !== "/object_info/AddedNode") {
+          return http.execute(request)
+        }
+        const current = MutableRef.get(stage)
+        if (current === "missing") {
+          return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({})))
+        }
+        const required =
+          current === "oneWidget"
+            ? { label: ["STRING", { default: "hi" }] }
+            : { label: ["STRING", { default: "hi" }], count: ["INT", { default: 1 }] }
+        const order = current === "oneWidget" ? ["label"] : ["label", "count"]
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              AddedNode: {
+                name: "AddedNode",
+                display_name: "Added Node",
+                category: "custom",
+                python_module: "custom",
+                output_node: false,
+                input: { required },
+                input_order: { required: order },
+                output: ["IMAGE"],
+                output_is_list: [false],
+                output_name: ["IMAGE"]
+              }
+            })
+          )
+        )
+      })
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provideMerge(
+            ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, customInfo)))
+          )
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      yield* Context.get(context, ComfyConnection.ComfyConnection).events
+
+      // First try while AddedNode is missing caches Option.none() for AddedNode.
+      const missing = expectError(
+        EditorWorkflow.ConversionFailed,
+        yield* Effect.flip(comfy("DescribeTemplate", { source: inline(editorWithAddedNode(["hi"])) }))
+      )
+      assert.deepStrictEqual(missing.problems, [{ _tag: "UnknownNodeClass", node: "1", classType: "AddedNode" }])
+      assert.deepStrictEqual(
+        Array.filter(MutableRef.get(fetched), (name) => name === "SaveImage"),
+        ["SaveImage"]
+      )
+
+      // AddedNode appears within the 1-minute cache TTL: refresh fetches only AddedNode.
+      MutableRef.set(fetched, [])
+      MutableRef.set(stage, "oneWidget")
+      const described = yield* comfy("DescribeTemplate", { source: inline(editorWithAddedNode(["hi"])) })
+      assert.strictEqual(described.outputs.length, 1)
+      assert.deepStrictEqual(MutableRef.get(fetched), ["AddedNode"])
+
+      // AddedNode gains a widget within the 1-minute TTL: WidgetsMismatch refreshes only AddedNode.
+      MutableRef.set(fetched, [])
+      MutableRef.set(stage, "twoWidgets")
+      const updated = yield* comfy("DescribeTemplate", { source: inline(editorWithAddedNode(["hi", 3])) })
+      assert.isTrue(Array.some(updated.parameters, (parameter) => parameter.address === "1.count"))
+      assert.deepStrictEqual(MutableRef.get(fetched), ["AddedNode"])
     }).pipe(Effect.scoped)
   )
 
