@@ -44,9 +44,31 @@ export const toQueued = (accepted: Queued): Queued =>
 
 /** `POST /prompt` refused the workflow (HTTP 400). */
 export const PromptRejected = Schema.Struct({
-  error: Schema.Struct({ type: Schema.String, message: Schema.String, details: Schema.optional(Schema.String) }),
+  error: Schema.Struct({ type: Schema.String, message: Schema.String, details: NullAsMissing(Schema.String) }),
   node_errors: Schema.Record(Schema.String, Schema.Unknown)
 })
+
+const isJsonObject = Schema.is(AnyWorkflow)
+
+const scrubTraceback = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return Array.map(value, (item) => scrubTraceback(item))
+  }
+  if (isJsonObject(value)) {
+    return withoutTracebacks(value)
+  }
+  return value
+}
+
+/**
+ * Drops every `traceback` entry from ComfyUI's `node_errors`, at any depth:
+ * Python tracebacks carry server file paths that a host must not send its
+ * callers, while error types, messages, details and input names stay.
+ */
+export const withoutTracebacks = (nodeErrors: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
+  Record.filterMap(nodeErrors, (value, key) =>
+    key === "traceback" ? Result.failVoid : Result.succeed(scrubTraceback(value))
+  )
 
 /** The error a rejection stands for. ComfyUI sends `details` as "" when it has nothing to add. */
 export const toRejection = ({ error, node_errors }: typeof PromptRejected.Type): PromptValidationError =>

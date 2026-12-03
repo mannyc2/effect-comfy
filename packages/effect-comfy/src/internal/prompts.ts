@@ -136,6 +136,16 @@ export const CallerGone = Context.Reference<(cause: Cause.Cause<unknown>) => boo
   }
 )
 
+/**
+ * Whether validation `nodeErrors` keep ComfyUI's Python `traceback` entries.
+ * `ComfyHost` turns it off: tracebacks carry server file paths that the host's
+ * callers must not learn, while error types, messages, details and input names
+ * stay.
+ */
+export const KeepTracebacks = Context.Reference<boolean>("effect-comfy/internal/KeepTracebacks", {
+  defaultValue: () => true
+})
+
 // How long cancelling a prompt may take before it is given up, so a stream
 // over a ComfyUI that stopped answering still ends.
 const cancelTimeout = Duration.seconds(10)
@@ -238,15 +248,28 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       readonly client_id: string
       readonly partial_execution_targets: ReadonlyArray<string> | undefined
     }) {
+      const keepTracebacks = yield* KeepTracebacks
       const response = yield* raw.post("/prompt", { body: HttpBody.jsonUnsafe(body) })
       return yield* HttpClientResponse.matchStatus(response, {
         400: (rejected) =>
           Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), (rejection) =>
-            Effect.fail(Wire.toRejection(rejection))
+            Effect.fail(
+              Wire.toRejection(
+                keepTracebacks
+                  ? rejection
+                  : { ...rejection, node_errors: Wire.withoutTracebacks(rejection.node_errors) }
+              )
+            )
           ),
         orElse: (answer) =>
           Effect.flatMap(HttpClientResponse.filterStatusOk(answer), (accepted) =>
-            Effect.map(decodeJson(accepted, Wire.PromptAccepted), (read) => Wire.toQueued(read))
+            Effect.map(decodeJson(accepted, Wire.PromptAccepted), (read) =>
+              Wire.toQueued(
+                keepTracebacks || read.nodeErrors === undefined
+                  ? read
+                  : { ...read, nodeErrors: Wire.withoutTracebacks(read.nodeErrors) }
+              )
+            )
           )
       })
     })

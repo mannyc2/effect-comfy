@@ -26,7 +26,7 @@ import {
   Stream,
   String
 } from "effect"
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { RpcClient } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
@@ -1458,6 +1458,121 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const error = expectError(ComfyError.ComfyRequestError, yield* Effect.flip(hosted("DescribeTemplate", missing)))
       assert.strictEqual(error.status, 404)
       assert.isUndefined(error.body)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps validation tracebacks in process but drops them through the host", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const tracedErrors = {
+        "4": {
+          errors: [
+            {
+              type: "custom_validation_failed",
+              message: "Custom validation failed",
+              details: "ckpt_name: invalid",
+              extra_info: {
+                input_name: "ckpt_name",
+                exception_type: "ValueError",
+                traceback: ['  File "/srv/comfyui/nodes.py", line 42, in validate\n']
+              }
+            }
+          ],
+          dependent_outputs: ["9"],
+          class_type: "CheckpointLoaderSimple"
+        }
+      }
+      const strippedErrors = {
+        "4": {
+          errors: [
+            {
+              type: "custom_validation_failed",
+              message: "Custom validation failed",
+              details: "ckpt_name: invalid",
+              extra_info: {
+                input_name: "ckpt_name",
+                exception_type: "ValueError"
+              }
+            }
+          ],
+          dependent_outputs: ["9"],
+          class_type: "CheckpointLoaderSimple"
+        }
+      }
+      const Accepted = Schema.Struct({ prompt_id: Schema.String, number: Schema.Finite })
+      const withTracebacks = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          if (request.method !== "POST" || new URL(request.url).pathname !== "/prompt") {
+            return yield* http.execute(request)
+          }
+          const body = request.body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(request.body.body) : ""
+          if (String.includes("TracedReject")(body)) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json(
+                {
+                  error: {
+                    type: "prompt_outputs_failed_validation",
+                    message: "Prompt outputs failed validation",
+                    details: null,
+                    extra_info: {}
+                  },
+                  node_errors: tracedErrors
+                },
+                { status: 400 }
+              )
+            )
+          }
+          const response = yield* http.execute(request)
+          const accepted = yield* HttpClientResponse.schemaBodyJson(Accepted)(response).pipe(Effect.orDie)
+          return HttpClientResponse.fromWeb(request, Response.json({ ...accepted, node_errors: tracedErrors }))
+        })
+      )
+      const direct = Context.get(
+        yield* Layer.build(
+          ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withTracebacks)))
+        ),
+        ComfyClient.ComfyClient
+      )
+      const host = yield* Layer.build(
+        hostThrough(
+          ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withTracebacks)))
+        )
+      )
+      const hosted = (yield* remoteToCut(yield* Effect.provide(FakeComfy.hostUrl, host))).comfy
+
+      // 400 PromptValidationError (also covers `details: null` decoding as undefined).
+      const localRejected = expectError(
+        ComfyError.PromptValidationError,
+        yield* Effect.flip(direct("QueuePrompt", { workflow: workflow("TracedReject") }))
+      )
+      assert.isUndefined(localRejected.details)
+      assert.deepStrictEqual(localRejected.nodeErrors, tracedErrors)
+      const hostedRejected = expectError(
+        ComfyError.PromptValidationError,
+        yield* Effect.flip(hosted("QueuePrompt", { workflow: workflow("TracedReject") }))
+      )
+      assert.isUndefined(hostedRejected.details)
+      assert.deepStrictEqual(hostedRejected.nodeErrors, strippedErrors)
+
+      // 200 partial-output Queued from QueuePrompt.
+      const localQueued = yield* direct("QueuePrompt", { workflow: workflow("Waits") })
+      assert.deepStrictEqual(localQueued.nodeErrors, tracedErrors)
+      const hostedQueued = yield* hosted("QueuePrompt", { workflow: workflow("Waits") })
+      assert.deepStrictEqual(hostedQueued.nodeErrors, strippedErrors)
+
+      // 200 partial-output RunEvent.Queued from Run.
+      const [localFirst] = yield* Stream.runCollect(Stream.take(direct("Run", { workflow: workflow("KSampler") }), 1))
+      assert.deepStrictEqual(
+        ComfySchema.RunEvent.guards.Queued(localFirst) ? localFirst.nodeErrors : undefined,
+        tracedErrors
+      )
+      const [hostedFirst] = yield* Stream.runCollect(Stream.take(hosted("Run", { workflow: workflow("KSampler") }), 1))
+      assert.deepStrictEqual(
+        ComfySchema.RunEvent.guards.Queued(hostedFirst) ? hostedFirst.nodeErrors : undefined,
+        strippedErrors
+      )
     }).pipe(Effect.scoped)
   )
 

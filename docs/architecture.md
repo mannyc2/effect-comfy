@@ -188,7 +188,9 @@ How the handlers do it:
   address and a host does not pass it to its callers. An `ErrorStatus` also keeps the `body`
   ComfyUI answered with, as sent up to its first 4096 characters: its API documents few of its
   error answers, and the body says why it refused. A host drops the body, since an error page (a
-  proxy's, say) can name ComfyUI's address.
+  proxy's, say) can name ComfyUI's address, and drops Python `traceback` entries from validation
+  `nodeErrors` (on both rejected prompts and queued prompts with outputs left out) so server paths
+  stay off the wire while error types, messages, details and input names remain.
 - `Run` owns only the prompt it queues itself, from the moment it posts it: when its stream stops
   before the prompt ends, a finalizer takes the prompt off the queue (`POST /queue` with `delete`)
   or, once it runs, interrupts it (`POST /interrupt` with its `prompt_id`). A prompt it found under
