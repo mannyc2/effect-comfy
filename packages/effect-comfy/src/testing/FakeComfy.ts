@@ -23,6 +23,12 @@
  * The client cannot send such a pair: it never sends a `number`, and ComfyUI
  * gives each prompt a number of its own.
  *
+ * A socket that connects with the client id of an open one takes over its
+ * messages, as in ComfyUI, which sends the earlier socket nothing more but
+ * leaves it open. Another way the fake differs: when that earlier socket
+ * closes, ComfyUI forgets the client id, so that the later socket gets
+ * nothing more either; the fake forgets only the socket that closed.
+ *
  * What a prompt does depends on the class types in its workflow:
  *
  * - `Fails`: a node raises (`execution_error`).
@@ -416,6 +422,12 @@ export class Fake extends Context.Service<
     readonly release: Effect.Effect<void>
     /** Closes every WebSocket from the server side. */
     readonly dropSockets: Effect.Effect<void>
+    /**
+     * The client id of each open WebSocket, in the order they connected: now,
+     * then after each change. A client that connects again before its earlier
+     * socket closes is in it twice, though ComfyUI sends only to the later one.
+     */
+    readonly clients: Stream.Stream<ReadonlyArray<string>>
   }
 >()("effect-comfy/testing/FakeComfy/Fake") {}
 
@@ -457,12 +469,15 @@ const remainingIn = ({ pending, running }: Prompts) => running.length + pending.
 interface Client {
   readonly clientId: string
   readonly writer: Socket.Writer
+  /** Whether ComfyUI sends to it: not once a later socket took its client id. */
+  readonly current: boolean
 }
 
 interface State {
   /** The worker, and a running `Busy` prompt, watch it. */
   readonly prompts: SubscriptionRef.SubscriptionRef<Prompts>
-  readonly sockets: Ref.Ref<ReadonlyArray<Client>>
+  /** Every open WebSocket, in the order they connected. */
+  readonly sockets: SubscriptionRef.SubscriptionRef<ReadonlyArray<Client>>
   /** ComfyUI's count, which numbers the prompts sent without a `number`. */
   readonly counter: Ref.Ref<number>
   /** The files in ComfyUI's input, output and temp folders, by path (`/ComfyUI/input/a.png`). */
@@ -477,11 +492,11 @@ class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testin
 
 const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, { client_id: job.clientId }, ["9"]]
 
-// Sends a message to the sockets of one client, or to every socket.
+// Sends a message to the socket of one client, or to every client's.
 const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | undefined, message: string | Uint8Array) {
-  const sockets = yield* Ref.get(state.sockets)
+  const sockets = yield* SubscriptionRef.get(state.sockets)
   yield* Effect.forEach(
-    Array.filter(sockets, (socket) => clientId === undefined || socket.clientId === clientId),
+    Array.filter(sockets, (socket) => socket.current && (clientId === undefined || socket.clientId === clientId)),
     (socket) => Effect.ignore(socket.writer.write(message)),
     { discard: true }
   )
@@ -514,7 +529,7 @@ const FakeLayer = Layer.effectContext(
         released: false,
         interrupted: false
       }),
-      sockets: yield* Ref.make<ReadonlyArray<Client>>([]),
+      sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
       counter: yield* Ref.make(0),
       images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
         [pathOf([...outputFolder, outputImage.filename])]: imageBytes
@@ -672,11 +687,14 @@ const FakeLayer = Layer.effectContext(
       upload: yield* Ref.make(""),
       release: SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, released: true })),
       dropSockets: Effect.gen(function* () {
-        const sockets = yield* Ref.getAndSet(state.sockets, [])
+        const sockets = yield* SubscriptionRef.getAndSet(state.sockets, [])
         yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(new Socket.CloseEvent(1001))), {
           discard: true
         })
-      })
+      }),
+      clients: Stream.map(SubscriptionRef.changes(state.sockets), (sockets) =>
+        Array.map(sockets, (socket) => socket.clientId)
+      )
     })
     return Context.make(Fake, fake).pipe(Context.add(FakeState, state))
   })
@@ -1495,11 +1513,17 @@ const Routes = Layer.mergeAll(
       const socket = yield* Effect.orDie(request.upgrade)
       const writer = yield* socket.writer
       const reader = yield* Effect.orDie(socket.reader)
-      // ComfyUI closes an earlier socket with the same client id, then greets the new one.
-      yield* Ref.update(state.sockets, (sockets) => [
-        ...Array.filter(sockets, (s) => s.clientId !== clientId),
-        { clientId, writer }
+      // ComfyUI sends nothing more to an earlier socket with the same client
+      // id, which it leaves open, then greets the new one.
+      yield* SubscriptionRef.update(state.sockets, (sockets) => [
+        ...Array.map(sockets, (s) => (s.clientId === clientId ? { ...s, current: false } : s)),
+        { clientId, writer, current: true }
       ])
+      // When the socket closes, it is forgotten, and only it: ComfyUI forgets
+      // whichever socket has its client id by then.
+      yield* Effect.addFinalizer(() =>
+        SubscriptionRef.update(state.sockets, (sockets) => Array.filter(sockets, (s) => s.writer !== writer))
+      )
       const remaining = remainingIn(yield* SubscriptionRef.get(state.prompts))
       yield* writer.write(statusFrame(remaining, clientId))
       const hello = Option.filter(

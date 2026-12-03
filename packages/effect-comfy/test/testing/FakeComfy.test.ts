@@ -1,5 +1,20 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Exit, Layer, Option, Order, Record, Ref, References, Schema, Stream, String } from "effect"
+import {
+  Array,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Order,
+  Predicate,
+  Record,
+  Ref,
+  References,
+  Schema,
+  Scope,
+  Stream,
+  String
+} from "effect"
 import { HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
@@ -135,8 +150,9 @@ const Status = Schema.fromJsonString(
   Schema.Struct({ type: Schema.Literal("status"), data: Schema.Struct({ sid: Schema.String }) })
 )
 
-// The client id the fake greets a socket opened with this query by.
-const greetedAs = (query: string) =>
+// A WebSocket to the fake, opened with this query and greeted, which closes
+// with the scope: its reader, and the client id the fake greeted it by.
+const greeted = (query: string) =>
   Effect.gen(function* () {
     const { baseUrl } = yield* ComfyConnection.ComfyConnection
     const url = new URL(`/ws${query}`, baseUrl)
@@ -145,8 +161,14 @@ const greetedAs = (query: string) =>
     const reader = yield* socket.reader
     const [greeting] = yield* reader.pull
     const status = yield* Schema.decodeUnknownEffect(Status)(greeting)
-    return status.data.sid
+    return { reader, clientId: status.data.sid }
   })
+
+const greetedAs = (query: string) => Effect.map(greeted(query), (socket) => socket.clientId)
+
+// The text messages a socket gets, from now until it closes.
+const textMessages = (reader: Socket.Reader) =>
+  Stream.filter(Stream.flattenIterable(Stream.fromEffectRepeat(reader.pull)), (message) => Predicate.isString(message))
 
 // What a request through the fake's connection came to: its status, or
 // `dropped` when the connection lost it.
@@ -472,6 +494,41 @@ layer(Env, { buildPerTest: true })("FakeComfy interrupt", (it) => {
         yield* fake.release
         assert.strictEqual(yield* endedAs(spared), "succeeded")
       }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
+  it.effect("forgets a WebSocket once it closes, and only that one, whichever has its client id", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const listed = (clientIds: string) =>
+        Stream.runHead(Stream.filter(fake.clients, (open) => Array.join(open, " ") === clientIds))
+      const first = yield* Scope.make()
+      yield* Scope.provide(greeted("?clientId=x"), first)
+      const { reader } = yield* greeted("?clientId=x")
+      yield* greeted("?clientId=y")
+      yield* listed("x x y")
+      yield* Scope.close(first, Exit.void)
+      yield* listed("x y")
+      // The socket that took over `x` still gets its prompts' messages.
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* postJson("/prompt", { prompt: plain("x"), prompt_id: promptId, client_id: "x" })
+      const message = yield* Stream.runHead(
+        Stream.filter(textMessages(reader), (text) => String.includes(promptId)(text))
+      )
+      assert.isTrue(Option.isSome(message))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("closes every WebSocket when told to, one whose client id a later socket took too", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const earlier = yield* greeted("?clientId=x")
+      const later = yield* greeted("?clientId=x")
+      yield* fake.dropSockets
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(earlier.reader)))))
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(Stream.runDrain(textMessages(later.reader)))))
+    }).pipe(Effect.scoped)
   )
 })
 
