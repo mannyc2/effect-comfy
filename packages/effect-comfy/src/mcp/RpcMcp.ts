@@ -17,7 +17,8 @@
  *   with `Tool.Readonly`, `Tool.Destructive`, `Tool.Idempotent` or
  *   `Tool.OpenWorld` sets the MCP hints.
  * - MCP structured output must be an object, so a success that is not one (an
- *   array, a string) comes back as `{ value }`.
+ *   array, a string) comes back as `{ value }`. A procedure without a success
+ *   value returns no content.
  * - A declared error, or an error from the server's RPC middleware, becomes an
  *   `isError` tool result carrying the encoded error. A defect never reaches
  *   the agent: `McpServer` logs it and answers "Internal error".
@@ -76,7 +77,16 @@ const isObjectAst = (ast: SchemaAST.AST): boolean => {
     : SchemaAST.isObjects(encoded)
 }
 
-const wrapsValue = (procedure: Procedure) => !procedure.stream && !isObjectAst(procedure.success.ast)
+// A procedure without a success value (`Schema.Void`) has no structured
+// form: McpServer answers it with no content, which wrapping would turn into
+// `{ value: null }`.
+const hasNoValue = (ast: SchemaAST.AST): boolean => {
+  const encoded = SchemaAST.toEncoded(ast)
+  return SchemaAST.isVoid(encoded) || SchemaAST.isUndefined(encoded)
+}
+
+const wrapsValue = (procedure: Procedure) =>
+  !procedure.stream && !isObjectAst(procedure.success.ast) && !hasNoValue(procedure.success.ast)
 
 // MCP takes a tool's arguments as one object. The JSON Schema of an object
 // without fields (`Schema.Struct({})` takes any value but null) is not one, so

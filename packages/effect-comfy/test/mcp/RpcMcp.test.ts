@@ -99,12 +99,14 @@ const longTag = String.repeat(65)("x")
 class ModelRpcs extends RpcGroup.make(
   Rpc.make("models.list", { success: Schema.Array(Schema.String) }),
   Rpc.make("models_list", { success: Schema.Array(Schema.String) }),
+  Rpc.make("models.clear"),
   Rpc.make(longTag)
 ) {}
 
 const ModelHandlers = ModelRpcs.toLayer({
   "models.list": () => Effect.succeed(["sdxl", "flux"]),
   models_list: () => Effect.succeed([]),
+  "models.clear": () => Effect.void,
   [longTag]: () => Effect.void
 })
 
@@ -126,6 +128,21 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
       )
       const result = yield* session.callTool({ name: "models_list", arguments: {} })
       assert.deepStrictEqual(result.structuredContent, { value: ["sdxl", "flux"] })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("returns nothing for a procedure without a success value, rather than { value: null }", () =>
+    Effect.gen(function* () {
+      const session = yield* connect(["models.clear"])
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => [tool.name, tool.outputSchema]),
+        [["models_clear", undefined]]
+      )
+      const result = yield* session.callTool({ name: "models_clear", arguments: {} })
+      assert.notStrictEqual(result.isError, true)
+      assert.isUndefined(result.structuredContent)
+      assert.deepStrictEqual(result.content, [])
     }).pipe(Effect.scoped)
   )
 

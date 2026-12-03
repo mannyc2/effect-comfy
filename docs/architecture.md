@@ -413,10 +413,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
   one group). A name over 64 characters, two tools with one name, an `expose` entry the group
   lacks, or a payload that is not an object (MCP takes a tool's arguments as one) fail the layer
-  with a `DefinitionError`. A success that isn't an object comes back as
-  `{ value }`, and a declared error as an `isError` result carrying the encoded error
-  (`failureMode: "return"`), since `McpServer` would otherwise send its message alone. By default
-  each call forwards the MCP request's `authorization` header; `headers` replaces that.
+  with a `DefinitionError`. A success that isn't an object comes back as `{ value }` (a procedure
+  without one returns no content), and a declared error as an `isError` result carrying the
+  encoded error (`failureMode: "return"`), since `McpServer` would otherwise send its message
+  alone. By default each call forwards the MCP request's `authorization` header; `headers`
+  replaces that.
 - `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`)
   fails a call without `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with
   `layerHideDefects`) logs a defect with its cause and sends the caller `"Internal error"`. Add
