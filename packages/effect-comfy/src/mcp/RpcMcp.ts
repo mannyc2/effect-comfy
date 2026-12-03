@@ -26,8 +26,10 @@
  *   `authorization` header of the MCP request (over HTTP), so the agent's token
  *   reaches the host's auth check; pass `headers` to choose them yourself.
  * - A streaming procedure is run to the end. Each element is sent as an MCP
- *   progress notification (when the caller asked for progress), and the tool
- *   returns `{ count, last }`: how many elements arrived and the last one.
+ *   progress notification (when the caller asked for progress) whose message
+ *   is the element as JSON, but for an element that holds bytes, such as a
+ *   preview image, which goes without one. The tool returns `{ count, last }`:
+ *   how many elements arrived and the last one.
  *
  * The tools call procedures through any flat client for the group, so an MCP
  * server can run the handlers in-process or front a remote host.

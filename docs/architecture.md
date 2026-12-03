@@ -240,8 +240,8 @@ How the handlers do it:
   4 previews carry it.
 
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
-one JSON line per event; MCP sends each event as a progress notification and returns
-`{ count, last }`; a React component reads it as a pull atom via `AtomRpc`. Effect UI components watch
+one JSON line per event; MCP sends each event as a progress notification (a preview without its
+bytes) and returns `{ count, last }`; a React component reads it as a pull atom via `AtomRpc`. Effect UI components watch
 `WatchPrompt` instead, since a query must not queue work (see effect-ui-plan.md).
 
 ### Multiple ComfyUI servers

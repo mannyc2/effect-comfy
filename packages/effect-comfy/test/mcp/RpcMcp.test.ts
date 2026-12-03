@@ -31,6 +31,19 @@ const parseValidationError = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(ComfyError.PromptValidationError))
 )
 
+// The progress notifications a call sent, in order.
+const ProgressSent = Schema.Array(
+  Schema.Struct({
+    method: Schema.Literal("notifications/progress"),
+    payload: Schema.Struct({ progress: Schema.Finite, message: Schema.optional(Schema.String) })
+  })
+)
+
+const progressSent = (notifications: ReadonlyArray<McpSchema.ServerNotificationEncoded>) =>
+  Schema.decodeEffect(ProgressSent)(
+    Array.filter(notifications, (notification) => notification.method === "notifications/progress")
+  )
+
 const guardedTools = (headers: { readonly authorization?: string }) =>
   McpTest.makeClient(
     RpcMcp.layer(Guarded, { client: guardedClient, expose: ["GetSystemStats"], headers: Effect.succeed(headers) }),
@@ -80,6 +93,30 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       const error = yield* parseValidationError(yield* textOf(failed))
       assert.strictEqual(error.errorType, "prompt_outputs_failed_validation")
       assert.deepInclude(error.nodeErrors["9"], { class_type: "BadNode" })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves a preview's bytes out of its progress messages", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["Run"] }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const result = yield* session.callTool({
+        name: "Run",
+        arguments: { workflow, previews: true },
+        _meta: { progressToken: "run" }
+      })
+      assert.notStrictEqual(result.isError, true)
+      const progress = yield* progressSent(yield* Queue.takeAll(session.notifications))
+      // One notification for each event, a preview's included, so the count still rises by one.
+      assert.deepStrictEqual(
+        Array.map(progress, ({ payload }) => payload.progress),
+        Array.range(1, progress.length)
+      )
+      // The preview's notification has no message, and no message is a preview.
+      const messages = Array.map(progress, ({ payload }) => payload.message)
+      assert.isTrue(Array.some(messages, (message) => message === undefined))
+      assert.isFalse(Array.some(messages, (message) => message !== undefined && String.includes('"Preview"')(message)))
     }).pipe(Effect.scoped)
   )
 
