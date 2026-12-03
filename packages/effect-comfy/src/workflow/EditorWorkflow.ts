@@ -40,7 +40,9 @@
  *   their widget values or are left out. A bypassed node (mode 4) is left
  *   out and its consumers read one of its inputs instead: the one in the
  *   same slot if its type fits, else the first of exactly the consumer's
- *   type, else the first that fits.
+ *   type, else the first that fits. As in the editor, a PrimitiveNode's
+ *   value goes into its widgets whatever its mode, and a bypassed KJNodes
+ *   GetNode still reads its SetNode.
  * - **Subgraphs** are expanded, recursively. An inner node's id is the path
  *   of instance ids and its own, joined with `:` (`"12:5"`), as ComfyUI
  *   reports it in progress events. A subgraph input that feeds an inner
@@ -1207,6 +1209,14 @@ const promotedValue = (conversion: Conversion, { from, saved }: Promoted): Optio
     )
   )
 
+// Whether the editor reads `node` as if it were active, whatever its mode: a
+// PrimitiveNode has put its value into the widgets it is linked to before the
+// editor reads any link (`applyToGraph`, ComfyUI_frontend 1.59.6), and
+// KJNodes' GetNode reports a bypassed one as active while the editor queues
+// (`get mode` in its setgetnodes.js), since it has no input to pass on.
+const readsAsActive = (node: Node): boolean =>
+  node.type === "PrimitiveNode" || (node.type === "GetNode" && node.mode === BYPASSED)
+
 const followingNode = (
   conversion: Conversion,
   vertex: Graph.NodeIndex,
@@ -1215,10 +1225,11 @@ const followingNode = (
   type: string,
   seen: Followed
 ): Source => {
-  if (node.mode === MUTED) {
+  const active = readsAsActive(node)
+  if (node.mode === MUTED && !active) {
     return noSource
   }
-  if (node.mode === BYPASSED) {
+  if (node.mode === BYPASSED && !active) {
     return Option.match(bypassInput(node, slot, type), {
       onNone: () => noSource,
       onSome: (input) => feeding(conversion, vertex, input, type, seen)

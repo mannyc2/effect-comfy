@@ -612,7 +612,11 @@ It needs `NodeSpec`s for every class in the file, and:
    node or a subgraph's input keeps its own widget's value.
 4. **Modes.** Drop muted nodes (mode 2); their consumers lose that input. Drop bypassed nodes
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
-   match, else the first exact type match, else the first compatible one.
+   match, else the first exact type match, else the first compatible one. Two editor-only classes
+   are read whatever their mode: a `PrimitiveNode` has pushed its value into its widgets before the
+   editor reads any link (`applyToGraph` runs on every virtual node), and KJNodes' `GetNode`
+   reports a bypassed one as active while the editor queues (`get mode` in its `setgetnodes.js`),
+   since it has no input to pass on.
 5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
    (`"12:5"`). A subgraph input that feeds an inner widget, or the widget a nested instance shows,
    shows as a widget on the instance (`SubgraphNode._resolveInputWidget` promotes the first such

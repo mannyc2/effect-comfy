@@ -126,6 +126,20 @@ const linkedLatent = (id: number, link: number, width: number) => ({
   widgets_values: [width, 512, 1]
 })
 
+// The loaded image, saved through a GetNode in `mode` that reads the SetNode
+// it was given to.
+const throughGetNode = (mode: number) =>
+  loadThenSave(
+    [
+      { id: 2, type: "SetNode", inputs: [{ name: "IMAGE", type: "IMAGE", link: 1 }], widgets_values: ["photo"] },
+      { id: 3, type: "GetNode", mode, widgets_values: ["photo"] }
+    ],
+    [
+      [1, 1, 0, 2, 0, "IMAGE"],
+      [9, 3, 0, 9, 0, "IMAGE"]
+    ]
+  )
+
 // What row `index` of LoadLoraModel's loras sends.
 const lora = (index: number, name: unknown, strength: number, enabled: boolean) => ({
   [`loras.${index}.lora_name`]: name,
@@ -761,19 +775,30 @@ describe("EditorWorkflow.toApi", () => {
 
   it.effect("reads a GetNode through the SetNode of the same name", () =>
     Effect.gen(function* () {
-      const api = yield* convert(
-        loadThenSave(
-          [
-            { id: 2, type: "SetNode", inputs: [{ name: "IMAGE", type: "IMAGE", link: 1 }], widgets_values: ["photo"] },
-            { id: 3, type: "GetNode", widgets_values: ["photo"] }
-          ],
-          [
-            [1, 1, 0, 2, 0, "IMAGE"],
-            [9, 3, 0, 9, 0, "IMAGE"]
-          ]
-        )
-      )
+      const api = yield* convert(throughGetNode(0))
       assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
+    })
+  )
+
+  it.effect("reads a bypassed GetNode, which KJNodes keeps active while the editor queues, but not a muted one", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* convert(throughGetNode(4)), { "1": loaded, "9": saved(["1", 0]) })
+      assert.deepStrictEqual(yield* convert(throughGetNode(2)), {
+        "1": loaded,
+        "9": { ...saved(undefined), inputs: { filename_prefix: "out" } }
+      })
+    })
+  )
+
+  it.effect("puts a muted or bypassed PrimitiveNode's value into its widgets, as the editor does", () =>
+    Effect.gen(function* () {
+      for (const mode of [2, 4]) {
+        const api = yield* convert({
+          nodes: [{ id: 1, type: "PrimitiveNode", mode, widgets_values: [768, "fixed"] }, linkedLatent(2, 1, 512)],
+          links: [[1, 1, 0, 2, 0, "INT"]]
+        })
+        assert.deepStrictEqual(api["2"]?.inputs, { width: 768, height: 512, batch_size: 1 })
+      }
     })
   )
 
