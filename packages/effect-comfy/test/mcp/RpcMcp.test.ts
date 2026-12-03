@@ -1,6 +1,6 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Queue, Schema, String } from "effect"
-import { type McpSchema, McpProtocol, McpTest } from "effect/ai"
+import { Array, Effect, Option, Queue, Ref, Schema, String } from "effect"
+import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcMcp } from "../../src/mcp/index.ts"
@@ -128,6 +128,24 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       assert.notStrictEqual(allowed.isError, true)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("preserves call-time context when evaluating custom headers", () =>
+    Effect.gen(function* () {
+      const sawRequestContext = yield* Ref.make(false)
+      const headers = Effect.gen(function* () {
+        const request = yield* Effect.serviceOption(McpSchema.McpRequestContext)
+        yield* Ref.set(sawRequestContext, Option.isSome(request))
+        return authorization
+      })
+      const session = yield* McpTest.makeClient(
+        RpcMcp.layer(Guarded, { client: guardedClient, expose: ["GetSystemStats"], headers }),
+        { protocols: [McpProtocol.v2025_11_25] }
+      )
+      const result = yield* session.callTool({ name: "GetSystemStats", arguments: {} })
+      assert.notStrictEqual(result.isError, true)
+      assert.isTrue(yield* Ref.get(sawRequestContext))
+    }).pipe(Effect.scoped)
+  )
 })
 
 // Tool names and output shapes MCP requires.
@@ -213,32 +231,36 @@ class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Poin
 
 class ShapeRpcs extends RpcGroup.make(
   Rpc.make("Tick", { payload: {}, success: Schema.Struct({ ticked: Schema.Boolean }) }),
+  Rpc.make("Ping", { payload: Schema.Undefined, success: Schema.Struct({ pong: Schema.Boolean }) }),
   Rpc.make("Plot", { payload: Point, success: Schema.Struct({ at: Schema.String }) }),
   Rpc.make("Shout", { payload: Schema.String, success: Schema.String })
 ) {}
 
 const ShapeHandlers = ShapeRpcs.toLayer({
   Tick: () => Effect.succeed({ ticked: true }),
+  Ping: () => Effect.succeed({ pong: true }),
   Plot: (point) => Effect.succeed({ at: `${point.x},${point.y}` }),
   Shout: (word) => Effect.succeed(String.toUpperCase(word))
 })
 
-const shapes = (expose: ReadonlyArray<"Tick" | "Plot" | "Shout">) =>
+const shapes = (expose: ReadonlyArray<"Tick" | "Ping" | "Plot" | "Shout">) =>
   McpTest.makeClient(RpcMcp.layer(ShapeRpcs, { client: RpcTest.makeClient(ShapeRpcs, { flatten: true }), expose }), {
     protocols: [McpProtocol.v2025_11_25]
   })
 
 layer(ShapeHandlers)("RpcMcp payloads", (it) => {
-  it.effect("gives an object payload without fields an object input schema, as MCP requires", () =>
+  it.effect("gives an object payload without fields or Schema.Undefined an object input schema, as MCP requires", () =>
     Effect.gen(function* () {
-      const session = yield* shapes(["Tick", "Plot"])
+      const session = yield* shapes(["Tick", "Ping", "Plot"])
       const { tools } = yield* session.listTools()
       assert.deepStrictEqual(
         Array.map(tools, (tool) => tool.inputSchema.type),
-        ["object", "object"]
+        ["object", "object", "object"]
       )
       const ticked = yield* session.callTool({ name: "Tick", arguments: {} })
       assert.deepStrictEqual(ticked.structuredContent, { ticked: true })
+      const pinged = yield* session.callTool({ name: "Ping", arguments: {} })
+      assert.deepStrictEqual(pinged.structuredContent, { pong: true })
       const plotted = yield* session.callTool({ name: "Plot", arguments: { x: 1, y: 2 } })
       assert.deepStrictEqual(plotted.structuredContent, { at: "1,2" })
     }).pipe(Effect.scoped)

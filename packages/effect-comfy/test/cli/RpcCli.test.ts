@@ -99,9 +99,10 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front"], both)
       const json = `{"workflow":${workflowJson},"front":true}`
       yield* runCli(["queue-prompt", "--json", json, "--no-front"], both)
+      yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front", "false"], both)
       assert.deepStrictEqual(
         Array.map(yield* sentBodies, (body) => (Predicate.hasProperty(body, "front") ? body.front : undefined)),
-        [true, false]
+        [true, false, false]
       )
     })
   )
@@ -305,13 +306,19 @@ class ShapeRpcs extends RpcGroup.make(
   Rpc.make("Stamp", {
     payload: { at: Schema.DateTimeUtc, link: Schema.URL, count: Schema.BigInt, note: Schema.NullOr(Schema.String) },
     success: Schema.String
+  }).annotate(Tool.Readonly, true),
+  Rpc.make("Fetch", {
+    payload: { noCache: Schema.Boolean },
+    success: Schema.Boolean
   }).annotate(Tool.Readonly, true)
 ) {}
 
 const ShapeHandlers = ShapeRpcs.toLayer({
   Plot: (point) => Effect.succeed(`${point.x},${point.y}`),
   Shout: (word) => Effect.succeed(String.toUpperCase(word)),
-  Stamp: ({ at, link, count, note }) => Effect.succeed(`${DateTime.formatIso(at)} ${link.href} ${count} ${note}`)
+  Stamp: ({ at, link, count, note }) =>
+    Effect.succeed(`${DateTime.formatIso(at)} ${link.href} ${count} ${note === null ? "<null>" : `[${note}]`}`),
+  Fetch: ({ noCache }) => Effect.succeed(noCache)
 })
 
 const shapes = (args: ReadonlyArray<string>) =>
@@ -319,7 +326,7 @@ const shapes = (args: ReadonlyArray<string>) =>
     const cli = RpcCli.make(ShapeRpcs, {
       name: "shapes",
       client: RpcTest.makeClient(ShapeRpcs, { flatten: true }),
-      expose: ["Plot", "Shout", "Stamp"]
+      expose: ["Plot", "Shout", "Stamp", "Fetch"]
     })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
   }).pipe(Effect.scoped)
@@ -327,10 +334,11 @@ const shapes = (args: ReadonlyArray<string>) =>
 layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { buildPerTest: true })(
   "RpcCli payloads",
   (it) => {
-    it.effect("takes the fields of a class payload as flags", () =>
+    it.effect("takes the fields of a class payload as flags, including negative numbers", () =>
       Effect.gen(function* () {
         yield* shapes(["plot", "--x", "1", "--y", "2"])
-        assert.deepStrictEqual(yield* TestConsole.logLines, ['"1,2"'])
+        yield* shapes(["plot", "--x", "-5", "--y", "-2.5"])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ['"1,2"', '"-5,-2.5"'])
       })
     )
 
@@ -341,22 +349,33 @@ layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { bu
       })
     )
 
-    it.effect("takes a date, a URL, a bigint and a field that may be null as plain text", () =>
+    it.effect("takes a date, a URL, a bigint, null and empty strings as plain text", () =>
       Effect.gen(function* () {
-        yield* shapes([
+        const base = [
           "stamp",
           "--at",
           "2024-05-01T12:00:00Z",
           "--link",
           "https://example.com/a",
           "--count",
-          "9007199254740993",
-          "--note",
-          "kept"
-        ])
+          "9007199254740993"
+        ]
+        yield* shapes([...base, "--note", "kept"])
+        yield* shapes([...base, "--note", "null"])
+        yield* shapes([...base, "--note", ""])
         assert.deepStrictEqual(yield* TestConsole.logLines, [
-          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 kept"'
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 [kept]"',
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 <null>"',
+          '"2024-05-01T12:00:00.000Z https://example.com/a 9007199254740993 []"'
         ])
+      })
+    )
+
+    it.effect("takes a no-prefixed boolean flag and its --no-no- negation", () =>
+      Effect.gen(function* () {
+        yield* shapes(["fetch", "--no-cache"])
+        yield* shapes(["fetch", "--no-no-cache"])
+        assert.deepStrictEqual(yield* TestConsole.logLines, ["true", "false"])
       })
     )
   }

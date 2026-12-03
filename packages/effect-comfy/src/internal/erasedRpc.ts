@@ -92,7 +92,7 @@ const encodedOf = (ast: SchemaAST.AST): SchemaAST.AST => {
 
 const inputOf = (payload: SchemaAST.AST): Input => {
   const encoded = encodedOf(payload)
-  if (SchemaAST.isVoid(encoded)) {
+  if (SchemaAST.isVoid(encoded) || SchemaAST.isUndefined(encoded)) {
     return Input.None()
   }
   if (!SchemaAST.isObjects(encoded)) {

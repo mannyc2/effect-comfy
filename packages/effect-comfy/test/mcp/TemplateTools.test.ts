@@ -1,7 +1,9 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Record, Redacted, Ref, Schema } from "effect"
-import { type McpSchema, McpProtocol, McpTest } from "effect/ai"
-import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
+import { Array, Effect, Layer, Option, Record, Redacted, Ref, Schema, String } from "effect"
+import { McpSchema, McpProtocol, McpTest } from "effect/ai"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { TestClock } from "effect/testing"
+import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { ApiWorkflow, Template } from "../../src/workflow/index.ts"
@@ -49,6 +51,36 @@ const parseWorkflowNotFound = Schema.decodeUnknownEffect(
 const parseTemplateInvalid = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(Template.TemplateInvalid))
 )
+
+const toJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+const tagPicker = (options: ReadonlyArray<string>) => ({
+  name: "TagPicker",
+  display_name: "Tag Picker",
+  input: { required: {}, optional: { tags: ["COMBO", { options, multiselect: true }] } },
+  output: ["IMAGE"]
+})
+
+// Serves extra `/object_info/{classType}` definitions beside FakeComfy's own.
+const clientWithClasses = (extra: Ref.Ref<Readonly<Record<string, unknown>>>) =>
+  Effect.gen(function* () {
+    const { baseUrl } = yield* ComfyConnection.ComfyConnection
+    const http = yield* HttpClient.HttpClient
+    const withExtra = HttpClient.make((request) =>
+      Effect.gen(function* () {
+        const pathname = new URL(request.url).pathname
+        if (request.method === "GET" && String.startsWith("/object_info/")(pathname)) {
+          const classType = String.slice("/object_info/".length)(pathname)
+          const definition = Record.get(yield* Ref.get(extra), classType)
+          if (Option.isSome(definition)) {
+            return HttpClientResponse.fromWeb(request, Response.json({ [classType]: definition.value }))
+          }
+        }
+        return yield* http.execute(request)
+      })
+    )
+    return ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withExtra)))
+  })
 
 layer(Env)("TemplateTools names", (it) => {
   it.effect("says which name is empty: a reserved one, or a template's, by its source", () =>
@@ -147,6 +179,161 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.isTrue(result.isError)
       const error = yield* parseWorkflowNotFound(yield* textOf(result))
       assert.strictEqual(error.path, "txt2img.json")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("emits no `not` schema for an empty Combo and accepts a string", () =>
+    Effect.gen(function* () {
+      const classes = yield* Ref.make<Readonly<Record<string, unknown>>>({
+        EmptyFolder: {
+          name: "EmptyFolder",
+          display_name: "Empty Folder",
+          input: { required: {}, optional: { model: ["COMBO", { options: [] }] } },
+          output: ["IMAGE"]
+        }
+      })
+      const clientLayer = yield* clientWithClasses(classes)
+      const tool: TemplateTools.TemplateTool = {
+        name: "empty_combo",
+        source: ComfySchema.TemplateSource.cases.Inline.make({
+          workflow: {
+            "1": { class_type: "EmptyFolder", inputs: {} },
+            "9": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "ComfyUI" } }
+          }
+        }),
+        settings: { params: { model: { input: "1.model" } } }
+      }
+      const session = yield* McpTest.makeClient(TemplateTools.layer([tool]).pipe(Layer.provide(clientLayer)), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const { tools } = yield* session.listTools()
+      const schemaJson = yield* toJson(tools[0]?.inputSchema)
+      assert.isFalse(String.includes('"not"')(schemaJson))
+      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
+        model: { anyOf: [{ type: "string" }, { type: "null" }] }
+      })
+      // Accepted by the tool's schema and handed off to RunTemplate.
+      const result = yield* session.callTool({ name: "empty_combo", arguments: { model: "fresh.safetensors" } })
+      assert.isTrue(result.isError)
+      const error = yield* parseTemplateInvalid(yield* textOf(result))
+      assert.deepStrictEqual(
+        Array.map(error.problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["1.model"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("accepts an array of choices for a MultiCombo, including choices added after startup", () =>
+    Effect.gen(function* () {
+      const classes = yield* Ref.make<Readonly<Record<string, unknown>>>({
+        TagPicker: tagPicker(["red", "blue"])
+      })
+      const clientLayer = yield* clientWithClasses(classes)
+      const tool: TemplateTools.TemplateTool = {
+        name: "tagger",
+        source: ComfySchema.TemplateSource.cases.Inline.make({
+          workflow: {
+            "1": { class_type: "TagPicker", inputs: {} },
+            "9": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "ComfyUI" } }
+          }
+        }),
+        settings: { params: { tags: { input: "1.tags" } } }
+      }
+      const session = yield* McpTest.makeClient(TemplateTools.layer([tool]).pipe(Layer.provide(clientLayer)), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const { tools } = yield* session.listTools()
+      assert.isFalse(String.includes('"not"')(yield* toJson(tools[0]?.inputSchema)))
+
+      const initial = yield* session.callTool({ name: "tagger", arguments: { tags: ["red", "blue"] } })
+      assert.notStrictEqual(initial.isError, true)
+      assert.deepStrictEqual((yield* queuedInputs("1"))["tags"], { __value__: ["red", "blue"] })
+
+      // A choice added on the server after the MCP server started passes the
+      // tool's schema and succeeds once the server's cached definition expires.
+      yield* Ref.set(classes, { TagPicker: tagPicker(["red", "blue", "green"]) })
+      yield* TestClock.adjust("2 minutes")
+      const added = yield* session.callTool({ name: "tagger", arguments: { tags: ["red", "green"] } })
+      assert.notStrictEqual(added.isError, true)
+      assert.deepStrictEqual((yield* queuedInputs("1"))["tags"], { __value__: ["red", "green"] })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("accepts numeric Combo choices and widened numbers", () =>
+    Effect.gen(function* () {
+      const classes = yield* Ref.make<Readonly<Record<string, unknown>>>({
+        BatchSize: {
+          name: "BatchSize",
+          display_name: "Batch Size",
+          input: { required: { size: [[1, 2, 4], { default: 1 }] }, optional: {} },
+          output: ["IMAGE"]
+        }
+      })
+      const clientLayer = yield* clientWithClasses(classes)
+      const tool: TemplateTools.TemplateTool = {
+        name: "batch",
+        source: ComfySchema.TemplateSource.cases.Inline.make({
+          workflow: {
+            "1": { class_type: "BatchSize", inputs: { size: 1 } },
+            "9": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "ComfyUI" } }
+          }
+        }),
+        settings: { params: { size: { input: "1.size" } } }
+      }
+      const session = yield* McpTest.makeClient(TemplateTools.layer([tool]).pipe(Layer.provide(clientLayer)), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
+        size: {
+          anyOf: [{ type: "number", enum: [1, 2, 4] }, { type: "number" }, { type: "null" }]
+        }
+      })
+      const ok = yield* session.callTool({ name: "batch", arguments: { size: 2 } })
+      assert.notStrictEqual(ok.isError, true)
+      assert.strictEqual((yield* queuedInputs("1"))["size"], 2)
+
+      const unlisted = yield* session.callTool({ name: "batch", arguments: { size: 8 } })
+      assert.isTrue(unlisted.isError)
+      const error = yield* parseTemplateInvalid(yield* textOf(unlisted))
+      assert.deepStrictEqual(
+        Array.map(error.problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["1.size"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("does not evaluate headers when no templates are given", () =>
+    Effect.gen(function* () {
+      const calls = yield* Ref.make(0)
+      const headers = Effect.as(
+        Ref.update(calls, (count) => count + 1),
+        {}
+      )
+      const session = yield* McpTest.makeClient(TemplateTools.layer([], { headers }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(tools, [])
+      assert.strictEqual(yield* Ref.get(calls), 0)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("preserves call-time context when evaluating custom headers", () =>
+    Effect.gen(function* () {
+      const sawRequestContext = yield* Ref.make<ReadonlyArray<boolean>>([])
+      const headers = Effect.gen(function* () {
+        const request = yield* Effect.serviceOption(McpSchema.McpRequestContext)
+        yield* Ref.update(sawRequestContext, (all) => [...all, Option.isSome(request)])
+        return {}
+      })
+      const session = yield* McpTest.makeClient(TemplateTools.layer([draw], { headers }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+      assert.notStrictEqual(result.isError, true)
+      // Once during layer build (no request context), once during the tool call (with request context).
+      assert.deepStrictEqual(yield* Ref.get(sawRequestContext), [false, true])
     }).pipe(Effect.scoped)
   )
 })

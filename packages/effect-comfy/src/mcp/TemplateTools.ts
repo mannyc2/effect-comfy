@@ -31,7 +31,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Layer, Option, Predicate, Record, Schema } from "effect"
+import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc } from "effect/rpc"
@@ -98,15 +98,27 @@ const choiceType = (choices: ReadonlyArray<NodeSpec.Choice>): Value =>
       ? Schema.Finite
       : NodeSpec.Choice
 
+// A single widened choice: the choices the server listed when the layer was
+// built (omitted when the server listed none, since `Schema.Literals([])` emits
+// `not: {}`), plus any other value of their type.
+const singleChoice = (options: ReadonlyArray<NodeSpec.Choice>): Value => {
+  const fallback = choiceType(options)
+  return Array.isReadonlyArrayNonEmpty(options) ? Schema.Union([Schema.Literals(options), fallback]) : fallback
+}
+
 // The value an input takes. A choice list is the server's when the layer is
 // built, and the files it lists (models, the images in ComfyUI's input
 // folder) change while the tool is served, so the tool takes any value of the
 // choices' type, showing the choices it was told of, and leaves the check to
-// the run, which reads the list again once ComfyUI restarts.
-const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> =>
-  NodeSpec.InputSpec.guards.Combo(spec)
-    ? Option.some(Schema.Union([Schema.Literals(spec.options), choiceType(spec.options)]))
-    : NodeSpec.valueSchema(spec)
+// the run, which reads the list again once ComfyUI restarts. A `multiselect`
+// choice list also takes an array of choices.
+const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> => {
+  if (!NodeSpec.InputSpec.guards.Combo(spec)) {
+    return NodeSpec.valueSchema(spec)
+  }
+  const single = singleChoice(spec.options)
+  return Option.some(spec.multiselect === true ? Schema.Union([single, Schema.Array(single)]) : single)
+}
 
 // The schema of one input, optional when it can be left out.
 const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
@@ -206,11 +218,16 @@ export const layer = <RH = never>(
       if (Array.isReadonlyArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }
+      if (!Array.isReadonlyArrayNonEmpty(templates)) {
+        return Layer.empty
+      }
       const comfy = yield* ComfyClient
       const server = yield* McpServer.McpServer
       const headersContext = yield* Effect.context<RH>()
-      const headers =
-        options?.headers === undefined ? requestHeaders : Effect.provideContext(options.headers, headersContext)
+      const headers: Effect.Effect<Headers.Input> =
+        options?.headers === undefined
+          ? requestHeaders
+          : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
       // Describing a template is a call too: a host that checks a token on
       // each call refuses it without the headers.
       const describing = yield* headers

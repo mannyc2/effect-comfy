@@ -21,7 +21,8 @@
  *   value returns no content.
  * - A declared error, or an error from the server's RPC middleware, becomes an
  *   `isError` tool result carrying the encoded error. A defect never reaches
- *   the agent: `McpServer` logs it and answers "Internal error".
+ *   the agent: `McpServer` logs it and answers "Tool execution failed due to
+ *   an internal server error.".
  * - Every call sends headers to the RPC middleware. By default it forwards the
  *   `authorization` header of the MCP request (over HTTP), so the agent's token
  *   reaches the host's auth check; pass `headers` to choose them yourself.
@@ -37,7 +38,7 @@
  * @since 0.0.0
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Effect, Layer, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
+import { Array, Context, Effect, Layer, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
@@ -206,8 +207,10 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
         return yield* new DefinitionError({ problems })
       }
       const headersContext = yield* Effect.context<RH>()
-      const headers =
-        options.headers === undefined ? requestHeaders : Effect.provideContext(options.headers, headersContext)
+      const headers: Effect.Effect<Headers.Input> =
+        options.headers === undefined
+          ? requestHeaders
+          : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
       const call = erase(yield* options.client)
       const server = yield* McpServer.McpServer
       const toolkit = Toolkit.make(...Array.map(selected, (procedure) => toTool(procedure)))
