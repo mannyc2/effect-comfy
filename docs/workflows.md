@@ -161,6 +161,7 @@ export type InputSpec =
       readonly options: ReadonlyArray<string | number>
       readonly upload?: "image" | "video" | "audio"
       readonly control: boolean
+      readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
   | { readonly _tag: "Dynamic"; readonly type: string } // COMFY_*_V3: not settable in v1
   | { readonly _tag: "Unknown"; readonly type: string } // a custom widget type we don't model
@@ -184,8 +185,10 @@ export interface NodeSpec {
   `python_module`, `output_is_list` and nullable fields), accepting both combo forms and both
   hidden-input forms.
 - `NodeSpec.inputSchema(spec)` turns one `InputSpec` into an Effect `Schema`:
-  `Int` becomes `Schema.Int` with range checks, `Float` becomes `Schema.Finite` with range
-  checks, `Combo` becomes `Schema.Literals(options)`, `Link` and `Dynamic` are not settable.
+  `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1),
+  `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
+  (with `multiselect`, also a list of them, decoded as the `{ "__value__": [...] }` a prompt holds),
+  `Link` and `Dynamic` are not settable.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
 - It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
   ourselves.

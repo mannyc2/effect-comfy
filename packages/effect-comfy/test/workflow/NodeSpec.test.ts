@@ -21,6 +21,9 @@ const accepts = (spec: NodeSpec.InputSpec, value: unknown) =>
     onSome: (schema) => Schema.is(schema)(value)
   })
 
+const decoded = (spec: NodeSpec.InputSpec, value: unknown) =>
+  Option.flatMap(NodeSpec.valueSchema(spec), (schema) => Schema.decodeUnknownOption(schema)(value))
+
 describe("NodeSpec", () => {
   it.effect("reads value inputs, with their ranges and defaults", () =>
     Effect.gen(function* () {
@@ -170,6 +173,23 @@ describe("NodeSpec", () => {
       assert.isFalse(accepts(seed, Infinity))
     })
   )
+
+  it("takes a list of a MultiCombo's choices, as a prompt holds it", () => {
+    // As ComfyUI declares a MultiCombo, and the plain Combo every V3 class's choice list is.
+    const tags = NodeSpec.inputSlot(
+      "tags",
+      ["COMBO", { options: ["a", "b", "c"], multiselect: true, multi_select: {} }],
+      true
+    )
+    const tag = NodeSpec.inputSlot("tag", ["COMBO", { options: ["a", "b", "c"], multiselect: false }], true)
+    assert.deepStrictEqual(decoded(tags.spec, "a"), Option.some("a"))
+    assert.deepStrictEqual(decoded(tags.spec, ["a", "c"]), Option.some({ __value__: ["a", "c"] }))
+    assert.deepStrictEqual(decoded(tags.spec, { __value__: [] }), Option.some({ __value__: [] }))
+    assert.isTrue(Option.isNone(decoded(tags.spec, ["a", "d"])))
+    assert.isTrue(Option.isNone(decoded(tags.spec, "d")))
+    assert.deepStrictEqual(decoded(tag.spec, "a"), Option.some("a"))
+    assert.isTrue(Option.isNone(decoded(tag.spec, ["a"])))
+  })
 
   it("says an input takes a value exactly when it has a schema for one", () => {
     // Keyed by tag, so a new kind of input does not type-check until it is listed here.

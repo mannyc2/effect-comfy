@@ -550,6 +550,32 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("sends a MultiCombo's choices as a list, and none when it saved none, as the editor does", () =>
+    Effect.gen(function* () {
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Tags",
+          output: ["STRING"],
+          input: {
+            required: {
+              tags: ["COMBO", { options: ["a", "b", "c"], default: ["b"], multiselect: true, multi_select: {} }],
+              count: ["INT", { default: 1 }]
+            }
+          }
+        })
+      )
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "Tags", widgets_values: [["a", "c"], 2] },
+          { id: 2, type: "Tags", widgets_values: [] }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, { Tags: NodeSpec.fromDefinition("Tags", definition) })
+      assert.deepStrictEqual(api["1"]?.inputs, { tags: { __value__: ["a", "c"] }, count: 2 })
+      assert.deepStrictEqual(api["2"]?.inputs, { tags: { __value__: [] }, count: 1 })
+    })
+  )
+
   it.effect("reports every problem at once", () =>
     Effect.gen(function* () {
       const problems = yield* problemsOf({

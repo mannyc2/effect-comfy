@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 
@@ -140,6 +140,7 @@ export type DynamicOption = typeof DynamicOption.Type
  *   when the editor shows a "control after generate" widget after it, which
  *   is what marks a seed. `dynamicPrompts` means the editor rewrites the
  *   text when it queues it: it picks one of each `{a|b}` and drops comments.
+ *   A `Combo` with `multiselect` (a MultiCombo) takes a list of its choices.
  * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
  *   `group.field`. A DynamicCombo (`COMFY_DYNAMICCOMBO_V3`) has `options`:
  *   it takes one of their keys, and the inputs of the option it holds
@@ -164,7 +165,8 @@ export const InputSpec = Schema.TaggedUnion({
     options: Schema.Array(Choice),
     default: Schema.optional(Choice),
     upload: Schema.optional(Upload),
-    control: Schema.Boolean
+    control: Schema.Boolean,
+    multiselect: Schema.optional(Schema.Boolean)
   },
   Dynamic: { type: Schema.String, options: Schema.optional(Schema.Array(DynamicOption)) },
   Opaque: { type: Schema.String }
@@ -263,7 +265,8 @@ const RawOptions = Schema.Struct({
   animated_image_upload: NullAsMissing(Schema.Boolean),
   audio_upload: NullAsMissing(Schema.Boolean),
   tooltip: NullAsMissing(Schema.String),
-  widgetType: NullAsMissing(Schema.String)
+  widgetType: NullAsMissing(Schema.String),
+  multiselect: NullAsMissing(Schema.Boolean)
 })
 
 type RawOptions = typeof RawOptions.Type
@@ -370,12 +373,14 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
   )
 }
 
+// A MultiCombo is marked by `multiselect`, which ComfyUI checks a list by.
 const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
   InputSpec.cases.Combo.make({
     options,
     default: Option.getOrUndefined(decodeChoice(raw.default)),
     upload: uploadOf(raw),
-    control: hasControl(raw, false)
+    control: hasControl(raw, false),
+    ...(raw.multiselect === true ? { multiselect: true } : {})
   })
 
 /**
@@ -575,12 +580,33 @@ const bounded = (
   return Predicate.isUndefined(spec.max) ? min : min.check(Schema.isLessThanOrEqualTo(spec.max))
 }
 
+// A MultiCombo's value: one choice, or a list of them, which a prompt holds as
+// `{ "__value__": [...] }`, as the editor sends it: a bare list reads as a link.
+const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unknown> => {
+  const choice = Schema.Literals(options)
+  const sent = Schema.Struct({ __value__: Schema.Array(choice) })
+  return Schema.Union([
+    choice,
+    sent,
+    Schema.Array(choice).pipe(
+      Schema.decodeTo(sent, {
+        decode: SchemaGetter.transform((list) => ({ __value__: list })),
+        encode: SchemaGetter.transform(({ __value__: list }) => list)
+      })
+    )
+  ])
+}
+
 /**
  * The schema a value for this input must pass, the same checks ComfyUI makes
  * when it validates a prompt: an integer or a finite number within `min` and
  * `max`, a string, a boolean, or one of a choice list (a DynamicCombo's
  * option keys too). `None` when the input takes no value (a link, another
  * dynamic input or an unreadable input).
+ *
+ * A `multiselect` choice list also takes a list of its choices, and decoding
+ * one gives it as a prompt holds it, `{ "__value__": [...] }`, which it takes
+ * too.
  *
  * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
  * holds such a number only to the nearest one it can, as in the editor: the
@@ -611,7 +637,8 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     Float: (float) => Option.some(bounded(Schema.Finite, float)),
     String: () => Option.some(Schema.String),
     Boolean: () => Option.some(Schema.Boolean),
-    Combo: (combo) => Option.some(Schema.Literals(combo.options)),
+    Combo: (combo) =>
+      Option.some(combo.multiselect === true ? someChoices(combo.options) : Schema.Literals(combo.options)),
     Link: () => Option.none(),
     Dynamic: ({ options }) =>
       Option.map(Option.fromUndefinedOr(options), (all) => Schema.Literals(Array.map(all, (option) => option.key))),

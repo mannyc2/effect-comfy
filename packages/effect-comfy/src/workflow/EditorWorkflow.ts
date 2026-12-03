@@ -1152,7 +1152,9 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     Float: ({ default: value, min }) => Option.some(value ?? min ?? 0),
     String: ({ default: value }) => Option.some(value ?? ""),
     Boolean: ({ default: value }) => Option.some(value ?? false),
-    Combo: ({ default: value, options }) => Option.fromNullishOr(value ?? options[0]),
+    // A MultiCombo starts with nothing chosen, whatever its default.
+    Combo: ({ default: value, multiselect, options }) =>
+      multiselect === true ? Option.some([]) : Option.fromNullishOr(value ?? options[0]),
     Dynamic: ({ options }) => Option.fromNullishOr(options?.[0]?.key),
     Link: () => Option.none(),
     Opaque: () => Option.none()
