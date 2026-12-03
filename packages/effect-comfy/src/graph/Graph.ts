@@ -10,6 +10,9 @@
  *   `*` takes any), and a node with one output can be passed as that output;
  * - a value input takes its type (`number`, `string`, `boolean`, or one of a
  *   fixed choice list) or an output of that type;
+ * - a DynamicCombo takes one of its options' keys; the inputs an option adds,
+ *   like those of the other dynamic inputs, are given by dotted name and not
+ *   checked;
  * - inputs without a default must be given.
  *
  * Ranges and server files (models, images) are not in the types: they change
@@ -123,13 +126,33 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
 
 /**
  * A V3 dynamic input, such as `COMFY_AUTOGROW_V3`: it expands into dotted
- * inputs (`values.value0`), which are given directly and not checked.
+ * inputs (`values.value0`), which are given directly and not checked, and
+ * takes no value of its own.
  *
  * @since 0.0.0
  * @category models
  */
 export interface Dynamic extends Input<never, true> {
   readonly dynamic: true
+}
+
+/**
+ * A V3 DynamicCombo (`COMFY_DYNAMICCOMBO_V3`), made by `dynamicCombo`: it
+ * takes the key of one of its `options`, and the inputs that option adds
+ * follow as dotted names under it (`format.bit_depth`), given directly and
+ * not checked. The keys keep their literal types, as a combo's choices do.
+ * It takes no output: ComfyUI matches a link against no key, so it would
+ * select no option.
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export interface DynamicCombo<
+  out C extends ReadonlyArray<string> = ReadonlyArray<string>,
+  out Omittable extends boolean = boolean
+> extends Input<C[number], Omittable> {
+  readonly dynamic: true
+  readonly options: C
 }
 
 /**
@@ -330,7 +353,8 @@ export const file = (options?: { readonly upload?: Upload | undefined }): Input<
 })
 
 /**
- * A V3 dynamic input of `type`.
+ * A V3 dynamic input of `type` that takes no value of its own, only dotted
+ * names under it. A DynamicCombo, which takes an option, is `dynamicCombo`.
  *
  * **Example** (Giving a growing input as dotted names)
  *
@@ -352,6 +376,39 @@ export const file = (options?: { readonly upload?: Upload | undefined }): Input<
  * @category inputs
  */
 export const dynamic = (type: string): Dynamic => ({ type, required: false, dynamic: true })
+
+/**
+ * A V3 DynamicCombo: one of the keys of its options, each of which adds
+ * inputs of its own, given as dotted names under it. It has no default,
+ * though the editor starts at the first key: the option decides which inputs
+ * follow, so `add` asks for it unless it is `optional`.
+ *
+ * **Example** (Choosing a format and giving the inputs it adds)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const SaveImageAdvanced = Graph.node("SaveImageAdvanced", {
+ *   inputs: { images: Graph.link("IMAGE"), format: Graph.dynamicCombo(["png", "exr", "avif"]) },
+ *   outputs: []
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   const photo = graph.node("LoadImage", { image: "cat.png" })
+ *   graph.add(SaveImageAdvanced, { images: photo.output(0), format: "png", "format.bit_depth": "8-bit" })
+ * })
+ *
+ * workflow["2"]?.inputs // => { images: ["1", 0], format: "png", "format.bit_depth": "8-bit" }
+ * ```
+ *
+ * @since 0.0.2
+ * @category inputs
+ */
+export const dynamicCombo = <const C extends ReadonlyArray<string>>(options: C): DynamicCombo<C, false> => ({
+  type: "COMFY_DYNAMICCOMBO_V3",
+  required: true,
+  dynamic: true,
+  options
+})
 
 /**
  * An input whose spec could not be read: it takes anything.
@@ -377,9 +434,9 @@ type Fields<I> = { [K in keyof I as Exclude<K, "required" | typeof InputType>]: 
 
 /**
  * What `optional` makes of an input `I`: one that can be left out, with
- * `required` false and every other field typed as `I` has it. A combo keeps
- * its literal `options`, a dynamic input stays dynamic, and any other kind of
- * input keeps its own fields.
+ * `required` false and every other field typed as `I` has it. A combo or a
+ * DynamicCombo keeps its literal `options`, a dynamic input stays dynamic,
+ * and any other kind of input keeps its own fields.
  *
  * @since 0.0.2
  * @category models
@@ -488,16 +545,21 @@ export const node = <const I extends Inputs, const O extends Outputs>(
 
 type TakesOf<X> = X extends Input<infer A> ? A : never
 
+// How `add` takes an input under its own name: not at all when it takes no
+// value of its own (a dynamic input but a DynamicCombo), optionally when it
+// can be left out, and otherwise always.
 type Given<I extends Inputs, K extends keyof I> = I[K] extends Dynamic
-  ? "dynamic"
+  ? "never"
   : I[K] extends Input<unknown, true>
     ? "omittable"
     : "required"
 
 /**
  * What `add` takes for a node class's inputs: each input by name, the
- * omittable ones optionally, and a dynamic input `values` as any number of
- * `values.<name>` keys.
+ * omittable ones optionally, and the inputs a dynamic input `values` expands
+ * into as any number of `values.<name>` keys. A DynamicCombo `format` takes
+ * both: its option as `format`, and the inputs that option adds as
+ * `format.<name>`.
  *
  * @since 0.0.0
  * @category models
@@ -507,7 +569,7 @@ export type Values<I extends Inputs> = {
 } & {
   readonly [K in keyof I as Given<I, K> extends "omittable" ? K : never]?: TakesOf<I[K]> | undefined
 } & {
-  readonly [K in keyof I as Given<I, K> extends "dynamic" ? `${K & string}.${string}` : never]?: unknown
+  readonly [K in keyof I as I[K] extends { readonly dynamic: true } ? `${K & string}.${string}` : never]?: unknown
 }
 
 type OutputOf<T extends string> = T extends "*" ? Output<never> : Output<T>

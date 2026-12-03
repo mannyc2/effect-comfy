@@ -157,6 +157,41 @@ describe("Graph.int", () => {
   })
 })
 
+// As ComfyUI 0.46.4 lists SaveImageAdvanced, with its format a DynamicCombo.
+const SaveImageAdvanced = Graph.node("SaveImageAdvanced", {
+  inputs: {
+    images: Graph.link("IMAGE"),
+    filename_prefix: Graph.string({ default: "ComfyUI" }),
+    format: Graph.dynamicCombo(["png", "exr", "avif"])
+  },
+  outputs: [["images", "IMAGE"]]
+})
+
+describe("Graph.dynamicCombo", () => {
+  it("takes its option under its own name, and the inputs the option adds as dotted names", () => {
+    const workflow = Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      graph.add(SaveImageAdvanced, {
+        images: photo.IMAGE,
+        filename_prefix: "front_view",
+        format: "png",
+        "format.bit_depth": "8-bit",
+        "format.input_color_space": "sRGB",
+        "format.channels": "auto"
+      })
+    })
+    // What the editor queued for it in the recorded gallery (3d_pixal3d_multi_views).
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      filename_prefix: "front_view",
+      images: ["1", 0],
+      format: "png",
+      "format.bit_depth": "8-bit",
+      "format.input_color_space": "sRGB",
+      "format.channels": "auto"
+    })
+  })
+})
+
 describe("Graph.optional", () => {
   it("keeps a combo's choices and default", () => {
     assert.deepStrictEqual(Graph.optional(Graph.combo(["default", "cpu"], { default: "default" })), {
@@ -244,6 +279,38 @@ export const comboOptions = () => {
   ]
 }
 
+const Remesh = Graph.node("Remesh", {
+  inputs: { sign_mode: Graph.optional(Graph.dynamicCombo(["solid", "hollow"])) },
+  outputs: []
+})
+
+// Never run: each line is checked by the compiler.
+export const dynamicCombos = () => {
+  // A DynamicCombo's options are its literal keys, in its class or through optional.
+  const formats: readonly ["png", "exr", "avif"] = SaveImageAdvanced.inputs.format.options
+  const modes: readonly ["solid", "hollow"] = Remesh.inputs.sign_mode.options
+  return [
+    formats,
+    modes,
+    Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      const untyped = graph.node("PrimitiveNode", {}).output(0)
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "exr", "format.bit_depth": "16-bit float" })
+      // @ts-expect-error the option decides which inputs follow, so it must be given
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, "format.bit_depth": "8-bit" })
+      // @ts-expect-error "gif" is not one of the options
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "gif" })
+      // @ts-expect-error ComfyUI matches a link against no key, so it takes none, even one of any type
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: untyped })
+      // An optional one can be left out, and still takes only its keys.
+      graph.add(Remesh, {})
+      graph.add(Remesh, { sign_mode: "solid", "sign_mode.fill": 20 })
+      // @ts-expect-error "open" is not one of the options
+      graph.add(Remesh, { sign_mode: "open" })
+    })
+  ]
+}
+
 const Join = Graph.node("Join", {
   inputs: { values: Graph.optional(Graph.dynamic("COMFY_AUTOGROW_V3")) },
   outputs: []
@@ -279,6 +346,8 @@ export const optionalInputs = () => {
     // A dynamic input stays one: it still takes dotted names.
     Graph.build((graph) => {
       graph.add(Join, { "values.value0": "a cat" })
+      // @ts-expect-error a growing input takes nothing under its own name
+      graph.add(Join, { values: "a cat" })
     })
   ]
 }

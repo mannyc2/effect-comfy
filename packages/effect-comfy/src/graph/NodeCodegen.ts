@@ -200,6 +200,10 @@ const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: Num
     ])
   )
 
+// A dynamic input that takes no value of its own (`Graph.dynamic`), which can
+// already be left out.
+const takesNothing = (spec: InputSpec): boolean => InputSpec.guards.Dynamic(spec) && spec.options === undefined
+
 // One input, as the `Graph` constructor call that describes it.
 const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
   const fallback = <A>(value: A | undefined) => (slot.forceInput ? undefined : value)
@@ -224,11 +228,19 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
             )}]`,
             ...optionsArgument([["default", fallback(startingChoice(combo))]])
           ]),
-    Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
+    // A DynamicCombo is the dynamic input with options, as `NodeSpec.valueSchema` reads it.
+    Dynamic: ({ type, options }) =>
+      options === undefined
+        ? call(graph, "dynamic", [literal(type)])
+        : call(graph, "dynamicCombo", [
+            `[${Array.join(
+              Array.map(options, (option) => literal(option.key)),
+              ", "
+            )}]`
+          ]),
     Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
   })
-  // A dynamic input can already be left out.
-  return slot.required || InputSpec.guards.Dynamic(slot.spec) ? value : call(graph, "optional", [value])
+  return slot.required || takesNothing(slot.spec) ? value : call(graph, "optional", [value])
 }
 
 const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)

@@ -501,7 +501,11 @@ const workflow = Graph.build((graph) => {
   in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`),
   added again when another output is already called that.
 - **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
-  name, as `"values.value0"`, each a value or an output.
+  name, as `"values.value0"`, each a value or an output, not checked. A DynamicCombo
+  (`Graph.dynamicCombo`) also takes its option under its own name, one of its keys
+  (`format: "png"`), and the inputs that option adds follow as `"format.bit_depth"`. It has no
+  default and takes no output: ComfyUI selects no option for one left out or linked, and then reads
+  none of the inputs under it.
 - **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
   `title` option, or the class's display name, in `_meta.title`, so the result is also a good
   template.

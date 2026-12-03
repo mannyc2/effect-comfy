@@ -29,5 +29,10 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "lanczos" is not one of the choices
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: an optional combo's options are still exactly its choices
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gpu" is not one of the choices
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the option decides which inputs follow, so it must be given
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gif" is not one of the options
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ComfyUI matches a link against no key, so it takes none, even one of any type
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "open" is not one of the options
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a growing input takes nothing under its own name
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule reads the files a module imports from
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule resolves the files a module imports from

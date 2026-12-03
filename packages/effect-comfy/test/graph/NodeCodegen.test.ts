@@ -199,6 +199,32 @@ describe("NodeCodegen", () => {
     assert.include(source, "windows: Graph.file()\n")
   })
 
+  it("writes a DynamicCombo by its keys, in optional when it can be left out", () => {
+    // As ComfyUI 0.46.4 lists SaveImageAdvanced's format, with its options' inputs cut short.
+    const { source } = NodeCodegen.generate({
+      Save: NodeSpec.fromDefinition("Save", {
+        name: "Save",
+        input: {
+          required: {
+            format: [
+              "COMFY_DYNAMICCOMBO_V3",
+              { options: [{ key: "png", inputs: { required: { bit_depth: [["8-bit", "16-bit"]] } } }, { key: "exr" }] }
+            ],
+            images: [
+              "COMFY_AUTOGROW_V3",
+              { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image" } }
+            ]
+          },
+          optional: { sign_mode: ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "solid" }, { key: "hollow" }] }] }
+        },
+        output: []
+      })
+    })
+    assert.include(source, 'format: Graph.dynamicCombo(["png", "exr"]),')
+    assert.include(source, 'images: Graph.dynamic("COMFY_AUTOGROW_V3"),')
+    assert.include(source, 'sign_mode: Graph.optional(Graph.dynamicCombo(["solid", "hollow"]))\n')
+  })
+
   it("writes an input that is both required and optional once, as the required one", () => {
     // An object literal cannot have a key twice in TypeScript (TS1117), and
     // ComfyUI reads such an input as required (`get_input_info` looks there first).
