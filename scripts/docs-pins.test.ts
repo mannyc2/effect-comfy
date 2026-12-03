@@ -42,12 +42,20 @@ layer(NodeServices.layer)("docs", (it) => {
     Effect.gen(function* () {
       const root = yield* manifest("package.json")
       const library = yield* manifest("packages/effect-comfy/package.json")
+      const cli = yield* manifest("apps/cli/package.json")
       const pins = root.devDependencies ?? {}
       const effect = Record.get(pins, "effect")
       assert.isTrue(Option.isSome(effect))
       const bun = String.replace("bun@", "")(root.packageManager ?? "")
       const node = String.replace(">=", "")(root.engines?.node ?? "")
       const peer = String.replace("^", "")(library.peerDependencies?.["effect"] ?? "")
+      assert.isDefined(root.engines?.node, "engines.node in package.json")
+      assert.strictEqual(
+        library.engines?.node,
+        root.engines?.node,
+        "engines.node in packages/effect-comfy/package.json"
+      )
+      assert.strictEqual(cli.engines?.node, root.engines?.node, "engines.node in apps/cli/package.json")
 
       // AGENTS.md's stack table: each backticked tool against its pin.
       const agents = yield* read("AGENTS.md")
