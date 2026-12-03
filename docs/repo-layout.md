@@ -243,9 +243,10 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   test.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
-  `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json` and the lines in
-  `docs/effect-audit.md` that name the recorder. The library, its fake and the other tests do not
-  import any of it.
+  `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json`, the lines in
+  `docs/effect-audit.md` that name the recorder, and the `NodeCodegen on ComfyUI <version>` tests
+  at the end of `test/graph/NodeCodegen.test.ts`, which load the module written for each recording.
+  The library, its fake and the other tests do not import any of it.
 - **The command line (`effect-comfy/cli`: `RpcCli`).** The `comfy` app is built on it, so removing
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
