@@ -80,6 +80,7 @@ docs/                design notes (architecture.md, effect-audit.md, effect-ui-p
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
   check-dist.ts      `bun run check:dist`: the built packages as npm users get them
+  publish.ts         how `alchemy.run.ts` publishes each package, and in what order
   comfyui/           Dockerfile and compose.yaml: a clean, pinned ComfyUI and headless Chrome
   fixtures/          the recorder behind `bun run fixtures:update`
   docs-pins.test.ts  fails when a doc names a version the package files do not pin
@@ -239,8 +240,9 @@ secondhand notes on the talk, not its transcript; check the talk before treating
 2. After it merges, run the **Release** workflow (Actions → Release → Run workflow).
    It runs `bun run check`, then `alchemy.run.ts`: every workspace package that is not `private` is
    packed with `bun pm pack` (which turns `workspace:*` into real versions) and published with
-   `npm publish` (skipped if npm already has that version), then the `v<version>` tag (the
-   `effect-comfy` version) and GitHub Release with generated notes.
+   `npm publish` (skipped if npm already has that version), each after the packages it depends
+   on (`scripts/publish.ts`), then the `v<version>` tag (the `effect-comfy` version) and GitHub
+   Release with generated notes.
 3. `bun run release:plan` previews the stack locally without changing anything.
 
 npm auth is trusted publishing (OIDC), so there is no npm token in the repo or its secrets. Each
