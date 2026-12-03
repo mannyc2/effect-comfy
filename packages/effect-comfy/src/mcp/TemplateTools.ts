@@ -14,6 +14,10 @@
  *   declared default) or ComfyUI does not require it; its description is the
  *   declared one. An optional input left out or sent as `null` keeps its
  *   value.
+ * - An input with a choice list shows the choices the server listed, and
+ *   takes another value of their type too: the files it lists (models,
+ *   images) change while the tool is served, so the run checks the value,
+ *   against a list it reads again once ComfyUI restarts.
  * - Seeds the call leaves out are drawn anew, as ComfyUI's editor does after
  *   each run, so calling a tool twice gives two images.
  * - The tool runs the template to the end, sends each event as an MCP
@@ -27,7 +31,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Layer, Option, Record, Schema } from "effect"
+import { Array, Effect, Layer, Option, Predicate, Record, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc } from "effect/rpc"
@@ -79,9 +83,27 @@ type Value = Schema.Codec<unknown, unknown>
  */
 export type Field = Value | Schema.optional<Value>
 
+// The type of a choice list's values: a string, a number, or either.
+const choiceType = (choices: ReadonlyArray<NodeSpec.Choice>): Value =>
+  Array.every(choices, (choice) => Predicate.isString(choice))
+    ? Schema.String
+    : Array.every(choices, (choice) => Predicate.isNumber(choice))
+      ? Schema.Finite
+      : NodeSpec.Choice
+
+// The value an input takes. A choice list is the server's when the layer is
+// built, and the files it lists (models, the images in ComfyUI's input
+// folder) change while the tool is served, so the tool takes any value of the
+// choices' type, showing the choices it was told of, and leaves the check to
+// the run, which reads the list again once ComfyUI restarts.
+const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> =>
+  NodeSpec.InputSpec.guards.Combo(spec)
+    ? Option.some(Schema.Union([Schema.Literals(spec.options), choiceType(spec.options)]))
+    : NodeSpec.valueSchema(spec)
+
 // The schema of one input, optional when it can be left out.
 const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
-  Option.map(NodeSpec.valueSchema(parameter.spec), (schema) => {
+  Option.map(valueOf(parameter.spec), (schema) => {
     const described =
       parameter.description === undefined ? schema : schema.annotate({ description: parameter.description })
     return parameter.required && parameter.value === undefined ? described : Schema.optional(described)

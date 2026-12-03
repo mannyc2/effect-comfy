@@ -4,7 +4,7 @@ import { type McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
-import { ApiWorkflow } from "../../src/workflow/index.ts"
+import { ApiWorkflow, Template } from "../../src/workflow/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 
 const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyNode))
@@ -44,6 +44,10 @@ const textOf = (result: McpSchema.CallToolResult) =>
 
 const parseWorkflowNotFound = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(ComfyError.WorkflowNotFound))
+)
+
+const parseTemplateInvalid = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(Template.TemplateInvalid))
 )
 
 layer(Env)("TemplateTools names", (it) => {
@@ -94,6 +98,37 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.notStrictEqual(result.isError, true)
       assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("takes a choice the server did not list when the tool was made, and leaves its check to the run", () =>
+    Effect.gen(function* () {
+      const pick: TemplateTools.TemplateTool = {
+        name: "pick",
+        source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }),
+        settings: { params: { model: { input: "4.ckpt_name" } } }
+      }
+      const session = yield* connect([pick], [])
+      const { tools } = yield* session.listTools()
+      // The choices the server listed, or another string.
+      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
+        model: {
+          anyOf: [
+            { type: "string", enum: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"] },
+            { type: "string" },
+            { type: "null" }
+          ]
+        }
+      })
+      // As a model added after the layer was built would be. This server never
+      // has it, so the run refuses it, as it would any choice it lacks.
+      const result = yield* session.callTool({ name: "pick", arguments: { model: "flux1-dev.safetensors" } })
+      assert.isTrue(result.isError)
+      const error = yield* parseTemplateInvalid(yield* textOf(result))
+      assert.deepStrictEqual(
+        Array.map(error.problems, (problem) => Template.Problem.guards.UnknownChoice(problem) && problem.address),
+        ["4.ckpt_name"]
+      )
     }).pipe(Effect.scoped)
   )
 

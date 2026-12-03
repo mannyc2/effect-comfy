@@ -392,11 +392,13 @@ because a restarted server may have new custom nodes or models.
   Per-template tools are opt-in: a file becomes a tool only when someone names it. They are
   derived from `DescribeTemplate` when the server starts: a template with declared `params` shows
   those as the tool's inputs, one without shows every settable input, each typed and ranged as the
-  server's node definition says, and optional when it has a value. Seeds the call leaves out are
-  drawn anew, as the editor does after each run. The tools are passed to `McpServer.layerStdio`
-  as `registrations`, so they are listed before the first request; registering later would race
-  the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a template tool returns
-  `{ count, last }`, so the agent gets `Succeeded` and its outputs.
+  server's node definition says, and optional when it has a value. A choice input shows the
+  server's choices but takes any value of their type, since the files it lists change while the
+  tool is served; the run checks it, against a list it reads again once ComfyUI restarts. Seeds
+  the call leaves out are drawn anew, as the editor does after each run. The tools are passed to
+  `McpServer.layerStdio` as `registrations`, so they are listed before the first request;
+  registering later would race the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a
+  template tool returns `{ count, last }`, so the agent gets `Succeeded` and its outputs.
 - **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
   `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
 
