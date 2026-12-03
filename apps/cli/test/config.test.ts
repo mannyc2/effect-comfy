@@ -38,7 +38,7 @@ describe("config", () => {
     })
   )
 
-  it.effect("reads an empty COMFY_HOST_TOKEN as unset, and refuses one with whitespace at either end", () =>
+  it.effect("reads an empty COMFY_HOST_TOKEN as unset, and refuses outer whitespace or ASCII control characters", () =>
     Effect.gen(function* () {
       assert.isTrue(Option.isNone(yield* hostToken.parse(provider({ COMFY_HOST_TOKEN: "" }))))
       const token = yield* hostToken.parse(provider({ COMFY_HOST_TOKEN: "s3cret" }))
@@ -46,10 +46,20 @@ describe("config", () => {
         Option.map(token, (redacted) => Redacted.value(redacted)),
         Option.some("s3cret")
       )
-      for (const spaced of ["s3cret ", " s3cret", "s3cret\n", "   "]) {
-        const error = yield* Effect.flip(hostToken.parse(provider({ COMFY_HOST_TOKEN: spaced })))
+      for (const bad of [
+        "s3cret ",
+        " s3cret",
+        "s3cret\n",
+        "   ",
+        "s3c\nret",
+        "s3c\rret",
+        "s3c\tret",
+        "s3c\0ret",
+        "s3c\x7fret"
+      ]) {
+        const error = yield* Effect.flip(hostToken.parse(provider({ COMFY_HOST_TOKEN: bad })))
         assert.include(error.message, "COMFY_HOST_TOKEN")
-        assert.notInclude(error.message, "s3cret")
+        assert.notInclude(error.message, "s3c")
       }
     })
   )

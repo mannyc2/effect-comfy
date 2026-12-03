@@ -26,16 +26,27 @@ export const nothingSaved = (directory: string): string =>
 
 // ComfyUI on Windows separates subfolders with `\`.
 const separator = /[\\/]/
+const windowsDrive = /^[A-Za-z]:/
 
-const isName = (part: string) => part !== "" && part !== "." && part !== ".."
+const isName = (part: string): boolean =>
+  part !== "" && part !== "." && part !== ".." && !String.includes("\0")(part) && !windowsDrive.test(part)
 
 // The path a file has under ComfyUI's output folder, part by part, or none
-// when a part would climb out of the directory it is saved in.
+// when a part would climb out of the directory it is saved in, name an
+// absolute or drive-prefixed path, repeat a separator, or hold a null byte.
 const pathParts = (file: ComfySchema.ImageRef): Option.Option<ReadonlyArray<string>> => {
-  const folders = Array.filter(String.split(file.subfolder, separator), (folder) => folder !== "")
+  const folders = file.subfolder === "" ? [] : String.split(file.subfolder, separator)
   return Array.every(folders, (folder) => isName(folder)) && isName(file.filename) && !separator.test(file.filename)
     ? Option.some([...folders, file.filename])
     : Option.none()
+}
+
+// Confirms the resolved path lands strictly inside `root`.
+const isContained = (path: Path.Path, root: string, target: string): boolean => {
+  const relative = path.relative(root, path.resolve(target))
+  return (
+    relative !== "" && relative !== ".." && !String.startsWith(`..${path.sep}`)(relative) && !path.isAbsolute(relative)
+  )
 }
 
 /**
@@ -55,13 +66,20 @@ export const saveFiles = Effect.fnUntraced(function* (
   const comfy = yield* ComfyClient.ComfyClient
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
+  const root = path.resolve(directory)
   const files = yield* Effect.forEach(
     Array.filter(ComfySchema.filesOf(outputs), (file) => file.type === "output"),
     (file) =>
-      Option.match(pathParts(file), {
-        onNone: () => Effect.fail(new UnsafeOutputPath({ directory, file })),
-        onSome: (parts) => Effect.succeed({ file, target: path.join(directory, ...parts) })
-      })
+      Option.match(
+        Option.filter(
+          Option.map(pathParts(file), (parts) => path.join(directory, ...parts)),
+          (target) => isContained(path, root, target)
+        ),
+        {
+          onNone: () => Effect.fail(new UnsafeOutputPath({ directory, file })),
+          onSome: (target) => Effect.succeed({ file, target })
+        }
+      )
   )
   if (!Array.isReadonlyArrayNonEmpty(files)) {
     return yield* Console.error(nothingSaved(directory))
