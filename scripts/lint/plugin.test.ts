@@ -385,7 +385,8 @@ tester.run("record-get", plugin.rules["record-get"], {
     "const value = inputs[name]",
     "specs[name].outputNode",
     "counts[key] = 1",
-    "counts[key] && count(key)"
+    "counts[key] && count(key)",
+    "override ?? counts[key]"
   ],
   invalid: [
     { code: "specs[apiNode.class_type]?.outputNode", errors: [{ message: /Record\.get/ }] },
@@ -395,6 +396,19 @@ tester.run("record-get", plugin.rules["record-get"], {
     { code: "index[name]?.[0]", errors: [{ message: /Record\.get/ }] },
     // A prototype's function is truthy, so `||` keeps it too.
     { code: "counts[key] || 0", errors: [{ message: /Record\.get/ }] },
+    // Chained fallbacks group left-associatively: `override ?? counts[key] ?? 0` is `(override ?? counts[key]) ?? 0`.
+    { code: "override ?? counts[key] ?? 0", errors: [{ message: /Record\.get/ }] },
+    { code: "a || counts[key] || b", errors: [{ message: /Record\.get/ }] },
+    {
+      code: "first[k] ?? second[k] ?? 0",
+      errors: [{ message: /Record\.get/ }, { message: /Record\.get/ }]
+    },
+    {
+      code: "first[k] ?? second[k] ?? third[k] ?? 0",
+      errors: [{ message: /Record\.get/ }, { message: /Record\.get/ }, { message: /Record\.get/ }]
+    },
+    { code: "(a ?? (b ?? counts[key])) ?? 0", errors: [{ message: /Record\.get/ }] },
+    { code: "(a ?? counts[key])?.toFixed()", errors: [{ message: /Record\.get/ }] },
     // An optional step before the key, or a cast or an assertion around the lookup, hides nothing.
     { code: "counts?.[key] ?? 0", errors: [{ message: /Record\.get/ }] },
     { code: "counts?.[key] || 0", errors: [{ message: /Record\.get/ }] },
@@ -415,7 +429,7 @@ tester.run("record-get", plugin.rules["record-get"], {
     // `??=` and `||=` keep a prototype's function, and set nothing.
     { code: "texts[keyword] ??= text", errors: [{ message: /Record\.has before writing it.*\?\?=/ }] },
     { code: "seen[name] ||= true", errors: [{ message: /Record\.has before writing it.*\|\|=/ }] },
-    { filename: typescript, code: "(seen[name] as boolean) ||= true", errors: [{ message: /Record\.has/ }] }
+    { filename: typescript, code: "seen[name]! ||= true", errors: [{ message: /Record\.has/ }] }
   ]
 })
 

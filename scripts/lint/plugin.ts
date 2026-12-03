@@ -117,6 +117,7 @@ interface Node extends AstNode {
   readonly shorthand?: boolean
   readonly operator?: string
   readonly left?: Node
+  readonly right?: Node
   // What a cast, an assertion or a chain wraps; an arrow's is whether its body is an expression.
   readonly expression?: unknown
   readonly optional?: boolean
@@ -885,6 +886,18 @@ const unwrapped = (node: Node | undefined): Node | undefined =>
 const fallbacks: ReadonlyArray<string> = ["??", "||"]
 const fallbackAssignments: ReadonlyArray<string> = ["??=", "||="]
 
+/**
+ * The expression that feeds into an outer fallback or optional step: `node`
+ * unwrapped, stepping down the right side of any nested `??` or `||` chain
+ * (`override ?? record[key] ?? 0` parses as `(override ?? record[key]) ?? 0`).
+ */
+const fallbackTarget = (node: Node | undefined): Node | undefined => {
+  const target = unwrapped(node)
+  return target?.type === "LogicalExpression" && Array.contains(fallbacks, target.operator ?? "")
+    ? fallbackTarget(target.right)
+    : target
+}
+
 const recordGet = {
   meta: {
     type: "problem" as const,
@@ -908,7 +921,7 @@ const recordGet = {
     return {
       LogicalExpression: (node: AstNode) => {
         const logical = read(node)
-        const lookup = unwrapped(logical?.left)
+        const lookup = fallbackTarget(logical?.left)
         if (Array.contains(fallbacks, logical?.operator ?? "") && isKeyLookup(lookup)) {
           report(lookup)
         }
@@ -923,14 +936,14 @@ const recordGet = {
       },
       MemberExpression: (node: AstNode) => {
         const member = read(node)
-        const lookup = unwrapped(member?.object)
+        const lookup = fallbackTarget(member?.object)
         if (member?.optional === true && isKeyLookup(lookup)) {
           report(lookup)
         }
       },
       CallExpression: (node: AstNode) => {
         const call = read(node)
-        const lookup = unwrapped(call?.callee)
+        const lookup = fallbackTarget(call?.callee)
         if (call?.optional === true && isKeyLookup(lookup)) {
           report(lookup)
         }
