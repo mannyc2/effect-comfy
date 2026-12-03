@@ -22,7 +22,7 @@ import {
   NewPromptId,
   PromptId,
   Queue,
-  QueueEntry,
+  Queued,
   RunEvent,
   SystemStats,
   TemplateSource,
@@ -141,7 +141,7 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
     })
   },
-  success: QueueEntry,
+  success: Queued,
   error: Schema.Union([ComfyRequestError, PromptValidationError])
 })
   .annotate(

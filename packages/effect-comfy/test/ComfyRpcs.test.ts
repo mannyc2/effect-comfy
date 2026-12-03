@@ -10,7 +10,7 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
       const stats = yield* comfy("GetSystemStats", undefined)
       assert.strictEqual(stats.devices[0]?.type, "cuda")
       const queued = yield* comfy("QueuePrompt", { workflow })
-      assert.deepStrictEqual(queued, { promptId: generatedId, number: 0 })
+      assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), number: 0 })
       const rejected = yield* comfy("QueuePrompt", { workflow: badWorkflow }).pipe(Effect.flip)
       assert.instanceOf(rejected, ComfyError.PromptValidationError)
     }).pipe(Effect.scoped)
@@ -62,7 +62,7 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsRequest" } } })
-      assert.deepStrictEqual(queued, { promptId: generatedId, number: 0 })
+      assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), number: 0 })
       // The first request never reached ComfyUI; the second arrived under the same id.
       const bodies = yield* sentBodies
       assert.strictEqual(bodies.length, 1)

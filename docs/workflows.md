@@ -381,9 +381,12 @@ titles with the outputs `DescribeTemplate` returns.
 The handlers need specs for the classes a template uses. They fetch `/object_info/{class}` per
 class, not the whole `/object_info` (which is large and lists every model file), and cache them
 in a `Cache` inside `ComfyHandlers`, not a new service. A class the server lacks is cached as
-absent; a failed fetch is not cached. The cache starts over when the WebSocket has reconnected
-since it was filled (`ComfyConnection.connects` counts connections without opening the socket),
-because a restarted server may have new custom nodes or models.
+absent; a failed fetch is not cached. A class is kept for a minute, and the cache starts over
+when the WebSocket has reconnected since it was filled (`ComfyConnection.connects` counts
+connections without opening the socket), because a restarted server may have new custom nodes.
+Combo lists change without a restart, when a model is downloaded or an image uploaded, so a
+check that finds a choice or a class the kept classes lack fetches the template's classes again
+and checks once more before it fails.
 
 ### On each surface
 

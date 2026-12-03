@@ -1,4 +1,4 @@
-ComfyUI 0.46.4: 50 keys the client does not read
+ComfyUI 0.46.4: 48 keys the client does not read
 
 GET /history: {key}.meta
 GET /history: {key}.status.completed
@@ -45,8 +45,6 @@ GET /templates/index.json: [].templates.[].tutorialUrl
 GET /templates/index.json: [].templates.[].usage
 GET /templates/index.json: [].templates.[].username
 GET /templates/index.json: [].type
-POST /prompt: error.details
 POST /prompt: error.extra_info
-POST /prompt: node_errors
 POST /userdata/: created
 POST /userdata/: path
