@@ -74,9 +74,9 @@ export interface Options {
    * How long a stream following a prompt goes without news of it (an event
    * for the prompt, or a check) before it checks on it in the history and
    * the queue, so a prompt still ends when its events are lost, as when the
-   * WebSocket is down. `QueueStatus` reads the queue as often while no event
-   * comes. Defaults to 5 seconds; it must be longer than zero and shorter
-   * than `unreachableAfter`.
+   * WebSocket is down. `QueueStatus` reads the queue at least as often,
+   * whatever events come. Defaults to 5 seconds; it must be longer than zero
+   * and shorter than `unreachableAfter`.
    */
   readonly checkAfter?: Duration.Input | undefined
   /**

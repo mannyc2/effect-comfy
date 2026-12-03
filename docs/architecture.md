@@ -225,8 +225,9 @@ How the handlers do it:
   left the queue without running (deleted, or ComfyUI restarted), and the stream fails with
   `PromptNotFound`; the second read catches one that finished between the first two. When a check
   finds the end, the events already queued are taken without waiting and their steps emitted
-  first, so no `executed` before the end is dropped. `QueueStatus` reads the queue on the same
-  cadence while no event comes.
+  first, so no `executed` before the end is dropped. `QueueStatus` reads the queue on a
+  `status` message or a reconnect, and whenever `checkAfter` passes without a read, whatever
+  other events come, so a read ComfyUI did not answer is made again while a prompt sends progress.
 - A check that ComfyUI does not answer, or answers with a status that means try later (408, 429,
   500, 502, 503, 504, as `HttpClient.isTransientError` decides), is let go until ComfyUI has gone
   `unreachableAfter` (30 s) without being heard from, counted from the last event or answer before

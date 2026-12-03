@@ -117,7 +117,7 @@ export class Prompts extends Context.Service<
       readonly promptId: PromptId
       readonly previews?: boolean | undefined
     }) => Stream.Stream<RunEvent, FollowError>
-    /** The queue now, after every change, and every `checkAfter` without an event. */
+    /** The queue now, after every change, and whenever `checkAfter` passes without a read. */
     readonly queueStatus: Stream.Stream<ComfyQueue, ComfyRequestError>
   }
 >()("effect-comfy/internal/Prompts") {}
@@ -534,31 +534,40 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         })
       )
 
-    // The queue is read again on a queue change or a reconnect, and every
-    // `checkAfter` without an event, so it keeps coming while the socket is
-    // down; a read ComfyUI does not answer is let go as a check is.
+    // The queue is read again on a queue change or a reconnect, and whenever
+    // `checkAfter` passes without a read, so it keeps coming while the socket
+    // is down, and a read ComfyUI did not answer is made again though other
+    // events (a running prompt's progress) keep coming. A read ComfyUI does
+    // not answer is let go as a check is.
     const queueStatus = Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* connection.events
         const events = yield* Stream.toQueue(Stream.fromSubscription(subscription), { capacity: "unbounded" })
         const checks = yield* makeChecks
-        const read = checks.attempt(
-          Effect.map(queue, (current): ReadonlyArray<ComfyQueue> => [current]),
-          []
+        const due = yield* Ref.make(Duration.sum(yield* now, checkAfter))
+        const read = Effect.andThen(
+          Effect.flatMap(now, (time) => Ref.set(due, Duration.sum(time, checkAfter))),
+          checks.attempt(
+            Effect.map(queue, (current): ReadonlyArray<ComfyQueue> => [current]),
+            []
+          )
         )
-        const changes = Stream.fromEffectRepeat(Effect.timeoutOption(Queue.takeAll(events), checkAfter)).pipe(
-          Stream.mapEffect((taken) =>
-            Option.match(taken, {
-              onNone: () => read,
-              onSome: (batch) =>
-                Effect.andThen(
-                  checks.hear,
-                  Array.some(batch, (event) => changesQueue(event)) ? read : Effect.succeed([])
-                )
-            })
-          ),
-          Stream.flattenIterable
-        )
+        // The events that came before the next read is due, or by then.
+        const take = Effect.gen(function* () {
+          const wait = Duration.subtract(yield* Ref.get(due), yield* now)
+          return Duration.isPositive(wait)
+            ? Option.getOrElse(yield* Effect.timeoutOption(Queue.takeAll(events), wait), () => [])
+            : yield* Queue.clear(events)
+        })
+        const next = Effect.gen(function* () {
+          const batch = yield* take
+          if (Array.isReadonlyArrayNonEmpty(batch)) {
+            yield* checks.hear
+          }
+          const overdue = Duration.isGreaterThanOrEqualTo(yield* now, yield* Ref.get(due))
+          return overdue || Array.some(batch, (event) => changesQueue(event)) ? yield* read : []
+        })
+        const changes = Stream.fromEffectRepeat(next).pipe(Stream.flattenIterable)
         return Stream.concat(Stream.fromEffect(queue), changes).pipe(Stream.changesWith(Wire.sameQueue))
       })
     )

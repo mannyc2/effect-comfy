@@ -5,11 +5,15 @@
  * wrong, and however often the caller retries with the same prompt id,
  * ComfyUI queues each prompt id at most once, and a call that succeeds
  * reports where ComfyUI has it.
+ *
+ * Then following prompts and the queue over a ComfyUI made by hand, whose
+ * events the test sends in the batches it needs.
  */
 import { assert, describe, it } from "@effect/vitest"
 import {
   Array,
   Context,
+  Deferred,
   Duration,
   Effect,
   Exit,
@@ -26,6 +30,7 @@ import {
 } from "effect"
 import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfyEvents, ComfySchema } from "../../src/index.ts"
 import * as ComfyHttp from "../../src/internal/http.ts"
 import * as Prompts from "../../src/internal/prompts.ts"
@@ -184,52 +189,60 @@ describe("Prompts.queuePrompt", () => {
 const postedBody = (request: HttpClientRequest.HttpClientRequest) =>
   request.body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(request.body.body) : ""
 
-// A ComfyUI that queues every prompt as number 1, lists an empty queue, and
-// answers `GET /history` with something that is not JSON. Its events come
-// from the test, all at once, as a socket delivers frames that arrive
-// together.
-const unreadableHistory = Effect.gen(function* () {
-  const pubsub = yield* PubSub.unbounded<ComfyEvents.ServerEvent>()
-  const server = HttpClient.make((request) =>
-    Effect.gen(function* () {
-      const path = new URL(request.url).pathname
-      if (request.method === "POST" && path === "/prompt") {
-        const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
-        return answer(request, 200, { prompt_id, number: 1 })
-      }
-      if (request.method === "GET" && path === "/queue") {
-        return answer(request, 200, { queue_running: [], queue_pending: [] })
-      }
-      if (request.method === "GET" && String.startsWith("/history/")(path)) {
-        return HttpClientResponse.fromWeb(
-          request,
-          new Response("<html>not json", { headers: { "content-type": "application/json" } })
-        )
-      }
-      return yield* Effect.die(`no ${request.method} ${path}`)
+// A ComfyUI whose answers come from `answering`, and whose events are the
+// ones the test sends. Events sent together arrive together, as a socket
+// delivers frames that come at once.
+const handMade = (
+  answering: (
+    request: HttpClientRequest.HttpClientRequest,
+    path: string
+  ) => Effect.Effect<HttpClientResponse.HttpClientResponse>
+) =>
+  Effect.gen(function* () {
+    const pubsub = yield* PubSub.unbounded<ComfyEvents.ServerEvent>()
+    const server = HttpClient.make((request) => answering(request, new URL(request.url).pathname))
+    const connection = ComfyConnection.ComfyConnection.of({
+      baseUrl: new URL("http://comfy.test"),
+      clientId: "client",
+      http: HttpClient.mapRequest(server, (request) => HttpClientRequest.prependUrl(request, "http://comfy.test")),
+      events: PubSub.subscribe(pubsub),
+      connects: Effect.succeed(1),
+      state: Stream.make(ComfyConnection.ConnectionState.cases.Connected.make({})),
+      checkAfter: Duration.seconds(5),
+      unreachableAfter: Duration.seconds(30)
     })
-  )
-  const connection = ComfyConnection.ComfyConnection.of({
-    baseUrl: new URL("http://comfy.test"),
-    clientId: "client",
-    http: HttpClient.mapRequest(server, (request) => HttpClientRequest.prependUrl(request, "http://comfy.test")),
-    events: PubSub.subscribe(pubsub),
-    connects: Effect.succeed(1),
-    state: Stream.make(ComfyConnection.ConnectionState.cases.Connected.make({})),
-    checkAfter: Duration.seconds(5),
-    unreachableAfter: Duration.seconds(30)
-  })
-  const context = yield* Layer.build(
-    Prompts.layer.pipe(
-      Layer.provide(ComfyHttp.layer),
-      Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection))
+    const context = yield* Layer.build(
+      Prompts.layer.pipe(
+        Layer.provide(ComfyHttp.layer),
+        Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection))
+      )
     )
-  )
-  return {
-    prompts: Context.get(context, Prompts.Prompts),
-    send: (events: ReadonlyArray<ComfyEvents.ServerEvent>) => PubSub.publishAll(pubsub, events)
-  }
-})
+    return {
+      prompts: Context.get(context, Prompts.Prompts),
+      send: (events: ReadonlyArray<ComfyEvents.ServerEvent>) => PubSub.publishAll(pubsub, events)
+    }
+  })
+
+// Queues every prompt as number 1, lists an empty queue, and answers
+// `GET /history` with something that is not JSON.
+const unreadableHistory = handMade((request, path) =>
+  Effect.gen(function* () {
+    if (request.method === "POST" && path === "/prompt") {
+      const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
+      return answer(request, 200, { prompt_id, number: 1 })
+    }
+    if (request.method === "GET" && path === "/queue") {
+      return answer(request, 200, { queue_running: [], queue_pending: [] })
+    }
+    if (request.method === "GET" && String.startsWith("/history/")(path)) {
+      return HttpClientResponse.fromWeb(
+        request,
+        new Response("<html>not json", { headers: { "content-type": "application/json" } })
+      )
+    }
+    return yield* Effect.die(`no ${request.method} ${path}`)
+  })
+)
 
 describe("Prompts.run", () => {
   it.effect("ends with the failure its events report, though the check they also ask for fails", () =>
@@ -251,6 +264,46 @@ describe("Prompts.run", () => {
         yield* Effect.flip(Queue.collect(events)),
         new ComfyError.RunFailed({ ...failure, message: "out of memory" })
       )
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("Prompts.queueStatus", () => {
+  it.effect("reads the queue again after a read that failed, though other events keep coming", () =>
+    Effect.gen(function* () {
+      const queued = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000011")
+      const running = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000012")
+      const pending = yield* Ref.make<ReadonlyArray<string>>([])
+      const busy = yield* Ref.make(false)
+      const refused = yield* Deferred.make<void>()
+      const comfy = yield* handMade((request, path) =>
+        Effect.gen(function* () {
+          if (request.method !== "GET" || path !== "/queue") {
+            return yield* Effect.die(`no ${request.method} ${path}`)
+          }
+          if (yield* Ref.getAndSet(busy, false)) {
+            yield* Deferred.succeed(refused, undefined)
+            return answer(request, 503, {})
+          }
+          const items = Array.map(yield* Ref.get(pending), (promptId, number) => [number, promptId, {}, {}, []])
+          return answer(request, 200, { queue_running: [], queue_pending: items })
+        })
+      )
+      const queues = yield* Stream.toQueue(comfy.prompts.queueStatus, { capacity: "unbounded" })
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [] })
+      // A prompt is queued, and the read its status asks for is answered 503.
+      yield* Ref.set(pending, [queued])
+      yield* Ref.set(busy, true)
+      yield* comfy.send([ComfyEvents.ServerEvent.cases.Status.make({ queueRemaining: 1 })])
+      yield* Deferred.await(refused)
+      // The running prompt's progress comes more often than `checkAfter`.
+      for (const value of [1, 2]) {
+        yield* TestClock.adjust("3 seconds")
+        yield* comfy.send([
+          ComfyEvents.ServerEvent.cases.Progress.make({ promptId: running, node: "3", value, max: 20 })
+        ])
+      }
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [{ promptId: queued, number: 0 }] })
     }).pipe(Effect.scoped)
   )
 })
