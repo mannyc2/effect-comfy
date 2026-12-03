@@ -186,10 +186,10 @@ export interface NumberOptions {
   readonly control?: boolean | undefined
 }
 
-// Whether options give an input a default `build` sends: not when `default`
-// may be undefined, which `build` leaves out, as it does a value given as
-// undefined.
-type HasDefault<O> = O extends { readonly default: infer D } ? (undefined extends D ? false : true) : false
+// Whether options give an input a default `build` sends: not when options may
+// be absent, when a branch of a union has no default, or when `default` may be
+// undefined, which `build` leaves out, as it does a value given as undefined.
+type HasDefault<O> = [O] extends [{ readonly default: infer D }] ? (undefined extends D ? false : true) : false
 
 type Takes<T extends string> = "*" extends T ? Output : Output<T>
 
@@ -226,9 +226,9 @@ export const link = <const T extends ReadonlyArray<string>>(...types: T): Input<
  * @since 0.0.0
  * @category inputs
  */
-export const int = <const O extends NumberOptions = NumberOptions>(
-  options?: O
-): Input<number | Output<"INT">, HasDefault<O>> => ({ type: "INT", required: true, ...options })
+export const int = <const O extends NumberOptions | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<number | Output<"INT">, HasDefault<O>> => ({ type: "INT", required: true, ...args[0] })
 
 /**
  * A number.
@@ -244,9 +244,9 @@ export const int = <const O extends NumberOptions = NumberOptions>(
  * @since 0.0.0
  * @category inputs
  */
-export const float = <const O extends NumberOptions = NumberOptions>(
-  options?: O
-): Input<number | Output<"FLOAT">, HasDefault<O>> => ({ type: "FLOAT", required: true, ...options })
+export const float = <const O extends NumberOptions | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<number | Output<"FLOAT">, HasDefault<O>> => ({ type: "FLOAT", required: true, ...args[0] })
 
 /**
  * Text.
@@ -262,11 +262,9 @@ export const float = <const O extends NumberOptions = NumberOptions>(
  * @since 0.0.0
  * @category inputs
  */
-export const string = <
-  const O extends { readonly default?: string | undefined } = { readonly default?: string | undefined }
->(
-  options?: O
-): Input<string | Output<"STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...options })
+export const string = <const O extends { readonly default?: string | undefined } | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<string | Output<"STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...args[0] })
 
 /**
  * `true` or `false`.
@@ -282,11 +280,9 @@ export const string = <
  * @since 0.0.0
  * @category inputs
  */
-export const boolean = <
-  const O extends { readonly default?: boolean | undefined } = { readonly default?: boolean | undefined }
->(
-  options?: O
-): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...options })
+export const boolean = <const O extends { readonly default?: boolean | undefined } | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...args[0] })
 
 /**
  * One of a fixed list of choices, such as sampler names. The choices keep
@@ -321,14 +317,14 @@ export const boolean = <
  */
 export const combo = <
   const C extends ReadonlyArray<Choice>,
-  const O extends { readonly default?: C[number] | undefined } = { readonly default?: C[number] | undefined }
+  const O extends { readonly default?: C[number] | undefined } | undefined = undefined
 >(
   options: C,
-  settings?: O
+  ...args: readonly [] | readonly [settings: O]
 ): Combo<C, HasDefault<O>> =>
   // `options` last: settings passed as a variable can hold an `options` of
   // their own, which would otherwise replace the list its type promises.
-  ({ type: "COMBO", required: true, ...settings, options })
+  ({ type: "COMBO", required: true, ...args[0], options })
 
 /**
  * A file on the server, such as a model or an input image: a choice whose

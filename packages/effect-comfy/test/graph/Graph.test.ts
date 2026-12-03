@@ -149,11 +149,18 @@ describe("Graph.combo", () => {
 
 describe("Graph.int", () => {
   it("sends nothing for a default given as undefined, which is no default", () => {
-    const Seeded = Graph.node("Seeded", { inputs: { seed: Graph.int({ default: undefined }) }, outputs: [] })
-    const workflow = Graph.build((graph) => {
-      graph.add(Seeded, { seed: 7 })
+    const Seeded = Graph.node("Seeded", {
+      inputs: { seed: Graph.optional(Graph.int({ default: undefined })) },
+      outputs: []
     })
-    assert.deepStrictEqual(workflow["1"]?.inputs, { seed: 7 })
+    const workflow = Graph.build((graph) => {
+      graph.add(Seeded, {})
+      graph.add(Seeded, { seed: undefined })
+    })
+    assert.deepStrictEqual(workflow["1"]?.inputs, {})
+    assert.isFalse("seed" in (workflow["1"]?.inputs ?? {}))
+    assert.deepStrictEqual(workflow["2"]?.inputs, {})
+    assert.isFalse("seed" in (workflow["2"]?.inputs ?? {}))
   })
 })
 
@@ -241,14 +248,49 @@ const fromSpecs = (title: string | undefined, seed: number | undefined, upload: 
   })
 
 // Never run: each line is checked by the compiler.
-export const undefinedOptions = (title: string | undefined) =>
-  Graph.build((graph) => {
-    const FromSpecs = fromSpecs(title, undefined, undefined)
-    // A default that may be undefined is none, as `build` sends nothing for it, so each input must be given.
-    // @ts-expect-error seed, cfg, text, flag and method may have no default
-    graph.add(FromSpecs, { image: "cat.png" }, { title })
-    graph.add(FromSpecs, { seed: 1, cfg: 1, text: "", flag: true, method: "a", image: "cat.png" }, { title })
-  })
+export const undefinedOptions = (
+  title: string | undefined,
+  maybeInt: { readonly default: 5 } | undefined,
+  maybeFloat: { readonly default: 1.5 } | undefined,
+  maybeString: { readonly default: "a" } | undefined,
+  maybeBoolean: { readonly default: false } | undefined,
+  maybeCombo: { readonly default: "a" } | undefined,
+  unionInt: { readonly default: 5 } | { readonly min: 0 },
+  bothDefaults: { readonly default: 5 } | { readonly default: 10 }
+) => {
+  const FromSpecs = fromSpecs(title, undefined, undefined)
+  // Options that may be undefined, or a union where one branch lacks a default, give no default.
+  const seed: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(maybeInt)
+  const cfg: Graph.Input<number | Graph.Output<"FLOAT">, false> = Graph.float(maybeFloat)
+  const text: Graph.Input<string | Graph.Output<"STRING">, false> = Graph.string(maybeString)
+  const flag: Graph.Input<boolean | Graph.Output<"BOOLEAN">, false> = Graph.boolean(maybeBoolean)
+  const method: Graph.Combo<readonly ["a", "b"], false> = Graph.combo(["a", "b"], maybeCombo)
+  const steps: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(unionInt)
+  const batch: Graph.Input<number | Graph.Output<"INT">, true> = Graph.int(bothDefaults)
+  const omitted: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int()
+  const explicit: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(undefined)
+  const MaybeSeed = Graph.node("MaybeSeed", { inputs: { seed: Graph.int(maybeInt) }, outputs: [] })
+  return [
+    seed,
+    cfg,
+    text,
+    flag,
+    method,
+    steps,
+    batch,
+    omitted,
+    explicit,
+    Graph.build((graph) => {
+      // A default that may be undefined is none, as `build` sends nothing for it, so each input must be given.
+      // @ts-expect-error seed, cfg, text, flag and method may have no default
+      graph.add(FromSpecs, { image: "cat.png" }, { title })
+      graph.add(FromSpecs, { seed: 1, cfg: 1, text: "", flag: true, method: "a", image: "cat.png" }, { title })
+      // @ts-expect-error options that may be undefined give no default, so seed must be given
+      graph.add(MaybeSeed, {})
+      graph.add(MaybeSeed, { seed: 5 })
+    })
+  ]
+}
 
 const Device = Graph.node("Device", {
   inputs: { device: Graph.optional(Graph.combo(["default", "cpu"])) },
