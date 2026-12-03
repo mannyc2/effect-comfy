@@ -21,7 +21,7 @@ import {
 } from "effect"
 import { RunFailed, RunInterrupted } from "../../src/ComfyError.ts"
 import { decodeFrame } from "../../src/ComfyEvents.ts"
-import { imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
+import { filesOf, imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
 import * as Follow from "../../src/internal/follow.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { EditorWorkflow, NodeSpec, PngMetadata } from "../../src/workflow/index.ts"
@@ -274,6 +274,8 @@ for (const version of Recording.recorded) {
           ),
           `${savedImage} is not among the outputs`
         )
+        // The recorded images are the only files, as SaveImage reports them.
+        assert.deepStrictEqual(filesOf(last.outputs), imagesOf(last.outputs))
       })
     )
 

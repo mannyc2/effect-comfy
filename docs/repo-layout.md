@@ -228,8 +228,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **MCP (`effect-comfy/mcp`: `RpcMcp`, `TemplateTools`).** Delete `packages/effect-comfy/src/mcp/`,
   `packages/effect-comfy/test/mcp/`, `examples/src/08-mcp-server.ts` and its test, and
   `apps/cli/src/commands/mcp.ts`. Then drop the `./mcp` entry from the package's `exports`, the
-  `mcp(...)` subcommand and the `tools` list from `apps/cli/src/Cli.ts`, the two `mcp` tests in
-  `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
+  `Mcp.mcp(...)` subcommand, `Mcp.ReadonlyTemplates` and the `tools` list from `apps/cli/src/Cli.ts`,
+  the five `mcp` tests in `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
   In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
   the library's entry points.
 - **Code generation (`NodeCodegen`, `comfy codegen`).** Delete

@@ -95,26 +95,23 @@ const paint = Command.make(
 ).pipe(Command.withDescription("Paint a picture with a saved workflow"))
 
 /**
- * The whole tool. The derived commands call ComfyUI through the client they
- * are given, so they are built once the client is at hand. Exported so the
- * examples' tests can run it.
+ * The whole tool. A derived command gets the client it calls ComfyUI through
+ * when it runs, so `--help` needs none. Exported so the examples' tests can
+ * run it.
  */
-export const studio = Effect.gen(function* () {
-  const comfy = yield* ComfyClient.ComfyClient
-  return Command.make("studio").pipe(
-    Command.withDescription("Our team's ComfyUI tool"),
-    Command.withSubcommands([
-      paint,
-      // `ComfyRpcs` is ComfyUI's API as procedures, the group `ComfyClient`
-      // is typed by.
-      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose: procedures })
-    ])
-  )
-})
+export const studio = Command.make("studio").pipe(
+  Command.withDescription("Our team's ComfyUI tool"),
+  Command.withSubcommands([
+    paint,
+    // `ComfyRpcs` is ComfyUI's API as procedures, the group `ComfyClient`
+    // is typed by.
+    ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose: procedures })
+  ])
+)
 
 export const program = Effect.gen(function* () {
   const args = yield* (yield* Stdio.Stdio).args
-  return yield* Command.runWith(yield* studio, { version: "1.0.0" })(args)
+  return yield* Command.runWith(studio, { version: "1.0.0" })(args)
 })
 
 // -----------------------------------------------------------------------------

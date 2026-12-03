@@ -36,6 +36,7 @@ bun run comfy convert workflow.json --out workflow.api.json  # editor format to 
 bun run comfy get-object-info > object_info.json # save the server's node list...
 bun run comfy codegen --out src/nodes.ts --check --object-info object_info.json  # ...and use it offline
 bun run comfy mcp                                # MCP tools over stdio
+bun run comfy mcp --readonly                     # read-only MCP tools only (no workflows or mutations)
 bun run comfy mcp portrait.json                  # plus a portrait tool taking its inputs
 COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:8189/rpc
 ```
@@ -44,7 +45,10 @@ COMFY_HOST_TOKEN=... bun run comfy serve         # RPC host on ws://127.0.0.1:81
 user whose saved workflows to read on a server started with `--multi-user`. With `COMFY_HOST_URL` and
 `COMFY_HOST_TOKEN` set, every command except `serve` goes through a `comfy serve` host instead.
 `serve` needs `COMFY_HOST_TOKEN` too (for example `export COMFY_HOST_TOKEN=$(openssl rand -base64 32)`),
-and never prints it.
+and never prints it. It listens on 127.0.0.1 and bounds each WebSocket message to 32 MiB by default
+(`--max-payload` or `COMFY_HOST_MAX_PAYLOAD`, in bytes, at least 1); with `--listen 0.0.0.0` other
+machines can connect, and since the WebSocket is not encrypted, it warns that the token crosses the
+network in the clear.
 
 `codegen` and `convert` need only the server's node list. Given `--object-info` and a list saved with
 `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a build step

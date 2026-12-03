@@ -11,10 +11,13 @@
  *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
  *   template, checking every value against the server first; `--params`
  *   lists what can be set.
- * - `comfy mcp [templates...]`: the procedures in `tools` as an MCP server
- *   over stdio, plus one tool per workflow given (as `run` takes them),
- *   named after its file.
- * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
+ * - `comfy mcp [--readonly] [templates...]`: the procedures in `tools` as an
+ *   MCP server over stdio, plus one tool per workflow given (as `run` takes
+ *   them), named after its file. With `--readonly`, exposes only the
+ *   `Tool.Readonly` procedures and refuses workflow templates.
+ * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket,
+ *   bounding each message with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`
+ *   (default 32 MiB).
  * - `comfy codegen --out <file>`: writes the server's node classes as a
  *   module of `Graph` nodes; `--check` fails when the file is out of date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
@@ -23,19 +26,25 @@
  * `codegen` and `convert` take `--object-info <file>`, a node list saved with
  * `comfy get-object-info > object_info.json`, and then call no server at all.
  *
- * Where the calls go is configuration, read by `layer`:
+ * Where the calls go is configuration, read by `layerClient` and
+ * `layerConnection`:
  *
  * - `COMFYUI_URL` (default `http://127.0.0.1:8188`): the ComfyUI server.
  * - `COMFY_HOST_URL`: when set, every command except `serve` talks to this
- *   `comfy serve` host (`ws://host:8189/rpc`) instead of ComfyUI.
- * - `COMFY_HOST_TOKEN`: the host's token, for both sides. `serve` needs it,
- *   and never prints it.
+ *   `comfy serve` host instead of ComfyUI, at the `ws://` or `wss://` URL
+ *   `serve` prints (`ws://host:8189/rpc`).
+ * - `COMFY_HOST_TOKEN`: the host's token, for both sides, with no whitespace
+ *   at either end. `serve` needs it, and never prints it.
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
+ * A command reads them, and connects, only when it calls ComfyUI or serves
+ * it: `--help`, `--version`, and `codegen` or `convert` with
+ * `--object-info` need neither.
+ *
  * @since 0.0.0
  */
-import { type Cause, type Config, Effect, Layer, Option, type PlatformError, type Schema } from "effect"
+import { type Cause, type Config, Context, Effect, Layer, Option, type PlatformError, type Schema } from "effect"
 import { type CliError, Command } from "effect/cli"
 import type { HttpClient, HttpServer } from "effect/http"
 import type { RpcGroup } from "effect/rpc"
@@ -45,10 +54,11 @@ import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
-import { mcp } from "./commands/mcp.ts"
+import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
-import { endpoints } from "./internal/config.ts"
+import { comfyEndpoint, hostEndpoint } from "./internal/config.ts"
+import type { UnsafeOutputPath } from "./internal/outputs.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
@@ -120,7 +130,7 @@ export const tools = [
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
- * Where `comfy serve` listens.
+ * Where `comfy serve` listens and its WebSocket message limit.
  *
  * @since 0.0.0
  * @category models
@@ -128,39 +138,43 @@ export const tools = [
 export type Address = Serve.Address
 
 /**
- * `ComfyClient` and `ComfyConnection` from the environment variables above.
- * Talking to ComfyUI directly, the client and `serve` share one connection.
- * Nothing connects until a command makes a call.
+ * ComfyUI at `COMFYUI_URL`, as `COMFYUI_USER`: what `serve` serves, and what
+ * the client calls when `COMFY_HOST_URL` is unset. Nothing connects until a
+ * call.
  *
- * @since 0.0.0
+ * @since 0.0.2
  * @category layers
  */
-export const layer: Layer.Layer<
-  ComfyClient.ComfyClient | ComfyConnection.ComfyConnection,
+export const layerConnection: Layer.Layer<
+  ComfyConnection.ComfyConnection,
   Config.ConfigError,
   HttpClient.HttpClient | Socket.WebSocketConstructor
 > = Layer.unwrap(
-  Effect.map(endpoints, ({ baseUrl, host, token, user }) => {
-    const client: Layer.Layer<
-      ComfyClient.ComfyClient,
-      never,
-      ComfyConnection.ComfyConnection | Socket.WebSocketConstructor
-    > = Option.match(host, {
-      onNone: () => ComfyClient.layerFromConnection,
-      onSome: (url) => ComfyClient.layerRemote({ url: url.href, token: Option.getOrUndefined(token) })
-    })
-    return client.pipe(Layer.provideMerge(ComfyConnection.layer({ baseUrl, user: Option.getOrUndefined(user) })))
-  })
+  Effect.map(comfyEndpoint, ({ baseUrl, user }) =>
+    ComfyConnection.layer({ baseUrl, user: Option.getOrUndefined(user) })
+  )
 )
 
 /**
- * What the command needs: the client and connection (`layer`) and the
- * platform's CLI services.
+ * The client of every command but `serve`: the host at `COMFY_HOST_URL`, with
+ * `COMFY_HOST_TOKEN`, when it is set, and ComfyUI over `layerConnection`
+ * otherwise.
  *
- * @since 0.0.0
- * @category models
+ * @since 0.0.2
+ * @category layers
  */
-export type Requirements = ComfyClient.ComfyClient | ComfyConnection.ComfyConnection | Command.Environment
+export const layerClient: Layer.Layer<
+  ComfyClient.ComfyClient,
+  Config.ConfigError,
+  HttpClient.HttpClient | Socket.WebSocketConstructor
+> = Layer.unwrap(
+  Effect.map(hostEndpoint, ({ host, token }) =>
+    Option.match(host, {
+      onNone: () => ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection)),
+      onSome: (url) => ComfyClient.layerRemote({ url: url.href, token: Option.getOrUndefined(token) })
+    })
+  )
+)
 
 /**
  * Every way a command can fail. `E` is the HTTP server's error, for `serve`.
@@ -172,6 +186,9 @@ export type Failure<E> =
   | E
   | CliError.CliError
   | Config.ConfigError
+  | Mcp.ReadonlyTemplates
+  | Serve.MissingToken
+  | UnsafeOutputPath
   | Cause.IllegalArgumentError
   | PlatformError.PlatformError
   | Schema.SchemaError
@@ -193,36 +210,40 @@ export type Failure<E> =
  * @since 0.0.0
  * @category models
  */
-export interface Options<E> {
+export interface Options<E, EC, RC, EN, RN> {
   readonly version: string
   /** The HTTP server for `comfy serve`, from the platform. */
   readonly server: (address: Address) => Layer.Layer<HttpServer.HttpServer, E>
+  /**
+   * The client a command calls ComfyUI through (`layerClient`), built by the
+   * command when it runs and only when it calls ComfyUI.
+   */
+  readonly client: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
+  /** What `serve` serves (`layerConnection`), built only by `serve`. */
+  readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
 }
 
 /**
  * Runs the `comfy` command with `args` (without the program name, as
- * `Command.runWith` takes them), calling ComfyUI through the provided
- * `ComfyClient`.
+ * `Command.runWith` takes them).
  *
  * @since 0.0.0
  * @category running
  */
-export const run =
-  <E>(options: Options<E>) =>
-  (args: ReadonlyArray<string>): Effect.Effect<void, Failure<E>, Requirements> =>
-    Effect.flatMap(Effect.service(ComfyClient.ComfyClient), (client) =>
-      Command.runWith(
-        Command.make("comfy").pipe(
-          Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
-          Command.withSubcommands([
-            ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
-            runCommand,
-            mcp({ version: options.version, tools }),
-            Serve.serve(options.server),
-            codegen,
-            convert
-          ])
-        ),
-        { version: options.version }
-      )(args)
-    )
+export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
+  // Built by each command that calls ComfyUI, in a scope of that command's.
+  const client = Effect.map(Layer.build(options.client), (context) => Context.get(context, ComfyClient.ComfyClient))
+  const comfy = Command.make("comfy").pipe(
+    Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
+    Command.withSubcommands([
+      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
+      Command.provide(runCommand, options.client),
+      Mcp.mcp({ version: options.version, tools, client }),
+      Command.provide(Serve.serve(options.server), options.connection),
+      codegen(client),
+      convert(client)
+    ])
+  )
+  return (args: ReadonlyArray<string>): Effect.Effect<void, Failure<E> | EC | EN, Command.Environment | RC | RN> =>
+    Command.runWith(comfy, { version: options.version })(args)
+}

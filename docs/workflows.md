@@ -358,7 +358,8 @@ Three inputs need more than a value:
   with (`apply`'s `uploaded` option), skipping the choice list, which was read before the upload.
   The template is read with `make`'s `uploading` option naming those inputs, so the file a saved
   workflow holds there need not be on this server: a workflow saved where it had another image runs
-  once a file is uploaded for it.
+  once a file is uploaded for it. `DescribeTemplate` takes the same names as `uploading`, so a
+  caller can describe that workflow too (`comfy run --upload` passes them).
 - **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
   `partial_execution_targets`, so a template with a preview branch and a final save can run only
   the save. ComfyUI checks only those, and `RunTemplate` passes `outputs` to `Template.make` too
@@ -369,7 +370,11 @@ The procedures, beside `Run` in `ComfyRpcs`:
 
 ```ts
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
-  payload: { source: TemplateSource, settings: Schema.optional(TemplateSettings) },
+  payload: {
+    source: TemplateSource,
+    settings: Schema.optional(TemplateSettings),
+    uploading: Schema.optional(Schema.Array(Schema.String)) // inputs a file will be uploaded for
+  },
   success: Template.Description, // parameters and outputs
   error: Schema.Union([TemplateInvalid, ComfyRequestError])
 }).annotate(Tool.Readonly, true)
@@ -427,7 +432,8 @@ and checks once more before it fails.
   A plain `comfy run file` still sends the workflow as it is, through `Run`. Any template flag,
   or a `<name>.template.json` beside the file (or `--settings file`), sends it through
   `RunTemplate`, so every value is checked against the server first and every problem is printed
-  at once, as `TemplateInvalid` JSON on stderr. `--set` is `Flag.KeyValuePair("set")`. Its values
+  at once, as `TemplateInvalid` JSON on stderr. `--set` takes `key=value`, split at the first `=`, so
+  a value can be empty (`--set Negative.text=`), which `Flag.KeyValuePair` refuses. Its values
   are strings, so `Template.valuesFromText` reads each by the type of the input its name means
   (from `DescribeTemplate`): numbers for `Int` and `Float`, `true`/`false` for `Boolean`, the
   matching choice for `Combo`, and the text itself otherwise. A number is read from decimal text
@@ -437,6 +443,14 @@ and checks once more before it fails.
   JSON-parsing every value would turn the prompt `007` into `7`. A `.png` file is read by
   `PngMetadata.workflow`, from its `prompt` chunk.
 
+  `--out dir` is made, parents too, before the prompt is queued. When the prompt succeeds, every
+  file it saved in ComfyUI's output folder (`ComfySchema.filesOf`: images, videos, sounds, 3D
+  models, whatever key the node lists them under) is saved in `dir`, in the subfolder it has
+  there, so two files of the same name in different subfolders both stay. Previews (`type:
+  "temp"`) are left out; when that leaves nothing to save, the command says so on stderr. A file
+  whose subfolder or name would not stay inside `dir` (a `..`) fails the command before anything
+  is saved.
+
 - **MCP:** `RpcMcp` gives `DescribeTemplate` and `RunTemplate` as tools; the agent describes
   first, then runs. `comfy mcp portrait.json` also registers one tool per workflow file named on
   the command line, through `TemplateTools.layer`, named after the file, whose input schema is the
@@ -444,11 +458,13 @@ and checks once more before it fails.
   Per-template tools are opt-in: a file becomes a tool only when someone names it. They are
   derived from `DescribeTemplate` when the server starts: a template with declared `params` shows
   those as the tool's inputs, one without shows every settable input, each typed and ranged as the
-  server's node definition says, and optional when it has a value. Seeds the call leaves out are
-  drawn anew, as the editor does after each run. The tools are passed to `McpServer.layerStdio`
-  as `registrations`, so they are listed before the first request; registering later would race
-  the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a template tool returns
-  `{ count, last }`, so the agent gets `Succeeded` and its outputs.
+  server's node definition says, and optional when it has a value. A choice input shows the
+  server's choices but takes any value of their type, since the files it lists change while the
+  tool is served; the run checks it, against a list it reads again once ComfyUI restarts. Seeds
+  the call leaves out are drawn anew, as the editor does after each run. The tools are passed to
+  `McpServer.layerStdio` as `registrations`, so they are listed before the first request;
+  registering later would race the client's first `tools/list`. Like `RpcMcp`'s streaming tools, a
+  template tool returns `{ count, last }`, so the agent gets `Succeeded` and its outputs.
 - **Effect UI console:** the Run page in `docs/effect-ui-plan.md` builds its form from
   `DescribeTemplate`'s parameters instead of mapping `/object_info` in app code.
 

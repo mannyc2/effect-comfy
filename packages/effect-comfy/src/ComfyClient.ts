@@ -23,7 +23,7 @@
  * MCP adapters:
  *
  * ```ts
- * RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: comfy, expose: ["GetQueue", "Run"] })
+ * RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose: ["GetQueue", "Run"] })
  * RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose: ["Run"] })
  * ```
  *

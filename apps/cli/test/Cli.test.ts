@@ -18,6 +18,7 @@ import {
   Record,
   Redacted,
   Ref,
+  Runtime,
   Schedule,
   Schema,
   Sink,
@@ -27,6 +28,7 @@ import {
 } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient, HttpClient } from "effect/http"
+import { CliError } from "effect/cli"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
@@ -34,7 +36,8 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { NodeCodegen } from "effect-comfy/graph"
 import { ApiWorkflow, EditorWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
-import { missingToken } from "../src/commands/serve.ts"
+import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
+import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
 // Node's WebSocket for the host's clients, which send headers.
@@ -53,10 +56,19 @@ const Env = ComfyClient.layerFromConnection.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto))
 )
 
+const server = ({ host, maxPayload }: Cli.Address) =>
+  NodeHttpServer.layer(createServer, { port: 0, host, websocket: { maxPayload } })
+
+// `comfy` with the client and connection each test provides.
 const comfy = Cli.run({
   version: "0.0.0",
-  server: ({ host }) => NodeHttpServer.layer(createServer, { port: 0, host })
+  server,
+  client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
+  connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
 })
+
+// `comfy` as the binary runs it, configured by the environment variables.
+const configured = Cli.run({ version: "0.0.0", server, client: Cli.layerClient, connection: Cli.layerConnection })
 
 const withConfig = (config: Record<string, string>) =>
   Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
@@ -75,10 +87,26 @@ const toJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 const ToolsListed = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.Literal(2),
-    result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })) })
+    result: Schema.Struct({
+      tools: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          annotations: Schema.optional(Schema.Struct({ readOnlyHint: Schema.optional(Schema.Boolean) }))
+        })
+      )
+    })
   })
 )
 const decodeToolsListed = Schema.decodeUnknownOption(ToolsListed)
+
+const decodeRpcError = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      id: Schema.Literal(2),
+      error: Schema.Struct({ code: Schema.Int, message: Schema.String })
+    })
+  )
+)
 
 /** Writes files in a temporary directory, which also takes the outputs. */
 const writeFiles = Effect.fnUntraced(function* (files: Record<string, string | Uint8Array>) {
@@ -178,22 +206,24 @@ const decodeToolCalled = Schema.decodeUnknownEffect(
   )
 )
 
+// A client's first message, with id 1, asking for this protocol version.
+const initialize = (protocolVersion: string) => ({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: { protocolVersion, capabilities: {}, clientInfo: { name: "test", version: "0" } }
+})
+
 /**
- * Starts `comfy` with these arguments as an MCP server, initializes a session,
- * sends one request with id 2, and returns the line that answers it.
+ * Starts `comfy` with these arguments as an MCP server, sends these messages,
+ * and returns the line that answers the one with this id.
  */
-const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, request: unknown) {
+const mcpReply = Effect.fnUntraced(function* (
+  args: ReadonlyArray<string>,
+  messages: ReadonlyArray<unknown>,
+  id: number
+) {
   const output = yield* Queue.unbounded<string>()
-  const messages = [
-    {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } }
-    },
-    { jsonrpc: "2.0", method: "notifications/initialized" },
-    request
-  ]
   const stdin = Stream.fromIterable(
     yield* Effect.forEach(messages, (message) => Effect.map(toJson(message), (line) => `${line}\n`))
   ).pipe(Stream.encodeText, Stream.concat(Stream.never))
@@ -209,13 +239,40 @@ const mcpAnswer = Effect.fnUntraced(function* (args: ReadonlyArray<string>, requ
   const fiber = yield* Effect.forkScoped(comfy(args).pipe(Effect.provideService(Stdio.Stdio, stdio)))
   const answer = yield* Stream.fromQueue(output).pipe(
     Stream.splitLines,
-    Stream.filter((line) => String.includes(`"id":2`)(line)),
+    Stream.filter((line) => String.includes(`"id":${id}`)(line)),
     Stream.runHead,
     TestClock.withLive
   )
   yield* Fiber.interrupt(fiber)
   return Option.getOrElse(answer, () => "")
 })
+
+/**
+ * Starts `comfy` with these arguments as an MCP server, initializes a session,
+ * sends one request with id 2, and returns the line that answers it.
+ */
+const mcpAnswer = (args: ReadonlyArray<string>, request: unknown) =>
+  mcpReply(args, [initialize("2025-11-25"), { jsonrpc: "2.0", method: "notifications/initialized" }, request], 2)
+
+const decodeInitialized = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ protocolVersion: Schema.String }) }))
+)
+
+// A `GetSystemStats` tool result, read from its one text block.
+const decodeTextResult = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Struct({
+        content: Schema.Tuple([
+          Schema.Struct({
+            text: Schema.fromJsonString(Schema.Struct({ system: Schema.Struct({ comfyui_version: Schema.String }) }))
+          })
+        ]),
+        structuredContent: Schema.optional(Schema.Unknown)
+      })
+    })
+  )
+)
 
 layer(Env, { buildPerTest: true })("comfy", (it) => {
   it.effect("derives a subcommand per procedure", () =>
@@ -241,6 +298,23 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run makes the --out directory, and its parents, before it queues the prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { directory, file } = yield* workflowFile("KSampler")
+      const out = path.join(directory, "images", "today")
+      yield* comfy(["run", file, "--out", out])
+      assert.deepStrictEqual(yield* fs.readFile(path.join(out, FakeComfy.outputImage.filename)), FakeComfy.imageBytes)
+
+      // Made though the prompt failed, so it was made before the prompt ran.
+      const failing = yield* workflowFile("Fails")
+      const unused = path.join(failing.directory, "unused")
+      yield* comfy(["run", failing.file, "--out", unused]).pipe(Effect.flip)
+      assert.deepStrictEqual(yield* fs.readDirectory(unused), [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run prints a failed prompt's error to stderr and fails", () =>
     Effect.gen(function* () {
       const { file } = yield* workflowFile("Fails")
@@ -254,9 +328,106 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("serve refuses to start without COMFY_HOST_TOKEN, and says how to set one", () =>
     Effect.gen(function* () {
-      const error = yield* comfy(["serve"]).pipe(withConfig({}), Effect.flip)
+      for (const config of [{}, { COMFY_HOST_TOKEN: "" }]) {
+        const error = yield* comfy(["serve"]).pipe(withConfig(config), Effect.flip)
+        assert.instanceOf(error, MissingToken)
+        assert.strictEqual(error[Runtime.errorReported], false)
+      }
+      assert.strictEqual(
+        Array.length(Array.filter(yield* stderrLines, (line) => String.includes(missingToken)(line))),
+        2
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve refuses a token with whitespace at either end, which no caller could send", () =>
+    Effect.gen(function* () {
+      const error = yield* comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen " }), Effect.flip)
       assert.instanceOf(error, Config.ConfigError)
-      assert.deepStrictEqual(yield* stderrLines, [missingToken])
+      assert.include(error.message, "COMFY_HOST_TOKEN")
+      assert.deepStrictEqual(yield* stderrLines, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve takes a port from 1 to 65535", () =>
+    Effect.gen(function* () {
+      for (const port of ["0", "65536", "-1"]) {
+        const error = yield* comfy(["serve", "--port", port]).pipe(
+          withConfig({ COMFY_HOST_TOKEN: "chosen" }),
+          Effect.flip
+        )
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(error.errors))
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve warns when it listens where other machines can connect, and not on loopback variants", () =>
+    Effect.gen(function* () {
+      // The address is only passed on: the server listens on loopback whatever it says.
+      const loopback = Cli.run({
+        version: "0.0.0",
+        server: ({ maxPayload }) =>
+          NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1", websocket: { maxPayload } }),
+        client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
+        connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
+      })
+      const runWithListen = (listen: string) =>
+        Effect.gen(function* () {
+          const before = (yield* stderrLines).length
+          const fiber = yield* Effect.forkScoped(
+            loopback(["serve", "--listen", listen]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+          )
+          yield* stderrLines.pipe(
+            Effect.flatMap((lines) =>
+              Effect.fromOption(
+                Array.findFirst(Array.drop(lines, before), (line) => String.startsWith("comfy serve: RPC at")(line))
+              )
+            ),
+            Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
+            TestClock.withLive
+          )
+          yield* Fiber.interrupt(fiber)
+          return Array.drop(yield* stderrLines, before)
+        })
+      for (const host of ["0.0.0.0", "127.example.com", "::"]) {
+        assert.include(yield* runWithListen(host), exposed(host))
+      }
+      for (const host of ["LOCALHOST", "localhost.", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1", "127.0.0.2"]) {
+        assert.notInclude(yield* runWithListen(host), exposed(host))
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve rejects --max-payload values below 1, and enforces the WebSocket message limit", () =>
+    Effect.gen(function* () {
+      for (const limit of ["0", "-1"]) {
+        const error = yield* comfy(["serve", "--max-payload", limit]).pipe(
+          withConfig({ COMFY_HOST_TOKEN: "chosen" }),
+          Effect.flip
+        )
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(error.errors))
+      }
+      yield* Effect.forkScoped(
+        comfy(["serve", "--max-payload", "1024"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+      )
+      const line = yield* awaitStderr(/^comfy serve: RPC at/)
+      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const first = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
+      const firstClient = Context.get(first, ComfyClient.ComfyClient)
+      const stats = yield* firstClient("GetSystemStats", undefined)
+      assert.strictEqual(stats.system.os, "posix")
+
+      // Oversized message exceeds maxPayload=1024 and fails cleanly without taking down the server.
+      const oversized = yield* Effect.flip(
+        firstClient("UploadImage", { image: new Uint8Array(2048), filename: "big.bin" })
+      )
+      assert.instanceOf(oversized, ComfyError.ComfyRequestError)
+
+      const second = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
+      const after = yield* Context.get(second, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      assert.strictEqual(after.system.os, "posix")
     }).pipe(Effect.scoped)
   )
 
@@ -265,6 +436,8 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const fiber = yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" })))
       const line = yield* awaitStderr(/^comfy serve: RPC at/)
       assert.isFalse(String.includes("chosen")(line))
+      // Listening on loopback, it has nothing to warn of.
+      assert.deepStrictEqual(yield* stderrLines, [line])
       const url = String.replace("comfy serve: RPC at ", "")(line)
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
@@ -291,6 +464,35 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("mcp speaks the older protocol versions MCP clients still ask for", () =>
+    Effect.gen(function* () {
+      for (const version of ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]) {
+        const answer = yield* mcpReply(["mcp"], [initialize(version)], 1)
+        assert.deepStrictEqual(
+          Option.map(decodeInitialized(answer), (initialized) => initialized.result.protocolVersion),
+          Option.some(version)
+        )
+      }
+      // The oldest has no structured output: the result is the text.
+      const called = yield* mcpReply(
+        ["mcp"],
+        [
+          initialize("2024-11-05"),
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "GetSystemStats", arguments: {} } }
+        ],
+        2
+      )
+      assert.deepStrictEqual(
+        Option.map(decodeTextResult(called), ({ result }) => [
+          result.content[0].text.system.comfyui_version,
+          result.structuredContent
+        ]),
+        Option.some([FakeComfy.systemStats.system.comfyui_version, undefined])
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run sets values by name, reading each as its input's type", () =>
     Effect.gen(function* () {
       const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
@@ -301,6 +503,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.strictEqual((yield* queuedInputs("6"))["text"], "007")
       const events = yield* Effect.forEach(yield* stdoutLines, (line) => parseEvent(line))
       assert.isTrue(ComfySchema.RunEvent.guards.Succeeded(events.at(-1)))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run sets an input to empty text with --set name=, and splits at the first =", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
+      yield* comfy(["run", file("txt2img.json"), "--set", "Negative.text=", "--set", "Positive.text=a=b"])
+      assert.strictEqual((yield* queuedInputs("7"))["text"], "")
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "a=b")
+      for (const set of ["=a fox", "Positive.text"]) {
+        const error = yield* comfy(["run", file("txt2img.json"), "--set", set]).pipe(Effect.flip)
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(error.errors))
+      }
     }).pipe(Effect.scoped)
   )
 
@@ -465,6 +681,28 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run sets values in a workflow whose image the server lacks, given one to upload", () =>
+    Effect.gen(function* () {
+      // Saved on another server, which had bird.png.
+      const elsewhere = Record.set(Samples.upscale, "1", {
+        class_type: "LoadImage",
+        inputs: { image: "bird.png" },
+        _meta: { title: "Photo" }
+      })
+      const { file } = yield* writeFiles({ "upscale.json": yield* toJson(elsewhere), "bird.png": FakeComfy.imageBytes })
+      const upload = ["--upload", `Photo.image=${file("bird.png")}`]
+      yield* comfy(["run", file("upscale.json"), ...upload, "--params"])
+      const description = yield* parseDescription(Array.join(yield* stdoutLines, "\n"))
+      assert.include(
+        Array.map(description.parameters, (parameter) => parameter.address),
+        "1.image"
+      )
+      yield* comfy(["run", file("upscale.json"), ...upload, "--set", "Upscale.scale_by=3"])
+      assert.strictEqual((yield* queuedInputs("2"))["scale_by"], 3)
+      assert.strictEqual((yield* queuedInputs("1"))["image"], "bird.png")
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run reads the workflow in a PNG and the settings beside it", () =>
     Effect.gen(function* () {
       const settings: Template.Settings = { params: { prompt: { input: "Positive.text" } } }
@@ -555,20 +793,63 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.notStrictEqual((yield* queuedInputs("3"))["seed"], 156680208700286)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("mcp --readonly serves only the read-only tools and refuses non-readonly calls", () =>
+    Effect.gen(function* () {
+      const listed = yield* mcpAnswer(["mcp", "--readonly"], { jsonrpc: "2.0", id: 2, method: "tools/list" })
+      const tools = Option.map(decodeToolsListed(listed), (message) => message.result.tools)
+      assert.deepStrictEqual(
+        Option.map(tools, (all) => Array.map(all, (tool) => tool.name)),
+        Option.some([
+          "GetSystemStats",
+          "GetObjectInfo",
+          "ListModelFolders",
+          "ListModels",
+          "ListEmbeddings",
+          "GetQueue",
+          "GetHistory",
+          "WatchPrompt",
+          "DescribeTemplate",
+          "ListWorkflows",
+          "GetWorkflow",
+          "ListTemplates"
+        ])
+      )
+      assert.isTrue(Option.exists(tools, (all) => Array.every(all, (tool) => tool.annotations?.readOnlyHint === true)))
+      for (const params of [
+        { name: "Run", arguments: { workflow: Samples.txt2img } },
+        { name: "ClearQueue", arguments: {} }
+      ]) {
+        const answer = yield* mcpAnswer(["mcp", "--readonly"], { jsonrpc: "2.0", id: 2, method: "tools/call", params })
+        assert.isTrue(Option.isSome(decodeRpcError(answer)))
+      }
+    }).pipe(Effect.scoped)
+  )
 })
 
-// Runs `comfy get-system-stats` with the client and connection from `Cli.layer`.
+// Runs `comfy get-system-stats` as the binary does, with this configuration.
 const statsThrough = (config: Record<string, string>) =>
   Effect.gen(function* () {
-    const context = yield* Layer.build(Cli.layer).pipe(withConfig(config))
-    yield* comfy(["get-system-stats"]).pipe(Effect.provideContext(context))
+    yield* configured(["get-system-stats"]).pipe(withConfig(config))
     const [line] = yield* stdoutLines
     return line ?? ""
-  }).pipe(Effect.scoped)
+  })
 
-layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
+// `Cli.layerClient` and `Cli.layerConnection` call ComfyUI with `fetch`.
+layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
   buildPerTest: true
-})("Cli.layer", (it) => {
+})("Cli.layerClient and Cli.layerConnection", (it) => {
+  it.effect("mcp --readonly refuses workflow templates without reading files or connecting", () =>
+    Effect.gen(function* () {
+      const error = yield* configured(["mcp", "--readonly", "draw.json"]).pipe(
+        withConfig({ COMFY_HOST_URL: "not a url" }),
+        Effect.flip
+      )
+      assert.instanceOf(error, ReadonlyTemplates)
+      assert.strictEqual(error[Runtime.errorReported], false)
+      assert.isTrue(Array.some(yield* stderrLines, (line) => String.includes(readonlyTemplates)(line)))
+    }).pipe(Effect.scoped)
+  )
   it.effect("calls ComfyUI at COMFYUI_URL", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
@@ -576,23 +857,51 @@ layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.l
     })
   )
 
-  it.effect("gives the client and serve one connection", () =>
-    Effect.gen(function* () {
-      const { baseUrl } = yield* ComfyConnection.ComfyConnection
-      const fake = yield* FakeComfy.Fake
-      const context = yield* Layer.build(Cli.layer).pipe(withConfig({ COMFYUI_URL: baseUrl.href }))
-      const comfyClient = Context.get(context, ComfyClient.ComfyClient)
-      const connection = Context.get(context, ComfyConnection.ComfyConnection)
-      yield* comfyClient("QueuePrompt", { workflow: {} })
-      const posts = yield* Ref.get(fake.posts)
-      assert.deepInclude(posts.at(-1)?.body, { client_id: connection.clientId })
-    }).pipe(Effect.scoped)
-  )
-
   it.effect("calls the host at COMFY_HOST_URL with COMFY_HOST_TOKEN", () =>
     Effect.gen(function* () {
       const url = yield* FakeComfy.hostUrl
       assert.include(yield* statsThrough({ COMFY_HOST_URL: url, COMFY_HOST_TOKEN: "s3cret" }), "RTX 4090")
     })
+  )
+
+  it.effect("reads the configuration only for a command that calls ComfyUI", () =>
+    Effect.gen(function* () {
+      const broken = withConfig({ COMFYUI_URL: "gpu.lan:8188", COMFY_HOST_URL: "not a url" })
+      const { file } = yield* writeFiles({
+        "object_info.json": yield* toJson(Samples.objectInfo),
+        "txt2img.json": yield* toJson(Samples.txt2imgEditor)
+      })
+      const savedList = ["--object-info", file("object_info.json")]
+      yield* configured(["--help"]).pipe(broken)
+      yield* configured(["--version"]).pipe(broken)
+      yield* configured(["convert", file("txt2img.json"), ...savedList]).pipe(broken)
+      yield* configured(["codegen", "--out", file("nodes.ts"), ...savedList]).pipe(broken)
+      // A command refused for want of --yes says so, rather than what is wrong with the configuration.
+      const unconfirmed = yield* Effect.flip(configured(["delete-workflow", "--path", "a.json"]).pipe(broken))
+      assert.instanceOf(unconfirmed, RpcCli.ConfirmationRequired)
+
+      for (const args of [
+        ["get-system-stats"],
+        ["convert", file("txt2img.json")],
+        ["codegen", "--out", file("nodes.ts")]
+      ]) {
+        const failed = yield* Effect.flip(configured(args).pipe(broken))
+        assert.instanceOf(failed, Config.ConfigError)
+        assert.include(failed.message, "COMFY_HOST_URL")
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve reads no COMFY_HOST_URL, which only the client calls", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const config = withConfig({ COMFYUI_URL: baseUrl.href, COMFY_HOST_TOKEN: "chosen", COMFY_HOST_URL: "not a url" })
+      yield* Effect.forkScoped(configured(["serve"]).pipe(config))
+      const line = yield* awaitStderr(/^comfy serve: RPC at/)
+      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
+      const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      assert.strictEqual(stats.system.comfyui_version, FakeComfy.systemStats.system.comfyui_version)
+    }).pipe(Effect.scoped)
   )
 })

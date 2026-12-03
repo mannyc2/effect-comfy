@@ -12,13 +12,18 @@
  *   name where the title is unique and by its address otherwise.
  * - An input is optional when it has a value (in the workflow or as a
  *   declared default) or ComfyUI does not require it; its description is the
- *   declared one.
+ *   declared one. An optional input left out or sent as `null` keeps its
+ *   value.
+ * - An input with a choice list shows the choices the server listed, and
+ *   takes another value of their type too: the files it lists (models,
+ *   images) change while the tool is served, so the run checks the value,
+ *   against a list it reads again once ComfyUI restarts.
  * - Seeds the call leaves out are drawn anew, as ComfyUI's editor does after
  *   each run, so calling a tool twice gives two images.
  * - The tool runs the template to the end, sends each event as an MCP
  *   progress notification (when the caller asked for progress), and returns
  *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
- *   error becomes an `isError` tool result.
+ *   error becomes an `isError` tool result carrying the encoded error.
  *
  * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
  * characters, two templates with one name, or a name in `reserved` fail the
@@ -26,7 +31,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Layer, Option, Record, Schema } from "effect"
+import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc } from "effect/rpc"
@@ -36,7 +41,14 @@ import * as ComfyRpcs from "../ComfyRpcs.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { DefinitionError } from "../internal/erasedRpc.ts"
-import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
+import {
+  parametersOf,
+  requestHeaders,
+  streamSummary,
+  summarize,
+  toolName,
+  toolNameProblems
+} from "./internal/mcpTools.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import type * as Template from "../workflow/Template.ts"
 
@@ -78,9 +90,39 @@ type Value = Schema.Codec<unknown, unknown>
  */
 export type Field = Value | Schema.optional<Value>
 
+// The type of a choice list's values: a string, a number, or either.
+const choiceType = (choices: ReadonlyArray<NodeSpec.Choice>): Value =>
+  Array.every(choices, (choice) => Predicate.isString(choice))
+    ? Schema.String
+    : Array.every(choices, (choice) => Predicate.isNumber(choice))
+      ? Schema.Finite
+      : NodeSpec.Choice
+
+// A single widened choice: the choices the server listed when the layer was
+// built (omitted when the server listed none, since `Schema.Literals([])` emits
+// `not: {}`), plus any other value of their type.
+const singleChoice = (options: ReadonlyArray<NodeSpec.Choice>): Value => {
+  const fallback = choiceType(options)
+  return Array.isReadonlyArrayNonEmpty(options) ? Schema.Union([Schema.Literals(options), fallback]) : fallback
+}
+
+// The value an input takes. A choice list is the server's when the layer is
+// built, and the files it lists (models, the images in ComfyUI's input
+// folder) change while the tool is served, so the tool takes any value of the
+// choices' type, showing the choices it was told of, and leaves the check to
+// the run, which reads the list again once ComfyUI restarts. A `multiselect`
+// choice list also takes an array of choices.
+const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> => {
+  if (!NodeSpec.InputSpec.guards.Combo(spec)) {
+    return NodeSpec.valueSchema(spec)
+  }
+  const single = singleChoice(spec.options)
+  return Option.some(spec.multiselect === true ? Schema.Union([single, Schema.Array(single)]) : single)
+}
+
 // The schema of one input, optional when it can be left out.
 const fieldOf = (parameter: Template.Parameter): Option.Option<Field> =>
-  Option.map(NodeSpec.valueSchema(parameter.spec), (schema) => {
+  Option.map(valueOf(parameter.spec), (schema) => {
     const described =
       parameter.description === undefined ? schema : schema.annotate({ description: parameter.description })
     return parameter.required && parameter.value === undefined ? described : Schema.optional(described)
@@ -157,8 +199,9 @@ export const layer = <RH = never>(
     /** Names of the server's other tools, which a template may not take. */
     readonly reserved?: ReadonlyArray<string> | undefined
     /**
-     * Headers sent with every call. By default, the `authorization` header of
-     * the MCP request, when it came over HTTP.
+     * Headers sent with every call, the `DescribeTemplate` calls that build
+     * the layer included. By default, the `authorization` header of the MCP
+     * request, when it came over HTTP.
      */
     readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
   }
@@ -175,16 +218,28 @@ export const layer = <RH = never>(
       if (Array.isReadonlyArrayNonEmpty(problems)) {
         return yield* new DefinitionError({ problems })
       }
+      if (!Array.isReadonlyArrayNonEmpty(templates)) {
+        return Layer.empty
+      }
       const comfy = yield* ComfyClient
       const server = yield* McpServer.McpServer
       const headersContext = yield* Effect.context<RH>()
-      const headers =
-        options?.headers === undefined ? requestHeaders : Effect.provideContext(options.headers, headersContext)
+      const headers: Effect.Effect<Headers.Input> =
+        options?.headers === undefined
+          ? requestHeaders
+          : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
+      // Describing a template is a call too: a host that checks a token on
+      // each call refuses it without the headers.
+      const describing = yield* headers
       const described = yield* Effect.forEach(
         templates,
         (template) =>
           Effect.map(
-            comfy("DescribeTemplate", { source: template.source, settings: template.settings }),
+            comfy(
+              "DescribeTemplate",
+              { source: template.source, settings: template.settings },
+              { headers: describing }
+            ),
             (description) => ({ template, description })
           ),
         { concurrency: 4 }
@@ -192,9 +247,11 @@ export const layer = <RH = never>(
       const tools = Array.map(described, ({ description, template }) =>
         Tool.make(toolName(template.name), {
           description: toolDescription(template.name, description),
-          parameters: Schema.Struct(fields(description)),
+          parameters: parametersOf(fields(description)),
           success: Success,
           failure: Failure,
+          // The whole error, as `RpcMcp` sends it, not only its message.
+          failureMode: "return",
           dependencies: [McpSchema.McpRequestContext]
         })
           .annotate(Tool.Readonly, false)
@@ -212,7 +269,15 @@ export const layer = <RH = never>(
                     server,
                     comfy(
                       "RunTemplate",
-                      { source: template.source, settings: template.settings, params, randomizeSeeds: true },
+                      {
+                        source: template.source,
+                        settings: template.settings,
+                        // An optional input's schema takes null, as MCP clients send for
+                        // an argument they leave out, and decodes it as undefined, which
+                        // a template would read as a value.
+                        params: Record.filter(params, (value) => value !== undefined),
+                        randomizeSeeds: true
+                      },
                       { headers: sent }
                     ),
                     (event) => encodeEvent(event)

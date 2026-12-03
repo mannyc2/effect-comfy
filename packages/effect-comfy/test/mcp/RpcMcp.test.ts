@@ -1,8 +1,8 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Queue, Schema, String } from "effect"
-import { McpProtocol, McpTest } from "effect/ai"
+import { Array, Effect, Option, Queue, Ref, Schema, String } from "effect"
+import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
-import { ComfyRpcs } from "../../src/index.ts"
+import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcMcp } from "../../src/mcp/index.ts"
 import {
   authorization,
@@ -19,6 +19,30 @@ import {
 } from "../ComfyRpcEnv.ts"
 
 const both = ["GetSystemStats", "QueuePrompt"] as const
+
+// The text of a tool result's one content block.
+const textOf = (result: McpSchema.CallToolResult) =>
+  Effect.map(
+    Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ text: Schema.String })]))(result.content),
+    ([{ text }]) => text
+  )
+
+const parseValidationError = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(ComfyError.PromptValidationError))
+)
+
+// The progress notifications a call sent, in order.
+const ProgressSent = Schema.Array(
+  Schema.Struct({
+    method: Schema.Literal("notifications/progress"),
+    payload: Schema.Struct({ progress: Schema.Finite, message: Schema.optional(Schema.String) })
+  })
+)
+
+const progressSent = (notifications: ReadonlyArray<McpSchema.ServerNotificationEncoded>) =>
+  Schema.decodeEffect(ProgressSent)(
+    Array.filter(notifications, (notification) => notification.method === "notifications/progress")
+  )
 
 const guardedTools = (headers: { readonly authorization?: string }) =>
   McpTest.makeClient(
@@ -65,6 +89,34 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       assert.deepStrictEqual(ok.structuredContent, { promptId: generatedId, number: 0 })
       const failed = yield* session.callTool({ name: "QueuePrompt", arguments: { workflow: badWorkflow } })
       assert.isTrue(failed.isError)
+      // The whole error, not only its message: the agent needs the node errors to fix the workflow.
+      const error = yield* parseValidationError(yield* textOf(failed))
+      assert.strictEqual(error.errorType, "prompt_outputs_failed_validation")
+      assert.deepInclude(error.nodeErrors["9"], { class_type: "BadNode" })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves a preview's bytes out of its progress messages", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["Run"] }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const result = yield* session.callTool({
+        name: "Run",
+        arguments: { workflow, previews: true },
+        _meta: { progressToken: "run" }
+      })
+      assert.notStrictEqual(result.isError, true)
+      const progress = yield* progressSent(yield* Queue.takeAll(session.notifications))
+      // One notification for each event, a preview's included, so the count still rises by one.
+      assert.deepStrictEqual(
+        Array.map(progress, ({ payload }) => payload.progress),
+        Array.range(1, progress.length)
+      )
+      // The preview's notification has no message, and no message is a preview.
+      const messages = Array.map(progress, ({ payload }) => payload.message)
+      assert.isTrue(Array.some(messages, (message) => message === undefined))
+      assert.isFalse(Array.some(messages, (message) => message !== undefined && String.includes('"Preview"')(message)))
     }).pipe(Effect.scoped)
   )
 
@@ -76,6 +128,24 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       assert.notStrictEqual(allowed.isError, true)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("preserves call-time context when evaluating custom headers", () =>
+    Effect.gen(function* () {
+      const sawRequestContext = yield* Ref.make(false)
+      const headers = Effect.gen(function* () {
+        const request = yield* Effect.serviceOption(McpSchema.McpRequestContext)
+        yield* Ref.set(sawRequestContext, Option.isSome(request))
+        return authorization
+      })
+      const session = yield* McpTest.makeClient(
+        RpcMcp.layer(Guarded, { client: guardedClient, expose: ["GetSystemStats"], headers }),
+        { protocols: [McpProtocol.v2025_11_25] }
+      )
+      const result = yield* session.callTool({ name: "GetSystemStats", arguments: {} })
+      assert.notStrictEqual(result.isError, true)
+      assert.isTrue(yield* Ref.get(sawRequestContext))
+    }).pipe(Effect.scoped)
+  )
 })
 
 // Tool names and output shapes MCP requires.
@@ -84,12 +154,14 @@ const longTag = String.repeat(65)("x")
 class ModelRpcs extends RpcGroup.make(
   Rpc.make("models.list", { success: Schema.Array(Schema.String) }),
   Rpc.make("models_list", { success: Schema.Array(Schema.String) }),
+  Rpc.make("models.clear"),
   Rpc.make(longTag)
 ) {}
 
 const ModelHandlers = ModelRpcs.toLayer({
   "models.list": () => Effect.succeed(["sdxl", "flux"]),
   models_list: () => Effect.succeed([]),
+  "models.clear": () => Effect.void,
   [longTag]: () => Effect.void
 })
 
@@ -114,6 +186,21 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("returns nothing for a procedure without a success value, rather than { value: null }", () =>
+    Effect.gen(function* () {
+      const session = yield* connect(["models.clear"])
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => [tool.name, tool.outputSchema]),
+        [["models_clear", undefined]]
+      )
+      const result = yield* session.callTool({ name: "models_clear", arguments: {} })
+      assert.notStrictEqual(result.isError, true)
+      assert.isUndefined(result.structuredContent)
+      assert.deepStrictEqual(result.content, [])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("fails with a DefinitionError for clashing, long or unknown names", () =>
     Effect.gen(function* () {
       const clash = yield* connect(["models.list", "models_list"]).pipe(Effect.flip)
@@ -130,6 +217,63 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
       assert.deepStrictEqual(
         unknown,
         new RpcMcp.DefinitionError({ problems: ['"Nope" is not a procedure of the group'] })
+      )
+    }).pipe(Effect.scoped)
+  )
+})
+
+// Payloads of every shape: an object without fields, a class, and a value
+// that is not an object.
+class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Point")({
+  x: Schema.Finite,
+  y: Schema.Finite
+}) {}
+
+class ShapeRpcs extends RpcGroup.make(
+  Rpc.make("Tick", { payload: {}, success: Schema.Struct({ ticked: Schema.Boolean }) }),
+  Rpc.make("Ping", { payload: Schema.Undefined, success: Schema.Struct({ pong: Schema.Boolean }) }),
+  Rpc.make("Plot", { payload: Point, success: Schema.Struct({ at: Schema.String }) }),
+  Rpc.make("Shout", { payload: Schema.String, success: Schema.String })
+) {}
+
+const ShapeHandlers = ShapeRpcs.toLayer({
+  Tick: () => Effect.succeed({ ticked: true }),
+  Ping: () => Effect.succeed({ pong: true }),
+  Plot: (point) => Effect.succeed({ at: `${point.x},${point.y}` }),
+  Shout: (word) => Effect.succeed(String.toUpperCase(word))
+})
+
+const shapes = (expose: ReadonlyArray<"Tick" | "Ping" | "Plot" | "Shout">) =>
+  McpTest.makeClient(RpcMcp.layer(ShapeRpcs, { client: RpcTest.makeClient(ShapeRpcs, { flatten: true }), expose }), {
+    protocols: [McpProtocol.v2025_11_25]
+  })
+
+layer(ShapeHandlers)("RpcMcp payloads", (it) => {
+  it.effect("gives an object payload without fields or Schema.Undefined an object input schema, as MCP requires", () =>
+    Effect.gen(function* () {
+      const session = yield* shapes(["Tick", "Ping", "Plot"])
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => tool.inputSchema.type),
+        ["object", "object", "object"]
+      )
+      const ticked = yield* session.callTool({ name: "Tick", arguments: {} })
+      assert.deepStrictEqual(ticked.structuredContent, { ticked: true })
+      const pinged = yield* session.callTool({ name: "Ping", arguments: {} })
+      assert.deepStrictEqual(pinged.structuredContent, { pong: true })
+      const plotted = yield* session.callTool({ name: "Plot", arguments: { x: 1, y: 2 } })
+      assert.deepStrictEqual(plotted.structuredContent, { at: "1,2" })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with a DefinitionError for a payload that is not an object", () =>
+    Effect.gen(function* () {
+      const error = yield* shapes(["Shout"]).pipe(Effect.flip)
+      assert.deepStrictEqual(
+        error,
+        new RpcMcp.DefinitionError({
+          problems: ['"Shout" takes a payload that is not an object, and an MCP tool takes its arguments as one']
+        })
       )
     }).pipe(Effect.scoped)
   )

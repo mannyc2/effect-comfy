@@ -1,6 +1,11 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, String } from "effect"
-import { toolName, toolNameProblems } from "../../../src/mcp/internal/mcpTools.ts"
+import { Array, Schema, String } from "effect"
+import { Tool } from "effect/ai"
+import { parametersOf, toolName, toolNameProblems } from "../../../src/mcp/internal/mcpTools.ts"
+
+// The JSON Schema MCP clients get for a tool that takes `fields`.
+const inputSchemaOf = (fields: Schema.Struct.Fields) =>
+  Tool.getJsonSchema(Tool.make("tool", { parameters: parametersOf(fields) }))
 
 // Each name with the problem to report when it is empty.
 const named = (...names: ReadonlyArray<string>) =>
@@ -13,6 +18,14 @@ describe("mcpTools", () => {
     // An emoji is two UTF-16 code units but one character, so one `_`.
     assert.strictEqual(toolName("a😀"), "a_")
     assert.strictEqual(toolName("café"), "caf_")
+  })
+
+  // A template whose every input is linked has nothing to set, but ComfyUI
+  // needs an output node, and the fake's node classes have none without an
+  // input to set, so this is checked here rather than through a template.
+  it("gives a tool that takes nothing an object input schema, as MCP requires", () => {
+    assert.strictEqual(inputSchemaOf({}).type, "object")
+    assert.strictEqual(inputSchemaOf({ prompt: Schema.String }).type, "object")
   })
 
   it("reports an empty tool name, which MCP refuses, once and as its own problem", () => {
