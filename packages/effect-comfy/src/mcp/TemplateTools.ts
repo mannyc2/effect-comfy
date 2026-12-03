@@ -158,8 +158,9 @@ export const layer = <RH = never>(
     /** Names of the server's other tools, which a template may not take. */
     readonly reserved?: ReadonlyArray<string> | undefined
     /**
-     * Headers sent with every call. By default, the `authorization` header of
-     * the MCP request, when it came over HTTP.
+     * Headers sent with every call, the `DescribeTemplate` calls that build
+     * the layer included. By default, the `authorization` header of the MCP
+     * request, when it came over HTTP.
      */
     readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
   }
@@ -181,11 +182,18 @@ export const layer = <RH = never>(
       const headersContext = yield* Effect.context<RH>()
       const headers =
         options?.headers === undefined ? requestHeaders : Effect.provideContext(options.headers, headersContext)
+      // Describing a template is a call too: a host that checks a token on
+      // each call refuses it without the headers.
+      const describing = yield* headers
       const described = yield* Effect.forEach(
         templates,
         (template) =>
           Effect.map(
-            comfy("DescribeTemplate", { source: template.source, settings: template.settings }),
+            comfy(
+              "DescribeTemplate",
+              { source: template.source, settings: template.settings },
+              { headers: describing }
+            ),
             (description) => ({ template, description })
           ),
         { concurrency: 4 }

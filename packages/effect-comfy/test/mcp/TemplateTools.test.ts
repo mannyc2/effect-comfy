@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Record, Ref, Schema } from "effect"
+import { Array, Effect, Layer, Option, Record, Redacted, Ref, Schema } from "effect"
 import { type McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
@@ -94,6 +94,25 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.notStrictEqual(result.isError, true)
       assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
       assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("describes its templates with the headers it sends with every call", () =>
+    Effect.gen(function* () {
+      // A client of the fake's host that sends no token of its own.
+      const Tokenless = ComfyClient.layerRemote({ url: yield* FakeComfy.hostUrl })
+      const headers = Effect.succeed({ authorization: `Bearer ${Redacted.value(FakeComfy.token)}` })
+      const session = yield* McpTest.makeClient(
+        TemplateTools.layer([draw], { headers }).pipe(Layer.provide(Tokenless)),
+        { protocols: [McpProtocol.v2025_11_25] }
+      )
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => tool.name),
+        ["draw"]
+      )
+      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+      assert.notStrictEqual(result.isError, true)
     }).pipe(Effect.scoped)
   )
 
