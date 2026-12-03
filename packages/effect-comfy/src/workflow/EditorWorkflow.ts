@@ -33,7 +33,9 @@
  *   drops the slots of unlinked widgets.
  * - **Editor-only nodes** go through the `VirtualNodes` handlers: a Reroute
  *   passes its input through, a PrimitiveNode's value goes into the widgets
- *   it feeds, Notes disappear. Native reroutes are drawing only.
+ *   it is linked to (an input it reaches through another node, such as a
+ *   Reroute, keeps its own widget's value), Notes disappear. Native reroutes
+ *   are drawing only.
  * - **Modes.** A muted node (mode 2) is left out, and the inputs it fed keep
  *   their widget values or are left out. A bypassed node (mode 4) is left
  *   out and its consumers read one of its inputs instead: the one in the
@@ -476,7 +478,10 @@ export const settings = (
  *
  * - `Follow`: whatever feeds input `input` of node `node` in the same graph
  *   (a Reroute follows its own input).
- * - `Value`: a value for the input it feeds (a PrimitiveNode's).
+ * - `Value`: a value for the widget of an input it is linked to (a
+ *   PrimitiveNode's). As in the editor, an input it reaches through another
+ *   node, such as a Reroute or a subgraph's input, keeps its own widget's
+ *   value.
  * - `Nothing`: the input it feeds keeps its widget value, or is left out.
  * - `Unresolved`: it cannot be followed, for `reason`.
  *
@@ -519,7 +524,7 @@ const nothing: VirtualNode = () => Resolution.cases.Nothing.make({})
  * nodes:
  *
  * - `Reroute`: passes its input through.
- * - `PrimitiveNode`: its value goes into the widgets it feeds.
+ * - `PrimitiveNode`: its value goes into the widgets it is linked to.
  * - `Note`, `MarkdownNote`: text only.
  * - KJNodes' `SetNode` and `GetNode`: a GetNode reads what feeds the
  *   SetNode whose name widget matches its own.
@@ -847,6 +852,11 @@ const instanceInputs = (subgraph: Subgraph, instance: Node): ReadonlyArray<Optio
 }
 
 const decodeWidgetName = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }))
+
+// Whether an input has a widget: the editor finds it by the name the input
+// saves under `widget`.
+const hasWidget = (input: InputSlot): boolean =>
+  Option.exists(decodeWidgetName(input.widget), ({ name }) => name !== "")
 
 // The widget an instance of `definition` shows for each subgraph input that
 // feeds an inner widget (`SubgraphNode._resolveInputWidget`). The instance
@@ -1227,7 +1237,12 @@ const followingNode = (
             onNone: () => noSource,
             onSome: (target) => feeding(conversion, target, follow.input, type, seen)
           }),
-        Value: ({ value }) => Source.Value({ value }),
+        // The editor puts the value into the widgets the node is linked to
+        // (`applyFirstWidgetValueToGraph`, ComfyUI_frontend 1.59.6), and
+        // nowhere else: an input it reaches through another node, such as a
+        // Reroute or a subgraph's input, keeps its own widget's value. `seen`
+        // holds this node's output alone when it is linked to the input.
+        Value: ({ value }) => (HashSet.size(seen) === 1 ? Source.Value({ value }) : noSource),
         Nothing: () => noSource,
         Unresolved: ({ reason }) => Source.Failed({ reason })
       })
@@ -1797,7 +1812,12 @@ const convertNode = (
       inputsByName.set(input.name, [input, index])
     }
   }
-  const feedingInput = (index: number, type: string) => feeding(conversion, vertex, index, type, HashSet.empty())
+  // What feeds `input`. A PrimitiveNode's value goes into the input's widget,
+  // so an input with none, a socket, takes nothing from it.
+  const feedingInput = (input: InputSlot, index: number, type: string): Source => {
+    const source = feeding(conversion, vertex, index, type, HashSet.empty())
+    return Source.$is("Value")(source) && !hasWidget(input) ? noSource : source
+  }
   const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
     Result.mapBoth(queued(spec.classType, slot, raw), {
       onSuccess: (sent) => wrapList(sent),
@@ -1860,7 +1880,7 @@ const convertNode = (
         slot.name,
         Option.match(Option.fromUndefinedOr(inputsByName.get(slot.name)), {
           onNone: () => noSource,
-          onSome: ([input, index]) => feedingInput(index, slotType(input, slot))
+          onSome: ([input, index]) => feedingInput(input, index, slotType(input, slot))
         }),
         (given) => value(slot, given),
         () => fromWidget(slot)
@@ -1884,7 +1904,7 @@ const convertNode = (
         : Option.map(
             fromSource(
               input.name,
-              feedingInput(index, typeName(input.type)),
+              feedingInput(input, index, typeName(input.type)),
               (given) => Result.succeed(wrapList(given)),
               () => Option.none()
             ),

@@ -1,6 +1,6 @@
 ComfyUI 0.46.4: 706 templates
-same: 694
-differs: 4
+same: 695
+differs: 3
 refused: 8
 editor refuses: 0
 both refuse: 0
@@ -557,7 +557,7 @@ template-multistyle-magazine-cover-nanobananapro: same
 template-recraft_create_style: same
 template_character_portrait_relighting: same
 template_contact_sheet-step_1.app: same
-template_contact_sheet-step_3.app: differs: KlingFirstLastFrameNode.duration: 5, editor 3; KlingFirstLastFrameNode.duration: 5, editor 3; KlingFirstLastFrameNode.duration: 5, editor 3 (and 4 more)
+template_contact_sheet-step_3.app: same
 template_eric_exploded_view: same
 template_eric_seedance_5_subject_and_outfit_combine: same
 template_eric_thumbnail_generator: same

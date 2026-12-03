@@ -118,6 +118,14 @@ const savedAs = (images: unknown) => ({
 const withoutMeta = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>) =>
   Record.map(workflow, ({ class_type, inputs }) => ({ class_type, inputs }))
 
+// An EmptyLatentImage whose `width` widget, saved at `width`, link `link` feeds.
+const linkedLatent = (id: number, link: number, width: number) => ({
+  id,
+  type: "EmptyLatentImage",
+  inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link }],
+  widgets_values: [width, 512, 1]
+})
+
 // What row `index` of LoadLoraModel's loras sends.
 const lora = (index: number, name: unknown, strength: number, enabled: boolean) => ({
   [`loras.${index}.lora_name`]: name,
@@ -650,6 +658,65 @@ describe("EditorWorkflow.toApi", () => {
       })
       assert.deepStrictEqual(api["2"]?.inputs, { width: 768, height: 512, batch_size: 1 })
       assert.deepStrictEqual(Record.keys(api), ["2"])
+    })
+  )
+
+  it.effect("puts a PrimitiveNode's value only into the widgets it is linked to, as the editor does", () =>
+    Effect.gen(function* () {
+      // A subgraph whose `width` feeds the widget of the latent inside it.
+      const size = {
+        id: "size",
+        inputs: [{ name: "width", type: "INT" }],
+        outputs: [],
+        nodes: [
+          {
+            id: 6,
+            type: "EmptyLatentImage",
+            inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 1 }],
+            widgets_values: [320, 320, 1]
+          }
+        ],
+        links: [{ id: 1, origin_id: -10, origin_slot: 0, target_id: 6, target_slot: 0, type: "INT" }]
+      }
+      const passInt = yield* classOf("PassInt", { required: { value: ["INT", { forceInput: true }] } }, ["INT"])
+      const classes = { ...(yield* specs), PassInt: passInt }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "PrimitiveNode", widgets_values: [768, "fixed"] },
+          linkedLatent(2, 1, 768),
+          // Through a Reroute, a bypassed node or a subgraph's input, the
+          // value goes nowhere: the inputs it reaches keep their widgets' own
+          // values.
+          { id: 3, type: "Reroute", inputs: [{ name: "", type: "*", link: 2 }] },
+          linkedLatent(4, 3, 640),
+          { id: 5, type: "size", inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 4 }] },
+          { id: 7, type: "PassInt", mode: 4, inputs: [{ name: "value", type: "INT", link: 5 }] },
+          linkedLatent(8, 6, 256),
+          // A socket with no widget takes nothing from it.
+          { id: 9, type: "PassInt", inputs: [{ name: "value", type: "INT", link: 7 }] }
+        ],
+        links: [
+          [1, 1, 0, 2, 0, "INT"],
+          [2, 1, 0, 3, 0, "*"],
+          [3, 3, 0, 4, 0, "INT"],
+          [4, 1, 0, 5, 0, "INT"],
+          [5, 1, 0, 7, 0, "INT"],
+          [6, 7, 0, 8, 0, "INT"],
+          [7, 1, 0, 9, 0, "INT"]
+        ],
+        definitions: { subgraphs: [size] }
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(
+        Record.map(api, ({ inputs }) => inputs),
+        {
+          "2": { width: 768, height: 512, batch_size: 1 },
+          "4": { width: 640, height: 512, batch_size: 1 },
+          "5:6": { width: 320, height: 320, batch_size: 1 },
+          "8": { width: 256, height: 512, batch_size: 1 },
+          "9": {}
+        }
+      )
     })
   )
 

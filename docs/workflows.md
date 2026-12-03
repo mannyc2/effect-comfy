@@ -606,7 +606,10 @@ It needs `NodeSpec`s for every class in the file, and:
    when it serializes.
 3. **Virtual nodes.** Nodes that only exist in the editor go through a registry of handlers (below):
    `Reroute` is followed through its input, `PrimitiveNode`'s value is pushed into the widgets it
-   feeds, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only.
+   is linked to, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only. Like the
+   editor (`applyFirstWidgetValueToGraph`), a `PrimitiveNode` pushes its value no further: a socket
+   without a widget takes nothing from it, and an input it reaches through a Reroute, a bypassed
+   node or a subgraph's input keeps its own widget's value.
 4. **Modes.** Drop muted nodes (mode 2); their consumers lose that input. Drop bypassed nodes
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
    match, else the first exact type match, else the first compatible one.
