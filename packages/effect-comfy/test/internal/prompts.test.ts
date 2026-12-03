@@ -268,6 +268,63 @@ describe("Prompts.run", () => {
   )
 })
 
+// ComfyUI's report on a node whose outputs it left out of a workflow it
+// queued, as `validate_prompt` writes it.
+const leftOut = {
+  "4": {
+    errors: [
+      {
+        type: "value_not_in_list",
+        message: "Value not in list",
+        details: "ckpt_name: 'gone.safetensors' not in []",
+        extra_info: { input_name: "ckpt_name" }
+      }
+    ],
+    dependent_outputs: ["9"],
+    class_type: "CheckpointLoaderSimple"
+  }
+}
+
+const PostedWorkflow = Schema.fromJsonString(
+  Schema.Struct({ prompt_id: Schema.String, prompt: Schema.Record(Schema.String, Schema.Unknown) })
+)
+
+// Queues every workflow as number 1, leaving out the outputs of a workflow
+// with a node "4" as ComfyUI leaves out outputs that fail validation, and
+// lists an empty queue.
+const leavesOut = handMade((request, path) =>
+  Effect.gen(function* () {
+    if (request.method === "POST" && path === "/prompt") {
+      const { prompt, prompt_id } = yield* Schema.decodeEffect(PostedWorkflow)(postedBody(request)).pipe(Effect.orDie)
+      return answer(request, 200, { prompt_id, number: 1, node_errors: Record.has(prompt, "4") ? leftOut : {} })
+    }
+    if (request.method === "GET" && path === "/queue") {
+      return answer(request, 200, { queue_running: [], queue_pending: [] })
+    }
+    return yield* Effect.die(`no ${request.method} ${path}`)
+  })
+)
+
+describe("A workflow ComfyUI queues without some of its outputs", () => {
+  it.effect("comes with ComfyUI's report on the nodes it left out, from queuePrompt and in Queued", () =>
+    Effect.gen(function* () {
+      const comfy = yield* leavesOut
+      const workflow = { "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "gone.safetensors" } } }
+      const queued = yield* comfy.prompts.queuePrompt({ workflow })
+      assert.deepStrictEqual(queued, { promptId: queued.promptId, number: 1, nodeErrors: leftOut })
+      // A workflow queued whole has no report.
+      const whole = yield* comfy.prompts.queuePrompt({ workflow: {} })
+      assert.deepStrictEqual(whole, { promptId: whole.promptId, number: 1 })
+
+      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed(workflow) }), {
+        capacity: "unbounded"
+      })
+      const first = yield* Queue.take(events)
+      assert.deepStrictEqual(ComfySchema.RunEvent.guards.Queued(first) ? first.nodeErrors : undefined, leftOut)
+    }).pipe(Effect.scoped)
+  )
+})
+
 describe("Prompts.queueStatus", () => {
   it.effect("reads the queue again after a read that failed, though other events keep coming", () =>
     Effect.gen(function* () {

@@ -64,11 +64,11 @@ import {
 import { HttpBody, HttpClientResponse } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
-import { HistoryEntry, PromptId, type Queue as ComfyQueue, QueueEntry, RunEvent } from "../ComfySchema.ts"
+import { HistoryEntry, PromptId, type Queue as ComfyQueue, QueueEntry, type Queued, RunEvent } from "../ComfySchema.ts"
 import {
   ComfyRequestError,
   PromptNotFound,
-  PromptValidationError,
+  type PromptValidationError,
   type RunFailed,
   type RunInterrupted
 } from "../ComfyError.ts"
@@ -111,7 +111,7 @@ export class Prompts extends Context.Service<
       readonly promptId?: PromptId | undefined
       readonly maxItems?: number | undefined
     }) => Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError>
-    readonly queuePrompt: (queueing: Queueing) => Effect.Effect<QueueEntry, ComfyRequestError | PromptValidationError>
+    readonly queuePrompt: (queueing: Queueing) => Effect.Effect<Queued, ComfyRequestError | PromptValidationError>
     readonly run: <E>(running: Running<E>) => Stream.Stream<RunEvent, E | PromptValidationError | FollowError>
     readonly watch: (watching: {
       readonly promptId: PromptId
@@ -150,7 +150,7 @@ const toEvents = <E>(steps: Stream.Stream<Step, E>): Stream.Stream<RunEvent, E |
 const drain = (subscription: PubSub.Subscription<ServerEvent>) => PubSub.takeUpTo(subscription, Number.MAX_SAFE_INTEGER)
 
 type Place = Data.TaggedEnum<{
-  Queued: { readonly entry: QueueEntry; readonly own: boolean }
+  Queued: { readonly entry: Queued; readonly own: boolean }
   Finished: { readonly entry: HistoryEntry }
 }>
 
@@ -241,14 +241,12 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       const response = yield* raw.post("/prompt", { body: HttpBody.jsonUnsafe(body) })
       return yield* HttpClientResponse.matchStatus(response, {
         400: (rejected) =>
-          Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), ({ error, node_errors }) =>
-            Effect.fail(
-              new PromptValidationError({ message: error.message, errorType: error.type, nodeErrors: node_errors })
-            )
+          Effect.flatMap(decodeJson(rejected, Wire.PromptRejected), (rejection) =>
+            Effect.fail(Wire.toRejection(rejection))
           ),
         orElse: (answer) =>
           Effect.flatMap(HttpClientResponse.filterStatusOk(answer), (accepted) =>
-            decodeJson(accepted, Wire.PromptAccepted)
+            Effect.map(decodeJson(accepted, Wire.PromptAccepted), (read) => Wire.toQueued(read))
           )
       })
     })

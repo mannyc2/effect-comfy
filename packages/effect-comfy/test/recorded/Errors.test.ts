@@ -14,7 +14,6 @@ import { HttpClient, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { WorkflowPath } from "../../src/ComfySchema.ts"
 import { ComfyClient, ComfyError } from "../../src/index.ts"
-import * as Wire from "../../src/internal/wire.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { EditorWorkflow } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
@@ -73,6 +72,15 @@ const against = <A, E>(name: string, call: (comfy: ComfyClient.ComfyClient["Serv
 
 const path = (text: string) => WorkflowPath.make(text)
 
+// A rejection as ComfyUI writes it. It is read here, and the error compared
+// in its encoded form, rather than through the client's own schemas, so that
+// a key the client drops shows up as a difference.
+const Rejection = Schema.Struct({
+  error: Schema.Struct({ type: Schema.String, message: Schema.String, details: Schema.String }),
+  node_errors: Schema.Record(Schema.String, Schema.Unknown)
+})
+const encodeError = Schema.encodeUnknownEffect(ComfyError.PromptValidationError)
+
 for (const version of Recording.recorded) {
   layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(`ComfyUI ${version} errors`, (it) => {
     it.effect("a prompt ComfyUI rejects is a PromptValidationError with ComfyUI's reason", () =>
@@ -82,19 +90,22 @@ for (const version of Recording.recorded) {
         assert.isAbove(rejections.length, 0)
         for (const rejection of rejections) {
           assert.isTrue(Recording.Body.guards.Json(rejection.response.body), rejection.name)
-          const answered = yield* Schema.decodeUnknownEffect(Wire.PromptRejected)(
+          const { error: answered, node_errors } = yield* Schema.decodeUnknownEffect(Rejection)(
             Recording.Body.guards.Json(rejection.response.body) ? rejection.response.body.value : undefined
           )
           const error = yield* Effect.flip(
             against(rejection.name, (comfy) => comfy("QueuePrompt", { workflow: Samples.txt2img }))
           )
           assert.deepStrictEqual(
-            error,
-            new ComfyError.PromptValidationError({
-              message: answered.error.message,
-              errorType: answered.error.type,
-              nodeErrors: answered.node_errors
-            }),
+            yield* encodeError(error),
+            {
+              _tag: "PromptValidationError",
+              message: answered.message,
+              errorType: answered.type,
+              // ComfyUI sends "" when it has nothing to add.
+              ...(answered.details === "" ? {} : { details: answered.details }),
+              nodeErrors: node_errors
+            },
             rejection.name
           )
         }

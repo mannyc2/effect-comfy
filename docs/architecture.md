@@ -116,7 +116,7 @@ ComfyUI's API (also served under `/api/...`):
 | `GET /system_stats`                              | `GetSystemStats`                                                              |                                                                             |
 | `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                               | big; MCP should get a summarised variant                                    |
 | `GET /models`, `/models/{folder}`, `/embeddings` | `ListModels({ folder? })`, `ListEmbeddings`                                   |                                                                             |
-| `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                | 400 → `PromptValidationError` with `nodeErrors`                             |
+| `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
 | `GET /prompt`                                    | `GetQueueRemaining`                                                           |                                                                             |
 | `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                       |                                                                             |
 | `POST /interrupt`                                | `Interrupt({ promptId? })`                                                    | `Tool.Destructive`                                                          |
