@@ -417,12 +417,13 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   lacks fail the layer with a `DefinitionError`. A success that isn't an object comes back as
   `{ value }`. By default each call forwards the MCP request's `authorization` header; `headers`
   replaces that.
-- `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`)
-  fails a call without `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with
-  `layerHideDefects`) logs a defect with its cause and sends the caller `"Internal error"`. Add
-  them with `ComfyRpcs.middleware(...)`. `ComfyHandlers.layer` serves the guarded group too,
-  because handlers are keyed by tag, and `RpcTest.makeClient` runs the middleware in-process, so
-  the CLI and MCP don't go around it.
+- `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`,
+  which dies on a token that is empty or only whitespace) fails a call without
+  `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with `layerHideDefects`)
+  logs a defect with its cause and sends the caller `"Internal error"`. Add them with
+  `ComfyRpcs.middleware(...)`. `ComfyHandlers.layer` serves the guarded group too, because
+  handlers are keyed by tag, and `RpcTest.makeClient` runs the middleware in-process, so the CLI
+  and MCP don't go around it.
 - `src/testing/FakeComfy.ts` (`effect-comfy/testing`): a fake ComfyUI on the caller's HTTP server,
   sending ComfyUI's WebSocket messages in ComfyUI's order and shapes, and serving the host at
   `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.

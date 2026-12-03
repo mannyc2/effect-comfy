@@ -50,7 +50,10 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.HideDefects).middle
  * @category models
  */
 export interface Options {
-  /** The token every caller must send as `authorization: Bearer <token>`. */
+  /**
+   * The token every caller must send as `authorization: Bearer <token>`. The
+   * layer dies when it is empty or only whitespace.
+   */
   readonly token: Redacted.Redacted
   /** Where the WebSocket is served. Defaults to `/rpc`. */
   readonly path?: HttpRouter.PathInput | undefined
