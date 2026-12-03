@@ -710,11 +710,11 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     outputs: Array.map(definition.output, (raw, index) => {
       const declared = Predicate.isString(raw) ? raw : "COMBO"
       return {
-        name: definition.output_name?.[index] ?? declared,
+        name: Option.getOrElse(Array.get(definition.output_name ?? [], index), () => declared),
         // A MatchType output gives what is linked to its inputs; the editor
         // draws it as `*`, which links to any input.
         type: declared === matchType ? "*" : declared,
-        isList: definition.output_is_list?.[index] ?? false
+        isList: Option.contains(Array.get(definition.output_is_list ?? [], index), true)
       }
     })
   }

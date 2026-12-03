@@ -255,6 +255,21 @@ describe("NodeSpec", () => {
     })
   )
 
+  it("reads each output's name and list flag by its place, past the end of either list or at a null", () => {
+    const spec = NodeSpec.fromDefinition("Split", {
+      name: "Split",
+      input: {},
+      output: ["IMAGE", "INT", ["a", "b"]],
+      output_name: ["images"],
+      output_is_list: [true, null]
+    })
+    assert.deepStrictEqual(spec.outputs, [
+      { name: "images", type: "IMAGE", isList: true },
+      { name: "INT", type: "INT", isList: false },
+      { name: "COMBO", type: "COMBO", isList: false }
+    ])
+  })
+
   it("reads an input of several types as the widget its widgetType names", () => {
     // LTXVEmptyLatentAudio's frame_rate, as ComfyUI 0.46.0 lists it.
     const slot = NodeSpec.inputSlot("frame_rate", ["FLOAT,INT", { default: 25, widgetType: "FLOAT", min: 1 }], true)
