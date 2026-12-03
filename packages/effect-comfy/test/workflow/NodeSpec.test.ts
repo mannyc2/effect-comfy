@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Result, Schema } from "effect"
+import { Array, Effect, Option, Record, Result, Schema } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
@@ -26,6 +26,27 @@ const accepts = (spec: NodeSpec.InputSpec, value: unknown) =>
     onNone: () => false,
     onSome: (schema) => Schema.is(schema)(value)
   })
+
+// The kind of file a choice list with these options uploads.
+const uploadWith = (options: Readonly<Record<string, unknown>>) => {
+  const spec = NodeSpec.inputSlot("file", ["COMBO", { options: ["a"], ...options }], true).spec
+  return NodeSpec.InputSpec.guards.Combo(spec) ? spec.upload : undefined
+}
+
+const decoded = (spec: NodeSpec.InputSpec, value: unknown) =>
+  Option.flatMap(NodeSpec.valueSchema(spec), (schema) => Schema.decodeUnknownOption(schema)(value))
+
+// The inputs a DynamicGroup holding `count` adds: their names, and whether each is required.
+const rowsOf = (group: NodeSpec.InputSlot, count: unknown): ReadonlyArray<readonly [string, boolean]> =>
+  Array.map(NodeSpec.optionInputs(group, count), (slot) => [slot.name, slot.required] as const)
+
+// Row `index` of LoadLoraModel's loras, with its `enabled` made optional.
+const loraRow = (index: number) =>
+  [
+    [`loras.${index}.lora_name`, true],
+    [`loras.${index}.strength`, true],
+    [`loras.${index}.enabled`, false]
+  ] as const
 
 describe("NodeSpec", () => {
   it.effect("reads value inputs, with their ranges and defaults", () =>
@@ -95,6 +116,16 @@ describe("NodeSpec", () => {
     })
   )
 
+  it("reads which kind of file a choice list uploads, a 3D model's file_upload too", () => {
+    assert.strictEqual(uploadWith({ image_upload: true }), "image")
+    assert.strictEqual(uploadWith({ animated_image_upload: true }), "image")
+    assert.strictEqual(uploadWith({ video_upload: true }), "video")
+    assert.strictEqual(uploadWith({ audio_upload: true }), "audio")
+    // Load3D's model_file, as ComfyUI 0.46.4 declares it.
+    assert.strictEqual(uploadWith({ multiselect: false, file_upload: true }), "model")
+    assert.strictEqual(uploadWith({ image_upload: false }), undefined)
+  })
+
   it.effect("reads links, union types, any, and dynamic inputs", () =>
     Effect.gen(function* () {
       const { ExampleDynamic, KSampler } = yield* specs
@@ -104,6 +135,87 @@ describe("NodeSpec", () => {
       assert.deepStrictEqual(inputOf(ExampleDynamic, "values").spec, { _tag: "Dynamic", type: "COMFY_AUTOGROW_V3" })
     })
   )
+
+  it("reads a DynamicGroup's rows: each of its fields under the row's index, for as many rows as the editor holds", () => {
+    // LoadLoraModel's loras, as ComfyUI 0.46.4 declares it, with an optional field added.
+    const fields = {
+      required: {
+        lora_name: ["COMBO", { multiselect: false, options: [] }],
+        strength: ["FLOAT", { default: 1, min: -100, max: 100, step: 0.01 }]
+      },
+      optional: { enabled: ["BOOLEAN", { default: true }] }
+    }
+    const loras = NodeSpec.inputSlot(
+      "loras",
+      ["COMFY_DYNAMICGROUP_V3", { template: fields, min: 1, max: 20, group_name: "LoRA" }],
+      true
+    )
+    assert.deepStrictEqual(loras.spec, {
+      _tag: "Dynamic",
+      type: "COMFY_DYNAMICGROUP_V3",
+      group: { min: 1, ...fields }
+    })
+    // The group's count is saved, never sent.
+    assert.isFalse(NodeSpec.takesValue(loras.spec))
+    assert.deepStrictEqual(
+      Array.map(NodeSpec.optionInputs(loras, 1), (slot) => slot.spec),
+      [
+        { _tag: "Combo", options: [], default: undefined, upload: undefined, control: false },
+        { _tag: "Float", default: 1, min: -100, max: 100, step: 0.01, control: false },
+        { _tag: "Boolean", default: true }
+      ]
+    )
+    const rows = (count: unknown) => rowsOf(loras, count)
+    assert.deepStrictEqual(rows(2), [...loraRow(0), ...loraRow(1)])
+    // As the editor holds them: at least `min` rows, the whole part of a
+    // count, and `min` for a count that is not a number.
+    assert.deepStrictEqual(rows(0), loraRow(0))
+    assert.deepStrictEqual(rows(2.9), [...loraRow(0), ...loraRow(1)])
+    assert.deepStrictEqual(rows("2"), loraRow(0))
+    // No more than the editor allocates, which refuses to load more: 256
+    // rows, or fewer of a group of many fields (3 widgets each, and 1 a row,
+    // within 4096).
+    assert.strictEqual(NodeSpec.optionInputs(loras, 1e9).length, 256 * 3)
+    const wide = NodeSpec.inputSlot(
+      "wide",
+      [
+        "COMFY_DYNAMICGROUP_V3",
+        { template: { required: Record.fromEntries(Array.makeBy(100, (index) => [`f${index}`, ["INT"]] as const)) } }
+      ],
+      false
+    )
+    assert.strictEqual(NodeSpec.optionInputs(wide, 1e9).length, 13 * 100)
+    // Without `min`, a group holds no rows until it is given some.
+    assert.deepStrictEqual(NodeSpec.optionInputs(wide, undefined), [])
+    // A group without a template it can read has no rows.
+    const unread = NodeSpec.inputSlot("rows", ["COMFY_DYNAMICGROUP_V3", {}], true)
+    assert.deepStrictEqual(unread.spec, { _tag: "Dynamic", type: "COMFY_DYNAMICGROUP_V3" })
+    assert.deepStrictEqual(NodeSpec.optionInputs(unread, 3), [])
+  })
+
+  it("reads the widget the editor draws for an input by its type, and keeps a socketless widget", () => {
+    // Painter's mask and ColorToRGBInt's color, as ComfyUI 0.46.4 declares them.
+    const mask = NodeSpec.inputSlot(
+      "mask",
+      ["STRING", { widgetType: "PAINTER", image_upload: true, default: "", socketless: true, multiline: false }],
+      true
+    )
+    assert.deepStrictEqual(mask.spec, { _tag: "String", default: "", multiline: false, dynamicPrompts: false })
+    assert.strictEqual(mask.widgetType, "PAINTER")
+    assert.strictEqual(mask.socketless, true)
+    const color = NodeSpec.inputSlot("color", ["COLOR", { default: "#ffffff", socketless: true }], true)
+    assert.deepStrictEqual(color.spec, { _tag: "Link", types: ["COLOR"], default: "#ffffff" })
+    assert.strictEqual(color.socketless, true)
+    // LTXVEmptyLatentAudio's frame_rate takes either type, in the FLOAT widget.
+    const frameRate = NodeSpec.inputSlot("frame_rate", ["FLOAT,INT", { default: 25, widgetType: "FLOAT" }], true)
+    assert.isTrue(NodeSpec.InputSpec.guards.Float(frameRate.spec))
+    assert.strictEqual(frameRate.socketless, undefined)
+    // A V3 node writes a missing default as null.
+    assert.deepStrictEqual(NodeSpec.inputSlot("box", ["BOUNDING_BOX", { default: null }], true).spec, {
+      _tag: "Link",
+      types: ["BOUNDING_BOX"]
+    })
+  })
 
   it.effect("orders inputs as the editor does and keeps nulls from V3 nodes out", () =>
     Effect.gen(function* () {
@@ -152,6 +264,36 @@ describe("NodeSpec", () => {
     })
   })
 
+  it.effect("reads a MatchType input as a link of the types its template allows, and its output as any type", () =>
+    Effect.gen(function* () {
+      // ComfySwitchNode, as ComfyUI 0.46.4 declares it.
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "ComfySwitchNode",
+          output: ["COMFY_MATCHTYPE_V3"],
+          output_name: ["output"],
+          input: {
+            required: { switch: ["BOOLEAN", {}] },
+            optional: {
+              on_false: ["COMFY_MATCHTYPE_V3", { lazy: true, template: { template_id: "switch", allowed_types: "*" } }],
+              on_true: ["COMFY_MATCHTYPE_V3", { lazy: true, template: { template_id: "switch", allowed_types: "*" } }]
+            }
+          }
+        })
+      )
+      const spec = NodeSpec.fromDefinition("ComfySwitchNode", definition)
+      assert.deepStrictEqual(inputOf(spec, "on_false").spec, { _tag: "Link", types: ["*"] })
+      assert.deepStrictEqual(spec.outputs, [{ name: "output", type: "*", isList: false }])
+      // ResizeImageMaskNode's input, and one whose template the editor cannot read.
+      const input = ["COMFY_MATCHTYPE_V3", { template: { template_id: "input_type", allowed_types: "IMAGE,MASK" } }]
+      assert.deepStrictEqual(NodeSpec.inputSlot("input", input, true).spec, { _tag: "Link", types: ["IMAGE", "MASK"] })
+      assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["COMFY_MATCHTYPE_V3", {}], true).spec, {
+        _tag: "Link",
+        types: ["*"]
+      })
+    })
+  )
+
   it("keeps a spec it cannot read as opaque", () => {
     assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["INT", { min: "low" }], true).spec, {
       _tag: "Opaque",
@@ -176,6 +318,68 @@ describe("NodeSpec", () => {
       assert.isFalse(NodeSpec.takesValue(inputOf(KSampler, "model").spec))
     })
   )
+
+  it.effect("takes a seed past 2^53, as the editor sends it and ComfyUI's int() reads it", () =>
+    Effect.gen(function* () {
+      const { KSampler } = yield* specs
+      const seed = inputOf(KSampler, "seed").spec
+      assert.isTrue(accepts(seed, 2 ** 53 + 2))
+      assert.isTrue(accepts(seed, 2 ** 60))
+      assert.isFalse(accepts(seed, 2 ** 65))
+      assert.isFalse(accepts(seed, -1))
+      assert.isFalse(accepts(seed, 0.5))
+      assert.isFalse(accepts(seed, Infinity))
+    })
+  )
+
+  it("takes a list of a MultiCombo's choices, as a prompt holds it", () => {
+    // As ComfyUI declares a MultiCombo, and the plain Combo every V3 class's choice list is.
+    const tags = NodeSpec.inputSlot(
+      "tags",
+      ["COMBO", { options: ["a", "b", "c"], multiselect: true, multi_select: {} }],
+      true
+    )
+    const tag = NodeSpec.inputSlot("tag", ["COMBO", { options: ["a", "b", "c"], multiselect: false }], true)
+    assert.deepStrictEqual(decoded(tags.spec, "a"), Option.some("a"))
+    assert.deepStrictEqual(decoded(tags.spec, ["a", "c"]), Option.some({ __value__: ["a", "c"] }))
+    assert.deepStrictEqual(decoded(tags.spec, { __value__: [] }), Option.some({ __value__: [] }))
+    assert.isTrue(Option.isNone(decoded(tags.spec, ["a", "d"])))
+    assert.isTrue(Option.isNone(decoded(tags.spec, "d")))
+    assert.deepStrictEqual(decoded(tag.spec, "a"), Option.some("a"))
+    assert.isTrue(Option.isNone(decoded(tag.spec, ["a"])))
+  })
+
+  it("says an input takes a value exactly when it has a schema for one", () => {
+    // Keyed by tag, so a new kind of input does not type-check until it is listed here.
+    const examples: { readonly [Tag in NodeSpec.InputSpec["_tag"]]: ReadonlyArray<NodeSpec.InputSpec> } = {
+      Link: [NodeSpec.InputSpec.cases.Link.make({ types: ["MODEL"] })],
+      Int: [NodeSpec.InputSpec.cases.Int.make({ min: 1, control: true })],
+      Float: [NodeSpec.InputSpec.cases.Float.make({ control: false })],
+      String: [NodeSpec.InputSpec.cases.String.make({ multiline: true, dynamicPrompts: true })],
+      Boolean: [NodeSpec.InputSpec.cases.Boolean.make({})],
+      Combo: [
+        NodeSpec.InputSpec.cases.Combo.make({ options: ["a", 2], control: false }),
+        NodeSpec.InputSpec.cases.Combo.make({ options: [], control: false })
+      ],
+      Dynamic: [
+        NodeSpec.InputSpec.cases.Dynamic.make({ type: "COMFY_AUTOGROW_V3" }),
+        NodeSpec.InputSpec.cases.Dynamic.make({
+          type: "COMFY_DYNAMICCOMBO_V3",
+          options: [{ key: "auto", required: {}, optional: {} }]
+        }),
+        NodeSpec.InputSpec.cases.Dynamic.make({
+          type: "COMFY_DYNAMICGROUP_V3",
+          group: { min: 1, required: { strength: ["FLOAT"] }, optional: {} }
+        })
+      ],
+      Opaque: [NodeSpec.InputSpec.cases.Opaque.make({ type: "WEIRD" })]
+    }
+    for (const [kind, kindSpecs] of Record.toEntries(examples)) {
+      for (const spec of kindSpecs) {
+        assert.strictEqual(NodeSpec.takesValue(spec), Option.isSome(NodeSpec.valueSchema(spec)), kind)
+      }
+    }
+  })
 
   it.effect("reads typed text by the input's type, leaving what does not fit for the check", () =>
     Effect.gen(function* () {

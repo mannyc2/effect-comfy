@@ -1,15 +1,18 @@
 ComfyUI 0.46.0: 689 templates
-read: 634
-refused: 6
-not converted: 49
+read: 676
+refused: 5
+not converted: 8
 
-3d_hunyuan3d-v2.1: seeds KSampler.seed
-3d_hunyuan3d_image_to_model: seeds KSampler.seed
-3d_idol_image_to_gaussian_splat: seeds KSampler.seed, VAEDecodeTripoSplat.seed; not settable RenderSplat.background
-3d_moge_panorama_to_mesh: seeds none
-3d_moge_perspective_to_mesh: seeds none
+3d_hunyuan3d-v2.1: seeds KSampler.seed; not settable SaveGLB.image
+3d_hunyuan3d_image_to_model: seeds KSampler.seed; not settable SaveGLB.image
+3d_hunyuan3d_multiview_to_model: seeds KSampler.seed; not settable SaveGLB.image
+3d_hunyuan3d_multiview_to_model_turbo: seeds KSampler.seed; not settable SaveGLB.image
+3d_idol_image_to_gaussian_splat: seeds KSampler.seed, VAEDecodeTripoSplat.seed; not settable RenderSplat.background, SaveGLB.image
+3d_moge_panorama_to_mesh: seeds none; not settable SaveGLB.image
+3d_moge_perspective_to_mesh: seeds none; not settable SaveGLB.image
 3d_pixal3d_multi_views: seeds KSampler.seed; not settable ImageCropToMask.background, ImageCropV2.crop_region, Preview3DAdvanced.viewport_state, Save3DAdvanced.viewport_state
 3d_pixal3d_trellis2_image_to_model: seeds KSampler.seed; not settable ImageCropToMask.background, Preview3DAdvanced.viewport_state, Save3DAdvanced.viewport_state
+3d_triposplat_image_to_gaussian_splat: seeds KSampler.seed, VAEDecodeTripoSplat.seed; not settable RenderSplat.background, SaveGLB.image
 Image_capybara_v0_1_image_edit: seeds RandomNoise.noise_seed
 Image_capybara_v0_1_text_to_image: seeds RandomNoise.noise_seed
 api_anthropic_claude: seeds ClaudeNode.seed
@@ -31,8 +34,10 @@ api_bfl_flux_1_kontext_max_image: seeds FluxKontextMaxImageNode.seed
 api_bfl_flux_1_kontext_multiple_images_input: seeds FluxKontextProImageNode.seed
 api_bfl_flux_1_kontext_pro_image: seeds FluxKontextProImageNode.seed
 api_bfl_flux_pro_t2i: seeds FluxProUltraImageNode.seed
+api_bria_eraser: seeds none; not settable ImageCompare.compare_view, Painter.bg_color
 api_bria_expand_image: seeds BriaExpandImage.seed
 api_bria_fibo2_t2i: seeds BriaImageGenerate.seed
+api_bria_genfill: seeds BriaGenFill.seed; not settable ImageCompare.compare_view, Painter.bg_color
 api_bria_guided_remove_background: seeds none; not settable ImageCompare.compare_view
 api_bria_image_edit: seeds BriaImageEditNode.seed; not settable ImageCompare.compare_view
 api_bria_image_outpainting: seeds BriaImageEditNode.seed
@@ -44,7 +49,9 @@ api_bria_video_replace_background: seeds BriaVideoReplaceBackground.seed
 api_bria_virtual_try_on: seeds BriaVirtualTryOn.seed; not settable ImageCompare.compare_view
 api_bytedance_flf2v: seeds ByteDanceFirstLastFrameNode.seed
 api_bytedance_image_to_video: seeds ByteDanceImageToVideoNode.seed
+api_bytedance_seed: seeds ByteDanceSeedNode.seed
 api_bytedance_seed_audio1_0_t2a: seeds ByteDanceSeedAudio.seed
+api_bytedance_seed_audio1_0_ta2a: seeds ByteDanceSeedAudio.seed
 api_bytedance_seed_audio1_0_ti2a: seeds ByteDanceSeedAudio.seed
 api_bytedance_seedance2_5_flash_i2v: seeds ByteDance2ReferenceNodeV2.seed
 api_bytedance_seedance2_5_flash_r2v: seeds ByteDance2ReferenceNodeV2.seed
@@ -55,7 +62,7 @@ api_bytedance_seedream_5_0_flash_t2i: seeds ByteDanceSeedreamNodeV3.model.seed
 api_bytedance_seedream_5_0_layer_separation: seeds ByteDanceSeedreamLayerSeparationNodeV2.model.seed; not settable ImageCompositor.compositor
 api_bytedance_seedream_5_0_lite_image_edit: seeds ByteDanceSeedreamNodeV3.model.seed
 api_bytedance_seedream_5_0_lite_t2i: seeds ByteDanceSeedreamNodeV3.model.seed
-api_bytedance_seedream_5_0_pro_image_edit: seeds ByteDanceSeedreamNodeV3.model.seed; not settable Painter.bg_color, Painter.mask
+api_bytedance_seedream_5_0_pro_image_edit: seeds ByteDanceSeedreamNodeV3.model.seed; not settable Painter.bg_color
 api_bytedance_seedream_5_0_pro_t2i: seeds ByteDanceSeedreamNodeV3.model.seed
 api_bytedance_seedream_5_5_image_edit: seeds ByteDanceSeedreamNodeV3.model.seed; not settable ImageCompare.compare_view
 api_bytedance_seedream_5_5_t2i: seeds ByteDanceSeedreamNodeV3.model.seed
@@ -63,6 +70,7 @@ api_bytedance_text_to_video: seeds ByteDanceTextToVideoNode.seed
 api_bytedance_vcube_video_enhance: seeds none
 api_clarity_ai_crystal_upscale: seeds none; not settable ImageCompare.compare_view
 api_clarity_ai_crystal_video_upscale: seeds none
+api_elevenLabs_speech_to_text: seeds ElevenLabsSpeechToText.seed
 api_elevenlabs_speech_to_speech: seeds ElevenLabsSpeechToSpeech.seed
 api_elevenlabs_text_to_dialogue: seeds ElevenLabsTextToDialogue.seed
 api_elevenlabs_text_to_sound_effects: seeds none
@@ -85,15 +93,19 @@ api_from_photo_2_miniature: seeds GeminiImage2Node.seed
 api_google_gemini: seeds GeminiNodeV3.model.seed
 api_google_gemini_4_hydrogen: seeds GeminiNodeV3.model.seed
 api_google_gemini_image: seeds GeminiImageNode.seed
+api_google_gemini_omni_flash_1_1_edit: seeds GeminiVideoOmniV2.model.seed
+api_google_gemini_omni_flash_1_1_extend: seeds GeminiVideoOmniV2.model.seed
+api_google_gemini_omni_flash_1_1_i2v: seeds GeminiVideoOmniV2.model.seed
+api_google_gemini_omni_flash_1_1_r2v: seeds GeminiVideoOmniV2.model.seed
 api_google_gemini_omni_flash_1_1_t2v: seeds GeminiVideoOmniV2.model.seed
 api_google_gemini_omni_flash_1_2_edit: seeds GeminiVideoOmniV2.model.seed
 api_google_gemini_omni_flash_1_2_extend: seeds GeminiVideoOmniV2.model.seed
 api_google_gemini_omni_flash_1_2_i2v: seeds GeminiVideoOmniV2.model.seed
 api_google_gemini_omni_flash_1_2_r2v: seeds GeminiVideoOmniV2.model.seed
 api_google_gemini_omni_flash_1_2_t2v: seeds GeminiVideoOmniV2.model.seed
-api_google_gemini_omni_flash_i2v: seeds GeminiVideoOmniV2.model.seed
+api_google_gemini_omni_flash_i2v: seeds GeminiVideoOmniV2.model.seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5, CustomCombo.option6, CustomCombo.option7, CustomCombo.option8, CustomCombo.option9
 api_google_gemini_omni_flash_t2v: seeds GeminiVideoOmniV2.model.seed
-api_google_gemini_omni_flash_video_edit: seeds GeminiVideoOmniV2.model.seed
+api_google_gemini_omni_flash_video_edit: seeds GeminiVideoOmniV2.model.seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5, CustomCombo.option6, CustomCombo.option7, CustomCombo.option8, CustomCombo.option9
 api_google_nano_banana2_image_edit: seeds GeminiNanoBanana2V2.seed
 api_google_nano_banana2_image_edit_continuation: seeds GeminiNanoBanana2V2.seed
 api_google_nano_banana2_text_to_image: seeds GeminiNanoBanana2V2.seed
@@ -120,15 +132,18 @@ api_happyhorse1_1_r2v: seeds HappyHorseReferenceVideoApi.seed
 api_happyhorse1_1_t2v: seeds HappyHorseTextToVideoApi.seed
 api_heygen_avatar_6_i2v: seeds HeyGenAvatar6ReferenceToVideoNode.model.seed
 api_heygen_avatar_6_id2v: seeds HeyGenAvatar6IdentityToVideoNode.seed
+api_heygen_avatar_video: seeds HeyGenAvatarVideoNode.seed; not settable ColorToRGBInt.color
 api_heygen_talking_photo: seeds HeyGenTalkingPhotoNode.seed
 api_heygen_text_to_speech: seeds HeyGenTextToSpeechNode.seed
 api_heygen_video_1_i2v: refused: UnknownChoice 9.model.auto_duration
 api_heygen_video_1_r2v: refused: UnknownChoice 4.model.auto_duration
 api_heygen_video_1_t2v: seeds HeyGenReferenceToVideoNode.model.seed
 api_heygen_video_translate: seeds HeyGenVideoTranslateNode.seed
+api_heygen_voice_1: seeds none
+api_heygen_voice_1_turbo: seeds none
 api_higgsfield_genjutsu_motion_transfer: seeds HiggsfieldMotionTransferNode.model.seed
-api_hunyuan3d_image_to_model: seeds TencentImageToModelNode.seed
-api_hunyuan3d_text_to_model: seeds TencentTextToModelNode.seed
+api_hunyuan3d_image_to_model: seeds TencentImageToModelNode.seed; not settable SaveGLB.image
+api_hunyuan3d_text_to_model: seeds TencentTextToModelNode.seed; not settable SaveGLB.image
 api_ideogram_p_image_t2i: seeds IdeogramPImage.seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
 api_ideogram_v4_5_image_edit: seeds IdeogramEditApi.model.seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
 api_ideogram_v4_5_precise_image_edit: seeds IdeogramPreciseEditApi.model.seed; not settable BuildJsonPromptIdeogram.color_palette, CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming, ImageCompare.compare_view
@@ -182,13 +197,14 @@ api_magnific_image_upscale_creative: seeds none; not settable ImageCompare.compa
 api_magnific_image_upscale_precise: seeds none; not settable ImageCompare.compare_view
 api_magnific_skin_enhancer: seeds none; not settable ImageCompare.compare_view
 api_meshy7_1_image_to_model: seeds MeshyImageToModelNode.seed; not settable Save3DAdvanced.viewport_state
-api_meshy7_1_text_to_model: seeds MeshyTextToModelNode.seed
-api_meshy7_image_to_model: seeds MeshyImageToModelNode.seed
-api_meshy7_text_to_model: seeds MeshyTextToModelNode.seed
-api_meshy_image_to_model: seeds MeshyImageToModelNode.seed
-api_meshy_t2_5_smart_topology_i2m: seeds MeshyImageToModelSmartTopologyNode.seed
-api_meshy_t2_5_smart_topology_t2m: seeds MeshyTextToModelSmartTopologyNode.seed
-api_meshy_text_to_model: seeds MeshyTextToModelNode.seed
+api_meshy7_1_text_to_model: seeds MeshyTextToModelNode.seed; not settable SaveGLB.image
+api_meshy7_image_to_model: seeds MeshyImageToModelNode.seed; not settable SaveGLB.image
+api_meshy7_text_to_model: seeds MeshyTextToModelNode.seed; not settable SaveGLB.image
+api_meshy_image_to_model: seeds MeshyImageToModelNode.seed; not settable SaveGLB.image
+api_meshy_multi_image_to_model: seeds MeshyMultiImageToModelNode.seed; not settable Preview3D.image, SaveGLB.image
+api_meshy_t2_5_smart_topology_i2m: seeds MeshyImageToModelSmartTopologyNode.seed; not settable SaveGLB.image
+api_meshy_t2_5_smart_topology_t2m: seeds MeshyTextToModelSmartTopologyNode.seed; not settable SaveGLB.image
+api_meshy_text_to_model: seeds MeshyTextToModelNode.seed; not settable SaveGLB.image
 api_meta_muse_image_image_edit: seeds MetaMuseImageEditApi.model.seed
 api_meta_muse_image_t2i: seeds MetaMuseImageTextToImageApi.model.seed
 api_minimax_h3_flf2v: seeds MinimaxHailuo03FirstLastFrameNode.seed
@@ -236,10 +252,15 @@ api_openrouter_mai_image_26_flash: seeds OpenRouterImageNode.model.seed
 api_openrouter_mai_image_26_flash_image_edit: seeds OpenRouterImageNode.model.seed
 api_openrouter_mai_image_26_image_edit: seeds OpenRouterImageNode.model.seed
 api_openrouter_mai_image_26_t2i: seeds OpenRouterImageNode.model.seed
+api_patina_material_extract: seeds PatinaMaterialExtractNode.seed
+api_patina_material_i2m: seeds PatinaMaterialNode.seed
+api_patina_material_t2m: seeds PatinaMaterialNode.seed
+api_patina_pbr_maps: seeds PatinaPBRMapsNode.seed
 api_pika_h3_flex_t2v: seeds PikaH3FlexVideoNode.seed
 api_pika_music: seeds PikaMusicNode.mode.seed
 api_pika_sfx: seeds PikaSFXNode.seed
 api_pixverse6_i2v: seeds PixverseV6ImageToVideoNode.model.seed
+api_pixverse6_r2v: seeds PixverseV6FusionVideoNode.model.seed
 api_pixverse6_t2v: seeds PixverseV6TextToVideoNode.model.seed
 api_pixverse_i2v: seeds PixverseImageToVideoNode.seed
 api_pixverse_t2v: seeds PixverseTextToVideoNode.seed
@@ -265,7 +286,11 @@ api_recraft_v4_style_reference: seeds RecraftV4TextToImageNode.seed
 api_recraft_v4_t2i: seeds RecraftV4TextToImageNode.seed
 api_recraft_v4_text_to_vector: seeds RecraftV4TextToVectorNode.seed
 api_recraft_vector_gen: seeds RecraftTextToVectorNode.seed
-api_rodin_gen2: seeds none
+api_rodin3d_gen2_5_image_to_3d: seeds Rodin3D_Gen25_Image.seed; not settable SaveGLB.image
+api_rodin3d_gen2_5_text_to_3d: seeds Rodin3D_Gen25_Text.seed; not settable SaveGLB.image
+api_rodin_gen2: seeds none; not settable SaveGLB.image
+api_rodin_image_to_model: seeds none; not settable Preview3D.image
+api_rodin_multiview_to_model: seeds none; not settable Preview3D.image
 api_runway_aleph2_video_edit: seeds RunwayAleph2VideoToVideoNode.seed
 api_runway_gen4_turbo_image_to_video: seeds RunwayImageToVideoNodeGen4.seed
 api_runway_reference_to_image: seeds none
@@ -278,6 +303,9 @@ api_seedance2_0_r2v: seeds ByteDance2ReferenceNodeV2.seed
 api_seedance2_0_r2v_4k: seeds ByteDance2ReferenceNodeV2.seed
 api_seedance2_0_r2v_real_human: seeds ByteDance2ReferenceNodeV2.seed
 api_seedance2_0_t2v: seeds ByteDance2TextToVideoNode.seed
+api_seedance2_5_draft_i2v: seeds ByteDance2FirstLastFrameNode.seed
+api_seedance2_5_draft_r2v: seeds ByteDance2ReferenceNodeV2.seed
+api_seedance2_5_draft_t2v: seeds ByteDance2TextToVideoNode.seed
 api_seedance2_5_flf2v: seeds ByteDance2FirstLastFrameNode.seed
 api_seedance2_5_i2v_1080p: seeds ByteDance2ReferenceNodeV2.seed
 api_seedance2_5_r2v: seeds ByteDance2ReferenceNodeV2.seed
@@ -300,20 +328,20 @@ api_topaz_image_enhance_wonder3_5: seeds none; not settable ImageCompare.compare
 api_topaz_image_enhance_wonder4: seeds none; not settable ImageCompare.compare_view
 api_topaz_starlight_precise25: seeds none
 api_topaz_video_enhance: seeds none
-api_tripo3_0_image_to_model: seeds none
-api_tripo3_0_text_to_model: seeds none
+api_tripo3_0_image_to_model: seeds none; not settable Preview3D.image, SaveGLB.image
+api_tripo3_0_text_to_model: seeds none; not settable SaveGLB.image
 api_tripo3_1_image_to_model: seeds none; not settable Save3DAdvanced.viewport_state
-api_tripo3_1_multiview_to_model: seeds none
-api_tripo3_1_text_to_model: seeds none
-api_tripo_image_to_model: seeds none
-api_tripo_multiview_to_model: seeds none
-api_tripo_p1_image_to_model: seeds none
-api_tripo_p1_mv_to_model: seeds none
-api_tripo_p1_text_to_model: seeds none
+api_tripo3_1_multiview_to_model: seeds none; not settable SaveGLB.image
+api_tripo3_1_text_to_model: seeds none; not settable SaveGLB.image
+api_tripo_image_to_model: seeds none; not settable SaveGLB.image
+api_tripo_multiview_to_model: seeds none; not settable SaveGLB.image
+api_tripo_p1_image_to_model: seeds none; not settable SaveGLB.image
+api_tripo_p1_mv_to_model: seeds none; not settable SaveGLB.image
+api_tripo_p1_text_to_model: seeds none; not settable SaveGLB.image
 api_tripo_p2_image_to_model: seeds TripoPSeriesImageToModelNode.model.model_seed; not settable Save3DAdvanced.viewport_state
 api_tripo_p2_multiview_to_model: seeds TripoPSeriesMultiviewToModelNode.model.model_seed; not settable Save3DAdvanced.viewport_state
 api_tripo_p2_text_to_model: seeds TripoPSeriesTextToModelNode.model.model_seed; not settable Save3DAdvanced.viewport_state
-api_tripo_text_to_model: seeds none
+api_tripo_text_to_model: seeds none; not settable SaveGLB.image
 api_veed_clean_audio: seeds none
 api_veed_clean_audio_video: seeds none
 api_veed_dubbing: seeds VeedDubbingNode.model.seed
@@ -360,11 +388,13 @@ audio_ace_step_1_m2m_editing: seeds KSampler.seed
 audio_ace_step_1_t2a_instrumentals: seeds KSampler.seed
 audio_ace_step_1_t2a_song: seeds KSampler.seed
 audio_minimax_music_3: seeds none
-audio_stable_audio_3_medium: seeds KSampler.seed
-audio_stable_audio_3_medium_base: seeds KSampler.seed
+audio_stable_audio_3_medium: seeds KSampler.seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5
+audio_stable_audio_3_medium_base: seeds KSampler.seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5
 audio_stable_audio_example: seeds KSampler.seed
 audio_yue2_music_cover: seeds none
 audio_yue2_text2music: seeds none
+basic_datatype_conversion: seeds none
+basic_image_color_adjustment: seeds none; not settable ColorToRGBInt.color, CurveEditor.curve, CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5, CustomCombo.option6, CustomCombo.option7, CustomCombo.option8, CustomCombo.option9
 basic_mask_operations_and_compositing: seeds none
 basic_switch_node: seeds KSampler.seed
 breeze_tts2_tts: seeds BreezeTextToSpeech.seed, BreezeVoiceClone.seed; not settable RecordAudio.audio
@@ -390,6 +420,7 @@ image-qwen_image_edit_2511_lora_inflation: seeds KSampler.seed
 image_anima_base_v1: seeds KSampler.seed
 image_anima_lllite_any_control_to_image: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_anima_lllite_depth_control_to_image: seeds KSampler.seed; not settable ImageCompare.compare_view
+image_anima_lllite_image_inpainting: seeds KSampler.seed; not settable ImageCompare.compare_view, Painter.bg_color
 image_anima_preview: seeds KSampler.seed
 image_boogu_image_0_1_edit: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view
 image_boogu_image_0_1_edit_int8: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view
@@ -397,8 +428,8 @@ image_boogu_image_0_1_turbo_t2i: seeds KSampler.seed
 image_chroma1_radiance_text_to_image: seeds RandomNoise.noise_seed
 image_chroma_text_to_image: seeds RandomNoise.noise_seed
 image_chrono_edit_14B: seeds KSampler.seed
-image_ernie_image: refused: MissingInput PreviewAny.source
-image_ernie_image_turbo: refused: MissingInput PreviewAny.source
+image_ernie_image: seeds KSampler.seed; not settable PreviewAny.source
+image_ernie_image_turbo: seeds KSampler.seed; not settable PreviewAny.source
 image_fibo2_edit_dev_pe: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_fibo2_edit_turbo_pe: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_firered_image_edit1_1: seeds KSampler.seed
@@ -419,6 +450,8 @@ image_flux3_klein_image_edit: seeds KSampler.seed; not settable CreateBoundingBo
 image_flux3_klein_t2i: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
 image_hidream_o1: seeds SamplerCustom.noise_seed
 image_hidream_o1_dev: seeds SamplerCustom.noise_seed
+image_ideogram4_t2i: seeds RandomNoise.noise_seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4
+image_ideogram4_t2i_int8: seeds RandomNoise.noise_seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4
 image_joyai_image_edit: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_kandinsky5_t2i: seeds KSampler.seed
 image_krea2_turbo_int8_image_style_reference: seeds RandomNoise.noise_seed
@@ -443,12 +476,13 @@ image_minimax_h3_image_t2i: seeds KSampler.seed
 image_minimax_h3_t2i: seeds RandomNoise.noise_seed
 image_moss_image_base_t2i: seeds KSampler.seed
 image_moss_image_base_t2i_bboxes: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
-image_moss_image_color_depth_control: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view, Painter.bg_color, Painter.mask
+image_moss_image_color_depth_control: seeds SamplerCustom.noise_seed; not settable ImageCompare.compare_view, Painter.bg_color
 image_moss_image_edit: seeds KSampler.seed; not settable ImageCompare.compare_view
 image_moss_image_t2i: seeds KSampler.seed
 image_moss_image_t2i_bboxes: seeds KSampler.seed; not settable CreateBoundingBoxes.editor_state, CreateBoundingBoxes.last_incoming
 image_netayume_lumina_t2i: seeds KSampler.seed
 image_newbieimage_exp0_1-t2i: seeds KSampler.seed
+image_omnigen2_image_edit: seeds RandomNoise.noise_seed
 image_omnigen2_t2i: seeds RandomNoise.noise_seed
 image_ovis_text_to_image: seeds KSampler.seed
 image_p_h3_image_edit: seeds RandomNoise.noise_seed; not settable ImageCompare.compare_view
@@ -484,7 +518,7 @@ image_z_image_turbo_int8: seeds KSampler.seed
 llm_gemma4_text_gen: seeds none
 llm_qwen3_5_text_gen: seeds none
 llm_qwen3_text_gen: seeds none
-llm_qwen3vl_text_gen: seeds none
+llm_qwen3vl_text_gen: refused: BadValue 10.mtp, BadValue 10.thinking
 ltxv_image_to_video: seeds SamplerCustom.noise_seed
 ltxv_text_to_video: seeds SamplerCustom.noise_seed
 sd3.5_large_blur: seeds KSampler.seed
@@ -504,7 +538,7 @@ template_eric_exploded_view: seeds ByteDance2FirstLastFrameNode.seed, GeminiNano
 template_eric_seedance_5_subject_and_outfit_combine: seeds ByteDanceSeedreamNodeV2.seed
 template_eric_thumbnail_generator: seeds GeminiNanoBanana2.seed
 template_image_speech_to_video: seeds ElevenLabsTextToSpeech.seed, GeminiNode.seed, RandomNoise.noise_seed
-template_ltx2_3_ic_lora_ingredients: seeds KSampler.seed
+template_ltx2_3_ic_lora_ingredients: seeds KSampler.seed; not settable ComfySwitchNode.on_false
 template_ltx2_3_style_transition: seeds RandomNoise.noise_seed
 template_product_placement: seeds GeminiNanoBanana2V2.seed, GeminiNode.seed, KlingVideoNode.seed
 template_qwen_Image_2512_360_lora: seeds KSampler.seed
@@ -538,6 +572,8 @@ templates-textured_logo_elements: seeds ByteDanceImageToVideoNode.seed, GeminiIm
 templates-textured_logotype-v2.1: seeds ByteDanceFirstLastFrameNode.seed, GeminiImage2Node.seed, GeminiImageNode.seed
 templates_3d_match_game_art_style.app: seeds GeminiImage2Node.seed; not settable ImageCompare.compare_view
 templates_doc_workbox_poster_recreator: seeds GeminiImage2Node.seed
+templates_graphic_design_recomposer: seeds GeminiImage2Node.seed, GeminiNanoBanana2V2.seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3
+templates_mjm_image_to_3d: seeds GeminiNanoBanana2.seed; not settable Preview3D.image, SaveGLB.image
 templates_mjm_looped_restyler: seeds GeminiImageNode.seed, GeminiNodeV3.model.seed, KSamplerAdvanced.noise_seed
 templates_ohneis_i2v: seeds GeminiImage2Node.seed, KSampler.seed
 templates_rob_portrait_light_migration.app: seeds KSampler.seed
@@ -556,6 +592,7 @@ utility_hitpaw_video_enhance: seeds none
 utility_image_segment_sam3: seeds none
 utility_image_segment_wevisone_vl: seeds none
 utility_image_stitch: seeds none
+utility_interpolation_image_upscale: seeds none; not settable ImageCompare.compare_view
 utility_moge3_geometry_estimation: seeds none
 utility_moge_depth_estimation: seeds none
 utility_nanobanana_pro_ai_image_fix: seeds GeminiImage2Node.seed
@@ -579,6 +616,8 @@ utility_video_frame_interpolation: seeds none
 utility_video_segment_sam3: seeds none
 utility_void_video_inpainting: seeds RandomNoise.noise_seed
 utility_z_image_turbo_2k_upscaler.app: seeds KSampler.seed; not settable ImageCompare.compare_view
+video_bernini_r_image_editing: seeds SamplerCustom.noise_seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5, CustomCombo.option6, ImageCompare.compare_view
+video_bernini_r_video_editing: seeds SamplerCustom.noise_seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option10, CustomCombo.option11, CustomCombo.option12, CustomCombo.option13, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5, CustomCombo.option6, CustomCombo.option7, CustomCombo.option8, CustomCombo.option9
 video_capybara_v0_1_image_to_video: seeds RandomNoise.noise_seed
 video_capybara_v0_1_video_edit: seeds RandomNoise.noise_seed
 video_causal_forcing_i2v: seeds RandomNoise.noise_seed
@@ -618,8 +657,9 @@ video_pika_h3_flex_t2v: seeds RandomNoise.noise_seed
 video_wan2.1_alpha_t2v_14B: seeds KSampler.seed
 video_wan2.1_fun_camera_v1.1_1.3B: seeds KSampler.seed
 video_wan2.1_fun_camera_v1.1_14B: seeds KSampler.seed
-video_wan21_scail2_character_replacement: seeds SamplerCustom.noise_seed
-video_wan21_scail2_character_replacement_int8: seeds SamplerCustom.noise_seed
+video_wan21_scail2_character_replacement: seeds SamplerCustom.noise_seed; not settable ComfyMathExpression.values.b, ComfyMathExpression.values.c
+video_wan21_scail2_character_replacement_int8: seeds SamplerCustom.noise_seed; not settable ComfyMathExpression.values.b, ComfyMathExpression.values.c
+video_wan2_1_infinitetalk: seeds RandomNoise.noise_seed; not settable Painter.bg_color
 video_wan2_2_14B_flf2v: seeds KSamplerAdvanced.noise_seed
 video_wan2_2_14B_fun_camera: seeds KSamplerAdvanced.noise_seed
 video_wan2_2_14B_fun_control: seeds KSamplerAdvanced.noise_seed
@@ -633,6 +673,7 @@ video_wan2_2_5B_ti2v: seeds KSampler.seed
 video_wan_animate2: seeds SamplerCustom.noise_seed
 video_wan_animate2_distilled: seeds SamplerCustom.noise_seed
 video_wan_ati: seeds KSampler.seed
+video_wan_dancer: seeds RandomNoise.noise_seed, SamplerCustom.noise_seed; not settable CustomCombo.choice, CustomCombo.index, CustomCombo.option1, CustomCombo.option2, CustomCombo.option3, CustomCombo.option4, CustomCombo.option5, CustomCombo.option6, CustomCombo.option7
 video_wan_vace_14B_ref2v: seeds KSampler.seed
 video_wan_vace_14B_t2v: seeds KSampler.seed
 video_wan_vace_14B_v2v: seeds KSampler.seed
