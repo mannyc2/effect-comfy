@@ -10,11 +10,15 @@
  *   transform an effect rather than being called back, so they stay as they are.
  *
  * - `effect-comfy/record-get`: read a record by a key the code does not spell
- *   out with `Record.get`, never `record[key]` followed by `??` or `?.`. On a
- *   plain object, `record[key]` also finds `Object.prototype`'s keys
- *   (`toString`, `constructor`), so a caller's `"toString"` reads a function
- *   where the code expects nothing. A literal key (`inputs["seed"]`, `row[0]`)
- *   is allowed, and so is an index the code computes (`row[i - 1]`,
+ *   out with `Record.get`, never `record[key]` followed by `??`, `||` or `?.`,
+ *   and check such a key with `Record.has` before writing it with `??=` or
+ *   `||=`. On a plain object, `record[key]` also finds `Object.prototype`'s
+ *   keys (`toString`, `constructor`), so a caller's `"toString"` reads a
+ *   function where the code expects nothing, and `??=` keeps that function
+ *   and sets nothing. The rule sees the lookup through a cast or an assertion
+ *   (`(record[key] as T) ?? x`, `record[key]!`) and an optional step before
+ *   the key (`record?.[key]`). A literal key (`inputs["seed"]`, `row[0]`) is
+ *   allowed, and so is an index the code computes (`row[i - 1]`,
  *   `row[row.length]`); without types the rule cannot tell an array read by a
  *   plain variable from a record, so read an array with `Array.get` too.
  *
@@ -110,6 +114,8 @@ interface Node extends AstNode {
   readonly shorthand?: boolean
   readonly operator?: string
   readonly left?: Node
+  // What a cast, an assertion or a chain wraps; an arrow's is whether its body is an expression.
+  readonly expression?: unknown
   readonly optional?: boolean
   readonly expressions?: ReadonlyArray<Node>
   readonly quasis?: ReadonlyArray<Node>
@@ -876,10 +882,34 @@ const isFixedKey = (key: Node | undefined): boolean =>
 const isKeyLookup = (node: Node | undefined): node is Node =>
   node?.type === "MemberExpression" && node.computed === true && !isFixedKey(node.property)
 
+// The nodes that give the value of what they wrap: the casts and assertions of TypeScript, and
+// the chain around `record?.[key]`.
+const wrappers: ReadonlyArray<string> = [
+  "ChainExpression",
+  "TSAsExpression",
+  "TSTypeAssertion",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression"
+]
+
+/** `node` without the casts, assertions and chain around it: `record[key]` for `(record[key] as T)!`. */
+const unwrapped = (node: Node | undefined): Node | undefined =>
+  node !== undefined && Array.contains(wrappers, node.type) && isNode(node.expression)
+    ? unwrapped(node.expression)
+    : node
+
+// The operators that fall back when a lookup finds nothing. A prototype's function is truthy, so
+// `||` keeps it as `??` does, and `??=` and `||=` keep it rather than write the key.
+const fallbacks: ReadonlyArray<string> = ["??", "||"]
+const fallbackAssignments: ReadonlyArray<string> = ["??=", "||="]
+
 const recordGet = {
   meta: {
     type: "problem" as const,
-    docs: { description: "Read a record by a key from data with Record.get, not record[key] with ?? or ?." }
+    docs: {
+      description:
+        "Read a record by a key from data with Record.get, not record[key] with ??, || or ?., and check the key with Record.has before writing it with ??= or ||=."
+    }
   },
   create: (context: Context) => {
     const report = (node: Node) =>
@@ -888,23 +918,39 @@ const recordGet = {
         message:
           "Read this key with Record.get (or Array.get for an array): record[key] also finds Object.prototype's keys, such as toString."
       })
+    const reportAssignment = (node: Node, operator: string) =>
+      context.report({
+        node,
+        message: `Check this key with Record.has before writing it: record[key] ${operator} value also finds Object.prototype's keys, such as toString, and keeps that function instead of setting the key.`
+      })
     return {
       LogicalExpression: (node: AstNode) => {
         const logical = read(node)
-        if (logical?.operator === "??" && isKeyLookup(logical.left)) {
-          report(logical.left)
+        const lookup = unwrapped(logical?.left)
+        if (Array.contains(fallbacks, logical?.operator ?? "") && isKeyLookup(lookup)) {
+          report(lookup)
+        }
+      },
+      AssignmentExpression: (node: AstNode) => {
+        const assignment = read(node)
+        const lookup = unwrapped(assignment?.left)
+        const operator = assignment?.operator ?? ""
+        if (Array.contains(fallbackAssignments, operator) && isKeyLookup(lookup)) {
+          reportAssignment(lookup, operator)
         }
       },
       MemberExpression: (node: AstNode) => {
         const member = read(node)
-        if (member?.optional === true && isKeyLookup(member.object)) {
-          report(member.object)
+        const lookup = unwrapped(member?.object)
+        if (member?.optional === true && isKeyLookup(lookup)) {
+          report(lookup)
         }
       },
       CallExpression: (node: AstNode) => {
         const call = read(node)
-        if (call?.optional === true && isKeyLookup(call.callee)) {
-          report(call.callee)
+        const lookup = unwrapped(call?.callee)
+        if (call?.optional === true && isKeyLookup(lookup)) {
+          report(lookup)
         }
       }
     }

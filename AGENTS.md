@@ -203,9 +203,13 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   one imported from its entry point is. Without types the rule still cannot see every function
   (what another library's call returns, say), so write lambdas whether or not it complains.
   `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
-  `record[key]`, with a key from data, is followed by `??` or `?.`: on a plain object it also
-  finds `Object.prototype`'s keys, so a caller's `"toString"` reads a function. Read an array by a
-  variable index with `Array.get` too; without types the rule cannot tell the two apart.
+  `record[key]`, with a key from data, is followed by `??`, `||` or `?.`, and for a `Record.has`
+  check before it is assigned with `??=` or `||=`: on a plain object it also finds
+  `Object.prototype`'s keys, so a caller's `"toString"` reads a function, and `??=` keeps that
+  function and sets nothing. A cast, a `!` or an optional step before the key (`record?.[key]`)
+  does not hide the lookup. Read an array by a variable index with `Array.get` too; without types
+  the rule cannot tell the two apart. Nor can it see a read stored first and used later
+  (`const value = inputs[name]`), so read any key from data with `Record.get`.
   `effect-comfy/no-invisible-characters` asks for the `\u` escape of any character Unicode calls
   default-ignorable (zero-width and direction-changing characters, fillers such as U+3164,
   variation selectors) typed raw anywhere in the source, so an emoji built with U+FE0F or a

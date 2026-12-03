@@ -362,6 +362,9 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
   ]
 })
 
+// A file of TypeScript, which can wrap a lookup in a cast or an assertion.
+const typescript = "lookup.ts"
+
 tester.run("record-get", plugin.rules["record-get"], {
   valid: [
     'import { Record } from "effect"\nRecord.get(specs, classType)',
@@ -372,16 +375,45 @@ tester.run("record-get", plugin.rules["record-get"], {
     "row[row.length] ?? 0",
     "row[-1] ?? 0",
     "inputs[`seed`] ?? 0",
+    'texts["prompt"] ??= text',
+    "row[0] || fallback",
+    "row?.[0] ?? fallback",
+    { filename: typescript, code: "(row[0] as number | undefined) ?? 0" },
     // A lookup with no fallback or optional step is left to other checks.
     "const value = inputs[name]",
-    "specs[name].outputNode"
+    "specs[name].outputNode",
+    "counts[key] = 1",
+    "counts[key] && count(key)"
   ],
   invalid: [
     { code: "specs[apiNode.class_type]?.outputNode", errors: [{ message: /Record\.get/ }] },
     { code: "workflow[node] ?? {}", errors: [{ message: /Object\.prototype/ }] },
     { code: "handlers[tag]?.(payload)", errors: [{ message: /Record\.get/ }] },
     { code: "texts[`${prefix}.text`] ?? ''", errors: [{ message: /Record\.get/ }] },
-    { code: "index[name]?.[0]", errors: [{ message: /Record\.get/ }] }
+    { code: "index[name]?.[0]", errors: [{ message: /Record\.get/ }] },
+    // A prototype's function is truthy, so `||` keeps it too.
+    { code: "counts[key] || 0", errors: [{ message: /Record\.get/ }] },
+    // An optional step before the key, or a cast or an assertion around the lookup, hides nothing.
+    { code: "counts?.[key] ?? 0", errors: [{ message: /Record\.get/ }] },
+    { code: "counts?.[key] || 0", errors: [{ message: /Record\.get/ }] },
+    { filename: typescript, code: "(counts[key] as number | undefined) ?? 0", errors: [{ message: /Record\.get/ }] },
+    { filename: typescript, code: "(counts[key] satisfies unknown) ?? 0", errors: [{ message: /Record\.get/ }] },
+    { filename: typescript, code: "counts[key]! ?? 0", errors: [{ message: /Record\.get/ }] },
+    { filename: typescript, code: "(<number | undefined>counts[key]) ?? 0", errors: [{ message: /Record\.get/ }] },
+    {
+      filename: typescript,
+      code: "(counts?.[key] as number | undefined)?.toFixed()",
+      errors: [{ message: /Record\.get/ }]
+    },
+    {
+      filename: typescript,
+      code: "(handlers[tag] as Handler | undefined)?.(payload)",
+      errors: [{ message: /Record\.get/ }]
+    },
+    // `??=` and `||=` keep a prototype's function, and set nothing.
+    { code: "texts[keyword] ??= text", errors: [{ message: /Record\.has before writing it.*\?\?=/ }] },
+    { code: "seen[name] ||= true", errors: [{ message: /Record\.has before writing it.*\|\|=/ }] },
+    { filename: typescript, code: "(seen[name] as boolean) ||= true", errors: [{ message: /Record\.has/ }] }
   ]
 })
 
