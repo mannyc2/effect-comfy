@@ -1070,8 +1070,11 @@ const inputImages = (stored: Readonly<Record<string, Uint8Array>>): ReadonlyArra
   const folder = `${pathOf(inputFolder)}/`
   const names = Array.filterMap(Record.keys(stored), (path) => {
     const name = String.slice(folder.length)(path)
-    const extension = String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => name))
-    return String.startsWith(folder)(path) && !String.includes("/")(name) && HashSet.has(imageExtensions, extension)
+    const extension = String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => ""))
+    return String.startsWith(folder)(path) &&
+      !String.includes("/")(name) &&
+      String.includes(".")(name) &&
+      HashSet.has(imageExtensions, extension)
       ? Result.succeed(name)
       : Result.failVoid
   })

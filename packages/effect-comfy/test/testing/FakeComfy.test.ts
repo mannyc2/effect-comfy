@@ -728,6 +728,8 @@ layer(Env, { buildPerTest: true })("FakeComfy node classes and models", (it) => 
           // Not an image, by the text after the last `.`.
           { filename: "notes.txt" },
           { filename: "png.README" },
+          { filename: "png" },
+          { filename: "webp" },
           // Not in the input folder itself.
           { filename: "nested.png", subfolder: "sub" },
           { filename: "elsewhere.png", type: "output" as const }
