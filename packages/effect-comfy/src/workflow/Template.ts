@@ -646,7 +646,7 @@ const resolve = (
           onNone: () => ({}),
           onSome: (node) => node.inputs
         })
-        const value = inputs[target.input]
+        const value = Option.getOrUndefined(Record.get(inputs, target.input))
         return Result.fail(
           Problem.cases.NotSettable.make({
             name,

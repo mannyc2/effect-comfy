@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Bytes, Effect, Record, Schema } from "effect"
+import { Array, Bytes, Effect, Record, Schema } from "effect"
 import { ApiWorkflow } from "./ApiWorkflow.ts"
 
 /**
@@ -61,7 +61,7 @@ export const textChunks = Effect.fnUntraced(function* (
     return yield* new InvalidPng({ message: "This file is not a PNG" })
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const texts: Record<string, string> = {}
+  const texts: Array<readonly [keyword: string, text: string]> = []
   let offset = signature.length
   while (offset + HEADER <= bytes.length) {
     const length = view.getUint32(offset)
@@ -78,13 +78,14 @@ export const textChunks = Effect.fnUntraced(function* (
       const data = bytes.subarray(start, end)
       const separator = data.indexOf(0)
       if (separator > 0) {
-        const keyword = latin1.decode(data.subarray(0, separator))
-        texts[keyword] ??= latin1.decode(data.subarray(separator + 1))
+        texts.push([latin1.decode(data.subarray(0, separator)), latin1.decode(data.subarray(separator + 1))])
       }
     }
     offset = end + CRC
   }
-  return texts
+  // `Record.fromEntries` makes each keyword an own key, so `__proto__` or
+  // `constructor` is read like any other.
+  return Record.fromEntries(Array.dedupeWith(texts, ([a], [b]) => a === b))
 })
 
 const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(ApiWorkflow))

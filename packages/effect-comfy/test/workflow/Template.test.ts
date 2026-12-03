@@ -709,6 +709,31 @@ describe("Template.apply", () => {
     })
   )
 
+  // An input was read from a plain object, so an optional `constructor` the
+  // workflow left out held Object.prototype's function, which failed the
+  // input's check.
+  it.effect("leaves out an optional input named like an Object.prototype key", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({
+        Probe: {
+          name: "Probe",
+          input: {
+            required: { text: ["STRING", {}] },
+            optional: { constructor: ["STRING", {}], toString: ["INT", {}] }
+          },
+          output: []
+        }
+      })
+      const template = yield* Template.make({ "1": { class_type: "Probe", inputs: { text: "a" } } }, all)
+      assert.isUndefined(parameterAt(template, "1.constructor").value)
+      assert.isUndefined(parameterAt(template, "1.toString").value)
+      assert.deepStrictEqual(inputs(yield* Template.apply(template, { "1.constructor": "b" }), "1"), {
+        text: "a",
+        constructor: "b"
+      })
+    })
+  )
+
   // Node 1 titled "2" made "2.value" mean node 1's value as well as node 2's:
   // `apply` found it ambiguous, so node 2's value could not be set, and
   // `valuesFromText` read the text as node 1's integer.
