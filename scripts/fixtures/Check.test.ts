@@ -7,7 +7,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, HashMap, Path, Record, Schema } from "effect"
 import { root, Transcript } from "../../packages/effect-comfy/test/recorded/Recording.ts"
-import { changes, filesIn } from "./Check.ts"
+import { changes, filesIn, RecordingChanged, transcriptChanges } from "./Check.ts"
 
 const TranscriptJson = Schema.fromJsonString(Transcript)
 
@@ -99,6 +99,25 @@ layer(NodeServices.layer)("fixtures:update --check", (it) => {
       const transcript = yield* transcriptIn(files, "success")
       const after = yield* withTranscript(files, { ...transcript, prompts: Record.map(transcript.prompts, () => ({})) })
       assert.deepStrictEqual(yield* changes(files, after), ["transcripts/success.json: other prompts"])
+    })
+  )
+
+  it.effect("finds keys present only in one transcript or with other values", () =>
+    Effect.gen(function* () {
+      const files = yield* recording("0.46.4")
+      const transcript = yield* transcriptIn(files, "success")
+      const withExtra = { ...transcript, extra: "value" }
+      assert.deepStrictEqual(transcriptChanges(transcript, withExtra), ["extra"])
+      assert.deepStrictEqual(transcriptChanges(withExtra, transcript), ["extra"])
+      assert.deepStrictEqual(
+        transcriptChanges(transcript, { ...transcript, description: "other", clientId: "other" }),
+        ["description", "clientId"]
+      )
+      assert.strictEqual(new RecordingChanged({ changes: ["http.json: other bytes"] }).message, "1 file changed")
+      assert.strictEqual(
+        new RecordingChanged({ changes: ["http.json: other bytes", "manifest.json: other bytes"] }).message,
+        "2 files changed"
+      )
     })
   )
 

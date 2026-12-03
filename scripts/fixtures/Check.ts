@@ -36,7 +36,7 @@ export class RecordingChanged extends Schema.TaggedError<RecordingChanged, { rea
   }
 ) {
   override get message() {
-    return `${this.changes.length} files changed`
+    return `${this.changes.length} ${this.changes.length === 1 ? "file" : "files"} changed`
   }
 }
 
@@ -63,10 +63,11 @@ export const filesIn = Effect.fnUntraced(function* (dir: string) {
 // A transcript as it is compared: its messages by their signature.
 const comparable = (transcript: Transcript) => ({ ...transcript, frames: signature(transcript.frames) })
 
-// The keys of a transcript whose values differ from the one it replaced.
-const transcriptChanges = (before: Transcript, after: Transcript): ReadonlyArray<string> => {
+/** The keys of a transcript whose values differ from the one it replaced. */
+export const transcriptChanges = (before: Transcript, after: Transcript): ReadonlyArray<string> => {
   const [old, recorded] = [comparable(before), comparable(after)]
-  return Array.filter(Record.keys(old), (key) => !Equal.equals(old[key], recorded[key]))
+  const keys = Array.dedupe([...Record.keys(old), ...Record.keys(recorded)])
+  return Array.filter(keys, (key) => !Equal.equals(Record.get(old, key), Record.get(recorded, key)))
 }
 
 // How one file of the new recording differs from the one it replaced.
