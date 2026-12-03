@@ -13,14 +13,15 @@
  * A parameter answers to its address, `<nodeId>.<input>` (`"6.text"`), to
  * `<title>.<input>` (`"Positive.text"`) when one node has that title, and to
  * the names its settings give it. Names are matched whole, so titles and
- * inputs may contain dots.
+ * inputs may contain dots. An address always means its own input: a node
+ * titled `2` gives no `2.text` while node 2 has a `text`.
  *
  * Everything here is pure, except that `apply` draws seeds from `Random` when
  * asked to.
  *
  * @since 0.0.0
  */
-import { Array, Brand, Effect, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
+import { Array, Brand, Effect, HashSet, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
 import * as ApiGraph from "./internal/apiGraph.ts"
 import * as Closest from "./internal/closest.ts"
@@ -86,7 +87,8 @@ export type Settings = typeof Settings.Type
  *
  * - `address`: `<node>.<input>`, always unique.
  * - `names`: the other names it answers to: `<title>.<input>` when its node's
- *   title is unique, and the names its settings give it.
+ *   title is unique and that is no input's address, and the names its
+ *   settings give it.
  * - `value`: its value in the workflow (or its settings default), absent when
  *   the workflow leaves an optional input out.
  *
@@ -607,7 +609,16 @@ const resolve = (
   parameters: ReadonlyArray<Parameter>,
   name: string
 ): Result.Result<Parameter, Problem> => {
-  const candidates = Option.getOrElse(Record.get(index, name), () => [])
+  const named = Option.getOrElse(Record.get(index, name), () => [])
+  // An address means its own input, whatever a title makes of it: next to a
+  // node 2, node 1 titled "2" leaves "2.text" to node 2.
+  const candidates = Option.match(
+    Array.findFirst(named, (target) => target.address === name),
+    {
+      onNone: () => named,
+      onSome: (target) => [target]
+    }
+  )
   const [target] = candidates
   if (Predicate.isUndefined(target)) {
     // One name for each parameter near it: the nearest of its names, and on a
@@ -887,7 +898,24 @@ export const make: (
     ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
     ...Array.map(ApiGraph.loops(links.graph), (loop) => Problem.cases.Loop.make({ nodes: loop }))
   ]
-  const found = Array.flatMap(read, ({ parameters }) => parameters)
+  // Every input's address: those the workflow sets, and those of the
+  // optional inputs it leaves out.
+  const addresses = HashSet.fromIterable<string>([
+    ...Array.flatMap(Record.toEntries(nodes), ([node, apiNode]) =>
+      Array.map(Record.keys(apiNode.inputs), (input) => addressOf(node, input))
+    ),
+    ...Array.flatMap(read, ({ parameters }) => Array.map(parameters, (parameter) => parameter.address))
+  ])
+  // A title can make `title.input` another input's address (node 1 titled
+  // "2" next to node 2): the address means that input, so it is no name of
+  // this one.
+  const found = Array.map(
+    Array.flatMap(read, ({ parameters }) => parameters),
+    (parameter): Parameter => ({
+      ...parameter,
+      names: Array.filter(parameter.names, (name) => !HashSet.has(addresses, name))
+    })
+  )
   const index = nameIndex(nodes, found)
   // The inputs uploads will set, by any name `apply` takes, a declared one too.
   const replaced = Array.filterMap(options?.uploading ?? [], (name) => {
@@ -1112,6 +1140,16 @@ export const apply: (
   return withValues(template.workflow, [...seeds, ...set])
 })
 
+// The parameter a name means, as `apply` reads it: the one at that address,
+// or else the only one with that name.
+const meaning = (parameters: ReadonlyArray<Parameter>, name: string): Option.Option<Parameter> => {
+  const atAddress = Array.filter(parameters, (parameter) => parameter.address === name)
+  const meant = Array.isReadonlyArrayNonEmpty(atAddress)
+    ? atAddress
+    : Array.filter(parameters, (parameter) => Array.contains(parameter.names, name))
+  return meant.length === 1 ? Array.head(meant) : Option.none()
+}
+
 /**
  * Reads values typed as text, such as `--set steps=30`, by the type of the
  * input each name means (see `NodeSpec.fromText`). A name that means no
@@ -1139,13 +1177,10 @@ export const valuesFromText = (
   texts: Readonly<Record<string, string>>
 ): Record<string, unknown> =>
   Record.map(texts, (text, name) =>
-    Option.match(
-      Array.findFirst(parameters, (parameter) => parameter.address === name || Array.contains(parameter.names, name)),
-      {
-        onNone: () => text,
-        onSome: (parameter) => NodeSpec.fromText(parameter.spec, text)
-      }
-    )
+    Option.match(meaning(parameters, name), {
+      onNone: () => text,
+      onSome: (parameter) => NodeSpec.fromText(parameter.spec, text)
+    })
   )
 
 const outputNode = (template: Template, name: string): Result.Result<string, Problem> => {

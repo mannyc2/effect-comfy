@@ -222,6 +222,9 @@ can also use:
   hides mistakes).
 - A name from the template's settings, such as `prompt` for `6.text`.
 
+An address always means its own input, as an id names an output node: a node titled `2` gives no
+`2.text` while node 2 has a `text`.
+
 Titles and input names can contain dots (dynamic V3 inputs are named `group.field`), so an
 address is resolved against the workflow, not split by syntax: every split point is tried, and
 exactly one must name a node and one of its inputs.

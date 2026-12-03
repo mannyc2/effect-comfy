@@ -709,6 +709,31 @@ describe("Template.apply", () => {
     })
   )
 
+  // Node 1 titled "2" made "2.value" mean node 1's value as well as node 2's:
+  // `apply` found it ambiguous, so node 2's value could not be set, and
+  // `valuesFromText` read the text as node 1's integer.
+  it.effect("lets an address mean its own input, whatever another node's title makes of it", () =>
+    Effect.gen(function* () {
+      const all = yield* withClasses({
+        PrimitiveInt: primitiveInt,
+        PrimitiveString: { name: "PrimitiveString", input: { required: { value: ["STRING", {}] } }, output: ["STRING"] }
+      })
+      const template = yield* Template.make(
+        {
+          "1": { class_type: "PrimitiveInt", inputs: { value: 7 }, _meta: { title: "2" } },
+          "2": { class_type: "PrimitiveString", inputs: { value: "a cat" } }
+        },
+        all
+      )
+      assert.deepStrictEqual(parameterAt(template, "1.value").names, [])
+      const values = Template.valuesFromText(template.parameters, { "2.value": "007" })
+      assert.deepStrictEqual(values, { "2.value": "007" })
+      const workflow = yield* Template.apply(template, values)
+      assert.deepStrictEqual(inputs(workflow, "1"), { value: 7 })
+      assert.deepStrictEqual(inputs(workflow, "2"), { value: "007" })
+    })
+  )
+
   it.effect("sets an optional input the workflow left out, and requires required ones", () =>
     Effect.gen(function* () {
       const template = yield* make({
