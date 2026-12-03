@@ -164,10 +164,13 @@ How the handlers do it:
 
 - `ComfyConnection` owns one WebSocket (`effect/socket`) per client id, opened on first use. It
   decodes frames with `Schema`, publishes them on a `PubSub`, and reconnects with backoff (100 ms
-  doubling, at most 5 s), publishing `Connected` each time. The `connectTimeout` and `reconnect`
-  options of `ComfyConnection.layer` change both; `checkAfter` and `unreachableAfter` set how a
-  stream following a prompt, and `QueueStatus`, check on ComfyUI (below). The layer dies with
-  `InvalidOption` when either is not longer than zero, or `checkAfter` is not the shorter.
+  doubling, at most 5 s), publishing `Connected` each time. A try fails when the socket does not
+  open, or ComfyUI sends nothing, within `connectTimeout`; a connection that closes within a
+  second counts as a failed try too, so only one that stayed up reconnects at once and starts the
+  backoff over. The `connectTimeout` and `reconnect` options of `ComfyConnection.layer` change
+  both; `checkAfter` and `unreachableAfter` set how a stream following a prompt, and `QueueStatus`,
+  check on ComfyUI (below). The layer dies with `InvalidOption` when any of the three durations is
+  not longer than zero, or `checkAfter` is not shorter than `unreachableAfter`.
   `ComfyConnection.state` streams the socket's state (`Idle`, `Connecting`, `Connected`,
   `Reconnecting`, `GaveUp` when the `reconnect` schedule ends), from a `SubscriptionRef`, and the
   layer runs the `ConnectionHooks` it finds with `Effect.serviceOption` (`onConnect`, and

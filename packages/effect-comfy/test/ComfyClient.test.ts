@@ -105,15 +105,17 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("reconnects at once each time the server closes a socket that was up", () =>
+  it.effect("reconnects at once each time the server closes a socket that was up for a second", () =>
     Effect.gen(function* () {
       const fake = yield* FakeComfy.Fake
       const connection = yield* ComfyConnection.ComfyConnection
       const events = yield* connection.events
       yield* PubSub.take(events)
       yield* PubSub.take(events)
-      // The test clock never moves, so each reconnect happens without a backoff.
+      // The test clock moves only to keep each socket up for a second, so
+      // each reconnect happens without a backoff.
       for (const connects of [2, 3]) {
+        yield* TestClock.adjust("1 second")
         yield* fake.dropSockets
         assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
         yield* PubSub.take(events)
@@ -153,6 +155,8 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       assert.deepStrictEqual(yield* Queue.takeN(states, 2), [cases.Connecting.make({}), cases.Connected.make({})])
       assert.strictEqual(yield* Queue.take(calls), "connect")
 
+      // Up for a second, so the socket is tried again as soon as it closes.
+      yield* TestClock.adjust("1 second")
       MutableRef.set(sockets, false)
       yield* (yield* FakeComfy.Fake).dropSockets
       assert.deepStrictEqual(yield* Queue.take(states), cases.Reconnecting.make({}))
@@ -200,8 +204,36 @@ const refusedSocket: Socket.WebSocketLike = {
   send: () => undefined
 }
 
-// A server that refuses every WebSocket, counting the attempts, and has no REST API.
-const refusingServer = (options: Partial<ComfyConnection.Options>) =>
+// A WebSocket whose handshake is never answered, as when a firewall drops it.
+const unopenedSocket: Socket.WebSocketLike = { ...refusedSocket, readyState: 0 }
+
+// A WebSocket that opens, but nothing is ever said on it: a server that is
+// not ComfyUI, or a proxy that took the socket and lost ComfyUI.
+const silentSocket: Socket.WebSocketLike = { ...refusedSocket, readyState: 1 }
+
+// A WebSocket that opens and answers the client's first message with
+// ComfyUI's status, then closes, as a proxy that cannot keep it does.
+const shortLivedSocket = (): Socket.WebSocketLike => {
+  const listeners = new Map<string, (event: Socket.WebSocketEvent) => void>()
+  return {
+    readyState: 1,
+    addEventListener: (type, listener) => {
+      listeners.set(type, listener)
+    },
+    removeEventListener: (type) => {
+      listeners.delete(type)
+    },
+    close: () => undefined,
+    send: () => {
+      listeners.get("message")?.({ data: '{"type":"status","data":{"status":{"exec_info":{"queue_remaining":0}}}}' })
+      listeners.get("close")?.({ code: 1000 })
+    }
+  }
+}
+
+// A server whose every WebSocket is the one `socket` makes, counting the
+// attempts, with no REST API.
+const socketServer = (socket: () => Socket.WebSocketLike, options: Partial<ComfyConnection.Options>) =>
   Effect.gen(function* () {
     const attempts = MutableRef.make(0)
     const services = yield* Layer.build(
@@ -215,7 +247,7 @@ const refusingServer = (options: Partial<ComfyConnection.Options>) =>
         Layer.provide(
           Layer.succeed(Socket.WebSocketConstructor, () => {
             MutableRef.increment(attempts)
-            return refusedSocket
+            return socket()
           })
         )
       )
@@ -225,6 +257,9 @@ const refusingServer = (options: Partial<ComfyConnection.Options>) =>
       attempts: Effect.sync(() => MutableRef.get(attempts))
     }
   })
+
+// A server that refuses every WebSocket.
+const refusingServer = (options: Partial<ComfyConnection.Options>) => socketServer(() => refusedSocket, options)
 
 // What building a connection with these options dies with, if anything.
 const defectOf = (options: Partial<ComfyConnection.Options>) =>
@@ -292,6 +327,79 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
         invalidOption("checkAfter", '"1 minute"', "shorter than unreachableAfter (30s)")
       )
       assert.isUndefined(yield* defectOf({ checkAfter: "1 second", unreachableAfter: "2 seconds" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses a connect timeout that is not longer than zero", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(
+        yield* defectOf({ connectTimeout: 0 }),
+        invalidOption("connectTimeout", "0", "longer than zero")
+      )
+      assert.deepStrictEqual(
+        yield* defectOf({ connectTimeout: "-5 seconds" }),
+        invalidOption("connectTimeout", '"-5 seconds"', "longer than zero")
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("waits as long as the connect timeout for a socket to open", () =>
+    Effect.gen(function* () {
+      const server = yield* socketServer(() => unopenedSocket, {
+        connectTimeout: "30 seconds",
+        reconnect: Schedule.spaced("1 second")
+      })
+      yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      yield* TestClock.adjust("20 seconds")
+      assert.strictEqual(yield* server.attempts, 1)
+      yield* TestClock.adjust("11500 millis")
+      assert.strictEqual(yield* server.attempts, 2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("tries again when a socket opens but ComfyUI says nothing within the connect timeout", () =>
+    Effect.gen(function* () {
+      const server = yield* socketServer(() => silentSocket, {
+        connectTimeout: "3 seconds",
+        reconnect: Schedule.spaced("1 second")
+      })
+      yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      yield* TestClock.adjust("2500 millis")
+      assert.strictEqual(yield* server.attempts, 1)
+      yield* TestClock.adjust("2 seconds")
+      assert.strictEqual(yield* server.attempts, 2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("tries again on the schedule, not at once, after a socket that closed soon after it connected", () =>
+    Effect.gen(function* () {
+      const server = yield* socketServer(() => shortLivedSocket(), { reconnect: Schedule.spaced("1 second") })
+      const states = yield* Stream.toQueue(server.connection.state, { capacity: "unbounded" })
+      const { cases } = ComfyConnection.ConnectionState
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+      // The socket has closed again by the time `events` looks, so it waits.
+      yield* Effect.forkChild(Effect.scoped(server.connection.events))
+      assert.deepStrictEqual(yield* Queue.takeN(states, 3), [
+        cases.Connecting.make({}),
+        cases.Connected.make({}),
+        cases.Reconnecting.make({})
+      ])
+      yield* TestClock.adjust("500 millis")
+      assert.strictEqual(yield* server.attempts, 1)
+      yield* TestClock.adjust("2 seconds")
+      assert.strictEqual(yield* server.attempts, 3)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails events at once when the reconnect schedule ends, before the connect timeout", () =>
+    Effect.gen(function* () {
+      const server = yield* refusingServer({ connectTimeout: "1 minute", reconnect: Schedule.recurs(2) })
+      const exit = yield* Effect.exit(Effect.scoped(server.connection.events))
+      assert.deepStrictEqual(
+        exit,
+        Exit.fail(new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) }))
+      )
+      assert.strictEqual(yield* server.attempts, 3)
     }).pipe(Effect.scoped)
   )
 })

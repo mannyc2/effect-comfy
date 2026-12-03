@@ -27,6 +27,7 @@
  */
 import {
   Array,
+  Clock,
   Context,
   Duration,
   Effect,
@@ -61,13 +62,21 @@ export interface Options {
   readonly baseUrl: URL
   /** The WebSocket client id. A random one is made when it is left out. */
   readonly clientId?: string | undefined
-  /** How long `events` waits for the WebSocket to connect. Defaults to 10 seconds. */
+  /**
+   * How long `events` waits for the WebSocket to connect, and how long one
+   * try waits for the socket to open, then for ComfyUI's first message,
+   * before it counts as failed. Defaults to 10 seconds; it must be longer
+   * than zero.
+   */
   readonly connectTimeout?: Duration.Input | undefined
   /**
    * When to try the WebSocket again after it fails to connect. Defaults to
    * quickly at first, then about every five seconds, with jitter. A
-   * connection that was up starts the schedule over. When the schedule ends,
-   * the socket stays closed until the next `events` call.
+   * connection that stayed up for a second starts the schedule over, and the
+   * next try comes at once; one that closed sooner counts as a try that
+   * failed, so a server that closes every socket it takes is not tried in a
+   * tight loop. When the schedule ends, the socket stays closed until the
+   * next `events` call, and an `events` call waiting for it fails at once.
    */
   readonly reconnect?: Schedule.Schedule<unknown> | undefined
   /**
@@ -223,6 +232,16 @@ const defaultReconnect = Schedule.min([Schedule.exponential("100 millis"), Sched
   Schedule.jittered
 )
 
+// How long a connection stays up before its close reconnects at once and
+// starts `reconnect` over. One that closes sooner (a proxy that takes the
+// socket, then drops it) counts as a try that failed.
+const healthyUptime = Duration.seconds(1)
+
+// A reading of the monotonic clock, so a change of the wall clock changes no uptime.
+const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
+
+const unreachable = () => Effect.fail(new ComfyRequestError({ reason: new ComfyUnreachable({}) }))
+
 // The defaults of `checkAfter` and `unreachableAfter`. A check is one small
 // GET; half a minute rides out a proxy or tunnel reconnecting.
 const defaultCheckAfter = Duration.seconds(5)
@@ -240,9 +259,10 @@ const positiveDuration = (option: string, input: Duration.Input) =>
   })
 
 /**
- * Dies with `InvalidOption` when `checkAfter` or `unreachableAfter` is not
- * a duration longer than zero, or `checkAfter` is not shorter than
- * `unreachableAfter`. Runs the `ConnectionHooks` in its context, if any.
+ * Dies with `InvalidOption` when `connectTimeout`, `checkAfter` or
+ * `unreachableAfter` is not a duration longer than zero, or `checkAfter` is
+ * not shorter than `unreachableAfter`. Runs the `ConnectionHooks` in its
+ * context, if any.
  *
  * @since 0.0.0
  * @category layers
@@ -253,6 +273,7 @@ export const layer = (
   Layer.effect(
     ComfyConnection,
     Effect.gen(function* () {
+      const connectTimeout = yield* positiveDuration("connectTimeout", options.connectTimeout ?? defaultConnectTimeout)
       const checkAfter = yield* positiveDuration("checkAfter", options.checkAfter ?? defaultCheckAfter)
       const unreachableAfter = yield* positiveDuration(
         "unreachableAfter",
@@ -277,7 +298,7 @@ export const layer = (
         user === undefined
           ? relative
           : HttpClient.mapRequest(relative, (request) => HttpClientRequest.setHeader(request, "comfy-user", user))
-      const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId))
+      const makeSocket = Socket.makeWebSocket(webSocketUrl(options.baseUrl, clientId), { openTimeout: connectTimeout })
       const constructor = yield* Socket.WebSocketConstructor
 
       // Unbounded on purpose: a stream that misses an event can miss how its
@@ -315,47 +336,52 @@ export const layer = (
       const publish = (frames: ReadonlyArray<string | Uint8Array>) =>
         PubSub.publishAll(pubsub, Array.getSomes(Array.map(frames, (frame) => decodeFrame(frame))))
 
-      // Fails when the socket cannot connect; succeeds when a connection
-      // that was up closes.
+      // Fails when the socket cannot connect, or closes soon after it did;
+      // succeeds when a connection that was up for a while closes.
       const connectOnce = Effect.gen(function* () {
         const socket = yield* makeSocket
         const writer = yield* socket.writer
         const reader = yield* socket.reader
         yield* writer.write(featureFlags)
-        // ComfyUI answers a connection with a status message.
-        const first = yield* reader.pull
+        // ComfyUI answers a connection with a status message. A server that
+        // takes the socket and says nothing is waited for as long as the open.
+        const first = yield* Effect.timeout(reader.pull, connectTimeout)
+        const since = yield* now
         yield* up
         yield* PubSub.publish(pubsub, ServerEvent.cases.Connected.make({}))
         yield* publish(first)
-        yield* Effect.forever(Effect.flatMap(reader.pull, (frame) => publish(frame))).pipe(
-          Effect.catch((error) => Effect.logDebug("ComfyUI WebSocket closed; reconnecting", error))
-        )
+        const closed = yield* Effect.flip(Effect.forever(Effect.flatMap(reader.pull, (frame) => publish(frame))))
+        if (Duration.isLessThan(Duration.subtract(yield* now, since), healthyUptime)) {
+          return yield* closed
+        }
+        return yield* Effect.logDebug("ComfyUI WebSocket closed; reconnecting", closed)
       }).pipe(
         Effect.scoped,
         Effect.ensuring(connected.close),
-        Effect.tapError((error) => Effect.logDebug("Could not connect to ComfyUI's WebSocket; retrying", error)),
+        Effect.tapError((error) =>
+          Effect.logDebug("Could not connect to ComfyUI's WebSocket, or it closed at once; retrying", error)
+        ),
         Effect.annotateLogs({ comfyui: base, clientId }),
         Effect.provideService(Socket.WebSocketConstructor, constructor)
       )
 
-      // The socket reconnects for as long as the layer lives. The handle
-      // forgets a fiber that ended, so the next `events` starts a new one.
-      const socketFiber = yield* FiberHandle.make()
+      // The socket reconnects for as long as the layer lives, and its fiber
+      // ends only when the `reconnect` schedule does. The handle forgets a
+      // fiber that ended, so the next `events` starts a new one.
+      const socketFiber = yield* FiberHandle.make<void, never>()
       const keepConnected = Effect.andThen(
         setState(ConnectionState.cases.Connecting.make({})),
         Effect.forever(Effect.retry(connectOnce, options.reconnect ?? defaultReconnect))
-      ).pipe(Effect.tapError(() => setState(ConnectionState.cases.GaveUp.make({}))))
+      ).pipe(Effect.catch(() => setState(ConnectionState.cases.GaveUp.make({}))))
       const start = FiberHandle.run(socketFiber, keepConnected, { onlyIfMissing: true })
 
-      const timeout = options.connectTimeout ?? defaultConnectTimeout
+      // A socket that gave up leaves nothing to wait for.
+      const gaveUp = Effect.andThen(FiberHandle.awaitEmpty(socketFiber), unreachable())
       const events = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(pubsub)
         yield* start
-        yield* connected.await.pipe(
-          Effect.timeoutOrElse({
-            duration: timeout,
-            orElse: () => Effect.fail(new ComfyRequestError({ reason: new ComfyUnreachable({}) }))
-          })
+        yield* Effect.raceFirst(connected.await, gaveUp).pipe(
+          Effect.timeoutOrElse({ duration: connectTimeout, orElse: () => unreachable() })
         )
         return subscription
       })
