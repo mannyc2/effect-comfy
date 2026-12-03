@@ -266,6 +266,71 @@ describe("Prompts.run", () => {
       )
     }).pipe(Effect.scoped)
   )
+
+  it.effect("emits steps in a batch before checking after an earlier Executing(node: null)", () =>
+    Effect.gen(function* () {
+      const comfy = yield* unreadableHistory
+      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed({}) }), {
+        capacity: "unbounded"
+      })
+      const first = yield* Queue.take(events)
+      const promptId = ComfySchema.RunEvent.guards.Queued(first) ? first.promptId : assert.fail("not Queued")
+      const output = { images: [{ filename: "out.png", subfolder: "", type: "output" }] }
+      const failure = { promptId, nodeId: "3", nodeType: "KSampler", exceptionType: "RuntimeError" }
+      // An unattributed `executing` with `node: null` (e.g. an earlier prompt
+      // finishing) arrives in the same batch ahead of our prompt's events.
+      yield* comfy.send([
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId: undefined, node: null }),
+        ComfyEvents.ServerEvent.cases.Executed.make({ promptId, node: "9", output }),
+        ComfyEvents.ServerEvent.cases.ExecutionError.make({ ...failure, message: "out of memory" })
+      ])
+      assert.deepStrictEqual(
+        yield* Queue.take(events),
+        ComfySchema.RunEvent.cases.Executed.make({ promptId, node: "9", output })
+      )
+      assert.deepStrictEqual(
+        yield* Effect.flip(Queue.collect(events)),
+        new ComfyError.RunFailed({ ...failure, message: "out of memory" })
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks the history once per batch even when multiple Executing(node: null) arrive together", () =>
+    Effect.gen(function* () {
+      const historyCalls = yield* Ref.make(0)
+      const comfy = yield* handMade((request, path) =>
+        Effect.gen(function* () {
+          if (request.method === "POST" && path === "/prompt") {
+            const { prompt_id } = yield* Schema.decodeEffect(PostedPrompt)(postedBody(request)).pipe(Effect.orDie)
+            return answer(request, 200, { prompt_id, number: 1 })
+          }
+          if (request.method === "GET" && path === "/queue") {
+            return answer(request, 200, { queue_running: [], queue_pending: [] })
+          }
+          if (request.method === "GET" && String.startsWith("/history/")(path)) {
+            const promptId = decodeURIComponent(String.slice("/history/".length)(path))
+            yield* Ref.update(historyCalls, (count) => count + 1)
+            return answer(request, 200, {
+              [promptId]: { prompt: [1, promptId, {}, {}, []], outputs: {}, status: { status_str: "success" } }
+            })
+          }
+          return yield* Effect.die(`no ${request.method} ${path}`)
+        })
+      )
+      const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed({}) }), {
+        capacity: "unbounded"
+      })
+      const first = yield* Queue.take(events)
+      const promptId = ComfySchema.RunEvent.guards.Queued(first) ? first.promptId : assert.fail("not Queued")
+      yield* comfy.send([
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId: undefined, node: null }),
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId, node: null })
+      ])
+      const rest = yield* Queue.collect(events)
+      assert.deepStrictEqual(rest, [ComfySchema.RunEvent.cases.Succeeded.make({ promptId, outputs: {} })])
+      assert.strictEqual(yield* Ref.get(historyCalls), 1)
+    }).pipe(Effect.scoped)
+  )
 })
 
 // ComfyUI's report on a node whose outputs it left out of a workflow it
@@ -361,6 +426,45 @@ describe("Prompts.queueStatus", () => {
         ])
       }
       assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [{ promptId: queued, number: 0 }] })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("waits checkAfter from the end of a slow GET /queue rather than polling back to back", () =>
+    Effect.gen(function* () {
+      const gates = yield* Queue.unbounded<Deferred.Deferred<void>>()
+      const comfy = yield* handMade((request, path) =>
+        Effect.gen(function* () {
+          if (request.method !== "GET" || path !== "/queue") {
+            return yield* Effect.die(`no ${request.method} ${path}`)
+          }
+          const gate = yield* Deferred.make<void>()
+          yield* Queue.offer(gates, gate)
+          yield* Deferred.await(gate)
+          return answer(request, 200, { queue_running: [], queue_pending: [] })
+        })
+      )
+      const queues = yield* Stream.toQueue(comfy.prompts.queueStatus, { capacity: "unbounded" })
+
+      // Initial GET /queue takes longer than checkAfter (5s).
+      const first = yield* Queue.take(gates)
+      yield* TestClock.adjust("6 seconds")
+      yield* Deferred.succeed(first, undefined)
+      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [] })
+
+      // Next poll waits a full checkAfter (5s) after the initial read completed.
+      yield* TestClock.adjust("4 seconds")
+      assert.strictEqual(yield* Queue.size(gates), 0)
+      yield* TestClock.adjust("1 second")
+      const second = yield* Queue.take(gates)
+
+      // Subsequent slow GET /queue also resets its deadline after completing.
+      yield* TestClock.adjust("6 seconds")
+      yield* Deferred.succeed(second, undefined)
+      yield* TestClock.adjust("4 seconds")
+      assert.strictEqual(yield* Queue.size(gates), 0)
+      yield* TestClock.adjust("1 second")
+      const third = yield* Queue.take(gates)
+      yield* Deferred.succeed(third, undefined)
     }).pipe(Effect.scoped)
   )
 })

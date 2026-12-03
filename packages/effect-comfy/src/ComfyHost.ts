@@ -5,8 +5,10 @@
  * Every call needs `authorization: Bearer <token>`, and a defect reaches the
  * caller as "Internal error" (see `RpcGuards`) and fails only the call it
  * happened in. An `ErrorStatus` reaches the caller without ComfyUI's `body`,
- * which can name ComfyUI's address. Over the WebSocket the header is read
- * from the upgrade request, so a client sends it once, on connect.
+ * which can name ComfyUI's address, and validation `nodeErrors` reach the
+ * caller without Python `traceback` entries, which carry server paths. Over
+ * the WebSocket the header is read from the upgrade request, so a client
+ * sends it once, on connect.
  *
  * A `Run` or `RunTemplate` whose caller's socket closes, or that the host
  * stops as it shuts down, is treated as one whose ComfyUI stopped answering:
@@ -43,7 +45,7 @@ import * as RpcGuards from "./RpcGuards.ts"
  * @since 0.0.0
  * @category groups
  */
-export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.HideDefects).middleware(RpcGuards.BearerToken) {}
+export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.BearerToken).middleware(RpcGuards.HideDefects) {}
 
 /**
  * @since 0.0.0
@@ -52,7 +54,8 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.HideDefects).middle
 export interface Options {
   /**
    * The token every caller must send as `authorization: Bearer <token>`. The
-   * layer dies when it is empty or only whitespace.
+   * layer dies when it is empty, has leading or trailing whitespace, or
+   * contains an ASCII control character.
    */
   readonly token: Redacted.Redacted
   /** Where the WebSocket is served. Defaults to `/rpc`. */
@@ -88,6 +91,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       ComfyHandlers.layer.pipe(
         Layer.provide([
           Layer.succeed(ComfyHttp.KeepErrorBodies, false),
+          Layer.succeed(Prompts.KeepTracebacks, false),
           Layer.succeed(Prompts.CallerGone, (cause) => callerGone(cause))
         ])
       ),
