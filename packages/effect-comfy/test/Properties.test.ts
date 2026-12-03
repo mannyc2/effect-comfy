@@ -101,9 +101,11 @@ const name = Arbitrary.schema(
       "toString",
       "constructor",
       "delete",
+      "delete1",
       "default",
       "Graph",
       "generatedFrom",
+      "generatedFrom1",
       "a b",
       'say "hi"',
       "\\",
@@ -175,7 +177,9 @@ describe("NodeCodegen", () => {
   })
 
   // Planted bug: a key written as plain `__proto__` set the prototype, so the input was lost.
-  // It also found that a class name with a lone surrogate was exported under that name, which no module can load.
+  // It also found that a class name with a lone surrogate was exported under that name, which no module can load,
+  // and, with `delete1` and `generatedFrom1` among the names, that `delete` was given `delete1`, another class's
+  // real name, which the module then exported twice.
   it.effect.prop(
     "writes a module that runs and exports every class with its inputs",
     { specs: nodeClasses },

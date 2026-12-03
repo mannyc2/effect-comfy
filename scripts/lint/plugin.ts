@@ -10,11 +10,15 @@
  *   transform an effect rather than being called back, so they stay as they are.
  *
  * - `effect-comfy/record-get`: read a record by a key the code does not spell
- *   out with `Record.get`, never `record[key]` followed by `??` or `?.`. On a
- *   plain object, `record[key]` also finds `Object.prototype`'s keys
- *   (`toString`, `constructor`), so a caller's `"toString"` reads a function
- *   where the code expects nothing. A literal key (`inputs["seed"]`, `row[0]`)
- *   is allowed, and so is an index the code computes (`row[i - 1]`,
+ *   out with `Record.get`, never `record[key]` followed by `??`, `||` or `?.`,
+ *   and check such a key with `Record.has` before writing it with `??=` or
+ *   `||=`. On a plain object, `record[key]` also finds `Object.prototype`'s
+ *   keys (`toString`, `constructor`), so a caller's `"toString"` reads a
+ *   function where the code expects nothing, and `??=` keeps that function
+ *   and sets nothing. The rule sees the lookup through a cast or an assertion
+ *   (`(record[key] as T) ?? x`, `record[key]!`) and an optional step before
+ *   the key (`record?.[key]`). A literal key (`inputs["seed"]`, `row[0]`) is
+ *   allowed, and so is an index the code computes (`row[i - 1]`,
  *   `row[row.length]`); without types the rule cannot tell an array read by a
  *   plain variable from a record, so read an array with `Array.get` too.
  *
@@ -43,19 +47,29 @@
  * an arrow in the same file, a `const` built by `Effect.fn` or by a call that
  * gives back a function, a call of one of Effect's functions that gives back
  * one, a call of a curried arrow in the same file, a lower-case export of one
- * of Effect's modules, an export of one of this repo's files that is an
- * arrow, an `Effect.fn` or typed as a function (also through a workspace
- * package's entry points, `import { Template } from "effect-comfy/workflow"`,
- * or a barrel imported by its path), and `Number`, `Boolean` and the like.
- * Whether a call of Effect's gives back a function, its overloads in effect's
- * published `.d.ts` say: a dual called data-last (`String.split(",")`,
- * `Array.map(f)`, `Option.getOrElse(f)`), a curried function
- * (`String.replace(a, b)`, `Schema.decodeUnknownSync(s)`). A value built by
- * `Schema.TaggedUnion`, `Schema.toTaggedUnion` or `Data.taggedEnum`, in the
- * same file or exported by one of this repo's files, is known by its members,
- * however deep the chain that reads them: `RunEvent.guards.Started`,
- * `Shape.match({...})`, `Shape.cases.Circle.make`, `Step.$is("Done")`, a
- * tagged enum's constructors.
+ * of Effect's modules (imported from an entry point, `effect/http`, or from
+ * one of its modules, `effect/http/HttpServerRequest`), an export of one of
+ * this repo's files, and `Number`, `Boolean` and the like. Whether a call of
+ * Effect's gives back a function, its overloads in effect's published `.d.ts`
+ * say: a dual called data-last (`String.split(",")`, `Array.map(f)`,
+ * `Option.getOrElse(f)`), a curried function (`String.replace(a, b)`,
+ * `Schema.decodeUnknownSync(s)`).
+ *
+ * An export of one of this repo's files is a function when its file declares
+ * it with `function`, types it as one, writes it out as an arrow, or builds it
+ * with `Effect.fn` or a call of Effect's that gives back a function
+ * (`Schema.decodeUnknownResult(schema)`). The rule reads the file an import
+ * names by its path, a namespace that a barrel imported by its path exports,
+ * or one that a workspace package's entry point exports (`import { Template }
+ * from "effect-comfy/workflow"`), and follows the name through `export { ... }`
+ * lists, with or without `from`, and `export * from`. A file that is not
+ * there tells it nothing. `sources.ts` says how it reads one.
+ *
+ * A value built by `Schema.TaggedUnion`, `Data.taggedEnum`, or a pipe whose
+ * last step is `Schema.toTaggedUnion(tag)`, in the same file or exported by
+ * one of this repo's files, is known by its members, however deep the chain
+ * that reads them: `RunEvent.guards.Started`, `Shape.match({...})`,
+ * `Shape.cases.Circle.make`, `Step.$is("Done")`, a tagged enum's constructors.
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
 import { existsSync, readdirSync, readFileSync } from "node:fs"
@@ -63,7 +77,19 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
 import { invisible } from "../../packages/effect-comfy/src/internal/invisible.ts"
-import { type Module, type Signature, givesFunction, moduleOf } from "./declarations.ts"
+import { type Module, type Signature, givesFunction, moduleOf, signaturesOfType } from "./declarations.ts"
+import {
+  type SourceDeclaration,
+  type SourceImports,
+  type SourceModule,
+  type Tagged,
+  callOf,
+  exportedDeclarationOf,
+  isFunctionExpression,
+  makesTagged,
+  sourceModuleOf,
+  taggedOfInit
+} from "./sources.ts"
 
 /** An ESTree node as oxlint hands it over. */
 interface AstNode {
@@ -91,6 +117,9 @@ interface Node extends AstNode {
   readonly shorthand?: boolean
   readonly operator?: string
   readonly left?: Node
+  readonly right?: Node
+  // What a cast, an assertion or a chain wraps; an arrow's is whether its body is an expression.
+  readonly expression?: unknown
   readonly optional?: boolean
   readonly expressions?: ReadonlyArray<Node>
   readonly quasis?: ReadonlyArray<Node>
@@ -134,6 +163,7 @@ const effectModules: Readonly<Record<string, unknown>> = {
   "effect/crypto": await import("effect/crypto"),
   "effect/encoding": await import("effect/encoding"),
   "effect/http": await import("effect/http"),
+  "effect/process": await import("effect/process"),
   "effect/rpc": await import("effect/rpc"),
   "effect/socket": await import("effect/socket"),
   "effect/testing": await import("effect/testing")
@@ -176,43 +206,33 @@ const moduleAt = (file: string): Module => {
 /**
  * The signatures of what `path` names in the module of `file`: `["String",
  * "split"]` in effect's `index.d.ts` is `split` in `String.d.ts`. Namespaces
- * and aliases are followed to the file that declares the function, a few
- * files deep at most, which also ends a cycle.
+ * and aliases are followed to the file that declares the function, visiting
+ * each file and path at most once and a few files deep at most.
  */
-const signaturesAt = (file: string, path: ReadonlyArray<string>, hops = 0): ReadonlyArray<Signature> => {
-  const [name, ...rest] = path
-  if (name === undefined || hops > 8) {
-    return []
+const signaturesAt = (file: string, path: ReadonlyArray<string>): ReadonlyArray<Signature> => {
+  const visited = new Set<string>()
+  const walk = (at: string, current: ReadonlyArray<string>, hops: number): ReadonlyArray<Signature> => {
+    const [name, ...rest] = current
+    const key = `${at}\0${Array.join(current, "\0")}`
+    if (name === undefined || hops > 8 || visited.has(key)) {
+      return []
+    }
+    visited.add(key)
+    const module = moduleAt(at)
+    // The file's imports spell the `.d.ts` file of a module as its source, `./Parser.ts`.
+    const fileOf = (from: string) => (from === "" ? at : resolve(dirname(at), String.replace(/\.ts$/u, ".d.ts")(from)))
+    return Option.match(Option.fromUndefinedOr(module.declarations.get(name)), {
+      onNone: () => Array.flatMap(module.reexports, (from) => walk(fileOf(from), current, hops + 1)),
+      onSome: (declaration) =>
+        Match.valueTags(declaration, {
+          Function: ({ signatures }) => (Array.isReadonlyArrayEmpty(rest) ? signatures : []),
+          Namespace: ({ from }) => walk(fileOf(from), rest, hops + 1),
+          Alias: (alias) => walk(fileOf(alias.from), [...alias.path, ...rest], hops + 1)
+        })
+    })
   }
-  const module = moduleAt(file)
-  // The file's imports spell the `.d.ts` file of a module as its source, `./Parser.ts`.
-  const fileOf = (from: string) =>
-    from === "" ? file : resolve(dirname(file), String.replace(/\.ts$/u, ".d.ts")(from))
-  return Option.match(Option.fromUndefinedOr(module.declarations.get(name)), {
-    onNone: () => Array.flatMap(module.reexports, (from) => signaturesAt(fileOf(from), path, hops + 1)),
-    onSome: (declaration) =>
-      Match.valueTags(declaration, {
-        Function: ({ signatures }) => (Array.isReadonlyArrayEmpty(rest) ? signatures : []),
-        Namespace: ({ from }) => signaturesAt(fileOf(from), rest, hops + 1),
-        Alias: (alias) => signaturesAt(fileOf(alias.from), [...alias.path, ...rest], hops + 1)
-      })
-  })
+  return walk(file, path, 0)
 }
-
-/** What a value built by `Schema.TaggedUnion` or `Data.taggedEnum` is, which says which of its members are functions. */
-type Tagged = "TaggedUnion" | "TaggedEnum"
-
-/**
- * The Effect functions, by their module and name, that build a `Tagged` value.
- * `Schema.toTaggedUnion(tag)` makes one too, as the last step of a pipe.
- */
-const makesTagged: Readonly<Record<string, Tagged>> = {
-  "Schema.TaggedUnion": "TaggedUnion",
-  "Data.taggedEnum": "TaggedEnum"
-}
-
-// An exported `Tagged` value in one of this repo's files, written as the repo writes one.
-const taggedExport = /^export const (\w+)(?:: [^=\n]+)? = (Schema\.TaggedUnion|Data\.taggedEnum)\b/gmu
 
 const signature = (minArguments: number, maxArguments: number, returnsFunction: boolean): Signature => ({
   minArguments,
@@ -265,14 +285,6 @@ const taggedMemberAt = (tagged: Tagged, path: ReadonlyArray<string>): Option.Opt
     ([, signatures]) => signatures
   )
 
-/** The `Tagged` values one of this repo's files exports, by name. */
-const taggedExportsOf = (file: string): ReadonlyMap<string, Tagged> =>
-  new Map(
-    Array.flatMap(Array.fromIterable(String.matchAll(taggedExport)(readFileSync(file, "utf8"))), ([, name, maker]) =>
-      Option.toArray(Option.map(Record.get(makesTagged, maker ?? ""), (tagged) => [name ?? "", tagged] as const))
-    )
-  )
-
 /** Globals that code passes point-free most often, `Array.map(xs, Number)`. */
 const globalFunctions: ReadonlyArray<string> = [
   "Boolean",
@@ -289,10 +301,6 @@ const globalFunctions: ReadonlyArray<string> = [
   "isFinite"
 ]
 
-// An exported arrow, `Effect.fn` or function, or a `const` typed as a function.
-const functionExport =
-  /^export (?:const (\w+)(?:: (?:<[^>]*>)?\(| = (?:Effect\.fn(?:Untraced)?\b|(?:<[^>]*>)?\(|async\b|function\b)|: [^=]+ = (?:Effect\.fn(?:Untraced)?\b|(?:<[^>]*>)?\())|function\*? ?(\w+))/gm
-
 /** A name that starts lower case: a function or a value, never a class, schema or tag. */
 const isLowerCase = (name: string): boolean => /^[a-z]/.test(name)
 
@@ -304,16 +312,23 @@ const isRepoFile = (from: string): boolean => String.startsWith(".")(from) && St
 const property = (value: unknown, name: string): unknown =>
   Predicate.hasProperty(value, name) ? value[name] : undefined
 
-/** The module of Effect's an import path names by itself: `String` for `effect/String`. */
-const submoduleOf = (from: string): Option.Option<string> =>
-  Option.map(String.match(/^effect\/([A-Z]\w*)$/u)(from), ([, submodule]) => submodule ?? "")
+/**
+ * The module of Effect's an import path names: an entry point, `effect` or
+ * `effect/http`, or one of an entry point's modules, `effect/String` or
+ * `effect/http/HttpServerRequest`.
+ */
+const effectModuleOf = (from: string): unknown =>
+  Option.getOrUndefined(
+    Option.match(String.match(/^(effect(?:\/[a-z]+)?)\/([A-Z]\w*)$/u)(from), {
+      onNone: () => Record.get(effectModules, from),
+      onSome: ([, entry = "", module = ""]) =>
+        Option.map(Record.get(effectModules, entry), (exported) => property(exported, module))
+    })
+  )
 
 /** The value of an export of Effect's: `Effect` for `import { Effect } from "effect"`, `Effect` for `import * as Effect from "effect/Effect"`. */
 const effectExport = (imported: Import): unknown => {
-  const module = Option.match(submoduleOf(imported.from), {
-    onNone: () => effectModules[imported.from],
-    onSome: (submodule) => property(effectModules["effect"], submodule)
-  })
+  const module = effectModuleOf(imported.from)
   return imported.name === "*" ? module : property(module, imported.name)
 }
 
@@ -388,17 +403,50 @@ const chainOf = (
     ? Option.some([node, after] as const)
     : Option.flatMap(memberName(node), (name) => chainOf(node?.object, [name, ...after]))
 
-/** The `export const`s of one of this repo's files that are functions. */
-const functionExportsOf = (file: string): ReadonlySet<string> =>
-  new Set(
-    Array.filter(
-      Array.map(
-        Array.fromIterable(String.matchAll(functionExport)(readFileSync(file, "utf8"))),
-        (match) => match[1] ?? match[2]
-      ),
-      (name) => Predicate.isNotUndefined(name)
+/**
+ * Whether a call of `callee` with `argumentCount` arguments, in a file that
+ * imports `imports`, calls one of Effect's functions that gives back a
+ * function: `Schema.decodeUnknownResult(schema)`, as its overloads declare,
+ * or `Function.dual(2, f)`.
+ */
+const effectCallGivesFunction = (
+  imports: SourceImports,
+  [head = "", ...members]: ReadonlyArray<string>,
+  argumentCount: number
+): boolean =>
+  Option.exists(Option.fromUndefinedOr(imports.get(head)), ([from, name]) => {
+    if (!isEffect(from)) {
+      return false
+    }
+    const path = name === "*" ? members : [name, ...members]
+    const [module = "", exported = ""] = Array.takeRight(qualifiedName([from, path]), 2)
+    return (
+      Option.exists(Record.get(makesFunction, module), (pattern) => pattern.test(exported)) ||
+      Option.exists(effectFileOf(from), (file) => givesFunction(signaturesAt(file, path), argumentCount))
     )
+  })
+
+/**
+ * Whether a declaration of one of this repo's files is a function: declared
+ * with `function`, typed as one, written out as an arrow, or built by
+ * `Effect.fn` or by a call of Effect's that gives back a function, as the
+ * imports of its file name it.
+ */
+const declaresFunction = (declaration: SourceDeclaration, imports: SourceImports): boolean =>
+  declaration.isFunctionDeclaration ||
+  Array.isReadonlyArrayNonEmpty(signaturesOfType(declaration.type)) ||
+  isFunctionExpression(declaration.init) ||
+  /^Effect\.fn(?:Untraced)?\(/u.test(declaration.init) ||
+  Option.exists(callOf(declaration.init), ([callee, argumentCount]) =>
+    effectCallGivesFunction(imports, callee, argumentCount)
   )
+
+/** What a module of this repo's declares when its file is missing: nothing. */
+const emptySource: SourceModule = { declarations: new Map(), exports: new Map(), reexports: [], imports: new Map() }
+
+/** The file that an import path of `file` names, when it is one of this repo's, `./Template.ts`. */
+const repoPathOf = (from: string, file: string): Option.Option<string> =>
+  isRepoFile(from) ? Option.some(resolve(dirname(file), from)) : Option.none()
 
 const isNode = (value: unknown): value is Node => Predicate.hasProperty(value, "type") && Predicate.isString(value.type)
 
@@ -507,13 +555,31 @@ const noPointFree = {
     docs: { description: "Pass callbacks as lambdas, never point-free, and build no function with flow." }
   },
   create: (context: Context) => {
-    // Each repo file is read once per linted file.
-    const exportsByFile = new Map<string, ReadonlySet<string>>()
-    const exportIsFunction = (file: string, name: string): boolean => {
-      const found = exportsByFile.get(file) ?? functionExportsOf(file)
-      exportsByFile.set(file, found)
-      return found.has(name)
+    // Each repo file is read once per linted file, and one that is missing declares nothing.
+    const sources = new Map<string, SourceModule>()
+    const sourceAt = (file: string): SourceModule => {
+      const found = sources.get(file) ?? (existsSync(file) ? sourceModuleOf(readFileSync(file, "utf8")) : emptySource)
+      sources.set(file, found)
+      return found
     }
+
+    /** The declaration that an export of one of this repo's files names, with the imports of the file that holds it. */
+    const exportedAt = (
+      file: string,
+      name: string
+    ): Option.Option<readonly [declaration: SourceDeclaration, imports: SourceImports]> =>
+      Option.map(
+        exportedDeclarationOf(
+          (at) => sourceAt(at),
+          (from, at) => repoPathOf(from, at),
+          file,
+          name
+        ),
+        ([declaration, at]) => [declaration, sourceAt(at).imports] as const
+      )
+
+    const exportIsFunction = (file: string, name: string): boolean =>
+      Option.exists(exportedAt(file, name), ([declaration, imports]) => declaresFunction(declaration, imports))
     const repoExportIsFunction = (from: string, name: string): boolean =>
       exportIsFunction(resolve(dirname(context.filename), from), name)
 
@@ -560,13 +626,9 @@ const noPointFree = {
         Option.map(effectFileOf(from), (file) => [file, path] as const)
       )
 
-    // Each repo file's `Tagged` exports are read once per linted file.
-    const taggedByFile = new Map<string, ReadonlyMap<string, Tagged>>()
-    const taggedExportAt = (file: string, name: string): Option.Option<Tagged> => {
-      const found = taggedByFile.get(file) ?? (existsSync(file) ? taggedExportsOf(file) : new Map())
-      taggedByFile.set(file, found)
-      return Option.fromUndefinedOr(found.get(name))
-    }
+    /** The `Tagged` value that an export of one of this repo's files is. */
+    const taggedExportAt = (file: string, name: string): Option.Option<Tagged> =>
+      Option.flatMap(exportedAt(file, name), ([declaration]) => taggedOfInit(declaration.init))
 
     /** The module and name of the Effect function `call` calls, `Schema.TaggedUnion`. */
     const makerOf = (call: Node | undefined): Option.Option<string> =>
@@ -803,10 +865,46 @@ const isFixedKey = (key: Node | undefined): boolean =>
 const isKeyLookup = (node: Node | undefined): node is Node =>
   node?.type === "MemberExpression" && node.computed === true && !isFixedKey(node.property)
 
+// The nodes that give the value of what they wrap: the casts and assertions of TypeScript, and
+// the chain around `record?.[key]`.
+const wrappers: ReadonlyArray<string> = [
+  "ChainExpression",
+  "TSAsExpression",
+  "TSTypeAssertion",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression"
+]
+
+/** `node` without the casts, assertions and chain around it: `record[key]` for `(record[key] as T)!`. */
+const unwrapped = (node: Node | undefined): Node | undefined =>
+  node !== undefined && Array.contains(wrappers, node.type) && isNode(node.expression)
+    ? unwrapped(node.expression)
+    : node
+
+// The operators that fall back when a lookup finds nothing. A prototype's function is truthy, so
+// `||` keeps it as `??` does, and `??=` and `||=` keep it rather than write the key.
+const fallbacks: ReadonlyArray<string> = ["??", "||"]
+const fallbackAssignments: ReadonlyArray<string> = ["??=", "||="]
+
+/**
+ * The expression that feeds into an outer fallback or optional step: `node`
+ * unwrapped, stepping down the right side of any nested `??` or `||` chain
+ * (`override ?? record[key] ?? 0` parses as `(override ?? record[key]) ?? 0`).
+ */
+const fallbackTarget = (node: Node | undefined): Node | undefined => {
+  const target = unwrapped(node)
+  return target?.type === "LogicalExpression" && Array.contains(fallbacks, target.operator ?? "")
+    ? fallbackTarget(target.right)
+    : target
+}
+
 const recordGet = {
   meta: {
     type: "problem" as const,
-    docs: { description: "Read a record by a key from data with Record.get, not record[key] with ?? or ?." }
+    docs: {
+      description:
+        "Read a record by a key from data with Record.get, not record[key] with ??, || or ?., and check the key with Record.has before writing it with ??= or ||=."
+    }
   },
   create: (context: Context) => {
     const report = (node: Node) =>
@@ -815,23 +913,39 @@ const recordGet = {
         message:
           "Read this key with Record.get (or Array.get for an array): record[key] also finds Object.prototype's keys, such as toString."
       })
+    const reportAssignment = (node: Node, operator: string) =>
+      context.report({
+        node,
+        message: `Check this key with Record.has before writing it: record[key] ${operator} value also finds Object.prototype's keys, such as toString, and keeps that function instead of setting the key.`
+      })
     return {
       LogicalExpression: (node: AstNode) => {
         const logical = read(node)
-        if (logical?.operator === "??" && isKeyLookup(logical.left)) {
-          report(logical.left)
+        const lookup = fallbackTarget(logical?.left)
+        if (Array.contains(fallbacks, logical?.operator ?? "") && isKeyLookup(lookup)) {
+          report(lookup)
+        }
+      },
+      AssignmentExpression: (node: AstNode) => {
+        const assignment = read(node)
+        const lookup = unwrapped(assignment?.left)
+        const operator = assignment?.operator ?? ""
+        if (Array.contains(fallbackAssignments, operator) && isKeyLookup(lookup)) {
+          reportAssignment(lookup, operator)
         }
       },
       MemberExpression: (node: AstNode) => {
         const member = read(node)
-        if (member?.optional === true && isKeyLookup(member.object)) {
-          report(member.object)
+        const lookup = fallbackTarget(member?.object)
+        if (member?.optional === true && isKeyLookup(lookup)) {
+          report(lookup)
         }
       },
       CallExpression: (node: AstNode) => {
         const call = read(node)
-        if (call?.optional === true && isKeyLookup(call.callee)) {
-          report(call.callee)
+        const lookup = fallbackTarget(call?.callee)
+        if (call?.optional === true && isKeyLookup(lookup)) {
+          report(lookup)
         }
       }
     }

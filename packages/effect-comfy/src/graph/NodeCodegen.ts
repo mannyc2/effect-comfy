@@ -14,21 +14,23 @@
  *
  * Choice lists that list server files are typed as any string (`Graph.file`):
  * a list with an upload option, an empty list, or one whose choices look like
- * file names. A class's description and an input's tooltip become doc
- * comments, so an editor shows them on hover; they come from the server
- * the module is generated from. A character of the server's that takes no
- * room on screen (a zero-width or direction-changing character, a filler) is
- * never written raw: a string holds its escape, a doc comment the escape's
- * text, and a name that holds one is quoted or made an identifier without it.
+ * file names, with an extension (`SD1.5/model.safetensors`). A list of folders
+ * cannot be told from a fixed list, and is typed by its choices. A class's
+ * description and an input's tooltip become doc comments, so an editor shows
+ * them on hover; they come from the server the module is generated from. A
+ * character of the server's that takes no room on screen (a zero-width or
+ * direction-changing character, a filler) is never written raw: a string
+ * holds its escape, a doc comment the escape's text, and a name that holds
+ * one is quoted or made an identifier without it.
  *
  * Everything here is pure: `generate` builds its `Codegen.Module` and
  * prints it in one call.
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, pipe, Predicate, Record, Schema, String, Tuple } from "effect"
+import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
-import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
+import { type Choice, InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Writing
@@ -40,9 +42,9 @@ import { InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.t
  */
 export interface Options {
   /** Where the module imports `Graph` from. Defaults to `effect-comfy/graph`. */
-  readonly importFrom?: string
+  readonly importFrom?: string | undefined
   /** The ComfyUI version the definitions came from, from `GET /system_stats`. */
-  readonly comfyui?: string
+  readonly comfyui?: string | undefined
 }
 
 /**
@@ -58,13 +60,14 @@ export interface Generated {
 
 const metadataName = "generatedFrom"
 
-// What Codegen takes as an identifier: Codegen.propertyKey writes a name bare
-// exactly when it is one, so its grammar stays Effect's. `__proto__` is one too,
-// which propertyKey writes as `["__proto__"]` and Module.declare still takes.
-// A name with an invisible character in it (a joiner, a Hangul filler, a
-// variation selector) is one to JavaScript, but is not written bare here.
-const isIdentifier = (name: string): boolean =>
-  !hasInvisible(name) && (name === "__proto__" || Codegen.propertyKey(name) === name)
+// Whether the module declares a class under its own name: an identifier that
+// Codegen does not reserve (`delete` is a keyword) and that is not the
+// metadata's. Codegen answers, in a module of its own, so the grammar and the
+// reserved words stay Effect's. A name with an invisible character in it (a
+// joiner, a Hangul filler, a variation selector) is an identifier to
+// JavaScript, but is not written bare here.
+const keepsName = (name: string): boolean =>
+  !hasInvisible(name) && new Codegen.Module([metadataName]).declare(name).name === name
 
 // The name Module.declare is asked for: it keeps an invisible character that
 // may stand in an identifier, so each becomes `_`, as other characters do.
@@ -128,14 +131,27 @@ const documented = (text: string | undefined, fragment: Fragment): Fragment =>
   )}${fragment}`
 
 // A file name ends in an extension that starts with a letter (`.safetensors`,
-// `.png`), or has a folder in it; sampler and scheduler names do neither.
+// `.png`), in a folder or not; sampler and scheduler names do not. A slash
+// alone says nothing: ComfyUI's own fixed lists hold choices such as
+// `hed/pidi/scribble/ted` and `pro mode / 5s duration / kling-v2-5-turbo`.
 const looksLikeFile = (choice: string | number): boolean =>
-  Predicate.isString(choice) && (/\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice) || /[/\\]/.test(choice))
+  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice)
 
-const isFileList = (combo: Extract<InputSpec, { readonly _tag: "Combo" }>): boolean =>
+type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
+
+const isFileList = (combo: ComboSpec): boolean =>
   combo.upload !== undefined ||
   !Array.isReadonlyArrayNonEmpty(combo.options) ||
   Array.some(combo.options, (choice) => looksLikeFile(choice))
+
+// The choice the editor starts a combo at: its default, unless that is empty
+// (`""` or `0`), which the editor skips for the first choice. A default that is
+// not one of the choices is none: the server refuses a value not in the list,
+// and `Graph.combo` would not compile with it, so `build` asks for a choice.
+const startingChoice = (combo: ComboSpec): Choice | undefined => {
+  const start = Predicate.isTruthy(combo.default) ? combo.default : combo.options[0]
+  return start !== undefined && Array.contains(combo.options, start) ? start : undefined
+}
 
 // A whole number past 2^53 is written as the exact value it holds. The
 // shortest text that reads back as it, which is what `literal` writes, has
@@ -184,6 +200,10 @@ const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: Num
     ])
   )
 
+// A dynamic input that takes no value of its own (`Graph.dynamic`), which can
+// already be left out.
+const takesNothing = (spec: InputSpec): boolean => InputSpec.guards.Dynamic(spec) && spec.options === undefined
+
 // One input, as the `Graph` constructor call that describes it.
 const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
   const fallback = <A>(value: A | undefined) => (slot.forceInput ? undefined : value)
@@ -206,25 +226,45 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
               Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
-            // The editor starts a choice at its default, or else at the first choice.
-            ...optionsArgument([["default", fallback(combo.default ?? combo.options[0])]])
+            ...optionsArgument([["default", fallback(startingChoice(combo))]])
           ]),
-    Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
+    // A DynamicCombo is the dynamic input with options, as `NodeSpec.valueSchema` reads it.
+    Dynamic: ({ type, options }) =>
+      options === undefined
+        ? call(graph, "dynamic", [literal(type)])
+        : call(graph, "dynamicCombo", [
+            `[${Array.join(
+              Array.map(options, (option) => literal(option.key)),
+              ", "
+            )}]`
+          ]),
     Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
   })
-  // A dynamic input can already be left out.
-  return slot.required || InputSpec.guards.Dynamic(slot.spec) ? value : call(graph, "optional", [value])
+  return slot.required || takesNothing(slot.spec) ? value : call(graph, "optional", [value])
 }
 
 const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
 
-// Output names, made unique by adding the slot to a repeated one.
-const outputNames = (spec: NodeSpec): ReadonlyArray<string> =>
-  Array.map(spec.outputs, (output, slot) =>
-    Array.some(Array.take(spec.outputs, slot), (earlier) => outputName(earlier) === outputName(output))
-      ? `${outputName(output)}_${slot}`
-      : outputName(output)
-  )
+// `name` with `_<slot>` added until it is not taken.
+const freeName = (name: string, slot: number, taken: (name: string) => boolean): string =>
+  taken(name) ? freeName(`${name}_${slot}`, slot, taken) : name
+
+// Output names, all different, since `build` hands each output back under its
+// name: the first output with a name keeps it, and a later one gets its slot
+// added (`IMAGE_1`), more than once when another output is called that.
+const outputNames = (spec: NodeSpec): ReadonlyArray<string> => {
+  const own = Array.map(spec.outputs, (output) => outputName(output))
+  return Array.reduce(own, Array.empty<string>(), (given, name, slot) => [
+    ...given,
+    Array.contains(Array.take(own, slot), name)
+      ? freeName(
+          `${name}_${slot}`,
+          slot,
+          (candidate) => Array.contains(own, candidate) || Array.contains(given, candidate)
+        )
+      : name
+  ])
+}
 
 const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
   const outputs = Array.zipWith(
@@ -232,11 +272,15 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
     spec.outputs,
     (name, output) => `[${literal(name)}, ${literal(output.type)}]`
   )
+  // An input in both the required and the optional group is written once, as
+  // the required one, which comes first and is the one ComfyUI reads: an
+  // object literal with a key twice does not compile.
+  const inputs = Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name)
   return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
     property(
       "inputs",
-      block(Array.map(spec.inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
+      block(Array.map(inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
     ),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
@@ -257,13 +301,7 @@ const fingerprint = (text: string): number => {
 
 const hashOf = (text: string): string => String.padStart(8, "0")((fingerprint(text) >>> 0).toString(16))
 
-// The module declares names in this order, each taking the first free one:
-// identifiers first, so a class whose name is one keeps it and a made-up name
-// never takes another class's real one; then by name.
-const declarationOrder = Order.combine(
-  Order.mapInput(Order.Boolean, (spec: NodeSpec) => !isIdentifier(spec.classType)),
-  Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
-)
+const byName = Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 
 const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
 
@@ -273,7 +311,9 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
  * The module is built with Effect's `Codegen.Module`, which gives each class
  * its export name (made an identifier, with a number added when it is taken
  * or reserved) and the `Graph` import its own (`Graph1` when a class takes
- * `Graph`).
+ * `Graph`). A class whose name is an identifier that is not reserved keeps
+ * it, and no other class is given it: `delete`, a keyword, is exported as
+ * `delete2` when another class is called `delete1`.
  *
  * **Example** (Writing the server's node classes as a module)
  *
@@ -299,7 +339,13 @@ export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Opt
   const module = new Codegen.Module()
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
   const metadata = module.declare(metadataName, { exact: true })
-  const nodes = Array.map(Array.sort(Record.values(specs), declarationOrder), (spec) => {
+  // The classes that keep their names are declared first, each by name, so a
+  // name made up for another class (`delete1` for `delete`) is never one a
+  // class really has, which the module would export twice.
+  const [keeping, renaming] = Array.partition(Array.sort(Record.values(specs), byName), (spec) =>
+    keepsName(spec.classType) ? Result.succeed(spec) : Result.fail(spec)
+  )
+  const nodes = Array.map([...keeping, ...renaming], (spec) => {
     const binding = module.declare(declaredName(spec.classType))
     const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
     module.define(binding, [declaration])

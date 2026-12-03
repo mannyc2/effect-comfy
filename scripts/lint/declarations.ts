@@ -41,7 +41,7 @@ type Imports = ReadonlyMap<string, readonly [from: string, name: string]>
  * string is one level deeper than its quotes, so nothing in it is at the top
  * level, and the `>` of `=>` closes nothing.
  */
-const depthsOf = (text: string): Array<number> => {
+export const depthsOf = (text: string): Array<number> => {
   const depths: Array<number> = []
   let depth = 0
   let quote = ""
@@ -92,7 +92,7 @@ const splitTopLevel = (text: string, separator: string): Array<string> => {
 }
 
 /** The index of the bracket that closes the one at `open`. */
-const closing = (text: string, open: number): number => {
+export const closing = (text: string, open: number): number => {
   const depths = depthsOf(text)
   const outside = depths[open] ?? 0
   let i = open + 1
@@ -134,14 +134,44 @@ const signatureOf = (text: string, separator: "=>" | ":"): Option.Option<Signatu
   })
 }
 
+/** The members of an object type's body, separated by `;`, `,` or a line break that is not a continuation. */
+const membersOfObjectType = (body: string): Array<string> => {
+  const depths = depthsOf(body)
+  const parts: Array<string> = []
+  let from = 0
+  for (let i = 0; i <= body.length; i++) {
+    const char = body[i] ?? ""
+    const atEnd = i === body.length
+    const isDelimiter = !atEnd && depths[i] === 0 && (char === ";" || char === ",")
+    const isBreak = !atEnd && depths[i] === 0 && char === "\n"
+    if (!atEnd && !isDelimiter && !isBreak) {
+      continue
+    }
+    const before = String.trim(String.slice(from, i)(body))
+    if (
+      isBreak &&
+      (before === "" ||
+        /(?:[:|&]|=>)$/u.test(before) ||
+        /^(?:[|&?:]|=>)/u.test(String.trimStart(String.slice(i + 1)(body))))
+    ) {
+      continue
+    }
+    if (before !== "") {
+      parts.push(before)
+    }
+    from = i + 1
+  }
+  return parts
+}
+
 /**
  * The signatures of a `const`'s type: an arrow's, the call signatures of an
  * object type, or those of each part of an intersection, `((f) => g) & ((self, f) => b)`.
  */
-const signaturesOfType = (type: string): Array<Signature> =>
+export const signaturesOfType = (type: string): Array<Signature> =>
   Array.flatMap(splitTopLevel(type, "&"), (part) => {
-    if (String.startsWith("{")(part)) {
-      return Array.flatMap(splitTopLevel(String.slice(1, closing(part, 0))(part), ";"), (member) =>
+    if (String.startsWith("{")(part) && closing(part, 0) === part.length - 1) {
+      return Array.flatMap(membersOfObjectType(String.slice(1, -1)(part)), (member) =>
         /^[<(]/u.test(member) ? Option.toArray(signatureOf(member, ":")) : []
       )
     }
@@ -151,11 +181,13 @@ const signaturesOfType = (type: string): Array<Signature> =>
   })
 
 /** The entries of an import or export list, `a, b as c, type D`, each as its name and the name it takes. */
-const entriesOf = (list: string): Array<readonly [name: string, local: string]> =>
+export const entriesOf = (list: string): Array<readonly [name: string, local: string]> =>
   Array.flatMap(splitTopLevel(list, ","), (entry) =>
     Option.toArray(
       Option.map(
-        String.match(/^(?!type )([\w$]+)(?:\s+as\s+([\w$]+))?$/u)(entry),
+        String.match(
+          /^(?!type\s)([$_\p{ID_Start}][$\p{ID_Continue}]*)(?:\s+as\s+([$_\p{ID_Start}][$\p{ID_Continue}]*))?$/u
+        )(entry),
         ([, name = "", local]) => [name, local ?? name] as const
       )
     )

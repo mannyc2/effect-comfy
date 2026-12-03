@@ -59,7 +59,11 @@ const scoreOf = (given: string, candidate: string, limit: number): Option.Option
   if (candidate === given) {
     return Option.some(0)
   }
-  if (Array.some(separators, (separator) => String.endsWith(`${separator}${given}`)(candidate))) {
+  // No text is the end of every text, so it is after no separator.
+  if (
+    String.isNonEmpty(given) &&
+    Array.some(separators, (separator) => String.endsWith(`${separator}${given}`)(candidate))
+  ) {
     return Option.some(1)
   }
   if (Math.abs(candidate.length - given.length) <= limit) {

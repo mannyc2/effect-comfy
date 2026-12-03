@@ -12,6 +12,12 @@ const inputOf = (spec: NodeSpec.NodeSpec | undefined, name: string) =>
     Option.getOrElse(() => assert.fail(`no input ${name}`))
   )
 
+// Whether an integer input has a control widget, and the mode it starts in.
+const control = (name: string, options: object) => {
+  const spec = NodeSpec.inputSlot(name, ["INT", options], true).spec
+  return NodeSpec.InputSpec.guards.Int(spec) ? [spec.control, spec.controlMode] : assert.fail("not an Int")
+}
+
 // How `RpcCli` reads a flag for a finite number field.
 const decodeFlag = Schema.decodeUnknownResult(Schema.toCodecStringTree(Schema.Finite))
 
@@ -74,6 +80,21 @@ describe("NodeSpec", () => {
       assert.isTrue(NodeSpec.InputSpec.guards.Int(steps) && !steps.control)
     })
   )
+
+  // ComfyUI 0.46.4 declares PrimitiveInt's value, SeedNode's seed and one
+  // more with `"fixed"`, and 216 others with `true`.
+  it("reads the mode an integer's control widget starts in, as the editor does", () => {
+    assert.deepStrictEqual(control("value", { control_after_generate: "fixed" }), [true, "fixed"])
+    assert.deepStrictEqual(control("value", { control_after_generate: "increment" }), [true, "increment"])
+    assert.deepStrictEqual(control("seed", { control_after_generate: true }), [true, "randomize"])
+    assert.deepStrictEqual(control("noise_seed", {}), [true, "randomize"])
+    // Other text names the widget, in a group node; its mode is the default.
+    assert.deepStrictEqual(control("value", { control_after_generate: "seed control" }), [true, "randomize"])
+    assert.deepStrictEqual(control("seed", { control_after_generate: false }), [false, undefined])
+    assert.deepStrictEqual(control("seed", { control_after_generate: "" }), [false, undefined])
+    assert.deepStrictEqual(control("value", { control_after_generate: "" }), [false, undefined])
+    assert.deepStrictEqual(control("steps", {}), [false, undefined])
+  })
 
   it.effect("reads both forms of choice lists", () =>
     Effect.gen(function* () {
@@ -233,6 +254,21 @@ describe("NodeSpec", () => {
       assert.deepStrictEqual(ExampleDynamic?.outputs, [{ name: "COMBO", type: "COMBO", isList: false }])
     })
   )
+
+  it("reads each output's name and list flag by its place, past the end of either list or at a null", () => {
+    const spec = NodeSpec.fromDefinition("Split", {
+      name: "Split",
+      input: {},
+      output: ["IMAGE", "INT", ["a", "b"]],
+      output_name: ["images"],
+      output_is_list: [true, null]
+    })
+    assert.deepStrictEqual(spec.outputs, [
+      { name: "images", type: "IMAGE", isList: true },
+      { name: "INT", type: "INT", isList: false },
+      { name: "COMBO", type: "COMBO", isList: false }
+    ])
+  })
 
   it("reads an input of several types as the widget its widgetType names", () => {
     // LTXVEmptyLatentAudio's frame_rate, as ComfyUI 0.46.0 lists it.
