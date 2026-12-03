@@ -1595,8 +1595,12 @@ const baseUrl = Effect.gen(function* () {
     : yield* Effect.die("the fake ComfyUI must listen on TCP")
 })
 
-/** A `ComfyConnection` to the fake. */
-const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url })))
+// A `ComfyConnection` to the fake, through the client that loses requests as
+// the `DropsRequest` and `DropsReply` scenarios say. That client is the
+// connection's own: the caller's `HttpClient`, if any, stays as it is.
+const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url }))).pipe(
+  Layer.provide(FaultyHttpClient)
+)
 
 /**
  * The fake ComfyUI and the host, served by the `HttpServer` the caller
@@ -1634,7 +1638,6 @@ export const layer = HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ t
 }).pipe(
   Layer.provideMerge(Connection),
   Layer.provideMerge(FakeLayer),
-  Layer.provideMerge(FaultyHttpClient),
   Layer.provide(Socket.layerWebSocketConstructorGlobal)
 )
 

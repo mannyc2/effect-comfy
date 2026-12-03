@@ -566,7 +566,8 @@ const statsThrough = (config: Record<string, string>) =>
     return line ?? ""
   }).pipe(Effect.scoped)
 
-layer(Layer.mergeAll(Fake, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
+// `Cli.layer` makes its own client, which calls ComfyUI with `fetch`.
+layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto), {
   buildPerTest: true
 })("Cli.layer", (it) => {
   it.effect("calls ComfyUI at COMFYUI_URL", () =>

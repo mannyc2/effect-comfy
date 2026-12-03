@@ -1,3 +1,4 @@
+import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -15,7 +16,7 @@ import {
   Stream,
   String
 } from "effect"
-import { HttpClientError, HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -179,6 +180,20 @@ const outcome = <E, R>(request: Effect.Effect<{ readonly status: number }, E, R>
       onFailure: () => "dropped"
     })
   )
+
+// The fake on @effect/platform-node's test server, whose `HttpClient` reaches
+// the server by a path.
+const OnTestServer = FakeComfy.layer.pipe(Layer.provideMerge(NodeHttpServer.layerTest))
+
+layer(OnTestServer)("FakeComfy beside the caller's services", (it) => {
+  it.effect("leaves the caller's HttpClient as it is, and keeps the one that loses requests to its connection", () =>
+    Effect.gen(function* () {
+      assert.strictEqual((yield* HttpClient.get("/system_stats")).status, 200)
+      const lost = yield* Effect.flip(postPrompt(scenario("DropsReply")))
+      assert.instanceOf(lost.reason, HttpClientError.TransportError)
+    })
+  )
+})
 
 layer(Env, { buildPerTest: true })("FakeComfy scenarios", (it) => {
   it.effect("ignores the scenario words outside class types: in inputs, titles and other class names", () =>
