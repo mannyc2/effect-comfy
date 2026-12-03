@@ -79,7 +79,8 @@ describe("Template.make", () => {
         "2": {
           class_type: "ImageScaleBy",
           inputs: { image: ["1", 0], upscale_method: "area", scale_by: 2 }
-        }
+        },
+        "3": { class_type: "SaveImage", inputs: { images: ["2", 0], filename_prefix: "big" } }
       })
       const sharpen = parameterAt(template, "2.sharpen")
       assert.isFalse(sharpen.required)
@@ -181,6 +182,30 @@ describe("Template.make", () => {
       assert.strictEqual(
         Template.describeProblem(problems[4] ?? assert.fail("no missing output")),
         "Node 6's image is linked to output 2 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
+      )
+    })
+  )
+
+  // ComfyUI refuses a workflow with no output node ("Prompt has no outputs"),
+  // which `make` passed.
+  it.effect("refuses a workflow with no output node, unless a node it cannot read may be one", () =>
+    Effect.gen(function* () {
+      const scaled = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], upscale_method: "area", scale_by: 2 } }
+      }
+      assert.deepStrictEqual(yield* problemsOf(make(scaled)), [{ _tag: "NoOutputNode" }])
+      assert.deepStrictEqual(yield* problemsOf(make({})), [{ _tag: "NoOutputNode" }])
+      // A node of a class the server does not have, or an entry that is no
+      // node, may be the output node.
+      const unknown = yield* problemsOf(
+        make({ ...scaled, "3": { class_type: "SaveImageWebsocket", inputs: { images: ["2", 0] } } })
+      )
+      assert.deepStrictEqual(unknown, [{ _tag: "UnknownNodeClass", node: "3", classType: "SaveImageWebsocket" }])
+      const malformed = yield* problemsOf(make({ ...scaled, "3": { class_type: "SaveImage", inputs: "images" } }))
+      assert.deepStrictEqual(
+        Array.map(malformed, (problem) => Template.Problem.guards.MalformedNode(problem) && problem.node),
+        ["3"]
       )
     })
   )
@@ -484,6 +509,10 @@ describe("Template.describeProblem", () => {
     UnknownInput: [
       Template.Problem.cases.UnknownInput.make({ node: "5", classType: "EmptyLatentImage", input: "widht" }),
       'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
+    ],
+    NoOutputNode: [
+      Template.Problem.cases.NoOutputNode.make({}),
+      "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep."
     ],
     MalformedLink: [
       Template.Problem.cases.MalformedLink.make({ node: "3", input: "model" }),
@@ -812,7 +841,8 @@ describe("Template.apply", () => {
             required: { text: ["STRING", {}] },
             optional: { constructor: ["STRING", {}], toString: ["INT", {}] }
           },
-          output: []
+          output: [],
+          output_node: true
         }
       })
       const template = yield* Template.make({ "1": { class_type: "Probe", inputs: { text: "a" } } }, all)
@@ -832,12 +862,23 @@ describe("Template.apply", () => {
     Effect.gen(function* () {
       const all = yield* withClasses({
         PrimitiveInt: primitiveInt,
-        PrimitiveString: { name: "PrimitiveString", input: { required: { value: ["STRING", {}] } }, output: ["STRING"] }
+        PrimitiveString: {
+          name: "PrimitiveString",
+          input: { required: { value: ["STRING", {}] } },
+          output: ["STRING"]
+        },
+        PreviewAny: {
+          name: "PreviewAny",
+          input: { required: { source: ["*", {}] } },
+          output: ["STRING"],
+          output_node: true
+        }
       })
       const template = yield* Template.make(
         {
           "1": { class_type: "PrimitiveInt", inputs: { value: 7 }, _meta: { title: "2" } },
-          "2": { class_type: "PrimitiveString", inputs: { value: "a cat" } }
+          "2": { class_type: "PrimitiveString", inputs: { value: "a cat" } },
+          "3": { class_type: "PreviewAny", inputs: { source: ["2", 0] } }
         },
         all
       )
@@ -854,7 +895,8 @@ describe("Template.apply", () => {
     Effect.gen(function* () {
       const template = yield* make({
         "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
-        "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], scale_by: 2 } }
+        "2": { class_type: "ImageScaleBy", inputs: { image: ["1", 0], scale_by: 2 } },
+        "3": { class_type: "SaveImage", inputs: { images: ["2", 0], filename_prefix: "big" } }
       })
       const missing = yield* problemsOf(Template.apply(template, { "2.sharpen": true }))
       assert.deepStrictEqual(missing, [{ _tag: "MissingValue", address: "2.upscale_method" }])

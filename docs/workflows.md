@@ -263,6 +263,8 @@ one pass:
 
 - a node whose `class_type` the server doesn't have (custom node not installed);
 - an input name the class doesn't declare (the silent-drop case);
+- no output node (ComfyUI's `prompt_no_outputs`), once every entry is a node of a known class:
+  until then, the one that isn't may be the output node;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this

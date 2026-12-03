@@ -113,6 +113,7 @@ const brief: (problem: Template.Problem) => string = Template.Problem.match({
   MalformedNode: ({ node }) => `MalformedNode ${node}`,
   UnknownNodeClass: ({ classType }) => `UnknownNodeClass ${classType}`,
   UnknownInput: ({ classType, input }) => `UnknownInput ${classType}.${input}`,
+  NoOutputNode: () => "NoOutputNode",
   MalformedLink: ({ input, node }) => `MalformedLink ${node}.${input}`,
   MissingSource: ({ input, node }) => `MissingSource ${node}.${input}`,
   MissingOutput: ({ input, node }) => `MissingOutput ${node}.${input}`,

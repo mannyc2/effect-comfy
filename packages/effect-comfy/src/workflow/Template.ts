@@ -254,6 +254,10 @@ const MAX_LISTED_CHOICES = 10
  * - `MalformedNode`: a top-level entry is not a node.
  * - `UnknownNodeClass`: the server has no such class (a missing custom node).
  * - `UnknownInput`: the node sets an input its class does not declare.
+ * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
+ *   nothing and refuses the workflow. It is not reported while an entry is
+ *   not a node or a node's class is unknown, since that one may be an
+ *   output node.
  * - `MalformedLink`: an input holds a list that is not a link, the id of a
  *   node and the number of one of its outputs. ComfyUI reads every list as
  *   a link.
@@ -299,6 +303,7 @@ export const Problem = Schema.TaggedUnion({
   MalformedNode: { node: Schema.String, message: Schema.String },
   UnknownNodeClass: { node: Schema.String, classType: Schema.String },
   UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  NoOutputNode: {},
   MalformedLink: { node: Schema.String, input: Schema.String },
   MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
   MissingOutput: {
@@ -423,6 +428,8 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
   UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
   UnknownInput: ({ classType, input, node }) =>
     `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  NoOutputNode: () =>
+    "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
   MalformedLink: ({ input, node }) =>
     `Node ${node}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].`,
   MissingSource: ({ input, node, source }) =>
@@ -892,13 +899,14 @@ export interface MakeOptions {
  * parameters and output nodes.
  *
  * It fails with every problem it finds: entries that are not nodes, classes
- * missing from `specs`, inputs a class does not declare, current values that
- * fail their input's checks (such as a model file the server does not have,
- * or a DynamicCombo key none of its options has), lists that are no link,
- * links to nodes the workflow does not have or to outputs their class does
- * not have, nodes that feed each other in a loop, and settings that name no
- * input, a connected input, or an input another name already means. It does
- * not check that a link's output has the type its input takes.
+ * missing from `specs`, inputs a class does not declare, no output node,
+ * current values that fail their input's checks (such as a model file the
+ * server does not have, or a DynamicCombo key none of its options has),
+ * lists that are no link, links to nodes the workflow does not have or to
+ * outputs their class does not have, nodes that feed each other in a loop,
+ * and settings that name no input, a connected input, or an input another
+ * name already means. It does not check that a link's output has the type
+ * its input takes.
  *
  * A required link left out fails it only when every output node misses one,
  * on itself or on a node it reads from. ComfyUI runs the output nodes that
@@ -1083,9 +1091,16 @@ export const make: (
       ? Result.failVoid
       : Result.flip(check(parameter, parameter.address, parameter.value))
   )
+  // ComfyUI refuses a workflow with no output node. An entry that is no node,
+  // or a node whose class is unknown, may be one.
+  const noOutputNode =
+    Array.isReadonlyArrayEmpty(outputs) &&
+    Array.isReadonlyArrayEmpty(malformed) &&
+    Array.every(Record.values(nodes), (apiNode) => Record.has(specs, apiNode.class_type))
   yield* failIfAny([
     ...malformed,
     ...Array.flatMap(read, ({ problems }) => problems),
+    ...(noOutputNode ? [Problem.cases.NoOutputNode.make({})] : []),
     ...linkProblemsOf(nodes, specs, outputs),
     ...badDeclarations,
     ...conflicts,
