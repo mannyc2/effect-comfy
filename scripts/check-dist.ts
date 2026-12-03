@@ -7,7 +7,9 @@
  * Then:
  *
  * - Each package must hold its `LICENSE` and the files its source maps map
- *   from, and declarations only when it has entry points to import.
+ *   from, declarations only when it has entry points to import, no leftover
+ *   `workspace:` references in its packed `package.json`, and a
+ *   `#!/usr/bin/env node` shebang on each `bin` file.
  * - Node imports every entry point the packages export.
  * - `tsc` type-checks a module that imports every entry point and exports
  *   each value they export, with `skipLibCheck: false` and without the
@@ -36,7 +38,8 @@ const Manifest = Schema.Struct({
   exports: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   bin: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   dependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-  peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String))
+  peerDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  optionalDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String))
 })
 type Manifest = typeof Manifest.Type
 
@@ -145,13 +148,33 @@ const SourceMap = Schema.fromJsonString(
 const sourceMappingUrl = /\/\/# sourceMappingURL=(\S+)\s*$/u
 
 // What keeps an unpacked package from holding what it needs, and nothing it
-// cannot use: its license, the source map each compiled file names and the
-// files each map maps from, and declarations only when it has entry points to
-// import.
+// cannot use: its license, no leftover `workspace:` specs in its manifest,
+// the source map each compiled file names and the files each map maps from,
+// declarations only when it has entry points to import, and a Node shebang on
+// every `bin` file.
 const contentProblems = Effect.fnUntraced(function* (manifest: Manifest, target: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const files = yield* fs.readDirectory(target, { recursive: true })
+  const unpacked = yield* decodeManifest(yield* fs.readFileString(path.join(target, "package.json")))
+  const workspaceDeps = Array.flatMap(
+    [
+      ["dependencies", unpacked.dependencies],
+      ["peerDependencies", unpacked.peerDependencies],
+      ["optionalDependencies", unpacked.optionalDependencies]
+    ] as const,
+    ([section, deps]) =>
+      Array.filterMap(Record.toEntries(deps ?? {}), ([name, spec]) =>
+        String.includes("workspace:")(spec) ? Result.succeed(`${section}.${name} (${spec})`) : Result.failVoid
+      )
+  )
+  const badBins = yield* Effect.forEach(Record.toEntries(unpacked.bin ?? {}), ([bin, file]) =>
+    Effect.map(Effect.option(fs.readFileString(path.join(target, file))), (text) =>
+      Option.exists(text, (content) => String.startsWith("#!/usr/bin/env node\n")(content))
+        ? Option.none()
+        : Option.some(`bin ${bin} (${file}) does not start with #!/usr/bin/env node`)
+    )
+  )
   const lacking = (paths: ReadonlyArray<string>) => Array.dedupe(Array.filter(paths, (p) => !Array.contains(files, p)))
   const compiled = Array.filter(files, (file) => String.endsWith(".js")(file) || String.endsWith(".d.ts")(file))
   const named = yield* Effect.forEach(compiled, (file) =>
@@ -175,30 +198,55 @@ const contentProblems = Effect.fnUntraced(function* (manifest: Manifest, target:
   const unnamed = lacking(Array.getSomes(named))
   const unmapped = lacking(Array.flatten(sources))
   const declarations = Array.filter(files, (file) => String.endsWith(".d.ts")(file))
-  return Array.getSomes([
-    Array.contains(files, "LICENSE") ? Option.none() : Option.some("no LICENSE"),
-    Option.map(
-      Array.head(unnamed),
-      (first) => `${unnamed.length} source maps its files name but it does not hold, such as ${first}`
-    ),
-    Option.map(
-      Array.head(unmapped),
-      (first) => `source maps of ${unmapped.length} files it does not hold, such as ${first}`
-    ),
-    manifest.exports === undefined
-      ? Option.map(
-          Array.head(declarations),
-          (first) => `declarations, such as ${first}, but no entry point to import them from`
-        )
-      : Option.none()
-  ])
+  return [
+    ...Array.getSomes([
+      Array.contains(files, "LICENSE") ? Option.none() : Option.some("no LICENSE"),
+      Option.map(
+        Array.head(workspaceDeps),
+        (first) => `${workspaceDeps.length} unresolved workspace dependencies in package.json, such as ${first}`
+      ),
+      Option.map(
+        Array.head(unnamed),
+        (first) => `${unnamed.length} source maps its files name but it does not hold, such as ${first}`
+      ),
+      Option.map(
+        Array.head(unmapped),
+        (first) => `source maps of ${unmapped.length} files it does not hold, such as ${first}`
+      ),
+      manifest.exports === undefined
+        ? Option.map(
+            Array.head(declarations),
+            (first) => `declarations, such as ${first}, but no entry point to import them from`
+          )
+        : Option.none()
+    ]),
+    ...Array.getSomes(badBins)
+  ]
 })
 
-// Links a dependency the packages do not include to the repo's copy of it.
-const link = Effect.fnUntraced(function* (root: string, modules: string, name: string) {
+// Links a dependency the packages do not include to the repo's copy of it,
+// falling back to a package's own `node_modules` when it is not hoisted to the
+// workspace root.
+const link = Effect.fnUntraced(function* (
+  root: string,
+  packages: ReadonlyArray<Package>,
+  modules: string,
+  name: string
+) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const copy = yield* fs.realPath(path.join(root, "node_modules", name))
+  const candidates = [
+    path.join(root, "node_modules", name),
+    ...Array.filterMap(packages, (pkg) =>
+      Record.has(pkg.manifest.dependencies ?? {}, name) ||
+      Record.has(pkg.manifest.peerDependencies ?? {}, name) ||
+      Record.has(pkg.manifest.optionalDependencies ?? {}, name)
+        ? Result.succeed(path.join(pkg.dir, "node_modules", name))
+        : Result.failVoid
+    )
+  ]
+  const found = yield* Effect.findFirst(candidates, (candidate) => fs.exists(candidate))
+  const copy = yield* fs.realPath(Option.getOrElse(found, () => path.join(root, "node_modules", name)))
   const linked = path.join(modules, name)
   yield* fs.makeDirectory(path.dirname(linked), { recursive: true })
   yield* fs.symlink(copy, linked)
@@ -246,7 +294,7 @@ const main = Effect.gen(function* () {
       )
     )
   )
-  yield* Effect.forEach(dependencies, (name) => link(root, modules, name), { discard: true })
+  yield* Effect.forEach(dependencies, (name) => link(root, packages, modules, name), { discard: true })
   yield* fs.writeFileString(
     path.join(consumer, "package.json"),
     yield* encodeJson({ name: "consumer", private: true, type: "module" })
