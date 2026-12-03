@@ -826,19 +826,20 @@ const makeFolderOf = Effect.fnUntraced(function* (path: string) {
   return true
 })
 
-const unquoteOnce = Option.liftThrowable((text: string) => decodeURIComponent(text))
-
 // ComfyUI's `get_user_data_path`: the user data path in a route parameter,
 // which the client sends as one encoded segment, or ComfyUI's answer when it
 // leaves the user's folder (403), its folder cannot be made (500), or, when
-// asked, it is not there (404).
+// asked, it is not there (404). The router has decoded the parameter once, as
+// aiohttp's `match_info` has, and `userFile` decodes it once more, as
+// `get_request_user_filepath` does.
 const userDataPath = Effect.fnUntraced(function* (name: "file" | "dest", mustExist: boolean) {
   const params = yield* HttpRouter.params
-  const raw = Option.getOrElse(
-    Option.flatMap(Record.get(params, name), (value) => Option.fromUndefinedOr(value)),
-    () => ""
+  const path = userFile(
+    Option.getOrElse(
+      Option.flatMap(Record.get(params, name), (value) => Option.fromUndefinedOr(value)),
+      () => ""
+    )
   )
-  const path = userFile(Option.getOrElse(unquoteOnce(raw), () => raw))
   if (Option.isNone(path)) {
     return Result.fail(empty(403))
   }

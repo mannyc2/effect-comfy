@@ -123,6 +123,11 @@ const view = (query: string) => statusAt(`/view?filename=${query}`)
 
 const listing = (dir: string) => textOf(get(`/userdata?dir=${dir}`))
 
+// Saves a file at a user data path, sent as this encoded segment: what
+// ComfyUI answers, the path it saved at.
+const saveAt = (segment: string) =>
+  answer(execute(HttpClientRequest.post(`/userdata/${segment}`).pipe(HttpClientRequest.bodyText("{}"))))
+
 // What `GET /v2/userdata` lists, a folder marked as one.
 const walked = (query: string) =>
   Effect.flatMap(jsonAt(`/v2/userdata${query}`), (body) =>
@@ -821,6 +826,17 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
         assert.strictEqual(yield* statusAt("/userdata/workflows%2F..%2Fworkflows%2Ftxt2img.json"), 200)
         assert.strictEqual(yield* statusAt("/userdata/workflows%2F..%2F..%2Fother%2Fx.json"), 403)
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("decodes a user data path once more than the router, as ComfyUI does once more than aiohttp", () =>
+    Effect.gen(function* () {
+      // As recorded from ComfyUI: `%2541` is `%41` in `match_info`, then `A`.
+      assert.deepStrictEqual(yield* saveAt("workflows%2Fa%2541.json"), { status: 200, body: "workflows/aA.json" })
+      // `%252541` is `%2541`, then `%41`, which ComfyUI decodes no more.
+      assert.deepStrictEqual(yield* saveAt("workflows%2Fb%252541.json"), { status: 200, body: "workflows/b%41.json" })
+      assert.strictEqual(yield* statusAt("/userdata/workflows%2Fb%252541.json"), 200)
+      assert.strictEqual(yield* statusAt("/userdata/workflows%2FbA.json"), 404)
+    }).pipe(Effect.scoped)
   )
 
   it.effect("lists any user data folder at /v2/userdata, folders first, then by name, as ComfyUI does", () =>
