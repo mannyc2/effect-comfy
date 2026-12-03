@@ -531,19 +531,33 @@ const workflow = Graph.build((graph) => {
   the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
   option, an empty list, or values that look like file names) become `string`, because baking a
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
-  does the former and that is its main weakness. A value input also takes an output of its type,
-  for a value another node computes.
+  does the former and that is its main weakness. A file name is one with an extension
+  (`SD1.5/model.safetensors`); a slash alone is not, since fixed lists hold choices such as
+  `hed/pidi/scribble/ted`. A list of folders (the input subfolders `LoadImageDataSetFromFolder`
+  offers) cannot be told from a fixed list, so it is typed by the folders the server had. A value
+  input also takes an output of its type, for a value another node computes.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph.build`
-  sends the default, as the editor would. A combo's default is its first option unless the server
-  names one. A value shown as a socket (`forceInput`) has no default.
+  sends the default, as the editor would. A default that may be `undefined`
+  (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so
+  the input must be given. A combo's default is the one the server names, or its first option when
+  that is unset or empty (`""`, `0`), as in the editor. A default that is not one of the options is
+  none: the server refuses a value not in the list, so the input must be given. A value shown as a
+  socket (`forceInput`) has no default.
+- **Lists.** A list value (a palette, bounding boxes, a multiselect) is sent as
+  `{ "__value__": [...] }`, as the editor sends it: ComfyUI reads a bare list as a link.
 - **Escape hatch.** `graph.node("Any Class", inputs)` adds a node without generated types and
   returns `.output(slot)`, for a class the generated file doesn't know yet.
-- **Names.** Class names that aren't identifiers (`Image Save|pysssss`), or that clash with
-  another export, are exported under a sanitized name and also by their real name
-  (`Nodes["Image Save|pysssss"]`). Class names are unique in ComfyUI, so a flat namespace is
-  enough. A repeated output name gets its slot (`IMAGE_1`).
+- **Names.** Class names that aren't identifiers (`Image Save|pysssss`), are reserved words
+  (`delete`), or clash with another export, are exported under a sanitized name that no class
+  really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
+  in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`),
+  added again when another output is already called that.
 - **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
-  name, as `"values.value0"`, each a value or an output.
+  name, as `"values.value0"`, each a value or an output, not checked. A DynamicCombo
+  (`Graph.dynamicCombo`) also takes its option under its own name, one of its keys
+  (`format: "png"`), and the inputs that option adds follow as `"format.bit_depth"`. It has no
+  default and takes no output: ComfyUI selects no option for one left out or linked, and then reads
+  none of the inputs under it.
 - **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
   `title` option, or the class's display name, in `_meta.title`, so the result is also a good
   template.

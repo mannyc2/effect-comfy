@@ -10,6 +10,9 @@
  *   `*` takes any), and a node with one output can be passed as that output;
  * - a value input takes its type (`number`, `string`, `boolean`, or one of a
  *   fixed choice list) or an output of that type;
+ * - a DynamicCombo takes one of its options' keys; the inputs an option adds,
+ *   like those of the other dynamic inputs, are given by dotted name and not
+ *   checked;
  * - inputs without a default must be given.
  *
  * Ranges and server files (models, images) are not in the types: they change
@@ -99,7 +102,7 @@ const outputAt = (node: string, slot: number): Output<never> => ({ [OutputTypeId
  *
  * - `type`: ComfyUI's type for it, such as `MODEL`, `IMAGE,MASK`, `INT` or
  *   `COMBO`.
- * - `default`: what `build` sends when it is left out.
+ * - `default`: what `build` sends when it is left out; `undefined` is none.
  * - `min`, `max`, `options`, `upload`, `control`: what the server said, for
  *   reading; `build` does not check them.
  *
@@ -123,13 +126,33 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
 
 /**
  * A V3 dynamic input, such as `COMFY_AUTOGROW_V3`: it expands into dotted
- * inputs (`values.value0`), which are given directly and not checked.
+ * inputs (`values.value0`), which are given directly and not checked, and
+ * takes no value of its own.
  *
  * @since 0.0.0
  * @category models
  */
 export interface Dynamic extends Input<never, true> {
   readonly dynamic: true
+}
+
+/**
+ * A V3 DynamicCombo (`COMFY_DYNAMICCOMBO_V3`), made by `dynamicCombo`: it
+ * takes the key of one of its `options`, and the inputs that option adds
+ * follow as dotted names under it (`format.bit_depth`), given directly and
+ * not checked. The keys keep their literal types, as a combo's choices do.
+ * It takes no output: ComfyUI matches a link against no key, so it would
+ * select no option.
+ *
+ * @since 0.0.2
+ * @category models
+ */
+export interface DynamicCombo<
+  out C extends ReadonlyArray<string> = ReadonlyArray<string>,
+  out Omittable extends boolean = boolean
+> extends Input<C[number], Omittable> {
+  readonly dynamic: true
+  readonly options: C
 }
 
 /**
@@ -149,20 +172,24 @@ export interface Combo<
 }
 
 /**
- * The options of `int` and `float`.
+ * The options of `int` and `float`. Each takes `undefined`, as a value read
+ * from a server's specs may be, and a `default` of `undefined` is none.
  *
  * @since 0.0.0
  * @category models
  */
 export interface NumberOptions {
-  readonly default?: number
-  readonly min?: number
-  readonly max?: number
+  readonly default?: number | undefined
+  readonly min?: number | undefined
+  readonly max?: number | undefined
   /** The editor shows a "control after generate" widget after it, as for a seed. */
-  readonly control?: boolean
+  readonly control?: boolean | undefined
 }
 
-type HasDefault<O> = O extends { readonly default: unknown } ? true : false
+// Whether options give an input a default `build` sends: not when options may
+// be absent, when a branch of a union has no default, or when `default` may be
+// undefined, which `build` leaves out, as it does a value given as undefined.
+type HasDefault<O> = [O] extends [{ readonly default: infer D }] ? (undefined extends D ? false : true) : false
 
 type Takes<T extends string> = "*" extends T ? Output : Output<T>
 
@@ -199,9 +226,9 @@ export const link = <const T extends ReadonlyArray<string>>(...types: T): Input<
  * @since 0.0.0
  * @category inputs
  */
-export const int = <const O extends NumberOptions = NumberOptions>(
-  options?: O
-): Input<number | Output<"INT">, HasDefault<O>> => ({ type: "INT", required: true, ...options })
+export const int = <const O extends NumberOptions | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<number | Output<"INT">, HasDefault<O>> => ({ type: "INT", required: true, ...args[0] })
 
 /**
  * A number.
@@ -217,9 +244,9 @@ export const int = <const O extends NumberOptions = NumberOptions>(
  * @since 0.0.0
  * @category inputs
  */
-export const float = <const O extends NumberOptions = NumberOptions>(
-  options?: O
-): Input<number | Output<"FLOAT">, HasDefault<O>> => ({ type: "FLOAT", required: true, ...options })
+export const float = <const O extends NumberOptions | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<number | Output<"FLOAT">, HasDefault<O>> => ({ type: "FLOAT", required: true, ...args[0] })
 
 /**
  * Text.
@@ -235,9 +262,9 @@ export const float = <const O extends NumberOptions = NumberOptions>(
  * @since 0.0.0
  * @category inputs
  */
-export const string = <const O extends { readonly default?: string } = { readonly default?: string }>(
-  options?: O
-): Input<string | Output<"STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...options })
+export const string = <const O extends { readonly default?: string | undefined } | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<string | Output<"STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...args[0] })
 
 /**
  * `true` or `false`.
@@ -253,9 +280,9 @@ export const string = <const O extends { readonly default?: string } = { readonl
  * @since 0.0.0
  * @category inputs
  */
-export const boolean = <const O extends { readonly default?: boolean } = { readonly default?: boolean }>(
-  options?: O
-): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...options })
+export const boolean = <const O extends { readonly default?: boolean | undefined } | undefined = undefined>(
+  ...args: readonly [] | readonly [options: O]
+): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...args[0] })
 
 /**
  * One of a fixed list of choices, such as sampler names. The choices keep
@@ -290,14 +317,14 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
  */
 export const combo = <
   const C extends ReadonlyArray<Choice>,
-  const O extends { readonly default?: C[number] } = { readonly default?: C[number] }
+  const O extends { readonly default?: C[number] | undefined } | undefined = undefined
 >(
   options: C,
-  settings?: O
+  ...args: readonly [] | readonly [settings: O]
 ): Combo<C, HasDefault<O>> =>
   // `options` last: settings passed as a variable can hold an `options` of
   // their own, which would otherwise replace the list its type promises.
-  ({ type: "COMBO", required: true, ...settings, options })
+  ({ type: "COMBO", required: true, ...args[0], options })
 
 /**
  * A file on the server, such as a model or an input image: a choice whose
@@ -315,14 +342,15 @@ export const combo = <
  * @since 0.0.0
  * @category inputs
  */
-export const file = (options?: { readonly upload?: Upload }): Input<string | Output<"COMBO">, false> => ({
+export const file = (options?: { readonly upload?: Upload | undefined }): Input<string | Output<"COMBO">, false> => ({
   type: "COMBO",
   required: true,
   ...options
 })
 
 /**
- * A V3 dynamic input of `type`.
+ * A V3 dynamic input of `type` that takes no value of its own, only dotted
+ * names under it. A DynamicCombo, which takes an option, is `dynamicCombo`.
  *
  * **Example** (Giving a growing input as dotted names)
  *
@@ -344,6 +372,39 @@ export const file = (options?: { readonly upload?: Upload }): Input<string | Out
  * @category inputs
  */
 export const dynamic = (type: string): Dynamic => ({ type, required: false, dynamic: true })
+
+/**
+ * A V3 DynamicCombo: one of the keys of its options, each of which adds
+ * inputs of its own, given as dotted names under it. It has no default,
+ * though the editor starts at the first key: the option decides which inputs
+ * follow, so `add` asks for it unless it is `optional`.
+ *
+ * **Example** (Choosing a format and giving the inputs it adds)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const SaveImageAdvanced = Graph.node("SaveImageAdvanced", {
+ *   inputs: { images: Graph.link("IMAGE"), format: Graph.dynamicCombo(["png", "exr", "avif"]) },
+ *   outputs: []
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   const photo = graph.node("LoadImage", { image: "cat.png" })
+ *   graph.add(SaveImageAdvanced, { images: photo.output(0), format: "png", "format.bit_depth": "8-bit" })
+ * })
+ *
+ * workflow["2"]?.inputs // => { images: ["1", 0], format: "png", "format.bit_depth": "8-bit" }
+ * ```
+ *
+ * @since 0.0.2
+ * @category inputs
+ */
+export const dynamicCombo = <const C extends ReadonlyArray<string>>(options: C): DynamicCombo<C, false> => ({
+  type: "COMFY_DYNAMICCOMBO_V3",
+  required: true,
+  dynamic: true,
+  options
+})
 
 /**
  * An input whose spec could not be read: it takes anything.
@@ -369,9 +430,9 @@ type Fields<I> = { [K in keyof I as Exclude<K, "required" | typeof InputType>]: 
 
 /**
  * What `optional` makes of an input `I`: one that can be left out, with
- * `required` false and every other field typed as `I` has it. A combo keeps
- * its literal `options`, a dynamic input stays dynamic, and any other kind of
- * input keeps its own fields.
+ * `required` false and every other field typed as `I` has it. A combo or a
+ * DynamicCombo keeps its literal `options`, a dynamic input stays dynamic,
+ * and any other kind of input keeps its own fields.
  *
  * @since 0.0.2
  * @category models
@@ -470,7 +531,7 @@ export interface Node<I extends Inputs = Inputs, O extends Outputs = Outputs> {
  */
 export const node = <const I extends Inputs, const O extends Outputs>(
   classType: string,
-  definition: { readonly title?: string; readonly inputs: I; readonly outputs: O }
+  definition: { readonly title?: string | undefined; readonly inputs: I; readonly outputs: O }
 ): Node<I, O> => ({
   classType,
   title: definition.title ?? classType,
@@ -480,16 +541,21 @@ export const node = <const I extends Inputs, const O extends Outputs>(
 
 type TakesOf<X> = X extends Input<infer A> ? A : never
 
+// How `add` takes an input under its own name: not at all when it takes no
+// value of its own (a dynamic input but a DynamicCombo), optionally when it
+// can be left out, and otherwise always.
 type Given<I extends Inputs, K extends keyof I> = I[K] extends Dynamic
-  ? "dynamic"
+  ? "never"
   : I[K] extends Input<unknown, true>
     ? "omittable"
     : "required"
 
 /**
  * What `add` takes for a node class's inputs: each input by name, the
- * omittable ones optionally, and a dynamic input `values` as any number of
- * `values.<name>` keys.
+ * omittable ones optionally, and the inputs a dynamic input `values` expands
+ * into as any number of `values.<name>` keys. A DynamicCombo `format` takes
+ * both: its option as `format`, and the inputs that option adds as
+ * `format.<name>`.
  *
  * @since 0.0.0
  * @category models
@@ -499,7 +565,7 @@ export type Values<I extends Inputs> = {
 } & {
   readonly [K in keyof I as Given<I, K> extends "omittable" ? K : never]?: TakesOf<I[K]> | undefined
 } & {
-  readonly [K in keyof I as Given<I, K> extends "dynamic" ? `${K & string}.${string}` : never]?: unknown
+  readonly [K in keyof I as I[K] extends { readonly dynamic: true } ? `${K & string}.${string}` : never]?: unknown
 }
 
 type OutputOf<T extends string> = T extends "*" ? Output<never> : Output<T>
@@ -532,7 +598,7 @@ export interface Untyped {
  */
 export interface AddOptions {
   /** The node's `_meta.title`, instead of its class's. */
-  readonly title?: string
+  readonly title?: string | undefined
 }
 
 /**
@@ -553,9 +619,15 @@ export interface Builder {
   readonly node: (classType: string, inputs: Readonly<Record<string, unknown>>, options?: AddOptions) => Untyped
 }
 
-// An output becomes ComfyUI's `[node, slot]` link.
+// An output becomes ComfyUI's `[node, slot]` link. ComfyUI reads any other
+// list as a link too, so a list value is sent as `{ "__value__": [...] }`,
+// which it unwraps, as the editor sends one.
 const toApiValue = (value: unknown): unknown =>
-  isOutput(value) ? [value[OutputTypeId].node, value[OutputTypeId].slot] : value
+  isOutput(value)
+    ? [value[OutputTypeId].node, value[OutputTypeId].slot]
+    : Array.isArray(value)
+      ? { __value__: value }
+      : value
 
 const defaults = (inputs: Inputs): Record<string, unknown> =>
   Record.filterMap(inputs, (input) => ("default" in input ? Result.succeed(input.default) : Result.failVoid))
@@ -563,7 +635,9 @@ const defaults = (inputs: Inputs): Record<string, unknown> =>
 /**
  * Builds an API-format workflow. Nodes get the ids `"1"`, `"2"`, ... in the
  * order they are added. An input left out, or given as `undefined`, gets its
- * default when it has one, as the editor sends its widget's value.
+ * default when it has one, as the editor sends its widget's value. A list
+ * value is sent as `{ "__value__": [...] }`, as the editor sends one, since
+ * ComfyUI reads a bare list as a link.
  *
  * Outputs belong to the workflow they were added to; one passed to another
  * `build` links to whatever node has its id there.
@@ -599,14 +673,15 @@ const defaults = (inputs: Inputs): Record<string, unknown> =>
  * @category constructors
  */
 export const build = (define: (graph: Builder) => void): Record<string, ApiNode> => {
-  let nodes: ReadonlyArray<readonly [string, ApiNode]> = []
+  // Added to in place: a copy per node would make a large workflow quadratic.
+  const nodes: Array<readonly [string, ApiNode]> = []
   const append = (classType: string, inputs: Readonly<Record<string, unknown>>, title: string): string => {
     const id = `${nodes.length + 1}`
     const given = Record.map(
       Record.filter(inputs, (value) => Predicate.isNotUndefined(value)),
       (value) => toApiValue(value)
     )
-    nodes = Array.append(nodes, [id, { class_type: classType, inputs: given, _meta: { title } }])
+    nodes.push([id, { class_type: classType, inputs: given, _meta: { title } }])
     return id
   }
   define({
