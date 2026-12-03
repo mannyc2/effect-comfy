@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { ConfigProvider, Effect, Option } from "effect"
-import { comfyEndpoint, hostEndpoint } from "../src/internal/config.ts"
+import { ConfigProvider, Effect, Option, Redacted } from "effect"
+import { comfyEndpoint, hostEndpoint, hostToken } from "../src/internal/config.ts"
 
 const provider = (config: Record<string, string>) => ConfigProvider.fromUnknown(config)
 
@@ -21,8 +21,36 @@ describe("config", () => {
         const error = yield* Effect.flip(comfyEndpoint.parse(provider({ COMFYUI_URL: typo })))
         assert.include(error.message, "COMFYUI_URL")
       }
-      const host = yield* Effect.flip(hostEndpoint.parse(provider({ COMFY_HOST_URL: "not a url" })))
-      assert.include(host.message, "COMFY_HOST_URL")
+    })
+  )
+
+  it.effect("takes the host as the WebSocket URL serve prints", () =>
+    Effect.gen(function* () {
+      const { host } = yield* hostEndpoint.parse(provider({ COMFY_HOST_URL: "wss://gpu.lan/rpc" }))
+      assert.deepStrictEqual(
+        Option.map(host, (url) => url.href),
+        Option.some("wss://gpu.lan/rpc")
+      )
+      for (const typo of ["not a url", "gpu.lan:8189/rpc", "http://gpu.lan:8189/rpc"]) {
+        const error = yield* Effect.flip(hostEndpoint.parse(provider({ COMFY_HOST_URL: typo })))
+        assert.include(error.message, "COMFY_HOST_URL")
+      }
+    })
+  )
+
+  it.effect("reads an empty COMFY_HOST_TOKEN as unset, and refuses one with whitespace at either end", () =>
+    Effect.gen(function* () {
+      assert.isTrue(Option.isNone(yield* hostToken.parse(provider({ COMFY_HOST_TOKEN: "" }))))
+      const token = yield* hostToken.parse(provider({ COMFY_HOST_TOKEN: "s3cret" }))
+      assert.deepStrictEqual(
+        Option.map(token, (redacted) => Redacted.value(redacted)),
+        Option.some("s3cret")
+      )
+      for (const spaced of ["s3cret ", " s3cret", "s3cret\n", "   "]) {
+        const error = yield* Effect.flip(hostToken.parse(provider({ COMFY_HOST_TOKEN: spaced })))
+        assert.include(error.message, "COMFY_HOST_TOKEN")
+        assert.notInclude(error.message, "s3cret")
+      }
     })
   )
 })

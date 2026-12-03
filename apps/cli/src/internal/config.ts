@@ -11,10 +11,20 @@ const HttpUrl = Schema.URL.check(
   )
 )
 
+// The host's WebSocket, as `comfy serve` prints it.
+const WsUrl = Schema.URL.check(
+  Schema.makeFilter((url) => url.protocol === "ws:" || url.protocol === "wss:" || "must start with ws:// or wss://")
+)
+
+// The `authorization` header that carries the token reaches the host without
+// the whitespace at its end, so a token with whitespace at either end could
+// never be matched.
+const HostToken = Schema.Redacted(Schema.Trimmed)
+
 const comfyUrl = Config.schema(HttpUrl, "COMFYUI_URL").pipe(Config.withDefault(new URL("http://127.0.0.1:8188")))
 
-/** `COMFY_HOST_TOKEN`: the host's token, for both sides. */
-export const hostToken = Config.option(Config.Redacted("COMFY_HOST_TOKEN"))
+/** `COMFY_HOST_TOKEN`: the host's token, for both sides; unset when empty. */
+export const hostToken = Config.option(Config.schema(HostToken, "COMFY_HOST_TOKEN"))
 
 /** ComfyUI, and the user whose saved workflows to use. */
 export const comfyEndpoint = Config.all({
@@ -24,6 +34,6 @@ export const comfyEndpoint = Config.all({
 
 /** The `comfy serve` host the calls go to instead, when one is set, and its token. */
 export const hostEndpoint = Config.all({
-  host: Config.option(Config.URL("COMFY_HOST_URL")),
+  host: Config.option(Config.schema(WsUrl, "COMFY_HOST_URL")),
   token: hostToken
 })

@@ -18,6 +18,7 @@ import {
   Record,
   Redacted,
   Ref,
+  Runtime,
   Schedule,
   Schema,
   Sink,
@@ -27,6 +28,7 @@ import {
 } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient, HttpClient } from "effect/http"
+import { CliError } from "effect/cli"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
@@ -34,7 +36,7 @@ import { FakeComfy, Samples } from "effect-comfy/testing"
 import { NodeCodegen } from "effect-comfy/graph"
 import { ApiWorkflow, EditorWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
-import { missingToken } from "../src/commands/serve.ts"
+import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
 // Node's WebSocket for the host's clients, which send headers.
@@ -291,9 +293,54 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
   it.effect("serve refuses to start without COMFY_HOST_TOKEN, and says how to set one", () =>
     Effect.gen(function* () {
-      const error = yield* comfy(["serve"]).pipe(withConfig({}), Effect.flip)
+      for (const config of [{}, { COMFY_HOST_TOKEN: "" }]) {
+        const error = yield* comfy(["serve"]).pipe(withConfig(config), Effect.flip)
+        assert.instanceOf(error, MissingToken)
+        assert.strictEqual(error[Runtime.errorReported], false)
+      }
+      assert.strictEqual(
+        Array.length(Array.filter(yield* stderrLines, (line) => String.includes(missingToken)(line))),
+        2
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve refuses a token with whitespace at either end, which no caller could send", () =>
+    Effect.gen(function* () {
+      const error = yield* comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen " }), Effect.flip)
       assert.instanceOf(error, Config.ConfigError)
-      assert.deepStrictEqual(yield* stderrLines, [missingToken])
+      assert.include(error.message, "COMFY_HOST_TOKEN")
+      assert.deepStrictEqual(yield* stderrLines, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve takes a port from 1 to 65535", () =>
+    Effect.gen(function* () {
+      for (const port of ["0", "65536", "-1"]) {
+        const error = yield* comfy(["serve", "--port", port]).pipe(
+          withConfig({ COMFY_HOST_TOKEN: "chosen" }),
+          Effect.flip
+        )
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(error.errors))
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve warns when it listens where other machines can connect", () =>
+    Effect.gen(function* () {
+      // The address is only passed on: the server listens on loopback whatever it says.
+      const loopback = Cli.run({
+        version: "0.0.0",
+        server: () => NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
+        client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
+        connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
+      })
+      yield* Effect.forkScoped(
+        loopback(["serve", "--listen", "0.0.0.0"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+      )
+      yield* awaitStderr(/^comfy serve: RPC at/)
+      assert.include(yield* stderrLines, exposed("0.0.0.0"))
     }).pipe(Effect.scoped)
   )
 
@@ -302,6 +349,8 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const fiber = yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" })))
       const line = yield* awaitStderr(/^comfy serve: RPC at/)
       assert.isFalse(String.includes("chosen")(line))
+      // Listening on loopback, it has nothing to warn of.
+      assert.deepStrictEqual(yield* stderrLines, [line])
       const url = String.replace("comfy serve: RPC at ", "")(line)
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)

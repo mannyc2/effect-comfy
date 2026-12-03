@@ -28,9 +28,10 @@
  *
  * - `COMFYUI_URL` (default `http://127.0.0.1:8188`): the ComfyUI server.
  * - `COMFY_HOST_URL`: when set, every command except `serve` talks to this
- *   `comfy serve` host (`ws://host:8189/rpc`) instead of ComfyUI.
- * - `COMFY_HOST_TOKEN`: the host's token, for both sides. `serve` needs it,
- *   and never prints it.
+ *   `comfy serve` host instead of ComfyUI, at the `ws://` or `wss://` URL
+ *   `serve` prints (`ws://host:8189/rpc`).
+ * - `COMFY_HOST_TOKEN`: the host's token, for both sides, with no whitespace
+ *   at either end. `serve` needs it, and never prints it.
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
@@ -181,6 +182,7 @@ export type Failure<E> =
   | E
   | CliError.CliError
   | Config.ConfigError
+  | Serve.MissingToken
   | Cause.IllegalArgumentError
   | PlatformError.PlatformError
   | Schema.SchemaError
