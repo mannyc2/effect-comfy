@@ -117,8 +117,10 @@ export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { r
 /**
  * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is
  * ComfyUI's code (`prompt_outputs_failed_validation`, `missing_node_type`,
- * `invalid_prompt_id`, ...), and `nodeErrors` its per-node report, keyed by
- * node id.
+ * `invalid_prompt_id`, ...), `details` what ComfyUI adds to `message` when it
+ * adds anything (the id of the node whose class is missing, the problems of
+ * the output nodes themselves), and `nodeErrors` its per-node report, keyed
+ * by node id.
  *
  * @since 0.0.0
  * @category errors
@@ -129,6 +131,7 @@ export class PromptValidationError extends Schema.TaggedError<
 >()("PromptValidationError", {
   message: Schema.String,
   errorType: Schema.String,
+  details: Schema.optional(Schema.String),
   nodeErrors: Schema.Record(Schema.String, Schema.Unknown)
 }) {}
 

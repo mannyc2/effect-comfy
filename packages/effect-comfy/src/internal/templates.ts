@@ -2,10 +2,13 @@
  * Loading templates and running them.
  *
  * A template is checked against the node classes it uses, fetched one class
- * at a time from `GET /object_info/{class}` and cached until the socket
- * reconnects, since a restarted server may have other custom nodes or models.
+ * at a time from `GET /object_info/{class}`. A class is kept for a minute, and
+ * not past a reconnect, since a restarted server may have other custom nodes.
+ * A class's choices list files, such as models and input images, which change
+ * while the server runs: a check that finds a choice or a class the kept
+ * classes lack fetches them again and checks once more.
  */
-import { Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Stream, SynchronizedRef } from "effect"
+import { Array, Cache, Context, Duration, Effect, Exit, Layer, Option, Record, Stream, SynchronizedRef } from "effect"
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type * as ComfyRpcs from "../ComfyRpcs.ts"
@@ -53,6 +56,14 @@ const CONCURRENCY = 8
 // More node classes than any server has, so the cache never evicts in use.
 const SPEC_CAPACITY = 4096
 
+// How long a node class is kept, so that a template loaded again soon after
+// lists the same models and images without asking the server.
+const SPEC_TIME_TO_LIVE = Duration.minutes(1)
+
+// The problems a newer copy of the classes may not have: a model downloaded or
+// an image uploaded since the classes were fetched.
+const mayBeNew = Template.Problem.isAnyOf(["UnknownChoice", "UnknownNodeClass"])
+
 /** Needs the connection, for the server's node classes, and the services a run uses. */
 export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | Files | Prompts> = Layer.effect(
   Templates,
@@ -74,25 +85,40 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         ),
       {
         capacity: SPEC_CAPACITY,
-        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? SPEC_TIME_TO_LIVE : Duration.zero)
       }
     )
     // The connection count the cache was filled under. Updated with the
     // invalidation, so no lookup reads the cache while it is being emptied.
     const cachedAt = yield* SynchronizedRef.make(0)
 
-    const specsFor = Effect.fn("Templates.specsFor")(function* (classTypes: ReadonlyArray<string>) {
+    // How `specsFor` reads one class: as kept, or fetched again.
+    type Read = (classType: string) => Effect.Effect<Option.Option<NodeSpec.NodeSpec>, ComfyRequestError>
+
+    const specsFor = Effect.fn("Templates.specsFor")(function* (classTypes: ReadonlyArray<string>, read: Read) {
       // A reconnect may mean a restarted server with other nodes or models.
       const connects = yield* connection.connects
       yield* SynchronizedRef.updateEffect(cachedAt, (filledAt) =>
         filledAt === connects ? Effect.succeed(filledAt) : Effect.as(Cache.invalidateAll(specCache), connects)
       )
       const specs = yield* Effect.all(
-        Record.fromIterableWith(classTypes, (classType) => [classType, Cache.get(specCache, classType)]),
+        Record.fromIterableWith(classTypes, (classType) => [classType, read(classType)]),
         { concurrency: CONCURRENCY }
       )
       return Record.getSomes(specs)
     })
+
+    // Checks with the kept classes, then once more with classes fetched again
+    // when the kept ones lack a choice or a class.
+    const checked = <A>(check: (read: Read) => Effect.Effect<A, LoadError>): Effect.Effect<A, LoadError> =>
+      Effect.catchTag(
+        check((classType) => Cache.get(specCache, classType)),
+        "TemplateInvalid",
+        (invalid) =>
+          Array.some(invalid.problems, (problem) => mayBeNew(problem))
+            ? check((classType) => Cache.refresh(specCache, classType))
+            : Effect.fail(invalid)
+      )
 
     const fetchSource = (source: TemplateSource) =>
       TemplateSource.match(source, {
@@ -101,17 +127,17 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
         Gallery: ({ module, name }) => files.readGallery(name, module)
       })
 
-    const load = Effect.fn("Templates.load")(function* (
-      source: TemplateSource,
+    const make = Effect.fnUntraced(function* (
+      workflow: typeof Wire.AnyWorkflow.Type,
       settings: Template.Settings | undefined,
-      options?: Template.MakeOptions
+      options: Template.MakeOptions | undefined,
+      read: Read
     ): Effect.fn.Return<Template.Template, LoadError> {
-      const workflow = yield* fetchSource(source)
       if (!EditorWorkflow.isEditorFormat(workflow)) {
-        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow)), settings, options)
+        return yield* Template.make(workflow, yield* specsFor(Template.classTypes(workflow), read), settings, options)
       }
       const editor = yield* EditorWorkflow.decode(workflow)
-      const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
+      const specs = yield* specsFor(EditorWorkflow.classTypes(editor), read)
       const converted = yield* EditorWorkflow.toApi(editor, specs).pipe(
         Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes)
       )
@@ -119,19 +145,34 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
       return yield* Template.make(converted, specs, own, options)
     })
 
+    const load = Effect.fn("Templates.load")(function* (
+      source: TemplateSource,
+      settings: Template.Settings | undefined,
+      options?: Template.MakeOptions
+    ): Effect.fn.Return<Template.Template, LoadError> {
+      const workflow = yield* fetchSource(source)
+      return yield* checked((read) => make(workflow, settings, options, read))
+    })
+
     const run = (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const uploads = payload.uploads ?? {}
-          // An input given a file need not hold one the server has: the
-          // workflow may come from a server that had another image.
-          const template = yield* load(payload.source, payload.settings, { uploading: Record.keys(uploads) })
           const params = payload.params ?? {}
-          const outputs =
-            payload.outputs === undefined ? undefined : yield* Template.outputNodes(template, payload.outputs)
-          // Check every value before any file reaches the server, with the
-          // given file names standing in for the names the server will choose.
-          yield* Template.apply(template, params, { uploaded: Record.map(uploads, (upload) => upload.filename) })
+          const source = yield* fetchSource(payload.source)
+          const { template, outputs } = yield* checked(
+            Effect.fnUntraced(function* (read: Read) {
+              // An input given a file need not hold one the server has: the
+              // workflow may come from a server that had another image.
+              const made = yield* make(source, payload.settings, { uploading: Record.keys(uploads) }, read)
+              const nodes =
+                payload.outputs === undefined ? undefined : yield* Template.outputNodes(made, payload.outputs)
+              // Check every value before any file reaches the server, with the
+              // given file names standing in for the names the server will choose.
+              yield* Template.apply(made, params, { uploaded: Record.map(uploads, (upload) => upload.filename) })
+              return { template: made, outputs: nodes }
+            })
+          )
           // Made only when the workflow is queued: a retry whose prompt
           // ComfyUI already has uploads nothing again.
           const workflow = Effect.gen(function* () {

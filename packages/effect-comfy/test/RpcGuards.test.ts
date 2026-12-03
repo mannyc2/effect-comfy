@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Layer, Redacted } from "effect"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { RpcGuards } from "../src/index.ts"
 import { authorization, Env, guardedClient } from "./ComfyRpcEnv.ts"
@@ -16,6 +16,22 @@ layer(Env, { buildPerTest: true })("RpcGuards", (it) => {
       assert.instanceOf(wrong, RpcGuards.Unauthorized)
       const stats = yield* comfy("GetSystemStats", undefined, { headers: authorization })
       assert.strictEqual(stats.system.os, "posix")
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.empty)("RpcGuards.layerBearerToken", (it) => {
+  // A call's own headers are not trimmed as HTTP trims a header line, so
+  // `authorization: "Bearer "` would match an empty token.
+  it.effect("refuses a token that is empty or only whitespace, which any caller could send", () =>
+    Effect.gen(function* () {
+      for (const token of ["", " \t"]) {
+        const exit = yield* Effect.exit(Layer.build(RpcGuards.layerBearerToken(Redacted.make(token))))
+        assert.isTrue(
+          Exit.isFailure(exit) && Cause.isIllegalArgumentError(Cause.squash(exit.cause)),
+          `the token "${token}" was taken`
+        )
+      }
     }).pipe(Effect.scoped)
   )
 })

@@ -4,8 +4,10 @@
  * - `BearerToken` checks the `authorization: Bearer <token>` header of every
  *   call and fails with `Unauthorized` otherwise. The CLI and MCP adapters send
  *   that header through their `headers` option (MCP forwards the agent's by
- *   default), and the in-process client (`ComfyClient.layerFromConnection`) runs the same
- *   middleware, so no caller goes around it.
+ *   default). A client made in process for a group with the middleware, as
+ *   `RpcTest.makeClient` makes one, runs it too. `ComfyClient.layerFromConnection`
+ *   calls `ComfyRpcs` without it: it serves the program that holds the
+ *   connection, which needs no token.
  * - `HideDefects` keeps defect messages off the wire: it logs a defect with
  *   its full cause on the server and sends the caller "Internal error". Effect
  *   RPC otherwise encodes a defect's name and message for the client, and a
@@ -20,7 +22,7 @@
  *
  * @since 0.0.0
  */
-import { Cause, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Cause, Effect, Layer, Option, Redacted, Schema, String } from "effect"
 import { Digest, Mac } from "effect/crypto"
 import { Headers } from "effect/http"
 import { RpcMiddleware } from "effect/rpc"
@@ -49,7 +51,8 @@ export class BearerToken extends RpcMiddleware.Service<BearerToken>()("effect-co
 const utf8 = new TextEncoder()
 
 /**
- * Accepts calls that carry `token`.
+ * Accepts calls that carry `token`. Dies with an `IllegalArgumentError` when
+ * `token` is empty or only whitespace, which any caller could send.
  *
  * The header and the expected value are compared as SHA-256 digests, which
  * always have the same length, in time that does not depend on where they
@@ -62,6 +65,11 @@ export const layerBearerToken = (token: Redacted.Redacted): Layer.Layer<BearerTo
   Layer.effect(
     BearerToken,
     Effect.gen(function* () {
+      if (String.isEmpty(String.trim(Redacted.value(token)))) {
+        return yield* Effect.die(
+          new Cause.IllegalArgumentError("The bearer token is empty, so any caller could send it")
+        )
+      }
       const { digest } = yield* Digest.Digest
       const sha256 = (text: string) => digest(Digest.sha256, utf8.encode(text))
       const expected = yield* sha256(`Bearer ${Redacted.value(token)}`)
