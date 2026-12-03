@@ -147,6 +147,16 @@ describe("Graph.combo", () => {
   })
 })
 
+describe("Graph.int", () => {
+  it("sends nothing for a default given as undefined, which is no default", () => {
+    const Seeded = Graph.node("Seeded", { inputs: { seed: Graph.int({ default: undefined }) }, outputs: [] })
+    const workflow = Graph.build((graph) => {
+      graph.add(Seeded, { seed: 7 })
+    })
+    assert.deepStrictEqual(workflow["1"]?.inputs, { seed: 7 })
+  })
+})
+
 describe("Graph.optional", () => {
   it("keeps a combo's choices and default", () => {
     assert.deepStrictEqual(Graph.optional(Graph.combo(["default", "cpu"], { default: "default" })), {
@@ -175,6 +185,34 @@ export const typeErrors = () =>
     graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale: 2 })
     // @ts-expect-error a number does not go where text goes
     graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: 1 })
+  })
+
+// A class made from values that may be missing, as code reading a server's
+// specs makes one: under exactOptionalPropertyTypes an optional option still
+// takes undefined, as Effect's do.
+const fromSpecs = (title: string | undefined, seed: number | undefined, upload: "image" | undefined) =>
+  Graph.node("FromSpecs", {
+    title,
+    inputs: {
+      seed: Graph.int({ default: seed, min: undefined, max: undefined, control: undefined }),
+      cfg: Graph.float({ default: undefined }),
+      text: Graph.string({ default: undefined }),
+      flag: Graph.boolean({ default: undefined }),
+      method: Graph.combo(["a", "b"], { default: undefined }),
+      image: Graph.file({ upload }),
+      steps: Graph.int({ default: 20 })
+    },
+    outputs: []
+  })
+
+// Never run: each line is checked by the compiler.
+export const undefinedOptions = (title: string | undefined) =>
+  Graph.build((graph) => {
+    const FromSpecs = fromSpecs(title, undefined, undefined)
+    // A default that may be undefined is none, as `build` sends nothing for it, so each input must be given.
+    // @ts-expect-error seed, cfg, text, flag and method may have no default
+    graph.add(FromSpecs, { image: "cat.png" }, { title })
+    graph.add(FromSpecs, { seed: 1, cfg: 1, text: "", flag: true, method: "a", image: "cat.png" }, { title })
   })
 
 const Device = Graph.node("Device", {

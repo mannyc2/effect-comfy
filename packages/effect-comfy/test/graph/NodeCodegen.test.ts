@@ -69,6 +69,11 @@ const declarationOf = (source: string, classType: string) =>
     () => ""
   )
 
+// Never run: checked by the compiler. Options that may be missing are given
+// as they are, under exactOptionalPropertyTypes, as Effect's options take them.
+export const missingOptions = (comfyui: string | undefined, module: string | undefined) =>
+  NodeCodegen.generate({}, { comfyui, importFrom: module })
+
 describe("NodeCodegen", () => {
   it.effect("wrote fixtures/nodes.ts, which the Graph tests use, from fixtures/objectInfo.ts", () =>
     Effect.gen(function* () {

@@ -99,7 +99,7 @@ const outputAt = (node: string, slot: number): Output<never> => ({ [OutputTypeId
  *
  * - `type`: ComfyUI's type for it, such as `MODEL`, `IMAGE,MASK`, `INT` or
  *   `COMBO`.
- * - `default`: what `build` sends when it is left out.
+ * - `default`: what `build` sends when it is left out; `undefined` is none.
  * - `min`, `max`, `options`, `upload`, `control`: what the server said, for
  *   reading; `build` does not check them.
  *
@@ -149,20 +149,24 @@ export interface Combo<
 }
 
 /**
- * The options of `int` and `float`.
+ * The options of `int` and `float`. Each takes `undefined`, as a value read
+ * from a server's specs may be, and a `default` of `undefined` is none.
  *
  * @since 0.0.0
  * @category models
  */
 export interface NumberOptions {
-  readonly default?: number
-  readonly min?: number
-  readonly max?: number
+  readonly default?: number | undefined
+  readonly min?: number | undefined
+  readonly max?: number | undefined
   /** The editor shows a "control after generate" widget after it, as for a seed. */
-  readonly control?: boolean
+  readonly control?: boolean | undefined
 }
 
-type HasDefault<O> = O extends { readonly default: unknown } ? true : false
+// Whether options give an input a default `build` sends: not when `default`
+// may be undefined, which `build` leaves out, as it does a value given as
+// undefined.
+type HasDefault<O> = O extends { readonly default: infer D } ? (undefined extends D ? false : true) : false
 
 type Takes<T extends string> = "*" extends T ? Output : Output<T>
 
@@ -235,7 +239,9 @@ export const float = <const O extends NumberOptions = NumberOptions>(
  * @since 0.0.0
  * @category inputs
  */
-export const string = <const O extends { readonly default?: string } = { readonly default?: string }>(
+export const string = <
+  const O extends { readonly default?: string | undefined } = { readonly default?: string | undefined }
+>(
   options?: O
 ): Input<string | Output<"STRING">, HasDefault<O>> => ({ type: "STRING", required: true, ...options })
 
@@ -253,7 +259,9 @@ export const string = <const O extends { readonly default?: string } = { readonl
  * @since 0.0.0
  * @category inputs
  */
-export const boolean = <const O extends { readonly default?: boolean } = { readonly default?: boolean }>(
+export const boolean = <
+  const O extends { readonly default?: boolean | undefined } = { readonly default?: boolean | undefined }
+>(
   options?: O
 ): Input<boolean | Output<"BOOLEAN">, HasDefault<O>> => ({ type: "BOOLEAN", required: true, ...options })
 
@@ -290,7 +298,7 @@ export const boolean = <const O extends { readonly default?: boolean } = { reado
  */
 export const combo = <
   const C extends ReadonlyArray<Choice>,
-  const O extends { readonly default?: C[number] } = { readonly default?: C[number] }
+  const O extends { readonly default?: C[number] | undefined } = { readonly default?: C[number] | undefined }
 >(
   options: C,
   settings?: O
@@ -315,7 +323,7 @@ export const combo = <
  * @since 0.0.0
  * @category inputs
  */
-export const file = (options?: { readonly upload?: Upload }): Input<string | Output<"COMBO">, false> => ({
+export const file = (options?: { readonly upload?: Upload | undefined }): Input<string | Output<"COMBO">, false> => ({
   type: "COMBO",
   required: true,
   ...options
@@ -470,7 +478,7 @@ export interface Node<I extends Inputs = Inputs, O extends Outputs = Outputs> {
  */
 export const node = <const I extends Inputs, const O extends Outputs>(
   classType: string,
-  definition: { readonly title?: string; readonly inputs: I; readonly outputs: O }
+  definition: { readonly title?: string | undefined; readonly inputs: I; readonly outputs: O }
 ): Node<I, O> => ({
   classType,
   title: definition.title ?? classType,
@@ -532,7 +540,7 @@ export interface Untyped {
  */
 export interface AddOptions {
   /** The node's `_meta.title`, instead of its class's. */
-  readonly title?: string
+  readonly title?: string | undefined
 }
 
 /**

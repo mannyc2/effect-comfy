@@ -40,9 +40,9 @@ import { type Choice, InputSpec, type InputSlot, type NodeSpec } from "../workfl
  */
 export interface Options {
   /** Where the module imports `Graph` from. Defaults to `effect-comfy/graph`. */
-  readonly importFrom?: string
+  readonly importFrom?: string | undefined
   /** The ComfyUI version the definitions came from, from `GET /system_stats`. */
-  readonly comfyui?: string
+  readonly comfyui?: string | undefined
 }
 
 /**
