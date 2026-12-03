@@ -21,6 +21,12 @@ const accepts = (spec: NodeSpec.InputSpec, value: unknown) =>
     onSome: (schema) => Schema.is(schema)(value)
   })
 
+// The kind of file a choice list with these options uploads.
+const uploadWith = (options: Readonly<Record<string, unknown>>) => {
+  const spec = NodeSpec.inputSlot("file", ["COMBO", { options: ["a"], ...options }], true).spec
+  return NodeSpec.InputSpec.guards.Combo(spec) ? spec.upload : undefined
+}
+
 const decoded = (spec: NodeSpec.InputSpec, value: unknown) =>
   Option.flatMap(NodeSpec.valueSchema(spec), (schema) => Schema.decodeUnknownOption(schema)(value))
 
@@ -78,6 +84,16 @@ describe("NodeSpec", () => {
       assert.isTrue(NodeSpec.InputSpec.guards.Combo(image) && image.upload === "image")
     })
   )
+
+  it("reads which kind of file a choice list uploads, a 3D model's file_upload too", () => {
+    assert.strictEqual(uploadWith({ image_upload: true }), "image")
+    assert.strictEqual(uploadWith({ animated_image_upload: true }), "image")
+    assert.strictEqual(uploadWith({ video_upload: true }), "video")
+    assert.strictEqual(uploadWith({ audio_upload: true }), "audio")
+    // Load3D's model_file, as ComfyUI 0.46.4 declares it.
+    assert.strictEqual(uploadWith({ multiselect: false, file_upload: true }), "model")
+    assert.strictEqual(uploadWith({ image_upload: false }), undefined)
+  })
 
   it.effect("reads links, union types, any, and dynamic inputs", () =>
     Effect.gen(function* () {

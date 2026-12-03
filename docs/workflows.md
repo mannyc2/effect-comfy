@@ -160,7 +160,7 @@ export type InputSpec =
   | {
       readonly _tag: "Combo"
       readonly options: ReadonlyArray<string | number>
-      readonly upload?: "image" | "video" | "audio"
+      readonly upload?: "image" | "video" | "audio" | "model" // "model": a 3D model, `file_upload`
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
@@ -569,7 +569,8 @@ It needs `NodeSpec`s for every class in the file, and:
    `input_order` order (required, then optional). `widgets_values` follows that order, with extra
    entries the prompt never contains: one after an `INT` or `FLOAT` with `control_after_generate`
    (and after an `INT` named `seed` or `noise_seed`), two after a combo with
-   `control_after_generate`, and an `upload` button value after an upload combo (so LoadImage
+   `control_after_generate`, and an `upload` button value after the required inputs when one of
+   them is a combo that uploads an image or a video, or is an `audio` that uploads audio (so LoadImage
    saves `["cat.png", "image"]`). Use `widgets_values_named` when present. A `widgets_values`
    object is read by name too, as VideoHelperSuite's nodes save theirs, unless it holds only a
    list's indices and their `length` (a widget can be called `length`). An input of a type

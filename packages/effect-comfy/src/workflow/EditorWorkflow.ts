@@ -1141,8 +1141,16 @@ const extrasAfter = (spec: NodeSpec.InputSpec): ReadonlyArray<Entry> =>
     Opaque: () => none
   })
 
-const uploads = (slot: NodeSpec.InputSlot) =>
-  NodeSpec.InputSpec.guards.Combo(slot.spec) && slot.spec.upload !== undefined
+// The editor adds an `upload` button to a class with a required choice list
+// that uploads an image or a video (Comfy.UploadImage), or a required `audio`
+// that uploads audio (Comfy.UploadAudio). A 3D model's buttons are Load3D's
+// own.
+const addsUploadButton = (slot: NodeSpec.InputSlot): boolean =>
+  slot.required &&
+  NodeSpec.InputSpec.guards.Combo(slot.spec) &&
+  (slot.spec.upload === "image" ||
+    slot.spec.upload === "video" ||
+    (slot.spec.upload === "audio" && slot.name === "audio"))
 
 // What the editor starts a widget at: its default, or else the first choice,
 // the minimum, or the type's empty value.
@@ -1202,7 +1210,7 @@ const widgetLayout = (spec: NodeSpec.NodeSpec, saved: Saved): ReadonlyArray<Entr
     saved,
     0
   )
-  const button = Array.some(spec.inputs, (slot) => uploads(slot)) ? one : none
+  const button = Array.some(spec.inputs, (slot) => addsUploadButton(slot)) ? one : none
   const optional = widgetEntries(
     Array.filter(spec.inputs, (slot) => !slot.required),
     saved,

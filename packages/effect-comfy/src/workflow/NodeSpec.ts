@@ -96,12 +96,14 @@ export type Choice = typeof Choice.Type
 
 /**
  * Which kind of file a choice input can upload, from the editor's
- * `image_upload`, `video_upload` and `audio_upload` options.
+ * `image_upload` (and `animated_image_upload`), `video_upload`,
+ * `audio_upload` and `file_upload` options. `model` is a 3D model, as
+ * ComfyUI's `UploadType.model` names `file_upload`.
  *
  * @since 0.0.0
  * @category models
  */
-export const Upload = Schema.Literals(["image", "video", "audio"])
+export const Upload = Schema.Literals(["image", "video", "audio", "model"])
 
 /**
  * @since 0.0.0
@@ -264,6 +266,7 @@ const RawOptions = Schema.Struct({
   video_upload: NullAsMissing(Schema.Boolean),
   animated_image_upload: NullAsMissing(Schema.Boolean),
   audio_upload: NullAsMissing(Schema.Boolean),
+  file_upload: NullAsMissing(Schema.Boolean),
   tooltip: NullAsMissing(Schema.String),
   widgetType: NullAsMissing(Schema.String),
   multiselect: NullAsMissing(Schema.Boolean),
@@ -332,11 +335,20 @@ const dynamicTypes: ReadonlyArray<string> = [
 const hasControl = (options: RawOptions, seedName: boolean): boolean =>
   Predicate.isNotNullish(options.control_after_generate) ? options.control_after_generate !== false : seedName
 
-// An animated image uploads like any other image.
+// The option that marks each kind, in the order they are tried. An animated
+// image uploads like any other image.
+const uploadOptions: ReadonlyArray<readonly [option: keyof RawOptions, kind: Upload]> = [
+  ["animated_image_upload", "image"],
+  ["image_upload", "image"],
+  ["video_upload", "video"],
+  ["audio_upload", "audio"],
+  ["file_upload", "model"]
+]
+
 const uploadOf = (options: RawOptions): Upload | undefined =>
-  options.animated_image_upload === true
-    ? "image"
-    : Option.getOrUndefined(Array.findFirst(Upload.literals, (kind) => options[`${kind}_upload`] === true))
+  Option.getOrUndefined(
+    Array.findFirst(uploadOptions, ([option, kind]) => (options[option] === true ? Option.some(kind) : Option.none()))
+  )
 
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   const bounds = {

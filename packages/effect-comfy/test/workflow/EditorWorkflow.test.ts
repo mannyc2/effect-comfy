@@ -19,6 +19,12 @@ const specs = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)(objectInfo).pipe(
 
 const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
 
+// The spec of a class with these inputs, as `/object_info` declares them.
+const classOf = (name: string, input: unknown, output: ReadonlyArray<string> = []) =>
+  Effect.map(Effect.orDie(Schema.decodeUnknownEffect(NodeSpec.NodeDefinition)({ name, output, input })), (definition) =>
+    NodeSpec.fromDefinition(name, definition)
+  )
+
 const convert = Effect.fnUntraced(function* (workflow: unknown) {
   const editor = yield* EditorWorkflow.decode(workflow)
   return yield* EditorWorkflow.toApi(editor, yield* specs)
@@ -547,6 +553,37 @@ describe("EditorWorkflow.toApi", () => {
       })
       assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, batch_size: 1 })
       assert.deepStrictEqual(api["2"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+    })
+  )
+
+  it.effect("counts an upload button only where the editor adds one", () =>
+    Effect.gen(function* () {
+      const classes = {
+        // An image list that can be left out: the editor looks at required inputs only.
+        MaybeImage: yield* classOf("MaybeImage", {
+          required: { strength: ["FLOAT", { default: 1 }] },
+          optional: { image: [["a.png", "cat.png"], { image_upload: true }] }
+        }),
+        // Comfy.UploadAudio adds its button for a required input named `audio` only.
+        Clip: yield* classOf("Clip", {
+          required: { clip: ["COMBO", { options: ["a.wav", "b.wav"], audio_upload: true }], count: ["INT", {}] }
+        }),
+        // Load3D's model_file: its buttons are Load3D's own, not Comfy.UploadImage's.
+        Model: yield* classOf("Model", {
+          required: { model_file: ["COMBO", { options: ["none", "3d/a.glb"], file_upload: true }], size: ["INT", {}] }
+        })
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "MaybeImage", widgets_values: [0.5, "cat.png"] },
+          { id: 2, type: "Clip", widgets_values: ["b.wav", 3] },
+          { id: 3, type: "Model", widgets_values: ["3d/a.glb", 7] }
+        ]
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      assert.deepStrictEqual(api["1"]?.inputs, { strength: 0.5, image: "cat.png" })
+      assert.deepStrictEqual(api["2"]?.inputs, { clip: "b.wav", count: 3 })
+      assert.deepStrictEqual(api["3"]?.inputs, { model_file: "3d/a.glb", size: 7 })
     })
   )
 
