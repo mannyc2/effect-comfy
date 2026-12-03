@@ -164,23 +164,30 @@ export type InputSpec =
       readonly max?: number
       readonly step?: number
       readonly default?: number
+      readonly control: boolean
     }
-  | { readonly _tag: "String"; readonly multiline: boolean; readonly default?: string }
+  | {
+      readonly _tag: "String"
+      readonly multiline: boolean
+      readonly dynamicPrompts: boolean // the editor picks one of each `{a|b}` when it queues the text
+      readonly default?: string
+    }
   | { readonly _tag: "Boolean"; readonly default?: boolean }
   | {
       readonly _tag: "Combo"
       readonly options: ReadonlyArray<string | number>
+      readonly default?: string | number
       readonly upload?: "image" | "video" | "audio" | "model" // "model": a 3D model, `file_upload`
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
   | {
-      readonly _tag: "Dynamic" // COMFY_*_V3: not settable in v1
+      readonly _tag: "Dynamic" // COMFY_*_V3; of these, only a DynamicCombo takes a value, one of its keys
       readonly type: string
       readonly options?: ReadonlyArray<DynamicOption> // a DynamicCombo's keys and the inputs each adds
       readonly group?: DynamicGroup // a DynamicGroup's fields, and the fewest rows it holds
     }
-  | { readonly _tag: "Unknown"; readonly type: string } // a custom widget type we don't model
+  | { readonly _tag: "Opaque"; readonly type: string } // a definition this module cannot read: no value
 
 export interface NodeSpec {
   readonly classType: string
@@ -200,11 +207,12 @@ export interface NodeSpec {
 - It is decoded with `Schema` from the raw `NodeDefinition` (which grows `input_order`,
   `python_module`, `output_is_list` and nullable fields), accepting both combo forms and both
   hidden-input forms.
-- `NodeSpec.inputSchema(spec)` turns one `InputSpec` into an Effect `Schema`:
+- `NodeSpec.valueSchema(spec)` gives the Effect `Schema` a value for one `InputSpec` must pass:
   `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1),
   `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
   (with `multiselect`, also a list of them, decoded as the `{ "__value__": [...] }` a prompt holds),
-  `Link` and `Dynamic` are not settable.
+  and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup and `Opaque` take no value, so
+  it gives none.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
 - It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
   ourselves.
@@ -378,7 +386,7 @@ export const DescribeTemplate = Rpc.make("DescribeTemplate", {
     uploading: Schema.optional(Schema.Array(Schema.String)) // inputs a file will be uploaded for
   },
   success: Template.Description, // parameters and outputs
-  error: Schema.Union([TemplateInvalid, ComfyRequestError])
+  error: Schema.Union([TemplateInvalid, ConversionFailed, WorkflowNotFound, ComfyRequestError])
 }).annotate(Tool.Readonly, true)
 
 export const RunTemplate = Rpc.make("RunTemplate", {
@@ -390,11 +398,11 @@ export const RunTemplate = Rpc.make("RunTemplate", {
     randomizeSeeds: Schema.optional(Schema.Boolean),
     outputs: Schema.optional(Schema.Array(Schema.String)),
     front: Schema.optional(Schema.Boolean),
-    promptId: Schema.optional(PromptId),
+    promptId: Schema.optional(NewPromptId),
     previews: Schema.optional(Schema.Boolean)
   },
   success: RunEvent,
-  error: Schema.Union([TemplateInvalid, ...RunErrors]),
+  error: Schema.Union([TemplateInvalid, ConversionFailed, WorkflowNotFound, ...RunErrors]),
   stream: true
 }).annotate(Tool.Destructive, false)
 ```

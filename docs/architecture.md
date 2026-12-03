@@ -87,8 +87,8 @@ What it changes here (the full plan is in [effect-ui-plan.md](effect-ui-plan.md)
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Frontend host (HTTP / WebSocket) | **Yes.**                                                                                              | `RpcServer.layerHttp({ group, path, protocol: "websocket" })` + a serialization layer + a platform HTTP server. Browser side: `RpcClient` over `BrowserSocket` or `FetchHttpClient`, and `AtomRpc.Service` for React/Vue/Solid, or Effect UI queries and commands that call the client ([effect-ui-plan.md](effect-ui-plan.md)). Streams, typed errors, interrupts and tracing go over the wire unchanged. JSON-RPC serialization and `OpenRpc.fromRpcGroup` cover non-TypeScript clients.                                                                                |
 | In-process library               | **Yes.**                                                                                              | `RpcTest.makeClient(group)` or `RpcClient.makeNoSerialization`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| MCP server                       | **No, but one generic adapter (about 200 lines, plus a shared 150-line helper) gets you most of it.** | Effect has no `RpcGroup → Toolkit` bridge. `RpcMcp.layer` builds one `Tool.make` per procedure from its schemas and annotations and registers it with `McpServer.toolkit`. Gaps it has to fill: a procedure without payload needs `Tool.EmptyParams`; streams have no MCP equivalent (it runs the stream, sends each element as a progress notification, returns `{ count, last }`); binary results need an image content mapper (not in the PoC).                                                                                                                        |
-| CLI                              | **No, but the same kind of adapter (about 270 lines) gets you most of it.**                           | No schema-to-command derivation in `effect/cli`. `RpcCli.make` walks each payload struct: plain fields (those JSON writes as a string, number, boolean or literal, so a date, a URL or a bigint too) become `--flag value` decoded with `Schema.toCodecStringTree`, and a boolean field is a bare `--flag`; anything else takes JSON. Output is JSON (one line per element for streams). Good enough for scripting; a pleasant human CLI (positional arguments, progress bars, `--out file.png` for images) still needs per-command annotations or hand-written commands. |
+| MCP server                       | **No, but one generic adapter (about 220 lines, plus 300 lines of shared code) gets you most of it.** | Effect has no `RpcGroup → Toolkit` bridge. `RpcMcp.layer` builds one `Tool.make` per procedure from its schemas and annotations and registers it with `McpServer.toolkit`. Gaps it has to fill: a procedure without payload needs `Tool.EmptyParams`; streams have no MCP equivalent (it runs the stream, sends each element as a progress notification, returns `{ count, last }`); binary results need an image content mapper (not built yet).                                                                                                                         |
+| CLI                              | **No, but the same kind of adapter (about 600 lines) gets you most of it.**                           | No schema-to-command derivation in `effect/cli`. `RpcCli.make` walks each payload struct: plain fields (those JSON writes as a string, number, boolean or literal, so a date, a URL or a bigint too) become `--flag value` decoded with `Schema.toCodecStringTree`, and a boolean field is a bare `--flag`; anything else takes JSON. Output is JSON (one line per element for streams). Good enough for scripting; a pleasant human CLI (positional arguments, progress bars, `--out file.png` for images) still needs per-command annotations or hand-written commands. |
 
 The adapters are generic over any `RpcGroup`; nothing in them is ComfyUI-specific.
 
@@ -111,20 +111,20 @@ Caveats:
 
 ComfyUI's API (also served under `/api/...`):
 
-| ComfyUI                                          | Procedure                                                                     | Notes                                                                       |
-| ------------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `GET /system_stats`                              | `GetSystemStats`                                                              |                                                                             |
-| `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                               | big; MCP should get a summarised variant                                    |
-| `GET /models`, `/models/{folder}`, `/embeddings` | `ListModels({ folder? })`, `ListEmbeddings`                                   |                                                                             |
-| `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
-| `GET /prompt`                                    | `GetQueueRemaining`                                                           |                                                                             |
-| `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                       |                                                                             |
-| `POST /interrupt`                                | `Interrupt({ promptId? })`                                                    | `Tool.Destructive`                                                          |
-| `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                  |                                                                             |
-| `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`       |                                                                             |
-| `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                           | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
-| `POST /upload/image`, `/upload/mask`             | `UploadImage({ file, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side                                               |
-| `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                             |                                                                             |
+| ComfyUI                                          | Procedure                                                                      | Notes                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `GET /system_stats`                              | `GetSystemStats`                                                               |                                                                             |
+| `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                                | big; MCP should get a summarised variant                                    |
+| `GET /models`, `/models/{folder}`, `/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                 |                                                                             |
+| `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                 | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
+| `GET /prompt`                                    | `GetQueueRemaining`                                                            |                                                                             |
+| `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                        |                                                                             |
+| `POST /interrupt`                                | `Interrupt({ promptId? })`                                                     | `Tool.Destructive`                                                          |
+| `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                   |                                                                             |
+| `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`        |                                                                             |
+| `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                            | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
+| `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side                                               |
+| `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                              |                                                                             |
 
 ### Streaming progress
 
@@ -254,7 +254,7 @@ bytes) and returns `{ count, last }`; a React component reads it as a pull atom 
 
 ### Multiple ComfyUI servers
 
-Because the handlers are just a layer over `ComfyClient`, a host can serve several backends with
+Because the handlers are just a layer over `ComfyConnection`, a host can serve several backends with
 `LayerMap` keyed by server name, or pick the least-loaded backend per `Run` from `GetQueue`. This
 is where a host earns its keep beyond what ComfyUI's own REST API already offers browsers.
 
@@ -273,7 +273,8 @@ The contract decides the operations; the client keeps its plain service API.
   `RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof ComfyRpcs>>`, so signatures are never written
   twice, and every layer fails only with the declared errors. Three layers provide it:
   - `ComfyClient.layer`: the handlers in-process (`internal/inProcess.ts`, the wiring
-    `RpcTest.makeClient` wraps), talking to ComfyUI directly. This is what most library users want.
+    `RpcTest.makeClient` wraps, set so a defect fails only its own call), talking to ComfyUI
+    directly. This is what most library users want.
   - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
     so the client and a `ComfyHost` can share one WebSocket and client id.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
@@ -285,8 +286,8 @@ The contract decides the operations; the client keeps its plain service API.
 - `RpcCli` (`effect-comfy/cli`), `RpcMcp` (`effect-comfy/mcp`): the generic adapters. They could
   later move to their own package, since they work for any `RpcGroup`.
 - One binary, `comfy` in `apps/cli`, with `@effect/platform-node`: the derived subcommands, `run`,
-  `mcp` and `serve`. It is a private workspace package for now, so the library keeps `effect` as
-  its only peer dependency.
+  `mcp` and `serve`. It is published on its own, as `effect-comfy-cli`, so the library keeps
+  `effect` as its only peer dependency.
 
 ## What we take from Alchemy
 
@@ -384,7 +385,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `ListModelFolders`, `Run`, `WatchPrompt` and `QueueStatus`, and the template and saved
   workflow procedures in [workflows.md](workflows.md)), annotated with
   `OpenRpc.Description` and MCP hints. `QueuePrompt` and `Run` take an optional `promptId`, a
-  lowercase UUID (`PromptId`).
+  lowercase UUID (`NewPromptId`).
 - `src/ComfyError.ts`: the errors the procedures declare.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages and the connection, as
   "How the handlers do it" describes.
@@ -392,7 +393,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
   and `/history/{id}` and post again only when the id is in neither.
-- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's two layers and the host.
+- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's three layers and the host.
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.
@@ -439,8 +440,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with `layerHideDefects`)
   logs a defect with its cause and sends the caller `"Internal error"`. Add them with
   `ComfyRpcs.middleware(...)`. `ComfyHandlers.layer` serves the guarded group too, because
-  handlers are keyed by tag, and `RpcTest.makeClient` runs the middleware in-process, so the CLI
-  and MCP don't go around it.
+  handlers are keyed by tag, and the in-process client (`internal/inProcess.ts`) runs the
+  middleware too, so the CLI and MCP don't go around it.
 - `src/testing/FakeComfy.ts` (`effect-comfy/testing`): a fake ComfyUI on the caller's HTTP server,
   sending ComfyUI's WebSocket messages in ComfyUI's order and shapes, and serving the host at
   `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.
@@ -470,5 +471,6 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
   catch a planted bug.
 
-Not built yet: the WebSocket client and `Run`, binary results in the CLI and MCP, the host and
-browser wiring, and the binaries.
+Not built yet: binary results in the CLI and MCP (`comfy run --out` saves the files a prompt saved,
+but neither `comfy` nor `comfy mcp` offers `GetImage` or `UploadImage`, and MCP tools name the
+images a run made without sending them), and the browser wiring.

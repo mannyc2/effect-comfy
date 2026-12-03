@@ -45,10 +45,16 @@ it; a prompt it found under the caller's `promptId` is left alone. `WatchPrompt`
 without owning it. To get the images:
 
 ```ts
-const outputs = yield * ComfySchema.outputsOf(comfy("Run", { workflow }))
-for (const image of ComfySchema.imagesOf(outputs)) {
-  yield * fs.writeFile(image.filename, yield * comfy("GetImage", image))
-}
+const saveImages = Effect.gen(function* () {
+  const comfy = yield* ComfyClient.ComfyClient
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
+  for (const image of ComfySchema.imagesOf(outputs)) {
+    // ComfyUI names the file: keep its last part, so a name with a folder in it lands here too.
+    yield* fs.writeFile(path.basename(image.filename), yield* comfy("GetImage", image))
+  }
+})
 ```
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
@@ -67,7 +73,9 @@ comfy("GetSystemStats", undefined).pipe(
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
 
 ```ts
-const portrait = ComfyRpcs.TemplateSource.cases.Saved.make({ path: "portraits/fox.json" })
+const portrait = ComfySchema.TemplateSource.cases.Saved.make({
+  path: ComfySchema.WorkflowPath.make("portraits/fox.json")
+})
 
 comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in the snow" } })
 ```
