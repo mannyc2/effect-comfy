@@ -41,7 +41,14 @@ import * as ComfyRpcs from "../ComfyRpcs.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { DefinitionError } from "../internal/erasedRpc.ts"
-import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
+import {
+  parametersOf,
+  requestHeaders,
+  streamSummary,
+  summarize,
+  toolName,
+  toolNameProblems
+} from "./internal/mcpTools.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import type * as Template from "../workflow/Template.ts"
 
@@ -220,12 +227,10 @@ export const layer = <RH = never>(
           ),
         { concurrency: 4 }
       )
-      const tools = Array.map(described, ({ description, template }) => {
-        const inputs = fields(description)
-        return Tool.make(toolName(template.name), {
+      const tools = Array.map(described, ({ description, template }) =>
+        Tool.make(toolName(template.name), {
           description: toolDescription(template.name, description),
-          // The JSON Schema of a struct without fields is not an object, which MCP requires.
-          parameters: Record.isEmptyRecord(inputs) ? Tool.EmptyParams : Schema.Struct(inputs),
+          parameters: parametersOf(fields(description)),
           success: Success,
           failure: Failure,
           // The whole error, as `RpcMcp` sends it, not only its message.
@@ -234,7 +239,7 @@ export const layer = <RH = never>(
         })
           .annotate(Tool.Readonly, false)
           .annotate(Tool.Destructive, false)
-      })
+      )
       const handlers = Record.fromEntries(
         Array.map(
           described,

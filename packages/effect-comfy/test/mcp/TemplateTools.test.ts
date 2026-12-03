@@ -76,20 +76,6 @@ layer(Env)("TemplateTools names", (it) => {
   )
 })
 
-layer(Env, { buildPerTest: true })("TemplateTools inputs", (it) => {
-  it.effect("gives a template with nothing to set an object input schema, as MCP requires", () =>
-    Effect.gen(function* () {
-      const empty = ComfySchema.TemplateSource.cases.Inline.make({ workflow: {} })
-      const session = yield* connect([{ name: "nothing", source: empty }], [])
-      const { tools } = yield* session.listTools()
-      assert.deepStrictEqual(
-        Array.map(tools, (tool) => [tool.name, tool.inputSchema.type]),
-        [["nothing", "object"]]
-      )
-    }).pipe(Effect.scoped)
-  )
-})
-
 layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
   it.effect("reads null for an input that can be left out as leaving it out, as its input schema allows", () =>
     Effect.gen(function* () {

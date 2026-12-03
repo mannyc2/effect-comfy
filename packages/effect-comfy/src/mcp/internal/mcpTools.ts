@@ -4,9 +4,17 @@
  * `TemplateTools` for templates, so both behave the same to an agent.
  */
 import { Array, Effect, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
-import { McpSchema, type McpServer } from "effect/ai"
+import { McpSchema, type McpServer, Tool } from "effect/ai"
 import { Headers, HttpServerRequest } from "effect/http"
 import { clashes } from "../../internal/erasedRpc.ts"
+
+/**
+ * The parameters of a tool that takes `fields`. MCP requires a tool's input
+ * schema to be an object, and a struct without fields is not one in JSON
+ * Schema, so a tool that takes nothing takes `Tool.EmptyParams`.
+ */
+export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
+  Record.isEmptyRecord(fields) ? Tool.EmptyParams : Schema.Struct(fields)
 
 /**
  * The tool name for a procedure tag or template name: each character other
