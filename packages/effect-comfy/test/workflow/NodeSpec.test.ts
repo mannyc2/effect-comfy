@@ -158,6 +158,19 @@ describe("NodeSpec", () => {
     })
   )
 
+  it.effect("takes a seed past 2^53, as the editor sends it and ComfyUI's int() reads it", () =>
+    Effect.gen(function* () {
+      const { KSampler } = yield* specs
+      const seed = inputOf(KSampler, "seed").spec
+      assert.isTrue(accepts(seed, 2 ** 53 + 2))
+      assert.isTrue(accepts(seed, 2 ** 60))
+      assert.isFalse(accepts(seed, 2 ** 65))
+      assert.isFalse(accepts(seed, -1))
+      assert.isFalse(accepts(seed, 0.5))
+      assert.isFalse(accepts(seed, Infinity))
+    })
+  )
+
   it("says an input takes a value exactly when it has a schema for one", () => {
     // Keyed by tag, so a new kind of input does not type-check until it is listed here.
     const examples: { readonly [Tag in NodeSpec.InputSpec["_tag"]]: ReadonlyArray<NodeSpec.InputSpec> } = {

@@ -556,6 +556,17 @@ export const fromObjectInfo = (objectInfo: ObjectInfo): Record<string, NodeSpec>
 // Values
 // -----------------------------------------------------------------------------
 
+// Any whole number, as ComfyUI's `int()` takes it. `Schema.Int` stops at
+// 2^53, and a seed goes up to 2^64 - 1: the editor sends one past 2^53 as the
+// nearest number JavaScript holds.
+const Integer = Schema.Finite.check(
+  Schema.makeFilter((n: number) => globalThis.Number.isInteger(n), {
+    expected: "an integer",
+    toJsonSchema: () => ({ type: "integer" }),
+    arbitraryConstraint: { number: "integer" }
+  })
+)
+
 const bounded = (
   schema: Schema.Codec<number>,
   spec: { readonly min?: number | undefined; readonly max?: number | undefined }
@@ -571,8 +582,10 @@ const bounded = (
  * option keys too). `None` when the input takes no value (a link, another
  * dynamic input or an unreadable input).
  *
- * The integer check also rejects integers beyond 2^53, which JavaScript
- * cannot hold exactly.
+ * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
+ * holds such a number only to the nearest one it can, as in the editor: the
+ * largest seed reads as 2^64, which this check takes, as its `max` reads the
+ * same, and ComfyUI refuses as past it.
  *
  * **Example** (Checking a value before it is sent)
  *
@@ -594,7 +607,7 @@ const bounded = (
  */
 export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown, unknown>> =>
   InputSpec.match(spec, {
-    Int: (int) => Option.some(bounded(Schema.Int, int)),
+    Int: (int) => Option.some(bounded(Integer, int)),
     Float: (float) => Option.some(bounded(Schema.Finite, float)),
     String: () => Option.some(Schema.String),
     Boolean: () => Option.some(Schema.Boolean),
