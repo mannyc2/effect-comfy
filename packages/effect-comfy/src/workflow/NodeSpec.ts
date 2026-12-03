@@ -411,11 +411,13 @@ const dynamicTypes: ReadonlyArray<string> = [
   "COMFY_DYNAMICGROUP_V3"
 ]
 
-// The editor adds a "control after generate" widget when the option is set
-// to anything but `false`, and to an INT named `seed` or `noise_seed` unless
-// the option says `false`.
+// The editor adds a "control after generate" widget when the option is
+// truthy (anything but `false` or `""`), and to an INT named `seed` or
+// `noise_seed` unless the option is falsy.
 const hasControl = (options: RawOptions, seedName: boolean): boolean =>
-  Predicate.isNotNullish(options.control_after_generate) ? options.control_after_generate !== false : seedName
+  Predicate.isNotNullish(options.control_after_generate)
+    ? options.control_after_generate !== false && options.control_after_generate !== ""
+    : seedName
 
 const decodeControlMode = Schema.decodeUnknownOption(ControlMode)
 

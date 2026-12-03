@@ -91,6 +91,8 @@ describe("NodeSpec", () => {
     // Other text names the widget, in a group node; its mode is the default.
     assert.deepStrictEqual(control("value", { control_after_generate: "seed control" }), [true, "randomize"])
     assert.deepStrictEqual(control("seed", { control_after_generate: false }), [false, undefined])
+    assert.deepStrictEqual(control("seed", { control_after_generate: "" }), [false, undefined])
+    assert.deepStrictEqual(control("value", { control_after_generate: "" }), [false, undefined])
     assert.deepStrictEqual(control("steps", {}), [false, undefined])
   })
 
