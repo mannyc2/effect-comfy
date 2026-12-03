@@ -734,6 +734,20 @@ const lastNodeId = (editor: EditorWorkflow): number =>
       ? 0
       : Option.match(decodeState(editor["state"]), { onNone: () => 0, onSome: (state) => state.lastNodeId })
 
+// The first of the items that share a key, in order: `Array.dedupeWith`
+// compares each item with every one kept, too slow for a subgraph of
+// thousands of nodes.
+const firstOfEach = <A>(items: ReadonlyArray<A>, key: (item: A) => string): ReadonlyArray<A> => {
+  const first = new Map<string, A>()
+  for (const item of items) {
+    const each = key(item)
+    if (!first.has(each)) {
+      first.set(each, item)
+    }
+  }
+  return Array.fromIterable(first.values())
+}
+
 /**
  * Every subgraph definition, by id, as the editor loads them: the first
  * definition of an id wins, and node ids are made unique across the root
@@ -745,11 +759,11 @@ const loadDefinitions = (editor: EditorWorkflow): Readonly<Record<string, Defini
     last: lastNodeId(editor)
   }
   const [, definitions] = Array.mapAccum(
-    Array.dedupeWith(subgraphsOf(editor.definitions), (a, b) => a.id === b.id),
+    firstOfEach(subgraphsOf(editor.definitions), (subgraph) => subgraph.id),
     root,
     (taken, subgraph) => {
       const [after, nodes] = Array.mapAccum(
-        Array.dedupeWith(subgraph.nodes, (a, b) => `${a.id}` === `${b.id}`),
+        firstOfEach(subgraph.nodes, (node) => `${node.id}`),
         taken,
         (before, node) => take(before, node)
       )
@@ -1073,6 +1087,22 @@ interface Conversion {
   readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
   readonly virtual: Readonly<Record<string, VirtualNode>>
   readonly graph: Flat
+  // The edge into each input of each vertex (`feedsOf`).
+  readonly feeds: ReadonlyMap<Graph.NodeIndex, ReadonlyMap<number, Graph.Edge<Wire>>>
+}
+
+// The edge into each input of each vertex, by vertex and input: the first of
+// the graph's edges into it, read once rather than for each input.
+const feedsOf = (graph: Flat): Conversion["feeds"] => {
+  const feeds = new Map<Graph.NodeIndex, Map<number, Graph.Edge<Wire>>>()
+  for (const edge of Graph.values(Graph.edges(graph))) {
+    const into = feeds.get(edge.target) ?? new Map<number, Graph.Edge<Wire>>()
+    if (!into.has(edge.data.targetSlot)) {
+      into.set(edge.data.targetSlot, edge)
+    }
+    feeds.set(edge.target, into)
+  }
+  return feeds
 }
 
 type Followed = HashSet.HashSet<readonly [vertex: Graph.NodeIndex, slot: number]>
@@ -1112,15 +1142,10 @@ const bypassInput = (node: Node, slot: number, type: string): Option.Option<numb
 // What feeds input `slot` of `vertex`, for an input of type `type`. `seen`
 // holds the outputs already followed: meeting one again means the links loop.
 const feeding = (conversion: Conversion, vertex: Graph.NodeIndex, slot: number, type: string, seen: Followed): Source =>
-  Option.match(
-    Array.findFirst(Graph.incomingEdges(conversion.graph, vertex), (index) =>
-      Option.filter(Graph.getEdge(conversion.graph, index), (edge) => edge.data.targetSlot === slot)
-    ),
-    {
-      onNone: () => noSource,
-      onSome: (edge) => following(conversion, edge.source, edge.data.originSlot, type, seen)
-    }
-  )
+  Option.match(Option.fromUndefinedOr(conversion.feeds.get(vertex)?.get(slot)), {
+    onNone: () => noSource,
+    onSome: (edge) => following(conversion, edge.source, edge.data.originSlot, type, seen)
+  })
 
 // What output `slot` of `vertex` gives an input of type `type`.
 const following = (
@@ -1756,9 +1781,15 @@ const convertNode = (
   const savedByName = Record.fromEntries(Array.map(saved, ([slot, raw]) => [slot.name, raw] as const))
   const drawn = drawnIn(spec)
   const added = addedWidgets(spec)
-  const declared = (name: string) =>
-    Array.some(spec.inputs, (slot) => slot.name === name) || Array.some(added, ([widget]) => widget === name)
+  const declaredNames = new Set([...Array.map(spec.inputs, (slot) => slot.name), ...Array.map(added, ([name]) => name)])
   const editorInputs = node.inputs ?? []
+  // The first input of each name, which is the one the editor finds by it.
+  const inputsByName = new Map<string, readonly [input: InputSlot, index: number]>()
+  for (const [index, input] of editorInputs.entries()) {
+    if (!inputsByName.has(input.name)) {
+      inputsByName.set(input.name, [input, index])
+    }
+  }
   const feedingInput = (index: number, type: string) => feeding(conversion, vertex, index, type, HashSet.empty())
   const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
     Result.mapBoth(queued(spec.classType, slot, raw), {
@@ -1820,13 +1851,10 @@ const convertNode = (
     Array.map(spec.inputs, (slot) =>
       fromSource(
         slot.name,
-        Option.match(
-          Array.findFirstWithIndex(editorInputs, (input) => input.name === slot.name),
-          {
-            onNone: () => noSource,
-            onSome: ([input, index]) => feedingInput(index, slotType(input, slot))
-          }
-        ),
+        Option.match(Option.fromUndefinedOr(inputsByName.get(slot.name)), {
+          onNone: () => noSource,
+          onSome: ([input, index]) => feedingInput(index, slotType(input, slot))
+        }),
         (given) => value(slot, given),
         () => fromWidget(slot)
       )
@@ -1844,7 +1872,7 @@ const convertNode = (
   // DynamicCombo's `format.codec`, are sockets the class does not list.
   const dynamic = Array.getSomes(
     Array.map(editorInputs, (input, index) =>
-      declared(input.name)
+      declaredNames.has(input.name)
         ? Option.none()
         : Option.map(
             fromSource(
@@ -1857,10 +1885,10 @@ const convertNode = (
           )
     )
   )
-  const fed = Array.map(dynamic, ([name]) => name)
+  const fed = new Set(Array.map(dynamic, ([name]) => name))
   // The widgets of the options the DynamicCombos hold, unless a link feeds them.
   const optionWidgets = Array.filterMap(saved, ([slot, raw]) =>
-    declared(slot.name) || Array.contains(fed, slot.name)
+    declaredNames.has(slot.name) || fed.has(slot.name)
       ? Result.failVoid
       : Result.succeed(Result.map(value(slot, raw), (resolved): ApiInput => [slot.name, resolved]))
   )
@@ -1966,7 +1994,7 @@ export const toApi = Effect.fnUntraced(function* (
   }
   const virtual = yield* VirtualNodes
   const converted = Result.flatMap(flatten(editor, loadDefinitions(editor)), (graph) =>
-    convertGraph({ specs, virtual, graph })
+    convertGraph({ specs, virtual, graph, feeds: feedsOf(graph) })
   )
   return yield* Effect.mapError(Effect.fromResult(converted), (problems) => new ConversionFailed({ problems }))
 })
