@@ -172,6 +172,8 @@ describe("NodeSpec", () => {
     const unread = NodeSpec.inputSlot("rows", ["COMFY_DYNAMICGROUP_V3", {}], true)
     assert.deepStrictEqual(unread.spec, { _tag: "Dynamic", type: "COMFY_DYNAMICGROUP_V3" })
     assert.deepStrictEqual(NodeSpec.optionInputs(unread, 3), [])
+    assert.isTrue(Schema.is(NodeSpec.DynamicGroup)({ min: 0, required: {}, optional: {} }))
+    assert.isFalse(Schema.is(NodeSpec.DynamicGroup)({ min: -1, required: {}, optional: {} }))
   })
 
   it("reads the widget the editor draws for an input by its type, and keeps a socketless widget", () => {
@@ -265,9 +267,23 @@ describe("NodeSpec", () => {
       const spec = NodeSpec.fromDefinition("ComfySwitchNode", definition)
       assert.deepStrictEqual(inputOf(spec, "on_false").spec, { _tag: "Link", types: ["*"] })
       assert.deepStrictEqual(spec.outputs, [{ name: "output", type: "*", isList: false }])
-      // ResizeImageMaskNode's input, and one whose template the editor cannot read.
+      // ResizeImageMaskNode's input, one without template_id, an empty type list,
+      // and one whose template the editor cannot read.
       const input = ["COMFY_MATCHTYPE_V3", { template: { template_id: "input_type", allowed_types: "IMAGE,MASK" } }]
       assert.deepStrictEqual(NodeSpec.inputSlot("input", input, true).spec, { _tag: "Link", types: ["IMAGE", "MASK"] })
+      assert.deepStrictEqual(
+        NodeSpec.inputSlot("unnamed", ["COMFY_MATCHTYPE_V3", { template: { allowed_types: "IMAGE, , MASK" } }], true)
+          .spec,
+        { _tag: "Link", types: ["IMAGE", "MASK"] }
+      )
+      assert.deepStrictEqual(
+        NodeSpec.inputSlot(
+          "empty",
+          ["COMFY_MATCHTYPE_V3", { template: { template_id: "any", allowed_types: "" } }],
+          true
+        ).spec,
+        { _tag: "Link", types: ["*"] }
+      )
       assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["COMFY_MATCHTYPE_V3", {}], true).spec, {
         _tag: "Link",
         types: ["*"]

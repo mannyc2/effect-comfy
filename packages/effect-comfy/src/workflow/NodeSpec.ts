@@ -142,7 +142,7 @@ export type DynamicOption = typeof DynamicOption.Type
  * @category models
  */
 export const DynamicGroup = Schema.Struct({
-  min: Schema.Int,
+  min: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   required: Schema.Record(Schema.String, Schema.Unknown),
   optional: Schema.Record(Schema.String, Schema.Unknown)
 })
@@ -314,9 +314,7 @@ type RawOptions = typeof RawOptions.Type
 
 // A MatchType input's template, as the editor reads it; one it cannot read
 // makes a socket of any type.
-const decodeMatchTemplate = Schema.decodeUnknownOption(
-  Schema.Struct({ allowed_types: Schema.String, template_id: Schema.String })
-)
+const decodeMatchTemplate = Schema.decodeUnknownOption(Schema.Struct({ allowed_types: Schema.String }))
 
 const RawHead = Schema.Union([Schema.String, Schema.Array(Choice)])
 
@@ -372,8 +370,13 @@ const decodeChoice = Schema.decodeUnknownOption(Choice)
 // link whose type follows another input's.
 const matchType = "COMFY_MATCHTYPE_V3"
 
-const linkTypes = (type: string): ReadonlyArray<string> =>
-  Array.map(String.split(type, ","), (part) => String.trim(part))
+const linkTypes = (type: string): ReadonlyArray<string> => {
+  const types = Array.filter(
+    Array.map(String.split(type, ","), (part) => String.trim(part)),
+    (part) => part !== ""
+  )
+  return Array.isReadonlyArrayNonEmpty(types) ? types : ["*"]
+}
 
 const dynamicTypes: ReadonlyArray<string> = [
   "COMFY_AUTOGROW_V3",
