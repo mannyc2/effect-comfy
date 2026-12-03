@@ -1421,6 +1421,21 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       )
     }).pipe(Effect.scoped)
   )
+
+  it.effect("does not check the file an input holds when one will be uploaded for it, as RunTemplate does not", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const built = Graph.build((graph) => {
+        const photo = graph.add(Nodes.LoadImage, { image: "bird.png" }, { title: "Photo" })
+        graph.add(Nodes.SaveImage, { images: photo.IMAGE, filename_prefix: "copy" })
+      })
+      const description = yield* comfy("DescribeTemplate", { source: inline(built), uploading: ["Photo.image"] })
+      assert.include(
+        Array.map(description.parameters, (parameter) => parameter.address),
+        "1.image"
+      )
+    }).pipe(Effect.scoped)
+  )
 })
 
 layer(Env, { buildPerTest: true })("RunTemplate", (it) => {

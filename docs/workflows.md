@@ -311,7 +311,8 @@ Three inputs need more than a value:
   with (`apply`'s `uploaded` option), skipping the choice list, which was read before the upload.
   The template is read with `make`'s `uploading` option naming those inputs, so the file a saved
   workflow holds there need not be on this server: a workflow saved where it had another image runs
-  once a file is uploaded for it.
+  once a file is uploaded for it. `DescribeTemplate` takes the same names as `uploading`, so a
+  caller can describe that workflow too (`comfy run --upload` passes them).
 - **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
   `partial_execution_targets`, so a template with a preview branch and a final save can run only
   the save.
@@ -320,7 +321,11 @@ The procedures, beside `Run` in `ComfyRpcs`:
 
 ```ts
 export const DescribeTemplate = Rpc.make("DescribeTemplate", {
-  payload: { source: TemplateSource, settings: Schema.optional(TemplateSettings) },
+  payload: {
+    source: TemplateSource,
+    settings: Schema.optional(TemplateSettings),
+    uploading: Schema.optional(Schema.Array(Schema.String)) // inputs a file will be uploaded for
+  },
   success: Template.Description, // parameters and outputs
   error: Schema.Union([TemplateInvalid, ComfyRequestError])
 }).annotate(Tool.Readonly, true)

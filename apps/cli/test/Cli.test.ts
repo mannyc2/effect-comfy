@@ -580,6 +580,28 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run sets values in a workflow whose image the server lacks, given one to upload", () =>
+    Effect.gen(function* () {
+      // Saved on another server, which had bird.png.
+      const elsewhere = Record.set(Samples.upscale, "1", {
+        class_type: "LoadImage",
+        inputs: { image: "bird.png" },
+        _meta: { title: "Photo" }
+      })
+      const { file } = yield* writeFiles({ "upscale.json": yield* toJson(elsewhere), "bird.png": FakeComfy.imageBytes })
+      const upload = ["--upload", `Photo.image=${file("bird.png")}`]
+      yield* comfy(["run", file("upscale.json"), ...upload, "--params"])
+      const description = yield* parseDescription(Array.join(yield* stdoutLines, "\n"))
+      assert.include(
+        Array.map(description.parameters, (parameter) => parameter.address),
+        "1.image"
+      )
+      yield* comfy(["run", file("upscale.json"), ...upload, "--set", "Upscale.scale_by=3"])
+      assert.strictEqual((yield* queuedInputs("2"))["scale_by"], 3)
+      assert.strictEqual((yield* queuedInputs("1"))["image"], "bird.png")
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run reads the workflow in a PNG and the settings beside it", () =>
     Effect.gen(function* () {
       const settings: Template.Settings = { params: { prompt: { input: "Positive.text" } } }
