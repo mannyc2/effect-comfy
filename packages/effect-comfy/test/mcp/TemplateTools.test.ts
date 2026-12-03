@@ -1,8 +1,10 @@
 import { assert, layer } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Array, Effect, Layer, Option, Ref, Schema } from "effect"
 import { McpProtocol, McpTest } from "effect/ai"
 import { ComfyClient, ComfySchema } from "../../src/index.ts"
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
+import { ApiWorkflow } from "../../src/workflow/index.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 
 const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyNode))
@@ -11,6 +13,27 @@ const fox = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.Work
 
 const connect = (templates: ReadonlyArray<TemplateTools.TemplateTool>, reserved: ReadonlyArray<string>) =>
   McpTest.makeClient(TemplateTools.layer(templates, { reserved }), { protocols: [McpProtocol.v2025_11_25] })
+
+// ComfyUI's default workflow, taking its prompt and its steps by name. Both
+// have values in the workflow, so the tool takes neither as required.
+const draw: TemplateTools.TemplateTool = {
+  name: "draw",
+  source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }),
+  settings: { params: { prompt: { input: "Positive.text" }, steps: { input: "3.steps" } } }
+}
+
+const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
+
+// The inputs of a node in the last prompt queued.
+const queuedInputs = (node: string) =>
+  Effect.gen(function* () {
+    const { posts } = yield* FakeComfy.Fake
+    const last = Array.findLast(yield* Ref.get(posts), (post) => post.path === "/prompt")
+    const { prompt } = yield* Effect.orDie(
+      Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(Option.map(last, (post) => post.body)))
+    )
+    return prompt[node]?.inputs ?? {}
+  })
 
 layer(Env)("TemplateTools names", (it) => {
   it.effect("says which name is empty: a reserved one, or a template's, by its source", () =>
@@ -34,6 +57,18 @@ layer(Env)("TemplateTools names", (it) => {
         taken,
         new RpcMcp.DefinitionError({ problems: ['"Get_Queue" and "Get.Queue" would both be the tool Get_Queue'] })
       )
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
+  it.effect("reads null for an input that can be left out as leaving it out, as its input schema allows", () =>
+    Effect.gen(function* () {
+      const session = yield* connect([draw], [])
+      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox", steps: null } })
+      assert.notStrictEqual(result.isError, true)
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "a fox")
+      assert.strictEqual((yield* queuedInputs("3"))["steps"], 20)
     }).pipe(Effect.scoped)
   )
 })

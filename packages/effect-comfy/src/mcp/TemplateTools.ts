@@ -12,7 +12,8 @@
  *   name where the title is unique and by its address otherwise.
  * - An input is optional when it has a value (in the workflow or as a
  *   declared default) or ComfyUI does not require it; its description is the
- *   declared one.
+ *   declared one. An optional input left out or sent as `null` keeps its
+ *   value.
  * - Seeds the call leaves out are drawn anew, as ComfyUI's editor does after
  *   each run, so calling a tool twice gives two images.
  * - The tool runs the template to the end, sends each event as an MCP
@@ -212,7 +213,15 @@ export const layer = <RH = never>(
                     server,
                     comfy(
                       "RunTemplate",
-                      { source: template.source, settings: template.settings, params, randomizeSeeds: true },
+                      {
+                        source: template.source,
+                        settings: template.settings,
+                        // An optional input's schema takes null, as MCP clients send for
+                        // an argument they leave out, and decodes it as undefined, which
+                        // a template would read as a value.
+                        params: Record.filter(params, (value) => value !== undefined),
+                        randomizeSeeds: true
+                      },
                       { headers: sent }
                     ),
                     (event) => encodeEvent(event)
