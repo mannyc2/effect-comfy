@@ -98,6 +98,7 @@ import {
   Bytes,
   Context,
   Effect,
+  Formatter,
   HashSet,
   Latch,
   Layer,
@@ -273,8 +274,7 @@ export const gallery: {
   workflows: { "default.json": txt2imgEditor, "comfyui-scaler/scale-photo.json": subgraphEditor }
 }
 
-// oxlint-disable-next-line effecttsgo/global-json -- the fixtures are plain values this file controls, so stringifying cannot throw
-const toJson = (value: unknown): string => JSON.stringify(value)
+const toJson = (value: unknown): string => Formatter.formatJson(value)
 
 /** A text frame `{ type, data }`. */
 const frame = (type: string, data: unknown) => toJson({ type, data })
