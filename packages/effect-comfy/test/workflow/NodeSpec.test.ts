@@ -12,6 +12,12 @@ const inputOf = (spec: NodeSpec.NodeSpec | undefined, name: string) =>
     Option.getOrElse(() => assert.fail(`no input ${name}`))
   )
 
+// Whether an integer input has a control widget, and the mode it starts in.
+const control = (name: string, options: object) => {
+  const spec = NodeSpec.inputSlot(name, ["INT", options], true).spec
+  return NodeSpec.InputSpec.guards.Int(spec) ? [spec.control, spec.controlMode] : assert.fail("not an Int")
+}
+
 // How `RpcCli` reads a flag for a finite number field.
 const decodeFlag = Schema.decodeUnknownResult(Schema.toCodecStringTree(Schema.Finite))
 
@@ -74,6 +80,21 @@ describe("NodeSpec", () => {
       assert.isTrue(NodeSpec.InputSpec.guards.Int(steps) && !steps.control)
     })
   )
+
+  // ComfyUI 0.46.4 declares PrimitiveInt's value, SeedNode's seed and one
+  // more with `"fixed"`, and 216 others with `true`.
+  it("reads the mode an integer's control widget starts in, as the editor does", () => {
+    assert.deepStrictEqual(control("value", { control_after_generate: "fixed" }), [true, "fixed"])
+    assert.deepStrictEqual(control("value", { control_after_generate: "increment" }), [true, "increment"])
+    assert.deepStrictEqual(control("seed", { control_after_generate: true }), [true, "randomize"])
+    assert.deepStrictEqual(control("noise_seed", {}), [true, "randomize"])
+    // Other text names the widget, in a group node; its mode is the default.
+    assert.deepStrictEqual(control("value", { control_after_generate: "seed control" }), [true, "randomize"])
+    assert.deepStrictEqual(control("seed", { control_after_generate: false }), [false, undefined])
+    assert.deepStrictEqual(control("seed", { control_after_generate: "" }), [false, undefined])
+    assert.deepStrictEqual(control("value", { control_after_generate: "" }), [false, undefined])
+    assert.deepStrictEqual(control("steps", {}), [false, undefined])
+  })
 
   it.effect("reads both forms of choice lists", () =>
     Effect.gen(function* () {

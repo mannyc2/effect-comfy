@@ -154,6 +154,7 @@ export type InputSpec =
       readonly step?: number
       readonly default?: number
       readonly control: boolean
+      readonly controlMode?: "fixed" | "increment" | "decrement" | "randomize" // where the control starts
     }
   | {
       readonly _tag: "Float"
@@ -237,6 +238,9 @@ can also use:
   hides mistakes).
 - A name from the template's settings, such as `prompt` for `6.text`.
 
+An address always means its own input, as an id names an output node: a node titled `2` gives no
+`2.text` while node 2 has a `text`.
+
 Titles and input names can contain dots (dynamic V3 inputs are named `group.field`), so an
 address is resolved against the workflow, not split by syntax: every split point is tried, and
 exactly one must name a node and one of its inputs.
@@ -279,10 +283,23 @@ one pass:
   CustomCombo's `index` and `option1`, `option2`, ... (`internal/editorInputs.ts`, which the
   converter reads too). A template carries them as they are. A CustomCombo's `choice` is not
   settable either: the editor works its `index` out from it when it queues;
+- no output node (ComfyUI's `prompt_no_outputs`), once every entry is a node of a known class:
+  until then, the one that isn't may be the output node;
 - a settings entry that names no input, an ambiguous title, or a linked input, or a default that
   fails its input's checks;
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
-  server).
+  server), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
+  the option's inputs, and the node would fail when it runs);
+- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), a
+  link to a node the workflow doesn't have or to an output its class doesn't have, or nodes that
+  feed each other in a loop;
+- a required link left out, when every output node misses one, on itself or on a node it reads
+  from. ComfyUI runs each output node that misses none and reports the others when the workflow
+  is queued; it runs no other node, so a node left unconnected beside the graph is not checked. A
+  widget only the editor fills, such as a 3D viewer's state, reads as a link too, so a workflow
+  converted from a saved one lacks it; export such a workflow from the editor instead.
+
+Whether a link's output has the type its input takes is not checked.
 
 ```ts
 export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("TemplateInvalid", {
@@ -292,7 +309,11 @@ export class TemplateInvalid extends Schema.TaggedError<TemplateInvalid>()("Temp
 
 Each parameter carries its address, the other names it answers to, its title, class, current
 value (the default) and its `InputSpec`, from which `NodeSpec.valueSchema` gives the schema a value
-must pass. Outputs are the workflow's output nodes, with id and title. `Template.describe` drops
+must pass. The inputs a DynamicCombo's option adds are parameters like any other, named under it
+(ResizeImageMaskNode's `resize_type.width`), at any depth (SaveVideo's
+`format.codec.encoding.crf`); a DynamicCombo itself is not, since its option decides which inputs
+the node has. Outputs are the workflow's output nodes, with id and title, every one of them, even
+one that misses a required link while another does not. `Template.describe` drops
 the workflow, which the caller already has, and is what `DescribeTemplate` returns.
 
 ### Setting values and running
@@ -320,11 +341,17 @@ A misspelled name in `params` or `outputs` is only checked by `RunTemplate`, whi
 
 Three inputs need more than a value:
 
-- **Seeds.** An `Int` with `control_after_generate` is a seed. API format doesn't record whether
-  the editor would have randomized it, so the default is to keep the file's value, which keeps
-  runs reproducible; `randomizeSeeds: true` (`--randomize-seeds` in the CLI) draws new ones with Effect's `Random`, so tests can fix them. JavaScript
-  numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn seeds stay
-  below 2^53. A larger seed already in a file has lost precision when the JSON was parsed.
+- **Seeds.** An `Int` whose "control after generate" widget starts at `randomize` is a seed: one
+  declared with `control_after_generate: true`, or named `seed` or `noise_seed`. A class can name
+  another mode for it to start in (`NodeSpec`'s `controlMode`): ComfyUI 0.46 starts PrimitiveInt's
+  `value` and SeedNode's `seed` at `fixed`, and a PrimitiveInt holds a width, a height or a step
+  count as often as a seed, so neither is drawn. The mode a widget was left in, which an editor-format
+  file saves, is not read. API format doesn't record whether the editor would have randomized a seed,
+  so the default is to keep the file's value, which keeps runs reproducible; `randomizeSeeds: true`
+  (`--randomize-seeds` in the CLI) draws new ones with Effect's `Random`, so tests can fix them.
+  JavaScript numbers are exact only up to 2^53, and ComfyUI's seed range goes to 2^64, so drawn
+  seeds stay below 2^53. A larger seed already in a file has lost precision when the JSON was
+  parsed.
 - **Uploads.** A combo with `image_upload` (LoadImage's `image`) also accepts bytes. The handler
   first checks every value with the given file names standing in, so nothing is uploaded for a
   run that would be rejected. Then it uploads the files and sets the names the server answers
@@ -334,7 +361,9 @@ Three inputs need more than a value:
   once a file is uploaded for it.
 - **Outputs.** `outputs` names output nodes by id or title (`Template.outputNodes`) and maps to
   `partial_execution_targets`, so a template with a preview branch and a final save can run only
-  the save.
+  the save. ComfyUI checks only those, and `RunTemplate` passes `outputs` to `Template.make` too
+  (`MakeOptions.outputs`), so an unknown output, an empty list (`NoOutputNode`), or a run whose
+  every named output node misses a required input fails before any file is uploaded or queued.
 
 The procedures, beside `Run` in `ComfyRpcs`:
 
