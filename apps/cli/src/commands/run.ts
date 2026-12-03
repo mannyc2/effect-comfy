@@ -2,7 +2,19 @@
  * `comfy run <workflow>`: queues a workflow, prints one JSON line per event,
  * and with `--out` saves the output images.
  */
-import { Array, Console, Effect, FileSystem, Option, Path, type PlatformError, Record, Schema, Stream } from "effect"
+import {
+  Array,
+  Console,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  type PlatformError,
+  Record,
+  Schema,
+  Stream,
+  String
+} from "effect"
 import { Command, Flag } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
@@ -13,6 +25,13 @@ import { readTemplate, workflowArgument } from "../internal/workflows.ts"
 
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
+
+// `key=value`, split at the first `=`, so the value can hold one too, or be
+// empty, as a negative prompt can: `Flag.KeyValuePair` refuses an empty value.
+const keyValue = (text: string): Option.Option<readonly [key: string, value: string]> =>
+  Option.flatMap(String.indexOf("=")(text), (at) =>
+    at === 0 ? Option.none() : Option.some([String.slice(0, at)(text), String.slice(at + 1)(text)] as const)
+  )
 
 /**
  * The command. A declared error is printed as JSON; the rest are what reading
@@ -29,11 +48,17 @@ export const run: Subcommand<
       "workflow",
       "A workflow file (either format, or a PNG that ComfyUI saved), saved:<path> for one saved in ComfyUI, or gallery:<name> for one from its template gallery"
     ),
-    set: Flag.KeyValuePair("set").pipe(
+    set: Flag.String("set").pipe(
+      Flag.withMetavar("key=value"),
       Flag.withDescription(
-        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal)'
+        'Set an input by address, title or settings name: --set Positive.text="a cat" --set 3.steps=30 (numbers in decimal), or --set Negative.text= to empty it'
       ),
-      Flag.optional
+      Flag.filterMap(
+        (text) => keyValue(text),
+        () => "key=value, with a key before the ="
+      ),
+      Flag.atLeast(0),
+      Flag.map((pairs) => Record.fromEntries(pairs))
     ),
     upload: Flag.KeyValuePair("upload").pipe(
       Flag.withDescription("Upload a file for an input that takes one: --upload LoadImage.image=./cat.png"),
@@ -95,7 +120,7 @@ export const run: Subcommand<
     const plain = Option.filter(
       api,
       () =>
-        Option.isNone(input.set) &&
+        Record.isEmptyRecord(input.set) &&
         Option.isNone(input.upload) &&
         !Array.isReadonlyArrayNonEmpty(input.only) &&
         !input.randomizeSeeds &&
@@ -104,13 +129,12 @@ export const run: Subcommand<
     const asTemplate = Option.isNone(plain)
     const runTemplate = Stream.unwrap(
       Effect.gen(function* () {
-        const texts = Option.getOrElse(input.set, () => ({}))
         // Typed values are read by their input's type, which the server knows.
-        const params = Record.isEmptyRecord(texts)
+        const params = Record.isEmptyRecord(input.set)
           ? {}
           : Template.valuesFromText(
               (yield* comfy("DescribeTemplate", { source, settings, uploading })).parameters,
-              texts
+              input.set
             )
         const uploads = yield* Effect.forEach(
           Record.toEntries(Option.getOrElse(input.upload, () => ({}))),

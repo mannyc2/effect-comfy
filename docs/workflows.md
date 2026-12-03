@@ -380,7 +380,8 @@ because a restarted server may have new custom nodes or models.
   A plain `comfy run file` still sends the workflow as it is, through `Run`. Any template flag,
   or a `<name>.template.json` beside the file (or `--settings file`), sends it through
   `RunTemplate`, so every value is checked against the server first and every problem is printed
-  at once, as `TemplateInvalid` JSON on stderr. `--set` is `Flag.KeyValuePair("set")`. Its values
+  at once, as `TemplateInvalid` JSON on stderr. `--set` takes `key=value`, split at the first `=`, so
+  a value can be empty (`--set Negative.text=`), which `Flag.KeyValuePair` refuses. Its values
   are strings, so `Template.valuesFromText` reads each by the type of the input its name means
   (from `DescribeTemplate`): numbers for `Int` and `Float`, `true`/`false` for `Boolean`, the
   matching choice for `Combo`, and the text itself otherwise. A number is read from decimal text

@@ -419,6 +419,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("run sets an input to empty text with --set name=, and splits at the first =", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
+      yield* comfy(["run", file("txt2img.json"), "--set", "Negative.text=", "--set", "Positive.text=a=b"])
+      assert.strictEqual((yield* queuedInputs("7"))["text"], "")
+      assert.strictEqual((yield* queuedInputs("6"))["text"], "a=b")
+      for (const set of ["=a fox", "Positive.text"]) {
+        const error = yield* comfy(["run", file("txt2img.json"), "--set", set]).pipe(Effect.flip)
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(error.errors))
+      }
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("run --params lists the inputs and runs nothing", () =>
     Effect.gen(function* () {
       const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2img) })
