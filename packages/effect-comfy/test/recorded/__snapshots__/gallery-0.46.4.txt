@@ -1,7 +1,7 @@
 ComfyUI 0.46.4: 706 templates
-same: 677
-differs: 10
-refused: 19
+same: 683
+differs: 5
+refused: 18
 editor refuses: 0
 both refuse: 0
 
@@ -449,8 +449,8 @@ image_boogu_image_0_1_turbo_t2i: same
 image_chroma1_radiance_text_to_image: same
 image_chroma_text_to_image: same
 image_chrono_edit_14B: same
-image_ernie_image: differs: PreviewAny.source missing; PreviewAny.source missing
-image_ernie_image_turbo: differs: PreviewAny.source missing; PreviewAny.source missing
+image_ernie_image: same
+image_ernie_image_turbo: same
 image_fibo2_edit_dev_pe: same
 image_fibo2_edit_turbo_pe: same
 image_firered_image_edit1_1: same
@@ -472,7 +472,7 @@ image_flux3_klein_t2i: same
 image_hidream_o1: same
 image_hidream_o1_dev: same
 image_ideogram4_t2i: same
-image_ideogram4_t2i_int8: refused: QueueTimeValue text
+image_ideogram4_t2i_int8: same
 image_joyai_image_edit: same
 image_kandinsky5_t2i: same
 image_krea2_turbo_int8_image_style_reference: same
@@ -562,7 +562,7 @@ template_eric_exploded_view: same
 template_eric_seedance_5_subject_and_outfit_combine: same
 template_eric_thumbnail_generator: same
 template_image_speech_to_video: differs: CLIPTextEncode.text: ["478:319",0], editor ""
-template_ltx2_3_ic_lora_ingredients: differs: ComfySwitchNode.on_false missing
+template_ltx2_3_ic_lora_ingredients: same
 template_ltx2_3_style_transition: same
 template_product_placement: same
 template_qwen_Image_2512_360_lora: same
@@ -684,8 +684,8 @@ video_pika_h3_flex_t2v: same
 video_wan2.1_alpha_t2v_14B: same
 video_wan2.1_fun_camera_v1.1_1.3B: same
 video_wan2.1_fun_camera_v1.1_14B: same
-video_wan21_scail2_character_replacement: differs: ComfyMathExpression.values.b missing; ComfyMathExpression.values.c missing; ComfyMathExpression.values.b missing (and 1 more)
-video_wan21_scail2_character_replacement_int8: differs: ComfyMathExpression.values.b missing; ComfyMathExpression.values.c missing; ComfyMathExpression.values.b missing (and 1 more)
+video_wan21_scail2_character_replacement: same
+video_wan21_scail2_character_replacement_int8: same
 video_wan2_1_infinitetalk: same
 video_wan2_2_14B_flf2v: same
 video_wan2_2_14B_fun_camera: same

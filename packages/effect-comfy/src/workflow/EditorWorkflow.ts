@@ -39,13 +39,17 @@
  *   type, else the first that fits.
  * - **Subgraphs** are expanded, recursively. An inner node's id is the path
  *   of instance ids and its own, joined with `:` (`"12:5"`), as ComfyUI
- *   reports it in progress events. An unlinked subgraph input takes the
- *   instance's promoted widget value. Like the editor, which keeps node ids
- *   unique across a workflow when it opens one, an inner node whose id a
- *   root node or an earlier definition's node already has is renumbered
- *   after `last_node_id`. The editor leaves out what is inside a muted or
- *   bypassed instance of the root graph, but queues the inside of one nested
- *   in a subgraph, as if active, while its consumers still read past it.
+ *   reports it in progress events. A subgraph input that feeds an inner
+ *   widget, or a nested instance's, shows as a widget on the instance; when
+ *   the instance's input is not linked, every inner input it feeds, widget or
+ *   socket, takes that widget's value as it is: the one the instance saved,
+ *   or else the one the nested instance saved, or else the inner widget's
+ *   own. Like the editor, which keeps node ids unique across a workflow when
+ *   it opens one, an inner node whose id a root node or an earlier
+ *   definition's node already has is renumbered after `last_node_id`. The
+ *   editor leaves out what is inside a muted or bypassed instance of the root
+ *   graph, but queues the inside of one nested in a subgraph, as if active,
+ *   while its consumers still read past it.
  * - **Values.** A list value is sent as `{ "__value__": [...] }`, so ComfyUI
  *   does not read it as a link. `_meta.title` is the node's title, or its
  *   class's display name.
@@ -770,8 +774,8 @@ interface Siblings {
  *   the index of the input in `node.inputs`, as the editor numbers slots.
  * - `SubgraphInputs`: a subgraph instance's inputs side. Edges into it end at
  *   the instance's input index, like a node's; subgraph input `k` reads the
- *   instance input `inputs[k]`, or the instance's promoted widget value
- *   `promoted[k]` when that input is not linked.
+ *   instance input `inputs[k]`, or the instance's widget for it, `promoted[k]`,
+ *   when that input is not linked.
  * - `SubgraphOutputs`: the instance's outputs side, whose output `k` passes
  *   on what the definition links to its output `k`.
  */
@@ -779,10 +783,24 @@ type Vertex = Data.TaggedEnum<{
   Node: { readonly id: string; readonly node: Node; readonly siblings: Siblings }
   SubgraphInputs: {
     readonly inputs: ReadonlyArray<Option.Option<number>>
-    readonly promoted: ReadonlyArray<Option.Option<unknown>>
+    readonly promoted: ReadonlyArray<Option.Option<Promoted>>
   }
   SubgraphOutputs: {}
 }>
+
+/**
+ * The widget a subgraph instance shows for one of its inputs, which the
+ * editor promotes from the first inner widget the input feeds: a node's, or
+ * the one a nested instance shows for its own input, and so on down to a
+ * node's widget (`from`, the widget `widget` of `node`). Every inner input the
+ * subgraph input feeds reads its value, the widgets' and the sockets' alike:
+ * the value the instance saved for it, or else the one the nested instance
+ * saved, or else the inner widget's (`saved` is the first that was saved).
+ */
+interface Promoted {
+  readonly saved: Option.Option<unknown>
+  readonly from: { readonly node: Node; readonly widget: string }
+}
 
 const Vertex = Data.taggedEnum<Vertex>()
 
@@ -809,38 +827,84 @@ const instanceInputs = (subgraph: Subgraph, instance: Node): ReadonlyArray<Optio
   )
 }
 
-// The instance's value for each subgraph input that feeds an inner widget
-// (a promoted widget), when the instance input it reads is not linked. The
-// instance saves one value per promoted input, in order.
-const promotedValues = (
-  { links, subgraph }: Definition,
+const decodeWidgetName = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }))
+
+// The widget an instance of `definition` shows for each subgraph input that
+// feeds an inner widget (`SubgraphNode._resolveInputWidget`). The instance
+// saves one value per such input, in order (`_applyPromotedWidgetValues`).
+// `within` lists the definitions the instance is inside, and its own.
+const promotions = (
+  definitions: Readonly<Record<string, Definition>>,
+  { links, nodes, subgraph }: Definition,
   instance: Node,
-  inputs: ReadonlyArray<Option.Option<number>>
-): ReadonlyArray<Option.Option<unknown>> => {
-  const feedsWidget = (link: SavedLink) =>
-    Array.some(
-      subgraph.nodes,
-      (node) =>
-        `${node.id}` === link.target &&
-        Option.exists(Array.get(node.inputs ?? [], link.targetSlot), (input) => Predicate.isNotUndefined(input.widget))
-    )
-  const saved = Array.fromIterable(links.values())
-  const promoted = Array.map(subgraph.inputs ?? [], (_, slot) =>
-    Array.some(saved, (link) => link.origin === SUBGRAPH_INPUT && link.originSlot === slot && feedsWidget(link))
-  )
+  within: ReadonlyArray<string>
+): ReadonlyArray<Option.Option<Promoted>> => {
+  const byId = new Map(Array.map(nodes, ({ node }) => [`${node.id}`, node] as const))
+  // The first inner widget each subgraph input feeds, in the order of the links.
+  const widgets = new Map<number, Promoted>()
+  for (const link of links.values()) {
+    const node = link.origin === SUBGRAPH_INPUT ? byId.get(link.target) : undefined
+    if (node !== undefined && !widgets.has(link.originSlot)) {
+      const widget = widgetBehind(definitions, node, link.targetSlot, within)
+      if (Option.isSome(widget)) {
+        widgets.set(link.originSlot, widget.value)
+      }
+    }
+  }
   const values = isList(instance.widgets_values) ? instance.widgets_values : []
-  return Array.map(promoted, (isPromoted, slot) => {
-    const linked = Option.exists(Option.flatten(Array.get(inputs, slot)), (input) =>
+  const [, promoted] = Array.mapAccum(subgraph.inputs ?? [], 0, (index, _, slot) => {
+    const widget = widgets.get(slot)
+    return widget === undefined
+      ? ([index, Option.none<Promoted>()] as const)
+      : ([
+          index + 1,
+          Option.some({ saved: Option.orElse(Array.get(values, index), () => widget.saved), from: widget.from })
+        ] as const)
+  })
+  return promoted
+}
+
+// The widget behind input `slot` of `node`: its own, or the one a nested
+// instance shows for that input. A subgraph that contains itself shows none.
+const widgetBehind = (
+  definitions: Readonly<Record<string, Definition>>,
+  node: Node,
+  slot: number,
+  within: ReadonlyArray<string>
+): Option.Option<Promoted> => {
+  const nested = Option.getOrUndefined(Record.get(definitions, node.type))
+  if (nested === undefined) {
+    return Option.map(
+      Option.flatMap(Array.get(node.inputs ?? [], slot), (input) => decodeWidgetName(input.widget)),
+      ({ name }): Promoted => ({ saved: Option.none(), from: { node, widget: name } })
+    )
+  }
+  if (Array.contains(within, nested.subgraph.id)) {
+    return Option.none()
+  }
+  const shown = promotions(definitions, nested, node, [...within, nested.subgraph.id])
+  return Option.flatMap(
+    Array.findFirstIndex(instanceInputs(nested.subgraph, node), (input) => Option.contains(input, slot)),
+    (each) => Option.flatten(Array.get(shown, each))
+  )
+}
+
+// The instance's widget for each subgraph input that feeds an inner widget,
+// when the instance input it reads is not linked: a linked one reads the link.
+const promotedWidgets = (
+  definitions: Readonly<Record<string, Definition>>,
+  definition: Definition,
+  instance: Node,
+  inputs: ReadonlyArray<Option.Option<number>>,
+  within: ReadonlyArray<string>
+): ReadonlyArray<Option.Option<Promoted>> =>
+  Array.map(promotions(definitions, definition, instance, within), (widget, slot) =>
+    Option.exists(Option.flatten(Array.get(inputs, slot)), (input) =>
       Option.exists(Array.get(instance.inputs ?? [], input), (each) => Predicate.isNotNullish(each.link))
     )
-    return isPromoted && !linked
-      ? Array.get(
-          values,
-          Array.countBy(Array.take(promoted, slot), (earlier) => earlier)
-        )
-      : Option.none()
-  })
-}
+      ? Option.none()
+      : widget
+  )
 
 // A subgraph instance's inputs and outputs sides.
 interface Boundary {
@@ -896,10 +960,14 @@ const addScope = (
       )
     } else if (definition !== undefined && (boundary !== undefined || !off)) {
       const inputs = instanceInputs(definition.subgraph, node)
+      const inside = [...within, definition.subgraph.id]
       const inner: Boundary = {
         inputs: Graph.addNode(
           graph,
-          Vertex.SubgraphInputs({ inputs, promoted: promotedValues(definition, node, inputs) })
+          Vertex.SubgraphInputs({
+            inputs,
+            promoted: promotedWidgets(definitions, definition, node, inputs, inside)
+          })
         ),
         outputs: Graph.addNode(graph, Vertex.SubgraphOutputs())
       }
@@ -909,7 +977,7 @@ const addScope = (
           links: definition.links,
           path: at,
           boundary: inner,
-          within: [...within, definition.subgraph.id]
+          within: inside
         })
       )
       if (!off) {
@@ -983,10 +1051,13 @@ const flatten = (
 // Following links
 // -----------------------------------------------------------------------------
 
-// Where an input's value comes from.
+// Where an input's value comes from: an output, a value an editor-only node
+// gives the widget it feeds, a subgraph instance's widget value, nothing, or
+// a link that cannot be followed.
 type Source = Data.TaggedEnum<{
   Output: { readonly node: string; readonly slot: number }
   Value: { readonly value: unknown }
+  Promoted: { readonly value: unknown }
   Nothing: {}
   Failed: { readonly reason: string }
 }>
@@ -1071,16 +1142,30 @@ const following = (
           onSome: (input) => feeding(conversion, vertex, input, type, next)
         })
         return Source.$is("Nothing")(fed)
-          ? Option.match(Option.flatten(Array.get(promoted, slot)), {
-              onNone: () => fed,
-              onSome: (value) => Source.Value({ value })
-            })
+          ? Option.match(
+              Option.flatMap(Option.flatten(Array.get(promoted, slot)), (widget) => promotedValue(conversion, widget)),
+              {
+                onNone: () => fed,
+                onSome: (value) => Source.Promoted({ value })
+              }
+            )
           : fed
       },
       Node: (node) => followingNode(conversion, vertex, node, slot, type, next)
     })
   })
 }
+
+// A subgraph instance's widget value: the one it saved, or else the value of
+// the inner widget it shows, which that widget's node saved or defaults to.
+const promotedValue = (conversion: Conversion, { from, saved }: Promoted): Option.Option<unknown> =>
+  Option.orElse(saved, () =>
+    Option.flatMap(Record.get(conversion.specs, from.node.type), (spec) =>
+      Option.flatMap(Result.getSuccess(widgetValues(from.node, `${from.node.id}`, spec)), (widgets) =>
+        valueOf(widgets, from.widget)
+      )
+    )
+  )
 
 const followingNode = (
   conversion: Conversion,
@@ -1566,8 +1651,9 @@ const convertNode = (
       onNone: () => Result.succeed(wrapList(raw)),
       onSome: (reason) => Result.fail(Problem.cases.QueueTimeValue.make({ node: id, input: slot.name, reason }))
     })
-  // Input `name` read from what feeds it: a link, a value given by `read`,
-  // or `otherwise` when nothing does.
+  // Input `name` read from what feeds it: a link, a value given by `read`, a
+  // subgraph's widget value, which the editor sends as it is, or `otherwise`
+  // when nothing does.
   const fromSource = (
     name: string,
     source: Source,
@@ -1578,6 +1664,7 @@ const convertNode = (
       Source.$match(source, {
         Output: ({ node: origin, slot }) => Option.some(Result.succeed<unknown>([origin, slot])),
         Value: ({ value: given }) => Option.some(read(given)),
+        Promoted: ({ value: given }) => Option.some(Result.succeed(wrapList(given))),
         Nothing: () => otherwise(),
         Failed: ({ reason }) =>
           Option.some(Result.fail(Problem.cases.Unresolved.make({ node: id, input: name, reason })))

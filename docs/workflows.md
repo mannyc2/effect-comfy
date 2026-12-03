@@ -601,8 +601,14 @@ It needs `NodeSpec`s for every class in the file, and:
    (mode 4) and rewire each consumer to the bypassed node's input of the same slot if the types
    match, else the first exact type match, else the first compatible one.
 5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
-   (`"12:5"`). An unlinked subgraph input takes the instance's promoted widget value. On load the
-   editor makes node ids unique across the root graph and every definition
+   (`"12:5"`). A subgraph input that feeds an inner widget, or the widget a nested instance shows,
+   shows as a widget on the instance (`SubgraphNode._resolveInputWidget` promotes the first such
+   widget). When the instance's input is not linked, every inner input the subgraph input feeds,
+   widget or socket, takes that widget's value: the one the instance saved (one per such input, in
+   order), or else the one the nested instance saved, or else the inner widget's own. The editor
+   sends it as it is, without the rewrites it makes to the inner widget's own value when it queues
+   (`ExecutableNodeDTO.resolveInput`). On load the editor makes node ids unique across the root
+   graph and every definition
    (`normalizeSubgraphDefinitions`): the first definition of an id wins, the first of the nodes
    sharing an id inside one wins, and an inner node whose id is taken gets the next free id after
    `last_node_id` (or a version 1 file's `state.lastNodeId`). A muted or bypassed instance in the

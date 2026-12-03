@@ -280,6 +280,88 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("sends an instance's widget value, or its inner widget's, to every inner input it feeds, as it is", () =>
+    Effect.gen(function* () {
+      const classes = { ...(yield* specs), Show: yield* classOf("Show", { required: { source: ["*", {}] } }) }
+      // The subgraph's `width` feeds a widget, which the editor shows on the
+      // instance, and a socket; its `text` feeds a dynamic prompt.
+      const size = {
+        id: "size",
+        inputs: [
+          { name: "width", type: "INT" },
+          { name: "text", type: "STRING" }
+        ],
+        outputs: [],
+        nodes: [
+          {
+            id: 2,
+            type: "EmptyLatentImage",
+            inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 1 }],
+            widgets_values: [640, 480, 1]
+          },
+          { id: 3, type: "Show", inputs: [{ name: "source", type: "*", link: 2 }] },
+          {
+            id: 4,
+            type: "CLIPTextEncode",
+            inputs: [{ name: "text", type: "STRING", widget: { name: "text" }, link: 3 }],
+            widgets_values: ["a {cat|dog}"]
+          }
+        ],
+        links: [
+          { id: 1, origin_id: -10, origin_slot: 0, target_id: 2, target_slot: 0, type: "INT" },
+          { id: 2, origin_id: -10, origin_slot: 0, target_id: 3, target_slot: 0, type: "INT" },
+          { id: 3, origin_id: -10, origin_slot: 1, target_id: 4, target_slot: 0, type: "STRING" }
+        ]
+      }
+      // A subgraph whose `width` feeds the widget an instance of `size`
+      // inside it shows.
+      const outer = {
+        id: "outer",
+        inputs: [{ name: "width", type: "INT" }],
+        outputs: [],
+        nodes: [
+          {
+            id: 5,
+            type: "size",
+            inputs: [
+              { name: "width", type: "INT", widget: { name: "width" }, link: 4 },
+              { name: "text", type: "STRING", widget: { name: "text" }, link: null }
+            ],
+            widgets_values: [800, "a {big|small} dog"]
+          }
+        ],
+        links: [{ id: 4, origin_id: -10, origin_slot: 0, target_id: 5, target_slot: 0, type: "INT" }]
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          // Saved with no values, so its widgets keep the inner widgets'.
+          { id: 10, type: "size", widgets_values: [] },
+          { id: 11, type: "size", widgets_values: [1024, "a {red|blue} hat"] },
+          { id: 12, type: "outer", widgets_values: [] }
+        ],
+        definitions: { subgraphs: [size, outer] }
+      })
+      const api = yield* EditorWorkflow.toApi(editor, classes)
+      // The editor sends the widget's value without the rewrites it makes
+      // to the inner widgets' own, such as picking one of a {cat|dog}.
+      assert.deepStrictEqual(
+        Record.map(api, ({ inputs }) => inputs),
+        {
+          "10:2": { width: 640, height: 480, batch_size: 1 },
+          "10:3": { source: 640 },
+          "10:4": { text: "a {cat|dog}" },
+          "11:2": { width: 1024, height: 480, batch_size: 1 },
+          "11:3": { source: 1024 },
+          "11:4": { text: "a {red|blue} hat" },
+          // Node 12's widget shows the nested instance's, which saved 800.
+          "12:5:2": { width: 800, height: 480, batch_size: 1 },
+          "12:5:3": { source: 800 },
+          "12:5:4": { text: "a {big|small} dog" }
+        }
+      )
+    })
+  )
+
   it.effect("lays out and sends the editor's own widgets as it does", () =>
     Effect.gen(function* () {
       // Types the editor draws its own widgets for, as ComfyUI 0.46.4
