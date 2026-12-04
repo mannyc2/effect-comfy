@@ -138,8 +138,8 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/cli/**", "**/mcp/**"],
-                "message": "The client does not depend on effect-comfy/graph, /cli or /mcp."
+                "group": ["**/graph/**", "**/host/**", "**/cli/**", "**/mcp/**"],
+                "message": "The client does not depend on effect-comfy/graph, /host, /cli or /mcp."
               }
             ]
           }
@@ -166,6 +166,7 @@
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
                   "**/cli/**",
+                  "**/host/**",
                   "**/mcp/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -208,6 +209,7 @@
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
                   "**/cli/**",
+                  "**/host/**",
                   "**/mcp/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -228,6 +230,54 @@
               {
                 "group": ["**/graph/**"],
                 "message": "effect-comfy/workflow does not depend on effect-comfy/graph; graph builds on workflow."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/host/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "message": "effect-comfy/host sits above the client and workflow, and stays platform-independent."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/cli/**", "packages/effect-comfy/src/mcp/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": ["**/host/**"],
+                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/host."
               }
             ]
           }

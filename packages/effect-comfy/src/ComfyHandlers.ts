@@ -22,104 +22,27 @@
  *
  * @since 0.0.0
  */
-import { Effect, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Layer } from "effect"
 import { Reactivity } from "effect/reactivity"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import { ComfyConnection } from "./ComfyConnection.ts"
-import { ServerEvent } from "./ComfyEvents.ts"
-import { ComfyRpcs, ReactivityKeys } from "./ComfyRpcs.ts"
-import { RunEvent, SystemStats } from "./ComfySchema.ts"
-import { ObjectInfo } from "./workflow/NodeSpec.ts"
-import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
+import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
+import { makeProcedures } from "./internal/operations.ts"
 import * as Prompts from "./internal/prompts.ts"
 import * as Templates from "./internal/templates.ts"
-import * as Template from "./workflow/Template.ts"
-
-const Names = Schema.Array(Schema.String)
 
 const handlers = ComfyRpcs.toLayer(
   Effect.gen(function* () {
     const connection = yield* ComfyConnection
-    const { getJson, postJson } = yield* ComfyHttp.ComfyHttp
+    const http = yield* ComfyHttp.ComfyHttp
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const templates = yield* Templates.Templates
     const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
 
-    const invalidate = (keys: ReadonlyArray<string>): Effect.Effect<void> =>
-      Option.match(reactivity, {
-        onNone: () => Effect.void,
-        onSome: (service) => service.invalidate(keys)
-      })
-
-    const mutates =
-      (keys: ReadonlyArray<string>) =>
-      <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-        Option.match(reactivity, {
-          onNone: () => effect,
-          onSome: (service) => service.mutation(keys, effect)
-        })
-
-    const notifyRun = <E, R>(stream: Stream.Stream<RunEvent, E, R>): Stream.Stream<RunEvent, E, R> =>
-      Option.isNone(reactivity)
-        ? stream
-        : stream.pipe(
-            Stream.tap((event) => (RunEvent.guards.Queued(event) ? invalidate([ReactivityKeys.queue]) : Effect.void)),
-            Stream.ensuring(invalidate([ReactivityKeys.queue, ReactivityKeys.history]))
-          )
-
-    return ComfyRpcs.of({
-      GetSystemStats: () => getJson("/system_stats", SystemStats),
-      GetObjectInfo: ({ nodeClass }) =>
-        getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
-      ListModelFolders: () => getJson("/models", Names),
-      ListModels: ({ folder }) =>
-        getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
-          Effect.catchTag("ComfyRequestError", (error) =>
-            ComfyHttp.errorByStatus(error, {
-              404: () => ComfyHttp.errorStatus(404, `ComfyUI has no model folder named "${folder}"`, error.body)
-            })
-          )
-        ),
-      ListEmbeddings: () => getJson("/embeddings", Names),
-      QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutates([ReactivityKeys.queue])),
-      GetQueue: () => prompts.queue,
-      CancelQueued: ({ promptIds }) => postJson("/queue", { delete: promptIds }).pipe(mutates([ReactivityKeys.queue])),
-      ClearQueue: () => postJson("/queue", { clear: true }).pipe(mutates([ReactivityKeys.queue])),
-      Interrupt: ({ promptId }) =>
-        postJson("/interrupt", { prompt_id: promptId }).pipe(mutates([ReactivityKeys.queue, ReactivityKeys.history])),
-      FreeMemory: ({ unloadModels, freeMemory }) =>
-        postJson("/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
-          mutates([ReactivityKeys.systemStats])
-        ),
-      GetHistory: prompts.history,
-      DeleteHistory: ({ promptIds }) =>
-        postJson("/history", { delete: promptIds }).pipe(mutates([ReactivityKeys.history])),
-      ClearHistory: () => postJson("/history", { clear: true }).pipe(mutates([ReactivityKeys.history])),
-      GetImage: files.image,
-      UploadImage: (uploading) => files.upload(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
-      Run: ({ workflow, ...queueing }) => notifyRun(prompts.run({ ...queueing, workflow: Effect.succeed(workflow) })),
-      WatchPrompt: prompts.watch,
-      QueueStatus: () => prompts.queueStatus,
-      Events: ({ previews }) =>
-        Stream.unwrap(
-          Effect.map(connection.events, (subscription) => {
-            const events = Stream.fromSubscription(subscription)
-            return previews === true ? events : Stream.filter(events, (event) => !ServerEvent.guards.Preview(event))
-          })
-        ),
-      DescribeTemplate: ({ settings, source, uploading }) =>
-        Effect.map(templates.load(source, settings, { uploading }), (template) => Template.describe(template)),
-      RunTemplate: (input) => notifyRun(templates.run(input)),
-      ListWorkflows: () => files.listWorkflows,
-      GetWorkflow: ({ path }) => files.readWorkflow(path, EditorWorkflow.EditorWorkflow),
-      SaveWorkflow: (saving) => files.saveWorkflow(saving).pipe(mutates([ReactivityKeys.workflows])),
-      MoveWorkflow: (moving) => files.moveWorkflow(moving).pipe(mutates([ReactivityKeys.workflows])),
-      DeleteWorkflow: ({ path }) => files.deleteWorkflow(path).pipe(mutates([ReactivityKeys.workflows])),
-      ListTemplates: () => files.listGallery
-    })
+    return ComfyRpcs.of(makeProcedures({ connection, http, prompts, files, templates }, reactivity))
   })
 )
 

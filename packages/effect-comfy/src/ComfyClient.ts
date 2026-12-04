@@ -29,16 +29,17 @@
  *
  * @since 0.0.0
  */
-import { Context, Effect, Layer, Predicate, Redacted, Schema, Stream } from "effect"
-import type { HttpClient } from "effect/http"
+import { Array, Context, Effect, Function, Layer, Redacted, Schema, Stream } from "effect"
+import { Headers, type HttpClient } from "effect/http"
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
-import { errorStatus, unreachable } from "./internal/http.ts"
+import { errorStatus } from "./internal/http.ts"
 import * as InProcess from "./internal/inProcess.ts"
+import { mapFlatClientErrors, mapRpcClientError } from "./internal/remoteClient.ts"
 import { Unauthorized } from "./RpcGuards.ts"
 
 /**
@@ -142,36 +143,97 @@ const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
     return Effect.fail(errorStatus(401, "The ComfyUI host refused the token"))
   }
   if (isRpcClientError(error)) {
-    return Predicate.isTagged(error.reason, "RpcClientDefect") ? Effect.die(error) : Effect.fail(unreachable())
+    return mapRpcClientError(error)
   }
   return Effect.fail(error)
 }
 
-// A host client's call, typed loosely enough to wrap every procedure.
-type HostCall = (
-  tag: string,
-  payload: unknown,
-  options?: { readonly asQueue?: boolean | undefined; readonly streamBufferSize?: number | undefined }
-) => Stream.Stream<unknown, HostError> | Effect.Effect<unknown, HostError>
+/**
+ * RPC header naming the target ComfyUI backend on a multi-backend host.
+ *
+ * @since 0.0.3
+ * @category constants
+ */
+export const backendHeader = "x-comfy-backend"
 
-const fromHostStream = (stream: Stream.Stream<unknown, HostError>): Stream.Stream<unknown, Declared> =>
-  stream.pipe(Stream.catch((error) => Stream.fromEffect(fromHost(error))))
+/**
+ * RPC header naming required backend capability tags (comma-separated) on a
+ * multi-backend host.
+ *
+ * @since 0.0.3
+ * @category constants
+ */
+export const tagsHeader = "x-comfy-tags"
 
-// The host's client as a client for `ComfyRpcs`: a stream is read here and
-// handed over as a queue when asked, so its errors are mapped too.
-const asComfyClient = (call: HostCall): ComfyClient["Service"] => {
-  const wrapped = (...[tag, payload, options]: Parameters<HostCall>) => {
-    const result = call(tag, payload, options?.asQueue === true ? { ...options, asQueue: false } : options)
-    if (!Stream.isStream(result)) {
-      return result.pipe(Effect.catch((error) => fromHost(error)))
-    }
-    const stream = fromHostStream(result)
-    // 16 is RpcClient's own default buffer for a stream.
-    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: options.streamBufferSize ?? 16 }) : stream
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares ComfyRequestError, which is all fromHost adds; the rest of the result is the host client's own
-  return wrapped as unknown as ComfyClient["Service"]
+const addRpcHeaders = <A, E, R>(
+  self: Effect.Effect<A, E, R> | Stream.Stream<A, E, R>,
+  headers: Headers.Input
+): Effect.Effect<A, E, R> | Stream.Stream<A, E, R> => {
+  const extra = Headers.fromInput(headers)
+  return Stream.isStream(self)
+    ? Stream.updateService(self, RpcClient.CurrentHeaders, (current) => Headers.merge(current, extra))
+    : RpcClient.withHeaders(self, extra)
 }
+
+/**
+ * Attaches `x-comfy-backend` to every outgoing RPC call made inside `self`
+ * (either an `Effect` or a `Stream`), pinning calls on a multi-backend host
+ * to `backend`. Ignored by direct connections and single-backend `ComfyHost`.
+ *
+ * **Example** (Pinning an RPC call to a named backend)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { Headers } from "effect/http"
+ * import { RpcClient } from "effect/rpc"
+ * import { ComfyClient } from "effect-comfy"
+ *
+ * const read = Effect.map(RpcClient.CurrentHeaders, (headers) => Headers.get(headers, ComfyClient.backendHeader))
+ *
+ * Effect.runSync(read.pipe(ComfyClient.withBackend("gpu-0"))) // => Option.some("gpu-0")
+ * ```
+ *
+ * @since 0.0.3
+ * @category headers
+ */
+export const withBackend: {
+  (backend: string): <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.Stream<A, E, R>>(self: Self) => Self
+  <A, E, R>(self: Effect.Effect<A, E, R>, backend: string): Effect.Effect<A, E, R>
+  <A, E, R>(self: Stream.Stream<A, E, R>, backend: string): Stream.Stream<A, E, R>
+} = Function.dual(2, <A, E, R>(self: Effect.Effect<A, E, R> | Stream.Stream<A, E, R>, backend: string) =>
+  addRpcHeaders(self, { [backendHeader]: backend })
+)
+
+/**
+ * Attaches `x-comfy-tags` to every outgoing RPC call made inside `self`
+ * (either an `Effect` or a `Stream`), restricting pooled routing on a
+ * multi-backend host to backends carrying all given `tags`.
+ *
+ * **Example** (Requiring capability tags on pooled RPC calls)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { Headers } from "effect/http"
+ * import { RpcClient } from "effect/rpc"
+ * import { ComfyClient } from "effect-comfy"
+ *
+ * const read = Effect.map(RpcClient.CurrentHeaders, (headers) => Headers.get(headers, ComfyClient.tagsHeader))
+ *
+ * Effect.runSync(read.pipe(ComfyClient.withTags(["flux", "80gb"]))) // => Option.some("flux,80gb")
+ * ```
+ *
+ * @since 0.0.3
+ * @category headers
+ */
+export const withTags: {
+  (
+    tags: ReadonlyArray<string>
+  ): <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.Stream<A, E, R>>(self: Self) => Self
+  <A, E, R>(self: Effect.Effect<A, E, R>, tags: ReadonlyArray<string>): Effect.Effect<A, E, R>
+  <A, E, R>(self: Stream.Stream<A, E, R>, tags: ReadonlyArray<string>): Stream.Stream<A, E, R>
+} = Function.dual(2, <A, E, R>(self: Effect.Effect<A, E, R> | Stream.Stream<A, E, R>, tags: ReadonlyArray<string>) =>
+  addRpcHeaders(self, { [tagsHeader]: Array.join(tags, ",") })
+)
 
 /**
  * Calls a `ComfyHost` over its WebSocket. A call made while the host cannot
@@ -187,8 +249,11 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
   Layer.effect(
     ComfyClient,
     Effect.map(RpcClient.make(HostRpcs, { flatten: true }), (client) =>
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads of the same group
-      asComfyClient(client as unknown as HostCall)
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof HostRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof ComfyRpcs>
+      >(client, (error) => fromHost(error))
     )
   ).pipe(
     Layer.provide(RpcClient.layerProtocolSocket()),
