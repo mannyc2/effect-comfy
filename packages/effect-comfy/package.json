@@ -33,6 +33,11 @@
       "types": "./dist/graph/index.d.ts",
       "default": "./dist/graph/index.js"
     },
+    "./host": {
+      "@effect-comfy/source": "./src/host/index.ts",
+      "types": "./dist/host/index.d.ts",
+      "default": "./dist/host/index.js"
+    },
     "./mcp": {
       "@effect-comfy/source": "./src/mcp/index.ts",
       "types": "./dist/mcp/index.d.ts",

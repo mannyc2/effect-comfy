@@ -255,9 +255,21 @@ bytes) and returns `{ count, last }`; a React component reads it as a pull atom 
 
 ### Multiple ComfyUI servers
 
-Because the handlers are just a layer over `ComfyConnection`, a host can serve several backends with
-`LayerMap` keyed by server name, or pick the least-loaded backend per `Run` from `GetQueue`. This
-is where a host earns its keep beyond what ComfyUI's own REST API already offers browsers.
+The optional `effect-comfy/host` subpath serves a pool of ComfyUI backends behind one host (`MultiHost`),
+keeping single-backend `ComfyHost` in root `effect-comfy` unchanged:
+
+- `ComfyBackends` builds one `Layer.fresh` bundle per validated `BackendId` inside a `LayerMap` (isolating
+  each backend's `ComfyConnection`, `clientId`, WebSocket, and `specCache` while sharing platform services
+  and a bounded live preview store) and tracks snapshots, draining, and `inFlight` slots via `TxSubscriptionRef`.
+- `PromptDirectory` tracks `PromptId -> BackendId` and artifact affinity in bounded TTL STM maps (`TxHashMap`
+  - `TxQueue`), composing inside `Effect.tx` with `ComfyBackends.reserveWith` and a per-`promptId` queueing
+    gate so retries and concurrent duplicates execute at most once across the fleet.
+- `MultiHostRpcs` adds `HostGuards.Routing` middleware inside `BearerToken` and `HideDefects`, carrying typed
+  `HostError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`, `RateLimited`) on the wire.
+  `ClusterClient.layerRemote` exposes that full union for `Effect.catchTag`, while
+  `ClusterClient.layerComfyClient` translates those errors at the `ComfyClient` boundary for location-transparent
+  callers. Callers target a specific backend via `ComfyClient.withBackend` (`x-comfy-backend`) or a pinned
+  `/backends/:backend/rpc` WebSocket, and filter pooled routing via `ComfyClient.withTags` (`x-comfy-tags`).
 
 ## Recommended layout
 
