@@ -6,7 +6,7 @@ entry points (see "The library's entry points" below); the second published pack
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
 
-Evidence: the vendored Effect monorepo at `repos/effect` (effect@4.1.7), the `Effect-TS/ui`
+Evidence: the vendored Effect monorepo at `repos/effect` (effect@4.2.0), the `Effect-TS/ui`
 repository (commit `1b89db4`), and ratstack's guidance (ratstack.sh: its README, AGENTS.md and the "structure Effect by domain"
 page).
 

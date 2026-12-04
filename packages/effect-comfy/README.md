@@ -11,7 +11,7 @@ npm install effect-comfy effect
 # or: bun add effect-comfy effect
 ```
 
-`effect` (4.1.7 or newer in the 4.x line) is a peer dependency.
+`effect` (4.2.0 or newer in the 4.x line) is a peer dependency.
 
 ## Usage
 

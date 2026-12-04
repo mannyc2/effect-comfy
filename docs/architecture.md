@@ -4,7 +4,7 @@ Status: implemented in `packages/effect-comfy` (the contract, the client over Co
 WebSocket, the handlers, the host) and `apps/cli` (the `comfy` command), tested against a fake
 ComfyUI that replays ComfyUI's message shapes. Not built yet: the `Events` stream, the host's image
 route, reactivity keys and the `PromptState` reducer (see [effect-ui-plan.md](effect-ui-plan.md)).
-Everything here was checked against the vendored Effect source at `repos/effect` (effect@4.1.7) and
+Everything here was checked against the vendored Effect source at `repos/effect` (effect@4.2.0) and
 ComfyUI's source at commit `892d255`.
 
 ## The idea
@@ -30,7 +30,7 @@ The CLI and the MCP server are _clients_ of the group, so each can either run th
 in-process (talk to ComfyUI directly) or talk to a remote effect-comfy host. Which one is a layer
 choice, not a code change.
 
-## What the Effect pieces are (4.1.7)
+## What the Effect pieces are (4.2.0)
 
 Effect 4 ships these inside the `effect` package itself; there is no separate `@effect/rpc`,
 `@effect/cli` or `@effect/ai` to install. All of them are marked `@stability unstable` (the
@@ -94,7 +94,7 @@ The adapters are generic over any `RpcGroup`; nothing in them is ComfyUI-specifi
 
 Caveats:
 
-- **Instability.** Every module above is `unstable` in 4.1.7. The package already pins `effect`
+- **Instability.** Every module above is `unstable` in 4.2.0. The package already pins `effect`
   exactly; expect to touch the adapters on Effect upgrades.
 - **Type erasure inside the adapters.** They walk the group at runtime, so internally they treat
   calls as `unknown` and re-check everything with the procedure's schemas. The one unchecked cast
@@ -291,7 +291,7 @@ The contract decides the operations; the client keeps its plain service API.
 
 ## What we take from Alchemy
 
-Sources: `alchemy` 2.0.0-beta.87 (already our release tool, so its source is in `node_modules`)
+Sources: `alchemy` 2.0.0-beta.88 (already our release tool, so its source is in `node_modules`)
 and `alchemy-run/alchemy` at `449ba5c` (November 28, 2026): the `apis/` and `domain/` docs, and
 `packages/domain/src/{Api,Cli,Ai,Http,EffectUI}.ts`.
 

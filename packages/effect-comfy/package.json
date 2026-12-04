@@ -58,7 +58,7 @@
     "build": "rm -rf dist && tsc -b tsconfig.json"
   },
   "peerDependencies": {
-    "effect": "^4.1.7"
+    "effect": "^4.2.0"
   },
   "engines": {
     "node": ">=22.19.0"
