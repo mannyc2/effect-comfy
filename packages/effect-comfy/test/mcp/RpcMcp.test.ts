@@ -1,9 +1,10 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Option, Queue, Ref, Schema, String } from "effect"
+import { Array, Bytes, Effect, Option, Queue, Ref, Schema, String } from "effect"
 import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcMcp } from "../../src/mcp/index.ts"
+import { FakeComfy } from "../../src/testing/index.ts"
 import {
   authorization,
   client,
@@ -144,6 +145,26 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       const result = yield* session.callTool({ name: "GetSystemStats", arguments: {} })
       assert.notStrictEqual(result.isError, true)
       assert.isTrue(yield* Ref.get(sawRequestContext))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("maps binary Uint8Array image procedures like GetImage to MCP ImageContent", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["GetImage"] }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const result = yield* session.callTool({
+        name: "GetImage",
+        arguments: FakeComfy.outputImage
+      })
+      assert.notStrictEqual(result.isError, true)
+      assert.strictEqual(result.content.length, 1)
+      const [block] = result.content
+      assert.strictEqual(block?.type, "image")
+      if (block?.type === "image") {
+        assert.strictEqual(block.mimeType, "image/png")
+        assert.isTrue(Bytes.Equivalence(block.data, FakeComfy.imageBytes))
+      }
     }).pipe(Effect.scoped)
   )
 })

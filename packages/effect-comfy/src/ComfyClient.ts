@@ -118,6 +118,14 @@ export interface RemoteOptions {
    * cannot set it.
    */
   readonly token?: Redacted.Redacted | undefined
+  /**
+   * RPC serialization layer matching the host's `ComfyHost.Options.serialization`.
+   * Defaults to `RpcSerialization.layerJson`; pass `RpcSerialization.layerSchemaBinary()`
+   * to avoid base64 encoding binary payloads.
+   *
+   * @since 0.0.3
+   */
+  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
 type Declared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
@@ -188,6 +196,6 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
       Socket.layerWebSocket(options.url, {
         headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
       }),
-      RpcSerialization.layerJson
+      options.serialization ?? RpcSerialization.layerJson
     ])
   )

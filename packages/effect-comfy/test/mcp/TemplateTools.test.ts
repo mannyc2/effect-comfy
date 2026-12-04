@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Record, Redacted, Ref, Schema, String } from "effect"
+import { Array, Bytes, Effect, Layer, Option, Record, Redacted, Ref, Schema, String } from "effect"
 import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { TestClock } from "effect/testing"
@@ -334,6 +334,31 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       assert.notStrictEqual(result.isError, true)
       // Once during layer build (no request context), once during the tool call (with request context).
       assert.deepStrictEqual(yield* Ref.get(sawRequestContext), [false, true])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("attaches saved output images as MCP ImageContent blocks alongside structuredContent by default", () =>
+    Effect.gen(function* () {
+      const session = yield* connect([draw], [])
+      const result = yield* session.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+      assert.notStrictEqual(result.isError, true)
+      assert.isDefined(result.structuredContent)
+      const imageBlocks = Array.filter(result.content, (block) => block.type === "image")
+      assert.strictEqual(imageBlocks.length, 1)
+      const [img] = imageBlocks
+      if (img?.type === "image") {
+        assert.strictEqual(img.mimeType, "image/png")
+        assert.isTrue(Bytes.Equivalence(img.data, FakeComfy.imageBytes))
+      }
+
+      const withoutImages = yield* McpTest.makeClient(TemplateTools.layer([draw], { includeImages: false }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const plain = yield* withoutImages.callTool({ name: "draw", arguments: { prompt: "a fox" } })
+      assert.deepStrictEqual(
+        Array.filter(plain.content, (block) => block.type === "image"),
+        []
+      )
     }).pipe(Effect.scoped)
   )
 })

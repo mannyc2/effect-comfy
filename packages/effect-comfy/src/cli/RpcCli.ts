@@ -15,10 +15,11 @@
  *   `--no-front` or `--front false`. Any other field takes JSON
  *   (`--workflow '{"3": {...}}'`). `--json` takes the whole payload as one
  *   object, and flags given as well override its fields; a payload that is
- *   not an object (a string, an array) is given as `--json` alone. The result
- *   is decoded with the procedure's own payload schema before anything is
- *   sent, so the CLI rejects what the server would reject, and a value it
- *   rejects is shown as a message.
+ *   not an object (a string, an array) is given as `--json` alone. Each flag
+ *   parses through `Flag.withSchema` (failing with `CliError.InvalidValue` on
+ *   bad syntax), and the merged payload is decoded with the procedure's own
+ *   payload schema before anything is sent, so the CLI rejects what the server
+ *   would reject.
  * - A procedure that can change or delete data (`Tool.Destructive`, which
  *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
  *   reading MCP clients give those hints) runs only with `--yes`. Without it
@@ -56,6 +57,7 @@ import {
   Runtime,
   Schema,
   SchemaAST,
+  SchemaGetter,
   Stream,
   String
 } from "effect"
@@ -99,27 +101,6 @@ export class ProcedureFailed extends Schema.TaggedError<ProcedureFailed, { reado
   { tag: Schema.String }
 ) {
   override readonly [Runtime.errorReported] = false
-}
-
-/**
- * A flag's value could not be read: a plain value its schema rejects, or text
- * that is not JSON where JSON is expected.
- *
- * @since 0.0.0
- * @category errors
- */
-export class InvalidFlag extends Schema.TaggedError<InvalidFlag, { readonly brand: unique symbol }>()("InvalidFlag", {
-  flag: Schema.String,
-  message: Schema.String
-}) {
-  /**
-   * What the Effect CLI shows the user in place of the error.
-   *
-   * @since 0.0.2
-   */
-  override get [CliError.userMessage](): string {
-    return `--${this.flag}: ${this.message}`
-  }
 }
 
 /**
@@ -224,42 +205,29 @@ const RESERVED_FLAGS: ReadonlySet<string> = new Set([
   })
 ])
 
-// The config key of the `--json` flag; no payload field can be named this.
-const JSON_KEY = "~json"
-
 // Read as MCP reads the hints: `destructiveHint` only means something on a tool that is not read-only.
 const needsConfirmation = (procedure: Procedure): boolean =>
   !Context.get(procedure.annotations, Tool.Readonly) && Context.get(procedure.annotations, Tool.Destructive)
 
-const parseJson: (input: string) => Effect.Effect<unknown, Schema.SchemaError> = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Unknown)
-)
-const parseJsonObject = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
-
-type FlagInput = Readonly<Record<string, Option.Option<string>>>
-
-// Reads `--json` with `parse`, or gives `empty` when it was not given.
-const readJson =
-  <A>(parse: (json: string) => Effect.Effect<A, Schema.SchemaError>, empty: A) =>
-  (input: FlagInput): Effect.Effect<A, InvalidFlag> =>
-    Option.match(Option.flatten(Record.get(input, JSON_KEY)), {
-      onNone: () => Effect.succeed(empty),
-      onSome: (json) =>
-        parse(json).pipe(Effect.mapError((error) => new InvalidFlag({ flag: "json", message: error.message })))
-    })
-
-const readJsonObject = readJson((json) => parseJsonObject(json), {})
-const readJsonValue = readJson((json) => parseJson(json), undefined)
+const JsonUnknown = Schema.fromJsonString(Schema.Unknown)
+const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 // Reads one flag into the JSON form of its field, so that it can be merged
 // with `--json` and the whole payload decoded once.
-const flagReader = (field: Codec): ((input: string) => Effect.Effect<unknown, Schema.SchemaError>) => {
+const fieldSchema = (field: Codec): Schema.Codec<unknown, string> => {
   if (!takesText(field)) {
-    return parseJson
+    return JsonUnknown
   }
   const decode = Schema.decodeUnknownEffect(Schema.toCodecStringTree(field))
   const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(field))
-  return (input) => Effect.flatMap(decode(input), (value) => encode(value))
+  return Schema.String.pipe(
+    Schema.decodeTo(Schema.Unknown, {
+      decode: SchemaGetter.transformEffect((input) =>
+        Effect.flatMap(decode(input), (value) => encode(value)).pipe(Effect.mapError((error) => error.issue))
+      ),
+      encode: SchemaGetter.forbidden(() => "CLI flag values are only decoded")
+    })
+  )
 }
 
 const jsonEncoder = (
@@ -334,43 +302,22 @@ const flaggedFields = (procedure: Procedure): ReadonlyArray<Field> =>
     (field) => kebabCase(field.name)
   )
 
-// A field's flag, read as text. A boolean's is a flag of its own, given bare
-// to set it, with `--no-` to clear it, or with a value as any other flag.
-const fieldFlag = (field: Field): Flag.Flag<Option.Option<string>> => {
+// A field's flag, decoded to its JSON value via `Flag.withSchema`. A boolean's
+// is a flag of its own, given bare to set it, with `--no-` to clear it, or
+// with a value as any other flag.
+const fieldFlag = (field: Field): Flag.Flag<Option.Option<unknown>> => {
   const name = kebabCase(field.name)
   if (isBooleanField(field.schema)) {
-    return Flag.Boolean(name).pipe(
-      Flag.withDescription(field.name),
-      Flag.optional,
-      Flag.map((value) => Option.map(value, (set) => (set ? "true" : "false")))
-    )
+    return Flag.Boolean(name).pipe(Flag.withDescription(field.name), Flag.optional)
   }
   return Flag.String(name).pipe(
+    Flag.withSchema(fieldSchema(field.schema)),
     Flag.withDescription(takesText(field.schema) ? field.name : `${field.name} (JSON)`),
     Flag.optional
   )
 }
 
-// `--json`: the whole payload, which flags given as well override the fields
-// of when it is an object. A payload that is not an object has no other flag.
-const jsonFlag = (procedure: Procedure): Option.Option<Flag.Flag<Option.Option<string>>> =>
-  Input.$match(procedure.input, {
-    None: () => Option.none(),
-    Object: () =>
-      Option.some(
-        Flag.String("json").pipe(
-          Flag.withDescription("The whole payload as one JSON object. Flags given as well override its fields."),
-          Flag.optional
-        )
-      ),
-    Value: () =>
-      Option.some(
-        Flag.String("json").pipe(
-          Flag.withDescription("The payload, as JSON"),
-          Flag.map((json) => Option.some(json))
-        )
-      )
-  })
+type FlagInput = Readonly<Record<string, Option.Option<unknown>>>
 
 const procedureCommand = <EC, RC, EH, RH>(
   client: Effect.Effect<Call, EC, RC>,
@@ -379,16 +326,26 @@ const procedureCommand = <EC, RC, EH, RH>(
   definitions: Effect.Effect<void>
 ) => {
   const fields = flaggedFields(procedure)
-  // One reader per field, under the field's name; `--json` takes the whole payload.
-  const readers = Array.map(fields, (field) => ({
-    field: field.name,
-    flag: kebabCase(field.name),
-    read: flagReader(field.schema)
-  }))
-  const flags: Record<string, Flag.Flag<Option.Option<string>>> = Record.fromEntries([
-    ...Array.map(fields, (field) => [field.name, fieldFlag(field)] as const),
-    ...Option.toArray(Option.map(jsonFlag(procedure), (flag) => [JSON_KEY, flag] as const))
-  ])
+  const fieldFlags: Record<string, Flag.Flag<Option.Option<unknown>>> = Record.fromEntries(
+    Array.map(fields, (field) => [field.name, fieldFlag(field)] as const)
+  )
+  // `--json`: the whole payload, which flags given as well override when it is an object.
+  const jsonObject: Record<string, Flag.Flag<Option.Option<Readonly<Record<string, unknown>>>>> = Input.$is("Object")(
+    procedure.input
+  )
+    ? {
+        json: Flag.String("json").pipe(
+          Flag.withSchema(JsonObject),
+          Flag.withDescription("The whole payload as one JSON object. Flags given as well override its fields."),
+          Flag.optional
+        )
+      }
+    : {}
+  const jsonValue: Record<string, Flag.Flag<unknown>> = Input.$is("Value")(procedure.input)
+    ? {
+        json: Flag.String("json").pipe(Flag.withSchema(JsonUnknown), Flag.withDescription("The payload, as JSON"))
+      }
+    : {}
   const confirmation: Record<string, Flag.Flag<boolean>> = needsConfirmation(procedure)
     ? {
         yes: Flag.Boolean("yes").pipe(
@@ -408,42 +365,43 @@ const procedureCommand = <EC, RC, EH, RH>(
   })
 
   // The `--json` object, with each flag given replacing its field.
-  const readObject = Effect.fnUntraced(function* (input: FlagInput) {
-    const fromJson = yield* readJsonObject(input)
-    const fromFlags = yield* Effect.forEach(readers, ({ field, flag, read }) =>
-      Option.match(Option.flatten(Record.get(input, field)), {
-        onNone: () => Effect.succeedNone,
-        onSome: (raw) =>
-          read(raw).pipe(
-            Effect.map((value) => Option.some([field, value] as const)),
-            Effect.mapError((error) => new InvalidFlag({ flag, message: error.message }))
-          )
+  const readObject = (
+    base: Option.Option<Readonly<Record<string, unknown>>>,
+    input: FlagInput
+  ): Record<string, unknown> => {
+    const fromFlags = Array.filterMap(fields, (field) =>
+      Option.match(Option.flatten(Record.get(input, field.name)), {
+        onNone: () => Result.failVoid,
+        onSome: (value) => Result.succeed([field.name, value] as const)
       })
     )
-    return { ...fromJson, ...Record.fromEntries(Array.getSomes(fromFlags)) }
-  })
-
-  // The payload in its JSON form, decoded with the procedure's payload schema.
-  const readPayload = Effect.fnUntraced(function* (input: FlagInput) {
-    const json: unknown = Input.$is("Value")(procedure.input) ? yield* readJsonValue(input) : yield* readObject(input)
-    return yield* decodePayload(json).pipe(
-      Effect.mapError((error) => new InvalidInput({ command: name, message: error.message }))
-    )
-  })
+    return { ...Option.getOrElse(base, () => ({})), ...Record.fromEntries(fromFlags) }
+  }
 
   const command = Command.make(
     name,
-    { payload: flags, confirmation },
-    Effect.fnUntraced(function* ({ confirmation: confirmed, payload: input }) {
+    { fields: fieldFlags, jsonObject, jsonValue, confirmation },
+    Effect.fnUntraced(function* ({
+      confirmation: confirmed,
+      fields: fieldInput,
+      jsonObject: objectInput,
+      jsonValue: valueInput
+    }) {
       yield* definitions
-      const payload = Input.$is("None")(procedure.input) ? undefined : yield* readPayload(input)
+      const payload = Input.$is("None")(procedure.input)
+        ? undefined
+        : yield* decodePayload(
+            Input.$is("Value")(procedure.input)
+              ? Option.getOrUndefined(Record.get(valueInput, "json"))
+              : readObject(Option.flatten(Record.get(objectInput, "json")), fieldInput)
+          ).pipe(Effect.mapError((error) => new InvalidInput({ command: name, message: error.message })))
       if (confirmed["yes"] === false) {
         return yield* new ConfirmationRequired({ command: name })
       }
       // Built only now, once the input is known to be sent.
       const call = yield* client
-      const options = headers === undefined ? undefined : { headers: yield* headers }
-      return yield* callStream(call, procedure.tag, payload, options).pipe(
+      const sent = headers === undefined ? undefined : yield* headers
+      return yield* callStream(call, procedure.tag, payload, sent).pipe(
         Stream.runForEach((value) => Effect.flatMap(encodeSuccess(value), (json) => Console.log(json))),
         Effect.catch((error) =>
           isDeclaredError(error)

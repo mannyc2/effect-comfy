@@ -4,9 +4,9 @@
  * side; adapters re-check everything they read with `Schema`.
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Context, Data, type Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
-import type { Headers } from "effect/http"
-import { OpenRpc, Rpc, type RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
+import { Array, Context, Data, Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
+import { Headers } from "effect/http"
+import { OpenRpc, Rpc, RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
 
 /**
  * An adapter was built from names it cannot use: a procedure that is not in
@@ -71,18 +71,10 @@ export interface Procedure {
 
 /**
  * A client call with the types erased. Its error is `unknown` on purpose: the
- * adapters check it against the procedure's error schema at runtime.
+ * adapters check it against the procedure's error schema at runtime. Outgoing
+ * headers travel through `RpcClient.CurrentHeaders` (`RpcClient.withHeaders`).
  */
-export type Call = (
-  tag: string,
-  payload: unknown,
-  options?: CallOptions
-) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
-
-/** Options for one call; the headers reach the server's RPC middleware. */
-export interface CallOptions {
-  readonly headers?: Headers.Input | undefined
-}
+export type Call = (tag: string, payload: unknown) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
 
 // The encoded form of a schema, through any `Schema.suspend` at its root.
 const encodedOf = (ast: SchemaAST.AST): SchemaAST.AST => {
@@ -164,13 +156,25 @@ export const clashes = <A>(
     Array.map(Array.zip(group, Array.drop(group, 1)), ([earlier, later]) => describe(earlier, later, name))
   )
 
+/** Merges `headers` into `RpcClient.CurrentHeaders` for every outgoing request in `stream`. */
+export const withStreamHeaders = <A, E, R>(
+  stream: Stream.Stream<A, E, R>,
+  headers: Headers.Input
+): Stream.Stream<A, E, R> =>
+  Stream.unwrap(
+    Effect.map(Effect.service(RpcClient.CurrentHeaders), (existing) =>
+      Stream.provideService(stream, RpcClient.CurrentHeaders, Headers.merge(existing, Headers.fromInput(headers)))
+    )
+  )
+
 /** Runs a call as a stream: a unary procedure yields one element. */
 export const callStream = (
   call: Call,
   tag: string,
   payload: unknown,
-  options?: CallOptions
+  headers?: Headers.Input
 ): Stream.Stream<unknown, unknown> => {
-  const result = call(tag, payload, options)
-  return Stream.isStream(result) ? result : Stream.fromEffect(result)
+  const result = call(tag, payload)
+  const stream = Stream.isStream(result) ? result : Stream.fromEffect(result)
+  return headers === undefined ? stream : withStreamHeaders(stream, headers)
 }

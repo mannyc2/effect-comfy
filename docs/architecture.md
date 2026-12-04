@@ -1,9 +1,10 @@
 # Architecture: one contract, many surfaces
 
 Status: implemented in `packages/effect-comfy` (the contract, the client over ComfyUI's REST API and
-WebSocket, the handlers, the host) and `apps/cli` (the `comfy` command), tested against a fake
-ComfyUI that replays ComfyUI's message shapes. Not built yet: the `Events` stream, the host's image
-route, reactivity keys and the `PromptState` reducer (see [effect-ui-plan.md](effect-ui-plan.md)).
+WebSocket, the handlers with optional `Reactivity` invalidations, `PromptState` and `QueueState`
+reducers, and the host with `/rpc`, `/images` and `/previews`) and `apps/cli` (the `comfy` command),
+tested against a fake ComfyUI that replays ComfyUI's message shapes. Next up: the Effect UI
+multi-host spike (see [effect-ui-plan.md](effect-ui-plan.md)).
 Everything here was checked against the vendored Effect source at `repos/effect` (effect@4.2.0) and
 ComfyUI's source at commit `892d255`.
 
@@ -381,19 +382,27 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 27 procedures (the table above, without `GetQueueRemaining`, plus
-  `ListModelFolders`, `Run`, `WatchPrompt` and `QueueStatus`, and the template and saved
+- `src/ComfyRpcs.ts`: 28 procedures (the table above, without `GetQueueRemaining`, plus
+  `ListModelFolders`, `Run`, `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved
   workflow procedures in [workflows.md](workflows.md)), annotated with
-  `OpenRpc.Description` and MCP hints. `QueuePrompt` and `Run` take an optional `promptId`, a
-  lowercase UUID (`NewPromptId`).
+  `OpenRpc.Description` and MCP hints, plus `ReactivityKeys`. `QueuePrompt` and `Run` take an
+  optional `promptId`, a lowercase UUID (`NewPromptId`).
 - `src/ComfyError.ts`: the errors the procedures declare.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages and the connection, as
   "How the handlers do it" describes.
-- `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket. `QueuePrompt`
+- `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` and
+  `QueueStatus` streams for live UIs and optimistic queue updates.
+- `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
+  `ComfyRpcs.ReactivityKeys` whenever `Reactivity` is provided. `QueuePrompt`
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
   and `/history/{id}` and post again only when the id is in neither.
-- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's three layers and the host.
+- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's three layers and the host. Both
+  `ComfyHost.layer` and `ComfyClient.layerRemote` accept an optional `serialization` layer
+  (default `RpcSerialization.layerJson`, or `RpcSerialization.layerSchemaBinary()` for binary
+  transfers). `ComfyHost.layer` also serves auth-gated `GET /images/:filename` (proxying `/view`)
+  and `GET /previews/:promptId` (serving the latest cached preview per prompt), accepting either a
+  bearer header or an `HttpOnly` cookie (`comfy_host_token`).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.
@@ -423,18 +432,23 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the same commands without a root, to sit beside hand-written ones. An error from the server's
   middleware, such as `Unauthorized`, is printed like a declared error (in the CLI and in MCP), and
   so, in the CLI, is the client's `RpcClientError` when the server cannot be reached.
-  `InvalidFlag`, `InvalidInput` and `ConfirmationRequired` carry a `CliError.userMessage`, so the
-  Effect CLI shows each as a message, not as an error with its stack.
+  `InvalidInput` and `ConfirmationRequired` carry a `CliError.userMessage`, so the
+  Effect CLI shows each as a message, not as an error with its stack; flag parsing uses
+  `Flag.withSchema` and fails natively as `CliError.InvalidValue`.
 - `src/mcp/RpcMcp.ts`: `RpcMcp.layer(group, { client, expose, headers? })` registers the procedures in
   `expose` as MCP tools. A tool is named after its procedure tag, with any character outside
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
   one group). A name over 64 characters, two tools with one name, an `expose` entry the group
   lacks, or a payload that is not an object (MCP takes a tool's arguments as one) fail the layer
   with a `DefinitionError`. A success that isn't an object comes back as `{ value }` (a procedure
-  without one returns no content), and a declared error as an `isError` result carrying the
-  encoded error (`failureMode: "return"`), since `McpServer` would otherwise send its message
-  alone. By default each call forwards the MCP request's `authorization` header; `headers`
-  replaces that.
+  without one returns no content), a unary `Uint8Array` procedure such as `GetImage` maps image
+  bytes directly to an MCP `ImageContent` block, and a
+  declared error comes back as an `isError` result carrying the encoded error
+  (`failureMode: "return"`), since `McpServer` would otherwise send its message alone. By default
+  each call forwards the MCP request's `authorization` header via `RpcClient.withHeaders`;
+  `headers` replaces that. `TemplateTools` also attaches up to four saved output images as MCP
+  `ImageContent` blocks via `Toolkit.HandlerContext.modelOutput` alongside `structuredContent`
+  unless `includeImages: false`.
 - `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`,
   which dies on a token that is empty or only whitespace) fails a call without
   `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with `layerHideDefects`)
@@ -471,6 +485,5 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
   catch a planted bug.
 
-Not built yet: binary results in the CLI and MCP (`comfy run --out` saves the files a prompt saved,
-but neither `comfy` nor `comfy mcp` offers `GetImage` or `UploadImage`, and MCP tools name the
-images a run made without sending them), and the browser wiring.
+Not built yet: browser/terminal/native UI wiring (see [effect-ui-plan.md](effect-ui-plan.md)) and
+multi-backend routing.

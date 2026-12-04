@@ -22,8 +22,11 @@
  *   each run, so calling a tool twice gives two images.
  * - The tool runs the template to the end, sends each event as an MCP
  *   progress notification (when the caller asked for progress), and returns
- *   `{ count, last }`, as `RpcMcp` does for streaming procedures. A declared
- *   error becomes an `isError` tool result carrying the encoded error.
+ *   `{ count, last }` in `structuredContent`. Unless `includeImages` is set to
+ *   `false`, up to four saved output images from a `Succeeded` run are also
+ *   fetched and attached as MCP image content blocks so the agent sees them
+ *   directly. A declared error becomes an `isError` tool result carrying the
+ *   encoded error.
  *
  * Tool names follow `RpcMcp.toolName`. An empty name, a name over 64
  * characters, two templates with one name, or a name in `reserved` fail the
@@ -32,15 +35,18 @@
  * @since 0.0.0
  */
 import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from "effect"
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
+import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
-import { Rpc } from "effect/rpc"
+import { Rpc, RpcClient } from "effect/rpc"
 import { ComfyClient } from "../ComfyClient.ts"
 import type * as ComfyError from "../ComfyError.ts"
 import * as ComfyRpcs from "../ComfyRpcs.ts"
 import * as ComfySchema from "../ComfySchema.ts"
+import { DefinitionError, withStreamHeaders } from "../internal/erasedRpc.ts"
+import { isImageMimeType, mimeTypeOf } from "../internal/media.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
-import { DefinitionError } from "../internal/erasedRpc.ts"
+import * as NodeSpec from "../workflow/NodeSpec.ts"
+import type * as Template from "../workflow/Template.ts"
 import {
   parametersOf,
   requestHeaders,
@@ -49,8 +55,6 @@ import {
   toolName,
   toolNameProblems
 } from "./internal/mcpTools.ts"
-import * as NodeSpec from "../workflow/NodeSpec.ts"
-import type * as Template from "../workflow/Template.ts"
 
 /**
  * A template to expose, and the name of its tool.
@@ -79,6 +83,89 @@ export type DescribeError =
 const Failure = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
 const Success = streamSummary(ComfySchema.RunEvent)
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent)))
+const encodeSummary = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(Success)))
+
+const MAX_TOOL_IMAGES = 4
+const MAX_TOOL_IMAGE_BYTES = 8 * 1024 * 1024
+
+interface AttachedImage {
+  readonly filename: string
+  readonly mimeType: string
+  readonly data: Uint8Array
+}
+
+const makeRunHandler = (
+  comfy: ComfyClient["Service"],
+  server: McpServer.McpServer["Service"],
+  headers: Effect.Effect<Headers.Input>,
+  template: TemplateTool,
+  includeImages: boolean
+) =>
+  Effect.fnUntraced(function* (
+    params: Readonly<Record<string, unknown>>,
+    context: { readonly modelOutput: (parts: ReadonlyArray<AiPrompt.ToolModelOutputPart>) => Effect.Effect<void> }
+  ) {
+    const sent = yield* headers
+    const stream = withStreamHeaders(
+      comfy("RunTemplate", {
+        source: template.source,
+        settings: template.settings,
+        // An optional input's schema takes null, as MCP clients send for
+        // an argument they leave out, and decodes it as undefined, which
+        // a template would read as a value.
+        params: Record.filter(params, (value) => value !== undefined),
+        randomizeSeeds: true
+      }),
+      sent
+    )
+    const summary = yield* summarize(server, stream, (event) => encodeEvent(event))
+    if (includeImages) {
+      const images = yield* fetchOutputImages(comfy, summary, sent)
+      if (Array.isReadonlyArrayNonEmpty(images)) {
+        const text = yield* Effect.orDie(encodeSummary(summary))
+        yield* context.modelOutput([
+          AiPrompt.makePart("text", { text }),
+          ...Array.map(images, ({ data, filename, mimeType }) =>
+            AiPrompt.makePart("file", { data, mediaType: mimeType, fileName: filename })
+          )
+        ])
+      }
+    }
+    return summary
+  })
+
+const fetchOutputImages = Effect.fnUntraced(function* (
+  comfy: ComfyClient["Service"],
+  summary: typeof Success.Type,
+  sent: Headers.Input
+): Effect.fn.Return<ReadonlyArray<AttachedImage>> {
+  if (summary.last === undefined || !ComfySchema.RunEvent.guards.Succeeded(summary.last)) {
+    return []
+  }
+  const refs = Array.take(
+    Array.filter(ComfySchema.imagesOf(summary.last.outputs), (ref) => ref.type === "output"),
+    MAX_TOOL_IMAGES
+  )
+  const fetched = yield* Effect.forEach(
+    refs,
+    (ref) =>
+      Effect.option(RpcClient.withHeaders(comfy("GetImage", ref), sent)).pipe(
+        Effect.map((maybe) =>
+          Option.flatMap(maybe, (data) => {
+            if (data.length > MAX_TOOL_IMAGE_BYTES) {
+              return Option.none()
+            }
+            const mimeType = mimeTypeOf(data, ref.filename)
+            return isImageMimeType(mimeType)
+              ? Option.some<AttachedImage>({ filename: ref.filename, mimeType, data })
+              : Option.none()
+          })
+        )
+      ),
+    { concurrency: 4 }
+  )
+  return Array.getSomes(fetched)
+})
 
 type Value = Schema.Codec<unknown, unknown>
 
@@ -204,6 +291,13 @@ export const layer = <RH = never>(
      * request, when it came over HTTP.
      */
     readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
+    /**
+     * Whether to fetch saved output images and attach them as MCP image content
+     * blocks alongside the `{ count, last }` summary. Defaults to `true`.
+     *
+     * @since 0.0.3
+     */
+    readonly includeImages?: boolean | undefined
   }
 ): Layer.Layer<never, DefinitionError | DescribeError, McpServer.McpServer | ComfyClient | RH> =>
   Layer.unwrap(
@@ -228,6 +322,7 @@ export const layer = <RH = never>(
         options?.headers === undefined
           ? requestHeaders
           : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
+      const includeImages = options?.includeImages ?? true
       // Describing a template is a call too: a host that checks a token on
       // each call refuses it without the headers.
       const describing = yield* headers
@@ -235,10 +330,9 @@ export const layer = <RH = never>(
         templates,
         (template) =>
           Effect.map(
-            comfy(
-              "DescribeTemplate",
-              { source: template.source, settings: template.settings },
-              { headers: describing }
+            RpcClient.withHeaders(
+              comfy("DescribeTemplate", { source: template.source, settings: template.settings }),
+              describing
             ),
             (description) => ({ template, description })
           ),
@@ -261,29 +355,7 @@ export const layer = <RH = never>(
         Array.map(
           described,
           ({ template }) =>
-            [
-              toolName(template.name),
-              (params: Readonly<Record<string, unknown>>) =>
-                Effect.flatMap(headers, (sent) =>
-                  summarize(
-                    server,
-                    comfy(
-                      "RunTemplate",
-                      {
-                        source: template.source,
-                        settings: template.settings,
-                        // An optional input's schema takes null, as MCP clients send for
-                        // an argument they leave out, and decodes it as undefined, which
-                        // a template would read as a value.
-                        params: Record.filter(params, (value) => value !== undefined),
-                        randomizeSeeds: true
-                      },
-                      { headers: sent }
-                    ),
-                    (event) => encodeEvent(event)
-                  )
-                )
-            ] as const
+            [toolName(template.name), makeRunHandler(comfy, server, headers, template, includeImages)] as const
         )
       )
       const toolkit = Toolkit.make(...tools)

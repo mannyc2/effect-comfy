@@ -199,14 +199,14 @@ folder with an `index.ts` barrel. One root barrel for a library with three audie
 code, workflow tooling, tests) made every user see every module, and let anything import
 anything. The library now has six entry points, chosen by what each one needs:
 
-| Entry point             | Modules                                                                                                                              | Needs                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `RpcGuards` | HTTP, sockets, RPC                          |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                               | `Schema` only                               |
-| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                               | `workflow`                                  |
-| `effect-comfy/cli`      | `RpcCli`                                                                                                                             | `effect/cli`, any `RpcGroup`                |
-| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                            | `effect/ai`; the client for `TemplateTools` |
-| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                               | the client, an `HttpServer`                 |
+| Entry point             | Modules                                                                                                                                                           | Needs                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                          |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                               |
+| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                  |
+| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                |
+| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools` |
+| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client, an `HttpServer`                 |
 
 - **Dependencies go one way.** `workflow` imports nothing above it, `graph` and the client only
   `workflow`, and `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;

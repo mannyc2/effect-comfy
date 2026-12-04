@@ -22,10 +22,10 @@
  *
  * @since 0.0.0
  */
-import { Array, Cause, Effect, Layer, Option, Redacted, Schema, String } from "effect"
-import { Digest, Mac } from "effect/crypto"
-import { Headers } from "effect/http"
+import { Cause, Effect, Layer, type Redacted, Schema } from "effect"
+import { Digest } from "effect/crypto"
 import { RpcMiddleware } from "effect/rpc"
+import { makeVerifier } from "./internal/tokenAuth.ts"
 
 /**
  * The call carried no bearer token, or the wrong one.
@@ -48,14 +48,6 @@ export class BearerToken extends RpcMiddleware.Service<BearerToken>()("effect-co
   error: Unauthorized
 }) {}
 
-const utf8 = new TextEncoder()
-
-// ASCII control characters (0x00-0x1f and 0x7f) are invalid in HTTP headers.
-const hasControlChar = (text: string): boolean =>
-  Array.some(String.split(text, ""), (char) =>
-    Option.exists(String.charCodeAt(char, 0), (code) => code < 0x20 || code === 0x7f)
-  )
-
 /**
  * Accepts calls that carry `token`. Dies with an `IllegalArgumentError` when
  * `token` is empty or only whitespace, has leading or trailing whitespace
@@ -72,38 +64,13 @@ const hasControlChar = (text: string): boolean =>
 export const layerBearerToken = (token: Redacted.Redacted): Layer.Layer<BearerToken> =>
   Layer.effect(
     BearerToken,
-    Effect.gen(function* () {
-      const raw = Redacted.value(token)
-      if (String.isEmpty(String.trim(raw))) {
-        return yield* Effect.die(
-          new Cause.IllegalArgumentError("The bearer token is empty, so any caller could send it")
-        )
-      }
-      if (String.trim(raw) !== raw) {
-        return yield* Effect.die(
-          new Cause.IllegalArgumentError(
-            "The bearer token has leading or trailing whitespace, which HTTP strips from the header"
-          )
-        )
-      }
-      if (hasControlChar(raw)) {
-        return yield* Effect.die(
-          new Cause.IllegalArgumentError(
-            "The bearer token contains an ASCII control character, which an HTTP header cannot carry"
-          )
-        )
-      }
-      const { digest } = yield* Digest.Digest
-      const sha256 = (text: string) => digest(Digest.sha256, utf8.encode(text))
-      const expected = yield* sha256(`Bearer ${raw}`)
-      return BearerToken.of((effect, { headers }) =>
-        Effect.flatMap(sha256(Option.getOrElse(Headers.get(headers, "authorization"), () => "")), (given) =>
-          Mac.timingSafeEqual(given, expected)
-            ? effect
-            : Effect.fail(new Unauthorized({ message: "missing or wrong bearer token" }))
+    Effect.map(makeVerifier(token), ({ checkBearer }) =>
+      BearerToken.of((effect, { headers }) =>
+        Effect.flatMap(checkBearer(headers), (ok) =>
+          ok ? effect : Effect.fail(new Unauthorized({ message: "missing or wrong bearer token" }))
         )
       )
-    })
+    )
   ).pipe(Layer.provide(Digest.layerWebCrypto))
 
 /**

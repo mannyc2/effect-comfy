@@ -75,6 +75,7 @@ import {
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
 import { ComfyHttp, decodeJson, isOutcomeUnknown, isTransient, pathPart, requestError, unreachable } from "./http.ts"
+import { PreviewStore } from "./previews.ts"
 import { secureRandom } from "./random.ts"
 import * as Wire from "./wire.ts"
 
@@ -214,7 +215,19 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     const connection = yield* ComfyConnection
     const { getJson, postJson, raw } = yield* ComfyHttp
     const random = yield* secureRandom
+    const previewStore = yield* Effect.serviceOption(PreviewStore)
     const { checkAfter, unreachableAfter } = connection
+
+    const recordPreviews = (batch: ReadonlyArray<ServerEvent>): Effect.Effect<void> =>
+      Option.match(previewStore, {
+        onNone: () => Effect.void,
+        onSome: (store) =>
+          Effect.forEach(
+            Array.filter(batch, (event) => ServerEvent.guards.Preview(event)),
+            (event) => store.record(event.promptId, { format: event.format, image: event.image }),
+            { discard: true }
+          )
+      })
 
     const rawQueue = getJson("/queue", Wire.RawQueue)
     const historyOf = (promptId: PromptId) => getJson(`/history/${pathPart(promptId)}`, Wire.RawHistory)
@@ -424,6 +437,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
 
           const reactTo = Effect.fnUntraced(function* (batch: ReadonlyArray<ServerEvent>) {
             yield* checks.hear
+            yield* recordPreviews(batch)
             const reactions = Array.map(batch, (event) => react(prompt, event))
             // Emit every step in the batch first, stopping at the first that
             // ends the prompt. Any check the batch asked for (`executing` with
