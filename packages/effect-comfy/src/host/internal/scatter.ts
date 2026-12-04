@@ -1,5 +1,6 @@
 /**
- * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost`.
+ * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
+ * `ClusterRpcs`.
  */
 import { Array, DateTime, Effect, HashMap, HashSet, Option, Result } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
@@ -23,7 +24,9 @@ export const SCATTER_CONCURRENCY = 8
 type BackendsService = ComfyBackends["Service"]
 type DirectoryService = PromptDirectory["Service"]
 type MaybeBreaker = Option.Option<CircuitBreaker.CircuitBreaker>
-type ProbeError = ComfyRequestError | CircuitBreaker.CircuitBreakerError
+
+/** Typed error returned by per-backend circuit-guarded probes. */
+export type ProbeError = ComfyRequestError | CircuitBreaker.CircuitBreakerError
 
 /** Runs `f` with a scoped lease on `id`. */
 export const withBackend = <A, E, R>(
@@ -45,15 +48,24 @@ export const withGuardedBackend = <A, E, R>(
   id: BackendId,
   f: (handle: BackendHandle) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, R> =>
-  executeWithCircuitMapped(breaker, id, withBackend(backends, id, f))
+  Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+    executeWithCircuitMapped(breaker, key, withBackend(backends, id, f))
+  )
 
-const withCircuitBackend = <A>(
+/**
+ * Runs a single backend read through `breaker` using `backends.circuitKeyFor(id)`,
+ * collapsing `UnknownBackend` to `Option.none()` while keeping `ComfyRequestError`
+ * and `CircuitBreakerError` in the error channel.
+ */
+export const withCircuitBackend = <A>(
   backends: BackendsService,
   breaker: MaybeBreaker,
   id: BackendId,
   f: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>
 ): Effect.Effect<Option.Option<A>, ProbeError> =>
-  executeWithCircuit(breaker, id, withBackend(backends, id, f)).pipe(
+  Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+    executeWithCircuit(breaker, key, withBackend(backends, id, f))
+  ).pipe(
     Effect.asSome,
     Effect.catchTag("UnknownBackend", () => Effect.succeedNone)
   )
@@ -70,7 +82,8 @@ const firstScatterFailure = (errors: Array.NonEmptyReadonlyArray<ProbeError>): C
     }
   )
 
-const recordOutputs = (
+/** Records every output `ImageRef` of `entries` under `backendId` in `directory`. */
+export const recordOutputs = (
   directory: DirectoryService,
   backendId: BackendId,
   entries: ReadonlyArray<HistoryEntry>
@@ -148,15 +161,18 @@ export const locatePrompt = Effect.fnUntraced(function* (
 })
 
 /**
- * Fetches `GetHistory({ promptId })` from the owning backend, falling back to
- * a bounded scatter-probe on a directory miss.
+ * Fetches `GetHistory({ promptId })` together with its owning `BackendId`,
+ * checking `PromptDirectory` first and falling back to a bounded scatter-probe.
  */
-export const locateHistory = Effect.fnUntraced(function* (
+export const locateHistoryWithBackend = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
   promptId: PromptId,
   breaker: MaybeBreaker = Option.none()
-): Effect.fn.Return<ReadonlyArray<HistoryEntry>, ComfyRequestError | NoAvailableBackend> {
+): Effect.fn.Return<
+  Option.Option<{ readonly backendId: BackendId; readonly entries: ReadonlyArray<HistoryEntry> }>,
+  ComfyRequestError | NoAvailableBackend
+> {
   const cached = yield* directory.get(promptId)
   let triedCached: Option.Option<BackendId> = Option.none()
   let cachedAnswered = false
@@ -172,10 +188,10 @@ export const locateHistory = Effect.fnUntraced(function* (
       const entries = attempt.success.value
       if (Array.isReadonlyArrayNonEmpty(entries)) {
         yield* recordOutputs(directory, cached.value.backendId, entries)
-        return entries
+        return Option.some({ backendId: cached.value.backendId, entries })
       }
       if (!cached.value.uncertain) {
-        return []
+        return Option.none()
       }
     } else if (Result.isFailure(attempt)) {
       if (!cached.value.uncertain) {
@@ -187,7 +203,7 @@ export const locateHistory = Effect.fnUntraced(function* (
 
   const ids = Array.filter(yield* backends.ids, (id) => !Option.exists(triedCached, (seen) => seen === id))
   if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return !cachedAnswered && Option.isSome(cachedError) ? yield* toScatterFailure(cachedError.value) : []
+    return !cachedAnswered && Option.isSome(cachedError) ? yield* toScatterFailure(cachedError.value) : Option.none()
   }
 
   const probes = yield* Effect.forEach(
@@ -206,15 +222,32 @@ export const locateHistory = Effect.fnUntraced(function* (
     const recordedAt = yield* DateTime.now
     yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false, recordedAt })
     yield* recordOutputs(directory, hit.value.id, hit.value.entries)
-    return hit.value.entries
+    return Option.some({ backendId: hit.value.id, entries: hit.value.entries })
   }
 
   const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
   if (!cachedAnswered && Array.isReadonlyArrayEmpty(answered) && Array.isReadonlyArrayNonEmpty(allErrors)) {
     return yield* firstScatterFailure(allErrors)
   }
-  return []
+  return Option.none()
 })
+
+/**
+ * Fetches `GetHistory({ promptId })` from the owning backend, falling back to
+ * a bounded scatter-probe on a directory miss.
+ */
+export const locateHistory = (
+  backends: BackendsService,
+  directory: DirectoryService,
+  promptId: PromptId,
+  breaker: MaybeBreaker = Option.none()
+): Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError | NoAvailableBackend> =>
+  Effect.map(locateHistoryWithBackend(backends, directory, promptId, breaker), (found) =>
+    Option.match(found, {
+      onNone: () => Array.empty<HistoryEntry>(),
+      onSome: ({ entries }) => entries
+    })
+  )
 
 /**
  * Downloads `ref` in `storage: "local"` mode: tries `PromptDirectory`'s

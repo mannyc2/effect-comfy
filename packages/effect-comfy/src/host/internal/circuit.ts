@@ -2,7 +2,8 @@
  * Domain-aware `effect/persistence/CircuitBreaker` integration for
  * `ComfyBackends` and `MultiHost`.
  *
- * - Keys each backend's circuit as `comfy-backend:<id>`.
+ * - Keys each backend's circuit as `comfy-backend:<id>` (or
+ *   `comfy-backend:<id>@<epoch>` after `resetCircuit`).
  * - Classifies only transient infrastructure failures (`ComfyUnreachable`,
  *   transient 408/429/5xx `ErrorStatus`, defects) as circuit failures;
  *   user/workflow errors (`PromptValidationError`, `RunFailed`,
@@ -69,16 +70,36 @@ export interface CircuitBreakerOptions {
   readonly idleTimeToLive?: Duration.Input | undefined
 }
 
-/** Stable `CircuitBreaker` key for a backend in a `ComfyBackends` pool. */
-export const circuitKey = (id: BackendId): string => `${CIRCUIT_PREFIX}${id}`
+/** Stable `CircuitBreaker` key for a backend at reset `epoch` (default `0`). */
+export const circuitKey = (id: BackendId, epoch = 0): string =>
+  epoch === 0 ? `${CIRCUIT_PREFIX}${id}` : `${CIRCUIT_PREFIX}${id}@${epoch}`
 
-/** Extracts the `BackendId` from a `circuitKey` string, if it matches. */
-export const backendIdFromCircuitKey = (key: string): Option.Option<BackendId> => {
+/** Extracts `{ id, epoch }` from a `circuitKey` string, if it matches. */
+export const backendIdAndEpochFromCircuitKey = (
+  key: string
+): Option.Option<{ readonly id: BackendId; readonly epoch: number }> => {
   if (!String.startsWith(CIRCUIT_PREFIX)(key)) {
     return Option.none()
   }
-  return decodeBackendId(String.slice(CIRCUIT_PREFIX.length)(key))
+  const rest = String.slice(CIRCUIT_PREFIX.length)(key)
+  const at = String.indexOf("@")(rest)
+  if (Option.isNone(at)) {
+    return Option.map(decodeBackendId(rest), (id) => ({ id, epoch: 0 }))
+  }
+  const idPart = String.slice(0, at.value)(rest)
+  const epochPart = String.slice(at.value + 1)(rest)
+  if (!/^\d+$/.test(epochPart)) {
+    return Option.none()
+  }
+  const epoch = globalThis.Number.parseInt(epochPart, 10)
+  return globalThis.Number.isSafeInteger(epoch)
+    ? Option.map(decodeBackendId(idPart), (id) => ({ id, epoch }))
+    : Option.none()
 }
+
+/** Extracts the `BackendId` from a `circuitKey` string (ignoring any `@epoch` suffix). */
+export const backendIdFromCircuitKey = (key: string): Option.Option<BackendId> =>
+  Option.map(backendIdAndEpochFromCircuitKey(key), (parsed) => parsed.id)
 
 /** Classifies a typed error value for ComfyUI backend circuits. */
 export const classifyBackendError = (error: unknown): CircuitBreaker.Outcome =>
@@ -147,7 +168,7 @@ export const layerCircuitBreaker = (options?: CircuitBreakerOptions): Layer.Laye
 /** Runs an `Effect` through `breaker` (when present) using `classifyBackendExit`. */
 export const executeWithCircuit = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  id: BackendId,
+  key: string,
   effect: Effect.Effect<A, E, R>,
   options?: { readonly onRejection?: "fail" | "allow" | undefined }
 ): Effect.Effect<A, E | CircuitBreaker.CircuitBreakerError, R> =>
@@ -155,7 +176,7 @@ export const executeWithCircuit = <A, E, R>(
     onNone: () => effect,
     onSome: (service) =>
       service.execute(effect, {
-        key: circuitKey(id),
+        key,
         classify: (exit, ctx) => classifyBackendExit(exit, ctx),
         onRejection: options?.onRejection
       })
@@ -203,7 +224,7 @@ const classifyStepExit = <A, E>(exit: Exit.Exit<A, CircuitStepFailure<E>>): Circ
  */
 export const executeWithCircuitStep = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  id: BackendId,
+  key: string,
   effect: Effect.Effect<A, E, R>,
   options?: { readonly onRejection?: "fail" | "allow" | undefined }
 ): Effect.Effect<A, CircuitStepFailure<E>, R> => {
@@ -213,7 +234,7 @@ export const executeWithCircuitStep = <A, E, R>(
     onSome: (service) =>
       service
         .execute(wrapped, {
-          key: circuitKey(id),
+          key,
           classify: (exit) => classifyStepExit(exit),
           onRejection: options?.onRejection
         })
@@ -231,7 +252,7 @@ export const executeWithCircuitStep = <A, E, R>(
  */
 export const guardStreamOpenStep = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  id: BackendId,
+  key: string,
   stream: Stream.Stream<A, E, R>,
   options?: { readonly onRejection?: "fail" | "allow" | undefined }
 ): Stream.Stream<A, CircuitStepFailure<E>, R> =>
@@ -267,7 +288,7 @@ export const guardStreamOpenStep = <A, E, R>(
 
           const opened = yield* service
             .execute(openStep, {
-              key: circuitKey(id),
+              key,
               classify: (exit) => classifyStepExit(exit),
               onRejection: options?.onRejection
             })
@@ -292,11 +313,13 @@ export const guardStreamOpenStep = <A, E, R>(
  */
 export const executeWithCircuitMapped = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  id: BackendId,
+  key: string,
   effect: Effect.Effect<A, E, R>,
   options?: { readonly onRejection?: "fail" | "allow" | undefined }
 ): Effect.Effect<A, E | NoAvailableBackend, R> =>
-  executeWithCircuitStep(breaker, id, effect, options).pipe(Effect.mapError((failure) => unwrapCircuitFailure(failure)))
+  executeWithCircuitStep(breaker, key, effect, options).pipe(
+    Effect.mapError((failure) => unwrapCircuitFailure(failure))
+  )
 
 /**
  * Same as `guardStreamOpenStep`, mapping circuit rejections cleanly into
@@ -304,8 +327,8 @@ export const executeWithCircuitMapped = <A, E, R>(
  */
 export const guardStreamOpenMapped = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  id: BackendId,
+  key: string,
   stream: Stream.Stream<A, E, R>,
   options?: { readonly onRejection?: "fail" | "allow" | undefined }
 ): Stream.Stream<A, E | NoAvailableBackend, R> =>
-  guardStreamOpenStep(breaker, id, stream, options).pipe(Stream.mapError((failure) => unwrapCircuitFailure(failure)))
+  guardStreamOpenStep(breaker, key, stream, options).pipe(Stream.mapError((failure) => unwrapCircuitFailure(failure)))

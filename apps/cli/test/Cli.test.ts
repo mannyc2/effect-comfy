@@ -1,6 +1,4 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes Node's createServer
-import { createServer } from "node:http"
-import { NodeHttpServer, NodeServices, NodeSocket } from "@effect/platform-node"
+import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -39,26 +37,23 @@ import { ApiWorkflow, EditorWorkflow, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
+import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
 // Node's WebSocket for the host's clients, which send headers.
 const Fake = FakeComfy.layer.pipe(
-  Layer.provideMerge(
-    Layer.merge(
-      NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
-      NodeSocket.layerWebSocketConstructor
-    )
-  )
+  Layer.provideMerge(Layer.merge(ephemeralLoopbackServer(), NodeSocket.layerWebSocketConstructor))
 )
 
 // The client calls the handlers in-process, over the fake's connection.
 const Env = ComfyClient.layerFromConnection.pipe(
   Layer.provideMerge(Fake),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto))
+  Layer.provideMerge(
+    Layer.mergeAll(FetchHttpClient.layer, NodeServices.layer, TestConsole.layer, SecureRandom.layerWebCrypto)
+  )
 )
 
-const server = ({ host, maxPayload }: Cli.Address) =>
-  NodeHttpServer.layer(createServer, { port: 0, host, websocket: { maxPayload } })
+const server = ({ host, maxPayload }: Cli.Address) => nodeServer({ host, maxPayload })
 
 // `comfy` with the client and connection each test provides.
 const comfy = Cli.run({
@@ -368,8 +363,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       // The address is only passed on: the server listens on loopback whatever it says.
       const loopback = Cli.run({
         version: "0.0.0",
-        server: ({ maxPayload }) =>
-          NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1", websocket: { maxPayload } }),
+        server: ({ maxPayload }) => ephemeralLoopbackServer(maxPayload),
         client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
         connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
       })
