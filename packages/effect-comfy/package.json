@@ -1,6 +1,6 @@
 {
   "name": "effect-comfy",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "A ComfyUI client built on Effect",
   "license": "MIT",
   "repository": {
