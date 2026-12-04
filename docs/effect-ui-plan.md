@@ -41,7 +41,7 @@ installed or run; every API below is as the source declares it, not as tested he
   running app (and, if allowed, send it messages).
 - **Packaging:** MIT licensed. All packages are `0.0.0` and not on npm; installs come from
   pkg.pr.new snapshot URLs pinned to a commit. Peer dependency `effect ^4.1.4`, so our pinned
-  4.1.7 fits. Every export is `@stability experimental`. It needs `strict` and
+  4.2.0 fits. Every export is `@stability experimental`. It needs `strict` and
   `exactOptionalPropertyTypes`, which our `tsconfig.base.json` already sets.
 - **No RPC integration yet.** Nothing in the repository imports `effect/rpc`; the launch article
   lists RPC as planned. The `domains` example calls an `HttpApi` through a service with two layers

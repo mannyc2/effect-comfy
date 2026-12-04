@@ -23,8 +23,8 @@
     "build": "rm -rf dist && tsc -b tsconfig.json"
   },
   "dependencies": {
-    "@effect/platform-node": "4.1.7",
-    "effect": "4.1.7",
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0",
     "effect-comfy": "workspace:*"
   },
   "engines": {

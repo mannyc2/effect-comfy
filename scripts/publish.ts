@@ -2,32 +2,116 @@
  * How `alchemy.run.ts` publishes the workspace packages to npm, apart from
  * the stack so `publish.test.ts` can run it.
  */
-import { Array, Option, Record, Result } from "effect"
+import { UserFacingError } from "alchemy/UserFacingError"
+import { Array, Console, Data, Effect, FileSystem, Option, Record, Result, Stream, String } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+
+export class PublishError extends Data.TaggedError("PublishError")<{
+  readonly message: string
+}> {
+  readonly [UserFacingError] = true as const
+}
+
+export interface PublishInput {
+  readonly name: string
+  readonly version: string
+  readonly directory: string
+  readonly tarballs: string
+  readonly env?: Readonly<Record<string, string>> | undefined
+}
+
+export interface PublishOutcome {
+  readonly name: string
+  readonly version: string
+  readonly status: "published" | "skipped"
+  readonly tarball?: string | undefined
+}
+
+const runCapture = Effect.fnUntraced(function* (command: ChildProcess.Command) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const handle = yield* spawner.spawn(command)
+      const [stdout, stderr, code] = yield* Effect.all(
+        [
+          Stream.mkString(Stream.decodeText(handle.stdout)),
+          Stream.mkString(Stream.decodeText(handle.stderr)),
+          handle.exitCode
+        ],
+        { concurrency: 3 }
+      )
+      return { stdout, stderr, code }
+    })
+  )
+})
+
+const formatFailure = (label: string, code: ChildProcessSpawner.ExitCode, stderr: string, stdout: string): string => {
+  const detail = String.trim(stderr) || String.trim(stdout)
+  return detail === "" ? `${label} exited with code ${code}` : `${label} exited with code ${code}: ${detail}`
+}
 
 /**
- * Publishes the package in the working directory as `$PACKAGE` at
- * `$VERSION`, unless npm already has that version: `bun pm pack` packs it
- * into `$TARBALLS` and prints the tarball's path, and `npm publish` sends
- * that tarball. When the pack fails, or prints anything but a file, the
- * script fails before `npm publish`, which would otherwise be handed
- * whatever the pack printed, or an empty argument.
+ * Publishes the package in `directory` as `name@version`, unless npm already
+ * has that version: `bun pm pack` packs it into `tarballs` and prints the
+ * tarball's path, and `npm publish` sends that tarball. When the pack fails,
+ * or prints anything but an existing file, this fails before `npm publish`.
  */
-export const publishScript = Array.join(
-  [
-    "set -eu",
-    'if [ "$(npm view "$PACKAGE@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then',
-    '  echo "$PACKAGE@$VERSION is already on npm, skipped"',
-    "else",
-    '  tarball="$(bun pm pack --quiet --destination "$TARBALLS")"',
-    '  if [ ! -f "$tarball" ]; then',
-    '    echo "bun pm pack printed no tarball: $tarball" >&2',
-    "    exit 1",
-    "  fi",
-    '  npm publish "$tarball"',
-    "fi"
-  ],
-  "\n"
-)
+export const publishPackage = Effect.fn("publishPackage")(function* (input: PublishInput) {
+  const fs = yield* FileSystem.FileSystem
+  const execOptions = {
+    cwd: input.directory,
+    extendEnv: true,
+    ...(input.env !== undefined ? { env: input.env } : {})
+  }
+
+  const viewed = yield* runCapture(
+    ChildProcess.make("npm", ["view", `${input.name}@${input.version}`, "version"], execOptions)
+  )
+  if (viewed.code === ChildProcessSpawner.ExitCode(0) && String.trim(viewed.stdout) === input.version) {
+    yield* Console.log(`${input.name}@${input.version} is already on npm, skipped`)
+    return {
+      name: input.name,
+      version: input.version,
+      status: "skipped"
+    } satisfies PublishOutcome
+  }
+
+  const packed = yield* runCapture(
+    ChildProcess.make("bun", ["pm", "pack", "--quiet", "--destination", input.tarballs], execOptions)
+  )
+  if (packed.code !== ChildProcessSpawner.ExitCode(0)) {
+    return yield* new PublishError({
+      message: formatFailure(`bun pm pack (${input.name})`, packed.code, packed.stderr, packed.stdout)
+    })
+  }
+
+  const tarball = String.trim(packed.stdout)
+  const hasFile = tarball !== "" && (yield* fs.exists(tarball)) && (yield* fs.stat(tarball)).type === "File"
+  if (!hasFile) {
+    return yield* new PublishError({
+      message: `bun pm pack printed no tarball: ${tarball}`
+    })
+  }
+
+  const published = yield* runCapture(ChildProcess.make("npm", ["publish", tarball], execOptions))
+  if (published.code !== ChildProcessSpawner.ExitCode(0)) {
+    return yield* new PublishError({
+      message: formatFailure(
+        `npm publish (${input.name}@${input.version})`,
+        published.code,
+        published.stderr,
+        published.stdout
+      )
+    })
+  }
+
+  return {
+    name: input.name,
+    version: input.version,
+    status: "published",
+    tarball
+  } satisfies PublishOutcome
+})
 
 /** What a package's manifest says about the packages it needs. */
 export interface Dependent {

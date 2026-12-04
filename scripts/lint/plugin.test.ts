@@ -304,6 +304,7 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       [
         ["String", "split", '","'],
         ["String", "at", "0"],
+        ["String", "replace", '"a", "b"'],
         ["Array", "map", "(n) => n + 1"],
         ["Record", "get", '"a"'],
         ["Option", "getOrElse", "() => 0"],
@@ -318,8 +319,8 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     ),
     {
       // A curried function has no data-first form, so the lambda calls what it gives back.
-      code: 'import { Array, String } from "effect"\nArray.map(["a"], String.replace("a", "b"))',
-      errors: [{ message: /such as \(x\) => String\.replace\(\.\.\.\)\(x\)/ }]
+      code: 'import { Array, String } from "effect"\nArray.map(["a"], String.toLocaleLowerCase("tr"))',
+      errors: [{ message: /such as \(x\) => String\.toLocaleLowerCase\(\.\.\.\)\(x\)/ }]
     },
     {
       // Schema.is is `typeof SchemaParser.is`, declared in another file.

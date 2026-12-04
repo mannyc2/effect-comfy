@@ -12,14 +12,14 @@ built on Effect 4 and published to npm as the `effect-comfy` library and `effect
 
 | Tool                              | Version           | Role                                                          |
 | --------------------------------- | ----------------- | ------------------------------------------------------------- |
-| `effect`                          | 4.1.7             | Runtime (peer dependency `^4.1.7`)                            |
+| `effect`                          | 4.2.0             | Runtime (peer dependency `^4.2.0`)                            |
 | `typescript`                      | 7.0.2             | Native compiler (tsgo)                                        |
-| `@effect/tsgo`                    | 0.74.1            | Effect language service for TS 7, and Effect rules for oxlint |
+| `@effect/tsgo`                    | 0.74.4            | Effect language service for TS 7, and Effect rules for oxlint |
 | `oxlint` + `oxlint-tsgolint`      | 1.95.0 / 7.0.2009 | Type-aware linting                                            |
 | `oxfmt`                           | 0.80.0            | Formatting                                                    |
-| `vitest` + `@effect/vitest`       | 5.1.2 / 4.1.7     | Tests                                                         |
-| `@effect/doctest`                 | 4.1.7             | Runs the examples in the library's JSDoc as tests             |
-| `alchemy` + `@alchemy.run/github` | 2.0.0-beta.87     | Release stack                                                 |
+| `vitest` + `@effect/vitest`       | 5.1.2 / 4.2.0     | Tests                                                         |
+| `@effect/doctest`                 | 4.2.0             | Runs the examples in the library's JSDoc as tests             |
+| `alchemy` + `@alchemy.run/github` | 2.0.0-beta.88     | Release stack                                                 |
 | `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
 | `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
 | Bun                               | 1.4.5             | Package manager and script runner                             |
@@ -197,7 +197,7 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `pipe` and `.pipe` stay point-free. A call of one of Effect's functions is a function when its
   overloads in effect's published `.d.ts` say so: a dual called data-last
   (`Array.map(xs, String.split(","))` asks for `(s) => String.split(s, ",")`) or a curried one
-  (`String.replace(a, b)`). So are the members of a `Schema.TaggedUnion` or `Data.taggedEnum`
+  (`String.toLocaleLowerCase("tr")`). So are the members of a `Schema.TaggedUnion` or `Data.taggedEnum`
   value, or of a pipe whose last step is `Schema.toTaggedUnion(tag)` (on one line or, as oxfmt
   writes a long pipe, over several), that are functions, read through any chain of members:
   `ComfySchema.RunEvent.guards.Started` asks for `(event) => ComfySchema.RunEvent.guards.Started(event)`,
@@ -229,7 +229,8 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   give a repeated parameter as an array, which a read expecting a string takes for absent, where
   aiohttp's `query.get` reads the first value.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
-  `pipe`. `effect`'s `String` functions are curried only, so they are always data-last.
+  `pipe`. Most `effect` `String` functions are dual; the curried-only ones (`normalize`,
+  `toLocaleLowerCase`, `toLocaleUpperCase`) are always data-last.
   The tsconfig plugin has
   `"diagnostics": false` so the same findings are not reported twice; the editor shows them through
   the oxlint extension.
@@ -273,5 +274,6 @@ repository settings:
 
 ```sh
 GITHUB_TOKEN=$(gh auth token) bun run repo:plan    # preview
+GITHUB_TOKEN=$(gh auth token) bun run repo:drift   # detect out-of-band GitHub UI drift
 GITHUB_TOKEN=$(gh auth token) bun run repo:deploy  # apply
 ```
