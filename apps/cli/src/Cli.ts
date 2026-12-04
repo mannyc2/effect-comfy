@@ -54,6 +54,7 @@ import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
+import { getImage, uploadImage } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
@@ -65,7 +66,7 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 /**
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
  * `RunTemplate` are behind the hand-written `run`; `GetImage` and
- * `UploadImage` move bytes, which JSON flags and output do not suit.
+ * `UploadImage` are behind `get-image` and `upload-image`.
  *
  * @since 0.0.0
  * @category constants
@@ -87,6 +88,7 @@ export const commands = [
   "ClearHistory",
   "WatchPrompt",
   "QueueStatus",
+  "Events",
   "ListWorkflows",
   "GetWorkflow",
   "SaveWorkflow",
@@ -96,8 +98,9 @@ export const commands = [
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
- * The procedures an MCP client sees. `QueueStatus` never ends, so it is not a
- * tool, and the image procedures would put raw bytes in the conversation.
+ * The procedures an MCP client sees. `QueueStatus` and `Events` never end, so
+ * they are not tools, and `UploadImage` takes raw bytes. `GetImage` returns an
+ * MCP image content block.
  *
  * @since 0.0.0
  * @category constants
@@ -117,6 +120,7 @@ export const tools = [
   "GetHistory",
   "DeleteHistory",
   "ClearHistory",
+  "GetImage",
   "Run",
   "WatchPrompt",
   "DescribeTemplate",
@@ -193,7 +197,6 @@ export type Failure<E> =
   | PlatformError.PlatformError
   | Schema.SchemaError
   | RpcCli.DefinitionError
-  | RpcCli.InvalidFlag
   | RpcCli.InvalidInput
   | RpcCli.ConfirmationRequired
   | RpcCli.ProcedureFailed
@@ -238,6 +241,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.withSubcommands([
       ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
       Command.provide(runCommand, options.client),
+      Command.provide(getImage, options.client),
+      Command.provide(uploadImage, options.client),
       Mcp.mcp({ version: options.version, tools, client }),
       Command.provide(Serve.serve(options.server), options.connection),
       codegen(client),

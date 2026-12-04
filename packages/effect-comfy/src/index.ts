@@ -53,6 +53,16 @@ export * as ComfyRpcs from "./ComfyRpcs.ts"
 export * as ComfySchema from "./ComfySchema.ts"
 
 /**
+ * @since 0.0.3
+ */
+export * as PromptState from "./PromptState.ts"
+
+/**
+ * @since 0.0.3
+ */
+export * as QueueState from "./QueueState.ts"
+
+/**
  * @since 0.0.0
  */
 export * as RpcGuards from "./RpcGuards.ts"

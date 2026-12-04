@@ -2,7 +2,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Cause, DateTime, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
 import { Tool } from "effect/ai"
-import { Command } from "effect/cli"
+import { CliError, Command } from "effect/cli"
 import { FetchHttpClient, HttpClientError } from "effect/http"
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
@@ -109,8 +109,13 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 
   it.effect("shows a refused input as a message rather than an error to report", () =>
     Effect.gen(function* () {
+      const invalidFlag = yield* runCli(["queue-prompt", "--workflow", "{"], both).pipe(Effect.flip)
+      assert.instanceOf(invalidFlag, CliError.ShowHelp)
+      assert.instanceOf(invalidFlag.errors[0], CliError.InvalidValue)
+      assert.strictEqual(invalidFlag[Runtime.errorReported], false)
+      assert.include(yield* stderr, "--workflow")
+
       const refusals = [
-        { args: ["queue-prompt", "--workflow", "{"], expose: both, shown: "--workflow: " },
         { args: ["queue-prompt"], expose: both, shown: "queue-prompt: " },
         { args: ["interrupt"], expose: ["Interrupt"] as const, shown: "interrupt can change or delete data" }
       ]

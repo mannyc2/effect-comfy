@@ -4,6 +4,7 @@ import { NodeHttpServer, NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Bytes,
   Config,
   ConfigProvider,
   Context,
@@ -808,6 +809,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "ListEmbeddings",
           "GetQueue",
           "GetHistory",
+          "GetImage",
           "WatchPrompt",
           "DescribeTemplate",
           "ListWorkflows",
@@ -823,6 +825,34 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         const answer = yield* mcpAnswer(["mcp", "--readonly"], { jsonrpc: "2.0", id: 2, method: "tools/call", params })
         assert.isTrue(Option.isSome(decodeRpcError(answer)))
       }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("upload-image and get-image transfer binary files to and from ComfyUI", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { directory, file } = yield* writeFiles({ "photo.png": FakeComfy.imageBytes })
+      yield* comfy(["upload-image", file("photo.png"), "--subfolder", "shots"])
+      const [uploadedLine] = yield* stdoutLines
+      const uploaded = yield* Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.toCodecJson(ComfySchema.ImageRef))
+      )(uploadedLine)
+      assert.strictEqual(uploaded.filename, "photo.png")
+      assert.strictEqual(uploaded.subfolder, "shots")
+      assert.strictEqual(uploaded.type, "input")
+
+      const dest = `${directory}/out/downloaded.png`
+      yield* comfy([
+        "get-image",
+        uploaded.filename,
+        "--subfolder",
+        uploaded.subfolder,
+        "--type",
+        "input",
+        "--out",
+        dest
+      ])
+      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(dest), FakeComfy.imageBytes))
     }).pipe(Effect.scoped)
   )
 })

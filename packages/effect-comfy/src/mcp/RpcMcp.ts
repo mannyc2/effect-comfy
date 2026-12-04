@@ -18,14 +18,17 @@
  *   `Tool.OpenWorld` sets the MCP hints.
  * - MCP structured output must be an object, so a success that is not one (an
  *   array, a string) comes back as `{ value }`. A procedure without a success
- *   value returns no content.
+ *   value returns no content. A unary procedure whose success is a `Uint8Array`
+ *   (such as `GetImage`) returns an MCP image content block when the bytes are
+ *   a PNG, JPEG, GIF or WebP image (or a short text summary otherwise).
  * - A declared error, or an error from the server's RPC middleware, becomes an
  *   `isError` tool result carrying the encoded error. A defect never reaches
  *   the agent: `McpServer` logs it and answers "Tool execution failed due to
  *   an internal server error.".
- * - Every call sends headers to the RPC middleware. By default it forwards the
- *   `authorization` header of the MCP request (over HTTP), so the agent's token
- *   reaches the host's auth check; pass `headers` to choose them yourself.
+ * - Every call sends headers to the RPC middleware via `RpcClient.withHeaders`.
+ *   By default it forwards the `authorization` header of the MCP request (over
+ *   HTTP), so the agent's token reaches the host's auth check; pass `headers`
+ *   to choose them yourself.
  * - A streaming procedure is run to the end. Each element is sent as an MCP
  *   progress notification (when the caller asked for progress) whose message
  *   is the element as JSON, but for an element that holds bytes, such as a
@@ -38,10 +41,10 @@
  * @since 0.0.0
  */
 /* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
-import { Array, Context, Effect, Layer, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
+import { Array, Context, Effect, Layer, Predicate, Record, Result, Schema, SchemaAST, type Scope, Stream } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
-import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
+import { type Rpc, RpcClient, type RpcGroup } from "effect/rpc"
 import {
   type Call,
   callStream,
@@ -52,6 +55,7 @@ import {
   type Procedure,
   procedures
 } from "../internal/erasedRpc.ts"
+import { isImageMimeType, mimeTypeOf } from "../internal/media.ts"
 import { requestHeaders, streamSummary, summarize, toolName, toolNameProblems } from "./internal/mcpTools.ts"
 
 export {
@@ -86,6 +90,25 @@ const isObjectAst = (ast: SchemaAST.AST): boolean => {
 const hasNoValue = (ast: SchemaAST.AST): boolean => {
   const encoded = SchemaAST.toEncoded(ast)
   return SchemaAST.isVoid(encoded) || SchemaAST.isUndefined(encoded)
+}
+
+const isBinaryAst = (ast: SchemaAST.AST): boolean => {
+  const typeAst = SchemaAST.toType(ast)
+  if (!SchemaAST.isDeclaration(typeAst)) {
+    return false
+  }
+  const rep = typeAst.annotations?.["representation"]
+  return Predicate.isObject(rep) && Predicate.hasProperty(rep, "id") && rep.id === "effect/schema/Uint8Array"
+}
+
+const binaryContent = (value: unknown): McpSchema.CallToolResult["content"] => {
+  if (!Predicate.isUint8Array(value)) {
+    return []
+  }
+  const mimeType = mimeTypeOf(value)
+  return isImageMimeType(mimeType)
+    ? [McpSchema.ImageContent.make({ type: "image", data: value, mimeType })]
+    : [McpSchema.TextContent.make({ type: "text", text: `Binary payload (${value.length} bytes, ${mimeType})` })]
 }
 
 const wrapsValue = (procedure: Procedure) =>
@@ -147,20 +170,30 @@ const handlerFor = (
     const wrap = wrapsValue(procedure)
     return (params) =>
       Effect.flatMap(Effect.zip(headers, payloadOf(params)), ([sent, payload]) => {
-        const result = call(procedure.tag, payload, { headers: sent })
+        const result = call(procedure.tag, payload)
         if (Stream.isStream(result)) {
           return Effect.die("expected a unary procedure")
         }
-        return wrap ? Effect.map(result, (value) => ({ value })) : result
+        const withAuth = RpcClient.withHeaders(result, sent)
+        return wrap ? Effect.map(withAuth, (value) => ({ value })) : withAuth
       })
   }
   const encodeElement = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.toCodecJson(procedure.success)))
   return (params) =>
     Effect.flatMap(Effect.zip(headers, payloadOf(params)), ([sent, payload]) =>
-      summarize(server, callStream(call, procedure.tag, payload, { headers: sent }), (element) =>
-        encodeElement(element)
-      )
+      summarize(server, callStream(call, procedure.tag, payload, sent), (element) => encodeElement(element))
     )
+}
+
+const binaryMapperFor = (
+  procedure: Procedure
+): ((success: unknown) => McpSchema.CallToolResult["content"]) | undefined => {
+  if (procedure.stream || !isBinaryAst(procedure.success.ast)) {
+    return undefined
+  }
+  const wrap = wrapsValue(procedure)
+  return (raw) =>
+    binaryContent(wrap && Predicate.isObject(raw) && Predicate.hasProperty(raw, "value") ? raw.value : raw)
 }
 
 /**
@@ -217,6 +250,15 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
       const handlers: Record<string, Handler> = Record.fromEntries(
         Array.map(selected, (procedure) => [toolName(procedure.tag), handlerFor(call, procedure, server, headers)])
       )
-      return McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer(handlers)))
+      const mappedContent = Record.fromEntries(
+        Array.filterMap(selected, (procedure) => {
+          const mapper = binaryMapperFor(procedure)
+          return mapper === undefined ? Result.failVoid : Result.succeed([toolName(procedure.tag), mapper] as const)
+        })
+      )
+      return McpServer.toolkit(
+        toolkit,
+        Record.isEmptyRecord(mappedContent) ? undefined : { content: mappedContent }
+      ).pipe(Layer.provide(toolkit.toLayer(handlers)))
     })
   )

@@ -40,6 +40,7 @@ import {
   WorkflowExists,
   WorkflowNotFound
 } from "./ComfyError.ts"
+import { ServerEvent } from "./ComfyEvents.ts"
 import { ObjectInfo } from "./workflow/NodeSpec.ts"
 import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
@@ -570,6 +571,39 @@ export const QueueStatus = Rpc.make("QueueStatus", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * Every decoded WebSocket event ComfyUI sends to this connection.
+ *
+ * @since 0.0.3
+ * @category rpcs
+ */
+export const Events = Rpc.make("Events", {
+  payload: {
+    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+  },
+  success: ServerEvent,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(OpenRpc.Description, "Stream every WebSocket event ComfyUI sends to this connection.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * Keys invalidated through Effect's `Reactivity` service when write procedures
+ * succeed. Frontends (`AtomRpc`, Effect UI queries) can subscribe to these keys
+ * to refresh automatically after mutations.
+ *
+ * @since 0.0.3
+ * @category constants
+ */
+export const ReactivityKeys = {
+  queue: "comfy/queue",
+  history: "comfy/history",
+  workflows: "comfy/workflows",
+  systemStats: "comfy/systemStats",
+  objectInfo: "comfy/objectInfo"
+} as const
+
+/**
  * @since 0.0.0
  * @category groups
  */
@@ -593,6 +627,7 @@ export class ComfyRpcs extends RpcGroup.make(
   Run,
   WatchPrompt,
   QueueStatus,
+  Events,
   DescribeTemplate,
   RunTemplate,
   ListWorkflows,

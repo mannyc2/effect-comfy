@@ -54,8 +54,11 @@ export const UnreachableComfyHost = HttpRouter.serve(ComfyHost.layer({ token: Fa
  * through `connection`. `FakeComfy.hostUrl`, provided the built context, is
  * its RPC address.
  */
-export const hostThrough = <E, R>(connection: Layer.Layer<ComfyConnection.ComfyConnection, E, R>) =>
-  HttpRouter.serve(ComfyHost.layer({ token: FakeComfy.token }), {
+export const hostThrough = <E, R>(
+  connection: Layer.Layer<ComfyConnection.ComfyConnection, E, R>,
+  options?: Partial<ComfyHost.Options>
+) =>
+  HttpRouter.serve(ComfyHost.layer({ token: FakeComfy.token, ...options }), {
     disableListenLog: true,
     disableLogger: true
   }).pipe(

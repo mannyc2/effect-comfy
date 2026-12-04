@@ -31,6 +31,8 @@ bun run comfy move-workflow --from fox.json --to portraits/fox.json --yes  # --y
 bun run comfy run workflow.json --set Positive.text="a cat" --set 3.steps=30
 bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
+bun run comfy upload-image ./cat.png             # upload a local image to ComfyUI's input folder
+bun run comfy get-image ComfyUI_00001_.png --out ./cat-out.png  # download a stored file from ComfyUI
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, for Graph.build
 bun run comfy convert workflow.json --out workflow.api.json  # editor format to API format
 bun run comfy get-object-info > object_info.json # save the server's node list...

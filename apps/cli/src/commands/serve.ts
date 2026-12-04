@@ -1,9 +1,10 @@
 /**
  * `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket.
  */
-import { Array, Config, Console, Effect, Layer, Option, Schema, String } from "effect"
+import { Config, Console, Effect, Layer, Option, Result, Schema, String } from "effect"
 import { CliError, Command, Flag } from "effect/cli"
 import { HttpRouter, HttpServer } from "effect/http"
+import { NetAddress } from "effect/net"
 import { type ComfyConnection, ComfyHost } from "effect-comfy"
 import { hostToken } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
@@ -46,49 +47,18 @@ export class MissingToken extends Schema.TaggedError<MissingToken, { readonly br
 export const exposed = (host: string): string =>
   `comfy serve: listening on ${host}, where other machines can connect. Callers send the token unencrypted over ws://, so serve only on a network you trust, or behind a TLS proxy they reach with wss://`
 
-const ipv4Loopback = /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/
-const isZeroHex = (group: string) => /^0{1,4}$/.test(group)
-const isOneHex = (group: string) => /^0{0,3}1$/.test(group)
-
-// Checks an IPv6 address or prefix of `total` 16-bit groups where every group
-// before the last is zero and the last satisfies `isLast`.
-const hasTrailingGroup = (text: string, total: number, isLast: (group: string) => boolean): boolean => {
-  const halves = String.split(text, "::")
-  if (halves.length === 1) {
-    const groups = String.split(text, ":")
-    return (
-      groups.length === total &&
-      Array.every(Array.dropRight(groups, 1), (group) => isZeroHex(group)) &&
-      Option.exists(Array.last(groups), (last) => isLast(last))
-    )
-  }
-  if (halves.length !== 2) {
-    return false
-  }
-  const [left, right = ""] = halves
-  const leftGroups = left === "" ? [] : String.split(left, ":")
-  const rightGroups = right === "" ? [] : String.split(right, ":")
-  return (
-    Array.isReadonlyArrayNonEmpty(rightGroups) &&
-    leftGroups.length + rightGroups.length < total &&
-    Array.every(leftGroups, (group) => isZeroHex(group)) &&
-    Array.every(Array.initNonEmpty(rightGroups), (group) => isZeroHex(group)) &&
-    isLast(Array.lastNonEmpty(rightGroups))
-  )
-}
-
-const isIpv6Loopback = (host: string): boolean => {
-  const lastColon = String.lastIndexOf(":")(host)
-  if (Option.isSome(lastColon) && ipv4Loopback.test(String.slice(lastColon.value + 1)(host))) {
-    return hasTrailingGroup(String.slice(0, lastColon.value)(host), 6, (group) => group === "ffff")
-  }
-  return hasTrailingGroup(host, 8, (group) => isOneHex(group))
-}
+const isLoopbackIp = (ip: NetAddress.IpAddress): boolean =>
+  NetAddress.isLoopback(ip) ||
+  (NetAddress.isIpv6Address(ip) && Option.exists(NetAddress.fromIpv4Mapped(ip), (v4) => NetAddress.isLoopback(v4)))
 
 // Only another process on this machine can reach a loopback address.
 const isLoopback = (host: string): boolean => {
   const lower = String.toLowerCase(host)
-  return lower === "localhost" || lower === "localhost." || ipv4Loopback.test(lower) || isIpv6Loopback(lower)
+  if (lower === "localhost" || lower === "localhost.") {
+    return true
+  }
+  const parsed = NetAddress.ipFromString(lower)
+  return Result.isSuccess(parsed) && isLoopbackIp(parsed.success)
 }
 
 // What `COMFY_HOST_PORT` takes too (`Config.Port`).
