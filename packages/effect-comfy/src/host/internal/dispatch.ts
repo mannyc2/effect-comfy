@@ -1,11 +1,13 @@
 /**
  * Dispatches all 28 `ComfyRpcs` procedures across a `ComfyBackends` pool
- * according to `HostGuards.RoutingContext`, `PromptDirectory`, and `StorageMode`.
+ * according to `HostGuards.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
+ * `CircuitBreaker`, `ExecutionPlan`, `HostHooks`, and `StorageMode`.
  */
 import {
   Array,
   DateTime,
   Effect,
+  Exit,
   HashMap,
   HashSet,
   Latch,
@@ -14,10 +16,12 @@ import {
   Predicate,
   Record,
   Ref,
-  type Scope,
+  Scope,
   Stream,
-  String
+  String,
+  TxRef
 } from "effect"
+import type { CircuitBreaker } from "effect/persistence"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
 import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
@@ -34,12 +38,17 @@ import {
 } from "../../ComfySchema.ts"
 import { makeReactivity } from "../../internal/operations.ts"
 import * as Wire from "../../internal/wire.ts"
+import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { ObjectInfo } from "../../workflow/NodeSpec.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
+import type { ComfyRouter, RoutingRequest } from "../ComfyRouter.ts"
 import { BackendRequired, NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../HostError.ts"
 import { RoutingContext, type RoutingMetadata } from "../HostGuards.ts"
+import { type HostHooks, runHook } from "../HostObservability.ts"
 import type { BackendId, StorageMode } from "../HostSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
+import { guardStreamOpenMapped, isCircuitRejection } from "./circuit.ts"
+import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWithFailover } from "./failover.ts"
 import {
   fanOutRead,
   locateHistory,
@@ -47,16 +56,23 @@ import {
   locatePrompt,
   SCATTER_CONCURRENCY,
   scatterByPromptIds,
-  withBackend
+  withBackend,
+  withGuardedBackend
 } from "./scatter.ts"
 
-/** Dispatch configuration derived from `MultiHost.Options`. */
+/** Dispatch configuration derived from `MultiHost.Options` and optional services. */
 export interface DispatchOptions {
   readonly storage: StorageMode
   readonly userdataBackend: BackendId | "shared" | undefined
+  readonly router: ComfyRouter["Service"]
+  readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  readonly hooks: Option.Option<HostHooks["Service"]>
 }
 
 const isPreQueueFailure = (error: unknown): boolean =>
+  isCircuitRejection(error) ||
+  Predicate.isTagged(error, "NoAvailableBackend") ||
+  Predicate.isTagged(error, "UnknownBackend") ||
   Predicate.isTagged(error, "PromptValidationError") ||
   Predicate.isTagged(error, "TemplateInvalid") ||
   Predicate.isTagged(error, "ConversionFailed") ||
@@ -138,6 +154,19 @@ const mergeHistory = (
   return Array.reverse(picked)
 }
 
+const routingRequestOf = (
+  procedure: string,
+  kind: "read" | "write",
+  ctx: RoutingMetadata,
+  workflow?: ApiWorkflow
+): RoutingRequest => ({
+  procedure,
+  kind,
+  ...(workflow === undefined ? {} : { workflow }),
+  ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {}),
+  ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
+})
+
 interface StreamHealth {
   readonly live: number
   readonly failed: number
@@ -169,15 +198,18 @@ const recordStreamError = (
     )
   )
 
-interface WriteClaim {
-  readonly backendId: BackendId
+interface WritePlan {
+  readonly candidates: Array.NonEmptyReadonlyArray<BackendId>
   readonly existing: boolean
   readonly preserveExistingOwner: boolean
+  readonly pinned: boolean
+  readonly primaryScope: Scope.Closeable
 }
 
 /**
  * Builds the 28 `MultiHostRpcs` handler functions routing every procedure
- * across `backends` and `directory`.
+ * across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`, and
+ * `ExecutionPlan`.
  */
 export const makeHandlers = Effect.fnUntraced(function* (
   backends: ComfyBackends["Service"],
@@ -185,6 +217,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
   reactivity: Option.Option<Reactivity.Reactivity>,
   options: DispatchOptions
 ) {
+  const { breaker, hooks, router } = options
   const { invalidate, mutates } = makeReactivity(reactivity)
 
   // Singleflight gate per `promptId` while its initial `POST /prompt` is in
@@ -252,7 +285,16 @@ export const makeHandlers = Effect.fnUntraced(function* (
     )
   }
 
+  const notifyRoute = (
+    procedure: string,
+    backendId: BackendId,
+    candidates: ReadonlyArray<BackendId>,
+    pinned: boolean
+  ): Effect.Effect<void> =>
+    runHook(hooks, (service) => service.onRouteDecision?.({ procedure, backendId, candidates, pinned }))
+
   const indexQueue = Effect.fnUntraced(function* (id: BackendId, queue: Queue) {
+    yield* backends.reportQueue(id, queue.running.length, queue.pending.length)
     const entries = [...queue.running, ...queue.pending]
     if (!Array.isReadonlyArrayNonEmpty(entries)) {
       return
@@ -303,13 +345,20 @@ export const makeHandlers = Effect.fnUntraced(function* (
       )
     }
     if (RunEvent.guards.Succeeded(event)) {
-      return Effect.forEach(filesOf(event.outputs), (ref) => directory.recordArtifact(ref, backendId), {
-        discard: true
-      })
+      return Effect.andThen(
+        preserveExistingOwner
+          ? Effect.void
+          : Effect.flatMap(DateTime.now, (recordedAt) =>
+              directory.set(event.promptId, { backendId, uncertain: false, recordedAt })
+            ),
+        Effect.forEach(filesOf(event.outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true })
+      )
     }
     return Effect.void
   }
 
+  // Picks the sole backend in a 1-backend pool, or requires `x-comfy-backend`
+  // when serving multiple backends.
   const singleOrRequire = Effect.fnUntraced(function* (
     procedure: string,
     ctx: RoutingMetadata
@@ -329,12 +378,16 @@ export const makeHandlers = Effect.fnUntraced(function* (
 
   const runSingle = <A, E>(
     procedure: string,
-    run: (handle: BackendHandle) => Effect.Effect<A, E>
+    run: (handle: BackendHandle) => Effect.Effect<A, E>,
+    notify = false
   ): Effect.Effect<A, E | UnknownBackend | BackendRequired | NoAvailableBackend, RoutingContext> =>
     Effect.gen(function* () {
       const ctx = yield* RoutingContext
       const id = yield* singleOrRequire(procedure, ctx)
-      return yield* withBackend(backends, id, (handle) => run(handle))
+      if (notify) {
+        yield* notifyRoute(procedure, id, [id], Option.isSome(ctx.backendId))
+      }
+      return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     })
 
   const fanOutMerged = <A>(
@@ -344,13 +397,13 @@ export const makeHandlers = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
-        return yield* withBackend(backends, ctx.backendId.value, (handle) => run(handle))
+        return yield* withGuardedBackend(backends, breaker, ctx.backendId.value, (handle) => run(handle))
       }
       const ids = yield* backends.ids
       if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-        return yield* withBackend(backends, ids[0], (handle) => run(handle))
+        return yield* withGuardedBackend(backends, breaker, ids[0], (handle) => run(handle))
       }
-      const all = yield* fanOutRead(backends, (handle) => run(handle))
+      const all = yield* fanOutRead(backends, (handle) => run(handle), breaker)
       return merge(all)
     })
 
@@ -361,49 +414,153 @@ export const makeHandlers = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
-        yield* withBackend(backends, ctx.backendId.value, (handle) => run(handle, promptIds))
+        yield* withGuardedBackend(backends, breaker, ctx.backendId.value, (handle) => run(handle, promptIds))
         return
       }
-      yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch))
+      yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch), breaker)
     })
 
-  const resolveUserdata = Effect.fnUntraced(function* (
+  // Resolves a ranked candidate list for idempotent pooled reads (with failover).
+  const runPooledRead = <A, E>(
+    procedure: string,
+    ctx: RoutingMetadata,
+    run: (handle: BackendHandle) => Effect.Effect<A, E>,
+    workflow?: ApiWorkflow
+  ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
+    Effect.gen(function* () {
+      if (Option.isSome(ctx.backendId)) {
+        const id = ctx.backendId.value
+        yield* notifyRoute(procedure, id, [id], true)
+        return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+      }
+      const candidates = yield* router.route(
+        routingRequestOf(procedure, "read", ctx, workflow),
+        yield* backends.snapshots
+      )
+      yield* notifyRoute(procedure, candidates[0], candidates, false)
+      return yield* runEffectWithFailover(
+        candidates,
+        breaker,
+        (error) => canFailoverRead(error),
+        hooks,
+        (id) => withBackend(backends, id, (handle) => run(handle))
+      )
+    })
+
+  // Acquires `inFlight` slot for either the pre-reserved primary (`stepIndex === 0`)
+  // or a failover candidate (`stepIndex > 0`), optionally reserving `promptId` in `directory`.
+  const acquirePlanSlot = Effect.fnUntraced(function* (
+    primaryScope: Scope.Closeable,
+    backendId: BackendId,
+    stepIndex: number,
+    promptId?: PromptId
+  ): Effect.fn.Return<void, UnknownBackend | NoAvailableBackend, Scope.Scope> {
+    if (stepIndex === 0) {
+      yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+      return
+    }
+    yield* backends.reserve(backendId)
+    if (promptId !== undefined) {
+      const recordedAt = yield* DateTime.now
+      yield* directory.set(promptId, { backendId, uncertain: true, recordedAt })
+    }
+  })
+
+  // Runs a pooled non-prompt write (`UploadImage` or shared `*Workflow*`)
+  // through `ExecutionPlan` failover with primary/failover `inFlight` tracking.
+  const runPooledWrite = <A, E>(
+    procedure: string,
+    ctx: RoutingMetadata,
+    run: (handle: BackendHandle, backendId: BackendId) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const primaryScope = yield* Scope.make()
+        yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+        const candidates = yield* Scope.provide(
+          backends.reserveWithPlan((plan) =>
+            plan((all) => router.route(routingRequestOf(procedure, "write", ctx), all))
+          ),
+          primaryScope
+        )
+        yield* notifyRoute(procedure, candidates[0], candidates, false)
+        return yield* runEffectWithFailover(
+          candidates,
+          breaker,
+          (error) => canFailoverWrite(error),
+          hooks,
+          (backendId, stepIndex) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                yield* acquirePlanSlot(primaryScope, backendId, stepIndex)
+                const handle = yield* backends.get(backendId)
+                return yield* run(handle, backendId)
+              })
+            ),
+          (_backendId, stepIndex) => (stepIndex === 0 ? Scope.close(primaryScope, Exit.void) : Effect.void)
+        )
+      })
+    )
+
+  // Resolves the target backend for userdata (*Workflow*) procedures.
+  const resolveUserdataTarget = Effect.fnUntraced(function* (
     procedure: string,
     ctx: RoutingMetadata
-  ): Effect.fn.Return<BackendId, BackendRequired | NoAvailableBackend, Scope.Scope> {
+  ): Effect.fn.Return<
+    { readonly kind: "Shared" } | { readonly kind: "Backend"; readonly backendId: BackendId },
+    BackendRequired | NoAvailableBackend
+  > {
     if (Option.isSome(ctx.backendId)) {
-      return ctx.backendId.value
+      return { kind: "Backend", backendId: ctx.backendId.value }
     }
     const ids = yield* backends.ids
     if (!Array.isReadonlyArrayNonEmpty(ids)) {
       return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
     }
     if (ids.length === 1) {
-      return ids[0]
+      return { kind: "Backend", backendId: ids[0] }
     }
     if (
       options.userdataBackend === "shared" ||
       (options.userdataBackend === undefined && options.storage === "shared")
     ) {
-      return yield* backends.acquireEligible({ requiredTags: ctx.tags })
+      return { kind: "Shared" }
     }
     if (options.userdataBackend !== undefined) {
-      return options.userdataBackend
+      return { kind: "Backend", backendId: options.userdataBackend }
     }
     return yield* new BackendRequired({ procedure, availableBackends: ids })
   })
 
-  const runUserdata = <A, E>(
+  const runUserdataRead = <A, E>(
     procedure: string,
+    ctx: RoutingMetadata,
     run: (handle: BackendHandle) => Effect.Effect<A, E>
-  ): Effect.Effect<A, E | UnknownBackend | BackendRequired | NoAvailableBackend, RoutingContext> =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        const id = yield* resolveUserdata(procedure, ctx)
-        return yield* withBackend(backends, id, (handle) => run(handle))
-      })
-    )
+  ): Effect.Effect<A, E | BackendRequired | UnknownBackend | NoAvailableBackend> =>
+    Effect.gen(function* () {
+      const target = yield* resolveUserdataTarget(procedure, ctx)
+      if (target.kind === "Shared") {
+        return yield* runPooledRead(procedure, ctx, run)
+      }
+      const id = target.backendId
+      yield* notifyRoute(procedure, id, [id], Option.isSome(ctx.backendId))
+      return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+    })
+
+  const runUserdataWrite = <A, E>(
+    procedure: string,
+    ctx: RoutingMetadata,
+    run: (handle: BackendHandle) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | BackendRequired | UnknownBackend | NoAvailableBackend> =>
+    Effect.gen(function* () {
+      const target = yield* resolveUserdataTarget(procedure, ctx)
+      if (target.kind === "Shared") {
+        return yield* runPooledWrite(procedure, ctx, (handle) => run(handle))
+      }
+      const id = target.backendId
+      yield* notifyRoute(procedure, id, [id], Option.isSome(ctx.backendId))
+      return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
+    })
 
   // Resolves an explicit target backend for a `Saved` template in `local`
   // storage without claiming an extra in-flight slot.
@@ -426,111 +583,171 @@ export const makeHandlers = Effect.fnUntraced(function* (
     return yield* new BackendRequired({ procedure: "RunTemplate", availableBackends: ids })
   })
 
-  const claimTargetedWithPromptId = Effect.fnUntraced(function* (
+  const claimTargetedPlan = Effect.fnUntraced(function* (
     targetId: BackendId,
-    promptId: PromptId,
-    explicit: boolean
-  ): Effect.fn.Return<WriteClaim, UnknownBackend | NoAvailableBackend, Scope.Scope> {
+    promptId: PromptId | undefined,
+    pinned: boolean,
+    primaryScope: Scope.Closeable
+  ): Effect.fn.Return<WritePlan, UnknownBackend | NoAvailableBackend> {
+    const reservePrimary = (id: BackendId) => Scope.provide(backends.reserve(id), primaryScope)
+    if (promptId === undefined) {
+      yield* reservePrimary(targetId)
+      return { candidates: [targetId], existing: false, preserveExistingOwner: false, pinned, primaryScope }
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = yield* directory.getOrReserve(promptId, Effect.succeed(targetId))
       if (!res.existing) {
-        yield* backends.reserve(targetId).pipe(Effect.tapError(() => directory.release(promptId, targetId)))
-        return { backendId: targetId, existing: false, preserveExistingOwner: false }
+        yield* reservePrimary(targetId).pipe(Effect.tapError(() => directory.release(promptId, targetId)))
+        return { candidates: [targetId], existing: false, preserveExistingOwner: false, pinned, primaryScope }
       }
       if (res.backendId === targetId) {
-        return { backendId: targetId, existing: true, preserveExistingOwner: false }
+        return { candidates: [targetId], existing: true, preserveExistingOwner: false, pinned, primaryScope }
       }
       if (!(yield* backends.has(res.backendId))) {
         yield* directory.evict(promptId, res.backendId)
         continue
       }
-      if (!explicit) {
-        return { backendId: res.backendId, existing: true, preserveExistingOwner: false }
+      if (!pinned) {
+        return { candidates: [res.backendId], existing: true, preserveExistingOwner: false, pinned, primaryScope }
       }
-      // Explicit pin to a different backend while `promptId` is already owned
-      // on another live backend: honor the pin without clobbering the owner.
-      yield* backends.reserve(targetId)
-      return { backendId: targetId, existing: true, preserveExistingOwner: true }
+      yield* reservePrimary(targetId)
+      return { candidates: [targetId], existing: true, preserveExistingOwner: true, pinned, primaryScope }
     }
-    yield* backends.reserve(targetId)
-    return { backendId: targetId, existing: true, preserveExistingOwner: true }
+    yield* reservePrimary(targetId)
+    return { candidates: [targetId], existing: true, preserveExistingOwner: true, pinned, primaryScope }
   })
 
-  // Resolves the target backend and acquires its in-flight slot + prompt
-  // reservation atomically when `promptId` is given.
-  const claimWriteTarget = Effect.fnUntraced(function* (
+  // Atomically resolves ranked candidates, checks/reserves `promptId` in
+  // `PromptDirectory`, and reserves `candidates[0]`'s `inFlight` slot inside
+  // `primaryScope` (which Step 0 closes on failover or keeps open for the full
+  // execution). Existing `promptId` owners NEVER fail over to a second GPU.
+  const claimWritePlan = Effect.fnUntraced(function* (
+    procedure: string,
     ctx: RoutingMetadata,
     promptId: PromptId | undefined,
-    fallbackBackend?: BackendId
-  ): Effect.fn.Return<WriteClaim, UnknownBackend | NoAvailableBackend, Scope.Scope> {
+    fallbackBackend?: BackendId,
+    workflow?: ApiWorkflow
+  ): Effect.fn.Return<WritePlan, UnknownBackend | NoAvailableBackend, Scope.Scope> {
+    const primaryScope = yield* Scope.make()
+    yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
+
     if (Option.isSome(ctx.backendId)) {
-      const id = ctx.backendId.value
-      if (promptId !== undefined) {
-        return yield* claimTargetedWithPromptId(id, promptId, true)
-      }
-      yield* backends.reserve(id)
-      return { backendId: id, existing: false, preserveExistingOwner: false }
+      return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
 
     if (fallbackBackend !== undefined) {
-      if (promptId !== undefined) {
-        return yield* claimTargetedWithPromptId(fallbackBackend, promptId, false)
-      }
-      yield* backends.reserve(fallbackBackend)
-      return { backendId: fallbackBackend, existing: false, preserveExistingOwner: false }
+      return yield* claimTargetedPlan(fallbackBackend, promptId, false, primaryScope)
     }
+
+    const req = routingRequestOf(procedure, "write", ctx, workflow)
 
     if (promptId === undefined) {
-      const backendId = yield* backends.acquireEligible({ requiredTags: ctx.tags })
-      return { backendId, existing: false, preserveExistingOwner: false }
+      const candidates = yield* Scope.provide(
+        backends.reserveWithPlan((plan) => plan((all) => router.route(req, all))),
+        primaryScope
+      )
+      return { candidates, existing: false, preserveExistingOwner: false, pinned: false, primaryScope }
     }
 
-    const first = yield* backends.reserveWith((select) =>
-      directory.getOrReserve(promptId, select({ requiredTags: ctx.tags }))
+    const reservePooledPrompt = Scope.provide(
+      backends.reserveWithPlan((plan) =>
+        Effect.gen(function* () {
+          const rankedRef = yield* TxRef.make(Option.none<Array.NonEmptyReadonlyArray<BackendId>>())
+          const first = yield* directory.getOrReserve(
+            promptId,
+            Effect.flatMap(
+              plan((all) => router.route(req, all)),
+              (ranked) => Effect.as(TxRef.set(rankedRef, Option.some(ranked)), ranked[0])
+            )
+          )
+          const ranked = yield* TxRef.get(rankedRef)
+          return { first, ranked }
+        })
+      ),
+      primaryScope
     )
-    if (!first.existing || (yield* backends.has(first.backendId))) {
-      return { ...first, preserveExistingOwner: false }
+
+    const { first, ranked } = yield* reservePooledPrompt
+    if (first.existing && (yield* backends.has(first.backendId))) {
+      // Existing prompt owner: strictly route to that backend only (never failover!).
+      return {
+        candidates: [first.backendId],
+        existing: true,
+        preserveExistingOwner: false,
+        pinned: false,
+        primaryScope
+      }
     }
+    if (!first.existing) {
+      const candidates = Option.getOrElse(ranked, (): Array.NonEmptyReadonlyArray<BackendId> => [first.backendId])
+      return { candidates, existing: false, preserveExistingOwner: false, pinned: false, primaryScope }
+    }
+
     // Recorded backend is no longer in the pool; evict and re-select.
     yield* directory.evict(promptId, first.backendId)
-    const retried = yield* backends.reserveWith((select) =>
-      directory.getOrReserve(promptId, select({ requiredTags: ctx.tags }))
-    )
-    return { ...retried, preserveExistingOwner: false }
+    const retry = yield* reservePooledPrompt
+    const candidates = Option.getOrElse(retry.ranked, (): Array.NonEmptyReadonlyArray<BackendId> => [
+      retry.first.backendId
+    ])
+    return {
+      candidates,
+      existing: retry.first.existing,
+      preserveExistingOwner: false,
+      pinned: false,
+      primaryScope
+    }
   })
 
   const runStream = <E>(
+    procedure: string,
     promptId: PromptId | undefined,
     start: (handle: BackendHandle) => Stream.Stream<RunEvent, E>,
-    fallbackBackend?: BackendId
+    fallbackBackend?: BackendId,
+    workflow?: ApiWorkflow
   ): Stream.Stream<RunEvent, E | UnknownBackend | NoAvailableBackend, RoutingContext> =>
     Stream.unwrap(
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         const openGate = yield* acquireQueueGate(promptId)
-        const { backendId, existing, preserveExistingOwner } = yield* claimWriteTarget(ctx, promptId, fallbackBackend)
-        const handle = yield* backends.get(backendId)
+        const plan = yield* claimWritePlan(procedure, ctx, promptId, fallbackBackend, workflow)
+        yield* notifyRoute(procedure, plan.candidates[0], plan.candidates, plan.pinned)
+
         const queued = yield* Ref.make(false)
 
-        return start(handle).pipe(
-          Stream.tap((event) =>
+        return runStreamWithFailover(
+          plan.candidates,
+          breaker,
+          (error) => canFailoverWrite(error),
+          hooks,
+          (backendId, stepIndex) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, promptId)
+                const handle = yield* backends.get(backendId)
+                return start(handle).pipe(
+                  Stream.tap((event) =>
+                    Effect.gen(function* () {
+                      yield* recordRunEvent(backendId, event, stepIndex === 0 && plan.preserveExistingOwner)
+                      if (RunEvent.guards.Queued(event)) {
+                        yield* Ref.set(queued, true)
+                        yield* openGate
+                      }
+                    })
+                  )
+                )
+              })
+            ),
+          (backendId, stepIndex, error) =>
             Effect.gen(function* () {
-              yield* recordRunEvent(backendId, event, preserveExistingOwner)
-              if (RunEvent.guards.Queued(event)) {
-                yield* Ref.set(queued, true)
-                yield* openGate
+              if (stepIndex === 0) {
+                yield* Scope.close(plan.primaryScope, Exit.void)
               }
-            })
-          ),
-          Stream.tapError((error) =>
-            Effect.gen(function* () {
-              if (promptId !== undefined && !existing && !(yield* Ref.get(queued)) && isPreQueueFailure(error)) {
+              const isExisting = stepIndex === 0 && plan.existing
+              if (promptId !== undefined && !isExisting && !(yield* Ref.get(queued)) && isPreQueueFailure(error)) {
                 yield* directory.release(promptId, backendId)
               }
             })
-          ),
-          Stream.ensuring(Effect.andThen(openGate, invalidate([ReactivityKeys.queue, ReactivityKeys.history])))
-        )
+        ).pipe(Stream.ensuring(Effect.andThen(openGate, invalidate([ReactivityKeys.queue, ReactivityKeys.history]))))
       })
     )
 
@@ -558,8 +775,11 @@ export const makeHandlers = Effect.fnUntraced(function* (
             Effect.map((handle) =>
               handle.procedures.QueueStatus(undefined).pipe(
                 Stream.mapEffect((queue) =>
-                  Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
-                    Effect.map((map) => mergeQueueMap(map))
+                  Effect.andThen(
+                    backends.reportQueue(id, queue.running.length, queue.pending.length),
+                    Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
+                      Effect.map((map) => mergeQueueMap(map))
+                    )
                   )
                 ),
                 Stream.catchTag("ComfyRequestError", (error) =>
@@ -588,33 +808,51 @@ export const makeHandlers = Effect.fnUntraced(function* (
   )
 
   return {
-    GetSystemStats: () => runSingle("GetSystemStats", (handle) => handle.procedures.GetSystemStats(undefined)),
+    GetSystemStats: () => runSingle("GetSystemStats", (handle) => handle.procedures.GetSystemStats(undefined), true),
 
     GetObjectInfo: ({ nodeClass }: { readonly nodeClass?: string | undefined }) =>
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) =>
+          const id = ctx.backendId.value
+          yield* notifyRoute("GetObjectInfo", id, [id], true)
+          return yield* withGuardedBackend(backends, breaker, id, (handle) =>
             handle.procedures.GetObjectInfo({ nodeClass })
           )
         }
-        const id = yield* Effect.scoped(backends.acquireEligible({ requiredTags: ctx.tags }))
-        const primary = yield* withBackend(backends, id, (handle) => handle.procedures.GetObjectInfo({ nodeClass }))
-        if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary)) {
-          return primary
+        const candidates = yield* router.route(
+          routingRequestOf("GetObjectInfo", "read", ctx),
+          yield* backends.snapshots
+        )
+        yield* notifyRoute("GetObjectInfo", candidates[0], candidates, false)
+        const primary = yield* runEffectWithFailover(
+          candidates,
+          breaker,
+          (error) => canFailoverRead(error),
+          hooks,
+          (id) =>
+            withBackend(backends, id, (handle) =>
+              Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, info }))
+            )
+        )
+        if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary.info)) {
+          return primary.info
         }
-        // On heterogeneous fleets, fall back to other backends if the first
-        // backend does not define the requested nodeClass.
-        const others = Array.filter(yield* backends.ids, (other) => other !== id)
+        // On heterogeneous fleets, fall back to the remaining eligible
+        // candidates (preserving tags, draining, health, and circuit filtering).
+        const others = Array.filter(candidates, (other) => other !== primary.id)
         if (!Array.isReadonlyArrayNonEmpty(others)) {
-          return primary
+          return primary.info
         }
         const results = yield* Effect.forEach(
           others,
           (other) =>
-            withBackend(backends, other, (handle) => handle.procedures.GetObjectInfo({ nodeClass })).pipe(
+            withGuardedBackend(backends, breaker, other, (handle) =>
+              handle.procedures.GetObjectInfo({ nodeClass })
+            ).pipe(
               Effect.catchTags({
                 UnknownBackend: () => Effect.succeed<ObjectInfo>({}),
+                NoAvailableBackend: () => Effect.succeed<ObjectInfo>({}),
                 ComfyRequestError: () => Effect.succeed<ObjectInfo>({})
               })
             ),
@@ -622,7 +860,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         )
         return Option.getOrElse(
           Array.findFirst(results, (info) => !Record.isEmptyReadonlyRecord(info)),
-          () => primary
+          () => primary.info
         )
       }),
 
@@ -649,21 +887,38 @@ export const makeHandlers = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const ctx = yield* RoutingContext
           const openGate = yield* acquireQueueGate(queueing.promptId)
-          const { backendId, existing, preserveExistingOwner } = yield* claimWriteTarget(ctx, queueing.promptId)
-          const handle = yield* backends.get(backendId)
-          const queued = yield* handle.procedures
-            .QueuePrompt(queueing)
-            .pipe(
-              Effect.tapError((error) =>
-                queueing.promptId !== undefined && !existing && isPreQueueFailure(error)
-                  ? directory.release(queueing.promptId, backendId)
-                  : Effect.void
-              )
-            )
-          if (!preserveExistingOwner) {
-            const recordedAt = yield* DateTime.now
-            yield* directory.set(queued.promptId, { backendId, uncertain: false, recordedAt })
-          }
+          const plan = yield* claimWritePlan("QueuePrompt", ctx, queueing.promptId, undefined, queueing.workflow)
+          yield* notifyRoute("QueuePrompt", plan.candidates[0], plan.candidates, plan.pinned)
+
+          const queued = yield* runEffectWithFailover(
+            plan.candidates,
+            breaker,
+            (error) => canFailoverWrite(error),
+            hooks,
+            (backendId, stepIndex) =>
+              Effect.scoped(
+                Effect.gen(function* () {
+                  yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, queueing.promptId)
+                  const handle = yield* backends.get(backendId)
+                  const result = yield* handle.procedures.QueuePrompt(queueing)
+                  if (!(stepIndex === 0 && plan.preserveExistingOwner)) {
+                    const recordedAt = yield* DateTime.now
+                    yield* directory.set(result.promptId, { backendId, uncertain: false, recordedAt })
+                  }
+                  return result
+                })
+              ),
+            (backendId, stepIndex, error) =>
+              Effect.gen(function* () {
+                if (stepIndex === 0) {
+                  yield* Scope.close(plan.primaryScope, Exit.void)
+                }
+                const isExisting = stepIndex === 0 && plan.existing
+                if (queueing.promptId !== undefined && !isExisting && isPreQueueFailure(error)) {
+                  yield* directory.release(queueing.promptId, backendId)
+                }
+              })
+          )
           yield* openGate
           return queued
         })
@@ -674,17 +929,22 @@ export const makeHandlers = Effect.fnUntraced(function* (
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
           const id = ctx.backendId.value
-          const queue = yield* withBackend(backends, id, (handle) => handle.procedures.GetQueue(undefined))
+          const queue = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.GetQueue(undefined)
+          )
           yield* indexQueue(id, queue)
           return queue
         }
         const ids = yield* backends.ids
         if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-          const queue = yield* withBackend(backends, ids[0], (handle) => handle.procedures.GetQueue(undefined))
-          yield* indexQueue(ids[0], queue)
+          const id = ids[0]
+          const queue = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.GetQueue(undefined)
+          )
+          yield* indexQueue(id, queue)
           return queue
         }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetQueue(undefined))
+        const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetQueue(undefined), breaker)
         yield* Effect.forEach(all, ({ id, value }) => indexQueue(id, value), { discard: true })
         return mergeQueues(Array.map(all, (item) => item.value))
       }),
@@ -703,19 +963,21 @@ export const makeHandlers = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          yield* withBackend(backends, ctx.backendId.value, (handle) => handle.procedures.Interrupt({ promptId }))
+          yield* withGuardedBackend(backends, breaker, ctx.backendId.value, (handle) =>
+            handle.procedures.Interrupt({ promptId })
+          )
           return
         }
         if (promptId === undefined) {
           const id = yield* singleOrRequire("Interrupt", ctx)
-          yield* withBackend(backends, id, (handle) => handle.procedures.Interrupt({ promptId }))
+          yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.Interrupt({ promptId }))
           return
         }
-        const owner = yield* locatePrompt(backends, directory, promptId)
+        const owner = yield* locatePrompt(backends, directory, promptId, breaker)
         if (Option.isSome(owner)) {
-          yield* withBackend(backends, owner.value, (handle) => handle.procedures.Interrupt({ promptId })).pipe(
-            Effect.catchTag("UnknownBackend", () => Effect.void)
-          )
+          yield* withGuardedBackend(backends, breaker, owner.value, (handle) =>
+            handle.procedures.Interrupt({ promptId })
+          ).pipe(Effect.catchTag("UnknownBackend", () => Effect.void))
         }
       }).pipe(mutates([ReactivityKeys.queue, ReactivityKeys.history])),
 
@@ -729,15 +991,17 @@ export const makeHandlers = Effect.fnUntraced(function* (
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
           const id = ctx.backendId.value
-          const entries = yield* withBackend(backends, id, (handle) => handle.procedures.GetHistory(payload))
+          const entries = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.GetHistory(payload)
+          )
           const recordedAt = yield* DateTime.now
           yield* indexHistoryEntries(id, entries, recordedAt)
           return entries
         }
         if (payload.promptId !== undefined) {
-          return yield* locateHistory(backends, directory, payload.promptId)
+          return yield* locateHistory(backends, directory, payload.promptId, breaker)
         }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistory(payload))
+        const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistory(payload), breaker)
         const recordedAt = yield* DateTime.now
         yield* Effect.forEach(all, ({ id, value }) => indexHistoryEntries(id, value, recordedAt), { discard: true })
         return mergeHistory(
@@ -760,28 +1024,37 @@ export const makeHandlers = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) => handle.procedures.GetImage(ref))
+          return yield* withGuardedBackend(backends, breaker, ctx.backendId.value, (handle) =>
+            handle.procedures.GetImage(ref)
+          )
         }
         if (options.storage === "shared") {
-          const id = yield* Effect.scoped(backends.acquireEligible({ requiredTags: ctx.tags }))
-          return yield* withBackend(backends, id, (handle) => handle.procedures.GetImage(ref))
+          return yield* runPooledRead("GetImage", ctx, (handle) => handle.procedures.GetImage(ref))
         }
-        return yield* locateImage(backends, directory, ref)
+        return yield* locateImage(backends, directory, ref, breaker)
       }),
 
     UploadImage: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadImage>) =>
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
-        const id = Option.isSome(ctx.backendId)
-          ? ctx.backendId.value
-          : yield* Effect.scoped(backends.acquireEligible({ requiredTags: ctx.tags }))
-        const uploaded = yield* withBackend(backends, id, (handle) => handle.procedures.UploadImage(uploading))
-        yield* directory.recordArtifact(uploaded, id)
-        return uploaded
+        if (Option.isSome(ctx.backendId)) {
+          const id = ctx.backendId.value
+          yield* notifyRoute("UploadImage", id, [id], true)
+          const uploaded = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.UploadImage(uploading)
+          )
+          yield* directory.recordArtifact(uploaded, id)
+          return uploaded
+        }
+        return yield* runPooledWrite("UploadImage", ctx, (handle, backendId) =>
+          Effect.tap(handle.procedures.UploadImage(uploading), (uploaded) =>
+            directory.recordArtifact(uploaded, backendId)
+          )
+        )
       }).pipe(mutates([ReactivityKeys.objectInfo])),
 
     Run: (payload: Rpc.Payload<typeof ComfyRpcs.Run>) =>
-      runStream(payload.promptId, (handle) => handle.procedures.Run(payload)),
+      runStream("Run", payload.promptId, (handle) => handle.procedures.Run(payload), undefined, payload.workflow),
 
     WatchPrompt: (payload: Rpc.Payload<typeof ComfyRpcs.WatchPrompt>) =>
       Stream.unwrap(
@@ -789,11 +1062,16 @@ export const makeHandlers = Effect.fnUntraced(function* (
           const ctx = yield* RoutingContext
           const id = Option.isSome(ctx.backendId)
             ? ctx.backendId.value
-            : yield* Effect.flatMap(locatePrompt(backends, directory, payload.promptId), (found) =>
+            : yield* Effect.flatMap(locatePrompt(backends, directory, payload.promptId, breaker), (found) =>
                 Effect.fromOption(found).pipe(Effect.mapError(() => new PromptNotFound({ promptId: payload.promptId })))
               )
-          const handle = yield* backends.get(id)
-          return handle.procedures.WatchPrompt(payload).pipe(Stream.tap((event) => recordRunEvent(id, event)))
+          // Acquire the backend handle lazily inside the guarded stream so an
+          // open circuit fails fast without building a LayerMap entry.
+          return guardStreamOpenMapped(
+            breaker,
+            id,
+            Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.WatchPrompt(payload)))
+          ).pipe(Stream.tap((event) => recordRunEvent(id, event)))
         })
       ),
 
@@ -851,18 +1129,15 @@ export const makeHandlers = Effect.fnUntraced(function* (
       ),
 
     DescribeTemplate: (payload: Rpc.Payload<typeof ComfyRpcs.DescribeTemplate>) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const ctx = yield* RoutingContext
-          const id =
-            TemplateSource.guards.Saved(payload.source) && options.storage === "local"
-              ? yield* resolveUserdata("DescribeTemplate", ctx)
-              : Option.isSome(ctx.backendId)
-                ? ctx.backendId.value
-                : yield* backends.acquireEligible({ requiredTags: ctx.tags })
-          return yield* withBackend(backends, id, (handle) => handle.procedures.DescribeTemplate(payload))
-        })
-      ),
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        if (TemplateSource.guards.Saved(payload.source) && options.storage === "local") {
+          return yield* runUserdataRead("DescribeTemplate", ctx, (handle) =>
+            handle.procedures.DescribeTemplate(payload)
+          )
+        }
+        return yield* runPooledRead("DescribeTemplate", ctx, (handle) => handle.procedures.DescribeTemplate(payload))
+      }),
 
     RunTemplate: (payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>) =>
       Stream.unwrap(
@@ -871,29 +1146,39 @@ export const makeHandlers = Effect.fnUntraced(function* (
           const fallback = TemplateSource.guards.Saved(payload.source)
             ? yield* resolveSavedTemplateFallback(ctx)
             : undefined
-          return runStream(payload.promptId, (handle) => handle.procedures.RunTemplate(payload), fallback)
+          return runStream(
+            "RunTemplate",
+            payload.promptId,
+            (handle) => handle.procedures.RunTemplate(payload),
+            fallback
+          )
         })
       ),
 
-    ListWorkflows: () => runUserdata("ListWorkflows", (handle) => handle.procedures.ListWorkflows(undefined)),
+    ListWorkflows: () =>
+      Effect.flatMap(RoutingContext, (ctx) =>
+        runUserdataRead("ListWorkflows", ctx, (handle) => handle.procedures.ListWorkflows(undefined))
+      ),
 
     GetWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.GetWorkflow>) =>
-      runUserdata("GetWorkflow", (handle) => handle.procedures.GetWorkflow(payload)),
+      Effect.flatMap(RoutingContext, (ctx) =>
+        runUserdataRead("GetWorkflow", ctx, (handle) => handle.procedures.GetWorkflow(payload))
+      ),
 
     SaveWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.SaveWorkflow>) =>
-      runUserdata("SaveWorkflow", (handle) => handle.procedures.SaveWorkflow(payload)).pipe(
-        mutates([ReactivityKeys.workflows])
-      ),
+      Effect.flatMap(RoutingContext, (ctx) =>
+        runUserdataWrite("SaveWorkflow", ctx, (handle) => handle.procedures.SaveWorkflow(payload))
+      ).pipe(mutates([ReactivityKeys.workflows])),
 
     MoveWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.MoveWorkflow>) =>
-      runUserdata("MoveWorkflow", (handle) => handle.procedures.MoveWorkflow(payload)).pipe(
-        mutates([ReactivityKeys.workflows])
-      ),
+      Effect.flatMap(RoutingContext, (ctx) =>
+        runUserdataWrite("MoveWorkflow", ctx, (handle) => handle.procedures.MoveWorkflow(payload))
+      ).pipe(mutates([ReactivityKeys.workflows])),
 
     DeleteWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.DeleteWorkflow>) =>
-      runUserdata("DeleteWorkflow", (handle) => handle.procedures.DeleteWorkflow(payload)).pipe(
-        mutates([ReactivityKeys.workflows])
-      ),
+      Effect.flatMap(RoutingContext, (ctx) =>
+        runUserdataWrite("DeleteWorkflow", ctx, (handle) => handle.procedures.DeleteWorkflow(payload))
+      ).pipe(mutates([ReactivityKeys.workflows])),
 
     ListTemplates: () =>
       fanOutMerged(

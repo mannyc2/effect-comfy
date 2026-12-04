@@ -17,11 +17,29 @@ import {
   Stream,
   String
 } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServer
+} from "effect/http"
+import { CircuitBreaker } from "effect/persistence"
 import { RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
+import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../../src/index.ts"
-import { ClusterClient, ComfyBackends, HostError, HostSchema, MultiHost } from "../../src/host/index.ts"
+import {
+  ClusterClient,
+  ComfyBackends,
+  ComfyRouter,
+  HostError,
+  HostObservability,
+  HostSchema,
+  MultiHost
+} from "../../src/host/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer, refusedAddress, refusingHttpClient } from "../FakeComfyNode.ts"
 
@@ -702,6 +720,55 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("honors pluggable ComfyRouter.layerRoundRobin and emits HostHooks.onRouteDecision", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const decisions: Array<HostObservability.RouteDecision> = []
+      const hooksLayer = Layer.succeed(
+        HostObservability.HostHooks,
+        HostObservability.HostHooks.of({
+          onRouteDecision: (decision) =>
+            Effect.sync(() => {
+              decisions.push(decision)
+            })
+        })
+      )
+      const backendsLayer = ComfyBackends.layer(
+        {
+          "gpu-0": { connection: { baseUrl: b0.connection.baseUrl }, weight: 2 },
+          "gpu-1": { connection: { baseUrl: b1.connection.baseUrl }, weight: 1 }
+        },
+        { healthCheckInterval: false }
+      )
+      const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+        disableListenLog: true,
+        disableLogger: true
+      }).pipe(
+        Layer.provideMerge(backendsLayer),
+        Layer.provide(ComfyRouter.layerRoundRobin),
+        Layer.provide(hooksLayer),
+        Layer.provideMerge(nodeHttpServer)
+      )
+      const ctx = yield* Layer.build(hostLayer)
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
+
+      // Smooth weighted RR for 2:1 across 3 sequential runs: gpu-0, gpu-1, gpu-0.
+      const runIds: Array<ComfySchema.PromptId> = []
+      for (let i = 0; i < 3; i++) {
+        const pid = yield* ComfySchema.randomPromptId
+        runIds.push(pid)
+        yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler"), promptId: pid }))
+      }
+      const runDecisions = Array.filter(decisions, (d) => d.procedure === "Run")
+      assert.deepStrictEqual(
+        Array.map(runDecisions, (d) => d.backendId),
+        [gpu0, gpu1, gpu0]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect(
     "local GetImage propagates ComfyUnreachable over non-owner 404, and DeleteHistory propagates owned backend errors",
     () =>
@@ -771,6 +838,373 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const history = yield* cluster("GetHistory", { promptId })
       assert.strictEqual(history.length, 1)
       assert.strictEqual(history[0]?.promptId, promptId)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "CircuitBreaker ignores workflow errors, trips on 3 infra failures, fails over via ExecutionPlan, and recovers via HalfOpen",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const b1 = yield* makeFakeBackend
+        const baseHttp = yield* HttpClient.HttpClient
+        const cutGpu0 = MutableRef.make(false)
+
+        const switchableHttp = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            MutableRef.get(cutGpu0) && String.includes(b0.connection.baseUrl.host)(request.url)
+              ? Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request, description: "gpu-0 offline" })
+                  })
+                )
+              : baseHttp.execute(request)
+          )
+        )
+
+        const failovers: Array<readonly [HostSchema.BackendId, HostSchema.BackendId, string]> = []
+        const hooksLayer = Layer.succeed(
+          HostObservability.HostHooks,
+          HostObservability.HostHooks.of({
+            onFailover: (from, to, reason) =>
+              Effect.sync(() => {
+                failovers.push([from, to, reason])
+              })
+          })
+        )
+
+        // Custom router that always ranks [gpu-0, gpu-1] so we explicitly exercise
+        // ExecutionPlan failover even when gpu-0's circuit is already Open!
+        const gpu0FirstRouter = Layer.succeed(
+          ComfyRouter.ComfyRouter,
+          ComfyRouter.ComfyRouter.of({
+            route: () => Effect.succeed([gpu0, gpu1] as const)
+          })
+        )
+
+        const breakerLayer = ComfyBackends.layerCircuitBreaker({
+          tripPolicy: CircuitBreaker.consecutive(3),
+          openDuration: "10 seconds"
+        })
+
+        // Also proves sibling-array wiring (`Layer.provide([backends, breaker])`) syncs circuit state!
+        const backendsLayer = ComfyBackends.layer(
+          {
+            "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+            "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+          },
+          { healthCheckInterval: false }
+        ).pipe(Layer.provide(switchableHttp))
+
+        const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(
+          Layer.provideMerge(backendsLayer),
+          Layer.provide([breakerLayer, gpu0FirstRouter, hooksLayer]),
+          Layer.provideMerge(nodeHttpServer)
+        )
+        const ctx = yield* Layer.build(hostLayer)
+        const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+        const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
+        const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
+
+        // 1. Invariant: 10 consecutive PromptValidationError / RunFailed errors must NEVER open gpu-0's circuit!
+        for (let i = 0; i < 5; i++) {
+          const badErr = yield* Effect.flip(
+            cluster("QueuePrompt", { workflow: workflow("BadNode") }).pipe(ComfyClient.withBackend("gpu-0"))
+          )
+          assert.instanceOf(badErr, ComfyError.PromptValidationError)
+          const runErr = yield* Effect.flip(
+            ComfySchema.outputsOf(
+              cluster("Run", { workflow: workflow("Fails") }).pipe(ComfyClient.withBackend("gpu-0"))
+            )
+          )
+          assert.instanceOf(runErr, ComfyError.RunFailed)
+        }
+        const afterDomainErrors = yield* backends.snapshot(gpu0)
+        assert.notStrictEqual(afterDomainErrors.circuit, "Open")
+        assert.isFalse(HostSchema.BackendHealth.guards.Unhealthy(afterDomainErrors.health))
+
+        // 2. Cut gpu-0: 3 ComfyUnreachable failures trip gpu-0's circuit to Open -> Unhealthy!
+        MutableRef.set(cutGpu0, true)
+        for (let i = 0; i < 3; i++) {
+          const err = yield* Effect.flip(
+            cluster("GetObjectInfo", { nodeClass: "KSampler" }).pipe(ComfyClient.withBackend("gpu-0"))
+          )
+          assert.instanceOf(err, ComfyError.ComfyRequestError)
+        }
+        // Let the transition fiber process the Closed -> Open event.
+        const openSnap = yield* backends.changes.pipe(
+          Stream.filter((snaps) => Array.some(snaps, (s) => s.id === gpu0 && s.circuit === "Open")),
+          Stream.runHead
+        )
+        assert.isTrue(Option.isSome(openSnap))
+        const snapOpen = yield* backends.snapshot(gpu0)
+        assert.strictEqual(snapOpen.circuit, "Open")
+        assert.isTrue(HostSchema.BackendHealth.guards.Unhealthy(snapOpen.health))
+
+        // Pinned call against an Open circuit fails fast with NoAvailableBackend + retryAfterMs.
+        const rejectedPinned = yield* Effect.flip(
+          cluster("GetObjectInfo", { nodeClass: "KSampler" }).pipe(ComfyClient.withBackend("gpu-0"))
+        )
+        assert.instanceOf(rejectedPinned, HostError.NoAvailableBackend)
+        assert.isDefined(rejectedPinned.retryAfterMs)
+
+        // 3. Pooled read AND pooled write fail over cleanly from Open gpu-0 -> gpu-1 via ExecutionPlan!
+        const readViaFailover = yield* cluster("GetObjectInfo", { nodeClass: "KSampler" })
+        assert.isDefined(readViaFailover["KSampler"])
+
+        const pid = yield* ComfySchema.randomPromptId
+        const outputs = yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler"), promptId: pid }))
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(outputs)))
+
+        // Prompt ran on gpu-1, gpu-0's inFlight is cleanly back to 0, and HostHooks recorded both CircuitOpen failovers!
+        const h1 = yield* cluster("GetHistory", { promptId: pid }).pipe(ComfyClient.withBackend("gpu-1"))
+        assert.strictEqual(h1.length, 1)
+        assert.strictEqual((yield* backends.snapshot(gpu0)).inFlight, 0)
+        assert.isTrue(
+          Array.some(failovers, ([from, to, reason]) => from === gpu0 && to === gpu1 && reason === "CircuitOpen")
+        )
+
+        // 4. Restore gpu-0 and advance TestClock past openDuration -> HalfOpen timer fires, then probe closes circuit!
+        MutableRef.set(cutGpu0, false)
+        yield* TestClock.adjust("10 seconds")
+        const halfOpenSnap = yield* backends.snapshot(gpu0)
+        assert.strictEqual(halfOpenSnap.circuit, "HalfOpen")
+        assert.isTrue(HostSchema.BackendHealth.guards.Degraded(halfOpenSnap.health))
+
+        // Probing gpu-0 succeeds and transitions HalfOpen -> Closed -> Healthy!
+        const closedSnap = yield* backends.probe(gpu0)
+        assert.strictEqual(closedSnap.circuit, "Closed")
+        assert.isTrue(HostSchema.BackendHealth.guards.Healthy(closedSnap.health))
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "never fails over a write after outcome-unknown POST /prompt ComfyUnreachable, but does fail over on pre-queue missing_node_type",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const b1 = yield* makeFakeBackend
+        const baseHttp = yield* HttpClient.HttpClient
+        const dropReplyOnGpu0 = MutableRef.make(false)
+        const cutGpu0 = MutableRef.make(false)
+        const missingNodeOnGpu0 = MutableRef.make(false)
+
+        const customHttp = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const isGpu0 = String.includes(b0.connection.baseUrl.host)(request.url)
+              const isGpu0Prompt = isGpu0 && String.includes("/prompt")(request.url)
+              if (MutableRef.get(cutGpu0) && isGpu0) {
+                return yield* new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request, description: "gpu-0 disconnected" })
+                })
+              }
+              if (MutableRef.get(missingNodeOnGpu0) && isGpu0Prompt) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    '{"error":{"type":"missing_node_type","message":"Node FluxSampler not found"},"node_errors":{}}',
+                    { status: 400, headers: { "content-type": "application/json" } }
+                  )
+                )
+              }
+              const response = yield* baseHttp.execute(request)
+              if (MutableRef.get(dropReplyOnGpu0) && isGpu0Prompt) {
+                // Simulate gpu-0 going unreachable immediately after accepting POST /prompt
+                // so the follow-up queue/history check also fails with ComfyUnreachable.
+                MutableRef.set(cutGpu0, true)
+                return yield* new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({ request, description: "connection reset after queue" })
+                })
+              }
+              return response
+            })
+          )
+        )
+
+        const failovers: Array<readonly [HostSchema.BackendId, HostSchema.BackendId, string]> = []
+        const hooksLayer = Layer.succeed(
+          HostObservability.HostHooks,
+          HostObservability.HostHooks.of({
+            onFailover: (from, to, reason) =>
+              Effect.sync(() => {
+                failovers.push([from, to, reason])
+              })
+          })
+        )
+        const gpu0FirstRouter = Layer.succeed(
+          ComfyRouter.ComfyRouter,
+          ComfyRouter.ComfyRouter.of({
+            route: () => Effect.succeed([gpu0, gpu1] as const)
+          })
+        )
+
+        const backendsLayer = ComfyBackends.layer(
+          {
+            "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+            "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+          },
+          { healthCheckInterval: false }
+        ).pipe(Layer.provide(customHttp))
+
+        const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(
+          Layer.provideMerge(backendsLayer),
+          Layer.provide([ComfyBackends.layerCircuitBreaker(), gpu0FirstRouter, hooksLayer]),
+          Layer.provideMerge(nodeHttpServer)
+        )
+        const ctx = yield* Layer.build(hostLayer)
+        const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+        const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
+        const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
+
+        // 1. Outcome-unknown drop after POST /prompt on gpu-0: gpu-0 queued the prompt then went dark.
+        // MUST fail with ComfyUnreachable and MUST NOT fail over to gpu-1 (at-most-once invariant!).
+        MutableRef.set(dropReplyOnGpu0, true)
+        const droppedId = yield* ComfySchema.randomPromptId
+        const droppedErr = yield* Effect.flip(
+          cluster("QueuePrompt", { workflow: workflow("KSampler"), promptId: droppedId })
+        )
+        MutableRef.set(dropReplyOnGpu0, false)
+        MutableRef.set(cutGpu0, false)
+        assert.instanceOf(droppedErr, ComfyError.ComfyRequestError)
+        assert.strictEqual(failovers.length, 0)
+        // gpu-1 never received droppedId, while gpu-0 did execute it; retrying droppedId stays on gpu-0!
+        const retried = yield* cluster("QueuePrompt", { workflow: workflow("KSampler"), promptId: droppedId })
+        assert.strictEqual(retried.promptId, droppedId)
+        const gpu0History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(ComfyClient.withBackend("gpu-0"))
+        const gpu1History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(ComfyClient.withBackend("gpu-1"))
+        const gpu1Queue = yield* cluster("GetQueue", undefined).pipe(ComfyClient.withBackend("gpu-1"))
+        assert.strictEqual(gpu0History.length, 1)
+        assert.strictEqual(gpu1History.length, 0)
+        assert.isFalse(
+          Array.some([...gpu1Queue.running, ...gpu1Queue.pending], (entry) => entry.promptId === droppedId)
+        )
+
+        // 2. Pre-queue `missing_node_type` on gpu-0: ComfyUI explicitly rejected HTTP 400 before queueing.
+        // ExecutionPlan safely releases reservation on gpu-0 and fails over to gpu-1!
+        MutableRef.set(missingNodeOnGpu0, true)
+        const heteroId = yield* ComfySchema.randomPromptId
+        const queued = yield* cluster("QueuePrompt", { workflow: workflow("KSampler"), promptId: heteroId })
+        assert.strictEqual(queued.promptId, heteroId)
+        assert.isTrue(
+          Array.some(
+            failovers,
+            ([from, to, reason]) =>
+              from === gpu0 && to === gpu1 && reason === "PromptValidationError(missing_node_type)"
+          )
+        )
+        // Validation rejection did not trip gpu-0's circuit.
+        assert.notStrictEqual((yield* backends.snapshot(gpu0)).circuit, "Open")
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "preserves Prompts.CallerGone and ClientAbort when Run executes through CircuitBreaker + ExecutionPlan",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const b1 = yield* makeFakeBackend
+        const backendsLayer = ComfyBackends.layer(
+          {
+            "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+            "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+          },
+          { healthCheckInterval: false }
+        )
+        const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(
+          Layer.provideMerge(backendsLayer),
+          Layer.provide(ComfyBackends.layerCircuitBreaker()),
+          Layer.provideMerge(nodeHttpServer)
+        )
+        const ctx = yield* Layer.build(hostLayer)
+        const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+        const rpcUrl = `ws://${baseUrl.host}/rpc`
+
+        // 1. Severed WS (CallerGone) leaves prompt running on gpu-0.
+        const cuttable = yield* makeCuttableClient(rpcUrl)
+        const survivingId = yield* ComfySchema.randomPromptId
+        const started = yield* Deferred.make<void>()
+        const runFiber = yield* cuttable.client("Run", { workflow: workflow("Busy"), promptId: survivingId }).pipe(
+          ComfyClient.withBackend("gpu-0"),
+          Stream.tap((event) =>
+            ComfySchema.RunEvent.guards.Started(event) ? Deferred.succeed(started, undefined) : Effect.void
+          ),
+          Stream.runDrain,
+          Effect.forkChild
+        )
+        yield* Deferred.await(started)
+        yield* cuttable.cut
+        yield* Fiber.await(runFiber)
+        yield* b0.fake.release
+
+        const observer = yield* makeClusterClient(rpcUrl)
+        const completed = yield* ComfySchema.outputsOf(observer("WatchPrompt", { promptId: survivingId }))
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(completed)))
+
+        // 2. Explicit stream interruption (ClientAbort) cancels/interrupts on gpu-1.
+        const abortedId = yield* ComfySchema.randomPromptId
+        const startedAbort = yield* Deferred.make<void>()
+        const abortFiber = yield* observer("Run", { workflow: workflow("Busy"), promptId: abortedId }).pipe(
+          ComfyClient.withBackend("gpu-1"),
+          Stream.tap((event) =>
+            ComfySchema.RunEvent.guards.Started(event) ? Deferred.succeed(startedAbort, undefined) : Effect.void
+          ),
+          Stream.runDrain,
+          Effect.forkChild
+        )
+        yield* Deferred.await(startedAbort)
+        yield* Fiber.interrupt(abortFiber)
+        const interrupted = yield* Effect.flip(ComfySchema.outputsOf(observer("WatchPrompt", { promptId: abortedId })))
+        assert.instanceOf(interrupted, ComfyError.RunInterrupted)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("locatePrompt and locateHistory return NoAvailableBackend when all backend circuits are Open", () =>
+    Effect.gen(function* () {
+      const deadUrl = yield* Effect.scoped(Effect.map(makeFakeBackend, (b) => b.connection.baseUrl))
+      const breakerLayer = ComfyBackends.layerCircuitBreaker({
+        tripPolicy: CircuitBreaker.consecutive(1),
+        openDuration: "60 seconds"
+      })
+      const backendsLayer = ComfyBackends.layer(
+        {
+          "gpu-0": { connection: { baseUrl: deadUrl } },
+          "gpu-1": { connection: { baseUrl: deadUrl } }
+        },
+        { healthCheckInterval: false }
+      )
+      const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+        disableListenLog: true,
+        disableLogger: true
+      }).pipe(Layer.provideMerge(backendsLayer), Layer.provide(breakerLayer), Layer.provideMerge(nodeHttpServer))
+      const ctx = yield* Layer.build(hostLayer)
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
+      const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
+
+      // Trip both circuits Open.
+      yield* backends.probe(gpu0)
+      yield* backends.probe(gpu1)
+      assert.strictEqual((yield* backends.snapshot(gpu0)).circuit, "Open")
+      assert.strictEqual((yield* backends.snapshot(gpu1)).circuit, "Open")
+
+      const unknownId = yield* ComfySchema.randomPromptId
+      const histErr = yield* Effect.flip(cluster("GetHistory", { promptId: unknownId }))
+      assert.instanceOf(histErr, HostError.NoAvailableBackend)
+
+      const watchErr = yield* Effect.flip(Stream.runCollect(cluster("WatchPrompt", { promptId: unknownId })))
+      assert.instanceOf(watchErr, HostError.NoAvailableBackend)
     }).pipe(Effect.scoped)
   )
 })
