@@ -2,7 +2,20 @@
  * `comfy serve`: a single-backend `ComfyHost` or multi-backend `MultiHost` that
  * other processes reach over a WebSocket.
  */
-import { Array, Config, Console, Effect, Layer, Option, Result, Schema, String } from "effect"
+import {
+  Array,
+  Config,
+  Console,
+  Effect,
+  type FileSystem,
+  Layer,
+  Option,
+  type Path,
+  type PlatformError,
+  Result,
+  Schema,
+  String
+} from "effect"
 import { CliError, Command, Flag } from "effect/cli"
 import { type HttpClient, HttpRouter, HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -86,7 +99,8 @@ const CliBackendsSchema = Schema.Record(HostSchema.BackendId, HttpUrlFromString)
  *   `COMFY_BACKENDS` is provided): serves `connection` through `ComfyHost`.
  * - Multi-backend mode (`--backend id=url`, `--config <file>`, or
  *   `COMFY_BACKENDS`): serves a `MultiHost` pool with pluggable routing,
- *   circuit breaking, `/healthz` + `/readyz`, and `ClusterRpcs`.
+ *   circuit breaking, `/healthz` + `/readyz`, optional `/metrics`, durable
+ *   prompt directory, and `ClusterRpcs`.
  *
  * Always requires `COMFY_HOST_TOKEN`, bounds each WebSocket message to
  * `maxPayload` bytes (default 32 MiB), and never prints tokens or backend URLs.
@@ -96,8 +110,8 @@ export const serve = <E, EN, RN>(options: {
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
 }): Subcommand<
   "serve",
-  E | EN | Config.ConfigError | MissingToken | InvalidHostConfig,
-  RN | HttpClient.HttpClient | Socket.WebSocketConstructor
+  E | EN | Config.ConfigError | MissingToken | InvalidHostConfig | PlatformError.PlatformError,
+  RN | HttpClient.HttpClient | Socket.WebSocketConstructor | FileSystem.FileSystem | Path.Path
 > =>
   Command.make(
     "serve",
@@ -128,7 +142,7 @@ export const serve = <E, EN, RN>(options: {
         Flag.optional
       ),
       routing: Flag.Literals("routing", RoutingStrategy.literals).pipe(
-        Flag.withDescription("Multi-backend router: least-loaded, p2c, or round-robin"),
+        Flag.withDescription("Multi-backend router: least-loaded, p2c, round-robin, or consistent-hash"),
         Flag.optional
       ),
       storage: Flag.Literals("storage", HostSchema.StorageMode.literals).pipe(
@@ -155,6 +169,20 @@ export const serve = <E, EN, RN>(options: {
       cluster: Flag.Boolean("cluster").pipe(
         Flag.withDescription("Mount ClusterRpcs and ClusterAdminRpcs on /rpc (default true)"),
         Flag.optional
+      ),
+      metrics: Flag.Boolean("metrics").pipe(
+        Flag.withDescription(
+          "Record Effect metrics and mount unauthenticated GET /metrics in Prometheus format (private scrape networks only; default false)"
+        ),
+        Flag.optional
+      ),
+      capabilityFilter: Flag.Boolean("capability-filter").pipe(
+        Flag.withDescription("Filter pooled backends by cached /object_info node classes (default false)"),
+        Flag.optional
+      ),
+      promptDirectory: Flag.String("prompt-directory").pipe(
+        Flag.withDescription('Persist prompt ownership in a directory (or "auto" for platform state dir)'),
+        Flag.optional
       )
     },
     Effect.fnUntraced(function* ({
@@ -169,7 +197,10 @@ export const serve = <E, EN, RN>(options: {
       circuitBreaker,
       healthEndpoints,
       backendRoutes,
-      cluster
+      cluster,
+      metrics,
+      capabilityFilter,
+      promptDirectory
     }) {
       const token = yield* hostToken
       if (Option.isNone(token)) {
@@ -195,7 +226,10 @@ export const serve = <E, EN, RN>(options: {
           Option.as(circuitBreaker, "--circuit-breaker"),
           Option.as(healthEndpoints, "--health-endpoints"),
           Option.as(backendRoutes, "--backend-routes"),
-          Option.as(cluster, "--cluster")
+          Option.as(cluster, "--cluster"),
+          Option.as(metrics, "--metrics"),
+          Option.as(capabilityFilter, "--capability-filter"),
+          Option.as(promptDirectory, "--prompt-directory")
         ])
         if (Array.isReadonlyArrayNonEmpty(multiOnlyFlags)) {
           return yield* new InvalidHostConfig({
@@ -223,6 +257,9 @@ export const serve = <E, EN, RN>(options: {
         healthEndpoints,
         backendRoutes,
         cluster,
+        metrics,
+        capabilityFilter,
+        promptDirectory,
         token: token.value,
         adminToken: admin
       })

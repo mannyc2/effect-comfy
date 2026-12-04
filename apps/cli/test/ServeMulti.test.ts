@@ -308,10 +308,14 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       Effect.gen(function* () {
         // Multi-backend-only flags fail fast in single-backend mode.
         const multiFlagErr = yield* Effect.flip(
-          configured(["serve", "--routing", "round-robin"]).pipe(withConfig({ COMFY_HOST_TOKEN: "tok" }))
+          configured(["serve", "--routing", "round-robin", "--metrics", "--capability-filter"]).pipe(
+            withConfig({ COMFY_HOST_TOKEN: "tok" })
+          )
         )
         assert.instanceOf(multiFlagErr, InvalidHostConfig)
         assert.include(multiFlagErr.message, "--routing")
+        assert.include(multiFlagErr.message, "--metrics")
+        assert.include(multiFlagErr.message, "--capability-filter")
 
         // Omitting `id=` before a URL containing `?k=v` never echoes credentials or hostnames in ConfigError.
         const badEnvErr = yield* Effect.flip(
@@ -332,5 +336,52 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
         )
         assert.instanceOf(mcpErr, ReadonlyTemplates)
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve --routing consistent-hash --metrics --capability-filter --prompt-directory serves /metrics", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const fs = yield* FileSystem.FileSystem
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const before = (yield* stderrLines).length
+
+      const serveFiber = yield* Effect.forkScoped(
+        configured([
+          "serve",
+          "--backend",
+          `gpu-0=${a.connection.baseUrl.href}`,
+          "--backend",
+          `gpu-1=${b.connection.baseUrl.href}`,
+          "--routing",
+          "consistent-hash",
+          "--metrics",
+          "--capability-filter",
+          "--prompt-directory",
+          dir
+        ]).pipe(withConfig({ COMFY_HOST_TOKEN: "phase4-tok" }))
+      )
+
+      const rpcUrl = yield* awaitRpcUrl(before)
+      const httpBase = String.replace(/\/rpc$/, "")(String.replace(/^ws/, "http")(rpcUrl))
+
+      // Execute one RPC so metrics record a route decision.
+      yield* configured(["get-object-info"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "phase4-tok" })
+      )
+
+      // GET /metrics returns Prometheus exposition format with zero backend URL leakage.
+      const http = yield* HttpClient.HttpClient
+      const metricsRes = yield* http.get(`${httpBase}/metrics`)
+      assert.strictEqual(metricsRes.status, 200)
+      const body = yield* metricsRes.text
+      assert.include(body, "comfy_host_routes_total")
+      assert.include(body, "comfy_backend_healthy")
+      assert.isFalse(String.includes(a.connection.baseUrl.host)(body))
+      assert.isFalse(String.includes(b.connection.baseUrl.host)(body))
+      assert.isFalse(String.includes("phase4-tok")(body))
+
+      yield* Fiber.interrupt(serveFiber)
+    }).pipe(Effect.scoped)
   )
 })

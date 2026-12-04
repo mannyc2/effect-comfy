@@ -47,6 +47,7 @@ import { RoutingContext, type RoutingMetadata } from "../HostGuards.ts"
 import { type HostHooks, runHook } from "../HostObservability.ts"
 import type { BackendId, StorageMode } from "../HostSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
+import { extractNodeClasses } from "./affinity.ts"
 import { guardStreamOpenMapped, isCircuitRejection } from "./circuit.ts"
 import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWithFailover } from "./failover.ts"
 import {
@@ -167,7 +168,7 @@ const routingRequestOf = (
 ): RoutingRequest => ({
   procedure,
   kind,
-  ...(workflow === undefined ? {} : { workflow }),
+  ...(workflow === undefined ? {} : { workflow, requiredNodeClasses: extractNodeClasses(workflow) }),
   ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {}),
   ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
 })
@@ -826,9 +827,13 @@ export const makeHandlers = Effect.fnUntraced(function* (
         if (Option.isSome(ctx.backendId)) {
           const id = ctx.backendId.value
           yield* notifyRoute("GetObjectInfo", id, [id], true)
-          return yield* withGuardedBackend(backends, breaker, id, (handle) =>
+          const info = yield* withGuardedBackend(backends, breaker, id, (handle) =>
             handle.procedures.GetObjectInfo({ nodeClass })
           )
+          if (nodeClass === undefined) {
+            yield* backends.reportCapabilities(id, Record.keys(info))
+          }
+          return info
         }
         const candidates = yield* router.route(
           routingRequestOf("GetObjectInfo", "read", ctx),
@@ -846,6 +851,9 @@ export const makeHandlers = Effect.fnUntraced(function* (
               Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, info }))
             )
         )
+        if (nodeClass === undefined) {
+          yield* backends.reportCapabilities(primary.id, Record.keys(primary.info))
+        }
         if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary.info)) {
           return primary.info
         }

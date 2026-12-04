@@ -14,14 +14,28 @@
  *
  * @since 0.0.3
  */
-import { Array, Context, Effect, Layer, Option, type Redacted, Schema, String } from "effect"
+import {
+  Array,
+  Context,
+  Duration,
+  Effect,
+  Formatter,
+  HashSet,
+  Layer,
+  Option,
+  type Redacted,
+  Schema,
+  String
+} from "effect"
 import { Digest } from "effect/crypto"
 import { Headers } from "effect/http"
+import { RateLimiter } from "effect/persistence"
 import { RpcMiddleware } from "effect/rpc"
 import { backendHeader, tagsHeader } from "../ComfyClient.ts"
+import * as ComfyConnection from "../ComfyConnection.ts"
 import { makeVerifier } from "../internal/tokenAuth.ts"
 import { Unauthorized } from "../RpcGuards.ts"
-import { HostError, UnknownBackend } from "./HostError.ts"
+import { HostError, RateLimited, UnknownBackend } from "./HostError.ts"
 import { BackendId } from "./HostSchema.ts"
 
 /**
@@ -122,6 +136,144 @@ const resolveBackend = Effect.fnUntraced(function* (
 })
 
 /**
+ * Options for `HostGuards.layerRateLimit`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export interface RateLimitOptions {
+  /** Maximum requests admitted per `window` for each rate-limit key. Must be a positive integer. */
+  readonly limit: number
+  /** Window duration (e.g. `"1 minute"`). Must be a positive finite duration. */
+  readonly window: Duration.Input
+  /** Algorithm passed to `effect/persistence/RateLimiter`. Default: `"token-bucket"`. */
+  readonly algorithm?: "fixed-window" | "token-bucket" | undefined
+  /**
+   * Extracts a rate-limit bucket key for one RPC call. Return `undefined` to
+   * bypass rate limiting for that call. Default: `"host"` (single host-wide
+   * bucket).
+   */
+  readonly key?: (request: { readonly procedure: string; readonly headers: Headers.Headers }) => string | undefined
+  /**
+   * Optional list of procedure tags to rate-limit (for example
+   * `["QueuePrompt", "Run", "RunTemplate"]`). When omitted, every procedure in
+   * `MultiHostRpcs` is rate-limited.
+   */
+  readonly procedures?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * Optional rate-limiting guard checked by `HostGuards.layerRouting` before a
+ * request touches any backend. Fails with wire-safe `HostError.RateLimited`.
+ *
+ * @since 0.0.3
+ * @category services
+ */
+export class RateLimit extends Context.Service<
+  RateLimit,
+  {
+    readonly check: (request: {
+      readonly procedure: string
+      readonly headers: Headers.Headers
+    }) => Effect.Effect<void, RateLimited>
+  }
+>()("effect-comfy/host/HostGuards/RateLimit") {}
+
+const invalidOption = (option: string, input: unknown, expected: string) =>
+  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
+
+/**
+ * Provides `HostGuards.RateLimit` backed by `effect/persistence/RateLimiter`.
+ *
+ * Uses an outer `RateLimiter.RateLimiter` from context when provided, else an
+ * outer `RateLimiter.RateLimiterStore` (for example Redis-backed across host
+ * replicas), else an in-memory store.
+ *
+ * Dies with `ComfyConnection.InvalidOption` when `limit` is not a positive
+ * integer or `window` is not a positive finite duration.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerRateLimit = (options: RateLimitOptions): Layer.Layer<RateLimit> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      if (!globalThis.Number.isInteger(options.limit) || options.limit <= 0) {
+        return yield* invalidOption("limit", options.limit, "a positive integer")
+      }
+      const parsedWindow = Duration.fromInput(options.window)
+      if (
+        Option.isNone(parsedWindow) ||
+        !Duration.isFinite(parsedWindow.value) ||
+        !Duration.isPositive(parsedWindow.value)
+      ) {
+        return yield* invalidOption("window", options.window, "a positive finite duration")
+      }
+      const window = parsedWindow.value
+      const procedureSet =
+        options.procedures === undefined ? Option.none() : Option.some(HashSet.fromIterable(options.procedures))
+
+      const existingLimiter = yield* Effect.serviceOption(RateLimiter.RateLimiter)
+      const existingStore = yield* Effect.serviceOption(RateLimiter.RateLimiterStore)
+      const limiterLayer = Option.match(existingLimiter, {
+        onSome: (limiter) => Layer.succeed(RateLimiter.RateLimiter, limiter),
+        onNone: () =>
+          RateLimiter.layer.pipe(
+            Layer.provide(
+              Option.match(existingStore, {
+                onSome: (store) => Layer.succeed(RateLimiter.RateLimiterStore, store),
+                onNone: () => RateLimiter.layerStoreMemory
+              })
+            )
+          )
+      })
+
+      return Layer.effect(
+        RateLimit,
+        Effect.map(RateLimiter.RateLimiter, (limiter) =>
+          RateLimit.of({
+            check: ({ procedure, headers }) => {
+              if (Option.isSome(procedureSet) && !HashSet.has(procedureSet.value, procedure)) {
+                return Effect.void
+              }
+              const key = options.key === undefined ? "host" : options.key({ procedure, headers })
+              if (key === undefined) {
+                return Effect.void
+              }
+              return limiter
+                .consume({
+                  key,
+                  limit: options.limit,
+                  window,
+                  algorithm: options.algorithm ?? "token-bucket",
+                  onExceeded: "fail"
+                })
+                .pipe(
+                  Effect.asVoid,
+                  Effect.catchReasons("RateLimiterError", {
+                    RateLimitExceeded: (reason) => {
+                      const rawMs = Duration.toMillis(reason.retryAfter)
+                      const retryAfterMs = globalThis.Number.isFinite(rawMs) ? Math.max(0, Math.ceil(rawMs)) : undefined
+                      return Effect.fail(
+                        new RateLimited({
+                          message: "Rate limit exceeded",
+                          ...(retryAfterMs === undefined ? {} : { retryAfterMs })
+                        })
+                      )
+                    },
+                    // Fail open on transient store errors after logging so an
+                    // outage in the rate-limit store does not blackhole GPUs.
+                    RateLimitStoreError: (_reason, error) => Effect.logWarning("RateLimiter store error", error)
+                  })
+                )
+            }
+          })
+        )
+      ).pipe(Layer.provide(limiterLayer))
+    })
+  )
+
+/**
  * Options for `layerRouting`.
  *
  * @since 0.0.3
@@ -136,12 +288,15 @@ export interface RoutingOptions {
    * standard `/rpc` routing.
    */
   readonly pinnedHeader?: string | undefined
+  /** Optional `RateLimit` guard enforced before routing to any backend. */
+  readonly rateLimit?: Option.Option<RateLimit["Service"]> | undefined
 }
 
 /**
  * Implements `Routing` middleware: validates any explicit backend id against
  * `BackendId` and `hasBackend` before touching `LayerMap`, parses `x-comfy-tags`
- * and `x-comfy-affinity`, and provides `RoutingContext` to the handler.
+ * and `x-comfy-affinity`, enforces optional `RateLimit`, and provides
+ * `RoutingContext` to the handler.
  *
  * @since 0.0.3
  * @category layers
@@ -149,8 +304,12 @@ export interface RoutingOptions {
 export const layerRouting = (options: RoutingOptions): Layer.Layer<Routing> =>
   Layer.succeed(
     Routing,
-    Routing.of((effect, { headers }) =>
+    Routing.of((effect, { headers, rpc }) =>
       Effect.gen(function* () {
+        if (options.rateLimit !== undefined && Option.isSome(options.rateLimit)) {
+          const procedure = String.replace("effect/rpc/Rpc/", "")(rpc.key)
+          yield* options.rateLimit.value.check({ procedure, headers })
+        }
         if (options.pinnedHeader !== undefined) {
           const raw = Option.getOrElse(Headers.get(headers, options.pinnedHeader), () => "")
           const backendId = yield* resolveBackend(raw, options.hasBackend)

@@ -11,15 +11,17 @@
  * - **Explicit targeting:** callers send `x-comfy-backend` (via
  *   `ComfyClient.withBackend`) or connect to `/backends/:backend/rpc`.
  * - **Pluggable pooled routing:** provide a `ComfyRouter` layer
- *   (`ComfyRouter.layerLeastLoaded`, `ComfyRouter.layerRoundRobin`, or custom);
- *   defaults to `ComfyRouter.layerLeastLoaded()`. Unscoped `QueuePrompt`,
- *   `Run`, and `RunTemplate` atomically check `PromptDirectory` (guaranteeing
- *   at-most-once `promptId` queueing across retries) and claim an `inFlight`
- *   slot on the chosen backend (preventing thundering-herd pile-ups).
- * - **Opt-in circuit breaking & safe failover:** provide
+ *   (`ComfyRouter.layerLeastLoaded`, `ComfyRouter.layerRoundRobin`,
+ *   `ComfyRouter.layerConsistentHash`, `ComfyRouter.layerCapabilityFilter`, or
+ *   custom); defaults to `ComfyRouter.layerLeastLoaded()`. Unscoped
+ *   `QueuePrompt`, `Run`, and `RunTemplate` atomically check `PromptDirectory`
+ *   (guaranteeing at-most-once `promptId` queueing across retries) and claim an
+ *   `inFlight` slot on the chosen backend (preventing thundering-herd pile-ups).
+ * - **Opt-in circuit breaking, rate limiting & safe failover:** provide
  *   `ComfyBackends.layerCircuitBreaker()` (or any `CircuitBreaker` layer) to
  *   guard backend calls with domain-aware classification and `ExecutionPlan`
- *   failover (reads on transient failures; writes strictly pre-dispatch only).
+ *   failover (reads on transient failures; writes strictly pre-dispatch only),
+ *   and `HostGuards.layerRateLimit(...)` to enforce bounded request rates.
  * - **Explicit scoping for destructive/ambiguous calls:** against a pool with
  *   more than one backend, unscoped `ClearQueue`, `ClearHistory`, `FreeMemory`,
  *   `Interrupt` (without `promptId`), `GetSystemStats`, and local `*Workflow*`
@@ -193,6 +195,7 @@ const serveBackendImage = (
  * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
  * - `CircuitBreaker.CircuitBreaker` (opt-in; also adopted from `ComfyBackends`
  *   if provided there, and linked back to `ComfyBackends` if provided here)
+ * - `HostGuards.RateLimit` (opt-in RPC rate limiting via `HostGuards.layerRateLimit`)
  * - `HostHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
@@ -217,6 +220,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         ? existingRouter.value
         : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
       const hooks = yield* Effect.serviceOption(HostHooks)
+      const rateLimit = yield* Effect.serviceOption(HostGuards.RateLimit)
       const localBreaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
       const poolBreaker = yield* backends.circuitBreaker
       const breaker = Option.orElse(localBreaker, () => poolBreaker)
@@ -277,7 +281,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       const baseRpcLayers = Layer.mergeAll(
         handlersLayer,
-        HostGuards.layerRouting({ hasBackend: (id) => backends.has(id) }),
+        HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), rateLimit }),
         RpcGuards.layerHideDefects,
         rpcBearerToken,
         serialization
@@ -403,7 +407,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       ).pipe(
         Layer.provide([
           handlersLayer,
-          HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
+          HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader, rateLimit }),
           RpcGuards.layerHideDefects,
           bearerToken,
           serialization
@@ -417,7 +421,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
           Effect.fnUntraced(function* (request) {
             const parsed = yield* Effect.option(HttpRouter.schemaPathParams(BackendImagePathParams))
             if (Option.isNone(parsed)) {
-              return HostCommon.textError("Bad request", "BadRequest")
+              return HostCommon.textError("Missing backend or filename", "BadRequest")
             }
             const decoded = decodeBackendId(parsed.value.backend)
             if (Option.isNone(decoded) || !(yield* backends.has(decoded.value))) {
@@ -428,6 +432,6 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         )
       )
 
-      return Layer.mergeAll(rpc, pinnedRpc, images, pinnedImages, livePreviews, health)
+      return Layer.mergeAll(rpc, images, livePreviews, health, pinnedRpc, pinnedImages)
     })
   ).pipe(Layer.provide(Digest.layerWebCrypto))

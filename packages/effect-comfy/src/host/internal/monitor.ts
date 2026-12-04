@@ -6,8 +6,11 @@
  *    bounded by `healthCheckTimeout`, running through any attached
  *    `CircuitBreaker` so open circuits skip probes until `openDuration` elapses
  *    and then recover automatically via `HalfOpen` probes.
- * 2. Eager connection warm-up for backends with `eagerConnect: true`.
- * 3. `CircuitBreaker.transitions` subscription keeping `BackendSnapshot.circuit`
+ * 2. Optional out-of-band `/object_info` capability discovery after a healthy
+ *    probe, kept outside the health `CircuitBreaker` so slow or large custom
+ *    node catalogs never trip a healthy backend's circuit.
+ * 3. Eager connection warm-up for backends with `eagerConnect: true`.
+ * 4. `CircuitBreaker.transitions` subscription keeping `BackendSnapshot.circuit`
  *    and effective `BackendHealth` synchronized in real time, guarded atomically
  *    by circuit epoch so stale pre-reset transitions/timers can never clobber
  *    a reset circuit.
@@ -22,6 +25,7 @@ import {
   Match,
   Option,
   Predicate,
+  Record,
   Result,
   Schedule,
   type Scope,
@@ -52,6 +56,7 @@ export interface MonitorConfig {
   readonly jitter: boolean
   readonly initialProbe: boolean
   readonly eagerIds: HashSet.HashSet<BackendId>
+  readonly probeCapabilities?: boolean | undefined
 }
 
 /** Options for `MonitorHost.onCircuitState`. */
@@ -68,6 +73,8 @@ export interface MonitorHost {
   readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess) => Effect.Effect<void>
   readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
   readonly onCircuitState: (id: BackendId, state: CircuitState, options?: CircuitStateOptions) => Effect.Effect<void>
+  readonly onCapabilities?: (id: BackendId, nodeClasses: ReadonlyArray<string>) => Effect.Effect<void>
+  readonly hasCapabilities?: (id: BackendId) => Effect.Effect<boolean>
 }
 
 const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.Utc): ProbeSuccess => {
@@ -93,11 +100,22 @@ const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.U
   }
 }
 
+const minCapabilityTimeout = Duration.seconds(30)
+
 /**
  * Runs one immediate bounded health + queue + VRAM probe against `id`,
  * executing through the attached `CircuitBreaker` when present.
+ *
+ * When `probeCapabilities` is enabled and `id`'s capabilities are not cached,
+ * fetches `/object_info` afterwards OUTSIDE the health `CircuitBreaker` so a
+ * slow or failing node-catalog request never trips the backend's health circuit.
  */
-export const probeBackend = (host: MonitorHost, timeout: Duration.Duration, id: BackendId): Effect.Effect<void> =>
+export const probeBackend = (
+  host: MonitorHost,
+  timeout: Duration.Duration,
+  id: BackendId,
+  probeCapabilities = false
+): Effect.Effect<void> =>
   Effect.gen(function* () {
     const breaker = yield* host.getBreaker
     const { epoch, key } = yield* host.circuitKeyAndEpoch(id)
@@ -120,6 +138,27 @@ export const probeBackend = (host: MonitorHost, timeout: Duration.Duration, id: 
       const [queue, stats] = result.success
       const now = yield* DateTime.now
       yield* host.onProbeSuccess(id, summarizeStats(queue, stats, now))
+      const needCaps =
+        probeCapabilities &&
+        host.onCapabilities !== undefined &&
+        (host.hasCapabilities === undefined || !(yield* host.hasCapabilities(id)))
+      if (needCaps && host.onCapabilities !== undefined) {
+        const capTimeout = Duration.max(timeout, minCapabilityTimeout)
+        const info = yield* Effect.scoped(
+          Effect.flatMap(host.get(id), (handle) => handle.procedures.GetObjectInfo({}))
+        ).pipe(
+          Effect.timeoutOption(capTimeout),
+          Effect.catch((error) =>
+            Effect.andThen(Effect.logDebug("Backend capability probe failed", error), Effect.succeedNone)
+          )
+        )
+        if (Option.isSome(info)) {
+          const keys = Record.keys(info.value)
+          if (Array.isReadonlyArrayNonEmpty(keys)) {
+            yield* host.onCapabilities(id, keys)
+          }
+        }
+      }
       return
     }
     // Circuit errors (Open/HalfOpen rejections or breaker store glitches) do
@@ -129,6 +168,32 @@ export const probeBackend = (host: MonitorHost, timeout: Duration.Duration, id: 
     }
     yield* host.onProbeFailure(id, epoch)
   })
+
+/** Starts or replaces the background monitor fiber for one backend `id`. */
+export const startBackendMonitor = (
+  probeFibers: FiberMap.FiberMap<BackendId>,
+  id: BackendId,
+  eager: boolean,
+  config: MonitorConfig,
+  host: MonitorHost
+): Effect.Effect<void> => {
+  if (config.healthCheckInterval !== false) {
+    const baseSchedule = Schedule.spaced(config.healthCheckInterval)
+    const schedule = config.jitter ? Schedule.jittered(baseSchedule) : baseSchedule
+    const runNow = config.initialProbe || eager
+    const one = probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities ?? false)
+    const loop = runNow ? Effect.repeat(one, schedule) : Effect.schedule(one, schedule)
+    return FiberMap.run(probeFibers, id, Effect.asVoid(loop)).pipe(Effect.asVoid)
+  }
+  if (eager) {
+    return FiberMap.run(
+      probeFibers,
+      id,
+      Effect.scoped(host.get(id)).pipe(Effect.catchTag("UnknownBackend", () => Effect.void))
+    ).pipe(Effect.asVoid)
+  }
+  return FiberMap.remove(probeFibers, id)
+}
 
 /**
  * Starts one scoped `FiberMap<BackendId>` running background periodic probes
@@ -140,27 +205,9 @@ export const startMonitor = Effect.fnUntraced(function* (
   host: MonitorHost
 ) {
   const probeFibers = yield* FiberMap.make<BackendId>()
-
-  if (config.healthCheckInterval !== false) {
-    const baseSchedule = Schedule.spaced(config.healthCheckInterval)
-    const schedule = config.jitter ? Schedule.jittered(baseSchedule) : baseSchedule
-    for (const id of ids) {
-      const runNow = config.initialProbe || HashSet.has(config.eagerIds, id)
-      const one = probeBackend(host, config.healthCheckTimeout, id)
-      const loop = runNow ? Effect.repeat(one, schedule) : Effect.schedule(one, schedule)
-      yield* FiberMap.run(probeFibers, id, Effect.asVoid(loop))
-    }
-  } else {
-    // Still warm eager connections even when periodic HTTP polling is disabled.
-    for (const id of config.eagerIds) {
-      yield* FiberMap.run(
-        probeFibers,
-        id,
-        Effect.scoped(host.get(id)).pipe(Effect.catchTag("UnknownBackend", () => Effect.void))
-      )
-    }
+  for (const id of ids) {
+    yield* startBackendMonitor(probeFibers, id, HashSet.has(config.eagerIds, id), config, host)
   }
-
   return probeFibers
 })
 
