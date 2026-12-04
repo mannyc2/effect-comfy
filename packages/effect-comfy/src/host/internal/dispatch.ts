@@ -110,17 +110,19 @@ const mergeQueueMap = (map: HashMap.HashMap<BackendId, Queue>): Queue =>
 // Merges history from multiple backends without starving earlier backends when
 // `maxItems` is set: round-robins from the tail (newest) of each backend and
 // reverses back to oldest-first order.
-const mergeHistory = (
-  perBackend: ReadonlyArray<ReadonlyArray<HistoryEntry>>,
+export const mergeHistoryFair = <T>(
+  perBackend: ReadonlyArray<ReadonlyArray<T>>,
+  promptIdOf: (item: T) => PromptId,
   maxItems?: number
-): ReadonlyArray<HistoryEntry> => {
+): ReadonlyArray<T> => {
   let seen = HashSet.empty<PromptId>()
   if (maxItems === undefined) {
-    const ordered: Array<HistoryEntry> = []
+    const ordered: Array<T> = []
     for (const entries of perBackend) {
       for (const entry of entries) {
-        if (!HashSet.has(seen, entry.promptId)) {
-          seen = HashSet.add(seen, entry.promptId)
+        const pid = promptIdOf(entry)
+        if (!HashSet.has(seen, pid)) {
+          seen = HashSet.add(seen, pid)
           ordered.push(entry)
         }
       }
@@ -131,7 +133,7 @@ const mergeHistory = (
     return []
   }
   const buckets = Array.map(perBackend, (entries) => ({ entries, cursor: entries.length - 1 }))
-  const picked: Array<HistoryEntry> = []
+  const picked: Array<T> = []
   let progressed = true
   while (picked.length < maxItems && progressed) {
     progressed = false
@@ -139,11 +141,14 @@ const mergeHistory = (
       while (bucket.cursor >= 0) {
         const entry = Array.get(bucket.entries, bucket.cursor)
         bucket.cursor -= 1
-        if (Option.isSome(entry) && !HashSet.has(seen, entry.value.promptId)) {
-          seen = HashSet.add(seen, entry.value.promptId)
-          picked.push(entry.value)
-          progressed = true
-          break
+        if (Option.isSome(entry)) {
+          const pid = promptIdOf(entry.value)
+          if (!HashSet.has(seen, pid)) {
+            seen = HashSet.add(seen, pid)
+            picked.push(entry.value)
+            progressed = true
+            break
+          }
         }
       }
       if (picked.length >= maxItems) {
@@ -167,13 +172,14 @@ const routingRequestOf = (
   ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
 })
 
-interface StreamHealth {
+/** Per-stream health counter isolating single-backend errors across merged streams. */
+export interface StreamHealth {
   readonly live: number
   readonly failed: number
   readonly firstError: Option.Option<ComfyRequestError>
 }
 
-const recordStreamDrop = (healthRef: Ref.Ref<StreamHealth>): Stream.Stream<never, ComfyRequestError> =>
+export const recordStreamDrop = (healthRef: Ref.Ref<StreamHealth>): Stream.Stream<never, ComfyRequestError> =>
   Stream.unwrap(
     Ref.updateAndGet(healthRef, (state) => ({ ...state, live: state.live - 1 })).pipe(
       Effect.map((state) =>
@@ -184,7 +190,7 @@ const recordStreamDrop = (healthRef: Ref.Ref<StreamHealth>): Stream.Stream<never
     )
   )
 
-const recordStreamError = (
+export const recordStreamError = (
   healthRef: Ref.Ref<StreamHealth>,
   error: ComfyRequestError
 ): Effect.Effect<Option.Option<ComfyRequestError>> =>
@@ -219,6 +225,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
 ) {
   const { breaker, hooks, router } = options
   const { invalidate, mutates } = makeReactivity(reactivity)
+  const circuitKeyFor = (id: BackendId) => backends.circuitKeyFor(id)
 
   // Singleflight gate per `promptId` while its initial `POST /prompt` is in
   // flight so concurrent duplicate `QueuePrompt` / `Run` / `RunTemplate` calls
@@ -441,6 +448,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
       return yield* runEffectWithFailover(
         candidates,
         breaker,
+        (id) => circuitKeyFor(id),
         (error) => canFailoverRead(error),
         hooks,
         (id) => withBackend(backends, id, (handle) => run(handle))
@@ -487,6 +495,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         return yield* runEffectWithFailover(
           candidates,
           breaker,
+          (id) => circuitKeyFor(id),
           (error) => canFailoverWrite(error),
           hooks,
           (backendId, stepIndex) =>
@@ -717,6 +726,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         return runStreamWithFailover(
           plan.candidates,
           breaker,
+          (id) => circuitKeyFor(id),
           (error) => canFailoverWrite(error),
           hooks,
           (backendId, stepIndex) =>
@@ -828,6 +838,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         const primary = yield* runEffectWithFailover(
           candidates,
           breaker,
+          (id) => circuitKeyFor(id),
           (error) => canFailoverRead(error),
           hooks,
           (id) =>
@@ -893,6 +904,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
           const queued = yield* runEffectWithFailover(
             plan.candidates,
             breaker,
+            (id) => circuitKeyFor(id),
             (error) => canFailoverWrite(error),
             hooks,
             (backendId, stepIndex) =>
@@ -1004,8 +1016,9 @@ export const makeHandlers = Effect.fnUntraced(function* (
         const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistory(payload), breaker)
         const recordedAt = yield* DateTime.now
         yield* Effect.forEach(all, ({ id, value }) => indexHistoryEntries(id, value, recordedAt), { discard: true })
-        return mergeHistory(
+        return mergeHistoryFair(
           Array.map(all, (item) => item.value),
+          (entry) => entry.promptId,
           payload.maxItems
         )
       }),
@@ -1065,11 +1078,12 @@ export const makeHandlers = Effect.fnUntraced(function* (
             : yield* Effect.flatMap(locatePrompt(backends, directory, payload.promptId, breaker), (found) =>
                 Effect.fromOption(found).pipe(Effect.mapError(() => new PromptNotFound({ promptId: payload.promptId })))
               )
+          const key = yield* circuitKeyFor(id)
           // Acquire the backend handle lazily inside the guarded stream so an
           // open circuit fails fast without building a LayerMap entry.
           return guardStreamOpenMapped(
             breaker,
-            id,
+            key,
             Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.WatchPrompt(payload)))
           ).pipe(Stream.tap((event) => recordRunEvent(id, event)))
         })

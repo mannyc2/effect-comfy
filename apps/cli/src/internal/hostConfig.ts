@@ -1,0 +1,220 @@
+/**
+ * Multi-backend host configuration schema (loaded via `Flag.FileSchema` from
+ * TOML, YAML, or JSON) and layer assembly for `comfy serve`.
+ */
+import { Duration, Effect, Layer, Match, Option, Record, type Redacted, Schema } from "effect"
+import { CliError } from "effect/cli"
+import type { HttpClient, HttpRouter } from "effect/http"
+import { CircuitBreaker } from "effect/persistence"
+import type { Socket } from "effect/socket"
+import { ComfyBackends, ComfyRouter, HostSchema, MultiHost } from "effect-comfy/host"
+import { HttpUrlFromString } from "./config.ts"
+
+const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0))
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
+/** Routing strategy selectable via `--routing` or config file. */
+export const RoutingStrategy = Schema.Literals(["least-loaded", "p2c", "round-robin"])
+
+/** @since 0.0.3 */
+export type RoutingStrategy = typeof RoutingStrategy.Type
+
+/** One backend entry inside a `comfy serve --config` file. */
+export const BackendFileEntry = Schema.Struct({
+  url: HttpUrlFromString,
+  user: Schema.optional(Schema.NonEmptyString),
+  weight: Schema.optional(PositiveFinite),
+  tags: Schema.optional(Schema.Array(HostSchema.BackendTag)),
+  maxQueueDepth: Schema.optional(PositiveInt),
+  eagerConnect: Schema.optional(Schema.Boolean)
+})
+
+/** Circuit breaker section inside a `comfy serve --config` file. */
+export const CircuitBreakerFileConfig = Schema.Struct({
+  enabled: Schema.optional(Schema.Boolean),
+  consecutiveFailures: Schema.optional(PositiveInt),
+  openSeconds: Schema.optional(PositiveFinite)
+})
+
+/** Target backend for unscoped userdata procedures (`BackendId` or `"shared"`). */
+export const UserdataTargetSchema = Schema.Union([HostSchema.BackendId, Schema.Literal("shared")])
+
+/** Full schema accepted by `comfy serve --config <file>` (`.toml`, `.yaml`, `.yml`, or `.json`). */
+export const HostFileConfig = Schema.Struct({
+  routing: Schema.optional(RoutingStrategy),
+  storage: Schema.optional(HostSchema.StorageMode),
+  userdataBackend: Schema.optional(UserdataTargetSchema),
+  backendRoutes: Schema.optional(Schema.Boolean),
+  healthEndpoints: Schema.optional(Schema.Boolean),
+  cluster: Schema.optional(Schema.Boolean),
+  healthCheckIntervalSeconds: Schema.optional(Schema.Union([PositiveFinite, Schema.Literal(false)])),
+  healthCheckTimeoutSeconds: Schema.optional(PositiveFinite),
+  unhealthyThreshold: Schema.optional(PositiveInt),
+  circuitBreaker: Schema.optional(Schema.Union([Schema.Boolean, CircuitBreakerFileConfig])),
+  backends: Schema.Record(HostSchema.BackendId, BackendFileEntry)
+})
+
+/** @since 0.0.3 */
+export type HostFileConfig = typeof HostFileConfig.Type
+
+/** Invalid multi-backend configuration (for example empty backends or unknown `userdataBackend`). */
+export class InvalidHostConfig extends Schema.TaggedError<InvalidHostConfig, { readonly brand: unique symbol }>()(
+  "InvalidHostConfig",
+  { message: Schema.String }
+) {
+  override get [CliError.userMessage](): string {
+    return `comfy serve: ${this.message}`
+  }
+}
+
+/** CLI overrides passed to `comfy serve` alongside an optional config file and `COMFY_BACKENDS`. */
+export interface MultiServeOverrides {
+  readonly fileConfig: Option.Option<HostFileConfig>
+  readonly cliBackends: Option.Option<Readonly<Record<HostSchema.BackendId, URL>>>
+  readonly envBackends: Option.Option<Readonly<Record<HostSchema.BackendId, URL>>>
+  readonly routing: Option.Option<RoutingStrategy>
+  readonly storage: Option.Option<HostSchema.StorageMode>
+  readonly userdataBackend: Option.Option<HostSchema.BackendId | "shared">
+  readonly circuitBreaker: Option.Option<boolean>
+  readonly healthEndpoints: Option.Option<boolean>
+  readonly backendRoutes: Option.Option<boolean>
+  readonly cluster: Option.Option<boolean>
+  readonly token: Redacted.Redacted
+  readonly adminToken: Option.Option<Redacted.Redacted>
+}
+
+const routerLayerOf = (strategy: RoutingStrategy): Layer.Layer<ComfyRouter.ComfyRouter> =>
+  Match.value(strategy).pipe(
+    Match.when("least-loaded", () => ComfyRouter.layerLeastLoaded()),
+    Match.when("p2c", () => ComfyRouter.layerLeastLoaded({ powerOfTwoChoices: true })),
+    Match.when("round-robin", () => ComfyRouter.layerRoundRobin),
+    Match.exhaustive
+  )
+
+const breakerLayerOf = (
+  cliOverride: Option.Option<boolean>,
+  fileSetting: HostFileConfig["circuitBreaker"]
+): Option.Option<Layer.Layer<CircuitBreaker.CircuitBreaker>> => {
+  const fileConfig = typeof fileSetting === "object" ? fileSetting : undefined
+  const fileEnabled = typeof fileSetting === "boolean" ? fileSetting : (fileConfig?.enabled ?? true)
+  const enabled = Option.getOrElse(cliOverride, () => fileEnabled)
+  if (!enabled) {
+    return Option.none()
+  }
+  return Option.some(
+    ComfyBackends.layerCircuitBreaker({
+      tripPolicy:
+        fileConfig?.consecutiveFailures === undefined
+          ? undefined
+          : CircuitBreaker.consecutive(fileConfig.consecutiveFailures),
+      openDuration: fileConfig?.openSeconds === undefined ? undefined : Duration.seconds(fileConfig.openSeconds)
+    })
+  )
+}
+
+/**
+ * Resolves `--config`, `--backend`, `COMFY_BACKENDS`, and CLI overrides into a
+ * ready-to-serve `MultiHost` router layer, or fails with `InvalidHostConfig`
+ * (never printing backend URLs or tokens).
+ */
+export const buildMultiHostLayer = Effect.fnUntraced(function* (
+  input: MultiServeOverrides
+): Effect.fn.Return<
+  Layer.Layer<never, never, HttpRouter.HttpRouter | HttpClient.HttpClient | Socket.WebSocketConstructor>,
+  InvalidHostConfig
+> {
+  const file = Option.getOrUndefined(input.fileConfig)
+  const specs: Array<readonly [HostSchema.BackendId, ComfyBackends.BackendSpec]> = []
+
+  if (file !== undefined) {
+    for (const [rawId, entry] of Record.toEntries(file.backends)) {
+      const id = HostSchema.BackendId.make(rawId)
+      specs.push([
+        id,
+        {
+          connection: { baseUrl: entry.url, user: entry.user },
+          weight: entry.weight,
+          tags: entry.tags,
+          maxQueueDepth: entry.maxQueueDepth,
+          eagerConnect: entry.eagerConnect
+        }
+      ])
+    }
+  }
+
+  const cliEntries = Option.match(input.cliBackends, {
+    onNone: () =>
+      file === undefined
+        ? Option.match(input.envBackends, {
+            onNone: () => [] as ReadonlyArray<readonly [string, URL]>,
+            onSome: (record) => Record.toEntries(record)
+          })
+        : ([] as ReadonlyArray<readonly [string, URL]>),
+    onSome: (record) => Record.toEntries(record)
+  })
+
+  const merged = new Map<HostSchema.BackendId, ComfyBackends.BackendSpec>(specs)
+  for (const [rawId, url] of cliEntries) {
+    const id = HostSchema.BackendId.make(rawId)
+    const existing = merged.get(id)
+    merged.set(
+      id,
+      existing === undefined
+        ? { connection: { baseUrl: url } }
+        : { ...existing, connection: { ...existing.connection, baseUrl: url } }
+    )
+  }
+
+  if (merged.size === 0) {
+    return yield* new InvalidHostConfig({ message: "at least one backend must be configured" })
+  }
+
+  const backendRecord: Record<string, ComfyBackends.BackendSpec> = Record.fromEntries(merged.entries())
+  const userdataBackend = Option.getOrElse(input.userdataBackend, () => file?.userdataBackend)
+  if (userdataBackend !== undefined && userdataBackend !== "shared" && !merged.has(userdataBackend)) {
+    return yield* new InvalidHostConfig({
+      message: `userdata backend "${userdataBackend}" is not in the configured pool`
+    })
+  }
+
+  const routing = Option.getOrElse(input.routing, () => file?.routing ?? ("least-loaded" as const))
+  const storage = Option.getOrElse(input.storage, () => file?.storage ?? ("local" as const))
+  const healthEndpoints = Option.getOrElse(input.healthEndpoints, () => file?.healthEndpoints ?? true)
+  const backendRoutesEnabled = Option.getOrElse(input.backendRoutes, () => file?.backendRoutes ?? true)
+  const clusterEnabled = Option.getOrElse(input.cluster, () => file?.cluster ?? true)
+  const clusterOption: MultiHost.Options["cluster"] = !clusterEnabled
+    ? false
+    : Option.isSome(input.adminToken)
+      ? { adminToken: input.adminToken.value }
+      : true
+
+  const poolOptions: ComfyBackends.PoolOptions = {
+    healthCheckInterval:
+      file?.healthCheckIntervalSeconds === undefined
+        ? undefined
+        : file.healthCheckIntervalSeconds === false
+          ? false
+          : Duration.seconds(file.healthCheckIntervalSeconds),
+    healthCheckTimeout:
+      file?.healthCheckTimeoutSeconds === undefined ? undefined : Duration.seconds(file.healthCheckTimeoutSeconds),
+    unhealthyThreshold: file?.unhealthyThreshold
+  }
+
+  const baseBackends = ComfyBackends.layer(backendRecord, poolOptions)
+  const breaker = breakerLayerOf(input.circuitBreaker, file?.circuitBreaker)
+  const backendsLayer = Option.match(breaker, {
+    onNone: () => baseBackends,
+    onSome: (breakerLayer) => baseBackends.pipe(Layer.provideMerge(breakerLayer))
+  })
+
+  const hostLayer = MultiHost.layer({
+    token: input.token,
+    storage,
+    userdataBackend,
+    backendRoutes: backendRoutesEnabled ? "/backends" : false,
+    healthEndpoints,
+    cluster: clusterOption
+  }).pipe(Layer.provide([backendsLayer, routerLayerOf(routing)]))
+
+  return hostLayer
+})

@@ -1,0 +1,336 @@
+import { NodeServices, NodeSocket } from "@effect/platform-node"
+import { assert, layer } from "@effect/vitest"
+import {
+  Array,
+  ConfigProvider,
+  Context,
+  Effect,
+  Fiber,
+  FileSystem,
+  Layer,
+  Logger,
+  Option,
+  Path,
+  type Record,
+  Schedule,
+  Schema,
+  String
+} from "effect"
+import { SecureRandom } from "effect/crypto"
+import { FetchHttpClient, HttpClient } from "effect/http"
+import { TestClock, TestConsole } from "effect/testing"
+import { ComfyConnection } from "effect-comfy"
+import { RpcCli } from "effect-comfy/cli"
+import { HostSchema } from "effect-comfy/host"
+import { FakeComfy } from "effect-comfy/testing"
+import * as Cli from "../src/Cli.ts"
+import { MissingHostUrl } from "../src/commands/backends.ts"
+import { ReadonlyTemplates } from "../src/commands/mcp.ts"
+import { InvalidHostConfig } from "../src/internal/hostConfig.ts"
+import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
+
+const BaseEnv = Layer.mergeAll(
+  FetchHttpClient.layer,
+  NodeSocket.layerWebSocketConstructor,
+  NodeServices.layer,
+  TestConsole.layer,
+  SecureRandom.layerWebCrypto,
+  Layer.succeed(Logger.LogToStderr, true)
+)
+
+const server = ({ host, maxPayload }: Cli.Address) => nodeServer({ host, maxPayload })
+
+const configured = Cli.run({
+  version: "0.0.0",
+  server,
+  client: Cli.layerClient,
+  connection: Cli.layerConnection
+})
+
+const withConfig = (config: Record<string, string>) =>
+  Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
+
+const makeFakeBackend = Layer.build(
+  FakeComfy.layer.pipe(Layer.provide(ephemeralLoopbackServer()), Layer.provide(NodeSocket.layerWebSocketConstructor))
+).pipe(
+  Effect.map((ctx) => ({
+    fake: Context.get(ctx, FakeComfy.Fake),
+    connection: Context.get(ctx, ComfyConnection.ComfyConnection)
+  }))
+)
+
+const stdoutLines = Effect.map(TestConsole.logLines, (lines) => Array.map(lines, (line) => String.String(line)))
+const stderrLines = Effect.map(TestConsole.errorLines, (lines) => Array.map(lines, (line) => String.String(line)))
+
+const awaitRpcUrl = (fromIndex: number) =>
+  stderrLines.pipe(
+    Effect.flatMap((lines) =>
+      Effect.fromOption(
+        Array.findFirst(Array.drop(lines, fromIndex), (line) => String.startsWith("comfy serve: RPC at ")(line))
+      )
+    ),
+    Effect.map((line) => String.replace("comfy serve: RPC at ", "")(line)),
+    Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
+    TestClock.withLive
+  )
+
+const decodeSnapshots = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(HostSchema.BackendSnapshot)))
+
+layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routing flags, and comfy backends", (it) => {
+  it.effect("serve --backend k=v serves MultiHost, /healthz, /readyz, client --backend, and comfy backends", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const before = (yield* stderrLines).length
+
+      const serveFiber = yield* Effect.forkScoped(
+        configured([
+          "serve",
+          "--backend",
+          `gpu-0=${a.connection.baseUrl.href}`,
+          "--backend",
+          `gpu-1=${b.connection.baseUrl.href}`
+        ]).pipe(
+          withConfig({
+            COMFY_HOST_TOKEN: "user-tok",
+            COMFY_HOST_ADMIN_TOKEN: "admin-tok",
+            // Broken COMFYUI_URL proves multi-backend serve never builds the single-backend connection.
+            COMFYUI_URL: "not-a-valid-url"
+          })
+        )
+      )
+
+      const rpcUrl = yield* awaitRpcUrl(before)
+      const httpBase = String.replace(/\/rpc$/, "")(String.replace(/^ws/, "http")(rpcUrl))
+
+      // Neither tokens nor backend URLs are printed to stderr.
+      const printed = Array.join(yield* stderrLines, "\n")
+      assert.isFalse(String.includes("user-tok")(printed))
+      assert.isFalse(String.includes("admin-tok")(printed))
+      assert.isFalse(String.includes(a.connection.baseUrl.host)(printed))
+      assert.isFalse(String.includes(b.connection.baseUrl.host)(printed))
+
+      // Unauthenticated /healthz and /readyz answer cleanly.
+      const http = yield* HttpClient.HttpClient
+      const health = yield* http.get(`${httpBase}/healthz`)
+      assert.strictEqual(health.status, 200)
+      assert.deepStrictEqual(yield* health.json, { status: "ok", backends: 2 })
+      const ready = yield* http.get(`${httpBase}/readyz`)
+      assert.strictEqual(ready.status, 200)
+      assert.deepStrictEqual(yield* ready.json, { status: "ready", ready: 2, total: 2 })
+
+      // Client --backend routes get-system-stats to the chosen backend.
+      const logStart = (yield* stdoutLines).length
+      yield* configured(["get-system-stats", "--backend", "gpu-0"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "user-tok" })
+      )
+      const statsLine = Option.getOrElse(Array.get(yield* stdoutLines, logStart), () => "")
+      assert.include(statsLine, "RTX 4090")
+
+      // COMFY_BACKEND env var also targets a backend when --backend flag is omitted.
+      const envStart = (yield* stdoutLines).length
+      yield* configured(["get-system-stats"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "user-tok", COMFY_BACKEND: "gpu-1" })
+      )
+      const envStatsLine = Option.getOrElse(Array.get(yield* stdoutLines, envStart), () => "")
+      assert.include(envStatsLine, "RTX 4090")
+
+      // `comfy backends list-backends` uses COMFY_HOST_TOKEN and returns both backends.
+      const listStart = (yield* stdoutLines).length
+      yield* configured(["backends", "list-backends"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "user-tok" })
+      )
+      const listLine = Option.getOrElse(Array.get(yield* stdoutLines, listStart), () => "")
+      const snapshots = yield* decodeSnapshots(listLine)
+      assert.deepStrictEqual(
+        Array.map(snapshots, (s) => s.id),
+        [HostSchema.BackendId.make("gpu-0"), HostSchema.BackendId.make("gpu-1")]
+      )
+
+      // `comfy backends list-backends` works with ONLY COMFY_HOST_ADMIN_TOKEN too (and ignores malformed admin token when user token is set).
+      const adminListStart = (yield* stdoutLines).length
+      yield* configured(["backends", "list-backends"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_ADMIN_TOKEN: "admin-tok" })
+      )
+      const adminSnapshots = yield* decodeSnapshots(
+        Option.getOrElse(Array.get(yield* stdoutLines, adminListStart), () => "")
+      )
+      assert.strictEqual(adminSnapshots.length, 2)
+
+      const userListWithBadAdmin = (yield* stdoutLines).length
+      yield* configured(["backends", "list-backends"]).pipe(
+        withConfig({
+          COMFY_HOST_URL: rpcUrl,
+          COMFY_HOST_TOKEN: "user-tok",
+          COMFY_HOST_ADMIN_TOKEN: " bad-token-with-space "
+        })
+      )
+      assert.strictEqual(
+        (yield* decodeSnapshots(Option.getOrElse(Array.get(yield* stdoutLines, userListWithBadAdmin), () => "")))
+          .length,
+        2
+      )
+
+      // Destructive `drain-backend` refuses without `--yes` (even without COMFY_HOST_URL).
+      const needYes = yield* Effect.flip(configured(["backends", "drain-backend", "--backend-id", "gpu-1"]))
+      assert.instanceOf(needYes, RpcCli.ConfirmationRequired)
+
+      // With only regular token, `drain-backend --yes` fails with ProcedureFailed (Unauthorized).
+      const wrongAdmin = yield* Effect.flip(
+        configured(["backends", "drain-backend", "--backend-id", "gpu-1", "--yes"]).pipe(
+          withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "user-tok" })
+        )
+      )
+      assert.instanceOf(wrongAdmin, RpcCli.ProcedureFailed)
+
+      // With COMFY_HOST_ADMIN_TOKEN, `drain-backend --yes` drains gpu-1 and `/readyz` drops to ready: 1.
+      yield* configured(["backends", "drain-backend", "--backend-id", "gpu-1", "--yes"]).pipe(
+        withConfig({
+          COMFY_HOST_URL: rpcUrl,
+          COMFY_HOST_TOKEN: "user-tok",
+          COMFY_HOST_ADMIN_TOKEN: "admin-tok"
+        })
+      )
+      const partialReady = yield* http.get(`${httpBase}/readyz`)
+      assert.deepStrictEqual(yield* partialReady.json, { status: "ready", ready: 1, total: 2 })
+
+      // `undrain-backend --yes` restores readiness to 2/2.
+      yield* configured(["backends", "undrain-backend", "--backend-id", "gpu-1", "--yes"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_ADMIN_TOKEN: "admin-tok" })
+      )
+      const restoredReady = yield* http.get(`${httpBase}/readyz`)
+      assert.deepStrictEqual(yield* restoredReady.json, { status: "ready", ready: 2, total: 2 })
+
+      // `reset-circuit --yes` succeeds with admin token.
+      yield* configured(["backends", "reset-circuit", "--backend-id", "gpu-0", "--yes"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_ADMIN_TOKEN: "admin-tok" })
+      )
+
+      yield* Fiber.interrupt(serveFiber)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve --config loads a TOML file via Flag.FileSchema with weights, tags, and routing", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const configPath = path.join(dir, "host.toml")
+      const toml = Array.join(
+        [
+          'routing = "round-robin"',
+          'storage = "local"',
+          "healthCheckIntervalSeconds = false",
+          "",
+          "[backends.gpu-0]",
+          `url = "${a.connection.baseUrl.href}"`,
+          "weight = 2",
+          'tags = ["a100", "flux"]',
+          "",
+          "[backends.gpu-1]",
+          `url = "${b.connection.baseUrl.href}"`,
+          "weight = 1",
+          'tags = ["4090", "sdxl"]'
+        ],
+        "\n"
+      )
+      yield* fs.writeFileString(configPath, toml)
+
+      const before = (yield* stderrLines).length
+      const serveFiber = yield* Effect.forkScoped(
+        configured(["serve", "--config", configPath]).pipe(withConfig({ COMFY_HOST_TOKEN: "toml-tok" }))
+      )
+      const rpcUrl = yield* awaitRpcUrl(before)
+
+      // ListBackends reflects parsed weights and tags from the TOML config.
+      const listStart = (yield* stdoutLines).length
+      yield* configured(["backends", "list-backends"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "toml-tok" })
+      )
+      const listLine = Option.getOrElse(Array.get(yield* stdoutLines, listStart), () => "")
+      const snapshots = yield* decodeSnapshots(listLine)
+      assert.strictEqual(snapshots.length, 2)
+      assert.strictEqual(snapshots[0]?.weight, 2)
+      assert.deepStrictEqual(snapshots[0]?.tags, [
+        HostSchema.BackendTag.make("a100"),
+        HostSchema.BackendTag.make("flux")
+      ])
+      assert.strictEqual(snapshots[1]?.weight, 1)
+
+      // Client --tags routes to matching backend.
+      const objStart = (yield* stdoutLines).length
+      yield* configured(["get-object-info", "--tags", "a100,flux"]).pipe(
+        withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "toml-tok" })
+      )
+      const objLine = Option.getOrElse(Array.get(yield* stdoutLines, objStart), () => "")
+      assert.isTrue(objLine.length > 2)
+
+      yield* Fiber.interrupt(serveFiber)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "serve reads COMFY_BACKENDS env var and backends fails with MissingHostUrl when COMFY_HOST_URL is unset",
+    () =>
+      Effect.gen(function* () {
+        const missing = yield* Effect.flip(configured(["backends", "list-backends"]).pipe(withConfig({})))
+        assert.instanceOf(missing, MissingHostUrl)
+
+        const a = yield* makeFakeBackend
+        const b = yield* makeFakeBackend
+        const before = (yield* stderrLines).length
+        const serveFiber = yield* Effect.forkScoped(
+          configured(["serve"]).pipe(
+            withConfig({
+              COMFY_HOST_TOKEN: "env-tok",
+              COMFY_BACKENDS: `gpu-0=${a.connection.baseUrl.href},gpu-1=${b.connection.baseUrl.href}`
+            })
+          )
+        )
+        const rpcUrl = yield* awaitRpcUrl(before)
+
+        const listStart = (yield* stdoutLines).length
+        yield* configured(["backends", "list-backends"]).pipe(
+          withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "env-tok" })
+        )
+        const snapshots = yield* decodeSnapshots(Option.getOrElse(Array.get(yield* stdoutLines, listStart), () => ""))
+        assert.strictEqual(snapshots.length, 2)
+
+        yield* Fiber.interrupt(serveFiber)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "rejects multi-backend flags in single-backend mode, hides URLs on malformed COMFY_BACKENDS, and keeps COMFY_BACKEND lazy",
+    () =>
+      Effect.gen(function* () {
+        // Multi-backend-only flags fail fast in single-backend mode.
+        const multiFlagErr = yield* Effect.flip(
+          configured(["serve", "--routing", "round-robin"]).pipe(withConfig({ COMFY_HOST_TOKEN: "tok" }))
+        )
+        assert.instanceOf(multiFlagErr, InvalidHostConfig)
+        assert.include(multiFlagErr.message, "--routing")
+
+        // Omitting `id=` before a URL containing `?k=v` never echoes credentials or hostnames in ConfigError.
+        const badEnvErr = yield* Effect.flip(
+          configured(["serve"]).pipe(
+            withConfig({
+              COMFY_HOST_TOKEN: "tok",
+              COMFY_BACKENDS: "http://secretuser:secretpass@internal-gpu.lan:8188/?mode=fast"
+            })
+          )
+        )
+        const formatted = String.String(badEnvErr)
+        assert.isFalse(String.includes("secretpass")(formatted))
+        assert.isFalse(String.includes("internal-gpu.lan")(formatted))
+
+        // Offline/failing commands like `mcp --readonly draw.json` never eagerly evaluate COMFY_BACKEND.
+        const mcpErr = yield* Effect.flip(
+          configured(["mcp", "--readonly", "draw.json"]).pipe(withConfig({ COMFY_BACKEND: "INVALID UPPER" }))
+        )
+        assert.instanceOf(mcpErr, ReadonlyTemplates)
+      }).pipe(Effect.scoped)
+  )
+})

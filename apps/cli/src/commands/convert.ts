@@ -17,6 +17,8 @@ import {
   type Scope
 } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import type { Headers } from "effect/http"
+import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
 import { EditorWorkflow, NodeSpec, type PngMetadata } from "effect-comfy/workflow"
@@ -33,18 +35,19 @@ const WorkflowJson = Schema.fromJsonString(Schema.Unknown, { space: 2 })
  * through `client`; a class the server lacks comes back empty, and `toApi`
  * reports it.
  */
-const toApi = Effect.fnUntraced(function* <E, R>(
+const toApi = Effect.fnUntraced(function* <E, R, EH, RH>(
   workflow: unknown,
   saved: Option.Option<NodeSpec.ObjectInfo>,
-  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers?: Effect.Effect<Headers.Headers, EH, RH>
 ) {
   // Decoding fails with `ConversionFailed` when this is not an editor-format
   // workflow after all.
   const editor = yield* EditorWorkflow.decode(workflow)
   const definitions = yield* Option.match(saved, {
     onSome: (all) => Effect.succeed(all),
-    onNone: () =>
-      Effect.scoped(
+    onNone: () => {
+      const fetchDefinitions = Effect.scoped(
         Effect.flatMap(client, (comfy) =>
           Effect.map(
             Effect.forEach(EditorWorkflow.classTypes(editor), (nodeClass) => comfy("GetObjectInfo", { nodeClass }), {
@@ -54,6 +57,10 @@ const toApi = Effect.fnUntraced(function* <E, R>(
           )
         )
       )
+      return headers === undefined
+        ? fetchDefinitions
+        : Effect.provideServiceEffect(fetchDefinitions, RpcClient.CurrentHeaders, headers)
+    }
   })
   return yield* EditorWorkflow.toApi(editor, NodeSpec.fromObjectInfo(definitions))
 })
@@ -63,12 +70,13 @@ const toApi = Effect.fnUntraced(function* <E, R>(
  * in a scope that closes once it has them. A declared error
  * (`ConversionFailed`, or the server failing to answer) is printed as JSON.
  */
-export const convert = <E, R>(
-  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>
+export const convert = <E, R, EH = never, RH = never>(
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "convert",
-  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E,
-  FileSystem.FileSystem | Path.Path | Exclude<R, Scope.Scope>
+  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
+  FileSystem.FileSystem | Path.Path | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
     "convert",
@@ -87,7 +95,7 @@ export const convert = <E, R>(
         const fs = yield* FileSystem.FileSystem
         const workflow = yield* readWorkflowFile(input.workflow)
         const api = EditorWorkflow.isEditorFormat(workflow)
-          ? yield* toApi(workflow, input.objectInfo, client)
+          ? yield* toApi(workflow, input.objectInfo, client, headers)
           : workflow
         const json = yield* Schema.encodeEffect(WorkflowJson)(api)
         if (Option.isNone(input.out)) {

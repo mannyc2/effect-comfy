@@ -13,6 +13,8 @@
  *   `ComfyRequestError` (`ErrorStatus` 400 / 401 / 404 / 429 / 503) at the
  *   client boundary so apps written against `ComfyClient` run unchanged across
  *   direct, single-host, and multi-GPU deployments.
+ * - `layerControlRemote` provides `ClusterControl` for cluster observability
+ *   and admin control-plane RPCs (`ClusterRpcs.HostAllClusterRpcs`).
  *
  * @since 0.0.3
  */
@@ -20,9 +22,11 @@ import { Context, Effect, Layer, Match, Schema } from "effect"
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
+import type { ComfyRequestError } from "../ComfyError.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { errorStatus } from "../internal/http.ts"
 import { mapFlatClientErrors, mapRpcClientError, socketProtocolLayer } from "../internal/remoteClient.ts"
+import { HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
 
 /**
@@ -38,13 +42,30 @@ export class ClusterClient extends Context.Service<
   RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof MultiHostRpcs>>
 >()("effect-comfy/host/ClusterClient") {}
 
+/**
+ * Flat RPC client for `ClusterRpcs.HostAllClusterRpcs` (the 8 read-only
+ * cluster observability procedures plus 3 admin control-plane procedures).
+ *
+ * @since 0.0.3
+ * @category services
+ */
+export class ClusterControl extends Context.Service<
+  ClusterControl,
+  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, ComfyRequestError>
+>()("effect-comfy/host/ClusterControl") {}
+
 type MultiHostDeclared = Rpc.Error<RpcGroup.Rpcs<typeof MultiHostRpcs>>
 type RawMultiHostError = MultiHostDeclared | RpcClientError.RpcClientError
+type ClusterControlDeclared = Rpc.Error<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | ComfyRequestError
+type RawClusterControlError = Rpc.Error<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | RpcClientError.RpcClientError
 type ComfyDeclared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
 
 const fromMultiHostTransport = (error: RawMultiHostError): Effect.Effect<never, MultiHostDeclared> =>
+  isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
+
+const fromClusterControlTransport = (error: RawClusterControlError): Effect.Effect<never, ClusterControlDeclared> =>
   isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
 
 const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDeclared> =>
@@ -114,3 +135,31 @@ export const layerComfyClient = (
   options: ComfyClient.RemoteOptions
 ): Layer.Layer<ComfyClient.ComfyClient, never, Socket.WebSocketConstructor> =>
   toComfyClient.pipe(Layer.provide(layerRemote(options)))
+
+/**
+ * Connects to a `MultiHost`'s `/rpc` endpoint and provides `ClusterControl` for
+ * cluster observability (`ListBackends`, `WatchBackends`, `GetClusterQueue`,
+ * `LocatePrompt`, `GetClusterSystemStats`, `ClusterEvents`) and admin
+ * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`).
+ *
+ * Pass the admin token in `options.token` when calling admin procedures against
+ * a host configured with a separate `cluster.adminToken` (the admin token is
+ * accepted for both read telemetry and admin mutations).
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerControlRemote = (
+  options: ComfyClient.RemoteOptions
+): Layer.Layer<ClusterControl, never, Socket.WebSocketConstructor> =>
+  Layer.effect(
+    ClusterControl,
+    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+        ComfyRequestError
+      >(client, (error) => fromClusterControlTransport(error))
+    )
+  ).pipe(Layer.provide(socketProtocolLayer(options)))

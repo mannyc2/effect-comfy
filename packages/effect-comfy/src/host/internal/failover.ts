@@ -194,6 +194,7 @@ const makeFailoverObserver = (
 export const runEffectWithFailover = <A, E>(
   candidates: Array.NonEmptyReadonlyArray<BackendId>,
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
+  circuitKeyFor: (id: BackendId) => Effect.Effect<string>,
   shouldFailover: (error: unknown) => boolean,
   hooks: Option.Option<HostHooks["Service"]>,
   run: (id: BackendId, stepIndex: number) => Effect.Effect<A, E>,
@@ -205,7 +206,8 @@ export const runEffectWithFailover = <A, E>(
     const stepEffect = Effect.gen(function* () {
       const id = yield* SelectedBackend
       const meta = yield* ExecutionPlan.CurrentMetadata
-      const guarded = executeWithCircuitStep(breaker, id, run(id, meta.stepIndex))
+      const key = yield* circuitKeyFor(id)
+      const guarded = executeWithCircuitStep(breaker, key, run(id, meta.stepIndex))
       return yield* onAttemptFailure === undefined
         ? guarded
         : guarded.pipe(Effect.tapError((failure) => onAttemptFailure(id, meta.stepIndex, unwrapError(failure))))
@@ -222,6 +224,7 @@ export const runEffectWithFailover = <A, E>(
 export const runStreamWithFailover = <A, E>(
   candidates: Array.NonEmptyReadonlyArray<BackendId>,
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
+  circuitKeyFor: (id: BackendId) => Effect.Effect<string>,
   shouldFailover: (error: unknown) => boolean,
   hooks: Option.Option<HostHooks["Service"]>,
   run: (id: BackendId, stepIndex: number) => Stream.Stream<A, E>,
@@ -235,7 +238,8 @@ export const runStreamWithFailover = <A, E>(
         Effect.gen(function* () {
           const id = yield* SelectedBackend
           const meta = yield* ExecutionPlan.CurrentMetadata
-          const guarded = guardStreamOpenStep(breaker, id, run(id, meta.stepIndex))
+          const key = yield* circuitKeyFor(id)
+          const guarded = guardStreamOpenStep(breaker, key, run(id, meta.stepIndex))
           return onAttemptFailure === undefined
             ? guarded
             : guarded.pipe(Stream.tapError((failure) => onAttemptFailure(id, meta.stepIndex, unwrapError(failure))))

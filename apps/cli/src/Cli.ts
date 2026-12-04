@@ -15,9 +15,13 @@
  *   MCP server over stdio, plus one tool per workflow given (as `run` takes
  *   them), named after its file. With `--readonly`, exposes only the
  *   `Tool.Readonly` procedures and refuses workflow templates.
- * - `comfy serve`: a `ComfyHost` that other processes reach over a WebSocket,
- *   bounding each message with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`
- *   (default 32 MiB).
+ * - `comfy serve`: a single-backend `ComfyHost` or multi-backend `MultiHost`
+ *   (`--backend id=url`, `--config <file>`, or `COMFY_BACKENDS`) that other
+ *   processes reach over a WebSocket, bounding each message with
+ *   `--max-payload` / `COMFY_HOST_MAX_PAYLOAD` (default 32 MiB).
+ * - `comfy backends`: cluster observability and admin control-plane commands
+ *   for a multi-backend `comfy serve` host (`list-backends`, `drain-backend`,
+ *   `undrain-backend`, `reset-circuit`, `locate-prompt`, etc.).
  * - `comfy codegen --out <file>`: writes the server's node classes as a
  *   module of `Graph` nodes; `--check` fails when the file is out of date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
@@ -25,6 +29,9 @@
  *
  * `codegen` and `convert` take `--object-info <file>`, a node list saved with
  * `comfy get-object-info > object_info.json`, and then call no server at all.
+ *
+ * Client commands accept `--backend <id>` (or `COMFY_BACKEND`) and
+ * `--tags <a,b>` to route calls on a multi-backend host.
  *
  * Where the calls go is configuration, read by `layerClient` and
  * `layerConnection`:
@@ -35,6 +42,12 @@
  *   `serve` prints (`ws://host:8189/rpc`).
  * - `COMFY_HOST_TOKEN`: the host's token, for both sides, with no whitespace
  *   at either end. `serve` needs it, and never prints it.
+ * - `COMFY_HOST_ADMIN_TOKEN`: optional separate admin token for mutating
+ *   `comfy backends` procedures.
+ * - `COMFY_BACKENDS`: optional comma-separated `id=url` backend list for
+ *   multi-backend `comfy serve`.
+ * - `COMFY_BACKEND`: optional default `x-comfy-backend` header for client
+ *   commands.
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
@@ -44,21 +57,37 @@
  *
  * @since 0.0.0
  */
-import { type Cause, type Config, Context, Effect, Layer, Option, type PlatformError, type Schema } from "effect"
-import { type CliError, Command } from "effect/cli"
-import type { HttpClient, HttpServer } from "effect/http"
-import type { RpcGroup } from "effect/rpc"
+import {
+  Array,
+  type Cause,
+  type Config,
+  Context,
+  Effect,
+  Layer,
+  Option,
+  type PlatformError,
+  Schema,
+  SchemaGetter,
+  SchemaIssue,
+  String
+} from "effect"
+import { type CliError, Command, Flag, GlobalFlag } from "effect/cli"
+import { Headers, type HttpClient, type HttpServer } from "effect/http"
+import { RpcClient, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
+import { ClusterClient, HostSchema } from "effect-comfy/host"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
 import { getImage, uploadImage } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
-import { comfyEndpoint, hostEndpoint } from "./internal/config.ts"
+import { comfyBackend, comfyEndpoint, hostEndpoint } from "./internal/config.ts"
+import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
@@ -142,9 +171,9 @@ export const tools = [
 export type Address = Serve.Address
 
 /**
- * ComfyUI at `COMFYUI_URL`, as `COMFYUI_USER`: what `serve` serves, and what
- * the client calls when `COMFY_HOST_URL` is unset. Nothing connects until a
- * call.
+ * ComfyUI at `COMFYUI_URL`, as `COMFYUI_USER`: what single-backend `serve`
+ * serves, and what the client calls when `COMFY_HOST_URL` is unset. Nothing
+ * connects until a call.
  *
  * @since 0.0.2
  * @category layers
@@ -160,9 +189,10 @@ export const layerConnection: Layer.Layer<
 )
 
 /**
- * The client of every command but `serve`: the host at `COMFY_HOST_URL`, with
- * `COMFY_HOST_TOKEN`, when it is set, and ComfyUI over `layerConnection`
- * otherwise.
+ * The client of every command but `serve` and `backends`: the host at
+ * `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
+ * multi-backend `MultiHost` via `ClusterClient.layerComfyClient`), with
+ * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
  *
  * @since 0.0.2
  * @category layers
@@ -175,10 +205,84 @@ export const layerClient: Layer.Layer<
   Effect.map(hostEndpoint, ({ host, token }) =>
     Option.match(host, {
       onNone: () => ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection)),
-      onSome: (url) => ComfyClient.layerRemote({ url: url.href, token: Option.getOrUndefined(token) })
+      onSome: (url) => ClusterClient.layerComfyClient({ url: url.href, token: Option.getOrUndefined(token) })
     })
   )
 )
+
+const decodeBackendTag = Schema.decodeUnknownOption(HostSchema.BackendTag)
+
+const TagsCsvSchema = Schema.String.pipe(
+  Schema.decodeTo(Schema.Array(HostSchema.BackendTag), {
+    decode: SchemaGetter.transformEffect((raw) => {
+      const parts = Array.filter(
+        Array.map(String.split(raw, ","), (part) => String.trim(part)),
+        (part) => !String.isEmpty(part)
+      )
+      if (!Array.isReadonlyArrayNonEmpty(parts)) {
+        return Effect.fail(new SchemaIssue.InvalidValue({ message: "must contain at least one tag" }))
+      }
+      const tags: Array<HostSchema.BackendTag> = []
+      for (const part of parts) {
+        const tag = decodeBackendTag(part)
+        if (Option.isNone(tag)) {
+          return Effect.fail(new SchemaIssue.InvalidValue({ message: `invalid backend tag "${part}"` }))
+        }
+        tags.push(tag.value)
+      }
+      return Effect.succeed(Array.dedupe(tags))
+    }),
+    encode: SchemaGetter.forbidden(() => "--tags is only decoded")
+  })
+)
+
+const BackendFlag = GlobalFlag.Setting("backend")({
+  flag: Flag.String("backend").pipe(
+    Flag.withSchema(HostSchema.BackendId),
+    Flag.withDescription("Target a named backend on a multi-backend host (x-comfy-backend)"),
+    Flag.optional
+  )
+})
+
+const TagsFlag = GlobalFlag.Setting("tags")({
+  flag: Flag.String("tags").pipe(
+    Flag.withSchema(TagsCsvSchema),
+    Flag.withDescription("Comma-separated backend capability tags (x-comfy-tags)"),
+    Flag.optional
+  )
+})
+
+const clientRoutingFlags = [BackendFlag, TagsFlag] as const
+
+const routingHeaders: Effect.Effect<
+  Headers.Headers,
+  Config.ConfigError,
+  GlobalFlag.Setting.Identifier<"backend"> | GlobalFlag.Setting.Identifier<"tags">
+> = Effect.gen(function* () {
+  const existing = yield* RpcClient.CurrentHeaders
+  const backendFlag = yield* BackendFlag
+  const tagsFlag = yield* TagsFlag
+  // Only fall back to ambient COMFY_BACKEND when neither --backend nor --tags
+  // was explicitly passed on the CLI, so `--tags` can route pooled calls even
+  // when COMFY_BACKEND is set in the shell.
+  const targetBackend = Option.isSome(backendFlag) || Option.isSome(tagsFlag) ? backendFlag : yield* comfyBackend
+  let headers = existing
+  if (Option.isSome(targetBackend)) {
+    headers = Headers.set(headers, ComfyClient.backendHeader, targetBackend.value)
+  }
+  if (Option.isSome(tagsFlag)) {
+    headers = Headers.set(headers, ComfyClient.tagsHeader, Array.join(tagsFlag.value, ","))
+  }
+  return headers
+})
+
+const withRoutingFlags = <Name extends string, Input, ContextInput, E, R>(
+  command: Command.Command<Name, Input, ContextInput, E, R>
+) =>
+  command.pipe(
+    Command.provideEffect(RpcClient.CurrentHeaders, routingHeaders),
+    Command.withGlobalFlags(clientRoutingFlags)
+  )
 
 /**
  * Every way a command can fail. `E` is the HTTP server's error, for `serve`.
@@ -192,6 +296,8 @@ export type Failure<E> =
   | Config.ConfigError
   | Mcp.ReadonlyTemplates
   | Serve.MissingToken
+  | InvalidHostConfig
+  | Backends.MissingHostUrl
   | UnsafeOutputPath
   | Cause.IllegalArgumentError
   | PlatformError.PlatformError
@@ -222,7 +328,7 @@ export interface Options<E, EC, RC, EN, RN> {
    * command when it runs and only when it calls ComfyUI.
    */
   readonly client: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
-  /** What `serve` serves (`layerConnection`), built only by `serve`. */
+  /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
 }
 
@@ -236,19 +342,32 @@ export interface Options<E, EC, RC, EN, RN> {
 export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
   // Built by each command that calls ComfyUI, in a scope of that command's.
   const client = Effect.map(Layer.build(options.client), (context) => Context.get(context, ComfyClient.ComfyClient))
+  const derived = Array.map(
+    RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands, headers: routingHeaders }),
+    (sub) => Command.withGlobalFlags(sub, clientRoutingFlags)
+  )
   const comfy = Command.make("comfy").pipe(
     Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
     Command.withSubcommands([
-      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands }),
-      Command.provide(runCommand, options.client),
-      Command.provide(getImage, options.client),
-      Command.provide(uploadImage, options.client),
-      Mcp.mcp({ version: options.version, tools, client }),
-      Command.provide(Serve.serve(options.server), options.connection),
-      codegen(client),
-      convert(client)
+      ...derived,
+      withRoutingFlags(Command.provide(runCommand, options.client)),
+      withRoutingFlags(Command.provide(getImage, options.client)),
+      withRoutingFlags(Command.provide(uploadImage, options.client)),
+      Command.withGlobalFlags(
+        Mcp.mcp({ version: options.version, tools, client, headers: routingHeaders }),
+        clientRoutingFlags
+      ),
+      Serve.serve({ server: options.server, connection: options.connection }),
+      Backends.backends,
+      Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags)
     ])
   )
-  return (args: ReadonlyArray<string>): Effect.Effect<void, Failure<E> | EC | EN, Command.Environment | RC | RN> =>
-    Command.runWith(comfy, { version: options.version })(args)
+  return (
+    args: ReadonlyArray<string>
+  ): Effect.Effect<
+    void,
+    Failure<E> | EC | EN,
+    Command.Environment | HttpClient.HttpClient | Socket.WebSocketConstructor | RC | RN
+  > => Command.runWith(comfy, { version: options.version })(args)
 }

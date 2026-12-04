@@ -8,7 +8,9 @@
  *    and then recover automatically via `HalfOpen` probes.
  * 2. Eager connection warm-up for backends with `eagerConnect: true`.
  * 3. `CircuitBreaker.transitions` subscription keeping `BackendSnapshot.circuit`
- *    and effective `BackendHealth` synchronized in real time.
+ *    and effective `BackendHealth` synchronized in real time, guarded atomically
+ *    by circuit epoch so stale pre-reset transitions/timers can never clobber
+ *    a reset circuit.
  */
 import {
   Array,
@@ -31,7 +33,7 @@ import * as ComfyHttp from "../../internal/http.ts"
 import type { UnknownBackend } from "../HostError.ts"
 import type { BackendId, CircuitState } from "../HostSchema.ts"
 import type { BackendHandle } from "./backendHandle.ts"
-import { backendIdFromCircuitKey, circuitKey, executeWithCircuit, isCircuitBreakerError } from "./circuit.ts"
+import { backendIdAndEpochFromCircuitKey, executeWithCircuit, isCircuitBreakerError } from "./circuit.ts"
 
 /** Summarized stats extracted from one successful health probe. */
 export interface ProbeSuccess {
@@ -52,13 +54,20 @@ export interface MonitorConfig {
   readonly eagerIds: HashSet.HashSet<BackendId>
 }
 
+/** Options for `MonitorHost.onCircuitState`. */
+export interface CircuitStateOptions {
+  readonly onlyIfOpen?: boolean | undefined
+  readonly expectedEpoch?: number | undefined
+}
+
 /** Callbacks through which `BackendMonitor` reads backends and updates pool state. */
 export interface MonitorHost {
   readonly get: (id: BackendId) => Effect.Effect<BackendHandle, UnknownBackend, Scope.Scope>
   readonly getBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
+  readonly circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>
   readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess) => Effect.Effect<void>
-  readonly onProbeFailure: (id: BackendId) => Effect.Effect<void>
-  readonly onCircuitState: (id: BackendId, state: CircuitState, onlyIfOpen?: boolean) => Effect.Effect<void>
+  readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
+  readonly onCircuitState: (id: BackendId, state: CircuitState, options?: CircuitStateOptions) => Effect.Effect<void>
 }
 
 const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.Utc): ProbeSuccess => {
@@ -91,6 +100,7 @@ const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.U
 export const probeBackend = (host: MonitorHost, timeout: Duration.Duration, id: BackendId): Effect.Effect<void> =>
   Effect.gen(function* () {
     const breaker = yield* host.getBreaker
+    const { epoch, key } = yield* host.circuitKeyAndEpoch(id)
     const call = Effect.scoped(
       Effect.flatMap(host.get(id), (handle) =>
         Effect.all([handle.procedures.GetQueue(undefined), handle.procedures.GetSystemStats(undefined)], {
@@ -105,7 +115,7 @@ export const probeBackend = (host: MonitorHost, timeout: Duration.Duration, id: 
       })
     )
 
-    const result = yield* executeWithCircuit(breaker, id, call).pipe(Effect.result)
+    const result = yield* executeWithCircuit(breaker, key, call).pipe(Effect.result)
     if (Result.isSuccess(result)) {
       const [queue, stats] = result.success
       const now = yield* DateTime.now
@@ -117,7 +127,7 @@ export const probeBackend = (host: MonitorHost, timeout: Duration.Duration, id: 
     if (isCircuitBreakerError(result.failure) || Predicate.isTagged(result.failure, "UnknownBackend")) {
       return
     }
-    yield* host.onProbeFailure(id)
+    yield* host.onProbeFailure(id, epoch)
   })
 
 /**
@@ -157,37 +167,40 @@ export const startMonitor = Effect.fnUntraced(function* (
 /**
  * Subscribes to `breaker.transitions` first (eliminating startup races) and
  * syncs existing circuit states for the lifetime of the enclosing `Scope`,
- * forwarding transitions to `onCircuitState`.
- *
- * When a circuit opens for `retryAfter`, schedules a keyed timer in `FiberMap`
- * to reflect `"HalfOpen"` once `retryAfter` elapses (only if still `"Open"`).
+ * forwarding transitions with their `expectedEpoch` so stale pre-reset events
+ * and timers are rejected atomically inside `Effect.tx`.
  */
 export const watchCircuitBreaker = Effect.fnUntraced(function* (
   ids: ReadonlyArray<BackendId>,
   breaker: CircuitBreaker.CircuitBreaker,
-  onCircuitState: (id: BackendId, state: CircuitState, onlyIfOpen?: boolean) => Effect.Effect<void>
+  circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>,
+  onCircuitState: (id: BackendId, state: CircuitState, options?: CircuitStateOptions) => Effect.Effect<void>
 ) {
   const reopenTimers = yield* FiberMap.make<BackendId>()
 
-  const scheduleHalfOpen = (id: BackendId, retryAfter: Duration.Duration): Effect.Effect<void> =>
+  const scheduleHalfOpen = (id: BackendId, epoch: number, retryAfter: Duration.Duration): Effect.Effect<void> =>
     Duration.isZero(retryAfter)
-      ? onCircuitState(id, "HalfOpen", true)
+      ? onCircuitState(id, "HalfOpen", { onlyIfOpen: true, expectedEpoch: epoch })
       : FiberMap.run(
           reopenTimers,
           id,
-          Effect.sleep(retryAfter).pipe(Effect.andThen(onCircuitState(id, "HalfOpen", true)))
+          Effect.sleep(retryAfter).pipe(
+            Effect.andThen(onCircuitState(id, "HalfOpen", { onlyIfOpen: true, expectedEpoch: epoch }))
+          )
         ).pipe(Effect.asVoid)
 
   // Subscribe BEFORE querying initial state so no transition can slip through
   // between the snapshot read and stream subscription.
   yield* breaker.transitions.pipe(
     Stream.runForEach((transition) =>
-      Option.match(backendIdFromCircuitKey(transition.key), {
+      Option.match(backendIdAndEpochFromCircuitKey(transition.key), {
         onNone: () => Effect.void,
-        onSome: (id) =>
+        onSome: ({ epoch, id }) =>
           Effect.andThen(
-            onCircuitState(id, transition.to),
-            transition.to === "Open" ? scheduleHalfOpen(id, transition.retryAfter) : FiberMap.remove(reopenTimers, id)
+            onCircuitState(id, transition.to, { expectedEpoch: epoch }),
+            transition.to === "Open"
+              ? scheduleHalfOpen(id, epoch, transition.retryAfter)
+              : FiberMap.remove(reopenTimers, id)
           )
       })
     ),
@@ -197,18 +210,23 @@ export const watchCircuitBreaker = Effect.fnUntraced(function* (
   yield* Effect.forEach(
     ids,
     (id) =>
-      breaker.state(circuitKey(id)).pipe(
-        Effect.flatMap((state) =>
-          Match.valueTags(state, {
-            Closed: () => onCircuitState(id, "Closed"),
-            HalfOpen: () => onCircuitState(id, "HalfOpen"),
-            Open: ({ retryAfter }) =>
-              Duration.isZero(retryAfter)
-                ? onCircuitState(id, "HalfOpen")
-                : Effect.andThen(onCircuitState(id, "Open"), scheduleHalfOpen(id, retryAfter))
-          })
-        ),
-        Effect.catchTag("CircuitBreakerError", () => Effect.void)
+      Effect.flatMap(circuitKeyAndEpoch(id), ({ epoch, key }) =>
+        breaker.state(key).pipe(
+          Effect.flatMap((state) =>
+            Match.valueTags(state, {
+              Closed: () => onCircuitState(id, "Closed", { expectedEpoch: epoch }),
+              HalfOpen: () => onCircuitState(id, "HalfOpen", { expectedEpoch: epoch }),
+              Open: ({ retryAfter }) =>
+                Duration.isZero(retryAfter)
+                  ? onCircuitState(id, "HalfOpen", { expectedEpoch: epoch })
+                  : Effect.andThen(
+                      onCircuitState(id, "Open", { expectedEpoch: epoch }),
+                      scheduleHalfOpen(id, epoch, retryAfter)
+                    )
+            })
+          ),
+          Effect.catchTag("CircuitBreakerError", () => Effect.void)
+        )
       ),
     { discard: true }
   )
