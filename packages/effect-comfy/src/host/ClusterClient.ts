@@ -16,15 +16,13 @@
  *
  * @since 0.0.3
  */
-import { Context, Effect, Layer, Redacted, Schema } from "effect"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcSerialization } from "effect/rpc"
-import { Socket } from "effect/socket"
+import { Context, Effect, Layer, Match, Schema } from "effect"
+import { type Rpc, RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
+import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { errorStatus } from "../internal/http.ts"
-import { mapFlatClientErrors, mapRpcClientError } from "../internal/remoteClient.ts"
-import { Unauthorized } from "../RpcGuards.ts"
-import { BackendRequired, NoAvailableBackend, RateLimited, UnknownBackend } from "./HostError.ts"
+import { mapFlatClientErrors, mapRpcClientError, socketProtocolLayer } from "../internal/remoteClient.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
 
 /**
@@ -45,33 +43,21 @@ type RawMultiHostError = MultiHostDeclared | RpcClientError.RpcClientError
 type ComfyDeclared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
-const isUnauthorized = Schema.is(Unauthorized)
-const isUnknownBackend = Schema.is(UnknownBackend)
-const isBackendRequired = Schema.is(BackendRequired)
-const isNoAvailableBackend = Schema.is(NoAvailableBackend)
-const isRateLimited = Schema.is(RateLimited)
 
 const fromMultiHostTransport = (error: RawMultiHostError): Effect.Effect<never, MultiHostDeclared> =>
   isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
 
-const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDeclared> => {
-  if (isUnauthorized(error)) {
-    return Effect.fail(errorStatus(401, "The ComfyUI host refused the token"))
-  }
-  if (isUnknownBackend(error)) {
-    return Effect.fail(errorStatus(404, error.message))
-  }
-  if (isBackendRequired(error)) {
-    return Effect.fail(errorStatus(400, error.message))
-  }
-  if (isNoAvailableBackend(error)) {
-    return Effect.fail(errorStatus(503, error.message))
-  }
-  if (isRateLimited(error)) {
-    return Effect.fail(errorStatus(429, error.message))
-  }
-  return Effect.fail(error)
-}
+const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDeclared> =>
+  Match.value(error).pipe(
+    Match.tags({
+      Unauthorized: () => Effect.fail(errorStatus(401, "The ComfyUI host refused the token")),
+      UnknownBackend: (err) => Effect.fail(errorStatus(404, err.message)),
+      BackendRequired: (err) => Effect.fail(errorStatus(400, err.message)),
+      NoAvailableBackend: (err) => Effect.fail(errorStatus(503, err.message)),
+      RateLimited: (err) => Effect.fail(errorStatus(429, err.message))
+    }),
+    Match.orElse((rest) => Effect.fail(rest))
+  )
 
 /**
  * Connects to a `MultiHost` over its WebSocket and exposes the full typed
@@ -95,15 +81,7 @@ export const layerRemote = (
         RpcGroup.Rpcs<typeof MultiHostRpcs>
       >(client, (error) => fromMultiHostTransport(error))
     )
-  ).pipe(
-    Layer.provide(RpcClient.layerProtocolSocket()),
-    Layer.provide([
-      Socket.layerWebSocket(options.url, {
-        headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
-      }),
-      options.serialization ?? RpcSerialization.layerJson
-    ])
-  )
+  ).pipe(Layer.provide(socketProtocolLayer(options)))
 
 /**
  * Adapts a `ClusterClient` into a location-transparent `ComfyClient`,

@@ -1,7 +1,7 @@
 /**
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost`.
  */
-import { Array, DateTime, Effect, HashMap, Option, Result } from "effect"
+import { Array, DateTime, Effect, HashMap, HashSet, Option, Result } from "effect"
 import type { ComfyRequestError } from "../../ComfyError.ts"
 import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../ComfySchema.ts"
 import { isNotFound } from "../../internal/http.ts"
@@ -74,12 +74,13 @@ export const locatePrompt = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const queue = yield* handle.procedures.GetQueue(undefined)
           if (hasPromptInQueue(queue, promptId)) {
-            return Option.some({ id, history: [] as ReadonlyArray<HistoryEntry> })
+            return Option.some({ id, history: Array.empty<HistoryEntry>() })
           }
           const history = yield* handle.procedures.GetHistory({ promptId })
           return Array.isReadonlyArrayNonEmpty(history) ? Option.some({ id, history }) : Option.none()
         })
       ).pipe(
+        Effect.asSome,
         Effect.catchTag("UnknownBackend", () => Effect.succeedNone),
         Effect.result
       ),
@@ -87,7 +88,8 @@ export const locatePrompt = Effect.fnUntraced(function* (
   )
 
   const [successes, errors] = Array.separate(probes)
-  const found = Array.findFirst(Array.getSomes(successes), () => true)
+  const answered = Array.getSomes(successes)
+  const found = Array.findFirst(Array.getSomes(answered), () => true)
   if (Option.isSome(found)) {
     const recordedAt = yield* DateTime.now
     yield* directory.set(promptId, { backendId: found.value.id, uncertain: false, recordedAt })
@@ -95,7 +97,7 @@ export const locatePrompt = Effect.fnUntraced(function* (
     return Option.some(found.value.id)
   }
 
-  if (Array.isReadonlyArrayEmpty(successes) && Array.isReadonlyArrayNonEmpty(errors)) {
+  if (Array.isReadonlyArrayEmpty(answered) && Array.isReadonlyArrayNonEmpty(errors)) {
     return yield* errors[0]
   }
   return Option.none()
@@ -111,20 +113,40 @@ export const locateHistory = Effect.fnUntraced(function* (
   promptId: PromptId
 ): Effect.fn.Return<ReadonlyArray<HistoryEntry>, ComfyRequestError> {
   const cached = yield* directory.get(promptId)
+  let triedCached: Option.Option<BackendId> = Option.none()
+  let cachedAnswered = false
+  let cachedError: Option.Option<ComfyRequestError> = Option.none()
+
   if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
-    const entries = yield* withBackend(backends, cached.value.backendId, (handle) =>
+    triedCached = Option.some(cached.value.backendId)
+    const attempt = yield* withBackend(backends, cached.value.backendId, (handle) =>
       handle.procedures.GetHistory({ promptId })
-    ).pipe(Effect.catchTag("UnknownBackend", () => Effect.succeed([] as ReadonlyArray<HistoryEntry>)))
-    if (Array.isReadonlyArrayNonEmpty(entries)) {
-      yield* recordOutputs(directory, cached.value.backendId, entries)
-      return entries
+    ).pipe(
+      Effect.asSome,
+      Effect.catchTag("UnknownBackend", () => Effect.succeedNone),
+      Effect.result
+    )
+    if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
+      cachedAnswered = true
+      const entries = attempt.success.value
+      if (Array.isReadonlyArrayNonEmpty(entries)) {
+        yield* recordOutputs(directory, cached.value.backendId, entries)
+        return entries
+      }
+      if (!cached.value.uncertain) {
+        return []
+      }
+    } else if (Result.isFailure(attempt)) {
+      if (!cached.value.uncertain) {
+        return yield* attempt.failure
+      }
+      cachedError = Option.some(attempt.failure)
     }
   }
 
-  const cachedId = Option.map(cached, (owner) => owner.backendId)
-  const ids = Array.filter(yield* backends.ids, (id) => !Option.exists(cachedId, (seen) => seen === id))
+  const ids = Array.filter(yield* backends.ids, (id) => !Option.exists(triedCached, (seen) => seen === id))
   if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return []
+    return !cachedAnswered && Option.isSome(cachedError) ? yield* cachedError.value : []
   }
 
   const probes = yield* Effect.forEach(
@@ -133,14 +155,16 @@ export const locateHistory = Effect.fnUntraced(function* (
       withBackend(backends, id, (handle) =>
         Effect.map(handle.procedures.GetHistory({ promptId }), (entries) => ({ id, entries }))
       ).pipe(
-        Effect.catchTag("UnknownBackend", () => Effect.succeed({ id, entries: [] as ReadonlyArray<HistoryEntry> })),
+        Effect.asSome,
+        Effect.catchTag("UnknownBackend", () => Effect.succeedNone),
         Effect.result
       ),
     { concurrency: SCATTER_CONCURRENCY }
   )
 
   const [successes, errors] = Array.separate(probes)
-  const hit = Array.findFirst(successes, (item) => Array.isReadonlyArrayNonEmpty(item.entries))
+  const answered = Array.getSomes(successes)
+  const hit = Array.findFirst(answered, (item) => Array.isReadonlyArrayNonEmpty(item.entries))
   if (Option.isSome(hit)) {
     const recordedAt = yield* DateTime.now
     yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false, recordedAt })
@@ -148,8 +172,9 @@ export const locateHistory = Effect.fnUntraced(function* (
     return hit.value.entries
   }
 
-  if (Array.isReadonlyArrayEmpty(successes) && Option.isNone(cached) && Array.isReadonlyArrayNonEmpty(errors)) {
-    return yield* errors[0]
+  const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
+  if (!cachedAnswered && Array.isReadonlyArrayEmpty(answered) && Array.isReadonlyArrayNonEmpty(allErrors)) {
+    return yield* allErrors[0]
   }
   return []
 })
@@ -170,20 +195,16 @@ export const locateImage = Effect.fnUntraced(function* (
 
   if (Option.isSome(cached) && (yield* backends.has(cached.value))) {
     triedCached = cached
-    const attempt = yield* Effect.result(
-      withBackend(backends, cached.value, (handle) => handle.procedures.GetImage(ref)).pipe(
-        Effect.catchTag("UnknownBackend", () => Effect.succeed(Option.none<Uint8Array>())),
-        Effect.map((value) => (value instanceof Uint8Array ? Option.some(value) : value))
-      )
+    const attempt = yield* withBackend(backends, cached.value, (handle) => handle.procedures.GetImage(ref)).pipe(
+      Effect.asSome,
+      Effect.catchTag("UnknownBackend", () => Effect.succeedNone),
+      Effect.result
     )
     if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
       return attempt.success.value
     }
     if (Result.isFailure(attempt)) {
       cachedError = Option.some(attempt.failure)
-      if (!isNotFound(attempt.failure)) {
-        // Still try other backends in case the cached backend is down.
-      }
     }
   }
 
@@ -200,10 +221,8 @@ export const locateImage = Effect.fnUntraced(function* (
       withBackend(backends, id, (handle) =>
         Effect.map(handle.procedures.GetImage(ref), (bytes) => ({ id, bytes }))
       ).pipe(
-        Effect.catchTag("UnknownBackend", () =>
-          Effect.succeed(Option.none<{ readonly id: BackendId; readonly bytes: Uint8Array }>())
-        ),
-        Effect.map((value) => (Option.isOption(value) ? value : Option.some(value))),
+        Effect.asSome,
+        Effect.catchTag("UnknownBackend", () => Effect.succeedNone),
         Effect.result
       ),
     { concurrency: SCATTER_CONCURRENCY }
@@ -217,14 +236,14 @@ export const locateImage = Effect.fnUntraced(function* (
   }
 
   const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
-  const notFound = Array.findFirst(allErrors, (error) => isNotFound(error))
-  if (Option.isSome(notFound)) {
-    return yield* notFound.value
+  const nonNotFound = Array.findFirst(allErrors, (error) => !isNotFound(error))
+  if (Option.isSome(nonNotFound)) {
+    return yield* nonNotFound.value
   }
   if (Array.isReadonlyArrayNonEmpty(allErrors)) {
     return yield* allErrors[0]
   }
-  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.AllUnhealthy.make({}) })
+  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
 
 /**
@@ -248,10 +267,8 @@ export const fanOutRead = Effect.fnUntraced(function* <A>(
     ids,
     (id) =>
       withBackend(backends, id, (handle) => Effect.map(run(handle), (value) => ({ id, value }))).pipe(
-        Effect.catchTag("UnknownBackend", () =>
-          Effect.succeed(Option.none<{ readonly id: BackendId; readonly value: A }>())
-        ),
-        Effect.map((value) => (Option.isOption(value) ? value : Option.some(value))),
+        Effect.asSome,
+        Effect.catchTag("UnknownBackend", () => Effect.succeedNone),
         Effect.result
       ),
     { concurrency: SCATTER_CONCURRENCY }
@@ -289,13 +306,14 @@ export const scatterByPromptIds = Effect.fnUntraced(function* (
     const owner = yield* directory.get(promptId)
     if (Option.isSome(owner) && (yield* backends.has(owner.value.backendId))) {
       const id = owner.value.backendId
-      const existing = Option.getOrElse(HashMap.get(owned, id), () => [] as ReadonlyArray<PromptId>)
+      const existing = Option.getOrElse(HashMap.get(owned, id), () => Array.empty<PromptId>())
       owned = HashMap.set(owned, id, [...existing, promptId])
     } else {
       unindexed.push(promptId)
     }
   }
 
+  const ownedBackends = HashSet.fromIterable(HashMap.keys(owned))
   let plan = owned
   if (Array.isReadonlyArrayNonEmpty(unindexed)) {
     const allIds = yield* backends.ids
@@ -303,7 +321,7 @@ export const scatterByPromptIds = Effect.fnUntraced(function* (
       return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
     }
     for (const id of allIds) {
-      const existing = Option.getOrElse(HashMap.get(plan, id), () => [] as ReadonlyArray<PromptId>)
+      const existing = Option.getOrElse(HashMap.get(plan, id), () => Array.empty<PromptId>())
       plan = HashMap.set(plan, id, Array.dedupe([...existing, ...unindexed]))
     }
   }
@@ -316,15 +334,33 @@ export const scatterByPromptIds = Effect.fnUntraced(function* (
   const results = yield* Effect.forEach(
     targets,
     ([id, ids]) =>
-      withBackend(backends, id, (handle) => run(handle, ids)).pipe(
-        Effect.catchTag("UnknownBackend", () => Effect.void),
-        Effect.result
+      Effect.map(
+        withBackend(backends, id, (handle) => run(handle, ids)).pipe(
+          Effect.as(true),
+          Effect.catchTag("UnknownBackend", () => Effect.succeed(false)),
+          Effect.result
+        ),
+        (result) => ({ isOwned: HashSet.has(ownedBackends, id), result })
       ),
     { concurrency: SCATTER_CONCURRENCY }
   )
-  const [successes, errors] = Array.separate(results)
-  if (Array.isReadonlyArrayEmpty(successes) && Array.isReadonlyArrayNonEmpty(errors)) {
-    return yield* errors[0]
+
+  let anyAnswered = false
+  let firstError: Option.Option<ComfyRequestError> = Option.none()
+  for (const item of results) {
+    if (Result.isFailure(item.result)) {
+      if (item.isOwned) {
+        return yield* item.result.failure
+      }
+      if (Option.isNone(firstError)) {
+        firstError = Option.some(item.result.failure)
+      }
+    } else if (item.result.success) {
+      anyAnswered = true
+    }
+  }
+  if (!anyAnswered && Option.isSome(firstError)) {
+    return yield* firstError.value
   }
   return undefined
 })

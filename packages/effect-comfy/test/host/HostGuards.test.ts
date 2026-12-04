@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Effect, Layer, Option, Redacted, Schema, String } from "effect"
+import { Array, Effect, Layer, Option, Redacted, Schema, String } from "effect"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyClient, RpcGuards } from "../../src/index.ts"
 import { HostError, HostGuards, HostSchema } from "../../src/host/index.ts"
@@ -80,6 +80,35 @@ layer(
       )
       assert.instanceOf(bounded, HostError.UnknownBackend)
       assert.isAtMost(bounded.backendId.length, 128)
+
+      // Slicing at 128 UTF-16 code units never leaves a lone surrogate behind.
+      const emojiPrefix = `${String.repeat("a", 127)}\u{1F680}tail`
+      const wellFormedErr = yield* Effect.flip(
+        client("Inspect", undefined, { headers: { ...authHeader, [ComfyClient.backendHeader]: emojiPrefix } })
+      )
+      assert.instanceOf(wellFormedErr, HostError.UnknownBackend)
+      assert.isTrue(String.isWellFormed(wellFormedErr.backendId))
+
+      // Tags and affinity headers are bounded and well-formed too.
+      const manyTags = Array.join(
+        Array.map(Array.range(1, 50), (n) => `tag-${n}-${String.repeat("z", 100)}`),
+        ","
+      )
+      const longAffinity = `${String.repeat("m", 255)}\u{1F680}rest`
+      const boundedMeta = yield* client("Inspect", undefined, {
+        headers: {
+          ...authHeader,
+          [ComfyClient.tagsHeader]: manyTags,
+          [HostGuards.affinityHeader]: longAffinity
+        }
+      })
+      assert.strictEqual(boundedMeta.tags.length, 32)
+      assert.isTrue(Array.every(boundedMeta.tags, (tag) => tag.length <= 64 && String.isWellFormed(tag)))
+      assert.isDefined(boundedMeta.affinityKey)
+      if (boundedMeta.affinityKey !== undefined) {
+        assert.isAtMost(boundedMeta.affinityKey.length, 256)
+        assert.isTrue(String.isWellFormed(boundedMeta.affinityKey))
+      }
     }).pipe(Effect.scoped)
   )
 

@@ -668,4 +668,109 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       assert.isTrue(Array.contains(queuedIds, wait1))
     }).pipe(Effect.scoped)
   )
+
+  it.effect("GetHistory({ maxItems }) interleaves backends fairly without starving gpu-0", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const host = yield* startMultiHost({
+        "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+        "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+      })
+      const cluster = yield* makeClusterClient(host.rpcUrl)
+
+      const a1 = yield* ComfySchema.randomPromptId
+      const a2 = yield* ComfySchema.randomPromptId
+      const b1Id = yield* ComfySchema.randomPromptId
+      const b2Id = yield* ComfySchema.randomPromptId
+      for (const id of [a1, a2]) {
+        yield* ComfySchema.outputsOf(
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id }).pipe(ComfyClient.withBackend("gpu-0"))
+        )
+      }
+      for (const id of [b1Id, b2Id]) {
+        yield* ComfySchema.outputsOf(
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id }).pipe(ComfyClient.withBackend("gpu-1"))
+        )
+      }
+
+      const limited = yield* cluster("GetHistory", { maxItems: 2 })
+      const ids = Array.map(limited, (entry) => entry.promptId)
+      assert.strictEqual(ids.length, 2)
+      assert.isTrue(Array.contains(ids, a2))
+      assert.isTrue(Array.contains(ids, b2Id))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "local GetImage propagates ComfyUnreachable over non-owner 404, and DeleteHistory propagates owned backend errors",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const deadUrl = yield* Effect.scoped(Effect.map(makeFakeBackend, (b) => b.connection.baseUrl))
+        const host = yield* startMultiHost({
+          "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: deadUrl } }
+        })
+        const cluster = yield* makeClusterClient(host.rpcUrl)
+
+        // Missing image on gpu-0 (404) + unreachable gpu-1 must surface ComfyUnreachable, not a false 404.
+        const imgErr = yield* Effect.flip(
+          cluster("GetImage", { filename: "maybe-on-gpu-1.png", subfolder: "", type: "output" })
+        )
+        assert.instanceOf(imgErr, ComfyError.ComfyRequestError)
+        assert.instanceOf(imgErr.reason, ComfyError.ComfyUnreachable)
+
+        // Record a prompt as owned on dead gpu-1, plus a prompt owned on live gpu-0:
+        // DeleteHistory for both must NOT swallow gpu-1's failure just because gpu-0 succeeded.
+        const p0 = yield* ComfySchema.randomPromptId
+        const pDead = yield* ComfySchema.randomPromptId
+        yield* ComfySchema.outputsOf(
+          cluster("Run", { workflow: workflow("KSampler"), promptId: p0 }).pipe(ComfyClient.withBackend("gpu-0"))
+        )
+        // Attempt QueuePrompt on gpu-1 with pDead — records uncertain ownership on gpu-1 and fails unreachable.
+        const qErr = yield* Effect.flip(
+          cluster("QueuePrompt", { workflow: workflow("KSampler"), promptId: pDead }).pipe(
+            ComfyClient.withBackend("gpu-1")
+          )
+        )
+        assert.instanceOf(qErr, ComfyError.ComfyRequestError)
+
+        const delErr = yield* Effect.flip(cluster("DeleteHistory", { promptIds: [p0, pDead] }))
+        assert.instanceOf(delErr, ComfyError.ComfyRequestError)
+        assert.instanceOf(delErr.reason, ComfyError.ComfyUnreachable)
+
+        // QueueStatus isolates failing gpu-1 and still emits live queue from gpu-0.
+        const queueHead = yield* Stream.runHead(cluster("QueueStatus", undefined))
+        assert.isTrue(Option.isSome(queueHead))
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("explicit x-comfy-backend QueuePrompt does not clobber confirmed ownership on another live backend", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const host = yield* startMultiHost({
+        "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+        "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+      })
+      const cluster = yield* makeClusterClient(host.rpcUrl)
+
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* ComfySchema.outputsOf(
+        cluster("Run", { workflow: workflow("KSampler"), promptId }).pipe(ComfyClient.withBackend("gpu-0"))
+      )
+
+      // Explicitly target gpu-1 with an invalid workflow reusing the same promptId:
+      // gpu-1 rejects it with PromptValidationError, and gpu-0's confirmed ownership must stay intact!
+      const err = yield* Effect.flip(
+        cluster("QueuePrompt", { workflow: workflow("BadNode"), promptId }).pipe(ComfyClient.withBackend("gpu-1"))
+      )
+      assert.instanceOf(err, ComfyError.PromptValidationError)
+
+      const history = yield* cluster("GetHistory", { promptId })
+      assert.strictEqual(history.length, 1)
+      assert.strictEqual(history[0]?.promptId, promptId)
+    }).pipe(Effect.scoped)
+  )
 })

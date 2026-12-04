@@ -3,17 +3,11 @@
  * multi-backend `effect-comfy/host` (`MultiHost`).
  */
 import { Array, Cause, Effect, Layer, Match, Option, Result, Schema, String } from "effect"
-import {
-  type Headers,
-  type HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-  HttpStatus,
-  UrlParams
-} from "effect/http"
+import { type Headers, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus, UrlParams } from "effect/http"
 import { RpcSchema } from "effect/rpc"
-import type { ComfyRequestError } from "../ComfyError.ts"
+import { ComfyRequestError } from "../ComfyError.ts"
 import { FolderType, type ImageRef, PromptId } from "../ComfySchema.ts"
+import * as ComfyHttp from "./http.ts"
 import { mimeTypeOf } from "./media.ts"
 import type { CachedPreview } from "./previews.ts"
 import * as RpcGuards from "../RpcGuards.ts"
@@ -119,6 +113,40 @@ export const imageErrorResponse = (error: ComfyRequestError): HttpServerResponse
           : textError("Bad gateway", "BadGateway")
   })
 
+const isComfyRequestError = Schema.is(ComfyRequestError)
+
+/**
+ * Runs an image fetch with `KeepErrorBodies = false` at request time and maps
+ * bytes or `ComfyRequestError` into an HTTP response.
+ */
+export const respondImage: {
+  <R>(
+    fetchBytes: Effect.Effect<Uint8Array, ComfyRequestError, R>,
+    filename: string
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
+  <E, R>(
+    fetchBytes: Effect.Effect<Uint8Array, ComfyRequestError | E, R>,
+    filename: string,
+    onOtherError: (error: E) => HttpServerResponse.HttpServerResponse
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
+} = <E, R>(
+  fetchBytes: Effect.Effect<Uint8Array, ComfyRequestError | E, R>,
+  filename: string,
+  onOtherError?: (error: E) => HttpServerResponse.HttpServerResponse
+): Effect.Effect<HttpServerResponse.HttpServerResponse, never, R> =>
+  fetchBytes.pipe(
+    Effect.provideService(ComfyHttp.KeepErrorBodies, false),
+    Effect.match({
+      onSuccess: (bytes) => imageSuccessResponse(bytes, filename),
+      onFailure: (error) =>
+        isComfyRequestError(error)
+          ? imageErrorResponse(error)
+          : onOtherError !== undefined
+            ? onOtherError(error)
+            : textError("Bad gateway", "BadGateway")
+    })
+  )
+
 /** Builds a live preview HTTP response (or 404 when absent). */
 export const previewResponse = (found: Option.Option<CachedPreview>): HttpServerResponse.HttpServerResponse =>
   Option.match(found, {
@@ -132,3 +160,23 @@ export const previewResponse = (found: Option.Option<CachedPreview>): HttpServer
         }
       })
   })
+
+/** Auth-gated `GET <previewsPath>/:promptId` route shared by `ComfyHost` and `MultiHost`. */
+export const previewsRoute = (
+  previewsPath: HttpRouter.PathInput | undefined,
+  auth: ReturnType<typeof withAuth>,
+  getPreview: (promptId: PromptId) => Effect.Effect<Option.Option<CachedPreview>>
+): Layer.Layer<never, never, HttpRouter.HttpRouter> =>
+  HttpRouter.add(
+    "GET",
+    routePrefix(previewsPath ?? "/previews", ":promptId"),
+    auth(() =>
+      Effect.gen(function* () {
+        const parsed = yield* Effect.option(HttpRouter.schemaPathParams(PreviewPathParams))
+        if (Option.isNone(parsed)) {
+          return textError("Not found", "NotFound")
+        }
+        return previewResponse(yield* getPreview(parsed.value.promptId))
+      })
+    )
+  )

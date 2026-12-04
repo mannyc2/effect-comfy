@@ -29,17 +29,17 @@
  *
  * @since 0.0.0
  */
-import { Array, Context, Effect, Function, Layer, Redacted, Schema, Stream } from "effect"
+import { Array, Context, Effect, Function, Layer, type Redacted, Schema, Stream } from "effect"
 import { Headers, type HttpClient } from "effect/http"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcSerialization } from "effect/rpc"
-import { Socket } from "effect/socket"
+import { type Rpc, RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import type { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { errorStatus } from "./internal/http.ts"
 import * as InProcess from "./internal/inProcess.ts"
-import { mapFlatClientErrors, mapRpcClientError } from "./internal/remoteClient.ts"
+import { mapFlatClientErrors, mapRpcClientError, socketProtocolLayer } from "./internal/remoteClient.ts"
 import { Unauthorized } from "./RpcGuards.ts"
 
 /**
@@ -180,6 +180,10 @@ const addRpcHeaders = <A, E, R>(
  * (either an `Effect` or a `Stream`), pinning calls on a multi-backend host
  * to `backend`. Ignored by direct connections and single-backend `ComfyHost`.
  *
+ * When targeting a `MultiHost`, connect with `ClusterClient.layerComfyClient`
+ * or `ClusterClient.layerRemote` from `effect-comfy/host` (not
+ * `ComfyClient.layerRemote`, which only decodes single-server `HostRpcs` errors).
+ *
  * **Example** (Pinning an RPC call to a named backend)
  *
  * ```ts import.meta.vitest
@@ -209,6 +213,10 @@ export const withBackend: {
  * (either an `Effect` or a `Stream`), restricting pooled routing on a
  * multi-backend host to backends carrying all given `tags`.
  *
+ * When targeting a `MultiHost`, connect with `ClusterClient.layerComfyClient`
+ * or `ClusterClient.layerRemote` from `effect-comfy/host` so multi-host errors
+ * decode properly.
+ *
  * **Example** (Requiring capability tags on pooled RPC calls)
  *
  * ```ts import.meta.vitest
@@ -236,11 +244,17 @@ export const withTags: {
 )
 
 /**
- * Calls a `ComfyHost` over its WebSocket. A call made while the host cannot
- * be reached fails with `ComfyUnreachable` at once, and the client keeps
- * reconnecting for the calls after it. Provide `RpcClient.ConnectionHooks` to
- * run effects as that socket connects and disconnects; the host's own
- * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
+ * Calls a single-backend `ComfyHost` over its WebSocket. A call made while
+ * the host cannot be reached fails with `ComfyUnreachable` at once, and the
+ * client keeps reconnecting for the calls after it. Provide
+ * `RpcClient.ConnectionHooks` to run effects as that socket connects and
+ * disconnects; the host's own connection to ComfyUI is the host's to observe
+ * (`ComfyConnection.state`).
+ *
+ * To talk to a multi-backend `MultiHost` (which can emit typed `HostError`s
+ * such as `UnknownBackend` or `NoAvailableBackend`), use
+ * `ClusterClient.layerComfyClient` or `ClusterClient.layerRemote` from
+ * `effect-comfy/host`.
  *
  * @since 0.0.0
  * @category layers
@@ -255,12 +269,4 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
         RpcGroup.Rpcs<typeof ComfyRpcs>
       >(client, (error) => fromHost(error))
     )
-  ).pipe(
-    Layer.provide(RpcClient.layerProtocolSocket()),
-    Layer.provide([
-      Socket.layerWebSocket(options.url, {
-        headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
-      }),
-      options.serialization ?? RpcSerialization.layerJson
-    ])
-  )
+  ).pipe(Layer.provide(socketProtocolLayer(options)))

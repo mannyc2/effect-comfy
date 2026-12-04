@@ -83,6 +83,12 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
         assert.strictEqual(stillThere.value.backendId, gpu0)
         assert.isFalse(stillThere.value.uncertain)
       }
+
+      // evict clears confirmed ownership only for the matching backend.
+      yield* directory.evict(promptId, gpu1)
+      assert.isTrue(Option.isSome(yield* directory.get(promptId)))
+      yield* directory.evict(promptId, gpu0)
+      assert.isTrue(Option.isNone(yield* directory.get(promptId)))
     }).pipe(Effect.scoped)
   )
 

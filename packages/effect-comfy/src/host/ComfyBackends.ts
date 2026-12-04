@@ -275,6 +275,10 @@ const effectiveLoad = (snapshot: BackendSnapshot): number =>
   (snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight) / snapshot.weight
 
 const byIdOrder: Order.Order<BackendSnapshot> = Order.mapInput(String.Order, (snapshot) => snapshot.id)
+const byRankAndLoad: Order.Order<BackendSnapshot> = Order.combine(
+  Order.mapInput(EffectNumber.Order, (snapshot) => healthRank(snapshot.health)),
+  Order.mapInput(EffectNumber.Order, (snapshot) => effectiveLoad(snapshot))
+)
 
 const sortedSnapshots = (map: HashMap.HashMap<BackendId, BackendRecord>): ReadonlyArray<BackendSnapshot> =>
   Array.sort(
@@ -288,35 +292,65 @@ const hasAllTags = (backendTags: ReadonlyArray<BackendTag>, required: ReadonlyAr
 const buildPool = Effect.fnUntraced(function* <R>(
   initial: ReadonlyArray<readonly [BackendId, BackendRecord]>,
   makeLayerMap: (
-    onConnectionState: (id: BackendId, state: ComfyConnection.ConnectionState) => Effect.Effect<void>
+    bindConnectionState: (
+      id: BackendId
+    ) => Effect.Effect<(state: ComfyConnection.ConnectionState) => Effect.Effect<void>>
   ) => Effect.Effect<LayerMap.LayerMap<BackendId, BackendEntry, UnknownBackend>, never, Scope.Scope | R>,
   previewStore: Previews.PreviewStore["Service"]
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
+  const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   const cursorRef = yield* TxRef.make(0)
 
-  const onConnectionState = (id: BackendId, connection: ComfyConnection.ConnectionState): Effect.Effect<void> =>
+  const bumpGeneration = (id: BackendId): Effect.Effect<number> =>
+    Effect.tx(
+      TxRef.modify(generationsRef, (map) => {
+        const next = Option.getOrElse(HashMap.get(map, id), () => 0) + 1
+        return [next, HashMap.set(map, id, next)]
+      })
+    )
+
+  const onConnectionState = (
+    id: BackendId,
+    generation: number,
+    connection: ComfyConnection.ConnectionState
+  ): Effect.Effect<void> =>
     Effect.flatMap(DateTime.now, (now) =>
-      TxSubscriptionRef.update(stateRef, (map) =>
-        HashMap.modify(map, id, (record) => {
-          const baseHealth = healthFromConnection(connection)
-          const health = record.draining ? BackendHealth.cases.Draining.make({}) : baseHealth
-          const lastSeen = ComfyConnection.ConnectionState.guards.Connected(connection) ? now : record.snapshot.lastSeen
-          return {
-            ...record,
-            baseHealth,
-            snapshot: {
-              ...record.snapshot,
-              connection,
-              health,
-              ...(lastSeen === undefined ? {} : { lastSeen })
-            }
+      Effect.tx(
+        Effect.gen(function* () {
+          const currentGen = Option.getOrElse(HashMap.get(yield* TxRef.get(generationsRef), id), () => 0)
+          if (currentGen !== generation) {
+            return
           }
+          yield* TxSubscriptionRef.update(stateRef, (map) =>
+            HashMap.modify(map, id, (record) => {
+              const baseHealth = healthFromConnection(connection)
+              const health = record.draining ? BackendHealth.cases.Draining.make({}) : baseHealth
+              const lastSeen = ComfyConnection.ConnectionState.guards.Connected(connection)
+                ? now
+                : record.snapshot.lastSeen
+              return {
+                ...record,
+                baseHealth,
+                snapshot: {
+                  ...record.snapshot,
+                  connection,
+                  health,
+                  ...(lastSeen === undefined ? {} : { lastSeen })
+                }
+              }
+            })
+          )
         })
       )
     )
 
-  const layerMap = yield* makeLayerMap((id, state) => onConnectionState(id, state))
+  const bindConnectionState = (
+    id: BackendId
+  ): Effect.Effect<(state: ComfyConnection.ConnectionState) => Effect.Effect<void>> =>
+    Effect.map(bumpGeneration(id), (generation) => (state) => onConnectionState(id, generation, state))
+
+  const layerMap = yield* makeLayerMap((id) => bindConnectionState(id))
 
   const has = (id: BackendId): Effect.Effect<boolean> =>
     Effect.map(TxSubscriptionRef.get(stateRef), (map) => HashMap.has(map, id))
@@ -431,12 +465,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
           item.maxQueueDepth === undefined || item.queueRunning + item.queuePending + item.inFlight < item.maxQueueDepth
       )
       if (!Array.isReadonlyArrayNonEmpty(withCapacity)) {
-        const cap = Option.getOrUndefined(
-          Array.findFirst(
-            Array.getSomes(Array.map(tagged, (item) => Option.fromUndefinedOr(item.maxQueueDepth))),
-            () => true
-          )
-        )
+        const cap = Option.getOrUndefined(Array.findFirst(tagged, (item) => Option.fromUndefinedOr(item.maxQueueDepth)))
         return yield* new NoAvailableBackend({
           reason: NoBackendReason.cases.AllBusy.make(cap === undefined ? {} : { maxQueueDepth: cap })
         })
@@ -445,21 +474,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
       // Deterministic cursor breaks exact ties evenly across idle backends so
       // concurrent requests never pile onto backend #0.
       const cursor = yield* TxRef.modify(cursorRef, (n) => [n, EffectNumber.increment(n)])
-      const count = withCapacity.length
-      const start = cursor % count
+      const start = cursor % withCapacity.length
       const rotated = [...Array.drop(withCapacity, start), ...Array.take(withCapacity, start)]
-      let chosen = Array.isReadonlyArrayNonEmpty(rotated) ? rotated[0] : withCapacity[0]
-      let chosenRank = healthRank(chosen.health)
-      let chosenLoad = effectiveLoad(chosen)
-      for (const candidate of rotated) {
-        const rank = healthRank(candidate.health)
-        const load = effectiveLoad(candidate)
-        if (rank < chosenRank || (rank === chosenRank && load < chosenLoad)) {
-          chosen = candidate
-          chosenRank = rank
-          chosenLoad = load
-        }
-      }
+      const chosen = Array.isReadonlyArrayNonEmpty(rotated) ? Array.min(rotated, byRankAndLoad) : withCapacity[0]
       yield* incrementInFlightTx(chosen.id, map)
       return chosen.id
     })
@@ -473,11 +490,11 @@ const buildPool = Effect.fnUntraced(function* <R>(
       Effect.acquireRelease(
         Effect.tx(
           Effect.gen(function* () {
-            const claimed = yield* TxRef.make(Option.none<BackendId>())
+            const claimed = yield* TxRef.make<ReadonlyArray<BackendId>>([])
             const select = (options?: SelectionOptions) =>
               Effect.gen(function* () {
                 const id = yield* selectAndIncrementTx(options)
-                yield* TxRef.set(claimed, Option.some(id))
+                yield* TxRef.update(claimed, (prev) => [...prev, id])
                 return id
               })
             const value = yield* run((options) => select(options))
@@ -485,11 +502,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
             return { value, reserved }
           })
         ),
-        ({ reserved }) =>
-          Option.match(reserved, {
-            onNone: () => Effect.void,
-            onSome: (id) => decrementInFlight(id)
-          })
+        ({ reserved }) => Effect.forEach(reserved, (id) => decrementInFlight(id), { discard: true })
       ),
       ({ value }) => value
     )
@@ -540,6 +553,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
       if (!(yield* has(id))) {
         return yield* new UnknownBackend({ backendId: id })
       }
+      yield* bumpGeneration(id)
       return yield* layerMap.invalidate(id)
     })
 
@@ -618,13 +632,13 @@ export const layer = (
 
       return yield* buildPool(
         Array.map(validated, (item) => [item.id, item.record] as const),
-        (onConnectionState) =>
+        (bindConnectionState) =>
           LayerMap.make(
             (id: BackendId) =>
               Option.match(HashMap.get(specById, id), {
                 onNone: () => Layer.effect(BackendEntry, Effect.fail(new UnknownBackend({ backendId: id }))),
                 onSome: (spec) =>
-                  makeBackendLayer(id, spec.connection, previewStore, (state) => onConnectionState(id, state)).pipe(
+                  makeBackendLayer(id, spec.connection, previewStore, bindConnectionState(id)).pipe(
                     Layer.provide(backendPlatform)
                   )
               }),
@@ -659,11 +673,11 @@ export const layerFromConnection = (
       }
       return yield* buildPool(
         [[id, record]],
-        (onConnectionState) =>
+        (bindConnectionState) =>
           LayerMap.make(
             (key: BackendId) =>
               key === id
-                ? makeBackendLayerFromConnection(id, connection, previewStore, (state) => onConnectionState(id, state))
+                ? makeBackendLayerFromConnection(id, connection, previewStore, bindConnectionState(id))
                 : Layer.effect(BackendEntry, Effect.fail(new UnknownBackend({ backendId: key }))),
             { idleTimeToLive: Duration.infinity }
           ),

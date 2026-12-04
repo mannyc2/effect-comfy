@@ -25,7 +25,7 @@
  *
  * @since 0.0.3
  */
-import { Context, Effect, Formatter, Layer, Option, Result, Schema } from "effect"
+import { Context, Effect, Formatter, Layer, Match, Option, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { Reactivity } from "effect/reactivity"
@@ -112,13 +112,10 @@ const serveBackendImage = (
   if (Result.isFailure(ref)) {
     return Effect.succeed(ref.failure)
   }
-  return withBackend(backends, backendId, (handle) => handle.procedures.GetImage(ref.success)).pipe(
-    Effect.provideService(ComfyHttp.KeepErrorBodies, false),
-    Effect.map((bytes) => HostCommon.imageSuccessResponse(bytes, ref.success.filename)),
-    Effect.catchTags({
-      UnknownBackend: () => Effect.succeed(HostCommon.textError("Not found", "NotFound")),
-      ComfyRequestError: (error) => Effect.succeed(HostCommon.imageErrorResponse(error))
-    })
+  return HostCommon.respondImage(
+    withBackend(backends, backendId, (handle) => handle.procedures.GetImage(ref.success)),
+    ref.success.filename,
+    () => HostCommon.textError("Not found", "NotFound")
   )
 }
 
@@ -228,32 +225,18 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                   )
                 : locateImage(backends, directory, ref.success)
 
-            return yield* fetchBytes.pipe(
-              Effect.provideService(ComfyHttp.KeepErrorBodies, false),
-              Effect.map((bytes) => HostCommon.imageSuccessResponse(bytes, ref.success.filename)),
-              Effect.catchTags({
-                UnknownBackend: () => Effect.succeed(HostCommon.textError("Not found", "NotFound")),
-                NoAvailableBackend: () =>
-                  Effect.succeed(HostCommon.textError("Service unavailable", "ServiceUnavailable")),
-                ComfyRequestError: (error) => Effect.succeed(HostCommon.imageErrorResponse(error))
+            return yield* HostCommon.respondImage(fetchBytes, ref.success.filename, (error) =>
+              Match.valueTags(error, {
+                UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
+                NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
               })
             )
           })
         )
       )
 
-      const livePreviews = HttpRouter.add(
-        "GET",
-        HostCommon.routePrefix(options.previewsPath ?? "/previews", ":promptId"),
-        withAuth(() =>
-          Effect.gen(function* () {
-            const parsed = yield* Effect.option(HttpRouter.schemaPathParams(HostCommon.PreviewPathParams))
-            if (Option.isNone(parsed)) {
-              return HostCommon.textError("Not found", "NotFound")
-            }
-            return HostCommon.previewResponse(yield* backends.preview(parsed.value.promptId))
-          })
-        )
+      const livePreviews = HostCommon.previewsRoute(options.previewsPath, withAuth, (promptId) =>
+        backends.preview(promptId)
       )
 
       const backendPrefix = options.backendRoutes === undefined ? "/backends" : options.backendRoutes
@@ -277,7 +260,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
               const request = yield* HttpServerRequest.HttpServerRequest
               const params = yield* Effect.option(HttpRouter.schemaPathParams(BackendPathParam))
               const raw = Option.match(params, { onNone: () => "", onSome: (found) => found.backend })
-              const headers = Headers.set(Headers.remove(request.headers, pinnedHeader), pinnedHeader, raw)
+              const headers = Headers.set(request.headers, pinnedHeader, raw)
               return yield* Effect.provideService(
                 httpEffect,
                 HttpServerRequest.HttpServerRequest,

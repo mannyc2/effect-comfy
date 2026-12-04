@@ -1,11 +1,32 @@
 /**
- * Shared error-mapping wrapper for flat RPC clients (`ComfyClient.layerRemote`
- * and `effect-comfy/host`'s `ClusterClient`).
+ * Shared transport and error-mapping helpers for flat RPC clients
+ * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
  */
-import { Effect, Predicate, Stream } from "effect"
-import type { Rpc, RpcClient, RpcClientError } from "effect/rpc"
+import { Effect, Layer, Predicate, Redacted, Stream } from "effect"
+import { type Rpc, RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc"
+import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { unreachable } from "./http.ts"
+
+/** WebSocket transport options shared by remote RPC client layers. */
+export interface SocketProtocolOptions {
+  readonly url: string
+  readonly token?: Redacted.Redacted | undefined
+  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
+}
+
+/** Builds an `RpcClient.Protocol` layer over a bearer-authenticated WebSocket. */
+export const socketProtocolLayer = (
+  options: SocketProtocolOptions
+): Layer.Layer<RpcClient.Protocol, never, Socket.WebSocketConstructor> =>
+  RpcClient.layerProtocolSocket().pipe(
+    Layer.provide([
+      Socket.layerWebSocket(options.url, {
+        headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
+      }),
+      options.serialization ?? RpcSerialization.layerJson
+    ])
+  )
 
 /** Maps an `RpcClientError` to `ComfyUnreachable`, dying on a protocol defect. */
 export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> =>

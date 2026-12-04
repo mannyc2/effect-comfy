@@ -7,6 +7,7 @@ import {
   DateTime,
   Effect,
   HashMap,
+  HashSet,
   Latch,
   Option,
   Order,
@@ -31,6 +32,7 @@ import {
   RunEvent,
   TemplateSource
 } from "../../ComfySchema.ts"
+import { makeReactivity } from "../../internal/operations.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ObjectInfo } from "../../workflow/NodeSpec.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
@@ -79,21 +81,98 @@ const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArray<Gall
   return Array.sort(Array.fromIterable(HashMap.values(seen)), byGalleryKey)
 }
 
+const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
+
 const mergeQueues = (queues: ReadonlyArray<Queue>): Queue => ({
   running: Array.flatMap(queues, (queue) => queue.running),
   pending: Array.flatMap(queues, (queue) => queue.pending)
 })
 
-const dedupeHistory = (entries: ReadonlyArray<HistoryEntry>, maxItems?: number): ReadonlyArray<HistoryEntry> => {
-  let seen = HashMap.empty<PromptId, HistoryEntry>()
-  const ordered: Array<HistoryEntry> = []
-  for (const entry of entries) {
-    if (!HashMap.has(seen, entry.promptId)) {
-      seen = HashMap.set(seen, entry.promptId, entry)
-      ordered.push(entry)
+const mergeQueueMap = (map: HashMap.HashMap<BackendId, Queue>): Queue =>
+  mergeQueues(Array.map(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([, queue]) => queue))
+
+// Merges history from multiple backends without starving earlier backends when
+// `maxItems` is set: round-robins from the tail (newest) of each backend and
+// reverses back to oldest-first order.
+const mergeHistory = (
+  perBackend: ReadonlyArray<ReadonlyArray<HistoryEntry>>,
+  maxItems?: number
+): ReadonlyArray<HistoryEntry> => {
+  let seen = HashSet.empty<PromptId>()
+  if (maxItems === undefined) {
+    const ordered: Array<HistoryEntry> = []
+    for (const entries of perBackend) {
+      for (const entry of entries) {
+        if (!HashSet.has(seen, entry.promptId)) {
+          seen = HashSet.add(seen, entry.promptId)
+          ordered.push(entry)
+        }
+      }
+    }
+    return ordered
+  }
+  if (maxItems <= 0) {
+    return []
+  }
+  const buckets = Array.map(perBackend, (entries) => ({ entries, cursor: entries.length - 1 }))
+  const picked: Array<HistoryEntry> = []
+  let progressed = true
+  while (picked.length < maxItems && progressed) {
+    progressed = false
+    for (const bucket of buckets) {
+      while (bucket.cursor >= 0) {
+        const entry = Array.get(bucket.entries, bucket.cursor)
+        bucket.cursor -= 1
+        if (Option.isSome(entry) && !HashSet.has(seen, entry.value.promptId)) {
+          seen = HashSet.add(seen, entry.value.promptId)
+          picked.push(entry.value)
+          progressed = true
+          break
+        }
+      }
+      if (picked.length >= maxItems) {
+        break
+      }
     }
   }
-  return maxItems === undefined ? ordered : Array.takeRight(ordered, maxItems)
+  return Array.reverse(picked)
+}
+
+interface StreamHealth {
+  readonly live: number
+  readonly failed: number
+  readonly firstError: Option.Option<ComfyRequestError>
+}
+
+const recordStreamDrop = (healthRef: Ref.Ref<StreamHealth>): Stream.Stream<never, ComfyRequestError> =>
+  Stream.unwrap(
+    Ref.updateAndGet(healthRef, (state) => ({ ...state, live: state.live - 1 })).pipe(
+      Effect.map((state) =>
+        state.failed > 0 && state.failed >= state.live && Option.isSome(state.firstError)
+          ? Stream.fail(state.firstError.value)
+          : Stream.empty
+      )
+    )
+  )
+
+const recordStreamError = (
+  healthRef: Ref.Ref<StreamHealth>,
+  error: ComfyRequestError
+): Effect.Effect<Option.Option<ComfyRequestError>> =>
+  Ref.updateAndGet(healthRef, (state) => ({
+    ...state,
+    failed: state.failed + 1,
+    firstError: Option.orElse(state.firstError, () => Option.some(error))
+  })).pipe(
+    Effect.map((state) =>
+      state.failed >= state.live ? Option.some(Option.getOrElse(state.firstError, () => error)) : Option.none()
+    )
+  )
+
+interface WriteClaim {
+  readonly backendId: BackendId
+  readonly existing: boolean
+  readonly preserveExistingOwner: boolean
 }
 
 /**
@@ -106,6 +185,8 @@ export const makeHandlers = Effect.fnUntraced(function* (
   reactivity: Option.Option<Reactivity.Reactivity>,
   options: DispatchOptions
 ) {
+  const { invalidate, mutates } = makeReactivity(reactivity)
+
   // Singleflight gate per `promptId` while its initial `POST /prompt` is in
   // flight so concurrent duplicate `QueuePrompt` / `Run` / `RunTemplate` calls
   // wait for queueing to complete instead of racing duplicate posts to ComfyUI.
@@ -137,41 +218,79 @@ export const makeHandlers = Effect.fnUntraced(function* (
       latch.open
     )
 
-  const awaitOrLeadQueue = Effect.fnUntraced(function* (
-    promptId: PromptId
-  ): Effect.fn.Return<Option.Option<Latch.Latch>> {
-    while (true) {
-      const owner = yield* directory.get(promptId)
-      if (Option.isSome(owner) && !owner.value.uncertain) {
-        return Option.none<Latch.Latch>()
-      }
-      const gate = yield* enterQueue(promptId)
-      if (gate.leader) {
-        return Option.some(gate.latch)
-      }
-      yield* gate.latch.await
+  // Acquires the singleflight gate inside `Effect.acquireRelease` so an
+  // interruption right after `enterQueue` can never leak a closed latch.
+  const acquireQueueGate = (promptId: PromptId | undefined): Effect.Effect<Effect.Effect<void>, never, Scope.Scope> => {
+    if (promptId === undefined) {
+      return Effect.succeed(Effect.void)
     }
+    const release = (gate: Option.Option<Latch.Latch>): Effect.Effect<void> =>
+      Option.match(gate, {
+        onNone: () => Effect.void,
+        onSome: (latch) => releaseQueueGate(promptId, latch)
+      })
+    return Effect.map(
+      Effect.acquireRelease(
+        Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            while (true) {
+              const owner = yield* restore(directory.get(promptId))
+              if (Option.isSome(owner) && !owner.value.uncertain) {
+                return Option.none<Latch.Latch>()
+              }
+              const gate = yield* enterQueue(promptId)
+              if (gate.leader) {
+                return Option.some(gate.latch)
+              }
+              yield* restore(gate.latch.await)
+            }
+          })
+        ),
+        (gate) => release(gate)
+      ),
+      (gate) => release(gate)
+    )
+  }
+
+  const indexQueue = Effect.fnUntraced(function* (id: BackendId, queue: Queue) {
+    const entries = [...queue.running, ...queue.pending]
+    if (!Array.isReadonlyArrayNonEmpty(entries)) {
+      return
+    }
+    const recordedAt = yield* DateTime.now
+    yield* Effect.forEach(
+      entries,
+      (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
+      { discard: true }
+    )
   })
 
-  const invalidate = (keys: ReadonlyArray<string>): Effect.Effect<void> =>
-    Option.match(reactivity, {
-      onNone: () => Effect.void,
-      onSome: (service) => service.invalidate(keys)
-    })
+  const indexHistoryEntries = (
+    id: BackendId,
+    entries: ReadonlyArray<HistoryEntry>,
+    recordedAt: DateTime.Utc
+  ): Effect.Effect<void> =>
+    Effect.forEach(
+      entries,
+      (entry) =>
+        Effect.andThen(
+          directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
+          Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, id), { discard: true })
+        ),
+      { discard: true }
+    )
 
-  const mutates =
-    (keys: ReadonlyArray<string>) =>
-    <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-      Option.match(reactivity, {
-        onNone: () => effect,
-        onSome: (service) => service.mutation(keys, effect)
-      })
-
-  const recordRunEvent = (backendId: BackendId, event: RunEvent): Effect.Effect<void> => {
+  const recordRunEvent = (
+    backendId: BackendId,
+    event: RunEvent,
+    preserveExistingOwner = false
+  ): Effect.Effect<void> => {
     if (RunEvent.guards.Queued(event)) {
       return Effect.flatMap(DateTime.now, (recordedAt) =>
         Effect.andThen(
-          directory.set(event.promptId, { backendId, uncertain: false, recordedAt }),
+          preserveExistingOwner
+            ? Effect.void
+            : directory.set(event.promptId, { backendId, uncertain: false, recordedAt }),
           invalidate([ReactivityKeys.queue])
         )
       )
@@ -208,6 +327,46 @@ export const makeHandlers = Effect.fnUntraced(function* (
     return yield* new BackendRequired({ procedure, availableBackends: ids })
   })
 
+  const runSingle = <A, E>(
+    procedure: string,
+    run: (handle: BackendHandle) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | UnknownBackend | BackendRequired | NoAvailableBackend, RoutingContext> =>
+    Effect.gen(function* () {
+      const ctx = yield* RoutingContext
+      const id = yield* singleOrRequire(procedure, ctx)
+      return yield* withBackend(backends, id, (handle) => run(handle))
+    })
+
+  const fanOutMerged = <A>(
+    run: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>,
+    merge: (results: ReadonlyArray<{ readonly id: BackendId; readonly value: A }>) => A
+  ): Effect.Effect<A, ComfyRequestError | UnknownBackend | NoAvailableBackend, RoutingContext> =>
+    Effect.gen(function* () {
+      const ctx = yield* RoutingContext
+      if (Option.isSome(ctx.backendId)) {
+        return yield* withBackend(backends, ctx.backendId.value, (handle) => run(handle))
+      }
+      const ids = yield* backends.ids
+      if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
+        return yield* withBackend(backends, ids[0], (handle) => run(handle))
+      }
+      const all = yield* fanOutRead(backends, (handle) => run(handle))
+      return merge(all)
+    })
+
+  const dispatchByPromptIds = (
+    promptIds: ReadonlyArray<PromptId>,
+    run: (handle: BackendHandle, ids: ReadonlyArray<PromptId>) => Effect.Effect<void, ComfyRequestError>
+  ): Effect.Effect<void, ComfyRequestError | UnknownBackend | NoAvailableBackend, RoutingContext> =>
+    Effect.gen(function* () {
+      const ctx = yield* RoutingContext
+      if (Option.isSome(ctx.backendId)) {
+        yield* withBackend(backends, ctx.backendId.value, (handle) => run(handle, promptIds))
+        return
+      }
+      yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch))
+    })
+
   const resolveUserdata = Effect.fnUntraced(function* (
     procedure: string,
     ctx: RoutingMetadata
@@ -234,6 +393,18 @@ export const makeHandlers = Effect.fnUntraced(function* (
     return yield* new BackendRequired({ procedure, availableBackends: ids })
   })
 
+  const runUserdata = <A, E>(
+    procedure: string,
+    run: (handle: BackendHandle) => Effect.Effect<A, E>
+  ): Effect.Effect<A, E | UnknownBackend | BackendRequired | NoAvailableBackend, RoutingContext> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        const id = yield* resolveUserdata(procedure, ctx)
+        return yield* withBackend(backends, id, (handle) => run(handle))
+      })
+    )
+
   // Resolves an explicit target backend for a `Saved` template in `local`
   // storage without claiming an extra in-flight slot.
   const resolveSavedTemplateFallback = Effect.fnUntraced(function* (
@@ -255,56 +426,77 @@ export const makeHandlers = Effect.fnUntraced(function* (
     return yield* new BackendRequired({ procedure: "RunTemplate", availableBackends: ids })
   })
 
+  const claimTargetedWithPromptId = Effect.fnUntraced(function* (
+    targetId: BackendId,
+    promptId: PromptId,
+    explicit: boolean
+  ): Effect.fn.Return<WriteClaim, UnknownBackend | NoAvailableBackend, Scope.Scope> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = yield* directory.getOrReserve(promptId, Effect.succeed(targetId))
+      if (!res.existing) {
+        yield* backends.reserve(targetId).pipe(Effect.tapError(() => directory.release(promptId, targetId)))
+        return { backendId: targetId, existing: false, preserveExistingOwner: false }
+      }
+      if (res.backendId === targetId) {
+        return { backendId: targetId, existing: true, preserveExistingOwner: false }
+      }
+      if (!(yield* backends.has(res.backendId))) {
+        yield* directory.evict(promptId, res.backendId)
+        continue
+      }
+      if (!explicit) {
+        return { backendId: res.backendId, existing: true, preserveExistingOwner: false }
+      }
+      // Explicit pin to a different backend while `promptId` is already owned
+      // on another live backend: honor the pin without clobbering the owner.
+      yield* backends.reserve(targetId)
+      return { backendId: targetId, existing: true, preserveExistingOwner: true }
+    }
+    yield* backends.reserve(targetId)
+    return { backendId: targetId, existing: true, preserveExistingOwner: true }
+  })
+
   // Resolves the target backend and acquires its in-flight slot + prompt
   // reservation atomically when `promptId` is given.
   const claimWriteTarget = Effect.fnUntraced(function* (
     ctx: RoutingMetadata,
     promptId: PromptId | undefined,
     fallbackBackend?: BackendId
-  ): Effect.fn.Return<
-    { readonly backendId: BackendId; readonly existing: boolean },
-    UnknownBackend | NoAvailableBackend,
-    Scope.Scope
-  > {
+  ): Effect.fn.Return<WriteClaim, UnknownBackend | NoAvailableBackend, Scope.Scope> {
     if (Option.isSome(ctx.backendId)) {
       const id = ctx.backendId.value
       if (promptId !== undefined) {
-        const owner = yield* directory.get(promptId)
-        const alreadyOwnedHere = Option.exists(owner, (entry) => entry.backendId === id)
-        if (alreadyOwnedHere) {
-          return { backendId: id, existing: true }
-        }
-        yield* backends.reserve(id)
-        const recordedAt = yield* DateTime.now
-        yield* directory.set(promptId, { backendId: id, uncertain: true, recordedAt })
-        return { backendId: id, existing: false }
+        return yield* claimTargetedWithPromptId(id, promptId, true)
       }
       yield* backends.reserve(id)
-      return { backendId: id, existing: false }
+      return { backendId: id, existing: false, preserveExistingOwner: false }
     }
 
-    if (fallbackBackend !== undefined && promptId === undefined) {
+    if (fallbackBackend !== undefined) {
+      if (promptId !== undefined) {
+        return yield* claimTargetedWithPromptId(fallbackBackend, promptId, false)
+      }
       yield* backends.reserve(fallbackBackend)
-      return { backendId: fallbackBackend, existing: false }
+      return { backendId: fallbackBackend, existing: false, preserveExistingOwner: false }
     }
 
     if (promptId === undefined) {
       const backendId = yield* backends.acquireEligible({ requiredTags: ctx.tags })
-      return { backendId, existing: false }
+      return { backendId, existing: false, preserveExistingOwner: false }
     }
 
     const first = yield* backends.reserveWith((select) =>
-      directory.getOrReserve(
-        promptId,
-        fallbackBackend !== undefined ? Effect.succeed(fallbackBackend) : select({ requiredTags: ctx.tags })
-      )
+      directory.getOrReserve(promptId, select({ requiredTags: ctx.tags }))
     )
     if (!first.existing || (yield* backends.has(first.backendId))) {
-      return first
+      return { ...first, preserveExistingOwner: false }
     }
-    // Recorded backend is no longer in the pool; release and re-select.
-    yield* directory.release(promptId, first.backendId)
-    return yield* backends.reserveWith((select) => directory.getOrReserve(promptId, select({ requiredTags: ctx.tags })))
+    // Recorded backend is no longer in the pool; evict and re-select.
+    yield* directory.evict(promptId, first.backendId)
+    const retried = yield* backends.reserveWith((select) =>
+      directory.getOrReserve(promptId, select({ requiredTags: ctx.tags }))
+    )
+    return { ...retried, preserveExistingOwner: false }
   })
 
   const runStream = <E>(
@@ -315,18 +507,15 @@ export const makeHandlers = Effect.fnUntraced(function* (
     Stream.unwrap(
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
-        const gate = promptId === undefined ? Option.none<Latch.Latch>() : yield* awaitOrLeadQueue(promptId)
-        const openGate =
-          promptId !== undefined && Option.isSome(gate) ? releaseQueueGate(promptId, gate.value) : Effect.void
-        yield* Effect.addFinalizer(() => openGate)
-        const { backendId, existing } = yield* claimWriteTarget(ctx, promptId, fallbackBackend)
+        const openGate = yield* acquireQueueGate(promptId)
+        const { backendId, existing, preserveExistingOwner } = yield* claimWriteTarget(ctx, promptId, fallbackBackend)
         const handle = yield* backends.get(backendId)
         const queued = yield* Ref.make(false)
 
         return start(handle).pipe(
           Stream.tap((event) =>
             Effect.gen(function* () {
-              yield* recordRunEvent(backendId, event)
+              yield* recordRunEvent(backendId, event, preserveExistingOwner)
               if (RunEvent.guards.Queued(event)) {
                 yield* Ref.set(queued, true)
                 yield* openGate
@@ -362,35 +551,44 @@ export const makeHandlers = Effect.fnUntraced(function* (
         return handle.procedures.QueueStatus(undefined)
       }
       const latest = yield* Ref.make(HashMap.empty<BackendId, Queue>())
+      const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
       const streams = Array.map(ids, (id) =>
         Stream.unwrap(
           backends.get(id).pipe(
             Effect.map((handle) =>
-              handle.procedures
-                .QueueStatus(undefined)
-                .pipe(
-                  Stream.mapEffect((queue) =>
-                    Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
-                      Effect.map((map) => mergeQueues(Array.fromIterable(HashMap.values(map))))
-                    )
+              handle.procedures.QueueStatus(undefined).pipe(
+                Stream.mapEffect((queue) =>
+                  Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
+                    Effect.map((map) => mergeQueueMap(map))
+                  )
+                ),
+                Stream.catchTag("ComfyRequestError", (error) =>
+                  Stream.unwrap(
+                    Effect.gen(function* () {
+                      const hadEntry = yield* Ref.modify(latest, (map) => [
+                        HashMap.has(map, id),
+                        HashMap.remove(map, id)
+                      ])
+                      const terminal = yield* recordStreamError(healthRef, error)
+                      if (Option.isSome(terminal)) {
+                        return Stream.fail(terminal.value)
+                      }
+                      return hadEntry ? Stream.make(mergeQueueMap(yield* Ref.get(latest))) : Stream.empty
+                    })
                   )
                 )
+              )
             ),
-            Effect.catchTag("UnknownBackend", () => Effect.succeed(Stream.empty))
+            Effect.catchTag("UnknownBackend", () => Effect.succeed(recordStreamDrop(healthRef)))
           )
         )
       )
-      return Stream.mergeAll(streams, { concurrency: SCATTER_CONCURRENCY }).pipe(Stream.changesWith(Wire.sameQueue))
+      return Stream.mergeAll(streams, { concurrency: streams.length }).pipe(Stream.changesWith(Wire.sameQueue))
     })
   )
 
   return {
-    GetSystemStats: () =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        const id = yield* singleOrRequire("GetSystemStats", ctx)
-        return yield* withBackend(backends, id, (handle) => handle.procedures.GetSystemStats(undefined))
-      }),
+    GetSystemStats: () => runSingle("GetSystemStats", (handle) => handle.procedures.GetSystemStats(undefined)),
 
     GetObjectInfo: ({ nodeClass }: { readonly nodeClass?: string | undefined }) =>
       Effect.gen(function* () {
@@ -429,63 +627,29 @@ export const makeHandlers = Effect.fnUntraced(function* (
       }),
 
     ListModelFolders: () =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) =>
-            handle.procedures.ListModelFolders(undefined)
-          )
-        }
-        const ids = yield* backends.ids
-        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-          return yield* withBackend(backends, ids[0], (handle) => handle.procedures.ListModelFolders(undefined))
-        }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.ListModelFolders(undefined))
-        return Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
-      }),
+      fanOutMerged(
+        (handle) => handle.procedures.ListModelFolders(undefined),
+        (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
+      ),
 
     ListModels: ({ folder }: { readonly folder: string }) =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) => handle.procedures.ListModels({ folder }))
-        }
-        const ids = yield* backends.ids
-        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-          return yield* withBackend(backends, ids[0], (handle) => handle.procedures.ListModels({ folder }))
-        }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.ListModels({ folder }))
-        return Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
-      }),
+      fanOutMerged(
+        (handle) => handle.procedures.ListModels({ folder }),
+        (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
+      ),
 
     ListEmbeddings: () =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) =>
-            handle.procedures.ListEmbeddings(undefined)
-          )
-        }
-        const ids = yield* backends.ids
-        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-          return yield* withBackend(backends, ids[0], (handle) => handle.procedures.ListEmbeddings(undefined))
-        }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.ListEmbeddings(undefined))
-        return Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
-      }),
+      fanOutMerged(
+        (handle) => handle.procedures.ListEmbeddings(undefined),
+        (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
+      ),
 
     QueuePrompt: (queueing: Rpc.Payload<typeof ComfyRpcs.QueuePrompt>) =>
       Effect.scoped(
         Effect.gen(function* () {
           const ctx = yield* RoutingContext
-          const gate =
-            queueing.promptId === undefined ? Option.none<Latch.Latch>() : yield* awaitOrLeadQueue(queueing.promptId)
-          const openGate =
-            queueing.promptId !== undefined && Option.isSome(gate)
-              ? releaseQueueGate(queueing.promptId, gate.value)
-              : Effect.void
-          yield* Effect.addFinalizer(() => openGate)
-          const { backendId, existing } = yield* claimWriteTarget(ctx, queueing.promptId)
+          const openGate = yield* acquireQueueGate(queueing.promptId)
+          const { backendId, existing, preserveExistingOwner } = yield* claimWriteTarget(ctx, queueing.promptId)
           const handle = yield* backends.get(backendId)
           const queued = yield* handle.procedures
             .QueuePrompt(queueing)
@@ -496,8 +660,11 @@ export const makeHandlers = Effect.fnUntraced(function* (
                   : Effect.void
               )
             )
-          const recordedAt = yield* DateTime.now
-          yield* directory.set(queued.promptId, { backendId, uncertain: false, recordedAt })
+          if (!preserveExistingOwner) {
+            const recordedAt = yield* DateTime.now
+            yield* directory.set(queued.promptId, { backendId, uncertain: false, recordedAt })
+          }
+          yield* openGate
           return queued
         })
       ).pipe(mutates([ReactivityKeys.queue])),
@@ -506,45 +673,31 @@ export const makeHandlers = Effect.fnUntraced(function* (
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) => handle.procedures.GetQueue(undefined))
+          const id = ctx.backendId.value
+          const queue = yield* withBackend(backends, id, (handle) => handle.procedures.GetQueue(undefined))
+          yield* indexQueue(id, queue)
+          return queue
         }
         const ids = yield* backends.ids
         if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-          return yield* withBackend(backends, ids[0], (handle) => handle.procedures.GetQueue(undefined))
+          const queue = yield* withBackend(backends, ids[0], (handle) => handle.procedures.GetQueue(undefined))
+          yield* indexQueue(ids[0], queue)
+          return queue
         }
         const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetQueue(undefined))
-        const recordedAt = yield* DateTime.now
-        yield* Effect.forEach(
-          all,
-          ({ id, value }) =>
-            Effect.forEach(
-              [...value.running, ...value.pending],
-              (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-              { discard: true }
-            ),
-          { discard: true }
-        )
+        yield* Effect.forEach(all, ({ id, value }) => indexQueue(id, value), { discard: true })
         return mergeQueues(Array.map(all, (item) => item.value))
       }),
 
     CancelQueued: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          yield* withBackend(backends, ctx.backendId.value, (handle) => handle.procedures.CancelQueued({ promptIds }))
-          return
-        }
-        yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) =>
-          handle.procedures.CancelQueued({ promptIds: batch })
-        )
-      }).pipe(mutates([ReactivityKeys.queue])),
+      dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.CancelQueued({ promptIds: batch })).pipe(
+        mutates([ReactivityKeys.queue])
+      ),
 
     ClearQueue: () =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        const id = yield* singleOrRequire("ClearQueue", ctx)
-        return yield* withBackend(backends, id, (handle) => handle.procedures.ClearQueue(undefined))
-      }).pipe(mutates([ReactivityKeys.queue])),
+      runSingle("ClearQueue", (handle) => handle.procedures.ClearQueue(undefined)).pipe(
+        mutates([ReactivityKeys.queue])
+      ),
 
     Interrupt: ({ promptId }: { readonly promptId?: PromptId | undefined }) =>
       Effect.gen(function* () {
@@ -567,11 +720,9 @@ export const makeHandlers = Effect.fnUntraced(function* (
       }).pipe(mutates([ReactivityKeys.queue, ReactivityKeys.history])),
 
     FreeMemory: (payload: Rpc.Payload<typeof ComfyRpcs.FreeMemory>) =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        const id = yield* singleOrRequire("FreeMemory", ctx)
-        return yield* withBackend(backends, id, (handle) => handle.procedures.FreeMemory(payload))
-      }).pipe(mutates([ReactivityKeys.systemStats])),
+      runSingle("FreeMemory", (handle) => handle.procedures.FreeMemory(payload)).pipe(
+        mutates([ReactivityKeys.systemStats])
+      ),
 
     GetHistory: (payload: Rpc.Payload<typeof ComfyRpcs.GetHistory>) =>
       Effect.gen(function* () {
@@ -580,17 +731,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
           const id = ctx.backendId.value
           const entries = yield* withBackend(backends, id, (handle) => handle.procedures.GetHistory(payload))
           const recordedAt = yield* DateTime.now
-          yield* Effect.forEach(
-            entries,
-            (entry) =>
-              Effect.andThen(
-                directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-                Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, id), {
-                  discard: true
-                })
-              ),
-            { discard: true }
-          )
+          yield* indexHistoryEntries(id, entries, recordedAt)
           return entries
         }
         if (payload.promptId !== undefined) {
@@ -598,46 +739,22 @@ export const makeHandlers = Effect.fnUntraced(function* (
         }
         const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistory(payload))
         const recordedAt = yield* DateTime.now
-        yield* Effect.forEach(
-          all,
-          ({ id, value }) =>
-            Effect.forEach(
-              value,
-              (entry) =>
-                Effect.andThen(
-                  directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-                  Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, id), {
-                    discard: true
-                  })
-                ),
-              { discard: true }
-            ),
-          { discard: true }
-        )
-        return dedupeHistory(
-          Array.flatMap(all, (item) => item.value),
+        yield* Effect.forEach(all, ({ id, value }) => indexHistoryEntries(id, value, recordedAt), { discard: true })
+        return mergeHistory(
+          Array.map(all, (item) => item.value),
           payload.maxItems
         )
       }),
 
     DeleteHistory: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          yield* withBackend(backends, ctx.backendId.value, (handle) => handle.procedures.DeleteHistory({ promptIds }))
-          return
-        }
-        yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) =>
-          handle.procedures.DeleteHistory({ promptIds: batch })
-        )
-      }).pipe(mutates([ReactivityKeys.history])),
+      dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.DeleteHistory({ promptIds: batch })).pipe(
+        mutates([ReactivityKeys.history])
+      ),
 
     ClearHistory: () =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        const id = yield* singleOrRequire("ClearHistory", ctx)
-        return yield* withBackend(backends, id, (handle) => handle.procedures.ClearHistory(undefined))
-      }).pipe(mutates([ReactivityKeys.history])),
+      runSingle("ClearHistory", (handle) => handle.procedures.ClearHistory(undefined)).pipe(
+        mutates([ReactivityKeys.history])
+      ),
 
     GetImage: (ref: Rpc.Payload<typeof ComfyRpcs.GetImage>) =>
       Effect.gen(function* () {
@@ -708,15 +825,28 @@ export const makeHandlers = Effect.fnUntraced(function* (
             const handle = yield* backends.get(ids[0])
             return handle.procedures.Events(payload)
           }
+          const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
           const streams = Array.map(ids, (id) =>
             Stream.unwrap(
               backends.get(id).pipe(
-                Effect.map((handle) => handle.procedures.Events(payload)),
-                Effect.catchTag("UnknownBackend", () => Effect.succeed(Stream.empty))
+                Effect.map((handle) =>
+                  handle.procedures
+                    .Events(payload)
+                    .pipe(
+                      Stream.catchTag("ComfyRequestError", (error) =>
+                        Stream.unwrap(
+                          Effect.map(recordStreamError(healthRef, error), (terminal) =>
+                            Option.isSome(terminal) ? Stream.fail(terminal.value) : Stream.empty
+                          )
+                        )
+                      )
+                    )
+                ),
+                Effect.catchTag("UnknownBackend", () => Effect.succeed(recordStreamDrop(healthRef)))
               )
             )
           )
-          return Stream.mergeAll(streams, { concurrency: SCATTER_CONCURRENCY })
+          return Stream.mergeAll(streams, { concurrency: streams.length })
         })
       ),
 
@@ -745,65 +875,30 @@ export const makeHandlers = Effect.fnUntraced(function* (
         })
       ),
 
-    ListWorkflows: () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const ctx = yield* RoutingContext
-          const id = yield* resolveUserdata("ListWorkflows", ctx)
-          return yield* withBackend(backends, id, (handle) => handle.procedures.ListWorkflows(undefined))
-        })
-      ),
+    ListWorkflows: () => runUserdata("ListWorkflows", (handle) => handle.procedures.ListWorkflows(undefined)),
 
     GetWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.GetWorkflow>) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const ctx = yield* RoutingContext
-          const id = yield* resolveUserdata("GetWorkflow", ctx)
-          return yield* withBackend(backends, id, (handle) => handle.procedures.GetWorkflow(payload))
-        })
-      ),
+      runUserdata("GetWorkflow", (handle) => handle.procedures.GetWorkflow(payload)),
 
     SaveWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.SaveWorkflow>) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const ctx = yield* RoutingContext
-          const id = yield* resolveUserdata("SaveWorkflow", ctx)
-          return yield* withBackend(backends, id, (handle) => handle.procedures.SaveWorkflow(payload))
-        })
-      ).pipe(mutates([ReactivityKeys.workflows])),
+      runUserdata("SaveWorkflow", (handle) => handle.procedures.SaveWorkflow(payload)).pipe(
+        mutates([ReactivityKeys.workflows])
+      ),
 
     MoveWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.MoveWorkflow>) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const ctx = yield* RoutingContext
-          const id = yield* resolveUserdata("MoveWorkflow", ctx)
-          return yield* withBackend(backends, id, (handle) => handle.procedures.MoveWorkflow(payload))
-        })
-      ).pipe(mutates([ReactivityKeys.workflows])),
+      runUserdata("MoveWorkflow", (handle) => handle.procedures.MoveWorkflow(payload)).pipe(
+        mutates([ReactivityKeys.workflows])
+      ),
 
     DeleteWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.DeleteWorkflow>) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const ctx = yield* RoutingContext
-          const id = yield* resolveUserdata("DeleteWorkflow", ctx)
-          return yield* withBackend(backends, id, (handle) => handle.procedures.DeleteWorkflow(payload))
-        })
-      ).pipe(mutates([ReactivityKeys.workflows])),
+      runUserdata("DeleteWorkflow", (handle) => handle.procedures.DeleteWorkflow(payload)).pipe(
+        mutates([ReactivityKeys.workflows])
+      ),
 
     ListTemplates: () =>
-      Effect.gen(function* () {
-        const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          return yield* withBackend(backends, ctx.backendId.value, (handle) =>
-            handle.procedures.ListTemplates(undefined)
-          )
-        }
-        const ids = yield* backends.ids
-        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
-          return yield* withBackend(backends, ids[0], (handle) => handle.procedures.ListTemplates(undefined))
-        }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.ListTemplates(undefined))
-        return dedupeGallery(Array.flatMap(all, (item) => item.value))
-      })
+      fanOutMerged(
+        (handle) => handle.procedures.ListTemplates(undefined),
+        (all) => dedupeGallery(Array.flatMap(all, (item) => item.value))
+      )
   }
 })

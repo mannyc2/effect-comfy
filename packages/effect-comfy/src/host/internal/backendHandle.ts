@@ -7,7 +7,7 @@
  * MUST sit inside `Layer.fresh(...)` to prevent backends from collapsing onto
  * the first backend's connection and `specCache`.
  */
-import { Context, Effect, HashSet, Layer, Option, Record, Stream, SynchronizedRef } from "effect"
+import { Context, Effect, Layer, Stream } from "effect"
 import type { HttpClient } from "effect/http"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "../../ComfyConnection.ts"
@@ -17,15 +17,12 @@ import { type BackendProcedures, makeProcedures } from "../../internal/operation
 import * as Previews from "../../internal/previews.ts"
 import * as Prompts from "../../internal/prompts.ts"
 import * as Templates from "../../internal/templates.ts"
-import { ObjectInfo } from "../../workflow/NodeSpec.ts"
 import type { BackendId } from "../HostSchema.ts"
 
 /** Direct handle to one isolated ComfyUI backend inside a `ComfyBackends` pool. */
 export interface BackendHandle {
   readonly id: BackendId
   readonly connection: ComfyConnection.ComfyConnection["Service"]
-  /** Cached set of installed node class names (from `GET /object_info`), refreshed on reconnect. */
-  readonly capabilities: Effect.Effect<Option.Option<HashSet.HashSet<string>>>
   /**
    * Direct in-fiber handlers for every procedure in `ComfyRpcs` on this
    * backend (no inner RPC hop, so caller interruption causes and fiber context
@@ -41,7 +38,7 @@ export class BackendEntry extends Context.Service<BackendEntry, BackendHandle>()
 
 const makeHandle = (
   id: BackendId,
-  onConnectionState: (state: ComfyConnection.ConnectionState) => Effect.Effect<void>
+  bindConnectionState: Effect.Effect<(state: ComfyConnection.ConnectionState) => Effect.Effect<void>>
 ) =>
   Effect.gen(function* () {
     const connection = yield* ComfyConnection.ComfyConnection
@@ -49,38 +46,17 @@ const makeHandle = (
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const templates = yield* Templates.Templates
+    const onConnectionState = yield* bindConnectionState
 
     // Reading `connection.state` never opens the WebSocket; it tracks live
     // connection transitions as soon as anything opens it.
     yield* Stream.runForEach(connection.state, (state) => onConnectionState(state)).pipe(Effect.forkScoped)
-
-    const cachedCapabilities = yield* SynchronizedRef.make<{
-      readonly connects: number
-      readonly classes: Option.Option<HashSet.HashSet<string>>
-    }>({ connects: -1, classes: Option.none() })
-
-    const capabilities: Effect.Effect<Option.Option<HashSet.HashSet<string>>> = Effect.gen(function* () {
-      const connects = yield* connection.connects
-      const current = yield* SynchronizedRef.updateAndGetEffect(cachedCapabilities, (state) =>
-        state.connects === connects && Option.isSome(state.classes)
-          ? Effect.succeed(state)
-          : http.getJson("/object_info", ObjectInfo).pipe(
-              Effect.map((info) => ({
-                connects,
-                classes: Option.some(HashSet.fromIterable(Record.keys(info)))
-              })),
-              Effect.catchTag("ComfyRequestError", () => Effect.succeed(state))
-            )
-      )
-      return current.classes
-    })
 
     const procedures = makeProcedures({ connection, http, prompts, files, templates })
 
     return BackendEntry.of({
       id,
       connection,
-      capabilities,
       procedures
     })
   })
@@ -88,14 +64,14 @@ const makeHandle = (
 const bundleOverConnection = (
   id: BackendId,
   previewStore: Previews.PreviewStore["Service"],
-  onConnectionState: (state: ComfyConnection.ConnectionState) => Effect.Effect<void>
+  bindConnectionState: Effect.Effect<(state: ComfyConnection.ConnectionState) => Effect.Effect<void>>
 ): Layer.Layer<BackendEntry, never, ComfyConnection.ComfyConnection> => {
   const stack = Templates.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer)),
     Layer.provideMerge(ComfyHttp.layer),
     Layer.provide(Layer.succeed(Previews.PreviewStore, previewStore))
   )
-  return Layer.effect(BackendEntry, makeHandle(id, onConnectionState)).pipe(Layer.provide(stack))
+  return Layer.effect(BackendEntry, makeHandle(id, bindConnectionState)).pipe(Layer.provide(stack))
 }
 
 /**
@@ -107,10 +83,10 @@ export const makeBackendLayer = (
   id: BackendId,
   options: ComfyConnection.Options,
   previewStore: Previews.PreviewStore["Service"],
-  onConnectionState: (state: ComfyConnection.ConnectionState) => Effect.Effect<void>
+  bindConnectionState: Effect.Effect<(state: ComfyConnection.ConnectionState) => Effect.Effect<void>>
 ): Layer.Layer<BackendEntry, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
   Layer.fresh(
-    bundleOverConnection(id, previewStore, onConnectionState).pipe(Layer.provide(ComfyConnection.layer(options)))
+    bundleOverConnection(id, previewStore, bindConnectionState).pipe(Layer.provide(ComfyConnection.layer(options)))
   )
 
 /**
@@ -121,10 +97,10 @@ export const makeBackendLayerFromConnection = (
   id: BackendId,
   connection: ComfyConnection.ComfyConnection["Service"],
   previewStore: Previews.PreviewStore["Service"],
-  onConnectionState: (state: ComfyConnection.ConnectionState) => Effect.Effect<void>
+  bindConnectionState: Effect.Effect<(state: ComfyConnection.ConnectionState) => Effect.Effect<void>>
 ): Layer.Layer<BackendEntry> =>
   Layer.fresh(
-    bundleOverConnection(id, previewStore, onConnectionState).pipe(
+    bundleOverConnection(id, previewStore, bindConnectionState).pipe(
       Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, connection))
     )
   )

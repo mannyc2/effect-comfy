@@ -48,17 +48,8 @@ export interface BackendServices {
   readonly templates: Templates.Templates["Service"]
 }
 
-/**
- * Builds direct in-fiber procedure functions over one ComfyUI server's
- * services, optionally invalidating `ReactivityKeys` on writes.
- */
-export const makeProcedures = (
-  services: BackendServices,
-  reactivity: Option.Option<Reactivity.Reactivity> = Option.none()
-): BackendProcedures => {
-  const { connection, files, http, prompts, templates } = services
-  const { getJson, postJson } = http
-
+/** Builds optional `Reactivity` invalidation helpers shared across single- and multi-host handlers. */
+export const makeReactivity = (reactivity: Option.Option<Reactivity.Reactivity>) => {
   const invalidate = (keys: ReadonlyArray<string>): Effect.Effect<void> =>
     Option.match(reactivity, {
       onNone: () => Effect.void,
@@ -72,6 +63,21 @@ export const makeProcedures = (
         onNone: () => effect,
         onSome: (service) => service.mutation(keys, effect)
       })
+
+  return { invalidate, mutates }
+}
+
+/**
+ * Builds direct in-fiber procedure functions over one ComfyUI server's
+ * services, optionally invalidating `ReactivityKeys` on writes.
+ */
+export const makeProcedures = (
+  services: BackendServices,
+  reactivity: Option.Option<Reactivity.Reactivity> = Option.none()
+): BackendProcedures => {
+  const { connection, files, http, prompts, templates } = services
+  const { getJson, postJson } = http
+  const { invalidate, mutates } = makeReactivity(reactivity)
 
   const notifyRun = <E, R>(stream: Stream.Stream<RunEvent, E, R>): Stream.Stream<RunEvent, E, R> =>
     Option.isNone(reactivity)

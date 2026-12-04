@@ -72,28 +72,39 @@ export class Routing extends RpcMiddleware.Service<Routing, { readonly provides:
 
 const decodeBackendId = Schema.decodeUnknownOption(BackendId)
 
-// Bound echoed untrusted header values so an attacker cannot reflect megabytes
-// back in an error payload.
+// Bound untrusted header values so callers cannot reflect megabytes back in
+// `UnknownBackend` / `NoMatchingTags` error payloads or bloat routing keys.
 const maxEchoedBackendId = 128
+const maxTags = 32
+const maxTagLength = 64
+const maxAffinityLength = 256
 
-const echoBackendId = (raw: string): string => String.slice(0, maxEchoedBackendId)(raw)
+const boundHeaderValue = (raw: string, max: number): string => String.toWellFormed(String.slice(0, max)(raw))
+
+const echoBackendId = (raw: string): string => boundHeaderValue(raw, maxEchoedBackendId)
 
 const parseTags = (headers: Headers.Headers): ReadonlyArray<string> =>
   Option.match(Headers.get(headers, tagsHeader), {
     onNone: () => [],
     onSome: (raw) =>
-      Array.dedupe(
-        Array.filter(
-          Array.map(String.split(raw, ","), (part) => String.trim(part)),
-          (part) => !String.isEmpty(part)
-        )
+      Array.take(
+        Array.dedupe(
+          Array.map(
+            Array.filter(
+              Array.map(String.split(raw, ","), (part) => String.trim(part)),
+              (part) => !String.isEmpty(part)
+            ),
+            (part) => boundHeaderValue(part, maxTagLength)
+          )
+        ),
+        maxTags
       )
   })
 
 const parseAffinity = (headers: Headers.Headers): Option.Option<string> =>
   Option.flatMap(Headers.get(headers, affinityHeader), (raw) => {
     const trimmed = String.trim(raw)
-    return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed)
+    return String.isEmpty(trimmed) ? Option.none() : Option.some(boundHeaderValue(trimmed, maxAffinityLength))
   })
 
 const resolveBackend = Effect.fnUntraced(function* (

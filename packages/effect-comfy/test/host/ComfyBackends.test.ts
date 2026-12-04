@@ -239,4 +239,38 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       assert.strictEqual(stats.system.os, "posix")
     }).pipe(Effect.scoped)
   )
+
+  it.effect("reserveWith releases every slot when select is called multiple times", () =>
+    Effect.gen(function* () {
+      const dummyUrl = new URL("http://127.0.0.1:8188")
+      const poolCtx = yield* Layer.build(
+        ComfyBackends.layer({
+          "gpu-0": { connection: { baseUrl: dummyUrl } },
+          "gpu-1": { connection: { baseUrl: dummyUrl } }
+        })
+      )
+      const backends = Context.get(poolCtx, ComfyBackends.ComfyBackends)
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const pair = yield* backends.reserveWith((select) =>
+            Effect.gen(function* () {
+              const first = yield* select()
+              const second = yield* select()
+              return [first, second] as const
+            })
+          )
+          assert.notStrictEqual(pair[0], pair[1])
+          const during = yield* backends.snapshots
+          assert.strictEqual(
+            Array.reduce(during, 0, (acc, s) => acc + s.inFlight),
+            2
+          )
+        })
+      )
+
+      const after = yield* backends.snapshots
+      assert.isTrue(Array.every(after, (s) => s.inFlight === 0))
+    }).pipe(Effect.scoped)
+  )
 })

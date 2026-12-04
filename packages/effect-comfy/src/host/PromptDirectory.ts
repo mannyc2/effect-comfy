@@ -71,6 +71,11 @@ export class PromptDirectory extends Context.Service<
      * `PromptValidationError` or `TemplateInvalid`).
      */
     readonly release: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
+    /**
+     * Removes ownership of `promptId` when still owned by `backendId`,
+     * regardless of `uncertain` (used when `backendId` is no longer in the pool).
+     */
+    readonly evict: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
     /** Records which backend holds an uploaded or generated `ImageRef`. */
     readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
     /** Looks up which backend holds an `ImageRef`, if known and unexpired. */
@@ -141,18 +146,27 @@ const makeBoundedTxMap = <K, V>(capacity: number, ttlNanos: bigint) =>
         )
       )
 
-    const compactOrderTx = Effect.gen(function* () {
-      const orderSize = yield* TxQueue.size(order)
-      if (orderSize <= capacity * 2) {
-        return
-      }
-      yield* TxQueue.clear(order)
-      const live = Array.sort(yield* TxHashMap.entries(map), bySeqOrder<K, V>())
-      yield* TxQueue.offerAll(
-        order,
-        Array.map(live, ([key, entry]) => ({ key, seq: entry.seq }))
-      )
-    })
+    const compactOrderTx = (nowNanos: bigint) =>
+      Effect.gen(function* () {
+        const orderSize = yield* TxQueue.size(order)
+        if (orderSize <= capacity * 2) {
+          return
+        }
+        yield* TxQueue.clear(order)
+        const entries = yield* TxHashMap.entries(map)
+        const live: Array<readonly [K, TimedEntry<V>]> = []
+        for (const entry of entries) {
+          if (entry[1].expiresAtNanos <= nowNanos) {
+            yield* TxHashMap.remove(map, entry[0])
+          } else {
+            live.push(entry)
+          }
+        }
+        yield* TxQueue.offerAll(
+          order,
+          Array.map(Array.sort(live, bySeqOrder<K, V>()), ([key, entry]) => ({ key, seq: entry.seq }))
+        )
+      })
 
     const evictTx = (nowNanos: bigint): Effect.Effect<void> =>
       Effect.gen(function* () {
@@ -169,7 +183,7 @@ const makeBoundedTxMap = <K, V>(capacity: number, ttlNanos: bigint) =>
             yield* TxHashMap.remove(map, oldest.value.key)
           }
         }
-        yield* compactOrderTx
+        yield* compactOrderTx(nowNanos)
       })
 
     const setTx = (key: K, value: V, nowNanos: bigint): Effect.Effect<void> =>
@@ -238,6 +252,9 @@ export const layerMemory = (options?: MemoryOptions): Layer.Layer<PromptDirector
       const release = (promptId: PromptId, backendId: BackendId): Effect.Effect<void> =>
         Effect.tx(prompts.removeIfTx(promptId, (owner) => owner.backendId === backendId && owner.uncertain))
 
+      const evict = (promptId: PromptId, backendId: BackendId): Effect.Effect<void> =>
+        Effect.tx(prompts.removeIfTx(promptId, (owner) => owner.backendId === backendId))
+
       const recordArtifact = (ref: ImageRef, backendId: BackendId): Effect.Effect<void> =>
         Effect.tx(
           Effect.flatMap(Clock.monotonicTimeNanos, (nowNanos) => artifacts.setTx(artifactKey(ref), backendId, nowNanos))
@@ -251,6 +268,7 @@ export const layerMemory = (options?: MemoryOptions): Layer.Layer<PromptDirector
         get,
         set,
         release,
+        evict,
         recordArtifact,
         locateArtifact
       })

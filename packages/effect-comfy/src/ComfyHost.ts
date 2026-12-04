@@ -167,34 +167,15 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             if (Result.isFailure(ref)) {
               return ref.failure
             }
-            return yield* files.image(ref.success).pipe(
-              Effect.map((bytes) => HostCommon.imageSuccessResponse(bytes, ref.success.filename)),
-              Effect.catchTag("ComfyRequestError", (error) => Effect.succeed(HostCommon.imageErrorResponse(error)))
-            )
+            return yield* HostCommon.respondImage(files.image(ref.success), ref.success.filename)
           })
         )
       )
 
-      const livePreviews = HttpRouter.add(
-        "GET",
-        HostCommon.routePrefix(options.previewsPath ?? "/previews", ":promptId"),
-        withAuth(() =>
-          Effect.gen(function* () {
-            const parsed = yield* Effect.option(HttpRouter.schemaPathParams(HostCommon.PreviewPathParams))
-            if (Option.isNone(parsed)) {
-              return HostCommon.textError("Not found", "NotFound")
-            }
-            return HostCommon.previewResponse(yield* previews.get(parsed.value.promptId))
-          })
-        )
+      const livePreviews = HostCommon.previewsRoute(options.previewsPath, withAuth, (promptId) =>
+        previews.get(promptId)
       )
 
       return Layer.mergeAll(rpc, images, livePreviews)
     })
-  ).pipe(
-    Layer.provide([
-      Previews.layer,
-      Files.layer.pipe(Layer.provide(ComfyHttp.layer), Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
-      Digest.layerWebCrypto
-    ])
-  )
+  ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), Digest.layerWebCrypto]))
