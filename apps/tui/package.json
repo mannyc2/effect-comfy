@@ -1,0 +1,20 @@
+{
+  "name": "@effect-comfy/tui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Effect UI OpenTUI terminal monitor spike sharing ConsoleMonitorLogic",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "build": "rm -rf dist && tsc -b tsconfig.json"
+  },
+  "dependencies": {
+    "@effect-comfy/console-data": "workspace:*",
+    "@effect/platform-node": "4.2.0",
+    "@effect/ui-opentui": "4.2.0",
+    "@opentui/core": "^0.9.9",
+    "effect": "4.2.0",
+    "effect-comfy": "workspace:*"
+  }
+}

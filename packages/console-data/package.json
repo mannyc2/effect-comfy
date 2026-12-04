@@ -1,0 +1,28 @@
+{
+  "name": "@effect-comfy/console-data",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Host-agnostic Effect UI queries, commands, and component logic shared across web, terminal (OpenTUI), and native apps",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@effect-comfy/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@effect-comfy/source": "./src/testing/index.ts",
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -b tsconfig.json"
+  },
+  "dependencies": {
+    "effect": "4.2.0",
+    "effect-comfy": "workspace:*"
+  }
+}
