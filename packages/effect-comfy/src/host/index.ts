@@ -1,8 +1,10 @@
 /**
  * Multi-GPU / multi-backend hosting for `effect-comfy`: isolated backend pools
- * (`ComfyBackends`), at-most-once prompt ownership (`PromptDirectory`), typed
- * host routing middleware (`HostGuards`), the multi-backend host (`MultiHost`),
- * and typed + location-transparent remote clients (`ClusterClient`).
+ * and health monitors (`ComfyBackends`), pluggable routing strategies
+ * (`ComfyRouter`), at-most-once prompt ownership (`PromptDirectory`), typed
+ * host routing middleware (`HostGuards`), observability hooks
+ * (`HostObservability`), the multi-backend host (`MultiHost`), and typed +
+ * location-transparent remote clients (`ClusterClient`).
  *
  * @since 0.0.3
  */
@@ -20,12 +22,22 @@ export * as ComfyBackends from "./ComfyBackends.ts"
 /**
  * @since 0.0.3
  */
+export * as ComfyRouter from "./ComfyRouter.ts"
+
+/**
+ * @since 0.0.3
+ */
 export * as HostError from "./HostError.ts"
 
 /**
  * @since 0.0.3
  */
 export * as HostGuards from "./HostGuards.ts"
+
+/**
+ * @since 0.0.3
+ */
+export * as HostObservability from "./HostObservability.ts"
 
 /**
  * @since 0.0.3

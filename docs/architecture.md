@@ -260,10 +260,21 @@ keeping single-backend `ComfyHost` in root `effect-comfy` unchanged:
 
 - `ComfyBackends` builds one `Layer.fresh` bundle per validated `BackendId` inside a `LayerMap` (isolating
   each backend's `ComfyConnection`, `clientId`, WebSocket, and `specCache` while sharing platform services
-  and a bounded live preview store) and tracks snapshots, draining, and `inFlight` slots via `TxSubscriptionRef`.
+  and a bounded live preview store), runs per-backend `FiberMap` monitors combining live WebSocket `Status`
+  events with jittered `GET /queue` and `GET /system_stats` probes, and tracks health, circuit state,
+  draining, and `inFlight` slots via `TxSubscriptionRef`.
+- `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
+  optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerPinned`, or custom),
+  composing atomically inside `Effect.tx` via `ComfyBackends.reserveWithPlan`.
+- Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
+  layer) classifies only infrastructure/transient failures (ignoring user workflow errors) and pairs with
+  `ExecutionPlan` (`Effect.withExecutionPlan` / `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`)
+  for safe read failover and strictly pre-dispatch write failover (never failing over after an
+  outcome-unknown `POST /prompt` failure). `HostObservability.HostHooks` observes health transitions, route
+  decisions, and failovers via `Effect.serviceOption`.
 - `PromptDirectory` tracks `PromptId -> BackendId` and artifact affinity in bounded TTL STM maps (`TxHashMap`
-  - `TxQueue`), composing inside `Effect.tx` with `ComfyBackends.reserveWith` and a per-`promptId` queueing
-    gate so retries and concurrent duplicates execute at most once across the fleet.
+  - `TxQueue`), composing inside `Effect.tx` with `ComfyBackends.reserveWithPlan` and a per-`promptId`
+    queueing gate so retries and concurrent duplicates execute at most once across the fleet.
 - `MultiHostRpcs` adds `HostGuards.Routing` middleware inside `BearerToken` and `HideDefects`, carrying typed
   `HostError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`, `RateLimited`) on the wire.
   `ClusterClient.layerRemote` exposes that full union for `Effect.catchTag`, while
