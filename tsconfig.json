@@ -2,7 +2,11 @@
   "files": [],
   "references": [
     { "path": "packages/effect-comfy" },
+    { "path": "packages/console-data" },
     { "path": "apps/cli" },
+    { "path": "apps/console" },
+    { "path": "apps/tui" },
+    { "path": "apps/native" },
     { "path": "examples" },
     { "path": "tsconfig.tests.json" }
   ]

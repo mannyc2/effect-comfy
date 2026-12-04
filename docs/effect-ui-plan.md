@@ -1,19 +1,19 @@
 # Plan: building effect-comfy's apps with Effect UI
 
-Status: plan, nothing built yet. Read with [architecture.md](architecture.md), which defines the
-RPC contract (`ComfyRpcs`) this plan builds on.
+Status: **multi-host spike built and passing** (Web/SSR + OpenTUI + Native Fabric sharing one
+`ConsoleMonitorLogic` in `packages/console-data`). Read with [architecture.md](architecture.md),
+which defines the RPC contract (`ComfyRpcs`) this builds on.
 
-Sources: the `Effect-TS/ui` repository at commit `1b89db4` (November 29, 2026): its `README.md`,
-`LLMS.md` guide, `packages/ui/src/Query.ts`, `Command.ts`, `UiAtom.ts`, `html/HtmlServerHttp.ts`,
-the `ui-opentui` README, and the `domains`, `routing` and `snake-tui` examples. Nothing was
-installed or run; every API below is as the source declares it, not as tested here.
+Sources: built-in `effect/ui*` modules shipped in `effect@4.2.0` plus npm `@effect/ui-opentui@4.2.0`
+and `@effect/ui-native@4.2.0`, verified against TypeScript 7 (`tsc -b`), `oxlint --type-aware`, and
+Vitest across Node 22/24.
 
 ## What Effect UI gives us
 
 - **Components** are Elm Architecture programs: a `Schema` for props, Model, messages and events,
   and pure `init`, `update` and `view`. Side effects are `Command`s and `Subscription`s that the
   runtime runs. Services come from `Layer`s.
-- **Data** comes from `Query`, in `@effect/ui` itself, with a cache keyed by args:
+- **Data** comes from `Query`, in `effect/ui` itself, with a cache keyed by args:
   - `Query.Service` declares `args`, `success` and `error` schemas plus `staleTime`, and gets its
     fetcher from `toLayer`. Components list the queries they show by name and read results as
     `AsyncResult` (from `effect/reactivity`), never copying them into the Model.
@@ -25,47 +25,60 @@ installed or run; every API below is as the source declares it, not as tested he
     message per element to the component that issued them. A run is owned by the component
     instance that issued it and ends when that instance unmounts.
   - Queries and Commands also speak Effect's `Reactivity` keys (`reactivityKeys`,
-    `Reactivity.mutation`), the same keys `AtomRpc` uses. `UiAtom.share` (added the day these notes
-    were written) reads and writes an effect `Atom` as shared state.
-- **Hosts:** `@effect/ui/html` renders to the DOM, to server HTML (`HtmlServerHttp.layerHttp`
-  serves pages through `HttpRouter`, with hydration and prerendering through a Vite plugin) and to
-  an in-memory test host. `@effect/ui-opentui` renders to a terminal (Bun 1.3.14+, or Node 26.4+
-  with `--experimental-ffi`). `@effect/ui-native` renders React Native views.
-- **Views are per host.** A web component draws with `h.div`, a terminal component with OpenTUI's
-  `box` and `text`. What the `snake-tui` example shares with the web `snake` is its domain modules,
-  not its components. So web and terminal apps share schemas, queries, commands and pure logic,
-  and each has its own views.
-- **Tests:** `Story`, `Scene` and `Play` harnesses run in Vitest with `@effect/vitest`, and
-  queries and commands are faked by name (`s.resolve(...)`, `loaded("name", value)`).
+    `Reactivity.mutation`), the same keys `AtomRpc` uses. Any app or test running a query with
+    `reactivityKeys` must provide `Reactivity.layer` alongside its query cache (`TestHost` and
+    `ssr` fail fast with `ReactivityMissing` otherwise). `UiAtom.share` reads and writes an effect
+    `Atom` as shared state.
+- **Hosts:** `effect/ui/html` renders to the DOM, to server HTML (`effect/ui/html/HtmlServerHttp`'s
+  `layerHttp` serves pages through `HttpRouter`, with hydration and prerendering through a Vite
+  plugin) and to an in-memory test host. `@effect/ui-opentui` renders to a terminal (Bun 1.3.14+,
+  or Node 26.4+ with `--experimental-ffi`; FFI-free `OpenTuiPlay` tests run on Node 22.19+).
+  `@effect/ui-native` renders Fabric native views without React for iOS, Android, and macOS
+  (`react-native-macos`, shipping `macos/*.mm` and `EffectUINative.podspec`).
+- **One shared UI logic, thin per-host views.** `Component.define(...).logic(...)` separates model,
+  intent messages, queries, commands, restore rules, and `Head.title` into a host-agnostic module
+  with zero host imports (enforced by `.oxlintrc.json` on `packages/console-data/src/**`). Each host
+  supplies only a view and host-only gestures/commands (`Html.component(Logic)`,
+  `OpenTui.component(Logic, { message })`, `Native.component(Logic)`).
+- **Tests:** `Story`, `Scene`, `HtmlScene`, `ssr`, `OpenTuiPlay`, and `Play` + `TestDevice` run in
+  Vitest with `@effect/vitest`, and queries and commands are faked by name (`s.resolve(...)`,
+  `loaded("name", value)`, `SystemStats.toLayer(...)`).
 - **DevTools:** a message log with time travel, and an MCP server so an agent can inspect a
   running app (and, if allowed, send it messages).
-- **Packaging:** MIT licensed. All packages are `0.0.0` and not on npm; installs come from
-  pkg.pr.new snapshot URLs pinned to a commit. Peer dependency `effect ^4.1.4`, so our pinned
-  4.2.0 fits. Every export is `@stability experimental`. It needs `strict` and
-  `exactOptionalPropertyTypes`, which our `tsconfig.base.json` already sets.
-- **No RPC integration yet.** Nothing in the repository imports `effect/rpc`; the launch article
-  lists RPC as planned. The `domains` example calls an `HttpApi` through a service with two layers
-  (sample data or HTTP), which is the pattern we follow with `ComfyClient`.
+- **Packaging:** MIT licensed. Core UI (`effect/ui`, `effect/ui/html`, `effect/ui/testing`,
+  `effect/ui/html/testing`, `effect/ui/kit`) ships inside `effect@4.2.0`; host adapters
+  `@effect/ui-opentui@4.2.0` and `@effect/ui-native@4.2.0` are published on npm with no
+  `pkg.pr.new` snapshots or root `overrides`. It needs `strict` and `exactOptionalPropertyTypes`,
+  which our `tsconfig.base.json` already sets.
+- **No RPC integration yet.** Nothing in the UI package imports `effect/rpc`. Every query and
+  command calls `ComfyClient`, so the provided layer selects direct ComfyUI (`ComfyClient.layer` /
+  `layerFromConnection`) vs remote host (`ComfyClient.layerRemote`).
 
 ## Apps we would build
 
-1. **ComfyUI console (web).** A browser app for running and watching ComfyUI work, not a node
-   graph editor (ComfyUI already has one). Pages:
+1. **ComfyUI console (web, `apps/console`).** A browser app for running and watching ComfyUI work,
+   not a node graph editor (ComfyUI already has one). Pages:
    - **Queue:** running prompt with node progress and live previews, pending prompts, interrupt
      and cancel.
    - **History:** a gallery of finished prompts and their output images.
    - **Run:** load a saved workflow (API format), edit the inputs worth changing (seed, prompt
      text, model, size) in a form built from `/object_info`, and queue it.
    - **System:** GPU memory, versions, models and embeddings.
-2. **Host.** One server process that serves the console's pages (server-rendered, then hydrated)
-   and the RPC contract over WebSocket at `/rpc`, proxies output images, and adds auth in front of
-   ComfyUI. Both `HtmlServerHttp.layerHttp` and `RpcServer.layerHttp` add routes to the same
-   `HttpRouter`, so the host is one `Layer.mergeAll` of the two.
-3. **Terminal app (OpenTUI).** Live queue, progress bars, run a workflow file, interrupt. It talks
-   to ComfyUI directly or to a host. It reuses the console's queries and commands with its own
-   views. It does not replace the scriptable CLI from `RpcCli`, which prints JSON.
+2. **Host (`apps/console/src/server.ts`).** One server process that serves the console's pages
+   (server-rendered, then hydrated) and `ComfyHost` (`/rpc` WebSocket, `/images/:filename`,
+   `/previews/:promptId`) behind one shared bearer/cookie token. Both `HtmlServerHttp.layerHttp`
+   and `ComfyHost.layer` add routes to the same `HttpRouter`, so the host is one
+   `Layer.mergeAll(ComfyHost.layer(options), layerPages)` sharing one `ComfyConnection`.
+3. **Terminal app (OpenTUI, `apps/tui`).** Live queue, progress bars, system stats, interrupt and
+   cancel via keyboard shortcuts (`1`/`2`, `i`, `x`, `c`, `q`), talking to ComfyUI directly or to
+   a `ComfyHost`. Shares `ConsoleMonitorLogic` from `packages/console-data`. It does not replace
+   the scriptable CLI from `RpcCli`, which prints JSON.
+4. **Native app (Fabric / macOS / iOS / Android, `apps/native`).** Native Fabric views without
+   React (`@effect/ui-native`, targeting `react-native-macos`, iOS, and Android) sharing the exact
+   same `ConsoleMonitorLogic` from `packages/console-data` and connecting to `ComfyHost` over
+   WebSocket.
 
-Not planned: a React Native app, and a node graph editor.
+Not planned: a node graph editor.
 
 ## How components reach the contract
 
@@ -205,16 +218,36 @@ export class SystemStats extends RpcQuery.query<SystemStats>()(ComfyRpcs.GetSyst
 }
 ```
 
-`streamQuery` and `command` follow the same shape. Unknowns that the spike has to answer:
+`streamQuery` and `command` follow the same shape. Answers from the spike:
 
-- Whether `Query.Service`'s type parameters (`NoServices` constraints, `NoInfer<Given<...>>`
-  options) accept schemas taken from an `Rpc` generically, without casts.
-- How to map a procedure with no payload (`Schema.Void`) to a query with no args.
-- Whether error schemas with tagged errors round-trip through hydration.
+- **Generic `Rpc` → `Query.Service` helper:** `Query.Service` enforces `Service.NoServices` on
+  `args`/`success`/`error` and `NoInfer<Given<"args", Args, {}>>`, while `Rpc.Any` erases schemas
+  to `Schema.Top` and uses `Schema.Void` for no-payload RPCs (`GetSystemStats`, `QueueStatus`),
+  which does not match `Query.Service`'s omitted-args `{}` contract without casts. Writing
+  `SystemStats`, `LiveQueue`, `PromptProgress`, `InterruptPrompt`, `CancelQueued`, and `ClearQueue`
+  by hand takes ~10–15 lines each with zero casts and directly plugs in `QueueState.fromStream`,
+  `PromptState.fold`, and optimistic patches. Keep them hand-written until 3+ identical unary
+  queries appear or Effect UI ships official RPC integration.
+- **Hydration of tagged error schemas:** Verified with `ssr` in
+  `apps/console/test/ConsoleMonitor.scene.test.ts` — `ComfySchema.SystemStats`,
+  `QueueState.QueueState`, and `ComfyError.ComfyRequestError` (a `Schema.TaggedError` carrying a
+  nested tagged union `reason`) all round-trip cleanly through `HtmlServer.renderToHtml` and
+  `HtmlHydrate`.
+- **One `HttpRouter` for SSR + `ComfyHost`:** Verified in `apps/console/test/server.test.ts` —
+  `layerServer` mounts `ComfyHost.layer(options)` and the SSR pages on one `HttpRouter` sharing one
+  `ComfyConnection` and one `Reactivity.layer`, serving SSR HTML at `/` and `/system`, 404 on
+  unknown routes, auth-gated `/images/:filename` (Bearer or cookie), and `/rpc` WebSocket from one
+  server.
+- **Lint overrides & Node 22 compatibility:** Zero `.oxlintrc.json` relaxations and zero new
+  suppressions were needed (browser hydration exports `layerHydrate` as a `Layer` without touching
+  `document`/`JSON.parse` at module load). Keeping `apps/native/src/main.ts` (`NativeApp.register`)
+  separate from `apps/native/src/NativeMonitor.ts` (`Native.component` +
+  `@effect/ui-native/kit/Pressable`) lets Web, OpenTUI (`OpenTuiPlay`), and Native (`Play` +
+  `TestDevice`) tests all run in plain Node 22.19+ without FFI or Flow transforms.
 
-Decision: **write the first queries by hand, and add the helper once three of them look the same**
-(the repo's "when a pattern shows up twice" rule, applied to boilerplate). The helper stays small
-on purpose: if Effect UI ships its own RPC integration, we delete it.
+Decision: **keep queries and commands hand-written in `packages/console-data`**, and share UI
+behavior across hosts via `Component.define(...).logic(...)`. If Effect UI ships an official RPC
+integration later, only `queries.ts` and `commands.ts` change.
 
 Prior art: Alchemy's `@alchemy.run/domain/EffectUI` already derives one `Command.Service` per
 command, one query per query and one `Query.StreamService` per view from an API definition, with
@@ -283,20 +316,22 @@ frontend too.
 ## Milestones
 
 1. **Done:** contract, handlers, derived CLI and MCP (PR #2).
-2. **Client and contract, mostly done:** real `ComfyClient.layer` and `layerRemote`; the full
-   procedure list; `WatchPrompt`, `QueueStatus`, `Run`; tested against a fake ComfyUI. Left: the
-   `PromptState` and `QueueState` reducers and reactivity keys, which the console needs first.
-3. **Host, mostly done:** `RpcServer` over WebSocket at `/rpc` with the bearer token, run by
-   `comfy serve` (Node or Bun). Left: the image and preview routes (browsers cannot send the
-   token header on `<img>`; `GetImage` works over RPC meanwhile). Still no Effect UI.
-4. **Spike (needs your yes to install snapshots):** `apps/console` with the System page and a live
-   queue. Answers: helper typing, hydration of our schemas, one `HttpRouter` for pages and RPC,
-   lint override shape. Outcome: go or no-go for Effect UI, and helper or hand-written queries.
-5. **Console v1:** Queue, History, Run (with the `/object_info` form) and System pages, with Story
-   and Scene tests.
-6. **Terminal app:** queue, progress, run a workflow file, interrupt, on `console-data`.
-7. **After npm release:** switch to npm versions, make the apps part of the gate, decide how to
-   ship the console and host.
+2. **Done:** real `ComfyClient.layer` and `layerRemote`; full procedure list (`Events`,
+   `WatchPrompt`, `QueueStatus`, `Run`); `PromptState` and `QueueState` reducers; `Reactivity`
+   invalidation keys on writes.
+3. **Done:** `ComfyHost` serving `/rpc` WebSocket, auth-gated `/images/:filename` and
+   `/previews/:promptId` (Bearer + cookie), and configurable `serialization`.
+4. **Done (spike):** `packages/console-data` (`ConsoleMonitorLogic`, `SystemStats`, `LiveQueue`,
+   `PromptProgress`, `InterruptPrompt`, `CancelQueued`, `ClearQueue`) shared across `apps/console`
+   (Web + SSR + hydration + `ComfyHost` on one `HttpRouter`), `apps/tui` (OpenTUI terminal monitor),
+   and `apps/native` (Fabric native monitor for macOS / iOS / Android without React). Outcome:
+   **go** for Effect UI with shared `Component.define(...).logic(...)` and hand-written queries.
+5. **Console v1:** Queue (with live previews via `/previews/:promptId`), History (via
+   `/images/:filename` + `Query.InfiniteService`), Run (workflow/template form), and System pages.
+6. **Terminal & Native v1:** expand shared logic (workflow running, prompt progress, history) so
+   `apps/tui` and `apps/native` inherit features automatically from `packages/console-data`.
+7. **Packaging & distribution:** unify the CLI, OpenTUI monitor, and embedded console UI into a
+   single `comfy` binary distribution (GitHub Releases, Homebrew, PyPI/`uv`, npm).
 
 ## Open questions
 

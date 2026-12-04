@@ -1,0 +1,18 @@
+{
+  "name": "@effect-comfy/native",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Effect UI native (macOS / iOS / Android via Fabric) monitor spike sharing ConsoleMonitorLogic",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "build": "rm -rf dist && tsc -b tsconfig.json"
+  },
+  "dependencies": {
+    "@effect-comfy/console-data": "workspace:*",
+    "@effect/ui-native": "4.2.0",
+    "effect": "4.2.0",
+    "effect-comfy": "workspace:*"
+  }
+}

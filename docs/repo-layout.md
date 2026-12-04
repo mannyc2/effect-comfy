@@ -114,13 +114,14 @@ packages/
     test/                 mirrors src/ (test/workflow/, test/graph/, ...)
       recorded/           the library and FakeComfy against recordings of a real ComfyUI
       fixtures/comfyui/   those recordings, one folder per ComfyUI version
-  console-data/           private: Effect UI queries, commands, PromptState (effect-ui-plan.md)
+  console-data/           private: host-agnostic Effect UI queries, commands, and shared component logic (effect-ui-plan.md)
 
 apps/                     composition roots: wire layers to a platform and run
   cli/                    npm "effect-comfy-cli", bin "comfy" (run, mcp, serve); the one
                           published app; depends on @effect/platform-node or -bun
-  console/                private: web console and its server entry
-  tui/                    private: OpenTUI terminal app
+  console/                private: Effect UI web console (SSR + hydration + ComfyHost on one HttpRouter)
+  tui/                    private: Effect UI OpenTUI terminal monitor sharing ConsoleMonitorLogic
+  native/                 private: Effect UI native Fabric monitor (macOS / iOS / Android) sharing ConsoleMonitorLogic
 ```
 
 Why this shape:
@@ -259,6 +260,10 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
   the `./cli` entry in `exports`.
+- **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
+  All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
+  those four folders, remove their project references from `tsconfig.json` and
+  `tsconfig.tests.json`, and drop the `packages/console-data/src/**` override from `.oxlintrc.json`.
 
 ## Trade-offs
 

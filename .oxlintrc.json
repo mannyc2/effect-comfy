@@ -251,6 +251,37 @@
       }
     },
     {
+      "files": ["packages/console-data/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; console-data does not depend on it."
+              },
+              {
+                "group": [
+                  "effect/ui/html",
+                  "effect/ui/html/*",
+                  "@effect/ui-opentui",
+                  "@effect/ui-opentui/*",
+                  "@effect/ui-native",
+                  "@effect/ui-native/*"
+                ],
+                "message": "console-data is host-agnostic: keep HTML, OpenTUI, and Native imports in apps/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["apps/**"],
       "rules": {
         "no-restricted-imports": [
