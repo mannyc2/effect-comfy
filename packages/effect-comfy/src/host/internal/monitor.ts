@@ -56,7 +56,7 @@ export interface MonitorConfig {
   readonly jitter: boolean
   readonly initialProbe: boolean
   readonly eagerIds: HashSet.HashSet<BackendId>
-  readonly probeCapabilities?: boolean | undefined
+  readonly probeCapabilities: boolean
 }
 
 /** Options for `MonitorHost.onCircuitState`. */
@@ -73,8 +73,8 @@ export interface MonitorHost {
   readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess) => Effect.Effect<void>
   readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
   readonly onCircuitState: (id: BackendId, state: CircuitState, options?: CircuitStateOptions) => Effect.Effect<void>
-  readonly onCapabilities?: (id: BackendId, nodeClasses: ReadonlyArray<string>) => Effect.Effect<void>
-  readonly hasCapabilities?: (id: BackendId) => Effect.Effect<boolean>
+  readonly onCapabilities: (id: BackendId, nodeClasses: ReadonlyArray<string>) => Effect.Effect<void>
+  readonly hasCapabilities: (id: BackendId) => Effect.Effect<boolean>
 }
 
 const summarizeStats = (queue: Queue, stats: SystemStats, observedAt: DateTime.Utc): ProbeSuccess => {
@@ -114,7 +114,7 @@ export const probeBackend = (
   host: MonitorHost,
   timeout: Duration.Duration,
   id: BackendId,
-  probeCapabilities = false
+  probeCapabilities: boolean
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const breaker = yield* host.getBreaker
@@ -138,11 +138,7 @@ export const probeBackend = (
       const [queue, stats] = result.success
       const now = yield* DateTime.now
       yield* host.onProbeSuccess(id, summarizeStats(queue, stats, now))
-      const needCaps =
-        probeCapabilities &&
-        host.onCapabilities !== undefined &&
-        (host.hasCapabilities === undefined || !(yield* host.hasCapabilities(id)))
-      if (needCaps && host.onCapabilities !== undefined) {
+      if (probeCapabilities && !(yield* host.hasCapabilities(id))) {
         const capTimeout = Duration.max(timeout, minCapabilityTimeout)
         const info = yield* Effect.scoped(
           Effect.flatMap(host.get(id), (handle) => handle.procedures.GetObjectInfo({}))
@@ -181,7 +177,7 @@ export const startBackendMonitor = (
     const baseSchedule = Schedule.spaced(config.healthCheckInterval)
     const schedule = config.jitter ? Schedule.jittered(baseSchedule) : baseSchedule
     const runNow = config.initialProbe || eager
-    const one = probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities ?? false)
+    const one = probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities)
     const loop = runNow ? Effect.repeat(one, schedule) : Effect.schedule(one, schedule)
     return FiberMap.run(probeFibers, id, Effect.asVoid(loop)).pipe(Effect.asVoid)
   }

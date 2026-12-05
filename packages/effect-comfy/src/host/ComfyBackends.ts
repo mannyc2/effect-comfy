@@ -73,6 +73,7 @@ import { HostHooks, runHook } from "./internal/hooks.ts"
 import {
   type CircuitStateOptions,
   type MonitorConfig,
+  type MonitorHost,
   type ProbeSuccess,
   probeBackend,
   startBackendMonitor,
@@ -1013,7 +1014,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
       })
     )
 
-  const monitorHost = {
+  const monitorHost: MonitorHost = {
     get,
     getBreaker: Ref.get(breakerRef),
     circuitKeyAndEpoch,
@@ -1029,7 +1030,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
       if (!(yield* has(id))) {
         return yield* new UnknownBackend({ backendId: id })
       }
-      yield* probeBackend(monitorHost, monitorConfig.healthCheckTimeout, id, monitorConfig.probeCapabilities ?? false)
+      yield* probeBackend(monitorHost, monitorConfig.healthCheckTimeout, id, monitorConfig.probeCapabilities)
       return yield* snapshot(id)
     })
 
@@ -1174,7 +1175,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
     jitter: options?.jitter ?? true,
     initialProbe: options?.initialProbe ?? false,
     eagerIds,
-    probeCapabilities: options?.probeCapabilities
+    probeCapabilities: options?.probeCapabilities ?? false
   }
   const pool = yield* buildPool(
     Array.map(validated, (item) => [item.id, item.record] as const),
@@ -1451,7 +1452,8 @@ export const layerFromConnection = (
         healthCheckTimeout,
         jitter: options?.jitter ?? true,
         initialProbe: options?.initialProbe ?? false,
-        eagerIds: HashSet.empty()
+        eagerIds: HashSet.empty(),
+        probeCapabilities: false
       }
       const pool = yield* buildPool(
         [[id, record]],
