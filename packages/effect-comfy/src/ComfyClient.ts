@@ -165,6 +165,16 @@ export const backendHeader = "x-comfy-backend"
  */
 export const tagsHeader = "x-comfy-tags"
 
+/**
+ * RPC header carrying an optional model/checkpoint affinity key for
+ * consistent-hashing routers (`ComfyRouter.layerConsistentHash`) on a
+ * multi-backend host.
+ *
+ * @since 0.0.3
+ * @category constants
+ */
+export const affinityHeader = "x-comfy-affinity"
+
 const addRpcHeaders = <A, E, R>(
   self: Effect.Effect<A, E, R> | Stream.Stream<A, E, R>,
   headers: Headers.Input
@@ -241,6 +251,37 @@ export const withTags: {
   <A, E, R>(self: Stream.Stream<A, E, R>, tags: ReadonlyArray<string>): Stream.Stream<A, E, R>
 } = Function.dual(2, <A, E, R>(self: Effect.Effect<A, E, R> | Stream.Stream<A, E, R>, tags: ReadonlyArray<string>) =>
   addRpcHeaders(self, { [tagsHeader]: Array.join(tags, ",") })
+)
+
+/**
+ * Attaches `x-comfy-affinity` to every outgoing RPC call made inside `self`
+ * (either an `Effect` or a `Stream`), hinting consistent-hashing routers on a
+ * multi-backend host (`ComfyRouter.layerConsistentHash`) to prefer the same
+ * warm GPU for matching keys. Ignored by direct connections and single-backend
+ * `ComfyHost`.
+ *
+ * **Example** (Attaching a model affinity key to pooled RPC calls)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option } from "effect"
+ * import { Headers } from "effect/http"
+ * import { RpcClient } from "effect/rpc"
+ * import { ComfyClient } from "effect-comfy"
+ *
+ * const read = Effect.map(RpcClient.CurrentHeaders, (headers) => Headers.get(headers, ComfyClient.affinityHeader))
+ *
+ * Effect.runSync(read.pipe(ComfyClient.withAffinity("flux-dev"))) // => Option.some("flux-dev")
+ * ```
+ *
+ * @since 0.0.3
+ * @category headers
+ */
+export const withAffinity: {
+  (affinityKey: string): <A, E, R, Self extends Effect.Effect<A, E, R> | Stream.Stream<A, E, R>>(self: Self) => Self
+  <A, E, R>(self: Effect.Effect<A, E, R>, affinityKey: string): Effect.Effect<A, E, R>
+  <A, E, R>(self: Stream.Stream<A, E, R>, affinityKey: string): Stream.Stream<A, E, R>
+} = Function.dual(2, <A, E, R>(self: Effect.Effect<A, E, R> | Stream.Stream<A, E, R>, affinityKey: string) =>
+  addRpcHeaders(self, { [affinityHeader]: affinityKey })
 )
 
 /**

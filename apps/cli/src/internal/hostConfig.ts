@@ -2,19 +2,39 @@
  * Multi-backend host configuration schema (loaded via `Flag.FileSchema` from
  * TOML, YAML, or JSON) and layer assembly for `comfy serve`.
  */
-import { Duration, Effect, Layer, Match, Option, Record, type Redacted, Schema } from "effect"
+import {
+  Array,
+  Duration,
+  Effect,
+  type FileSystem,
+  Layer,
+  Match,
+  Option,
+  Path,
+  type PlatformError,
+  Record,
+  type Redacted,
+  Schema
+} from "effect"
 import { CliError } from "effect/cli"
 import type { HttpClient, HttpRouter } from "effect/http"
-import { CircuitBreaker } from "effect/persistence"
+import { CircuitBreaker, KeyValueStore, UserDirectories } from "effect/persistence"
 import type { Socket } from "effect/socket"
-import { ComfyBackends, ComfyRouter, HostSchema, MultiHost } from "effect-comfy/host"
+import {
+  ComfyBackends,
+  ComfyRouter,
+  HostObservability,
+  HostSchema,
+  MultiHost,
+  PromptDirectory
+} from "effect-comfy/host"
 import { HttpUrlFromString } from "./config.ts"
 
 const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
 /** Routing strategy selectable via `--routing` or config file. */
-export const RoutingStrategy = Schema.Literals(["least-loaded", "p2c", "round-robin"])
+export const RoutingStrategy = Schema.Literals(["least-loaded", "p2c", "round-robin", "consistent-hash"])
 
 /** @since 0.0.3 */
 export type RoutingStrategy = typeof RoutingStrategy.Type
@@ -47,11 +67,15 @@ export const HostFileConfig = Schema.Struct({
   backendRoutes: Schema.optional(Schema.Boolean),
   healthEndpoints: Schema.optional(Schema.Boolean),
   cluster: Schema.optional(Schema.Boolean),
+  metrics: Schema.optional(Schema.Boolean),
+  capabilityFilter: Schema.optional(Schema.Boolean),
+  promptDirectory: Schema.optional(Schema.NonEmptyString),
   healthCheckIntervalSeconds: Schema.optional(Schema.Union([PositiveFinite, Schema.Literal(false)])),
   healthCheckTimeoutSeconds: Schema.optional(PositiveFinite),
   unhealthyThreshold: Schema.optional(PositiveInt),
+  initialProbe: Schema.optional(Schema.Boolean),
   circuitBreaker: Schema.optional(Schema.Union([Schema.Boolean, CircuitBreakerFileConfig])),
-  backends: Schema.Record(HostSchema.BackendId, BackendFileEntry)
+  backends: Schema.optional(Schema.Record(HostSchema.BackendId, BackendFileEntry))
 })
 
 /** @since 0.0.3 */
@@ -79,6 +103,9 @@ export interface MultiServeOverrides {
   readonly healthEndpoints: Option.Option<boolean>
   readonly backendRoutes: Option.Option<boolean>
   readonly cluster: Option.Option<boolean>
+  readonly metrics: Option.Option<boolean>
+  readonly capabilityFilter: Option.Option<boolean>
+  readonly promptDirectory: Option.Option<string>
   readonly token: Redacted.Redacted
   readonly adminToken: Option.Option<Redacted.Redacted>
 }
@@ -88,6 +115,7 @@ const routerLayerOf = (strategy: RoutingStrategy): Layer.Layer<ComfyRouter.Comfy
     Match.when("least-loaded", () => ComfyRouter.layerLeastLoaded()),
     Match.when("p2c", () => ComfyRouter.layerLeastLoaded({ powerOfTwoChoices: true })),
     Match.when("round-robin", () => ComfyRouter.layerRoundRobin),
+    Match.when("consistent-hash", () => ComfyRouter.layerConsistentHash()),
     Match.exhaustive
   )
 
@@ -120,42 +148,42 @@ const breakerLayerOf = (
 export const buildMultiHostLayer = Effect.fnUntraced(function* (
   input: MultiServeOverrides
 ): Effect.fn.Return<
-  Layer.Layer<never, never, HttpRouter.HttpRouter | HttpClient.HttpClient | Socket.WebSocketConstructor>,
+  Layer.Layer<
+    never,
+    PlatformError.PlatformError,
+    HttpRouter.HttpRouter | HttpClient.HttpClient | Socket.WebSocketConstructor | FileSystem.FileSystem | Path.Path
+  >,
   InvalidHostConfig
 > {
   const file = Option.getOrUndefined(input.fileConfig)
-  const specs: Array<readonly [HostSchema.BackendId, ComfyBackends.BackendSpec]> = []
+  const merged = new Map<HostSchema.BackendId, ComfyBackends.BackendSpec>()
 
-  if (file !== undefined) {
-    for (const [rawId, entry] of Record.toEntries(file.backends)) {
-      const id = HostSchema.BackendId.make(rawId)
-      specs.push([
-        id,
-        {
-          connection: { baseUrl: entry.url, user: entry.user },
-          weight: entry.weight,
-          tags: entry.tags,
-          maxQueueDepth: entry.maxQueueDepth,
-          eagerConnect: entry.eagerConnect
-        }
-      ])
-    }
+  const fileEntries =
+    file?.backends === undefined
+      ? Array.empty<readonly [HostSchema.BackendId, typeof BackendFileEntry.Type]>()
+      : Record.toEntries(file.backends)
+  for (const [id, entry] of fileEntries) {
+    merged.set(id, {
+      connection: { baseUrl: entry.url, user: entry.user },
+      weight: entry.weight,
+      tags: entry.tags,
+      maxQueueDepth: entry.maxQueueDepth,
+      eagerConnect: entry.eagerConnect
+    })
   }
 
-  const cliEntries = Option.match(input.cliBackends, {
+  const overrideEntries: ReadonlyArray<readonly [HostSchema.BackendId, URL]> = Option.match(input.cliBackends, {
     onNone: () =>
-      file === undefined
+      Array.isReadonlyArrayEmpty(fileEntries)
         ? Option.match(input.envBackends, {
-            onNone: () => [] as ReadonlyArray<readonly [string, URL]>,
+            onNone: () => Array.empty<readonly [HostSchema.BackendId, URL]>(),
             onSome: (record) => Record.toEntries(record)
           })
-        : ([] as ReadonlyArray<readonly [string, URL]>),
+        : Array.empty<readonly [HostSchema.BackendId, URL]>(),
     onSome: (record) => Record.toEntries(record)
   })
 
-  const merged = new Map<HostSchema.BackendId, ComfyBackends.BackendSpec>(specs)
-  for (const [rawId, url] of cliEntries) {
-    const id = HostSchema.BackendId.make(rawId)
+  for (const [id, url] of overrideEntries) {
     const existing = merged.get(id)
     merged.set(
       id,
@@ -182,6 +210,9 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
   const healthEndpoints = Option.getOrElse(input.healthEndpoints, () => file?.healthEndpoints ?? true)
   const backendRoutesEnabled = Option.getOrElse(input.backendRoutes, () => file?.backendRoutes ?? true)
   const clusterEnabled = Option.getOrElse(input.cluster, () => file?.cluster ?? true)
+  const metricsEnabled = Option.getOrElse(input.metrics, () => file?.metrics ?? false)
+  const capabilityFilterEnabled = Option.getOrElse(input.capabilityFilter, () => file?.capabilityFilter ?? false)
+  const promptDir = Option.getOrElse(input.promptDirectory, () => file?.promptDirectory)
   const clusterOption: MultiHost.Options["cluster"] = !clusterEnabled
     ? false
     : Option.isSome(input.adminToken)
@@ -197,24 +228,59 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
           : Duration.seconds(file.healthCheckIntervalSeconds),
     healthCheckTimeout:
       file?.healthCheckTimeoutSeconds === undefined ? undefined : Duration.seconds(file.healthCheckTimeoutSeconds),
-    unhealthyThreshold: file?.unhealthyThreshold
+    unhealthyThreshold: file?.unhealthyThreshold,
+    initialProbe: file?.initialProbe,
+    probeCapabilities: capabilityFilterEnabled
   }
 
   const baseBackends = ComfyBackends.layer(backendRecord, poolOptions)
   const breaker = breakerLayerOf(input.circuitBreaker, file?.circuitBreaker)
-  const backendsLayer = Option.match(breaker, {
+  const backendsWithBreaker = Option.match(breaker, {
     onNone: () => baseBackends,
     onSome: (breakerLayer) => baseBackends.pipe(Layer.provideMerge(breakerLayer))
   })
+  const backendsLayer = metricsEnabled
+    ? backendsWithBreaker.pipe(Layer.provideMerge(HostObservability.layerMetrics))
+    : backendsWithBreaker
 
-  const hostLayer = MultiHost.layer({
+  const directoryLayer: Layer.Layer<
+    PromptDirectory.PromptDirectory,
+    PlatformError.PlatformError,
+    FileSystem.FileSystem | Path.Path
+  > =
+    promptDir === undefined
+      ? PromptDirectory.layerMemory()
+      : PromptDirectory.layerKeyValueStore().pipe(
+          Layer.provide(
+            promptDir === "auto"
+              ? Layer.unwrap(
+                  Effect.gen(function* () {
+                    const dirs = yield* UserDirectories.UserDirectories
+                    const path = yield* Path.Path
+                    const baseStateDir = yield* dirs.state("effect-comfy")
+                    return KeyValueStore.layerFileSystem(path.join(baseStateDir, "prompt-directory"))
+                  })
+                ).pipe(Layer.provide(UserDirectories.layer))
+              : KeyValueStore.layerFileSystem(promptDir)
+          )
+        )
+
+  const coreHost = MultiHost.layer({
     token: input.token,
     storage,
     userdataBackend,
     backendRoutes: backendRoutesEnabled ? "/backends" : false,
     healthEndpoints,
     cluster: clusterOption
-  }).pipe(Layer.provide([backendsLayer, routerLayerOf(routing)]))
+  })
 
-  return hostLayer
+  const baseRouter = routerLayerOf(routing)
+  const coreAndPrometheus = metricsEnabled ? Layer.merge(coreHost, HostObservability.layerPrometheus()) : coreHost
+  // Stage router above backendsLayer so ComfyBackends is constructed once and
+  // shared cleanly between MultiHost, layerPrometheus, and layerCapabilityFilter.
+  const withRouter = capabilityFilterEnabled
+    ? coreAndPrometheus.pipe(Layer.provide(ComfyRouter.layerCapabilityFilter({ base: baseRouter })))
+    : coreAndPrometheus.pipe(Layer.provide(baseRouter))
+
+  return withRouter.pipe(Layer.provide([backendsLayer, directoryLayer]))
 })

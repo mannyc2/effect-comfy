@@ -90,7 +90,6 @@ export const backends: Subcommand<
   | Config.ConfigError
   | MissingHostUrl
   | Schema.SchemaError
-  | RpcCli.DefinitionError
   | RpcCli.InvalidInput
   | RpcCli.ConfirmationRequired
   | RpcCli.ProcedureFailed,

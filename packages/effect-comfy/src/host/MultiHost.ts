@@ -11,15 +11,17 @@
  * - **Explicit targeting:** callers send `x-comfy-backend` (via
  *   `ComfyClient.withBackend`) or connect to `/backends/:backend/rpc`.
  * - **Pluggable pooled routing:** provide a `ComfyRouter` layer
- *   (`ComfyRouter.layerLeastLoaded`, `ComfyRouter.layerRoundRobin`, or custom);
- *   defaults to `ComfyRouter.layerLeastLoaded()`. Unscoped `QueuePrompt`,
- *   `Run`, and `RunTemplate` atomically check `PromptDirectory` (guaranteeing
- *   at-most-once `promptId` queueing across retries) and claim an `inFlight`
- *   slot on the chosen backend (preventing thundering-herd pile-ups).
- * - **Opt-in circuit breaking & safe failover:** provide
+ *   (`ComfyRouter.layerLeastLoaded`, `ComfyRouter.layerRoundRobin`,
+ *   `ComfyRouter.layerConsistentHash`, `ComfyRouter.layerCapabilityFilter`, or
+ *   custom); defaults to `ComfyRouter.layerLeastLoaded()`. Unscoped
+ *   `QueuePrompt`, `Run`, and `RunTemplate` atomically check `PromptDirectory`
+ *   (guaranteeing at-most-once `promptId` queueing across retries) and claim an
+ *   `inFlight` slot on the chosen backend (preventing thundering-herd pile-ups).
+ * - **Opt-in circuit breaking, rate limiting & safe failover:** provide
  *   `ComfyBackends.layerCircuitBreaker()` (or any `CircuitBreaker` layer) to
  *   guard backend calls with domain-aware classification and `ExecutionPlan`
- *   failover (reads on transient failures; writes strictly pre-dispatch only).
+ *   failover (reads on transient failures; writes strictly pre-dispatch only),
+ *   and `HostGuards.layerRateLimit(...)` to enforce bounded request rates.
  * - **Explicit scoping for destructive/ambiguous calls:** against a pool with
  *   more than one backend, unscoped `ClearQueue`, `ClearHistory`, `FreeMemory`,
  *   `Interrupt` (without `promptId`), `GetSystemStats`, and local `*Workflow*`
@@ -52,7 +54,7 @@ import * as ClusterRpcs from "./ClusterRpcs.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import * as ComfyRouter from "./ComfyRouter.ts"
 import * as HostGuards from "./HostGuards.ts"
-import { HostHooks, runHook } from "./HostObservability.ts"
+import { HostHooks, runHook } from "./internal/hooks.ts"
 import { BackendId, type StorageMode } from "./HostSchema.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
@@ -193,6 +195,7 @@ const serveBackendImage = (
  * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
  * - `CircuitBreaker.CircuitBreaker` (opt-in; also adopted from `ComfyBackends`
  *   if provided there, and linked back to `ComfyBackends` if provided here)
+ * - `HostGuards.RateLimit` (opt-in RPC rate limiting via `HostGuards.layerRateLimit`)
  * - `HostHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
@@ -417,7 +420,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
           Effect.fnUntraced(function* (request) {
             const parsed = yield* Effect.option(HttpRouter.schemaPathParams(BackendImagePathParams))
             if (Option.isNone(parsed)) {
-              return HostCommon.textError("Bad request", "BadRequest")
+              return HostCommon.textError("Missing backend or filename", "BadRequest")
             }
             const decoded = decodeBackendId(parsed.value.backend)
             if (Option.isNone(decoded) || !(yield* backends.has(decoded.value))) {
@@ -428,6 +431,6 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         )
       )
 
-      return Layer.mergeAll(rpc, pinnedRpc, images, pinnedImages, livePreviews, health)
+      return Layer.mergeAll(rpc, images, livePreviews, health, pinnedRpc, pinnedImages)
     })
   ).pipe(Layer.provide(Digest.layerWebCrypto))

@@ -263,14 +263,14 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
   the `./cli` entry in `exports`.
 - **Multi-backend hosting (`effect-comfy/host`: `ClusterClient`, `ClusterRpcs`, `ComfyBackends`, `ComfyRouter`, `HostError`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`, `PromptDirectory`).**
-  Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`, plus
-  `apps/cli/src/commands/backends.ts`, `apps/cli/src/internal/hostConfig.ts`, and
-  `apps/cli/test/ServeMulti.test.ts`, then drop the `./host` entry from
-  `packages/effect-comfy/package.json`, the `host/**` restriction and override from `.oxlintrc.json`,
-  the `HostSchema` line in `scripts/lint/plugin.test.ts`, and the multi-backend flags/subcommand
-  wiring in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
-  `apps/cli/src/internal/config.ts`. Single-backend `ComfyHost` in root `effect-comfy` stays
-  untouched.
+  Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`,
+  `examples/src/11-multi-backend-host.ts` and its test, plus `apps/cli/src/commands/backends.ts`,
+  `apps/cli/src/internal/hostConfig.ts`, and `apps/cli/test/ServeMulti.test.ts`, then drop the
+  `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction and override
+  from `.oxlintrc.json`, the `HostSchema` line in `scripts/lint/plugin.test.ts`, the example's row
+  in `examples/README.md`, and the multi-backend flags/subcommand wiring in `apps/cli/src/Cli.ts`,
+  `apps/cli/src/commands/serve.ts`, and `apps/cli/src/internal/config.ts`. Single-backend
+  `ComfyHost` in root `effect-comfy` stays untouched.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

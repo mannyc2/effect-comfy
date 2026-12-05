@@ -50,7 +50,7 @@ export const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerErro
  * Default backoff schedule for reopened backend circuits: capped exponential
  * backoff from 5 seconds up to 60 seconds, jittered.
  */
-export const defaultOpenDuration: Schedule.Schedule<Duration.Duration> = Schedule.min([
+const defaultOpenDuration: Schedule.Schedule<Duration.Duration> = Schedule.min([
   Schedule.exponential("5 seconds"),
   Schedule.spaced("60 seconds")
 ]).pipe(Schedule.jittered)
@@ -97,21 +97,13 @@ export const backendIdAndEpochFromCircuitKey = (
     : Option.none()
 }
 
-/** Extracts the `BackendId` from a `circuitKey` string (ignoring any `@epoch` suffix). */
-export const backendIdFromCircuitKey = (key: string): Option.Option<BackendId> =>
-  Option.map(backendIdAndEpochFromCircuitKey(key), (parsed) => parsed.id)
-
-/** Classifies a typed error value for ComfyUI backend circuits. */
-export const classifyBackendError = (error: unknown): CircuitBreaker.Outcome =>
+const classifyBackendError = (error: unknown): CircuitBreaker.Outcome =>
   isComfyRequestError(error) && ComfyHttp.isTransient(error) ? CircuitBreaker.failure() : CircuitBreaker.ignored
 
-/**
- * Domain-aware exit classifier for ComfyUI backend calls.
- *
- * Transient infrastructure failures trip the circuit; caller / workflow errors
- * and interruptions are ignored so user mistakes never trip a healthy GPU.
- */
-export const classifyBackendExit: CircuitBreaker.Classifier<unknown, unknown> = (exit) => {
+// Domain-aware exit classifier for ComfyUI backend calls: transient
+// infrastructure failures trip the circuit; caller / workflow errors and
+// interruptions are ignored so user mistakes never trip a healthy GPU.
+const classifyExit = <A, E>(exit: Exit.Exit<A, E>, extractError: (error: E) => unknown): CircuitBreaker.Outcome => {
   if (Exit.isSuccess(exit)) {
     return CircuitBreaker.success
   }
@@ -122,10 +114,7 @@ export const classifyBackendExit: CircuitBreaker.Classifier<unknown, unknown> = 
     return CircuitBreaker.failure()
   }
   const failure = Cause.findErrorOption(exit.cause)
-  if (Option.isNone(failure)) {
-    return CircuitBreaker.ignored
-  }
-  return classifyBackendError(failure.value)
+  return Option.isNone(failure) ? CircuitBreaker.ignored : classifyBackendError(extractError(failure.value))
 }
 
 /** True when `error` is a `CircuitOpen` or `CircuitHalfOpen` rejection. */
@@ -165,20 +154,18 @@ export const layerCircuitBreaker = (options?: CircuitBreakerOptions): Layer.Laye
     })
   )
 
-/** Runs an `Effect` through `breaker` (when present) using `classifyBackendExit`. */
+/** Runs an `Effect` through `breaker` (when present) using the backend exit classifier. */
 export const executeWithCircuit = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   key: string,
-  effect: Effect.Effect<A, E, R>,
-  options?: { readonly onRejection?: "fail" | "allow" | undefined }
+  effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | CircuitBreaker.CircuitBreakerError, R> =>
   Option.match(breaker, {
     onNone: () => effect,
     onSome: (service) =>
       service.execute(effect, {
         key,
-        classify: (exit, ctx) => classifyBackendExit(exit, ctx),
-        onRejection: options?.onRejection
+        classify: (exit) => classifyExit(exit, (error) => error)
       })
   })
 
@@ -200,23 +187,6 @@ const circuitStepFailure = <E>(error: CircuitBreaker.CircuitBreakerError): Circu
 export const unwrapCircuitFailure = <E>(failure: CircuitStepFailure<E>): E | NoAvailableBackend =>
   failure.kind === "Circuit" ? circuitErrorToNoAvailableBackend(failure.error) : failure.error
 
-const classifyStepExit = <A, E>(exit: Exit.Exit<A, CircuitStepFailure<E>>): CircuitBreaker.Outcome => {
-  if (Exit.isSuccess(exit)) {
-    return CircuitBreaker.success
-  }
-  if (Cause.hasInterruptsOnly(exit.cause)) {
-    return CircuitBreaker.ignored
-  }
-  if (Cause.hasDies(exit.cause)) {
-    return CircuitBreaker.failure()
-  }
-  const failure = Cause.findErrorOption(exit.cause)
-  if (Option.isNone(failure)) {
-    return CircuitBreaker.ignored
-  }
-  return failure.value.kind === "Domain" ? classifyBackendError(failure.value.error) : CircuitBreaker.ignored
-}
-
 /**
  * Runs an `Effect` through `breaker` (when present), classifying the real
  * domain error `E` while returning a disjoint `CircuitStepFailure<E>` envelope
@@ -225,8 +195,7 @@ const classifyStepExit = <A, E>(exit: Exit.Exit<A, CircuitStepFailure<E>>): Circ
 export const executeWithCircuitStep = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   key: string,
-  effect: Effect.Effect<A, E, R>,
-  options?: { readonly onRejection?: "fail" | "allow" | undefined }
+  effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, CircuitStepFailure<E>, R> => {
   const wrapped = Effect.mapError(effect, (error) => domainStepFailure(error))
   return Option.match(breaker, {
@@ -235,8 +204,7 @@ export const executeWithCircuitStep = <A, E, R>(
       service
         .execute(wrapped, {
           key,
-          classify: (exit) => classifyStepExit(exit),
-          onRejection: options?.onRejection
+          classify: (exit) => classifyExit(exit, (failure) => failure.error)
         })
         .pipe(Effect.catchTag("CircuitBreakerError", (error) => Effect.fail(circuitStepFailure<E>(error))))
   })
@@ -253,8 +221,7 @@ export const executeWithCircuitStep = <A, E, R>(
 export const guardStreamOpenStep = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   key: string,
-  stream: Stream.Stream<A, E, R>,
-  options?: { readonly onRejection?: "fail" | "allow" | undefined }
+  stream: Stream.Stream<A, E, R>
 ): Stream.Stream<A, CircuitStepFailure<E>, R> =>
   Option.match(breaker, {
     onNone: () => Stream.mapError(stream, (error) => domainStepFailure(error)),
@@ -289,8 +256,7 @@ export const guardStreamOpenStep = <A, E, R>(
           const opened = yield* service
             .execute(openStep, {
               key,
-              classify: (exit) => classifyStepExit(exit),
-              onRejection: options?.onRejection
+              classify: (exit) => classifyExit(exit, (failure) => failure.error)
             })
             .pipe(Effect.catchTag("CircuitBreakerError", (error) => Effect.fail(circuitStepFailure<E>(error))))
 
@@ -314,12 +280,9 @@ export const guardStreamOpenStep = <A, E, R>(
 export const executeWithCircuitMapped = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   key: string,
-  effect: Effect.Effect<A, E, R>,
-  options?: { readonly onRejection?: "fail" | "allow" | undefined }
+  effect: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | NoAvailableBackend, R> =>
-  executeWithCircuitStep(breaker, key, effect, options).pipe(
-    Effect.mapError((failure) => unwrapCircuitFailure(failure))
-  )
+  executeWithCircuitStep(breaker, key, effect).pipe(Effect.mapError((failure) => unwrapCircuitFailure(failure)))
 
 /**
  * Same as `guardStreamOpenStep`, mapping circuit rejections cleanly into
@@ -328,7 +291,6 @@ export const executeWithCircuitMapped = <A, E, R>(
 export const guardStreamOpenMapped = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   key: string,
-  stream: Stream.Stream<A, E, R>,
-  options?: { readonly onRejection?: "fail" | "allow" | undefined }
+  stream: Stream.Stream<A, E, R>
 ): Stream.Stream<A, E | NoAvailableBackend, R> =>
-  guardStreamOpenStep(breaker, key, stream, options).pipe(Stream.mapError((failure) => unwrapCircuitFailure(failure)))
+  guardStreamOpenStep(breaker, key, stream).pipe(Stream.mapError((failure) => unwrapCircuitFailure(failure)))

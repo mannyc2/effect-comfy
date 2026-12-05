@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Context, Effect, Layer } from "effect"
+import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option, Stream } from "effect"
 import { ComfyConnection } from "../../src/index.ts"
-import { ComfyRouter, HostError, HostSchema } from "../../src/host/index.ts"
+import { ComfyBackends, ComfyRouter, HostError, HostSchema } from "../../src/host/index.ts"
 
 const gpu0 = HostSchema.BackendId.make("gpu-0")
 const gpu1 = HostSchema.BackendId.make("gpu-1")
@@ -201,6 +201,257 @@ describe("ComfyRouter", () => {
         ])
       )
       assert.isTrue(HostError.NoBackendReason.guards.AllDraining(draining.reason))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "layerConsistentHash preserves checkpoint VRAM affinity regardless of node ids and spills over under load",
+    () =>
+      Effect.gen(function* () {
+        const ctx = yield* Layer.build(ComfyRouter.layerConsistentHash({ maxLoadFactor: 1.25 }))
+        const router = Context.get(ctx, ComfyRouter.ComfyRouter)
+        const candidates = [makeSnapshot(gpu0), makeSnapshot(gpu1), makeSnapshot(gpu2)]
+
+        const wfA = {
+          "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "flux-dev.safetensors" } },
+          "9": { class_type: "SaveImage", inputs: { images: ["4", 0] } }
+        }
+        // Same checkpoint under a different node id must hash to the exact same primary GPU.
+        const wfB = {
+          "99": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "flux-dev.safetensors" } },
+          "100": { class_type: "SaveImage", inputs: { images: ["99", 0] } }
+        }
+
+        const first = yield* router.route(writeReq({ workflow: wfA }), candidates)
+        const second = yield* router.route(writeReq({ workflow: wfB }), candidates)
+        assert.deepStrictEqual(first, second)
+        assert.strictEqual(first.length, 3)
+
+        // Explicit x-comfy-affinity overrides workflow extraction.
+        const byHeader1 = yield* router.route(writeReq({ affinityKey: "lora:anime-v2" }), candidates)
+        const byHeader2 = yield* router.route(writeReq({ affinityKey: "lora:anime-v2" }), candidates)
+        assert.deepStrictEqual(byHeader1, byHeader2)
+
+        // Overload the primary GPU for flux-dev -> bounded-loads spills over to the next ring neighbor!
+        const primary = first[0]
+        const loadedCandidates = Array.map(candidates, (snap) =>
+          snap.id === primary ? { ...snap, queueRunning: 4 } : snap
+        )
+        const spilled = yield* router.route(writeReq({ workflow: wfA }), loadedCandidates)
+        assert.notStrictEqual(spilled[0], primary)
+        assert.strictEqual(spilled[0], first[1])
+        // Still keeps all 3 candidates for failover.
+        assert.strictEqual(spilled.length, 3)
+
+        // No affinity key falls back cleanly to least-loaded.
+        const noAffinity = yield* router.route(writeReq(), [
+          makeSnapshot(gpu0, { queueRunning: 3 }),
+          makeSnapshot(gpu1, { queueRunning: 0 })
+        ])
+        assert.strictEqual(noAffinity[0], gpu1)
+
+        // Single Math.ceil bounded-loads formula: two equal weight-4 GPUs with
+        // load 2 on primary and 0 on secondary have limit = ceil(1.25 * 3 * 4 / 8) = 2,
+        // so load 2 spills immediately instead of inflating the cap by weight (4x).
+        const weightedIdle = [makeSnapshot(gpu0, { weight: 4 }), makeSnapshot(gpu1, { weight: 4 })]
+        const weightedBase = yield* router.route(writeReq({ workflow: wfA }), weightedIdle)
+        const weightedLoaded = Array.map(weightedIdle, (snap) =>
+          snap.id === weightedBase[0] ? { ...snap, queueRunning: 2 } : snap
+        )
+        const weightedSpilled = yield* router.route(writeReq({ workflow: wfA }), weightedLoaded)
+        assert.strictEqual(weightedSpilled[0], weightedBase[1])
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("layerConsistentHash falls back cleanly when extractKey returns Option.none() or empty string", () =>
+    Effect.gen(function* () {
+      const candidates = [makeSnapshot(gpu0, { queueRunning: 3 }), makeSnapshot(gpu1, { queueRunning: 0 })]
+      const noneRouter = Context.get(
+        yield* Layer.build(ComfyRouter.layerConsistentHash({ extractKey: () => Option.none() })),
+        ComfyRouter.ComfyRouter
+      )
+      const emptyRouter = Context.get(
+        yield* Layer.build(ComfyRouter.layerConsistentHash({ extractKey: () => Option.some("   ") })),
+        ComfyRouter.ComfyRouter
+      )
+
+      // Both ignore empty/none extractKey and fall back to least-loaded when no request affinity exists.
+      assert.strictEqual((yield* noneRouter.route(writeReq(), candidates))[0], gpu1)
+      assert.strictEqual((yield* emptyRouter.route(writeReq(), candidates))[0], gpu1)
+
+      // Both still honor explicit request.affinityKey deterministically.
+      const a = yield* noneRouter.route(writeReq({ affinityKey: "ckpt:hero" }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      const b = yield* emptyRouter.route(writeReq({ affinityKey: "ckpt:hero" }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      assert.deepStrictEqual(a, b)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("layerConsistentHash dies with InvalidOption on invalid baseWeight or maxLoadFactor", () =>
+    Effect.gen(function* () {
+      const badCases = [
+        ComfyRouter.layerConsistentHash({ baseWeight: 0 }),
+        ComfyRouter.layerConsistentHash({ baseWeight: 1.5 }),
+        ComfyRouter.layerConsistentHash({ maxLoadFactor: 0.5 }),
+        ComfyRouter.layerConsistentHash({ maxLoadFactor: Number.NaN })
+      ]
+      for (const bad of badCases) {
+        const exit = yield* Effect.exit(Layer.build(bad))
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+        if (Exit.isFailure(exit)) {
+          assert.instanceOf(Cause.squash(exit.cause), ComfyConnection.InvalidOption)
+        }
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("layerCapabilityFilter filters by cached backend capabilities and reports missing node classes", () =>
+    Effect.gen(function* () {
+      const caps = HashMap.make(
+        [gpu0, HashSet.make("KSampler", "SaveImage")],
+        [gpu1, HashSet.make("KSampler", "FluxSampler", "SaveImage")]
+      )
+      const stubBackends = Layer.succeed(
+        ComfyBackends.ComfyBackends,
+        ComfyBackends.ComfyBackends.of({
+          has: () => Effect.succeed(true),
+          ids: Effect.succeed([gpu0, gpu1, gpu2]),
+          get: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
+          snapshots: Effect.succeed([]),
+          changes: Stream.empty,
+          snapshot: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
+          reserve: () => Effect.void,
+          acquireEligible: () => Effect.succeed(gpu0),
+          reserveWithPlan: (run) => run(() => Effect.succeed([gpu0] as const)),
+          drain: () => Effect.void,
+          undrain: () => Effect.void,
+          invalidate: () => Effect.void,
+          probe: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
+          reportQueue: () => Effect.void,
+          capabilities: Effect.succeed(caps),
+          reportCapabilities: () => Effect.void,
+          refreshCapabilities: () => Effect.succeed(HashSet.empty()),
+          circuitBreaker: Effect.succeedNone,
+          circuitKeyFor: (id) => Effect.succeed(`comfy-backend:${id}`),
+          resetCircuit: () => Effect.void,
+          attachCircuitBreaker: () => Effect.void,
+          preview: () => Effect.succeedNone
+        })
+      )
+
+      // unknownBehavior: "exclude" keeps only backends known to support FluxSampler (gpu-1).
+      const strictCtx = yield* Layer.build(
+        ComfyRouter.layerCapabilityFilter({ unknownBehavior: "exclude" }).pipe(Layer.provide(stubBackends))
+      )
+      const strictRouter = Context.get(strictCtx, ComfyRouter.ComfyRouter)
+      const fluxWorkflow = {
+        "1": { class_type: "FluxSampler", inputs: {} },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } }
+      }
+      const picked = yield* strictRouter.route(writeReq({ workflow: fluxWorkflow }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      assert.deepStrictEqual(picked, [gpu1])
+
+      // Missing custom node across every backend fails with NoMatchingCapabilities naming the missing class.
+      const impossible = yield* Effect.flip(
+        strictRouter.route(
+          writeReq({
+            requiredNodeClasses: ["KSampler", "SuperSecretNode"]
+          }),
+          [makeSnapshot(gpu0), makeSnapshot(gpu1)]
+        )
+      )
+      assert.instanceOf(impossible, HostError.NoAvailableBackend)
+      assert.isTrue(HostError.NoBackendReason.guards.NoMatchingCapabilities(impossible.reason))
+      if (HostError.NoBackendReason.guards.NoMatchingCapabilities(impossible.reason)) {
+        assert.deepStrictEqual(impossible.reason.missingNodeClasses, ["SuperSecretNode"])
+      }
+
+      // Default unknownBehavior: "allow" keeps gpu-2 (unprobed) eligible alongside gpu-1.
+      const allowCtx = yield* Layer.build(ComfyRouter.layerCapabilityFilter().pipe(Layer.provide(stubBackends)))
+      const allowRouter = Context.get(allowCtx, ComfyRouter.ComfyRouter)
+      const allowed = yield* allowRouter.route(writeReq({ workflow: fluxWorkflow }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      assert.isFalse(Option.isSome(Array.findFirst(allowed, (id) => id === gpu0)))
+      assert.strictEqual(allowed.length, 2)
+
+      // Split capabilities across known backends: never blames universally supported KSampler.
+      const splitCaps = HashMap.make(
+        [gpu0, HashSet.make("KSampler", "NodeA")],
+        [gpu1, HashSet.make("KSampler", "NodeB")]
+      )
+      const splitBackends = Layer.succeed(
+        ComfyBackends.ComfyBackends,
+        ComfyBackends.ComfyBackends.of({
+          ...Context.get(yield* Layer.build(stubBackends), ComfyBackends.ComfyBackends),
+          capabilities: Effect.succeed(splitCaps)
+        })
+      )
+      const splitRouter = Context.get(
+        yield* Layer.build(ComfyRouter.layerCapabilityFilter().pipe(Layer.provide(splitBackends))),
+        ComfyRouter.ComfyRouter
+      )
+      const splitErr = yield* Effect.flip(
+        splitRouter.route(writeReq({ requiredNodeClasses: ["KSampler", "NodeA", "NodeB"] }), [
+          makeSnapshot(gpu0),
+          makeSnapshot(gpu1)
+        ])
+      )
+      assert.instanceOf(splitErr, HostError.NoAvailableBackend)
+      assert.isTrue(HostError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason))
+      if (HostError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason)) {
+        assert.deepStrictEqual(splitErr.reason.missingNodeClasses, ["NodeA", "NodeB"])
+      }
+
+      // Wraps a service-dependent custom base ComfyRouter layer (R !== never).
+      class PreferredBackend extends Context.Service<PreferredBackend, HostSchema.BackendId>()(
+        "test/PreferredBackend"
+      ) {}
+      const customBase = Layer.effect(
+        ComfyRouter.ComfyRouter,
+        Effect.map(PreferredBackend, (preferred) =>
+          ComfyRouter.ComfyRouter.of({
+            route: (req, candidates) =>
+              Effect.map(ComfyRouter.filterEligible(req, candidates), (eligible) => {
+                const ids = Array.map(eligible, (snap) => snap.id)
+                return Array.contains(ids, preferred)
+                  ? ([preferred, ...Array.filter(ids, (id) => id !== preferred)] as const)
+                  : ids
+              })
+          })
+        )
+      )
+      const wrappedCtx = yield* Layer.build(
+        ComfyRouter.layerCapabilityFilter({ base: customBase, unknownBehavior: "exclude" }).pipe(
+          Layer.provide(stubBackends),
+          Layer.provide(Layer.succeed(PreferredBackend, gpu1))
+        )
+      )
+      const wrappedRouter = Context.get(wrappedCtx, ComfyRouter.ComfyRouter)
+      const preferredOrder = yield* wrappedRouter.route(writeReq({ requiredNodeClasses: ["KSampler"] }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1)
+      ])
+      assert.deepStrictEqual(preferredOrder, [gpu1, gpu0])
+      const filteredOrder = yield* wrappedRouter.route(writeReq({ workflow: fluxWorkflow }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      assert.deepStrictEqual(filteredOrder, [gpu1])
     }).pipe(Effect.scoped)
   )
 })

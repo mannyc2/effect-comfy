@@ -280,7 +280,8 @@ keeping single-backend `ComfyHost` in root `effect-comfy` unchanged:
   `ClusterClient.layerRemote` exposes that full union for `Effect.catchTag`, while
   `ClusterClient.layerComfyClient` translates those errors at the `ComfyClient` boundary for location-transparent
   callers. Callers target a specific backend via `ComfyClient.withBackend` (`x-comfy-backend`) or a pinned
-  `/backends/:backend/rpc` WebSocket, and filter pooled routing via `ComfyClient.withTags` (`x-comfy-tags`).
+  `/backends/:backend/rpc` WebSocket, filter pooled routing via `ComfyClient.withTags` (`x-comfy-tags`),
+  and steer consistent-hash routing via `ComfyClient.withAffinity` (`x-comfy-affinity`).
 
 ## Recommended layout
 

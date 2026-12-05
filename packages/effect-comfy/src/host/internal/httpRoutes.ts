@@ -9,14 +9,9 @@
 import { Array, Effect, Layer } from "effect"
 import { HttpRouter, HttpServerResponse, HttpStatus, ProblemDetails } from "effect/http"
 import type { ComfyBackends } from "../ComfyBackends.ts"
-import { BackendHealth, type BackendSnapshot } from "../HostSchema.ts"
+import { isReadyBackend } from "./eligibility.ts"
 
 const noStoreHeaders = { "cache-control": "no-store" } as const
-
-const isReadyBackend = (snapshot: BackendSnapshot): boolean =>
-  !BackendHealth.guards.Draining(snapshot.health) &&
-  !BackendHealth.guards.Unhealthy(snapshot.health) &&
-  snapshot.circuit !== "Open"
 
 /**
  * Mounts `GET /healthz` (process liveness) and `GET /readyz` (at least one
@@ -41,7 +36,7 @@ export const layerHealthEndpoints = (
     "/readyz",
     Effect.map(backends.snapshots, (snaps) => {
       const total = snaps.length
-      const ready = Array.filter(snaps, (snap) => isReadyBackend(snap)).length
+      const ready = Array.countBy(snaps, (snap) => isReadyBackend(snap))
       if (ready > 0) {
         return HttpServerResponse.jsonUnsafe(
           { status: "ready", ready, total },

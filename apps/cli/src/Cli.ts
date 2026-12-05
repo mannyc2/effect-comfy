@@ -30,8 +30,8 @@
  * `codegen` and `convert` take `--object-info <file>`, a node list saved with
  * `comfy get-object-info > object_info.json`, and then call no server at all.
  *
- * Client commands accept `--backend <id>` (or `COMFY_BACKEND`) and
- * `--tags <a,b>` to route calls on a multi-backend host.
+ * Client commands accept `--backend <id>` (or `COMFY_BACKEND`), `--tags <a,b>`,
+ * and `--affinity <key>` to route calls on a multi-backend host.
  *
  * Where the calls go is configuration, read by `layerClient` and
  * `layerConnection`:
@@ -252,26 +252,43 @@ const TagsFlag = GlobalFlag.Setting("tags")({
   )
 })
 
-const clientRoutingFlags = [BackendFlag, TagsFlag] as const
+const AffinityFlag = GlobalFlag.Setting("affinity")({
+  flag: Flag.String("affinity").pipe(
+    Flag.withSchema(Schema.NonEmptyString),
+    Flag.withDescription("Model/checkpoint affinity key for consistent-hash routing (x-comfy-affinity)"),
+    Flag.optional
+  )
+})
+
+const clientRoutingFlags = [BackendFlag, TagsFlag, AffinityFlag] as const
 
 const routingHeaders: Effect.Effect<
   Headers.Headers,
   Config.ConfigError,
-  GlobalFlag.Setting.Identifier<"backend"> | GlobalFlag.Setting.Identifier<"tags">
+  | GlobalFlag.Setting.Identifier<"backend">
+  | GlobalFlag.Setting.Identifier<"tags">
+  | GlobalFlag.Setting.Identifier<"affinity">
 > = Effect.gen(function* () {
   const existing = yield* RpcClient.CurrentHeaders
   const backendFlag = yield* BackendFlag
   const tagsFlag = yield* TagsFlag
-  // Only fall back to ambient COMFY_BACKEND when neither --backend nor --tags
-  // was explicitly passed on the CLI, so `--tags` can route pooled calls even
+  const affinityFlag = yield* AffinityFlag
+  // Only fall back to ambient COMFY_BACKEND when no explicit routing flag was
+  // passed on the CLI, so `--tags` / `--affinity` can route pooled calls even
   // when COMFY_BACKEND is set in the shell.
-  const targetBackend = Option.isSome(backendFlag) || Option.isSome(tagsFlag) ? backendFlag : yield* comfyBackend
+  const targetBackend =
+    Option.isSome(backendFlag) || Option.isSome(tagsFlag) || Option.isSome(affinityFlag)
+      ? backendFlag
+      : yield* comfyBackend
   let headers = existing
   if (Option.isSome(targetBackend)) {
     headers = Headers.set(headers, ComfyClient.backendHeader, targetBackend.value)
   }
   if (Option.isSome(tagsFlag)) {
     headers = Headers.set(headers, ComfyClient.tagsHeader, Array.join(tagsFlag.value, ","))
+  }
+  if (Option.isSome(affinityFlag)) {
+    headers = Headers.set(headers, ComfyClient.affinityHeader, affinityFlag.value)
   }
   return headers
 })

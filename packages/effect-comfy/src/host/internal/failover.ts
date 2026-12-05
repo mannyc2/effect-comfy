@@ -18,34 +18,25 @@ import * as ComfyHttp from "../../internal/http.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
 import type { NoAvailableBackend } from "../HostError.ts"
-import { type HostHooks, runHook } from "../HostObservability.ts"
 import type { BackendId } from "../HostSchema.ts"
 import {
+  type CircuitStepFailure,
   executeWithCircuitStep,
   guardStreamOpenStep,
   isCircuitBreakerError,
   isCircuitRejection,
   unwrapCircuitFailure
 } from "./circuit.ts"
+import { type HostHooks, runHook } from "./hooks.ts"
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
 const isPromptValidationError = Schema.is(PromptValidationError)
 const isTemplateInvalid = Schema.is(Template.TemplateInvalid)
 const isConversionFailed = Schema.is(EditorWorkflow.ConversionFailed)
 
-/** Internal context service carrying the candidate backend for the active `ExecutionPlan` step. */
-export class SelectedBackend extends Context.Service<SelectedBackend, BackendId>()(
+class SelectedBackend extends Context.Service<SelectedBackend, BackendId>()(
   "effect-comfy/host/internal/SelectedBackend"
 ) {}
-
-const unwrapError = (failure: unknown): unknown => {
-  if (Predicate.isObject(failure) && "kind" in failure && "error" in failure) {
-    if (failure.kind === "Domain" || failure.kind === "Circuit") {
-      return failure.error
-    }
-  }
-  return failure
-}
 
 const hasUnknownNodeClass = (error: unknown): boolean => {
   if (isTemplateInvalid(error)) {
@@ -91,8 +82,7 @@ export const canFailoverWrite = (error: unknown): boolean => {
   return hasUnknownNodeClass(error)
 }
 
-/** Wire-safe, URL-free reason tag for `HostHooks.onFailover`. */
-export const failoverReasonLabel = (error: unknown): string => {
+const failoverReasonLabel = (error: unknown): string => {
   if (isCircuitBreakerError(error)) {
     return Match.valueTags(error.reason, {
       CircuitOpen: () => "CircuitOpen",
@@ -122,24 +112,19 @@ export const failoverReasonLabel = (error: unknown): string => {
   return "Unknown"
 }
 
-/**
- * Builds an `ExecutionPlan` with one step per candidate backend. Step `0` runs
- * unconditionally; every subsequent step `i >= 1` checks `shouldFailover`
- * against step `i - 1`'s failure before attempting `candidates[i]`.
- */
-export const makePlan = (
+const makePlan = (
   candidates: Array.NonEmptyReadonlyArray<BackendId>,
   shouldFailover: (error: unknown) => boolean
 ): ExecutionPlan.ExecutionPlan<{
   provides: SelectedBackend
-  input: unknown
+  input: CircuitStepFailure<unknown>
   error: never
   requirements: never
 }> =>
   ExecutionPlan.make(
     ...Array.map(candidates, (id) => ({
       provide: Context.make(SelectedBackend, id),
-      while: (error: unknown) => shouldFailover(unwrapError(error))
+      while: (failure: CircuitStepFailure<unknown>) => shouldFailover(failure.error)
     }))
   )
 
@@ -148,9 +133,11 @@ const makeFailoverObserver = (
   hooks: Option.Option<HostHooks["Service"]>
 ) =>
   Option.isNone(hooks) || hooks.value.onFailover === undefined
-    ? Effect.succeed<((event: ExecutionPlan.Event<unknown>) => Effect.Effect<void>) | undefined>(undefined)
+    ? Effect.succeed<((event: ExecutionPlan.Event<CircuitStepFailure<unknown>>) => Effect.Effect<void>) | undefined>(
+        undefined
+      )
     : Effect.map(Ref.make<Option.Option<readonly [BackendId, string]>>(Option.none()), (lastFailure) => {
-        const onEvent = (event: ExecutionPlan.Event<unknown>): Effect.Effect<void> =>
+        const onEvent = (event: ExecutionPlan.Event<CircuitStepFailure<unknown>>): Effect.Effect<void> =>
           Match.valueTags(event, {
             AttemptFailure: ({ cause, stepIndex }) => {
               const failedId = Array.get(candidates, stepIndex)
@@ -160,7 +147,7 @@ const makeFailoverObserver = (
               const err = Cause.findErrorOption(cause)
               const reason = Option.match(err, {
                 onNone: () => "Failure",
-                onSome: (value) => failoverReasonLabel(unwrapError(value))
+                onSome: (failure) => failoverReasonLabel(failure.error)
               })
               return Ref.set(lastFailure, Option.some([failedId.value, reason] as const))
             },
@@ -210,7 +197,7 @@ export const runEffectWithFailover = <A, E>(
       const guarded = executeWithCircuitStep(breaker, key, run(id, meta.stepIndex))
       return yield* onAttemptFailure === undefined
         ? guarded
-        : guarded.pipe(Effect.tapError((failure) => onAttemptFailure(id, meta.stepIndex, unwrapError(failure))))
+        : guarded.pipe(Effect.tapError((failure) => onAttemptFailure(id, meta.stepIndex, failure.error)))
     })
     return yield* Effect.withExecutionPlan(stepEffect, plan, onEvent === undefined ? undefined : { onEvent })
   }).pipe(Effect.mapError((failure) => unwrapCircuitFailure(failure)))
@@ -228,7 +215,7 @@ export const runStreamWithFailover = <A, E>(
   shouldFailover: (error: unknown) => boolean,
   hooks: Option.Option<HostHooks["Service"]>,
   run: (id: BackendId, stepIndex: number) => Stream.Stream<A, E>,
-  onAttemptFailure?: (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
+  onAttemptFailure: (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
 ): Stream.Stream<A, E | NoAvailableBackend> =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -239,10 +226,9 @@ export const runStreamWithFailover = <A, E>(
           const id = yield* SelectedBackend
           const meta = yield* ExecutionPlan.CurrentMetadata
           const key = yield* circuitKeyFor(id)
-          const guarded = guardStreamOpenStep(breaker, key, run(id, meta.stepIndex))
-          return onAttemptFailure === undefined
-            ? guarded
-            : guarded.pipe(Stream.tapError((failure) => onAttemptFailure(id, meta.stepIndex, unwrapError(failure))))
+          return guardStreamOpenStep(breaker, key, run(id, meta.stepIndex)).pipe(
+            Stream.tapError((failure) => onAttemptFailure(id, meta.stepIndex, failure.error))
+          )
         })
       )
       return Stream.withExecutionPlan(stepStream, plan, {
