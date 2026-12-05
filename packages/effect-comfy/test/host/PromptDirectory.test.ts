@@ -91,6 +91,16 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
       assert.isTrue(Option.isSome(yield* directory.get(promptId)))
       yield* directory.evict(promptId, gpu0)
       assert.isTrue(Option.isNone(yield* directory.get(promptId)))
+
+      // set populates recordedAt automatically when omitted.
+      yield* directory.set(promptId, { backendId: gpu1, uncertain: false })
+      const defaulted = yield* directory.get(promptId)
+      assert.isTrue(Option.isSome(defaulted))
+      if (Option.isSome(defaulted)) {
+        assert.strictEqual(defaulted.value.backendId, gpu1)
+        assert.isFalse(defaulted.value.uncertain)
+        assert.isTrue(DateTime.isDateTime(defaulted.value.recordedAt))
+      }
     }).pipe(Effect.scoped)
   )
 

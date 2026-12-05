@@ -1,7 +1,7 @@
 /**
  * The environment variables the commands read.
  */
-import { Array, Config, Effect, Option, Record, Schema, SchemaGetter, SchemaIssue, String } from "effect"
+import { Array, Config, Effect, Option, Record, Result, Schema, SchemaGetter, SchemaIssue, String } from "effect"
 import { HostSchema } from "effect-comfy/host"
 
 // `gpu.lan:8188` parses as a URL whose scheme is `gpu.lan:`, so a URL alone
@@ -36,6 +36,46 @@ const decodeBackendId = Schema.decodeUnknownOption(HostSchema.BackendId)
 const decodeHttpUrl = Schema.decodeUnknownOption(HttpUrlFromString)
 
 /**
+ * Parses `id=http(s)://url` entries into a validated map of `BackendId` → `URL`,
+ * rejecting duplicates and never echoing raw URLs or credentials in error messages.
+ */
+export const parseBackendEntries = (
+  entries: ReadonlyArray<string>,
+  source: string
+): Result.Result<Record<HostSchema.BackendId, URL>, string> => {
+  if (!Array.isReadonlyArrayNonEmpty(entries)) {
+    return Result.fail("must contain at least one id=url entry")
+  }
+  const pairs: Array<readonly [HostSchema.BackendId, URL]> = []
+  const seen = new Set<string>()
+  for (const [i, entry] of entries.entries()) {
+    const eq = String.indexOf("=")(entry)
+    if (Option.isNone(eq)) {
+      return Result.fail("expected id=http(s)://url")
+    }
+    const rawId = String.trim(String.slice(0, eq.value)(entry))
+    const rawUrl = String.trim(String.slice(eq.value + 1)(entry))
+    const id = decodeBackendId(rawId)
+    if (Option.isNone(id)) {
+      // Never echo untrusted strings that look like URLs/credentials (e.g.
+      // when `id=` was omitted before a URL containing `?k=v`).
+      const safeId = rawId.length > 0 && rawId.length <= 64 && !/[:/@?#\s]/.test(rawId)
+      return Result.fail(safeId ? `invalid backend id "${rawId}"` : `invalid backend id in ${source} entry #${i + 1}`)
+    }
+    if (seen.has(id.value)) {
+      return Result.fail(`duplicate backend id "${id.value}"`)
+    }
+    const url = decodeHttpUrl(rawUrl)
+    if (Option.isNone(url)) {
+      return Result.fail(`backend "${id.value}" URL must start with http:// or https://`)
+    }
+    seen.add(id.value)
+    pairs.push([id.value, url.value])
+  }
+  return Result.succeed(Record.fromEntries(pairs))
+}
+
+/**
  * Parses `COMFY_BACKENDS` (`id=url,id2=url2`) into a non-empty map of
  * validated `BackendId` → `http(s)://` `URL`.
  */
@@ -46,46 +86,10 @@ const BackendsEnv = Schema.String.pipe(
         Array.map(String.split(raw, ","), (part) => String.trim(part)),
         (part) => !String.isEmpty(part)
       )
-      if (!Array.isReadonlyArrayNonEmpty(entries)) {
-        return Effect.fail(new SchemaIssue.InvalidValue({ message: "must contain at least one id=url entry" }))
-      }
-      const pairs: Array<readonly [HostSchema.BackendId, URL]> = []
-      const seen = new Set<string>()
-      for (let i = 0; i < entries.length; i++) {
-        const entry = Array.get(entries, i)
-        if (Option.isNone(entry)) {
-          continue
-        }
-        const eq = String.indexOf("=")(entry.value)
-        if (Option.isNone(eq)) {
-          return Effect.fail(new SchemaIssue.InvalidValue({ message: "expected id=http(s)://url" }))
-        }
-        const rawId = String.trim(String.slice(0, eq.value)(entry.value))
-        const rawUrl = String.trim(String.slice(eq.value + 1)(entry.value))
-        const id = decodeBackendId(rawId)
-        if (Option.isNone(id)) {
-          // Never echo untrusted strings that look like URLs/credentials (e.g.
-          // when `id=` was omitted before a URL containing `?k=v`).
-          const safeId = rawId.length > 0 && rawId.length <= 64 && !/[:/@?#\s]/.test(rawId)
-          return Effect.fail(
-            new SchemaIssue.InvalidValue({
-              message: safeId ? `invalid backend id "${rawId}"` : `invalid backend id in COMFY_BACKENDS entry #${i + 1}`
-            })
-          )
-        }
-        if (seen.has(id.value)) {
-          return Effect.fail(new SchemaIssue.InvalidValue({ message: `duplicate backend id "${id.value}"` }))
-        }
-        const url = decodeHttpUrl(rawUrl)
-        if (Option.isNone(url)) {
-          return Effect.fail(
-            new SchemaIssue.InvalidValue({ message: `backend "${id.value}" URL must start with http:// or https://` })
-          )
-        }
-        seen.add(id.value)
-        pairs.push([id.value, url.value])
-      }
-      return Effect.succeed(Record.fromEntries(pairs))
+      return Result.match(parseBackendEntries(entries, "COMFY_BACKENDS"), {
+        onFailure: (message) => Effect.fail(new SchemaIssue.InvalidValue({ message })),
+        onSuccess: (record) => Effect.succeed(record)
+      })
     }),
     encode: SchemaGetter.forbidden(() => "COMFY_BACKENDS is only decoded")
   })

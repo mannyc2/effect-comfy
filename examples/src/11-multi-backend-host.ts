@@ -11,7 +11,14 @@ import { NodeHttpServer, NodeRuntime, NodeSocket } from "@effect/platform-node"
 import { Config, Console, Effect, Layer, type Redacted } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
 import { ComfyClient } from "effect-comfy"
-import { ClusterClient, ComfyBackends, ComfyRouter, HostObservability, HostSchema, MultiHost } from "effect-comfy/host"
+import {
+  ClusterClient,
+  ComfyBackends,
+  ComfyRouter,
+  HostObservability,
+  type HostSchema,
+  MultiHost
+} from "effect-comfy/host"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 
 /**
@@ -78,8 +85,8 @@ export const program = Effect.gen(function* () {
       Layer.provide(
         multiHostRoutes(
           {
-            "gpu-0": { connection: { baseUrl: gpu0 }, weight: 2, tags: [HostSchema.BackendTag.make("a100")] },
-            "gpu-1": { connection: { baseUrl: gpu1 }, weight: 1, tags: [HostSchema.BackendTag.make("4090")] }
+            "gpu-0": { connection: { baseUrl: gpu0 }, weight: 2, tags: ["a100"] },
+            "gpu-1": { connection: { baseUrl: gpu1 }, weight: 1, tags: ["4090"] }
           },
           token
         ).pipe(Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor]))

@@ -117,9 +117,12 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       const busyEvents = yield* Fiber.join(busyFiber)
       assert.isTrue(Array.some(busyEvents, (ev) => ComfySchema.RunEvent.guards.Succeeded(ev)))
 
-      // Deregistering an unknown backend fails with UnknownBackend.
+      // Deregistering, draining, undraining, or invalidating an unknown backend all fail with UnknownBackend.
       const missing = yield* Effect.flip(dynamic.deregister(gpu0))
       assert.instanceOf(missing, HostError.UnknownBackend)
+      assert.instanceOf(yield* Effect.flip(backends.drain(gpu0)), HostError.UnknownBackend)
+      assert.instanceOf(yield* Effect.flip(backends.undrain(gpu0)), HostError.UnknownBackend)
+      assert.instanceOf(yield* Effect.flip(backends.invalidate(gpu0)), HostError.UnknownBackend)
     }).pipe(Effect.scoped)
   )
 
@@ -455,6 +458,65 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       const snap = yield* backends.probe(gpu0)
       assert.isTrue(HostSchema.BackendHealth.guards.Healthy(snap.health))
       assert.notStrictEqual(snap.circuit, "Open")
+
+      // Explicit refreshCapabilities also bypasses the health CircuitBreaker.
+      const refreshErr = yield* Effect.flip(backends.refreshCapabilities(gpu0))
+      assert.instanceOf(refreshErr, ComfyError.ComfyRequestError)
+      const afterRefresh = yield* backends.snapshot(gpu0)
+      assert.isTrue(HostSchema.BackendHealth.guards.Healthy(afterRefresh.health))
+      assert.notStrictEqual(afterRefresh.circuit, "Open")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ComfyClient.withAffinity forwards x-comfy-affinity on both Effect and Stream calls", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const seenAffinity = yield* Ref.make<ReadonlyArray<string>>([])
+      const recordingRouter = Layer.effect(
+        ComfyRouter.ComfyRouter,
+        Effect.gen(function* () {
+          const baseCtx = yield* Layer.build(ComfyRouter.layerConsistentHash())
+          const base = Context.get(baseCtx, ComfyRouter.ComfyRouter)
+          return ComfyRouter.ComfyRouter.of({
+            route: (req, candidates) => {
+              const key = req.affinityKey
+              return Effect.andThen(
+                key === undefined ? Effect.void : Ref.update(seenAffinity, (prev) => [...prev, key]),
+                base.route(req, candidates)
+              )
+            }
+          })
+        })
+      )
+      const backendsLayer = ComfyBackends.layer(
+        {
+          "gpu-0": { connection: { baseUrl: a.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: b.connection.baseUrl } }
+        },
+        { healthCheckInterval: false }
+      )
+      const hostLayer = HttpRouter.serve(
+        MultiHost.layer({ token: FakeComfy.token }).pipe(Layer.provide(recordingRouter)),
+        { disableListenLog: true, disableLogger: true }
+      ).pipe(Layer.provideMerge(backendsLayer), Layer.provideMerge(nodeHttpServer))
+
+      const ctx = yield* Layer.build(hostLayer)
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      const rpcUrl = `ws://${baseUrl.host}/rpc`
+      const comfy = Context.get(
+        yield* Layer.build(ClusterClient.layerComfyClient({ url: rpcUrl, token: FakeComfy.token })),
+        ComfyClient.ComfyClient
+      )
+
+      // Data-first Effect, data-last Effect, and Stream calls all propagate x-comfy-affinity.
+      yield* ComfyClient.withAffinity(comfy("QueuePrompt", { workflow: workflow() }), "ckpt:unary")
+      yield* comfy("GetObjectInfo", {}).pipe(ComfyClient.withAffinity("ckpt:piped"))
+      const runEvents = yield* ComfyClient.withAffinity(comfy("Run", { workflow: workflow() }), "ckpt:stream").pipe(
+        Stream.runCollect
+      )
+      assert.isTrue(Array.some(runEvents, (ev) => ComfySchema.RunEvent.guards.Succeeded(ev)))
+      assert.deepStrictEqual(yield* Ref.get(seenAffinity), ["ckpt:unary", "ckpt:piped", "ckpt:stream"])
     }).pipe(Effect.scoped)
   )
 })

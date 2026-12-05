@@ -263,6 +263,37 @@ describe("ComfyRouter", () => {
       }).pipe(Effect.scoped)
   )
 
+  it.effect("layerConsistentHash falls back cleanly when extractKey returns Option.none() or empty string", () =>
+    Effect.gen(function* () {
+      const candidates = [makeSnapshot(gpu0, { queueRunning: 3 }), makeSnapshot(gpu1, { queueRunning: 0 })]
+      const noneRouter = Context.get(
+        yield* Layer.build(ComfyRouter.layerConsistentHash({ extractKey: () => Option.none() })),
+        ComfyRouter.ComfyRouter
+      )
+      const emptyRouter = Context.get(
+        yield* Layer.build(ComfyRouter.layerConsistentHash({ extractKey: () => Option.some("   ") })),
+        ComfyRouter.ComfyRouter
+      )
+
+      // Both ignore empty/none extractKey and fall back to least-loaded when no request affinity exists.
+      assert.strictEqual((yield* noneRouter.route(writeReq(), candidates))[0], gpu1)
+      assert.strictEqual((yield* emptyRouter.route(writeReq(), candidates))[0], gpu1)
+
+      // Both still honor explicit request.affinityKey deterministically.
+      const a = yield* noneRouter.route(writeReq({ affinityKey: "ckpt:hero" }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      const b = yield* emptyRouter.route(writeReq({ affinityKey: "ckpt:hero" }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      assert.deepStrictEqual(a, b)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("layerConsistentHash dies with InvalidOption on invalid baseWeight or maxLoadFactor", () =>
     Effect.gen(function* () {
       const badCases = [
@@ -298,7 +329,6 @@ describe("ComfyRouter", () => {
           snapshot: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
           reserve: () => Effect.void,
           acquireEligible: () => Effect.succeed(gpu0),
-          reserveWith: (run) => run(() => Effect.succeed(gpu0)),
           reserveWithPlan: (run) => run(() => Effect.succeed([gpu0] as const)),
           drain: () => Effect.void,
           undrain: () => Effect.void,
@@ -385,6 +415,43 @@ describe("ComfyRouter", () => {
       if (HostError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason)) {
         assert.deepStrictEqual(splitErr.reason.missingNodeClasses, ["NodeA", "NodeB"])
       }
+
+      // Wraps a service-dependent custom base ComfyRouter layer (R !== never).
+      class PreferredBackend extends Context.Service<PreferredBackend, HostSchema.BackendId>()(
+        "test/PreferredBackend"
+      ) {}
+      const customBase = Layer.effect(
+        ComfyRouter.ComfyRouter,
+        Effect.map(PreferredBackend, (preferred) =>
+          ComfyRouter.ComfyRouter.of({
+            route: (req, candidates) =>
+              Effect.map(ComfyRouter.filterEligible(req, candidates), (eligible) => {
+                const ids = Array.map(eligible, (snap) => snap.id)
+                return Array.contains(ids, preferred)
+                  ? ([preferred, ...Array.filter(ids, (id) => id !== preferred)] as const)
+                  : ids
+              })
+          })
+        )
+      )
+      const wrappedCtx = yield* Layer.build(
+        ComfyRouter.layerCapabilityFilter({ base: customBase, unknownBehavior: "exclude" }).pipe(
+          Layer.provide(stubBackends),
+          Layer.provide(Layer.succeed(PreferredBackend, gpu1))
+        )
+      )
+      const wrappedRouter = Context.get(wrappedCtx, ComfyRouter.ComfyRouter)
+      const preferredOrder = yield* wrappedRouter.route(writeReq({ requiredNodeClasses: ["KSampler"] }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1)
+      ])
+      assert.deepStrictEqual(preferredOrder, [gpu1, gpu0])
+      const filteredOrder = yield* wrappedRouter.route(writeReq({ workflow: fluxWorkflow }), [
+        makeSnapshot(gpu0),
+        makeSnapshot(gpu1),
+        makeSnapshot(gpu2)
+      ])
+      assert.deepStrictEqual(filteredOrder, [gpu1])
     }).pipe(Effect.scoped)
   )
 })

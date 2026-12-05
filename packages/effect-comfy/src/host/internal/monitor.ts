@@ -59,10 +59,10 @@ export interface MonitorConfig {
   readonly probeCapabilities: boolean
 }
 
-/** Options for `MonitorHost.onCircuitState`. */
+/** Options for `watchCircuitBreaker`'s `onCircuitState` callback. */
 export interface CircuitStateOptions {
   readonly onlyIfOpen?: boolean | undefined
-  readonly expectedEpoch?: number | undefined
+  readonly expectedEpoch: number
 }
 
 /** Callbacks through which `BackendMonitor` reads backends and updates pool state. */
@@ -72,7 +72,6 @@ export interface MonitorHost {
   readonly circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>
   readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess) => Effect.Effect<void>
   readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
-  readonly onCircuitState: (id: BackendId, state: CircuitState, options?: CircuitStateOptions) => Effect.Effect<void>
   readonly onCapabilities: (id: BackendId, nodeClasses: ReadonlyArray<string>) => Effect.Effect<void>
   readonly hasCapabilities: (id: BackendId) => Effect.Effect<boolean>
 }
@@ -181,6 +180,13 @@ export const startBackendMonitor = (
     const loop = runNow ? Effect.repeat(one, schedule) : Effect.schedule(one, schedule)
     return FiberMap.run(probeFibers, id, Effect.asVoid(loop)).pipe(Effect.asVoid)
   }
+  if (config.initialProbe) {
+    return FiberMap.run(
+      probeFibers,
+      id,
+      probeBackend(host, config.healthCheckTimeout, id, config.probeCapabilities)
+    ).pipe(Effect.asVoid)
+  }
   if (eager) {
     return FiberMap.run(
       probeFibers,
@@ -217,7 +223,7 @@ export const watchCircuitBreaker = Effect.fnUntraced(function* (
   ids: ReadonlyArray<BackendId>,
   breaker: CircuitBreaker.CircuitBreaker,
   circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>,
-  onCircuitState: (id: BackendId, state: CircuitState, options?: CircuitStateOptions) => Effect.Effect<void>
+  onCircuitState: (id: BackendId, state: CircuitState, options: CircuitStateOptions) => Effect.Effect<void>
 ) {
   const reopenTimers = yield* FiberMap.make<BackendId>()
 

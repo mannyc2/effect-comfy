@@ -3,6 +3,7 @@
  * TOML, YAML, or JSON) and layer assembly for `comfy serve`.
  */
 import {
+  Array,
   Duration,
   Effect,
   type FileSystem,
@@ -72,8 +73,9 @@ export const HostFileConfig = Schema.Struct({
   healthCheckIntervalSeconds: Schema.optional(Schema.Union([PositiveFinite, Schema.Literal(false)])),
   healthCheckTimeoutSeconds: Schema.optional(PositiveFinite),
   unhealthyThreshold: Schema.optional(PositiveInt),
+  initialProbe: Schema.optional(Schema.Boolean),
   circuitBreaker: Schema.optional(Schema.Union([Schema.Boolean, CircuitBreakerFileConfig])),
-  backends: Schema.Record(HostSchema.BackendId, BackendFileEntry)
+  backends: Schema.optional(Schema.Record(HostSchema.BackendId, BackendFileEntry))
 })
 
 /** @since 0.0.3 */
@@ -154,38 +156,34 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
   InvalidHostConfig
 > {
   const file = Option.getOrUndefined(input.fileConfig)
-  const specs: Array<readonly [HostSchema.BackendId, ComfyBackends.BackendSpec]> = []
+  const merged = new Map<HostSchema.BackendId, ComfyBackends.BackendSpec>()
 
-  if (file !== undefined) {
-    for (const [rawId, entry] of Record.toEntries(file.backends)) {
-      const id = HostSchema.BackendId.make(rawId)
-      specs.push([
-        id,
-        {
-          connection: { baseUrl: entry.url, user: entry.user },
-          weight: entry.weight,
-          tags: entry.tags,
-          maxQueueDepth: entry.maxQueueDepth,
-          eagerConnect: entry.eagerConnect
-        }
-      ])
-    }
+  const fileEntries =
+    file?.backends === undefined
+      ? Array.empty<readonly [HostSchema.BackendId, typeof BackendFileEntry.Type]>()
+      : Record.toEntries(file.backends)
+  for (const [id, entry] of fileEntries) {
+    merged.set(id, {
+      connection: { baseUrl: entry.url, user: entry.user },
+      weight: entry.weight,
+      tags: entry.tags,
+      maxQueueDepth: entry.maxQueueDepth,
+      eagerConnect: entry.eagerConnect
+    })
   }
 
-  const cliEntries = Option.match(input.cliBackends, {
+  const overrideEntries: ReadonlyArray<readonly [HostSchema.BackendId, URL]> = Option.match(input.cliBackends, {
     onNone: () =>
-      file === undefined
+      Array.isReadonlyArrayEmpty(fileEntries)
         ? Option.match(input.envBackends, {
-            onNone: () => [] as ReadonlyArray<readonly [string, URL]>,
+            onNone: () => Array.empty<readonly [HostSchema.BackendId, URL]>(),
             onSome: (record) => Record.toEntries(record)
           })
-        : ([] as ReadonlyArray<readonly [string, URL]>),
+        : Array.empty<readonly [HostSchema.BackendId, URL]>(),
     onSome: (record) => Record.toEntries(record)
   })
 
-  const merged = new Map<HostSchema.BackendId, ComfyBackends.BackendSpec>(specs)
-  for (const [rawId, url] of cliEntries) {
-    const id = HostSchema.BackendId.make(rawId)
+  for (const [id, url] of overrideEntries) {
     const existing = merged.get(id)
     merged.set(
       id,
@@ -231,6 +229,7 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     healthCheckTimeout:
       file?.healthCheckTimeoutSeconds === undefined ? undefined : Duration.seconds(file.healthCheckTimeoutSeconds),
     unhealthyThreshold: file?.unhealthyThreshold,
+    initialProbe: file?.initialProbe,
     probeCapabilities: capabilityFilterEnabled
   }
 

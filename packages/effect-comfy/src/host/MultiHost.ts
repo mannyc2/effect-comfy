@@ -54,7 +54,7 @@ import * as ClusterRpcs from "./ClusterRpcs.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import * as ComfyRouter from "./ComfyRouter.ts"
 import * as HostGuards from "./HostGuards.ts"
-import { HostHooks, runHook } from "./HostObservability.ts"
+import { HostHooks, runHook } from "./internal/hooks.ts"
 import { BackendId, type StorageMode } from "./HostSchema.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
@@ -220,7 +220,6 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         ? existingRouter.value
         : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
       const hooks = yield* Effect.serviceOption(HostHooks)
-      const rateLimit = yield* Effect.serviceOption(HostGuards.RateLimit)
       const localBreaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
       const poolBreaker = yield* backends.circuitBreaker
       const breaker = Option.orElse(localBreaker, () => poolBreaker)
@@ -281,7 +280,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       const baseRpcLayers = Layer.mergeAll(
         handlersLayer,
-        HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), rateLimit }),
+        HostGuards.layerRouting({ hasBackend: (id) => backends.has(id) }),
         RpcGuards.layerHideDefects,
         rpcBearerToken,
         serialization
@@ -407,7 +406,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       ).pipe(
         Layer.provide([
           handlersLayer,
-          HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader, rateLimit }),
+          HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
           RpcGuards.layerHideDefects,
           bearerToken,
           serialization

@@ -24,9 +24,10 @@ import type { HttpRouter } from "effect/http"
 import { PrometheusMetrics } from "effect/observability"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { BackendHealth, type BackendId, type BackendSnapshot } from "./HostSchema.ts"
+import { isReadyBackend } from "./internal/eligibility.ts"
 import { HostHooks, type RouteDecision, runHook } from "./internal/hooks.ts"
 
-export { HostHooks, runHook }
+export { HostHooks }
 export type { RouteDecision }
 
 const healthLabel = (health: BackendHealth): string =>
@@ -38,12 +39,7 @@ const healthLabel = (health: BackendHealth): string =>
     Draining: () => "Draining"
   })
 
-const isHealthyMetric = (snapshot: BackendSnapshot): number =>
-  BackendHealth.guards.Draining(snapshot.health) ||
-  BackendHealth.guards.Unhealthy(snapshot.health) ||
-  snapshot.circuit === "Open"
-    ? 0
-    : 1
+const isHealthyMetric = (snapshot: BackendSnapshot): number => (isReadyBackend(snapshot) ? 1 : 0)
 
 /**
  * Standard Effect `Metric` instruments recorded by `layerMetrics` and

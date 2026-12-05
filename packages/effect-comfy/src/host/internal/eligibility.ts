@@ -6,15 +6,13 @@ import { Array, Effect, Option } from "effect"
 import { NoAvailableBackend, NoBackendReason } from "../HostError.ts"
 import { BackendHealth, type BackendSnapshot, type BackendTag } from "../HostSchema.ts"
 
-/** Options for filtering eligible backends from pool snapshots. */
-export interface EligibilityFilter {
-  readonly kind?: "read" | "write" | undefined
+interface EligibilityFilter {
+  readonly kind: "read" | "write"
   readonly requiredTags?: ReadonlyArray<string> | undefined
   readonly minVramFree?: number | undefined
 }
 
-/** True when `backendTags` carries every tag listed in `required`. */
-export const hasAllTags = (backendTags: ReadonlyArray<BackendTag>, required: ReadonlyArray<string>): boolean =>
+const hasAllTags = (backendTags: ReadonlyArray<BackendTag>, required: ReadonlyArray<string>): boolean =>
   Array.every(required, (tag) => Array.some(backendTags, (present) => present === tag))
 
 /** Numeric preference rank for a backend's current health & circuit state (lower is healthier). */
@@ -36,12 +34,14 @@ export const healthRank = (snapshot: BackendSnapshot): number => {
 export const effectiveLoad = (snapshot: BackendSnapshot): number =>
   (snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight) / snapshot.weight
 
-/** True when health or circuit state disqualifies a backend from receiving pooled work. */
-export const isExcludedHealth = (snapshot: BackendSnapshot): boolean =>
+const isExcludedHealth = (snapshot: BackendSnapshot): boolean =>
   BackendHealth.guards.Unhealthy(snapshot.health) || snapshot.circuit === "Open"
 
-/** True when a backend is below its configured `maxQueueDepth` (if any). */
-export const hasCapacity = (snapshot: BackendSnapshot): boolean =>
+/** True when a backend is eligible to receive pooled work (not draining, unhealthy, or circuit-open). */
+export const isReadyBackend = (snapshot: BackendSnapshot): boolean =>
+  !BackendHealth.guards.Draining(snapshot.health) && !isExcludedHealth(snapshot)
+
+const hasCapacity = (snapshot: BackendSnapshot): boolean =>
   snapshot.maxQueueDepth === undefined ||
   snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight < snapshot.maxQueueDepth
 
@@ -55,7 +55,7 @@ export const hasCapacity = (snapshot: BackendSnapshot): boolean =>
  */
 export const filterEligibleSnapshots = (
   candidates: ReadonlyArray<BackendSnapshot>,
-  filter?: EligibilityFilter
+  filter: EligibilityFilter
 ): Effect.Effect<Array.NonEmptyReadonlyArray<BackendSnapshot>, NoAvailableBackend> => {
   if (!Array.isReadonlyArrayNonEmpty(candidates)) {
     return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) }))
@@ -68,7 +68,7 @@ export const filterEligibleSnapshots = (
   if (!Array.isReadonlyArrayNonEmpty(available)) {
     return Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.AllUnhealthy.make({}) }))
   }
-  const requiredTags = filter?.requiredTags ?? []
+  const requiredTags = filter.requiredTags ?? []
   const tagged = Array.isReadonlyArrayNonEmpty(requiredTags)
     ? Array.filter(available, (item) => hasAllTags(item.tags, requiredTags))
     : available
@@ -79,7 +79,7 @@ export const filterEligibleSnapshots = (
       })
     )
   }
-  const withCapacity = filter?.kind === "read" ? tagged : Array.filter(tagged, (item) => hasCapacity(item))
+  const withCapacity = filter.kind === "read" ? tagged : Array.filter(tagged, (item) => hasCapacity(item))
   if (!Array.isReadonlyArrayNonEmpty(withCapacity)) {
     const cap = Option.getOrUndefined(Array.findFirst(tagged, (item) => Option.fromUndefinedOr(item.maxQueueDepth)))
     return Effect.fail(
@@ -88,7 +88,7 @@ export const filterEligibleSnapshots = (
       })
     )
   }
-  const minVram = filter?.minVramFree
+  const minVram = filter.minVramFree
   if (minVram !== undefined) {
     const withVram = Array.filter(withCapacity, (item) => item.vramFree === undefined || item.vramFree >= minVram)
     if (!Array.isReadonlyArrayNonEmpty(withVram)) {

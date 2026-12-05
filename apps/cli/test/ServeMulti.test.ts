@@ -16,6 +16,7 @@ import {
   Schema,
   String
 } from "effect"
+import { CliError } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
@@ -74,7 +75,21 @@ const awaitRpcUrl = (fromIndex: number) =>
     TestClock.withLive
   )
 
-const decodeSnapshots = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(HostSchema.BackendSnapshot)))
+const decodeSnapshots = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(Schema.Array(HostSchema.BackendSnapshot)))
+)
+
+const awaitAllHealthy = (rpcUrl: string, token: string) =>
+  Effect.gen(function* () {
+    const listStart = (yield* stdoutLines).length
+    yield* configured(["backends", "list-backends"]).pipe(
+      withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: token })
+    )
+    const snaps = yield* decodeSnapshots(Option.getOrElse(Array.get(yield* stdoutLines, listStart), () => ""))
+    return Array.every(snaps, (snap) => HostSchema.BackendHealth.guards.Healthy(snap.health))
+      ? snaps
+      : yield* Effect.fail("still-probing" as const)
+  }).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("20 millis") }), TestClock.withLive)
 
 layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routing flags, and comfy backends", (it) => {
   it.effect("serve --backend k=v serves MultiHost, /healthz, /readyz, client --backend, and comfy backends", () =>
@@ -383,5 +398,132 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
 
       yield* Fiber.interrupt(serveFiber)
     }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "validates --backend without echoing URLs or [object Object], rejects duplicates and empty --prompt-directory",
+    () =>
+      Effect.gen(function* () {
+        // Malformed --backend URL with credentials never echoes host/password or "[object Object]".
+        for (const badSpec of [
+          "gpu-0=ftp://secretuser:secretpass@internal-gpu.lan:8188",
+          "http://secretuser:secretpass@internal-gpu.lan:8188/?mode=fast"
+        ]) {
+          const err = yield* Effect.flip(
+            configured(["serve", "--backend", badSpec]).pipe(withConfig({ COMFY_HOST_TOKEN: "tok" }))
+          )
+          assert.instanceOf(err, InvalidHostConfig)
+          const formatted = String.String(err)
+          assert.isFalse(String.includes("[object Object]")(formatted))
+          assert.isFalse(String.includes("secretpass")(formatted))
+          assert.isFalse(String.includes("internal-gpu.lan")(formatted))
+        }
+
+        // Duplicate --backend ids fail fast with InvalidHostConfig instead of silently overwriting.
+        const dupErr = yield* Effect.flip(
+          configured([
+            "serve",
+            "--backend",
+            "gpu-0=http://127.0.0.1:8188",
+            "--backend",
+            "gpu-0=http://127.0.0.1:8189"
+          ]).pipe(withConfig({ COMFY_HOST_TOKEN: "tok" }))
+        )
+        assert.instanceOf(dupErr, InvalidHostConfig)
+        assert.include(dupErr.message, "gpu-0")
+
+        // Empty --prompt-directory is rejected by Flag schema.
+        const emptyDirErr = yield* Effect.flip(
+          configured(["serve", "--backend", "gpu-0=http://127.0.0.1:8188", "--prompt-directory", ""]).pipe(
+            withConfig({ COMFY_HOST_TOKEN: "tok" })
+          )
+        )
+        assert.isTrue(CliError.isCliError(emptyDirErr))
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "skips COMFY_HOST_ADMIN_TOKEN when cluster is disabled, composes backend-less --config with env/CLI + initialProbe, and supports client --affinity",
+    () =>
+      Effect.gen(function* () {
+        const a = yield* makeFakeBackend
+        const b = yield* makeFakeBackend
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const dir = yield* fs.makeTempDirectoryScoped()
+
+        // 1) --no-cluster ignores a malformed COMFY_HOST_ADMIN_TOKEN.
+        const beforeNoCluster = (yield* stderrLines).length
+        const noClusterFiber = yield* Effect.forkScoped(
+          configured(["serve", "--backend", `gpu-0=${a.connection.baseUrl.href}`, "--no-cluster"]).pipe(
+            withConfig({
+              COMFY_HOST_TOKEN: "nocluster-tok",
+              COMFY_HOST_ADMIN_TOKEN: " bad admin token "
+            })
+          )
+        )
+        yield* awaitRpcUrl(beforeNoCluster)
+        yield* Fiber.interrupt(noClusterFiber)
+
+        // 2) --config without [backends] + initialProbe = true falls back to COMFY_BACKENDS and probes immediately.
+        const envConfigPath = path.join(dir, "policy-only.toml")
+        yield* fs.writeFileString(
+          envConfigPath,
+          Array.join(['routing = "consistent-hash"', "healthCheckIntervalSeconds = false", "initialProbe = true"], "\n")
+        )
+        const beforeEnvConfig = (yield* stderrLines).length
+        const envConfigFiber = yield* Effect.forkScoped(
+          configured(["serve", "--config", envConfigPath]).pipe(
+            withConfig({
+              COMFY_HOST_TOKEN: "cfg-tok",
+              COMFY_BACKENDS: `gpu-0=${a.connection.baseUrl.href},gpu-1=${b.connection.baseUrl.href}`
+            })
+          )
+        )
+        const rpcUrl = yield* awaitRpcUrl(beforeEnvConfig)
+
+        const snapshots = yield* awaitAllHealthy(rpcUrl, "cfg-tok")
+        assert.strictEqual(snapshots.length, 2)
+        assert.isTrue(Array.every(snapshots, (snap) => HostSchema.BackendHealth.guards.Healthy(snap.health)))
+
+        // 3) Client --affinity suppresses ambient COMFY_BACKEND and routes cleanly through consistent-hash.
+        const affinityStart = (yield* stdoutLines).length
+        yield* configured(["get-object-info", "--affinity", "ckpt:flux-dev"]).pipe(
+          withConfig({
+            COMFY_HOST_URL: rpcUrl,
+            COMFY_HOST_TOKEN: "cfg-tok",
+            COMFY_BACKEND: "nonexistent-gpu"
+          })
+        )
+        assert.isTrue(Option.getOrElse(Array.get(yield* stdoutLines, affinityStart), () => "").length > 2)
+
+        // Empty --affinity is rejected.
+        const emptyAffinityErr = yield* Effect.flip(
+          configured(["get-object-info", "--affinity", ""]).pipe(
+            withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "cfg-tok" })
+          )
+        )
+        assert.isTrue(CliError.isCliError(emptyAffinityErr))
+
+        yield* Fiber.interrupt(envConfigFiber)
+
+        // 4) --config with cluster = false + no [backends] combines with --backend and ignores malformed admin token.
+        const noClusterCfgPath = path.join(dir, "no-cluster.toml")
+        yield* fs.writeFileString(
+          noClusterCfgPath,
+          Array.join(["cluster = false", "healthCheckIntervalSeconds = false"], "\n")
+        )
+        const beforeCliConfig = (yield* stderrLines).length
+        const cliConfigFiber = yield* Effect.forkScoped(
+          configured(["serve", "--config", noClusterCfgPath, "--backend", `gpu-0=${a.connection.baseUrl.href}`]).pipe(
+            withConfig({
+              COMFY_HOST_TOKEN: "cfg-cli-tok",
+              COMFY_HOST_ADMIN_TOKEN: " also invalid "
+            })
+          )
+        )
+        yield* awaitRpcUrl(beforeCliConfig)
+        yield* Fiber.interrupt(cliConfigFiber)
+      }).pipe(Effect.scoped)
   )
 })

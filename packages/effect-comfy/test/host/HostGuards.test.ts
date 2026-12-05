@@ -54,9 +54,10 @@ layer(
           ...authHeader,
           [ComfyClient.backendHeader]: "gpu-0",
           [ComfyClient.tagsHeader]: " flux , 80gb, flux , ",
-          [HostGuards.affinityHeader]: " flux-dev.safetensors "
+          [ComfyClient.affinityHeader]: " flux-dev.safetensors "
         }
       })
+      assert.strictEqual(ComfyClient.affinityHeader, HostGuards.affinityHeader)
       assert.strictEqual(targeted.backendId, gpu0)
       assert.deepStrictEqual(targeted.tags, ["flux", "80gb"])
       assert.strictEqual(targeted.affinityKey, "flux-dev.safetensors")
@@ -150,6 +151,28 @@ layer(
       })
       assert.strictEqual(result.backendId, gpu0)
       assert.isTrue(result.pinned)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(
+  Layer.mergeAll(
+    ProbeHandlers,
+    HostGuards.layerRouting({ hasBackend: (id) => Effect.succeed(known.has(id)) }).pipe(
+      Layer.provide(HostGuards.layerRateLimit({ limit: 1, window: "1 minute", procedures: ["Inspect"] }))
+    ),
+    RpcGuards.layerBearerToken(token),
+    RpcGuards.layerHideDefects
+  )
+)("HostGuards.Routing (context RateLimit)", (it) => {
+  it.effect("reads RateLimit from context via Layer.provide without passing it in RoutingOptions", () =>
+    Effect.gen(function* () {
+      const client = yield* RpcTest.makeClient(ProbeRpcs, { flatten: true })
+      const first = yield* client("Inspect", undefined, { headers: authHeader })
+      assert.isUndefined(first.backendId)
+
+      const second = yield* Effect.flip(client("Inspect", undefined, { headers: authHeader }))
+      assert.instanceOf(second, HostError.RateLimited)
     }).pipe(Effect.scoped)
   )
 })

@@ -100,7 +100,7 @@ export interface ConsistentHashOptions {
    * Custom affinity key extractor. Defaults to `request.affinityKey`, falling
    * back to checkpoint/model loader inputs extracted from `request.workflow`.
    */
-  readonly extractKey?: (request: RoutingRequest) => Option.Option<string> | undefined
+  readonly extractKey?: (request: RoutingRequest) => Option.Option<string>
 }
 
 /**
@@ -109,12 +109,12 @@ export interface ConsistentHashOptions {
  * @since 0.0.3
  * @category models
  */
-export interface CapabilityFilterOptions {
+export interface CapabilityFilterOptions<E = never, R = never> {
   /**
    * Inner routing layer used to rank the capability-compatible backends.
    * Defaults to `layerLeastLoaded()`.
    */
-  readonly base?: Layer.Layer<ComfyRouter> | undefined
+  readonly base?: Layer.Layer<ComfyRouter, E, R> | undefined
   /**
    * Whether a backend whose `/object_info` capabilities have not yet been
    * observed stays eligible (`"allow"`, default) or is excluded until probed
@@ -414,18 +414,26 @@ const findStartIndex = (points: ReadonlyArray<readonly [number, string]>, hash: 
 
 const rawLoad = (snapshot: BackendSnapshot): number => snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight
 
+const normalizeAffinityKey = (key: string): Option.Option<string> => {
+  const trimmed = String.trim(key)
+  return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed)
+}
+
 const resolveAffinityKey = (
   request: RoutingRequest,
-  extractKey?: (request: RoutingRequest) => Option.Option<string> | undefined
+  extractKey?: (request: RoutingRequest) => Option.Option<string>
 ): Option.Option<string> => {
   if (extractKey !== undefined) {
-    const custom = extractKey(request)
-    if (custom !== undefined && Option.isSome(custom)) {
+    const custom = Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key))
+    if (Option.isSome(custom)) {
       return custom
     }
   }
-  if (request.affinityKey !== undefined && !String.isEmpty(request.affinityKey)) {
-    return Option.some(request.affinityKey)
+  if (request.affinityKey !== undefined) {
+    const explicit = normalizeAffinityKey(request.affinityKey)
+    if (Option.isSome(explicit)) {
+      return explicit
+    }
   }
   return request.workflow === undefined ? Option.none() : extractWorkflowAffinity(request.workflow)
 }
@@ -567,10 +575,10 @@ export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Laye
  * @since 0.0.3
  * @category layers
  */
-export const layerCapabilityFilter = (
-  options?: CapabilityFilterOptions
-): Layer.Layer<ComfyRouter, never, ComfyBackends> => {
-  const baseLayer = options?.base ?? layerLeastLoaded()
+export const layerCapabilityFilter = <E = never, R = never>(
+  options?: CapabilityFilterOptions<E, R>
+): Layer.Layer<ComfyRouter, E, ComfyBackends | R> => {
+  const baseLayer: Layer.Layer<ComfyRouter, E, R> = options?.base ?? layerLeastLoaded()
   const unknownBehavior = options?.unknownBehavior ?? "allow"
   return Layer.effect(
     ComfyRouter,

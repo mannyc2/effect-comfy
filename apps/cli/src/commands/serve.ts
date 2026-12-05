@@ -22,7 +22,7 @@ import { NetAddress } from "effect/net"
 import type { Socket } from "effect/socket"
 import { type ComfyConnection, ComfyHost } from "effect-comfy"
 import { HostSchema } from "effect-comfy/host"
-import { adminToken, comfyBackends, hostToken, HttpUrlFromString } from "../internal/config.ts"
+import { adminToken, comfyBackends, hostToken, parseBackendEntries } from "../internal/config.ts"
 import {
   buildMultiHostLayer,
   HostFileConfig,
@@ -90,8 +90,6 @@ const Port = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))
 // `ws` treats `0` as unlimited, so refuse anything below 1.
 const MaxPayload = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
-const CliBackendsSchema = Schema.Record(HostSchema.BackendId, HttpUrlFromString)
-
 /**
  * The command, listening with the platform's HTTP server.
  *
@@ -132,10 +130,10 @@ export const serve = <E, EN, RN>(options: {
         Flag.withFallbackConfig(Config.schema(MaxPayload, "COMFY_HOST_MAX_PAYLOAD")),
         Flag.withDefault(defaultMaxPayload)
       ),
-      backend: Flag.KeyValuePair("backend").pipe(
-        Flag.withSchema(CliBackendsSchema),
+      backend: Flag.String("backend").pipe(
+        Flag.withMetavar("id=url"),
         Flag.withDescription("Named backend id=http(s)://url (repeatable); enables multi-backend mode"),
-        Flag.optional
+        Flag.atLeast(0)
       ),
       config: Flag.FileSchema("config", HostFileConfig).pipe(
         Flag.withDescription("Multi-backend host config file (.toml, .yaml, .yml, or .json)"),
@@ -181,6 +179,7 @@ export const serve = <E, EN, RN>(options: {
         Flag.optional
       ),
       promptDirectory: Flag.String("prompt-directory").pipe(
+        Flag.withSchema(Schema.NonEmptyString),
         Flag.withDescription('Persist prompt ownership in a directory (or "auto" for platform state dir)'),
         Flag.optional
       )
@@ -211,7 +210,8 @@ export const serve = <E, EN, RN>(options: {
       }
 
       const envBackends = yield* comfyBackends
-      const isMulti = Option.isSome(backend) || Option.isSome(config) || Option.isSome(envBackends)
+      const hasCliBackends = Array.isReadonlyArrayNonEmpty(backend)
+      const isMulti = hasCliBackends || Option.isSome(config) || Option.isSome(envBackends)
       const announce = Layer.effectDiscard(
         HttpServer.addressFormattedWith((address) =>
           Console.error(`comfy serve: RPC at ${String.replace(/^http/, "ws")(address)}/rpc`)
@@ -245,10 +245,19 @@ export const serve = <E, EN, RN>(options: {
         )
       }
 
-      const admin = yield* adminToken
+      const cliBackends = hasCliBackends
+        ? Option.some(
+            yield* Result.match(parseBackendEntries(backend, "--backend"), {
+              onFailure: (message) => Effect.fail(new InvalidHostConfig({ message })),
+              onSuccess: (record) => Effect.succeed(record)
+            })
+          )
+        : Option.none()
+      const clusterEnabled = Option.getOrElse(cluster, () => Option.getOrUndefined(config)?.cluster ?? true)
+      const admin = clusterEnabled ? yield* adminToken : Option.none()
       const multiLayer = yield* buildMultiHostLayer({
         fileConfig: config,
-        cliBackends: backend,
+        cliBackends,
         envBackends,
         routing,
         storage,

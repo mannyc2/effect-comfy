@@ -31,21 +31,14 @@ import { Digest } from "effect/crypto"
 import { Headers } from "effect/http"
 import { RateLimiter } from "effect/persistence"
 import { RpcMiddleware } from "effect/rpc"
-import { backendHeader, tagsHeader } from "../ComfyClient.ts"
+import { affinityHeader, backendHeader, tagsHeader } from "../ComfyClient.ts"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { makeVerifier } from "../internal/tokenAuth.ts"
 import { Unauthorized } from "../RpcGuards.ts"
 import { HostError, RateLimited, UnknownBackend } from "./HostError.ts"
 import { BackendId } from "./HostSchema.ts"
 
-/**
- * RPC header carrying an optional model/checkpoint affinity key for consistent
- * hashing routers.
- *
- * @since 0.0.3
- * @category constants
- */
-export const affinityHeader = "x-comfy-affinity"
+export { affinityHeader }
 
 /**
  * Parsed, validated routing metadata provided to multi-host RPC handlers by
@@ -288,49 +281,51 @@ export interface RoutingOptions {
    * standard `/rpc` routing.
    */
   readonly pinnedHeader?: string | undefined
-  /** Optional `RateLimit` guard enforced before routing to any backend. */
-  readonly rateLimit?: Option.Option<RateLimit["Service"]> | undefined
 }
 
 /**
  * Implements `Routing` middleware: validates any explicit backend id against
  * `BackendId` and `hasBackend` before touching `LayerMap`, parses `x-comfy-tags`
- * and `x-comfy-affinity`, enforces optional `RateLimit`, and provides
- * `RoutingContext` to the handler.
+ * and `x-comfy-affinity`, enforces optional `RateLimit` (read from context via
+ * `Effect.serviceOption`), and provides `RoutingContext` to the handler.
  *
  * @since 0.0.3
  * @category layers
  */
 export const layerRouting = (options: RoutingOptions): Layer.Layer<Routing> =>
-  Layer.succeed(
+  Layer.effect(
     Routing,
-    Routing.of((effect, { headers, rpc }) =>
-      Effect.gen(function* () {
-        if (options.rateLimit !== undefined && Option.isSome(options.rateLimit)) {
-          const procedure = String.replace("effect/rpc/Rpc/", "")(rpc.key)
-          yield* options.rateLimit.value.check({ procedure, headers })
-        }
-        if (options.pinnedHeader !== undefined) {
-          const raw = Option.getOrElse(Headers.get(headers, options.pinnedHeader), () => "")
-          const backendId = yield* resolveBackend(raw, options.hasBackend)
+    Effect.map(Effect.serviceOption(RateLimit), (rateLimit) =>
+      Routing.of((effect, { headers, rpc }) =>
+        Effect.gen(function* () {
+          if (Option.isSome(rateLimit)) {
+            yield* rateLimit.value.check({
+              procedure: String.replace(rpc.key, "effect/rpc/Rpc/", ""),
+              headers
+            })
+          }
+          if (options.pinnedHeader !== undefined) {
+            const raw = Option.getOrElse(Headers.get(headers, options.pinnedHeader), () => "")
+            const backendId = yield* resolveBackend(raw, options.hasBackend)
+            return yield* Effect.provideService(effect, RoutingContext, {
+              backendId: Option.some(backendId),
+              tags: [],
+              affinityKey: Option.none(),
+              pinned: true
+            })
+          }
+          const header = Headers.get(headers, backendHeader)
+          const backendId = Option.isSome(header)
+            ? Option.some(yield* resolveBackend(header.value, options.hasBackend))
+            : Option.none<BackendId>()
           return yield* Effect.provideService(effect, RoutingContext, {
-            backendId: Option.some(backendId),
-            tags: [],
-            affinityKey: Option.none(),
-            pinned: true
+            backendId,
+            tags: parseTags(headers),
+            affinityKey: parseAffinity(headers),
+            pinned: false
           })
-        }
-        const header = Headers.get(headers, backendHeader)
-        const backendId = Option.isSome(header)
-          ? Option.some(yield* resolveBackend(header.value, options.hasBackend))
-          : Option.none<BackendId>()
-        return yield* Effect.provideService(effect, RoutingContext, {
-          backendId,
-          tags: parseTags(headers),
-          affinityKey: parseAffinity(headers),
-          pinned: false
         })
-      })
+      )
     )
   )
 

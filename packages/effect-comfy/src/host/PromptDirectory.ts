@@ -6,7 +6,7 @@
  * `GetImage`) route directly to the right backend.
  *
  * - `layerMemory` is backed by `TxHashMap` + `TxQueue`, so `getOrReserve`
- *   composes inside `Effect.tx` with `ComfyBackends.reserveWith` — making
+ *   composes inside `Effect.tx` with `ComfyBackends.reserveWithPlan` — making
  *   duplicate-prompt detection and in-flight slot reservation one atomic,
  *   lock-free transaction.
  * - `layerKeyValueStore` layers a hydrated STM cache over any
@@ -56,6 +56,19 @@ export interface PromptReservation {
 }
 
 /**
+ * Input accepted by `PromptDirectory.set`. `recordedAt` defaults to
+ * `DateTime.now` when omitted.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export interface PromptOwnerInput {
+  readonly backendId: BackendId
+  readonly uncertain: boolean
+  readonly recordedAt?: DateTime.Utc | undefined
+}
+
+/**
  * Service mapping `PromptId`s and `ImageRef`s to their owning `BackendId`.
  *
  * @since 0.0.3
@@ -74,8 +87,8 @@ export class PromptDirectory extends Context.Service<
     ) => Effect.Effect<PromptReservation, E, R>
     /** Looks up the recorded owner of `promptId`, if present and unexpired. */
     readonly get: (promptId: PromptId) => Effect.Effect<Option.Option<PromptOwner>>
-    /** Records or updates the owner of `promptId`. */
-    readonly set: (promptId: PromptId, owner: PromptOwner) => Effect.Effect<void>
+    /** Records or updates the owner of `promptId` (`recordedAt` defaults to `DateTime.now`). */
+    readonly set: (promptId: PromptId, owner: PromptOwnerInput) => Effect.Effect<void>
     /**
      * Releases a reservation ONLY when `promptId` is still owned by `backendId`
      * and marked `uncertain: true` (for definite pre-dispatch failures such as
@@ -135,15 +148,24 @@ const positiveInt = (option: string, input: number | undefined, fallback: number
     : invalid(option, value, "a positive integer")
 }
 
-const positiveTtl = (input: Duration.Input | undefined): Effect.Effect<bigint> =>
+const positiveTtl = (
+  input: Duration.Input | undefined
+): Effect.Effect<{ readonly nanos: bigint; readonly ms: number }> =>
   Option.match(Duration.fromInput(input ?? defaultTtl), {
     onNone: () => invalid("ttl", input, "a duration"),
     onSome: (duration) =>
       Option.match(Duration.isPositive(duration) ? Duration.toNanos(duration) : Option.none(), {
         onNone: () => invalid("ttl", input, "a finite duration longer than zero"),
-        onSome: (nanos) => Effect.succeed(nanos)
+        onSome: (nanos) => Effect.succeed({ nanos, ms: Duration.toMillis(duration) })
       })
   })
+
+const parseDirectoryOptions = Effect.fnUntraced(function* (options: MemoryOptions | undefined) {
+  const capacity = yield* positiveInt("capacity", options?.capacity, defaultCapacity)
+  const artifactCapacity = yield* positiveInt("artifactCapacity", options?.artifactCapacity, defaultCapacity)
+  const ttl = yield* positiveTtl(options?.ttl)
+  return { capacity, artifactCapacity, ttlNanos: ttl.nanos, ttlMs: ttl.ms }
+})
 
 const artifactKey = (ref: ImageRef): string => `${ref.type}\0${ref.subfolder}\0${ref.filename}`
 
@@ -250,15 +272,14 @@ const makeBoundedTxMap = <K, V>(
   })
 
 interface DirectoryPersistenceHooks {
-  readonly onSetPromptTx: (promptId: PromptId, owner: PromptOwner, expiresAtMs: number) => Effect.Effect<void>
+  readonly onSetPromptTx: (promptId: PromptId, owner: PromptOwner, nowMs: number) => Effect.Effect<void>
   readonly onRemovePromptTx: (promptId: PromptId) => Effect.Effect<void>
-  readonly onSetArtifactTx: (key: string, backendId: BackendId, expiresAtMs: number) => Effect.Effect<void>
+  readonly onSetArtifactTx: (key: string, backendId: BackendId, nowMs: number) => Effect.Effect<void>
 }
 
 const makeDirectory = (
   prompts: BoundedTxMap<PromptId, PromptOwner>,
   artifacts: BoundedTxMap<string, BackendId>,
-  ttlMs: number,
   hooks?: DirectoryPersistenceHooks
 ): PromptDirectory["Service"] =>
   PromptDirectory.of({
@@ -275,7 +296,7 @@ const makeDirectory = (
           const owner: PromptOwner = { backendId, uncertain: true, recordedAt }
           yield* prompts.setTx(promptId, owner, nowNanos)
           if (hooks !== undefined) {
-            yield* hooks.onSetPromptTx(promptId, owner, DateTime.toEpochMillis(recordedAt) + ttlMs)
+            yield* hooks.onSetPromptTx(promptId, owner, DateTime.toEpochMillis(recordedAt))
           }
           return { backendId, existing: false }
         })
@@ -284,14 +305,17 @@ const makeDirectory = (
     get: (promptId) =>
       Effect.tx(Effect.flatMap(Clock.monotonicTimeNanos, (nowNanos) => prompts.getTx(promptId, nowNanos))),
 
-    set: (promptId, owner) =>
+    set: (promptId, input) =>
       Effect.tx(
         Effect.gen(function* () {
           const nowNanos = yield* Clock.monotonicTimeNanos
+          const recordedAt = input.recordedAt ?? (yield* DateTime.now)
+          const owner: PromptOwner = { backendId: input.backendId, uncertain: input.uncertain, recordedAt }
           yield* prompts.setTx(promptId, owner, nowNanos)
           if (hooks !== undefined) {
-            const nowMs = yield* Clock.currentTimeMillis
-            yield* hooks.onSetPromptTx(promptId, owner, nowMs + ttlMs)
+            const nowMs =
+              input.recordedAt === undefined ? DateTime.toEpochMillis(recordedAt) : yield* Clock.currentTimeMillis
+            yield* hooks.onSetPromptTx(promptId, owner, nowMs)
           }
         })
       ),
@@ -327,7 +351,7 @@ const makeDirectory = (
           yield* artifacts.setTx(key, backendId, nowNanos)
           if (hooks !== undefined) {
             const nowMs = yield* Clock.currentTimeMillis
-            yield* hooks.onSetArtifactTx(key, backendId, nowMs + ttlMs)
+            yield* hooks.onSetArtifactTx(key, backendId, nowMs)
           }
         })
       ),
@@ -350,13 +374,10 @@ export const layerMemory = (options?: MemoryOptions): Layer.Layer<PromptDirector
   Layer.effect(
     PromptDirectory,
     Effect.gen(function* () {
-      const capacity = yield* positiveInt("capacity", options?.capacity, defaultCapacity)
-      const artifactCapacity = yield* positiveInt("artifactCapacity", options?.artifactCapacity, defaultCapacity)
-      const ttlNanos = yield* positiveTtl(options?.ttl)
-      const ttlMs = Number(ttlNanos) / 1_000_000
+      const { artifactCapacity, capacity, ttlNanos } = yield* parseDirectoryOptions(options)
       const prompts = yield* makeBoundedTxMap<PromptId, PromptOwner>(capacity, ttlNanos)
       const artifacts = yield* makeBoundedTxMap<string, BackendId>(artifactCapacity, ttlNanos)
-      return makeDirectory(prompts, artifacts, ttlMs)
+      return makeDirectory(prompts, artifacts)
     })
   )
 
@@ -401,20 +422,21 @@ const byExpiryAsc = <K, V>(): Order.Order<HydratedItem<K, V>> =>
     Order.mapInput(String.Order, (item: HydratedItem<K, V>) => item.storeKey)
   )
 
-const hydrateStore = Effect.fnUntraced(function* <Stored extends { readonly expiresAtMs: number }, K, V>(options: {
+const hydrateStore = Effect.fnUntraced(function* <
+  S extends Schema.Codec<{ readonly expiresAtMs: number }, unknown>,
+  K,
+  V
+>(options: {
   readonly label: string
-  readonly kvs: KeyValueStore.KeyValueStore
-  readonly read: (
-    storeKey: string
-  ) => Effect.Effect<Option.Option<Stored>, KeyValueStore.KeyValueStoreError | Schema.SchemaError>
+  readonly store: KeyValueStore.SchemaStore<S>
   readonly target: BoundedTxMap<K, V>
   readonly capacity: number
   readonly startWallMs: number
   readonly startMonoNanos: bigint
-  readonly extract: (stored: Stored) => readonly [K, V]
+  readonly extract: (stored: S["Type"]) => readonly [K, V]
 }) {
-  const { capacity, extract, kvs, label, read, startMonoNanos, startWallMs, target } = options
-  const keys = yield* kvs.keys.pipe(
+  const { capacity, extract, label, startMonoNanos, startWallMs, store, target } = options
+  const keys = yield* store.keys.pipe(
     Effect.catch((error) =>
       Effect.andThen(
         Effect.logWarning(`PromptDirectory failed to list persisted ${label}`, error),
@@ -423,20 +445,22 @@ const hydrateStore = Effect.fnUntraced(function* <Stored extends { readonly expi
     )
   )
   const removeKey = (storeKey: string, reason: string) =>
-    kvs
+    store
       .remove(storeKey)
       .pipe(Effect.catch((error) => Effect.logWarning(`PromptDirectory failed to prune ${reason} ${label}`, error)))
 
   const live: Array<HydratedItem<K, V>> = []
   for (const storeKey of keys) {
-    const stored = yield* read(storeKey).pipe(
-      Effect.catch((error) =>
-        Effect.andThen(
-          Effect.logWarning(`PromptDirectory skipped unreadable ${label} entry`, error),
-          Effect.andThen(removeKey(storeKey, "unreadable"), Effect.succeedNone)
+    const stored = yield* store
+      .get(storeKey)
+      .pipe(
+        Effect.catch((error) =>
+          Effect.andThen(
+            Effect.logWarning(`PromptDirectory skipped unreadable ${label} entry`, error),
+            Effect.andThen(removeKey(storeKey, "unreadable"), Effect.succeedNone)
+          )
         )
       )
-    )
     if (Option.isNone(stored)) {
       continue
     }
@@ -473,6 +497,9 @@ const hydrateStore = Effect.fnUntraced(function* <Stored extends { readonly expi
  * shutdown. Storage keys are lowercase SHA-256 hex digests, avoiding
  * case-insensitive filesystem collisions and path-length limits.
  *
+ * Dies with `ComfyConnection.InvalidOption` when `capacity`,
+ * `artifactCapacity`, or `ttl` is invalid.
+ *
  * @since 0.0.3
  * @category layers
  */
@@ -482,20 +509,15 @@ export const layerKeyValueStore = (
   Layer.effect(
     PromptDirectory,
     Effect.gen(function* () {
-      const capacity = yield* positiveInt("capacity", options?.capacity, defaultCapacity)
-      const artifactCapacity = yield* positiveInt("artifactCapacity", options?.artifactCapacity, defaultCapacity)
-      const ttlNanos = yield* positiveTtl(options?.ttl)
-      const ttlMs = Number(ttlNanos) / 1_000_000
+      const { artifactCapacity, capacity, ttlMs, ttlNanos } = yield* parseDirectoryOptions(options)
       const basePrefix = options?.prefix ?? defaultKvsPrefix
 
       const digest = yield* Digest.Digest
       const hashKey = (raw: string): Effect.Effect<string> => digest.digestHex(Digest.sha256, utf8.encode(raw))
 
       const kvs = yield* KeyValueStore.KeyValueStore
-      const promptKvs = KeyValueStore.prefix(kvs, `${basePrefix}p-`)
-      const artifactKvs = KeyValueStore.prefix(kvs, `${basePrefix}a-`)
-      const promptStore = KeyValueStore.toSchemaStore(promptKvs, PersistedPrompt)
-      const artifactStore = KeyValueStore.toSchemaStore(artifactKvs, PersistedArtifact)
+      const promptStore = KeyValueStore.toSchemaStore(KeyValueStore.prefix(kvs, `${basePrefix}p-`), PersistedPrompt)
+      const artifactStore = KeyValueStore.toSchemaStore(KeyValueStore.prefix(kvs, `${basePrefix}a-`), PersistedArtifact)
 
       const pendingWrites = yield* TxQueue.unbounded<PersistOp, Cause.Done>()
       const enqueueTx = (op: PersistOp): Effect.Effect<void> => Effect.asVoid(TxQueue.offer(pendingWrites, op))
@@ -533,8 +555,7 @@ export const layerKeyValueStore = (
 
       yield* hydrateStore({
         label: "prompts",
-        kvs: promptKvs,
-        read: (storeKey) => promptStore.get(storeKey),
+        store: promptStore,
         target: prompts,
         capacity,
         startWallMs,
@@ -544,8 +565,7 @@ export const layerKeyValueStore = (
 
       yield* hydrateStore({
         label: "artifacts",
-        kvs: artifactKvs,
-        read: (storeKey) => artifactStore.get(storeKey),
+        store: artifactStore,
         target: artifacts,
         capacity: artifactCapacity,
         startWallMs,
@@ -564,11 +584,12 @@ export const layerKeyValueStore = (
       const writerFiber = yield* Effect.forkScoped(writerLoop, { startImmediately: true })
       yield* Effect.addFinalizer(() => Effect.andThen(TxQueue.end(pendingWrites), Fiber.join(writerFiber)))
 
-      return makeDirectory(prompts, artifacts, ttlMs, {
-        onSetPromptTx: (promptId, owner, expiresAtMs) => enqueueTx({ kind: "SetPrompt", promptId, owner, expiresAtMs }),
+      return makeDirectory(prompts, artifacts, {
+        onSetPromptTx: (promptId, owner, nowMs) =>
+          enqueueTx({ kind: "SetPrompt", promptId, owner, expiresAtMs: nowMs + ttlMs }),
         onRemovePromptTx: (promptId) => enqueueTx({ kind: "RemovePrompt", promptId }),
-        onSetArtifactTx: (key, backendId, expiresAtMs) =>
-          enqueueTx({ kind: "SetArtifact", artifactKey: key, backendId, expiresAtMs })
+        onSetArtifactTx: (key, backendId, nowMs) =>
+          enqueueTx({ kind: "SetArtifact", artifactKey: key, backendId, expiresAtMs: nowMs + ttlMs })
       })
     })
   ).pipe(Layer.provide(Digest.layerWebCrypto))
