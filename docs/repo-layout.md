@@ -107,6 +107,7 @@ packages/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
       graph/index.ts      "effect-comfy/graph": Graph and NodeCodegen
+      host/index.ts       "effect-comfy/host": multi-backend ComfyBackends, PromptDirectory, MultiHost, ClusterClient
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       testing/index.ts    "effect-comfy/testing": FakeComfy and Samples
@@ -198,20 +199,21 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has six entry points, chosen by what each one needs:
+anything. The library now has seven entry points, chosen by what each one needs:
 
 | Entry point             | Modules                                                                                                                                                           | Needs                                       |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                          |
 | `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                               |
 | `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                  |
+| `effect-comfy/host`     | `ClusterClient`, `ComfyBackends`, `HostError`, `HostGuards`, `HostSchema`, `MultiHost`, `PromptDirectory`                                                         | the client, `workflow`                      |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools` |
 | `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client, an `HttpServer`                 |
 
 - **Dependencies go one way.** `workflow` imports nothing above it, `graph` and the client only
-  `workflow`, and `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
-  `TemplateTools` uses the client). Nothing in `src/` imports `testing`, except JSDoc examples:
+  `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
+  `TemplateTools` and `host` use the client). Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
   stay usable in a browser bundle or a build script with no network code.
 - **Errors have their own module.** `ComfyError` holds the errors the procedures declare, so code
@@ -260,6 +262,11 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
   the `./cli` entry in `exports`.
+- **Multi-backend hosting (`effect-comfy/host`: `ComfyBackends`, `PromptDirectory`, `MultiHost`, `ClusterClient`).**
+  Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`, then drop the
+  `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction and override
+  from `.oxlintrc.json`, and the `HostSchema` line in `scripts/lint/plugin.test.ts`. Single-backend
+  `ComfyHost` in root `effect-comfy` stays untouched.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

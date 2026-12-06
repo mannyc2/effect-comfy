@@ -11,10 +11,10 @@ import { FetchHttpClient, HttpClient, HttpClientError, HttpRouter } from "effect
 import { ComfyConnection, ComfyHost } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 
-const NodeServer = Layer.merge(
-  NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }),
-  NodeSocket.layerWebSocketConstructor
-)
+/** Ephemeral localhost Node HTTP server layer for tests (fresh per build). */
+export const nodeHttpServer = Layer.fresh(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }))
+
+const NodeServer = Layer.merge(nodeHttpServer, NodeSocket.layerWebSocketConstructor)
 
 export const FakeComfyNode = FakeComfy.layer.pipe(
   Layer.provideMerge(NodeServer),

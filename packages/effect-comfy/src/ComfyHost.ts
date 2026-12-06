@@ -37,17 +37,16 @@
  *
  * @since 0.0.0
  */
-import { Array, Cause, Effect, Layer, Match, Option, type Redacted, Schema, String } from "effect"
+import { Effect, Layer, Option, type Redacted, Result } from "effect"
 import { Digest } from "effect/crypto"
-import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus, UrlParams } from "effect/http"
-import { RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
+import { HttpRouter } from "effect/http"
+import { RpcSerialization, RpcServer } from "effect/rpc"
 import type { ComfyConnection } from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
-import { FolderType, PromptId } from "./ComfySchema.ts"
 import * as Files from "./internal/files.ts"
+import * as HostCommon from "./internal/host.ts"
 import * as ComfyHttp from "./internal/http.ts"
-import { mimeTypeOf } from "./internal/media.ts"
 import * as Previews from "./internal/previews.ts"
 import * as Prompts from "./internal/prompts.ts"
 import { makeVerifier } from "./internal/tokenAuth.ts"
@@ -116,33 +115,6 @@ export interface Options {
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
-// A call stopped without its client asking: the client's socket closed, or
-// the host is shutting down. The server marks an interrupt the client sends
-// with `ClientAbort`.
-const callerGone = (cause: Cause.Cause<unknown>): boolean =>
-  Cause.hasInterruptsOnly(cause) &&
-  !Array.some(
-    cause.reasons,
-    (reason) => Cause.isInterruptReason(reason) && reason.annotations.has(RpcSchema.ClientAbort.key)
-  )
-
-const routePrefix = (prefix: HttpRouter.PathInput, segment: string): HttpRouter.PathInput => {
-  const clean = String.replace(prefix, /^\/+|\/+$/g, "")
-  return clean === "" ? `/${segment}` : `/${clean}/${segment}`
-}
-
-const ImagePathParams = Schema.Struct({ filename: Schema.NonEmptyString })
-const PreviewPathParams = Schema.Struct({ promptId: PromptId.check(Schema.isNonEmpty()) })
-const decodeFolderType = Schema.decodeUnknownOption(FolderType)
-
-const queryParam = (request: HttpServerRequest.HttpServerRequest, name: string): Option.Option<string> =>
-  Option.flatMap(HttpServerRequest.toURL(request), (url) =>
-    UrlParams.getFirst(UrlParams.fromInput(url.searchParams), name)
-  )
-
-const textError = (body: string, status: HttpStatus.Literal) =>
-  HttpServerResponse.text(body, { status: HttpStatus.fromLiteral(status) })
-
 /**
  * Adds the RPC WebSocket route and the auth-gated `/images` and `/previews`
  * HTTP routes to the `HttpRouter`.
@@ -157,28 +129,8 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const files = yield* Files.Files
       const previews = yield* Previews.PreviewStore
       const cookieName = options.cookieName ?? defaultCookieName
-
-      const withAuth = <R>(
-        handler: (
-          request: HttpServerRequest.HttpServerRequest
-        ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
-      ) =>
-        Effect.gen(function* () {
-          const request = yield* HttpServerRequest.HttpServerRequest
-          if (!(yield* checkBearerOrCookie(request.headers, cookieName))) {
-            return textError("Unauthorized", "Unauthorized")
-          }
-          return yield* handler(request)
-        })
-
-      const bearerToken = Layer.succeed(
-        RpcGuards.BearerToken,
-        RpcGuards.BearerToken.of((effect, { headers }) =>
-          Effect.flatMap(checkBearer(headers), (ok) =>
-            ok ? effect : Effect.fail(new RpcGuards.Unauthorized({ message: "missing or wrong bearer token" }))
-          )
-        )
-      )
+      const withAuth = HostCommon.withAuth(checkBearerOrCookie, cookieName)
+      const bearerToken = HostCommon.bearerTokenLayer(checkBearer)
 
       const rpc = RpcServer.layerHttp({
         group: HostRpcs,
@@ -193,7 +145,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             Layer.provide([
               Layer.succeed(ComfyHttp.KeepErrorBodies, false),
               Layer.succeed(Prompts.KeepTracebacks, false),
-              Layer.succeed(Prompts.CallerGone, (cause) => callerGone(cause))
+              Layer.succeed(Prompts.CallerGone, (cause) => HostCommon.callerGone(cause))
             ])
           ),
           RpcGuards.layerHideDefects,
@@ -204,80 +156,26 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       const images = HttpRouter.add(
         "GET",
-        routePrefix(options.imagesPath ?? "/images", ":filename"),
+        HostCommon.routePrefix(options.imagesPath ?? "/images", ":filename"),
         withAuth(
           Effect.fnUntraced(function* (request) {
-            const parsed = yield* Effect.option(HttpRouter.schemaPathParams(ImagePathParams))
+            const parsed = yield* Effect.option(HttpRouter.schemaPathParams(HostCommon.ImagePathParams))
             if (Option.isNone(parsed)) {
-              return textError("Missing filename", "BadRequest")
+              return HostCommon.textError("Missing filename", "BadRequest")
             }
-            const { filename } = parsed.value
-            const subfolder = Option.getOrElse(queryParam(request, "subfolder"), () => "")
-            const folderType = decodeFolderType(Option.getOrElse(queryParam(request, "type"), () => "output"))
-            if (Option.isNone(folderType)) {
-              return textError("Invalid folder type", "BadRequest")
+            const ref = HostCommon.parseImageRef(request, parsed.value.filename)
+            if (Result.isFailure(ref)) {
+              return ref.failure
             }
-            return yield* files.image({ filename, subfolder, type: folderType.value }).pipe(
-              Effect.map((bytes) =>
-                HttpServerResponse.uint8Array(bytes, {
-                  contentType: mimeTypeOf(bytes, filename),
-                  headers: {
-                    "cache-control": "private, max-age=31536000, immutable",
-                    "x-content-type-options": "nosniff"
-                  }
-                })
-              ),
-              Effect.catchTag("ComfyRequestError", (error) =>
-                Effect.succeed(
-                  Match.valueTags(error.reason, {
-                    ComfyUnreachable: () => textError("ComfyUI unreachable", "BadGateway"),
-                    InvalidAnswer: () => textError("Bad gateway", "BadGateway"),
-                    ErrorStatus: ({ status }) =>
-                      status === HttpStatus.fromLiteral("NotFound")
-                        ? textError("Not found", "NotFound")
-                        : status === HttpStatus.fromLiteral("BadRequest") ||
-                            status === HttpStatus.fromLiteral("Forbidden")
-                          ? HttpServerResponse.text("Invalid image request", { status })
-                          : textError("Bad gateway", "BadGateway")
-                  })
-                )
-              )
-            )
+            return yield* HostCommon.respondImage(files.image(ref.success), ref.success.filename)
           })
         )
       )
 
-      const livePreviews = HttpRouter.add(
-        "GET",
-        routePrefix(options.previewsPath ?? "/previews", ":promptId"),
-        withAuth(() =>
-          Effect.gen(function* () {
-            const parsed = yield* Effect.option(HttpRouter.schemaPathParams(PreviewPathParams))
-            if (Option.isNone(parsed)) {
-              return textError("Not found", "NotFound")
-            }
-            const found = yield* previews.get(parsed.value.promptId)
-            return Option.match(found, {
-              onNone: () => textError("Not found", "NotFound"),
-              onSome: ({ format, image }) =>
-                HttpServerResponse.uint8Array(image, {
-                  contentType: format === "png" ? "image/png" : "image/jpeg",
-                  headers: {
-                    "cache-control": "no-store",
-                    "x-content-type-options": "nosniff"
-                  }
-                })
-            })
-          })
-        )
+      const livePreviews = HostCommon.previewsRoute(options.previewsPath, withAuth, (promptId) =>
+        previews.get(promptId)
       )
 
       return Layer.mergeAll(rpc, images, livePreviews)
     })
-  ).pipe(
-    Layer.provide([
-      Previews.layer,
-      Files.layer.pipe(Layer.provide(ComfyHttp.layer), Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
-      Digest.layerWebCrypto
-    ])
-  )
+  ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), Digest.layerWebCrypto]))
