@@ -2,11 +2,26 @@
  * Shared RPC and HTTP media helpers used by both single-server `ComfyHost` and
  * multi-backend `effect-comfy/host` (`MultiHost`).
  */
-import { Array, Cause, Effect, Layer, Match, Option, Result, Schema, String } from "effect"
-import { type Headers, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus, UrlParams } from "effect/http"
-import { RpcSchema } from "effect/rpc"
+import {
+  Array,
+  Cause,
+  Effect,
+  Formatter,
+  Layer,
+  Match,
+  Option,
+  Redacted,
+  Result,
+  Schema,
+  type Scope,
+  String
+} from "effect"
+import { Headers, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus, Url, UrlParams } from "effect/http"
+import { type Rpc, type RpcGroup, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
+import * as ComfyConnection from "../ComfyConnection.ts"
 import { ComfyRequestError } from "../ComfyError.ts"
-import { FolderType, type ImageRef, PromptId } from "../ComfySchema.ts"
+import { FolderType, ImageChannel, ImageResolution, PromptId } from "../ComfySchema.ts"
+import type { ImageRequest } from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import { mimeTypeOf } from "./media.ts"
 import type { CachedPreview } from "./previews.ts"
@@ -37,6 +52,8 @@ export const ImagePathParams = Schema.Struct({ filename: Schema.NonEmptyString }
 export const PreviewPathParams = Schema.Struct({ promptId: PromptId.check(Schema.isNonEmpty()) })
 
 const decodeFolderType = Schema.decodeUnknownOption(FolderType)
+const decodeImageChannel = Schema.decodeUnknownOption(ImageChannel)
+const decodeImageResolution = Schema.decodeUnknownOption(Schema.FiniteFromString.pipe(Schema.decodeTo(ImageResolution)))
 
 /** Reads the first value of query parameter `name` from `request`. */
 export const queryParam = (request: HttpServerRequest.HttpServerRequest, name: string): Option.Option<string> =>
@@ -47,6 +64,241 @@ export const queryParam = (request: HttpServerRequest.HttpServerRequest, name: s
 /** Plain-text HTTP error response from a named `HttpStatus.Literal`. */
 export const textError = (body: string, status: HttpStatus.Literal): HttpServerResponse.HttpServerResponse =>
   HttpServerResponse.text(body, { status: HttpStatus.fromLiteral(status) })
+
+const parseOrigin = (raw: string): Option.Option<{ readonly origin: string; readonly host: string }> => {
+  if (raw === "null") {
+    return Option.none()
+  }
+  const parsed = Url.fromString(raw)
+  if (Result.isFailure(parsed)) {
+    return Option.none()
+  }
+  const url = parsed.success
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return Option.none()
+  }
+  if (url.pathname !== "/" || url.search !== "" || url.hash !== "" || url.username !== "" || url.password !== "") {
+    return Option.none()
+  }
+  const host = String.toLowerCase(url.host)
+  return Option.some({ origin: `${url.protocol}//${host}`, host })
+}
+
+/**
+ * Validates and normalizes `allowedOrigins` entries (e.g. `https://app.example.com`).
+ * Dies with `ComfyConnection.InvalidOption` on malformed origins so typos fail fast.
+ */
+export const normalizeAllowedOrigins = (
+  origins: ReadonlyArray<string> | undefined
+): Effect.Effect<ReadonlyArray<string>> => {
+  if (origins === undefined) {
+    return Effect.succeed([])
+  }
+  return Effect.forEach(origins, (entry) =>
+    Option.match(parseOrigin(entry), {
+      onNone: () =>
+        Effect.die(
+          new ComfyConnection.InvalidOption({
+            option: "allowedOrigins",
+            value: Formatter.format(entry),
+            expected: 'an http:// or https:// origin with no path, query, or fragment (e.g. "https://app.example.com")'
+          })
+        ),
+      onSome: ({ origin }) => Effect.succeed(origin)
+    })
+  )
+}
+
+/**
+ * Checks whether `request.headers`'s `Origin` header is permitted.
+ * Requests without an `Origin` header (non-browser clients) are allowed.
+ * Browser requests carrying `Origin` must either match the `Host` header
+ * (same-origin) or appear in `allowedOrigins`.
+ */
+export const isAllowedOrigin = (headers: Headers.Headers, allowedOrigins: ReadonlyArray<string>): boolean =>
+  Option.match(Headers.get(headers, "origin"), {
+    onNone: () => true,
+    onSome: (rawOrigin) =>
+      Option.exists(parseOrigin(rawOrigin), ({ host, origin }) => {
+        if (Option.exists(Headers.get(headers, "host"), (reqHost) => String.toLowerCase(reqHost) === host)) {
+          return true
+        }
+        return Array.contains(allowedOrigins, origin)
+      })
+  })
+
+/** Wraps an HTTP handler with CSWSH/CSRF `Origin` validation (403 on disallowed browser origins). */
+export const guardOrigin =
+  (allowedOrigins: ReadonlyArray<string>) =>
+  <R>(
+    handler: (
+      request: HttpServerRequest.HttpServerRequest
+    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest | R> =>
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      if (!isAllowedOrigin(request.headers, allowedOrigins)) {
+        return textError("Forbidden origin", "Forbidden")
+      }
+      return yield* handler(request)
+    })
+
+/**
+ * Mounts an RPC group on `HttpRouter` over WebSocket (`GET`) or HTTP (`POST`)
+ * with `Origin` validation at the HTTP layer before upgrade/dispatch.
+ */
+export const rpcRoute = <Rpcs extends Rpc.Any>(options: {
+  readonly group: RpcGroup.RpcGroup<Rpcs>
+  readonly path: HttpRouter.PathInput
+  readonly protocol: "websocket" | "http"
+  readonly allowedOrigins: ReadonlyArray<string>
+  readonly transformRequest?: (
+    request: HttpServerRequest.HttpServerRequest
+  ) => Effect.Effect<HttpServerRequest.HttpServerRequest, never, HttpRouter.RouteContext>
+}): Layer.Layer<
+  never,
+  never,
+  | RpcSerialization.RpcSerialization
+  | HttpRouter.HttpRouter
+  | Rpc.ToHandler<Rpcs>
+  | Rpc.Middleware<Rpcs>
+  | Rpc.ServicesServer<Rpcs>
+> =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const router = yield* HttpRouter.HttpRouter
+      const httpEffect: Effect.Effect<
+        HttpServerResponse.HttpServerResponse,
+        never,
+        Scope.Scope | HttpServerRequest.HttpServerRequest
+      > =
+        options.protocol === "http"
+          ? yield* RpcServer.toHttpEffect(options.group, { disableFatalDefects: true })
+          : yield* RpcServer.toHttpEffectWebsocket(options.group, { disableFatalDefects: true })
+      const method = options.protocol === "http" ? "POST" : "GET"
+      yield* router.add(
+        method,
+        options.path,
+        guardOrigin(options.allowedOrigins)(
+          Effect.fnUntraced(function* (request) {
+            if (options.transformRequest === undefined) {
+              return yield* httpEffect
+            }
+            const modified = yield* options.transformRequest(request)
+            return yield* Effect.provideService(httpEffect, HttpServerRequest.HttpServerRequest, modified)
+          })
+        )
+      )
+    })
+  )
+
+/** Default RPC serialization layer for a given host transport protocol. */
+export const defaultSerialization = (protocol: "websocket" | "http"): Layer.Layer<RpcSerialization.RpcSerialization> =>
+  protocol === "http" ? RpcSerialization.layerNdjson : RpcSerialization.layerJson
+
+/** One credential verifier accepted by browser cookie session login. */
+export interface SessionCredential {
+  readonly token: Redacted.Redacted
+  readonly checkBearer: (headers: Headers.Headers) => Effect.Effect<boolean>
+  readonly checkRaw: (candidate: string) => Effect.Effect<boolean>
+}
+
+const SessionBody = Schema.Struct({ token: Schema.String })
+
+const isSecureRequest = (request: HttpServerRequest.HttpServerRequest): boolean => {
+  const forwarded = Option.map(Headers.get(request.headers, "x-forwarded-proto"), (proto) =>
+    String.toLowerCase(String.trim(Array.headNonEmpty(String.split(proto, ","))))
+  )
+  if (Option.isSome(forwarded)) {
+    return forwarded.value === "https"
+  }
+  return Option.exists(HttpServerRequest.toURL(request), (url) => url.protocol === "https:")
+}
+
+const noStore = { "cache-control": "no-store" } as const
+
+/**
+ * Mounts opt-in browser cookie session routes at `path`:
+ * - `POST <path>`: accepts `Authorization: Bearer <token>` or JSON `{ token }`,
+ *   verifies in constant time, and sets an `HttpOnly; SameSite=Strict; Path=/` cookie.
+ * - `DELETE <path>`: expires the cookie.
+ */
+export const sessionRoutes = (options: {
+  readonly path: HttpRouter.PathInput
+  readonly cookieName: string
+  readonly allowedOrigins: ReadonlyArray<string>
+  readonly credentials: ReadonlyArray<SessionCredential>
+}): Layer.Layer<never, never, HttpRouter.HttpRouter> => {
+  const login = HttpRouter.add(
+    "POST",
+    options.path,
+    guardOrigin(options.allowedOrigins)(
+      Effect.fnUntraced(function* (request) {
+        let matched: Option.Option<Redacted.Redacted> = Option.none()
+        for (const cred of options.credentials) {
+          if (yield* cred.checkBearer(request.headers)) {
+            matched = Option.some(cred.token)
+            break
+          }
+        }
+        if (Option.isNone(matched)) {
+          const parsed = yield* Effect.option(HttpServerRequest.schemaBodyJson(SessionBody))
+          if (Option.isSome(parsed)) {
+            for (const cred of options.credentials) {
+              if (yield* cred.checkRaw(parsed.value.token)) {
+                matched = Option.some(cred.token)
+                break
+              }
+            }
+          }
+        }
+        if (Option.isNone(matched)) {
+          return HttpServerResponse.text("Unauthorized", {
+            status: HttpStatus.fromLiteral("Unauthorized"),
+            headers: noStore
+          })
+        }
+        const secure = isSecureRequest(request)
+        return yield* HttpServerResponse.empty({
+          status: HttpStatus.fromLiteral("NoContent"),
+          headers: noStore
+        }).pipe(
+          HttpServerResponse.setCookie(options.cookieName, Redacted.value(matched.value), {
+            httpOnly: true,
+            sameSite: "strict",
+            path: "/",
+            secure
+          }),
+          Effect.orDie
+        )
+      })
+    )
+  )
+
+  const logout = HttpRouter.add(
+    "DELETE",
+    options.path,
+    guardOrigin(options.allowedOrigins)(
+      Effect.fnUntraced(function* (request) {
+        const secure = isSecureRequest(request)
+        return yield* HttpServerResponse.empty({
+          status: HttpStatus.fromLiteral("NoContent"),
+          headers: noStore
+        }).pipe(
+          HttpServerResponse.expireCookie(options.cookieName, {
+            httpOnly: true,
+            sameSite: "strict",
+            path: "/",
+            secure
+          }),
+          Effect.orDie
+        )
+      })
+    )
+  )
+
+  return Layer.merge(login, logout)
+}
 
 /** Wraps an HTTP handler with bearer-or-cookie token authentication. */
 export const withAuth =
@@ -77,17 +329,41 @@ export const bearerTokenLayer = (
     )
   )
 
-/** Parses query parameters (`subfolder`, `type`) and `filename` into an `ImageRef`. */
+/** Parses query parameters (`subfolder`, `type`, `res`, `channel`) and `filename` into an `ImageRequest`. */
 export const parseImageRef = (
   request: HttpServerRequest.HttpServerRequest,
   filename: string
-): Result.Result<ImageRef, HttpServerResponse.HttpServerResponse> => {
+): Result.Result<ImageRequest, HttpServerResponse.HttpServerResponse> => {
   const subfolder = Option.getOrElse(queryParam(request, "subfolder"), () => "")
   const folderType = decodeFolderType(Option.getOrElse(queryParam(request, "type"), () => "output"))
   if (Option.isNone(folderType)) {
     return Result.fail(textError("Invalid folder type", "BadRequest"))
   }
-  return Result.succeed({ filename, subfolder, type: folderType.value })
+  const rawRes = queryParam(request, "res")
+  let res: ImageResolution | undefined
+  if (Option.isSome(rawRes)) {
+    const parsedRes = decodeImageResolution(rawRes.value)
+    if (Option.isNone(parsedRes)) {
+      return Result.fail(textError("Invalid resolution", "BadRequest"))
+    }
+    res = parsedRes.value
+  }
+  const rawChannel = queryParam(request, "channel")
+  let channel: ImageChannel | undefined
+  if (Option.isSome(rawChannel)) {
+    const parsedChannel = decodeImageChannel(rawChannel.value)
+    if (Option.isNone(parsedChannel)) {
+      return Result.fail(textError("Invalid channel", "BadRequest"))
+    }
+    channel = parsedChannel.value
+  }
+  return Result.succeed({
+    filename,
+    subfolder,
+    type: folderType.value,
+    ...(res === undefined ? {} : { res }),
+    ...(channel === undefined ? {} : { channel })
+  })
 }
 
 /** Builds an immutable image HTTP response with MIME sniffing and nosniff headers. */

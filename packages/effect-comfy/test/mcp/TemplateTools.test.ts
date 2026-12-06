@@ -361,4 +361,29 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       )
     }).pipe(Effect.scoped)
   )
+
+  it.effect(
+    "accepts inline base64 uploads on upload-capable inputs and forwards them through RunTemplate.uploads",
+    () =>
+      Effect.gen(function* () {
+        const upscaleTool: TemplateTools.TemplateTool = {
+          name: "upscale_img",
+          source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.upscale }),
+          settings: { params: { image: { input: "1.image" } } }
+        }
+        const session = yield* connect([upscaleTool], [])
+        const { tools } = yield* session.listTools()
+        assert.strictEqual(tools[0]?.name, "upscale_img")
+        assert.include(yield* toJson(tools[0]?.inputSchema.properties), '"filename"')
+        assert.include(yield* toJson(tools[0]?.inputSchema.properties), '"bytes"')
+
+        const base64 = yield* Schema.encodeEffect(Schema.toCodecJson(Schema.Uint8Array))(FakeComfy.imageBytes)
+        const result = yield* session.callTool({
+          name: "upscale_img",
+          arguments: { image: { filename: "inline-cat.png", bytes: base64 } }
+        })
+        assert.notStrictEqual(result.isError, true)
+        assert.strictEqual((yield* queuedInputs("1"))["image"], "inline-cat.png")
+      }).pipe(Effect.scoped)
+  )
 })

@@ -82,7 +82,7 @@ import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflo
 import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
-import { getImage, uploadImage } from "./commands/images.ts"
+import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
@@ -94,8 +94,8 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
 /**
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
- * `RunTemplate` are behind the hand-written `run`; `GetImage` and
- * `UploadImage` are behind `get-image` and `upload-image`.
+ * `RunTemplate` are behind the hand-written `run`; `GetImage`, `UploadImage`
+ * and `UploadMask` are behind `get-image`, `upload-image` and `upload-mask`.
  *
  * @since 0.0.0
  * @category constants
@@ -103,6 +103,7 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 export const commands = [
   "GetSystemStats",
   "GetObjectInfo",
+  "SearchNodes",
   "ListModelFolders",
   "ListModels",
   "ListEmbeddings",
@@ -113,6 +114,9 @@ export const commands = [
   "Interrupt",
   "FreeMemory",
   "GetHistory",
+  "GetHistoryV2",
+  "ListJobs",
+  "GetJob",
   "DeleteHistory",
   "ClearHistory",
   "WatchPrompt",
@@ -128,8 +132,8 @@ export const commands = [
 
 /**
  * The procedures an MCP client sees. `QueueStatus` and `Events` never end, so
- * they are not tools, and `UploadImage` takes raw bytes. `GetImage` returns an
- * MCP image content block.
+ * they are not tools. `GetImage` returns an MCP image content block, and
+ * `UploadImage` and `UploadMask` take base64-encoded image bytes.
  *
  * @since 0.0.0
  * @category constants
@@ -137,6 +141,7 @@ export const commands = [
 export const tools = [
   "GetSystemStats",
   "GetObjectInfo",
+  "SearchNodes",
   "ListModelFolders",
   "ListModels",
   "ListEmbeddings",
@@ -147,9 +152,14 @@ export const tools = [
   "Interrupt",
   "FreeMemory",
   "GetHistory",
+  "GetHistoryV2",
+  "ListJobs",
+  "GetJob",
   "DeleteHistory",
   "ClearHistory",
   "GetImage",
+  "UploadImage",
+  "UploadMask",
   "Run",
   "WatchPrompt",
   "DescribeTemplate",
@@ -370,6 +380,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       withRoutingFlags(Command.provide(runCommand, options.client)),
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
+      withRoutingFlags(Command.provide(uploadMask, options.client)),
       Command.withGlobalFlags(
         Mcp.mcp({ version: options.version, tools, client, headers: routingHeaders }),
         clientRoutingFlags

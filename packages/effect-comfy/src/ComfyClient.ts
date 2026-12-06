@@ -39,7 +39,12 @@ import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { errorStatus } from "./internal/http.ts"
 import * as InProcess from "./internal/inProcess.ts"
-import { mapFlatClientErrors, mapRpcClientError, socketProtocolLayer } from "./internal/remoteClient.ts"
+import {
+  httpProtocolLayer,
+  mapFlatClientErrors,
+  mapRpcClientError,
+  socketProtocolLayer
+} from "./internal/remoteClient.ts"
 import { Unauthorized } from "./RpcGuards.ts"
 
 /**
@@ -114,17 +119,44 @@ export interface RemoteOptions {
   /** The host's RPC WebSocket, such as `ws://127.0.0.1:8189/rpc`. */
   readonly url: string
   /**
-   * The host's bearer token. It is sent as a header on the WebSocket
-   * handshake, which needs a Node or Bun `WebSocketConstructor`; browsers
-   * cannot set it.
+   * The host's bearer token. Sent as `authorization: Bearer <token>` on the
+   * WebSocket handshake (Node or Bun `WebSocketConstructor`). Omit in browsers
+   * that authenticate via the host's `HttpOnly` cookie (`comfy_host_token`).
    */
   readonly token?: Redacted.Redacted | undefined
+  /**
+   * Extra HTTP headers sent on the WebSocket upgrade handshake (e.g. reverse
+   * proxy headers or cookies in Node/Bun). Omit in browsers.
+   *
+   * @since 0.0.3
+   */
+  readonly headers?: Headers.Input | undefined
   /**
    * RPC serialization layer matching the host's `ComfyHost.Options.serialization`.
    * Defaults to `RpcSerialization.layerJson`; pass `RpcSerialization.layerSchemaBinary()`
    * to avoid base64 encoding binary payloads.
    *
    * @since 0.0.3
+   */
+  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
+}
+
+/**
+ * Options for connecting to a `ComfyHost` served with `protocol: "http"`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export interface RemoteHttpOptions {
+  /** The host's HTTP RPC endpoint, such as `http://127.0.0.1:8189/rpc`. */
+  readonly url: string
+  /** Optional bearer token sent as `authorization: Bearer <token>`. */
+  readonly token?: Redacted.Redacted | undefined
+  /** Extra HTTP headers sent on every RPC request. */
+  readonly headers?: Headers.Input | undefined
+  /**
+   * RPC serialization layer matching the host's `ComfyHost.Options.serialization`.
+   * Defaults to `RpcSerialization.layerNdjson` (streaming-friendly over HTTP).
    */
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
@@ -311,3 +343,24 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
       >(client, (error) => fromHost(error))
     )
   ).pipe(Layer.provide(socketProtocolLayer(options)))
+
+/**
+ * Calls a single-backend `ComfyHost` served with `protocol: "http"` over an
+ * `HttpClient` (NDJSON streaming by default). Suits browsers, proxies, and
+ * serverless runtimes where WebSockets are unavailable or cookie/Bearer `fetch`
+ * is preferred.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerRemoteHttp = (options: RemoteHttpOptions): Layer.Layer<ComfyClient, never, HttpClient.HttpClient> =>
+  Layer.effect(
+    ComfyClient,
+    Effect.map(RpcClient.make(HostRpcs, { flatten: true }), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof HostRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof ComfyRpcs>
+      >(client, (error) => fromHost(error))
+    )
+  ).pipe(Layer.provide(httpProtocolLayer(options)))

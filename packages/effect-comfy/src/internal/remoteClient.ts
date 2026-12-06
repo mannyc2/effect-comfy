@@ -2,7 +2,8 @@
  * Shared transport and error-mapping helpers for flat RPC clients
  * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
  */
-import { Effect, Layer, Predicate, Redacted, Stream } from "effect"
+import { Effect, Layer, Predicate, Record, Redacted, Stream } from "effect"
+import { Headers, HttpClient, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
@@ -12,21 +13,52 @@ import { unreachable } from "./http.ts"
 export interface SocketProtocolOptions {
   readonly url: string
   readonly token?: Redacted.Redacted | undefined
+  readonly headers?: Headers.Input | undefined
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
-/** Builds an `RpcClient.Protocol` layer over a bearer-authenticated WebSocket. */
+/** HTTP transport options shared by remote HTTP RPC client layers. */
+export interface HttpProtocolOptions {
+  readonly url: string
+  readonly token?: Redacted.Redacted | undefined
+  readonly headers?: Headers.Input | undefined
+  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
+}
+
+const mergedHeaders = (headers: Headers.Input | undefined, token: Redacted.Redacted | undefined): Headers.Headers => {
+  const base = headers === undefined ? Headers.empty : Headers.fromInput(headers)
+  return token === undefined ? base : Headers.set(base, "authorization", `Bearer ${Redacted.value(token)}`)
+}
+
+/** Builds an `RpcClient.Protocol` layer over an authenticated WebSocket. */
 export const socketProtocolLayer = (
   options: SocketProtocolOptions
-): Layer.Layer<RpcClient.Protocol, never, Socket.WebSocketConstructor> =>
-  RpcClient.layerProtocolSocket().pipe(
+): Layer.Layer<RpcClient.Protocol, never, Socket.WebSocketConstructor> => {
+  const headers = mergedHeaders(options.headers, options.token)
+  return RpcClient.layerProtocolSocket().pipe(
     Layer.provide([
-      Socket.layerWebSocket(options.url, {
-        headers: options.token === undefined ? undefined : { authorization: `Bearer ${Redacted.value(options.token)}` }
-      }),
+      Socket.layerWebSocket(options.url, Record.isEmptyReadonlyRecord(headers) ? undefined : { headers }),
       options.serialization ?? RpcSerialization.layerJson
     ])
   )
+}
+
+/** Builds an `RpcClient.Protocol` layer over authenticated HTTP (NDJSON streaming by default). */
+export const httpProtocolLayer = (
+  options: HttpProtocolOptions
+): Layer.Layer<RpcClient.Protocol, never, HttpClient.HttpClient> => {
+  const headers = mergedHeaders(options.headers, options.token)
+  const hasHeaders = !Record.isEmptyReadonlyRecord(headers)
+  return RpcClient.layerProtocolHttp({
+    url: options.url,
+    ...(hasHeaders
+      ? {
+          transformClient: (client) =>
+            HttpClient.mapRequest(client, (request) => HttpClientRequest.setHeaders(request, headers))
+        }
+      : {})
+  }).pipe(Layer.provide(options.serialization ?? RpcSerialization.layerNdjson))
+}
 
 /** Maps an `RpcClientError` to `ComfyUnreachable`, dying on a protocol defect. */
 export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> =>

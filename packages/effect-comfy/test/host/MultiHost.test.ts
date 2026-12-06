@@ -19,6 +19,7 @@ import {
 } from "effect"
 import {
   FetchHttpClient,
+  HttpBody,
   HttpClient,
   HttpClientError,
   HttpClientRequest,
@@ -1206,5 +1207,188 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const watchErr = yield* Effect.flip(Stream.runCollect(cluster("WatchPrompt", { promptId: unknownId })))
       assert.instanceOf(watchErr, HostError.NoAvailableBackend)
     }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "supports browser cookie auth, CSWSH 403, protocol: 'http' (ClusterClient HTTP layers), and sessionPath on MultiHost",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const b1 = yield* makeFakeBackend
+        const http = yield* HttpClient.HttpClient
+        const adminToken = Redacted.make("admin-secret")
+        const host = yield* startMultiHost(
+          {
+            "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+            "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+          },
+          {
+            cluster: { adminToken },
+            sessionPath: "/session",
+            allowedOrigins: ["https://studio.example"]
+          }
+        )
+        const origin = host.baseUrl.origin
+        const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}`
+
+        // Browser cookie auth on /rpc and /backends/gpu-1/rpc (same-origin allowed)
+        const browserCluster = yield* makeClusterClient(host.rpcUrl, {
+          token: undefined,
+          headers: { cookie, origin }
+        })
+        assert.strictEqual(
+          (yield* browserCluster("GetSystemStats", undefined).pipe(ComfyClient.withBackend("gpu-0"))).system.os,
+          "posix"
+        )
+
+        const browserPinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"), {
+          token: undefined,
+          headers: { cookie, origin: "https://studio.example" }
+        })
+        assert.strictEqual((yield* browserPinned("GetSystemStats", undefined)).system.os, "posix")
+
+        // Cross-origin CSWSH blocked with 403 on both /rpc and /backends/:backend/rpc
+        for (const path of ["/rpc", "/backends/gpu-0/rpc"]) {
+          const evil = yield* http.execute(
+            HttpClientRequest.get(new URL(path, host.baseUrl)).pipe(
+              HttpClientRequest.setHeader("origin", "https://evil.example"),
+              HttpClientRequest.setHeader("cookie", cookie)
+            )
+          )
+          assert.strictEqual(evil.status, 403)
+        }
+
+        // POST /session accepts both user token and cluster adminToken
+        const userLogin = yield* http.execute(
+          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
+            HttpClientRequest.setHeader("origin", origin),
+            HttpClientRequest.setBody(HttpBody.jsonUnsafe({ token: Redacted.value(FakeComfy.token) }))
+          )
+        )
+        assert.strictEqual(userLogin.status, 204)
+        assert.include(userLogin.headers["set-cookie"] ?? "", `${ComfyHost.defaultCookieName}=`)
+
+        const adminLogin = yield* http.execute(
+          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
+            HttpClientRequest.setHeader("origin", origin),
+            HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(adminToken)}`)
+          )
+        )
+        assert.strictEqual(adminLogin.status, 204)
+        assert.include(
+          adminLogin.headers["set-cookie"] ?? "",
+          `${ComfyHost.defaultCookieName}=${Redacted.value(adminToken)}`
+        )
+
+        // protocol: "http" + ClusterClient HTTP layers (cluster, comfy, control)
+        const httpHost = yield* startMultiHost(
+          {
+            "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+            "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+          },
+          { protocol: "http", cluster: { adminToken } }
+        )
+        const httpRpcUrl = new URL("/rpc", httpHost.baseUrl).href
+        const clusterHttpCtx = yield* Layer.build(
+          ClusterClient.layerRemoteHttp({ url: httpRpcUrl, token: FakeComfy.token })
+        )
+        const clusterHttp = Context.get(clusterHttpCtx, ClusterClient.ClusterClient)
+        assert.strictEqual(
+          (yield* clusterHttp("GetSystemStats", undefined).pipe(ComfyClient.withBackend("gpu-0"))).system.os,
+          "posix"
+        )
+
+        const comfyHttpCtx = yield* Layer.build(
+          ClusterClient.layerComfyClientHttp({ url: httpRpcUrl, token: FakeComfy.token })
+        )
+        const comfyHttp = Context.get(comfyHttpCtx, ComfyClient.ComfyClient)
+        const runOutputs = yield* ComfySchema.outputsOf(comfyHttp("Run", { workflow: workflow("KSampler") }))
+        assert.deepStrictEqual(ComfySchema.imagesOf(runOutputs), [FakeComfy.outputImage])
+
+        const controlHttpCtx = yield* Layer.build(
+          ClusterClient.layerControlRemoteHttp({ url: httpRpcUrl, token: adminToken })
+        )
+        const controlHttp = Context.get(controlHttpCtx, ClusterClient.ClusterControl)
+        const backendsList = yield* controlHttp("ListBackends", undefined)
+        assert.strictEqual(backendsList.length, 2)
+        yield* controlHttp("DrainBackend", { backendId: gpu1 })
+        const afterDrain = yield* controlHttp("ListBackends", undefined)
+        const gpu1Snap = Option.getOrUndefined(Array.findFirst(afterDrain, (b) => b.id === gpu1))
+        assert.isTrue(HostSchema.BackendHealth.guards.Draining(gpu1Snap?.health))
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "routes UploadMask by artifact affinity, merges SearchNodes/GetHistoryV2/ListJobs, and requires x-comfy-backend for cross-backend job pagination",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const b1 = yield* makeFakeBackend
+        const host = yield* startMultiHost({
+          "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+        })
+        const cluster = yield* makeClusterClient(host.rpcUrl)
+
+        // Upload original image specifically on gpu-1, then UploadMask without x-comfy-backend -> artifact affinity routes to gpu-1!
+        const original = yield* cluster("UploadImage", {
+          image: FakeComfy.imageBytes,
+          filename: "portrait.png",
+          subfolder: "masks"
+        }).pipe(ComfyClient.withBackend("gpu-1"))
+        const mask = yield* cluster("UploadMask", {
+          image: FakeComfy.imageBytes,
+          filename: "portrait-mask.png",
+          originalRef: original,
+          subfolder: "masks"
+        })
+        assert.strictEqual(mask.filename, "portrait-mask.png")
+        const downloadedMask = yield* cluster("GetImage", mask).pipe(ComfyClient.withBackend("gpu-1"))
+        assert.isTrue(Bytes.Equivalence(downloadedMask, FakeComfy.imageBytes))
+
+        // Run one prompt on each backend
+        const id0 = yield* ComfySchema.randomPromptId
+        const id1 = yield* ComfySchema.randomPromptId
+        yield* ComfySchema.outputsOf(
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id0 }).pipe(ComfyClient.withBackend("gpu-0"))
+        )
+        yield* ComfySchema.outputsOf(
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id1 }).pipe(ComfyClient.withBackend("gpu-1"))
+        )
+
+        // GetJob routes directly to the owning backend without x-comfy-backend
+        const job0 = yield* cluster("GetJob", { jobId: id0 })
+        const job1 = yield* cluster("GetJob", { jobId: id1 })
+        assert.strictEqual(job0.id, id0)
+        assert.strictEqual(job1.id, id1)
+        assert.strictEqual(job0.status, "completed")
+
+        // GetHistoryV2 merges across backends and supports single promptId lookup
+        const h2All = yield* cluster("GetHistoryV2", {})
+        assert.strictEqual(h2All.length, 2)
+        const h2Single = yield* cluster("GetHistoryV2", { promptId: id1 })
+        assert.strictEqual(h2Single.length, 1)
+        assert.strictEqual(h2Single[0]?.promptId, id1)
+
+        // ListJobs merges across backends, but rejects cursor / offset > 0 across >1 backends without x-comfy-backend
+        const mergedJobs = yield* cluster("ListJobs", {})
+        assert.strictEqual(mergedJobs.jobs.length, 2)
+        assert.strictEqual(mergedJobs.pagination.total, 2)
+
+        const cursorErr = yield* Effect.flip(cluster("ListJobs", { after: "opaque" }))
+        assert.instanceOf(cursorErr, HostError.BackendRequired)
+        const offsetErr = yield* Effect.flip(cluster("ListJobs", { offset: 1 }))
+        assert.instanceOf(offsetErr, HostError.BackendRequired)
+
+        // Targeting a specific backend allows offset/cursor pagination cleanly
+        const pinnedJobs = yield* cluster("ListJobs", { offset: 0, limit: 1 }).pipe(ComfyClient.withBackend("gpu-0"))
+        assert.strictEqual(pinnedJobs.jobs.length, 1)
+        assert.strictEqual(pinnedJobs.jobs[0]?.id, id0)
+
+        // SearchNodes merges across fleet
+        const search = yield* cluster("SearchNodes", { query: "save", outputOnly: true })
+        assert.isTrue(search.total >= 1)
+        assert.isTrue(Array.some(search.nodes, (node) => node.name === "SaveImage"))
+      }).pipe(Effect.scoped)
   )
 })

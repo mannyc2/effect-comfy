@@ -798,11 +798,15 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         Option.some([
           "GetSystemStats",
           "GetObjectInfo",
+          "SearchNodes",
           "ListModelFolders",
           "ListModels",
           "ListEmbeddings",
           "GetQueue",
           "GetHistory",
+          "GetHistoryV2",
+          "ListJobs",
+          "GetJob",
           "GetImage",
           "WatchPrompt",
           "DescribeTemplate",
@@ -847,6 +851,69 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         dest
       ])
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(dest), FakeComfy.imageBytes))
+
+      const thumbDest = `${directory}/out/thumb.jpg`
+      yield* comfy([
+        "get-image",
+        uploaded.filename,
+        "--subfolder",
+        uploaded.subfolder,
+        "--type",
+        "input",
+        "--res",
+        "256",
+        "--channel",
+        "rgb",
+        "--out",
+        thumbDest
+      ])
+      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(thumbDest), FakeComfy.previewBytes))
+
+      const maskFile = (yield* writeFiles({ "photo-mask.png": FakeComfy.imageBytes })).file("photo-mask.png")
+      yield* comfy([
+        "upload-mask",
+        maskFile,
+        "--original-filename",
+        uploaded.filename,
+        "--original-subfolder",
+        uploaded.subfolder,
+        "--original-type",
+        "input",
+        "--subfolder",
+        "shots"
+      ])
+      const lines = yield* stdoutLines
+      const maskRef = yield* Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.toCodecJson(ComfySchema.ImageRef))
+      )(lines.at(-1))
+      assert.strictEqual(maskRef.filename, "photo-mask.png")
+      assert.strictEqual(maskRef.subfolder, "shots")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs search-nodes, list-jobs, get-job and get-history-v2 derived subcommands", () =>
+    Effect.gen(function* () {
+      const { file } = yield* workflowFile("KSampler")
+      yield* comfy(["run", file])
+      const runLines = yield* stdoutLines
+      const firstEvent = yield* parseEvent(runLines[0])
+      const promptId = firstEvent.promptId
+
+      yield* comfy(["search-nodes", "--query", "sampler"])
+      const searchLine = (yield* stdoutLines).at(-1) ?? ""
+      assert.include(searchLine, "KSampler")
+
+      yield* comfy(["list-jobs", "--limit", "10"])
+      const jobsLine = (yield* stdoutLines).at(-1) ?? ""
+      assert.include(jobsLine, promptId)
+
+      yield* comfy(["get-job", "--job-id", promptId])
+      const jobLine = (yield* stdoutLines).at(-1) ?? ""
+      assert.include(jobLine, '"status": "completed"')
+
+      yield* comfy(["get-history-v-2", "--prompt-id", promptId])
+      const h2Line = (yield* stdoutLines).at(-1) ?? ""
+      assert.include(h2Line, promptId)
     }).pipe(Effect.scoped)
   )
 })

@@ -6,6 +6,7 @@ import { Array, Effect, HashMap, HashSet, Option, Result, Schema } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { ComfyRequestError } from "../../ComfyError.ts"
 import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../ComfySchema.ts"
+import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../HostError.ts"
@@ -256,10 +257,11 @@ export const locateHistory = (
 export const locateImage = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
-  ref: ImageRef,
+  ref: ImageRequest,
   breaker: MaybeBreaker
 ): Effect.fn.Return<Uint8Array, ComfyRequestError | NoAvailableBackend> {
-  const cached = yield* directory.locateArtifact(ref)
+  const artifact: ImageRef = { filename: ref.filename, subfolder: ref.subfolder, type: ref.type }
+  const cached = yield* directory.locateArtifact(artifact)
   let triedCached: Option.Option<BackendId> = Option.none()
   let cachedError: Option.Option<ProbeError> = Option.none()
 
@@ -295,7 +297,7 @@ export const locateImage = Effect.fnUntraced(function* (
   const [successes, errors] = Array.separate(probes)
   const hit = Array.findFirst(successes, (item) => item)
   if (Option.isSome(hit)) {
-    yield* directory.recordArtifact(ref, hit.value.id)
+    yield* directory.recordArtifact(artifact, hit.value.id)
     return hit.value.bytes
   }
 

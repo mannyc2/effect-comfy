@@ -60,6 +60,7 @@ const progress = ComfySchema.RunEvent.match({
   Cached: ({ nodes }) => `reused ${nodes.length} cached node(s)`,
   Executing: ({ node }) => `running node ${node}`,
   Progress: ({ value, max }) => `  ${value}/${max}`,
+  ProgressState: ({ nodes }) => `  ${Record.keys(nodes).length} node(s) in progress`,
   Preview: () => "preview",
   Executed: ({ node }) => `node ${node} finished`,
   Succeeded: () => "done"

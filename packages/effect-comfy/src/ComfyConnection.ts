@@ -41,6 +41,7 @@ import {
   Option,
   pipe,
   PubSub,
+  Record,
   Ref,
   Schedule,
   Schema,
@@ -49,7 +50,7 @@ import {
   String,
   SubscriptionRef
 } from "effect"
-import { HttpClient, HttpClientRequest, Url } from "effect/http"
+import { Headers, HttpClient, HttpClientRequest, Url } from "effect/http"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
 import { ComfyRequestError, ComfyUnreachable } from "./ComfyError.ts"
@@ -113,6 +114,15 @@ export interface Options {
    * without `--multi-user`.
    */
   readonly user?: string | undefined
+  /**
+   * Extra HTTP headers sent on every REST request and on the WebSocket
+   * upgrade handshake (for example `Authorization`, reverse-proxy credentials,
+   * or Comfy Cloud API keys). Never logged. WebSocket upgrade headers require
+   * a Node or Bun `WebSocketConstructor`; omit in browsers.
+   *
+   * @since 0.0.3
+   */
+  readonly headers?: Headers.Input | undefined
 }
 
 /**
@@ -311,12 +321,22 @@ export const layer = (
       const relative = HttpClient.mapRequest(yield* HttpClient.HttpClient, (request) =>
         HttpClientRequest.prependUrl(request, base)
       )
+      const extraHeaders = options.headers === undefined ? Headers.empty : Headers.fromInput(options.headers)
+      const hasExtraHeaders = !Record.isEmptyReadonlyRecord(extraHeaders)
+      const withExtraHeaders = hasExtraHeaders
+        ? HttpClient.mapRequest(relative, (request) => HttpClientRequest.setHeaders(request, extraHeaders))
+        : relative
       const user = options.user
       const http =
         user === undefined
-          ? relative
-          : HttpClient.mapRequest(relative, (request) => HttpClientRequest.setHeader(request, "comfy-user", user))
-      const makeSocket = Socket.makeWebSocket(webSocketUrl(root, clientId), { openTimeout: connectTimeout })
+          ? withExtraHeaders
+          : HttpClient.mapRequest(withExtraHeaders, (request) =>
+              HttpClientRequest.setHeader(request, "comfy-user", user)
+            )
+      const makeSocket = Socket.makeWebSocket(
+        webSocketUrl(root, clientId),
+        hasExtraHeaders ? { openTimeout: connectTimeout, headers: extraHeaders } : { openTimeout: connectTimeout }
+      )
       const constructor = yield* Socket.WebSocketConstructor
 
       // Unbounded on purpose: a stream that misses an event can miss how its

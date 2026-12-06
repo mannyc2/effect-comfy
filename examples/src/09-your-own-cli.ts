@@ -41,6 +41,7 @@ const describeEvent = ComfySchema.RunEvent.match({
   Cached: () => Option.none(),
   Executing: () => Option.none(),
   Progress: ({ value, max }) => Option.some(`  step ${value}/${max}`),
+  ProgressState: () => Option.none(),
   Preview: () => Option.none(),
   Executed: () => Option.none(),
   Succeeded: ({ outputs }) =>

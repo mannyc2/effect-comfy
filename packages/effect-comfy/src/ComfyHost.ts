@@ -40,7 +40,7 @@
 import { Effect, Layer, Option, type Redacted, Result } from "effect"
 import { Digest } from "effect/crypto"
 import { HttpRouter } from "effect/http"
-import { RpcSerialization, RpcServer } from "effect/rpc"
+import type { RpcSerialization } from "effect/rpc"
 import type { ComfyConnection } from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
@@ -99,15 +99,51 @@ export interface Options {
   readonly previewsPath?: HttpRouter.PathInput | undefined
   /**
    * Cookie name accepted alongside `authorization: Bearer <token>` on the
-   * read-only `/images` and `/previews` routes for browser `<img>` tags.
-   * Defaults to `comfy_host_token`.
+   * read-only `/images` and `/previews` routes (and `/rpc` unless
+   * `cookieAuth: false`) for browser clients. Defaults to `comfy_host_token`.
    *
    * @since 0.0.3
    */
   readonly cookieName?: string | undefined
   /**
-   * RPC serialization layer for `/rpc`. Defaults to `RpcSerialization.layerJson`;
-   * pass `RpcSerialization.layerSchemaBinary()` to transfer images and previews
+   * Whether `/rpc` accepts the `HttpOnly` cookie named by `cookieName`
+   * alongside `authorization: Bearer <token>` so browser WebSocket and HTTP
+   * clients can authenticate without exposing the token to JS. Browser
+   * requests carrying an `Origin` header are checked against `Host`
+   * (same-origin) and `allowedOrigins` before WebSocket upgrade to prevent
+   * cross-site WebSocket hijacking. Defaults to `true`.
+   *
+   * @since 0.0.3
+   */
+  readonly cookieAuth?: boolean | undefined
+  /**
+   * Additional browser `Origin`s (e.g. `https://console.example.com`) allowed
+   * to connect to `/rpc` (and `sessionPath`, when mounted). Same-origin
+   * requests matching the `Host` header are always allowed; any other browser
+   * `Origin` is rejected with `403 Forbidden` before upgrade.
+   *
+   * @since 0.0.3
+   */
+  readonly allowedOrigins?: ReadonlyArray<string> | undefined
+  /**
+   * Transport protocol for `/rpc`: `"websocket"` (`GET`, default) or `"http"`
+   * (`POST`, streaming with NDJSON by default for proxies and browser `fetch`).
+   *
+   * @since 0.0.3
+   */
+  readonly protocol?: "websocket" | "http" | undefined
+  /**
+   * Optional route path for browser cookie session login/logout (`POST` sets
+   * an `HttpOnly; SameSite=Strict` cookie from `Authorization: Bearer` or
+   * `{ token }`; `DELETE` clears it). Omitted by default.
+   *
+   * @since 0.0.3
+   */
+  readonly sessionPath?: HttpRouter.PathInput | undefined
+  /**
+   * RPC serialization layer for `/rpc`. Defaults to `RpcSerialization.layerJson`
+   * for `"websocket"` and `RpcSerialization.layerNdjson` for `"http"`; pass
+   * `RpcSerialization.layerSchemaBinary()` to transfer images and previews
    * without base64 encoding.
    *
    * @since 0.0.3
@@ -116,8 +152,8 @@ export interface Options {
 }
 
 /**
- * Adds the RPC WebSocket route and the auth-gated `/images` and `/previews`
- * HTTP routes to the `HttpRouter`.
+ * Adds the RPC route (WebSocket or HTTP) and the auth-gated `/images` and
+ * `/previews` HTTP routes to the `HttpRouter`.
  *
  * @since 0.0.0
  * @category layers
@@ -125,20 +161,24 @@ export interface Options {
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { checkBearer, checkBearerOrCookie } = yield* makeVerifier(options.token)
+      const verifier = yield* makeVerifier(options.token)
+      const allowedOrigins = yield* HostCommon.normalizeAllowedOrigins(options.allowedOrigins)
       const files = yield* Files.Files
       const previews = yield* Previews.PreviewStore
       const cookieName = options.cookieName ?? defaultCookieName
-      const withAuth = HostCommon.withAuth(checkBearerOrCookie, cookieName)
-      const bearerToken = HostCommon.bearerTokenLayer(checkBearer)
+      const cookieAuth = options.cookieAuth !== false
+      const protocol = options.protocol ?? "websocket"
+      const serialization = options.serialization ?? HostCommon.defaultSerialization(protocol)
+      const withAuth = HostCommon.withAuth(verifier.checkBearerOrCookie, cookieName)
+      const bearerToken = HostCommon.bearerTokenLayer(
+        cookieAuth ? (headers) => verifier.checkBearerOrCookie(headers, cookieName) : verifier.checkBearer
+      )
 
-      const rpc = RpcServer.layerHttp({
+      const rpc = HostCommon.rpcRoute({
         group: HostRpcs,
         path: options.path ?? "/rpc",
-        protocol: "websocket",
-        // Otherwise a defect in one call is sent to the whole socket, and the
-        // client fails every other call on it, the streams it follows included.
-        disableFatalDefects: true
+        protocol,
+        allowedOrigins
       }).pipe(
         Layer.provide([
           ComfyHandlers.layer.pipe(
@@ -150,7 +190,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
           ),
           RpcGuards.layerHideDefects,
           bearerToken,
-          options.serialization ?? RpcSerialization.layerJson
+          serialization
         ])
       )
 
@@ -176,6 +216,16 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         previews.get(promptId)
       )
 
-      return Layer.mergeAll(rpc, images, livePreviews)
+      const session =
+        options.sessionPath === undefined
+          ? Layer.empty
+          : HostCommon.sessionRoutes({
+              path: options.sessionPath,
+              cookieName,
+              allowedOrigins,
+              credentials: [{ token: options.token, checkBearer: verifier.checkBearer, checkRaw: verifier.checkRaw }]
+            })
+
+      return Layer.mergeAll(rpc, images, livePreviews, session)
     })
   ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), Digest.layerWebCrypto]))

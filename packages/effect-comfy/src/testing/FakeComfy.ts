@@ -315,6 +315,34 @@ interface Job {
   readonly scenarios: HashSet.HashSet<Scenario>
   /** What ComfyUI adds to the data of each of the prompt's messages. */
   readonly workflow: Readonly<Record<string, unknown>>
+  readonly extraData: Readonly<Record<string, unknown>> | undefined
+  readonly outputsToExecute: ReadonlyArray<string> | undefined
+  readonly createTime: number
+}
+
+interface StoredError {
+  readonly node_id: string
+  readonly node_type: string
+  readonly exception_type: string
+  readonly exception_message: string
+  readonly traceback: ReadonlyArray<string>
+  readonly current_inputs: Record<string, unknown>
+  readonly current_outputs: Record<string, unknown>
+}
+
+interface HistoryRecord {
+  readonly job: Job
+  readonly outputs: Record<string, unknown>
+  readonly status: {
+    readonly status_str: string
+    readonly completed: boolean
+    readonly messages: ReadonlyArray<readonly [string, unknown]>
+  }
+  readonly meta: Record<string, unknown>
+  readonly executionStartTime: number
+  readonly executionEndTime: number
+  readonly executionError?: StoredError | undefined
+  readonly outcome: "completed" | "failed" | "cancelled"
 }
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
@@ -334,7 +362,8 @@ const PromptBody = Schema.Struct({
   prompt_id: Schema.optional(Schema.Unknown),
   client_id: Schema.optional(Schema.String),
   workflow_metadata: Schema.optional(Schema.Unknown),
-  extra_data: Schema.optional(Schema.Unknown)
+  extra_data: Schema.optional(Schema.Unknown),
+  partial_execution_targets: Schema.optional(Schema.Array(Schema.String))
 })
 
 const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
@@ -443,7 +472,7 @@ export class Fake extends Context.Service<
   }
 >()("effect-comfy/testing/FakeComfy/Fake") {}
 
-type History = ReadonlyArray<readonly [promptId: string, entry: unknown]>
+type History = ReadonlyArray<readonly [promptId: string, entry: HistoryRecord]>
 
 // The queue and the history in one value, so a prompt moves from one to the
 // next in one step, as in ComfyUI, and is never in neither.
@@ -477,7 +506,7 @@ interface Prompts {
 const runsBefore = (a: Job, b: Job): boolean => (a.number === b.number ? a.promptId < b.promptId : a.number < b.number)
 
 // As a Python dict does, an id already in the history keeps its place.
-const addToHistory = (history: History, promptId: string, entry: unknown): History =>
+const addToHistory = (history: History, promptId: string, entry: HistoryRecord): History =>
   Array.some(history, ([id]) => id === promptId)
     ? Array.map(history, (kept) => (kept[0] === promptId ? ([promptId, entry] as const) : kept))
     : Array.append(history, [promptId, entry] as const)
@@ -628,7 +657,21 @@ const FakeLayer = Layer.effectContext(
           deliver(type, data)
         )
       const nodeState = (value: number, max: number) =>
-        sendOrBroadcast("progress_state", { prompt_id: promptId, nodes: { "3": { value, max, state: "running" } } })
+        sendOrBroadcast("progress_state", {
+          prompt_id: promptId,
+          nodes: {
+            "3": {
+              value,
+              max,
+              state: "running",
+              node_id: "3",
+              prompt_id: promptId,
+              display_node_id: "3",
+              parent_node_id: null,
+              real_node_id: "3"
+            }
+          }
+        })
       // A node starts: ComfyUI tells the prompt's client, and keeps the node to
       // tell that client again should it reconnect.
       const executing = (node: string) =>
@@ -645,18 +688,26 @@ const FakeLayer = Layer.effectContext(
       // the prompt is over.
       const finish = Effect.fnUntraced(function* (
         outputs: Record<string, unknown>,
-        status: { readonly status_str: string; readonly completed: boolean }
+        status: { readonly status_str: string; readonly completed: boolean },
+        outcome: "completed" | "failed" | "cancelled",
+        executionError?: StoredError
       ) {
         const sent = yield* Ref.get(messages)
+        const executionStartTime = job.createTime + 10
+        const executionEndTime = executionStartTime + 250
         yield* SubscriptionRef.update(state.prompts, (prompts) => ({
           ...prompts,
           running: [],
           lastNode: Option.none(),
           history: addToHistory(prompts.history, promptId, {
-            prompt: queueItem(job),
+            job,
             outputs,
             status: { ...status, messages: sent },
-            meta: {}
+            meta: {},
+            executionStartTime,
+            executionEndTime,
+            ...(executionError === undefined ? {} : { executionError }),
+            outcome
           })
         }))
         yield* broadcastStatus
@@ -673,10 +724,21 @@ const FakeLayer = Layer.effectContext(
         yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
         yield* sendOrBroadcast("progress_state", {
           prompt_id: promptId,
-          nodes: { "9": { value: 1, max: 1, state: "finished" } }
+          nodes: {
+            "9": {
+              value: 1,
+              max: 1,
+              state: "finished",
+              node_id: "9",
+              prompt_id: promptId,
+              display_node_id: "9",
+              parent_node_id: null,
+              real_node_id: "9"
+            }
+          }
         })
         yield* record("execution_success", { prompt_id: promptId, timestamp })
-        yield* finish({ "9": output }, succeededStatus)
+        yield* finish({ "9": output }, succeededStatus, "completed")
         return
       }
       yield* record("execution_cached", { nodes: ["4"], prompt_id: promptId, timestamp })
@@ -684,19 +746,22 @@ const FakeLayer = Layer.effectContext(
       yield* nodeState(0, 1)
 
       if (picks(job.scenarios, "Fails")) {
-        yield* record("execution_error", {
-          prompt_id: promptId,
+        const err: StoredError = {
           node_id: "3",
           node_type: "KSampler",
-          executed: ["4"],
           exception_message: "CUDA out of memory",
           exception_type: "torch.OutOfMemoryError",
           traceback: ["  File ...\n"],
           current_inputs: {},
-          current_outputs: {},
+          current_outputs: {}
+        }
+        yield* record("execution_error", {
+          prompt_id: promptId,
+          ...err,
+          executed: ["4"],
           timestamp
         })
-        yield* finish({}, failedStatus)
+        yield* finish({}, failedStatus, "failed", err)
         return
       }
       yield* sendOrBroadcast("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
@@ -708,7 +773,7 @@ const FakeLayer = Layer.effectContext(
           { prompt_id: promptId, node_id: "3", node_type: "KSampler", executed: ["4"], timestamp },
           (type, data) => sendOrBroadcast(type, data)
         )
-        yield* finish({}, failedStatus)
+        yield* finish({}, failedStatus, "cancelled")
         return
       }
       yield* sendTo(state, job.clientId, previewFrame(promptId, "3", job.workflow))
@@ -717,7 +782,7 @@ const FakeLayer = Layer.effectContext(
       yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
       yield* record("execution_success", { prompt_id: promptId, timestamp })
       yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
-      yield* finish({ "9": output }, succeededStatus)
+      yield* finish({ "9": output }, succeededStatus, "completed")
     })
 
     // The worker tries to take a prompt each time the queue changes, so one
@@ -790,7 +855,113 @@ const json = (body: unknown, status = 200) =>
   HttpServerResponse.text(dumps(body), { status, contentType: "application/json" })
 
 // Prompt ids are UUIDs, never integer-like, so an object keeps their order.
-const historyJson = (entries: History) => json(Record.fromEntries(entries))
+const toLegacyHistory = (record: HistoryRecord) => ({
+  prompt: queueItem(record.job),
+  outputs: record.outputs,
+  status: record.status,
+  meta: record.meta
+})
+
+const historyJson = (entries: History) =>
+  json(Record.fromEntries(Array.map(entries, ([id, record]) => [id, toLegacyHistory(record)] as const)))
+
+const workflowIdOf = (job: Job): string | undefined => {
+  const value = Record.get(job.workflow, "workflow_id")
+  return Option.isSome(value) && Predicate.isString(value.value) ? value.value : undefined
+}
+
+const jobEntryFromPending = (job: Job, status: "pending" | "in_progress") => {
+  const workflowId = workflowIdOf(job)
+  return {
+    id: job.promptId,
+    status,
+    create_time: job.createTime,
+    ...(status === "in_progress" ? { execution_start_time: job.createTime + 10 } : {}),
+    ...(workflowId === undefined ? {} : { workflow_id: workflowId })
+  }
+}
+
+const decodeOutputs = Schema.decodeUnknownOption(ComfySchema.Outputs)
+
+const jobEntryFromHistory = (record: HistoryRecord) => {
+  const workflowId = workflowIdOf(record.job)
+  const files = Option.match(decodeOutputs(record.outputs), {
+    onNone: () => [],
+    onSome: (outputs) => ComfySchema.filesOf(outputs)
+  })
+  const firstFile = Array.head(files)
+  return {
+    id: record.job.promptId,
+    status: record.outcome,
+    create_time: record.job.createTime,
+    execution_start_time: record.executionStartTime,
+    execution_end_time: record.executionEndTime,
+    ...(workflowId === undefined ? {} : { workflow_id: workflowId }),
+    outputs_count: files.length,
+    previewable_outputs_count: files.length,
+    ...(Option.isSome(firstFile) ? { preview_output: firstFile.value } : {}),
+    ...(record.executionError === undefined ? {} : { execution_error: record.executionError })
+  }
+}
+
+const jobDurationOf = (entry: ReturnType<typeof jobEntryFromHistory> | ReturnType<typeof jobEntryFromPending>) =>
+  "execution_end_time" in entry &&
+  "execution_start_time" in entry &&
+  entry.execution_end_time !== undefined &&
+  entry.execution_start_time !== undefined
+    ? entry.execution_end_time - entry.execution_start_time
+    : -1
+
+const jobDetailFromPending = (job: Job, status: "pending" | "in_progress") => ({
+  ...jobEntryFromPending(job, status),
+  update_time: job.createTime,
+  ...(Option.isSome(decodeObject(job.prompt)) ? { workflow: job.prompt } : {})
+})
+
+const jobDetailFromHistory = (record: HistoryRecord) => ({
+  ...jobEntryFromHistory(record),
+  update_time: record.executionEndTime,
+  outputs: record.outputs,
+  execution_meta: record.meta,
+  execution_status: record.status,
+  ...(Option.isSome(decodeObject(record.job.prompt)) ? { workflow: record.job.prompt } : {})
+})
+
+const historyV2ListItem = (record: HistoryRecord) => {
+  const workflowId = workflowIdOf(record.job)
+  return {
+    prompt_id: record.job.promptId,
+    create_time: record.job.createTime,
+    ...(workflowId === undefined ? {} : { workflow_id: workflowId }),
+    outputs: record.outputs,
+    status: record.status,
+    meta: record.meta,
+    prompt: {
+      prompt_id: record.job.promptId,
+      priority: record.job.number,
+      extra_data: {
+        ...record.job.extraData,
+        ...(record.job.clientId === undefined ? {} : { client_id: record.job.clientId })
+      }
+    }
+  }
+}
+
+const historyV2DetailItem = (record: HistoryRecord) => ({
+  outputs: record.outputs,
+  status: record.status,
+  meta: record.meta,
+  prompt: {
+    prompt_id: record.job.promptId,
+    priority: record.job.number,
+    extra_data: {
+      ...record.job.extraData,
+      ...(record.job.clientId === undefined ? {} : { client_id: record.job.clientId })
+    },
+    ...(Option.isSome(decodeObject(record.job.prompt)) ? { prompt: record.job.prompt } : {}),
+    outputs_to_execute: record.job.outputsToExecute ?? ["9"]
+  }
+})
 
 // ComfyUI answers a missing thing, and what only changes its state, with no body.
 const empty = (status = 200) => HttpServerResponse.empty({ status })
@@ -1394,13 +1565,17 @@ const Routes = Layer.mergeAll(
           400
         )
       }
+      const createdSeq = yield* Ref.get(state.counter)
       const job: Job = {
         number: number.value,
         promptId: isJobId(body.prompt_id) ? body.prompt_id : yield* randomUuid,
         clientId: body.client_id,
         prompt: body.prompt,
         scenarios: picked,
-        workflow: workflowMetadata(body)
+        workflow: workflowMetadata(body),
+        extraData: Option.getOrUndefined(decodeObject(body.extra_data)),
+        outputsToExecute: body.partial_execution_targets,
+        createTime: 1_700_000_000_000 + createdSeq * 1000
       }
       const remaining = remainingIn(
         yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
@@ -1527,6 +1702,158 @@ const Routes = Layer.mergeAll(
   ),
   HttpRouter.add(
     "GET",
+    "/api/history_v2",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const { history } = yield* SubscriptionRef.get(state.prompts)
+      return yield* Effect.match(Effect.all([intParam("max_items"), intParam("offset")]), {
+        onFailure: () => serverError,
+        onSuccess: ([maxItems, offset]) => {
+          const newestFirst = Array.reverse(history)
+          const start = Option.getOrElse(offset, () => 0)
+          const sliced = Option.isSome(maxItems)
+            ? Array.take(Array.drop(newestFirst, start), maxItems.value)
+            : Array.drop(newestFirst, start)
+          return json({ history: Array.map(sliced, ([, record]) => historyV2ListItem(record)) })
+        }
+      })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/api/history_v2/:promptId",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const { promptId = "" } = yield* HttpRouter.params
+      const { history } = yield* SubscriptionRef.get(state.prompts)
+      const found = Array.findFirst(history, ([id]) => id === promptId)
+      return Option.match(found, {
+        onNone: () => empty(404),
+        onSome: ([id, record]) => json({ [id]: historyV2DetailItem(record) })
+      })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/api/jobs",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const { history, pending, running } = yield* SubscriptionRef.get(state.prompts)
+      const statusRaw = yield* queryParam("status")
+      const statusFilter = Option.map(statusRaw, (raw) =>
+        Array.filter(
+          Array.map(String.split(raw, ","), (part) => String.trim(part)),
+          (part) => part !== ""
+        )
+      )
+      const workflowIdFilter = yield* queryParam("workflow_id")
+      const outputTypeFilter = yield* queryParam("output_type")
+      const sortBy = Option.getOrElse(yield* queryParam("sort_by"), () => "create_time")
+      const sortOrder = Option.getOrElse(yield* queryParam("sort_order"), () => "desc")
+      const after = yield* queryParam("after")
+      const offsetOpt = yield* Effect.option(intParam("offset"))
+      const limitOpt = yield* Effect.option(intParam("limit"))
+      const offset = Option.getOrElse(Option.flatten(offsetOpt), () => 0)
+      const limit = Math.min(
+        1000,
+        Math.max(
+          1,
+          Option.getOrElse(Option.flatten(limitOpt), () => 100)
+        )
+      )
+
+      const all = [
+        ...Array.map(running, (job) => ({
+          entry: jobEntryFromPending(job, "in_progress"),
+          outputs: undefined as Record<string, unknown> | undefined
+        })),
+        ...Array.map(pending.items, (job) => ({
+          entry: jobEntryFromPending(job, "pending"),
+          outputs: undefined as Record<string, unknown> | undefined
+        })),
+        ...Array.map(history, ([, record]) => ({
+          entry: jobEntryFromHistory(record),
+          outputs: record.outputs as Record<string, unknown> | undefined
+        }))
+      ]
+      const filtered = Array.filter(all, ({ entry, outputs }) => {
+        if (Option.isSome(statusFilter) && !Array.contains(statusFilter.value, entry.status)) {
+          return false
+        }
+        if (Option.isSome(workflowIdFilter) && entry.workflow_id !== workflowIdFilter.value) {
+          return false
+        }
+        if (Option.isSome(outputTypeFilter)) {
+          if (outputs === undefined) {
+            return false
+          }
+          const key = outputTypeFilter.value === "image" ? "images" : outputTypeFilter.value
+          const hasMatch = Array.some(Record.values(outputs), (nodeOut) =>
+            Option.exists(decodeObject(nodeOut), (record) => Option.isSome(Record.get(record, key)))
+          )
+          if (!hasMatch) {
+            return false
+          }
+        }
+        return true
+      })
+      const ascOrder: Order.Order<(typeof filtered)[number]> =
+        sortBy === "execution_time"
+          ? Order.combine(
+              Order.mapInput(Order.Number, ({ entry }) => jobDurationOf(entry)),
+              Order.mapInput(String.Order, ({ entry }) => entry.id)
+            )
+          : Order.combine(
+              Order.mapInput(Order.Number, ({ entry }) => entry.create_time),
+              Order.mapInput(String.Order, ({ entry }) => entry.id)
+            )
+      const sorted = Array.sort(filtered, sortOrder === "asc" ? ascOrder : Order.flip(ascOrder))
+      const total = sorted.length
+      let start = offset
+      if (Option.isSome(after) && sortBy === "create_time") {
+        const idx = Array.findFirstIndex(sorted, ({ entry }) => entry.id === after.value)
+        start = Option.match(idx, { onNone: () => total, onSome: (found) => found + 1 })
+      }
+      const page = Array.take(Array.drop(sorted, start), limit)
+      const hasMore = start + page.length < total
+      const last = Array.last(page)
+      const nextCursor = hasMore && Option.isSome(last) ? last.value.entry.id : undefined
+      return json({
+        jobs: Array.map(page, ({ entry }) => entry),
+        pagination: {
+          offset: Option.isSome(after) ? 0 : start,
+          limit,
+          total,
+          has_more: hasMore,
+          ...(nextCursor === undefined ? {} : { next_cursor: nextCursor })
+        }
+      })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/api/jobs/:jobId",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      const { jobId = "" } = yield* HttpRouter.params
+      const { history, pending, running } = yield* SubscriptionRef.get(state.prompts)
+      const inRunning = Array.findFirst(running, (job) => job.promptId === jobId)
+      if (Option.isSome(inRunning)) {
+        return json(jobDetailFromPending(inRunning.value, "in_progress"))
+      }
+      const inPending = Array.findFirst(pending.items, (job) => job.promptId === jobId)
+      if (Option.isSome(inPending)) {
+        return json(jobDetailFromPending(inPending.value, "pending"))
+      }
+      const inHistory = Array.findFirst(history, ([id]) => id === jobId)
+      return Option.match(inHistory, {
+        onNone: () => empty(404),
+        onSome: ([, record]) => json(jobDetailFromHistory(record))
+      })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
     "/view",
     Effect.gen(function* () {
       const state = yield* FakeState
@@ -1568,10 +1895,24 @@ const Routes = Layer.mergeAll(
         return empty(403)
       }
       // ComfyUI serves the name after the last `/`, from that folder.
+      const rawRes = yield* queryParam("res")
+      const decodeRes = Schema.decodeUnknownOption(
+        Schema.FiniteFromString.pipe(Schema.decodeTo(ComfySchema.ImageResolution))
+      )
+      if (Option.isSome(rawRes) && Option.isNone(decodeRes(rawRes.value))) {
+        return empty(400)
+      }
+      const rawChannel = yield* queryParam("channel")
+      if (Option.isSome(rawChannel) && !Schema.is(ComfySchema.ImageChannel)(rawChannel.value)) {
+        return empty(400)
+      }
       const file = pathOf([...directory.value, nameOf(filename)])
       return Option.match(Record.get(yield* Ref.get(state.images), file), {
         onNone: () => empty(404),
-        onSome: (bytes) => HttpServerResponse.uint8Array(bytes, { contentType: "image/png" })
+        onSome: (bytes) =>
+          Option.isSome(rawRes)
+            ? HttpServerResponse.uint8Array(previewBytes, { contentType: "image/jpeg" })
+            : HttpServerResponse.uint8Array(bytes, { contentType: "image/png" })
       })
     })
   ),
@@ -1605,6 +1946,65 @@ const Routes = Layer.mergeAll(
       const { name: filename, content } = image.value
       const subfolder = Option.getOrElse(field("subfolder"), () => "")
       // ComfyUI refuses a file that would land outside the folder.
+      const folder = Python.resolve(root.value, subfolder)
+      if (Option.isNone(Python.within(root.value, Python.resolve(folder, filename)))) {
+        return empty(400)
+      }
+      const overwrite = Option.exists(field("overwrite"), (value) => value === "true" || value === "1")
+      const name = yield* Ref.modify(state.images, (stored) => {
+        const kept = overwrite ? filename : uploadName(stored, folder, filename, content)
+        return [kept, Record.set(stored, pathOf(Python.resolve(folder, kept)), content)] as const
+      })
+      return json({ name, subfolder, type })
+    })
+  ),
+  HttpRouter.add(
+    "POST",
+    "/upload/mask",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const fake = yield* Fake
+      const state = yield* FakeState
+      const raw = new Uint8Array(yield* Effect.orDie(request.arrayBuffer))
+      yield* Ref.set(fake.upload, new TextDecoder().decode(raw))
+      const parts = yield* Effect.orDie(multipartParts(raw, request.headers))
+      const field = (name: string) =>
+        Array.findFirst(parts, ({ part }) =>
+          Multipart.isField(part) && part.key === name ? Option.some(part.value) : Option.none()
+        )
+      const originalRefRaw = field("original_ref")
+      const decodeOriginalRef = Schema.decodeUnknownOption(Schema.fromJsonString(ComfySchema.ImageRef))
+      const originalRef = Option.flatMap(originalRefRaw, (value) => decodeOriginalRef(value))
+      if (Option.isNone(originalRef)) {
+        return empty(400)
+      }
+      const originalRoot = Record.get(comfyFolders, originalRef.value.type)
+      if (Option.isNone(originalRoot)) {
+        return empty(400)
+      }
+      const originalPath = Python.resolve(
+        Python.resolve(originalRoot.value, originalRef.value.subfolder),
+        nameOf(originalRef.value.filename)
+      )
+      if (
+        Option.isNone(Python.within(originalRoot.value, originalPath)) ||
+        Option.isNone(Record.get(yield* Ref.get(state.images), pathOf(originalPath)))
+      ) {
+        return empty(400)
+      }
+      const type = Option.getOrElse(field("type"), () => "input")
+      const root = Record.get(comfyFolders, type)
+      if (Option.isNone(root)) {
+        return serverError
+      }
+      const image = Array.findFirst(parts, ({ part, content }) =>
+        Multipart.isFile(part) && part.key === "image" ? Option.some({ name: part.name, content }) : Option.none()
+      )
+      if (Option.isNone(image) || image.value.name === "") {
+        return empty(400)
+      }
+      const { name: filename, content } = image.value
+      const subfolder = Option.getOrElse(field("subfolder"), () => "")
       const folder = Python.resolve(root.value, subfolder)
       if (Option.isNone(Python.within(root.value, Python.resolve(folder, filename)))) {
         return empty(400)

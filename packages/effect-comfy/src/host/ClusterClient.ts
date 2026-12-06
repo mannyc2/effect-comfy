@@ -19,13 +19,19 @@
  * @since 0.0.3
  */
 import { Context, Effect, Layer, Match, Schema } from "effect"
+import type { HttpClient } from "effect/http"
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { errorStatus } from "../internal/http.ts"
-import { mapFlatClientErrors, mapRpcClientError, socketProtocolLayer } from "../internal/remoteClient.ts"
+import {
+  httpProtocolLayer,
+  mapFlatClientErrors,
+  mapRpcClientError,
+  socketProtocolLayer
+} from "../internal/remoteClient.ts"
 import { HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
 
@@ -163,3 +169,59 @@ export const layerControlRemote = (
       >(client, (error) => fromClusterControlTransport(error))
     )
   ).pipe(Layer.provide(socketProtocolLayer(options)))
+
+/**
+ * Connects to a `MultiHost` served with `protocol: "http"` and exposes the
+ * full typed `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
+ * `BackendRequired`, `RateLimited`, `Unauthorized`).
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerRemoteHttp = (
+  options: ComfyClient.RemoteHttpOptions
+): Layer.Layer<ClusterClient, never, HttpClient.HttpClient> =>
+  Layer.effect(
+    ClusterClient,
+    Effect.map(RpcClient.make(MultiHostRpcs, { flatten: true }), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof MultiHostRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof MultiHostRpcs>
+      >(client, (error) => fromMultiHostTransport(error))
+    )
+  ).pipe(Layer.provide(httpProtocolLayer(options)))
+
+/**
+ * Location-transparent `ComfyClient` talking to a `MultiHost` served with
+ * `protocol: "http"` over an `HttpClient`.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerComfyClientHttp = (
+  options: ComfyClient.RemoteHttpOptions
+): Layer.Layer<ComfyClient.ComfyClient, never, HttpClient.HttpClient> =>
+  toComfyClient.pipe(Layer.provide(layerRemoteHttp(options)))
+
+/**
+ * Connects to a `MultiHost` served with `protocol: "http"` and provides
+ * `ClusterControl` over an `HttpClient`.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerControlRemoteHttp = (
+  options: ComfyClient.RemoteHttpOptions
+): Layer.Layer<ClusterControl, never, HttpClient.HttpClient> =>
+  Layer.effect(
+    ClusterControl,
+    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+        ComfyRequestError
+      >(client, (error) => fromClusterControlTransport(error))
+    )
+  ).pipe(Layer.provide(httpProtocolLayer(options)))

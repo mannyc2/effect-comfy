@@ -314,3 +314,65 @@ layer(CountHandlers)("streaming procedures", (it) => {
     }).pipe(Effect.scoped)
   )
 })
+
+layer(Env, { buildPerTest: true })("SearchNodes, UploadImage and UploadMask MCP tools", (it) => {
+  it.effect("exposes SearchNodes and base64 UploadImage/UploadMask round-trip over MCP", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(
+        RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
+          client,
+          expose: ["SearchNodes", "UploadImage", "UploadMask", "GetImage"]
+        }),
+        { protocols: [McpProtocol.v2025_11_25] }
+      )
+
+      const searched = yield* session.callTool({
+        name: "SearchNodes",
+        arguments: { query: "sampler", limit: 5 }
+      })
+      assert.notStrictEqual(searched.isError, true)
+      const decodedSearch = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({
+          total: Schema.Int,
+          nodes: Schema.Array(Schema.Struct({ name: Schema.String }))
+        })
+      )(searched.structuredContent)
+      assert.isTrue(decodedSearch.total >= 1)
+      assert.isTrue(Array.some(decodedSearch.nodes, (node) => node.name === "KSampler"))
+
+      const base64Image = yield* Schema.encodeEffect(Schema.toCodecJson(Schema.Uint8Array))(FakeComfy.imageBytes)
+      const uploaded = yield* session.callTool({
+        name: "UploadImage",
+        arguments: { filename: "mcp.png", image: base64Image, subfolder: "agent" }
+      })
+      assert.notStrictEqual(uploaded.isError, true)
+      const ref = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ filename: Schema.String, subfolder: Schema.String, type: Schema.String })
+      )(uploaded.structuredContent)
+      assert.strictEqual(ref.filename, "mcp.png")
+      assert.strictEqual(ref.subfolder, "agent")
+
+      const masked = yield* session.callTool({
+        name: "UploadMask",
+        arguments: {
+          filename: "mcp-mask.png",
+          image: base64Image,
+          originalRef: ref,
+          subfolder: "agent",
+          type: "input"
+        }
+      })
+      assert.notStrictEqual(masked.isError, true)
+      const fetched = yield* session.callTool({
+        name: "GetImage",
+        arguments: { filename: "mcp-mask.png", subfolder: "agent", type: "input" }
+      })
+      assert.notStrictEqual(fetched.isError, true)
+      const [img] = fetched.content
+      assert.strictEqual(img?.type, "image")
+      if (img?.type === "image") {
+        assert.isTrue(Bytes.Equivalence(img.data, FakeComfy.imageBytes))
+      }
+    }).pipe(Effect.scoped)
+  )
+})

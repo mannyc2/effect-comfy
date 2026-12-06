@@ -1,6 +1,7 @@
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Bytes,
   Cause,
   Context,
   DateTime,
@@ -28,7 +29,7 @@ import {
   Stream,
   String
 } from "effect"
-import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { RpcClient } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
@@ -72,6 +73,7 @@ const tags = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
       Cached: () => "Cached",
       Executing: (e) => `Executing ${e.node}`,
       Progress: (e) => `Progress ${e.value}/${e.max}`,
+      ProgressState: (e) => `ProgressState ${Record.keys(e.nodes).length}`,
       Preview: (e) => `Preview ${e.node}`,
       Executed: (e) => `Executed ${e.node}`,
       Succeeded: () => "Succeeded"
@@ -652,13 +654,72 @@ describeDecode()
 
 function describeDecode() {
   layer(Env, { buildPerTest: true })("decodeFrame", (it) => {
-    it.effect("ignores unknown types, progress_state and frames it cannot read", () =>
+    it.effect("ignores unknown types, incomplete progress_state and frames it cannot read", () =>
       Effect.sync(() => {
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress_state","data":{"nodes":{}}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame("not json")))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress","data":{"value":"half"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame(new Uint8Array([0, 0, 0, 3, 0, 0]))))
+      })
+    )
+
+    it.effect("decodes progress_state frames with subgraph metadata", () =>
+      Effect.sync(() => {
+        const event = ComfyEvents.decodeFrame(
+          Formatter.formatJson({
+            type: "progress_state",
+            data: {
+              prompt_id: "p1",
+              workflow_id: "wf-1",
+              nodes: {
+                "10:3": {
+                  value: 4,
+                  max: 20,
+                  state: "running",
+                  node_id: "10:3",
+                  prompt_id: "p1",
+                  display_node_id: "10",
+                  parent_node_id: "10",
+                  real_node_id: "3"
+                },
+                "9": {
+                  value: 1,
+                  max: 1,
+                  state: "finished",
+                  display_node_id: null,
+                  parent_node_id: null,
+                  real_node_id: null
+                }
+              }
+            }
+          })
+        )
+        assert.deepStrictEqual(
+          event,
+          Option.some(
+            ComfyEvents.ServerEvent.cases.ProgressState.make({
+              promptId: promptIdOf("p1"),
+              nodes: {
+                "10:3": {
+                  nodeId: "10:3",
+                  value: 4,
+                  max: 20,
+                  state: "running",
+                  displayNodeId: "10",
+                  parentNodeId: "10",
+                  realNodeId: "3"
+                },
+                "9": {
+                  nodeId: "9",
+                  value: 1,
+                  max: 1,
+                  state: "finished"
+                }
+              }
+            })
+          )
+        )
       })
     )
 
@@ -817,7 +878,9 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
         "Started",
         "Cached",
         "Executing 3",
+        "ProgressState 1",
         "Progress 1/2",
+        "ProgressState 1",
         "Progress 2/2",
         "Executing 9",
         "Executed 9",
@@ -1158,8 +1221,15 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const promptId = yield* ComfySchema.randomPromptId
       const seen = yield* network.connection.events
       const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Busy"), promptId }))
-      const started = yield* Queue.takeN(run, 5)
-      assert.deepStrictEqual(tags(started), ["Queued", "Started", "Cached", "Executing 3", "Progress 1/2"])
+      const started = yield* Queue.takeN(run, 6)
+      assert.deepStrictEqual(tags(started), [
+        "Queued",
+        "Started",
+        "Cached",
+        "Executing 3",
+        "ProgressState 1",
+        "Progress 1/2"
+      ])
       // No news for 5 seconds: the check's read of the history is held until
       // the prompt has finished and its last events reached the socket.
       const finished = yield* Deferred.make<void>()
@@ -1173,6 +1243,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       yield* waitFor(seen, (event) => ComfyEvents.ServerEvent.guards.Executing(event) && event.node === null)
       yield* Deferred.succeed(finished, undefined)
       assert.deepStrictEqual(tags(yield* Queue.collect(run)), [
+        "ProgressState 1",
         "Progress 2/2",
         "Executing 9",
         "Executed 9",
@@ -2481,3 +2552,248 @@ layer(UnreachableComfyHost, { buildPerTest: true })("An unreachable ComfyUI", (i
     }).pipe(Effect.scoped)
   )
 })
+
+layer(Env, { buildPerTest: true })(
+  "Custom headers, prompt options, images, masks, jobs, history v2, node search",
+  (it) => {
+    it.effect("sends custom ComfyConnection headers on both HTTP requests and WebSocket upgrades", () =>
+      Effect.gen(function* () {
+        const { baseUrl } = yield* ComfyConnection.ComfyConnection
+        const http = yield* HttpClient.HttpClient
+        const wsCtor = yield* Socket.WebSocketConstructor
+        const seenHttp = yield* Ref.make<ReadonlyArray<Headers.Headers>>([])
+        const seenWs: Array<Headers.Headers> = []
+        const decodeHeaderRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.String))
+
+        const spyHttp = HttpClient.make((request) =>
+          Effect.flatMap(
+            Ref.update(seenHttp, (all) => [...all, request.headers]),
+            () => http.execute(request)
+          )
+        )
+        const spyWs: typeof Socket.WebSocketConstructor.Service = (url, protocols) => {
+          if (Predicate.isObject(protocols) && Predicate.hasProperty(protocols, "headers")) {
+            const decoded = decodeHeaderRecord(protocols.headers)
+            if (Option.isSome(decoded)) {
+              seenWs.push(Headers.fromInput(decoded.value))
+            }
+          }
+          return wsCtor(url, protocols)
+        }
+
+        const ctx = yield* Layer.build(
+          ComfyClient.layer({
+            baseUrl,
+            user: "alice",
+            headers: { "x-api-key": "k-secret", "cf-access-client-id": "cid-1" }
+          }).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(HttpClient.HttpClient, spyHttp),
+                Layer.succeed(Socket.WebSocketConstructor, (url, protocols) => spyWs(url, protocols))
+              )
+            )
+          )
+        )
+        const comfy = Context.get(ctx, ComfyClient.ComfyClient)
+        yield* comfy("GetSystemStats", undefined)
+        // Open the WebSocket via Events and wait for the initial connection event.
+        const events = yield* Stream.runCollect(Stream.take(comfy("Events", {}), 1))
+        assert.strictEqual(events.length, 1)
+
+        const httpHeaders = yield* Ref.get(seenHttp)
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(httpHeaders))
+        for (const h of httpHeaders) {
+          assert.deepStrictEqual(Headers.get(h, "x-api-key"), Option.some("k-secret"))
+          assert.deepStrictEqual(Headers.get(h, "cf-access-client-id"), Option.some("cid-1"))
+          assert.deepStrictEqual(Headers.get(h, "comfy-user"), Option.some("alice"))
+        }
+
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(seenWs))
+        for (const h of seenWs) {
+          assert.deepStrictEqual(Headers.get(h, "x-api-key"), Option.some("k-secret"))
+          assert.deepStrictEqual(Headers.get(h, "cf-access-client-id"), Option.some("cid-1"))
+        }
+      }).pipe(Effect.scoped)
+    )
+
+    it.effect("forwards outputs, number, extraData and workflowMetadata on QueuePrompt, Run and RunTemplate", () =>
+      Effect.gen(function* () {
+        const comfy = yield* client
+        const PromptBody = Schema.Struct({
+          number: Schema.optional(Schema.Finite),
+          partial_execution_targets: Schema.optional(Schema.Array(Schema.String)),
+          extra_data: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+          workflow_metadata: Schema.optional(Schema.Record(Schema.String, Schema.String))
+        })
+        const decodePromptBody = Schema.decodeUnknownEffect(PromptBody)
+
+        yield* ComfySchema.outputsOf(
+          comfy("Run", {
+            workflow: workflow("KSampler"),
+            outputs: ["9"],
+            number: -1,
+            extraData: { run_tag: "r-1" }
+          })
+        )
+        yield* ComfySchema.outputsOf(
+          comfy("RunTemplate", {
+            source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: txt2img }),
+            number: 42,
+            extraData: { tpl_tag: "tpl-1" },
+            workflowMetadata: { name: "txt2img" }
+          })
+        )
+        yield* comfy("QueuePrompt", {
+          workflow: workflow("Waits"),
+          outputs: ["9"],
+          number: 7,
+          extraData: { trace_id: "t-1", extra_pnginfo: { workflow: { title: "demo" } } },
+          workflowMetadata: { tag: "v1", title: "demo" }
+        })
+
+        const bodies = yield* Effect.forEach(yield* posted("/prompt"), (body) => Effect.orDie(decodePromptBody(body)))
+        assert.strictEqual(bodies.length, 3)
+        assert.strictEqual(bodies[0]?.number, -1)
+        assert.deepStrictEqual(bodies[0]?.partial_execution_targets, ["9"])
+        assert.deepStrictEqual(bodies[0]?.extra_data, { run_tag: "r-1" })
+        assert.strictEqual(bodies[1]?.number, 42)
+        assert.deepStrictEqual(bodies[1]?.extra_data, { tpl_tag: "tpl-1" })
+        assert.deepStrictEqual(bodies[1]?.workflow_metadata, { name: "txt2img" })
+        assert.strictEqual(bodies[2]?.number, 7)
+        assert.deepStrictEqual(bodies[2]?.partial_execution_targets, ["9"])
+        assert.deepStrictEqual(bodies[2]?.extra_data, {
+          trace_id: "t-1",
+          extra_pnginfo: { workflow: { title: "demo" } }
+        })
+        assert.deepStrictEqual(bodies[2]?.workflow_metadata, { tag: "v1", title: "demo" })
+      }).pipe(Effect.scoped)
+    )
+
+    it.effect("fetches resized/channel images via GetImage and uploads masks via UploadMask", () =>
+      Effect.gen(function* () {
+        const comfy = yield* client
+        const full = yield* comfy("GetImage", FakeComfy.outputImage)
+        assert.isTrue(Bytes.Equivalence(full, FakeComfy.imageBytes))
+
+        const thumb = yield* comfy("GetImage", { ...FakeComfy.outputImage, res: 256, channel: "rgb" })
+        assert.isTrue(Bytes.Equivalence(thumb, FakeComfy.previewBytes))
+
+        const original = yield* comfy("UploadImage", {
+          image: FakeComfy.imageBytes,
+          filename: "subject.png",
+          subfolder: "edits"
+        })
+        const mask = yield* comfy("UploadMask", {
+          image: FakeComfy.imageBytes,
+          filename: "subject-mask.png",
+          originalRef: original,
+          subfolder: "edits",
+          type: "input",
+          overwrite: true
+        })
+        assert.strictEqual(mask.filename, "subject-mask.png")
+        assert.strictEqual(mask.subfolder, "edits")
+        assert.strictEqual(mask.type, "input")
+        const maskBytes = yield* comfy("GetImage", mask)
+        assert.isTrue(Bytes.Equivalence(maskBytes, FakeComfy.imageBytes))
+
+        const missingOriginal = yield* Effect.flip(
+          comfy("UploadMask", {
+            image: FakeComfy.imageBytes,
+            filename: "orphan-mask.png",
+            originalRef: { filename: "does-not-exist.png", subfolder: "", type: "input" }
+          })
+        )
+        assert.strictEqual(expectError(ComfyError.ComfyRequestError, missingOriginal).status, 400)
+      }).pipe(Effect.scoped)
+    )
+
+    it.effect("queries ListJobs, GetJob, GetHistoryV2 and SearchNodes", () =>
+      Effect.gen(function* () {
+        const comfy = yield* client
+        const okId = yield* ComfySchema.randomPromptId
+        const failId = yield* ComfySchema.randomPromptId
+        const waitId = yield* ComfySchema.randomPromptId
+
+        yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler"), promptId: okId, outputs: ["9"] }))
+        yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: workflow("Fails"), promptId: failId })))
+        yield* comfy("QueuePrompt", { workflow: workflow("Waits"), promptId: waitId })
+
+        // GetHistoryV2: newest first list, single lookup, and missing id -> []
+        const h2All = yield* comfy("GetHistoryV2", {})
+        assert.deepStrictEqual(
+          Array.map(h2All, (entry) => entry.promptId),
+          [failId, okId]
+        )
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(h2All[1]?.outputs ?? {})))
+        assert.isDefined(h2All[0]?.createTime)
+        assert.isDefined(h2All[0]?.status)
+
+        const h2One = yield* comfy("GetHistoryV2", { promptId: okId })
+        assert.strictEqual(h2One.length, 1)
+        assert.strictEqual(h2One[0]?.promptId, okId)
+        assert.deepStrictEqual(h2One[0]?.outputsToExecute, ["9"])
+
+        const h2Missing = yield* comfy("GetHistoryV2", { promptId: promptIdOf("missing-v2") })
+        assert.deepStrictEqual(h2Missing, [])
+
+        // ListJobs: all statuses, status filter, cursor pagination, offset pagination
+        const allJobs = yield* comfy("ListJobs", {})
+        assert.strictEqual(allJobs.pagination.total, 3)
+        assert.isFalse(allJobs.pagination.hasMore)
+
+        const failedOnly = yield* comfy("ListJobs", { status: ["failed"] })
+        assert.deepStrictEqual(
+          Array.map(failedOnly.jobs, (job) => job.id),
+          [failId]
+        )
+        assert.strictEqual(failedOnly.jobs[0]?.status, "failed")
+        assert.strictEqual(failedOnly.jobs[0]?.executionError?.nodeType, "KSampler")
+
+        const page1 = yield* comfy("ListJobs", { limit: 2, sortBy: "create_time", sortOrder: "desc" })
+        assert.strictEqual(page1.jobs.length, 2)
+        assert.isTrue(page1.pagination.hasMore)
+        assert.isDefined(page1.pagination.nextCursor)
+        const page2 = yield* comfy("ListJobs", {
+          limit: 2,
+          sortBy: "create_time",
+          sortOrder: "desc",
+          after: page1.pagination.nextCursor
+        })
+        assert.strictEqual(page2.jobs.length, 1)
+        assert.isFalse(page2.pagination.hasMore)
+        assert.strictEqual(page1.jobs.length + page2.jobs.length, 3)
+
+        const offsetPage = yield* comfy("ListJobs", { offset: 1, limit: 1 })
+        assert.strictEqual(offsetPage.jobs.length, 1)
+        assert.strictEqual(offsetPage.pagination.offset, 1)
+
+        // GetJob: completed, failed, and PromptNotFound
+        const okJob = yield* comfy("GetJob", { jobId: okId })
+        assert.strictEqual(okJob.status, "completed")
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(okJob.outputs ?? {})))
+
+        const failJob = yield* comfy("GetJob", { jobId: failId })
+        assert.strictEqual(failJob.status, "failed")
+        assert.strictEqual(failJob.executionError?.message, "CUDA out of memory")
+
+        const missingJob = yield* Effect.flip(comfy("GetJob", { jobId: promptIdOf("missing-job") }))
+        assert.deepStrictEqual(missingJob, new ComfyError.PromptNotFound({ promptId: promptIdOf("missing-job") }))
+
+        // SearchNodes: query, category, outputOnly, limit
+        const samplers = yield* comfy("SearchNodes", { query: "sampler" })
+        assert.isTrue(samplers.total >= 1)
+        assert.isTrue(Array.some(samplers.nodes, (node) => node.name === "KSampler"))
+
+        const outputs = yield* comfy("SearchNodes", { outputOnly: true })
+        assert.isTrue(Array.every(outputs.nodes, (node) => node.outputNode))
+        assert.isTrue(Array.some(outputs.nodes, (node) => node.name === "SaveImage"))
+
+        const limited = yield* comfy("SearchNodes", { limit: 2 })
+        assert.strictEqual(limited.nodes.length, 2)
+        assert.isTrue(limited.total >= 2)
+      }).pipe(Effect.scoped)
+    )
+  }
+)
