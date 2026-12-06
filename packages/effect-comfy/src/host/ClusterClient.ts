@@ -1,20 +1,21 @@
 /**
- * Remote clients for `MultiHost`.
+ * Remote clients for `MultiHost` (plus in-process `ClusterControl` over
+ * `ComfyBackends`).
  *
- * Two layers cover both audiences cleanly without squashing rich errors on the
- * wire:
+ * - `layerRemote` / `layerRemoteHttp` provide `ClusterClient`, keeping every
+ *   pool and guard error (`UnknownBackend`, `NoAvailableBackend`,
+ *   `BackendRequired`, `RateLimited`, `Unauthorized`) typed directly in the
+ *   error channel for `Effect.catchTag`.
+ * - `layerComfyClient` / `layerComfyClientHttp` (and `toComfyClient`) adapt
+ *   `ClusterClient` into a location-transparent `ComfyClient`, mapping pool
+ *   and guard errors to `ComfyRequestError` (`ErrorStatus` 400 / 401 / 404 /
+ *   429 / 503) so apps written against `ComfyClient` work unchanged across
+ *   direct, single-host, in-process pooled, and remote multi-GPU deployments.
+ * - `layerControl` / `layerControlRemote` / `layerControlRemoteHttp` provide
+ *   `ClusterControl` for cluster observability and admin control-plane RPCs.
  *
- * - `layerRemote` provides `ClusterClient`, keeping every host error
- *   (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`, `RateLimited`,
- *   `Unauthorized`) typed directly in the error channel so callers handle them
- *   with `Effect.catchTag`.
- * - `layerComfyClient` (and `toComfyClient`) adapts `ClusterClient` into a
- *   location-transparent `ComfyClient`, mapping host errors to
- *   `ComfyRequestError` (`ErrorStatus` 400 / 401 / 404 / 429 / 503) at the
- *   client boundary so apps written against `ComfyClient` run unchanged across
- *   direct, single-host, and multi-GPU deployments.
- * - `layerControlRemote` provides `ClusterControl` for cluster observability
- *   and admin control-plane RPCs (`ClusterRpcs.HostAllClusterRpcs`).
+ * For an in-process pooled `ComfyClient` or `PoolClient` without running a
+ * host, see `ComfyPool` in `effect-comfy/pool`.
  *
  * @since 0.0.3
  */
@@ -26,19 +27,24 @@ import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { errorStatus } from "../internal/http.ts"
+import * as InProcess from "../internal/inProcess.ts"
 import {
   httpProtocolLayer,
   mapFlatClientErrors,
   mapRpcClientError,
   socketProtocolLayer
 } from "../internal/remoteClient.ts"
-import { HostAllClusterRpcs } from "./ClusterRpcs.ts"
+import type { ComfyBackends } from "../pool/ComfyBackends.ts"
+import { resolvePoolRuntime } from "../pool/internal/runtime.ts"
+import { toComfyRequestError } from "../pool/PoolError.ts"
+import { AllClusterRpcs, HostAllClusterRpcs } from "./ClusterRpcs.ts"
+import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
 
 /**
- * Flat RPC client for `MultiHostRpcs` exposing the full typed host error union
- * (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`, `RateLimited`,
- * `Unauthorized`) directly in each procedure's error channel.
+ * Flat RPC client for `MultiHostRpcs` exposing the full typed pool and guard
+ * error union (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
+ * `RateLimited`, `Unauthorized`) directly in each procedure's error channel.
  *
  * @since 0.0.3
  * @category services
@@ -78,13 +84,42 @@ const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDecla
   Match.value(error).pipe(
     Match.tags({
       Unauthorized: () => Effect.fail(errorStatus(401, "The ComfyUI host refused the token")),
-      UnknownBackend: (err) => Effect.fail(errorStatus(404, err.message)),
-      BackendRequired: (err) => Effect.fail(errorStatus(400, err.message)),
-      NoAvailableBackend: (err) => Effect.fail(errorStatus(503, err.message)),
-      RateLimited: (err) => Effect.fail(errorStatus(429, err.message))
+      RateLimited: (err) => Effect.fail(errorStatus(429, err.message)),
+      UnknownBackend: (err) => Effect.fail(toComfyRequestError(err)),
+      BackendRequired: (err) => Effect.fail(toComfyRequestError(err)),
+      NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err))
     }),
     Match.orElse((rest) => Effect.fail(rest))
   )
+
+const makeClusterLayer = <R>(
+  protocol: Layer.Layer<RpcClient.Protocol, never, R>
+): Layer.Layer<ClusterClient, never, R> =>
+  Layer.effect(
+    ClusterClient,
+    Effect.map(RpcClient.make(MultiHostRpcs, { flatten: true }), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof MultiHostRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof MultiHostRpcs>
+      >(client, (error) => fromMultiHostTransport(error))
+    )
+  ).pipe(Layer.provide(protocol))
+
+const makeControlLayer = <R>(
+  protocol: Layer.Layer<RpcClient.Protocol, never, R>
+): Layer.Layer<ClusterControl, never, R> =>
+  Layer.effect(
+    ClusterControl,
+    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
+      mapFlatClientErrors<
+        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+        RpcClientError.RpcClientError,
+        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+        ComfyRequestError
+      >(client, (error) => fromClusterControlTransport(error))
+    )
+  ).pipe(Layer.provide(protocol))
 
 /**
  * Connects to a `MultiHost` over its WebSocket and exposes the full typed
@@ -98,17 +133,19 @@ const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDecla
  */
 export const layerRemote = (
   options: ComfyClient.RemoteOptions
-): Layer.Layer<ClusterClient, never, Socket.WebSocketConstructor> =>
-  Layer.effect(
-    ClusterClient,
-    Effect.map(RpcClient.make(MultiHostRpcs, { flatten: true }), (client) =>
-      mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof MultiHostRpcs>,
-        RpcClientError.RpcClientError,
-        RpcGroup.Rpcs<typeof MultiHostRpcs>
-      >(client, (error) => fromMultiHostTransport(error))
-    )
-  ).pipe(Layer.provide(socketProtocolLayer(options)))
+): Layer.Layer<ClusterClient, never, Socket.WebSocketConstructor> => makeClusterLayer(socketProtocolLayer(options))
+
+/**
+ * Connects to a `MultiHost` served with `protocol: "http"` and exposes the
+ * full typed `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
+ * `BackendRequired`, `RateLimited`, `Unauthorized`).
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerRemoteHttp = (
+  options: ComfyClient.RemoteHttpOptions
+): Layer.Layer<ClusterClient, never, HttpClient.HttpClient> => makeClusterLayer(httpProtocolLayer(options))
 
 /**
  * Adapts a `ClusterClient` into a location-transparent `ComfyClient`,
@@ -129,10 +166,10 @@ export const toComfyClient: Layer.Layer<ComfyClient.ComfyClient, never, ClusterC
 )
 
 /**
- * Location-transparent `ComfyClient` talking to a `MultiHost` over its
- * WebSocket. Translates multi-host errors into `ComfyRequestError` so existing
- * `ComfyClient` consumers work unchanged across direct, single-host, and
- * multi-GPU deployments.
+ * Location-transparent `ComfyClient` talking to a `MultiHost` (or single-server
+ * `ComfyHost`) over its WebSocket. Translates host and pool errors into
+ * `ComfyRequestError` so existing `ComfyClient` consumers work unchanged across
+ * direct, single-host, and multi-GPU deployments.
  *
  * @since 0.0.3
  * @category layers
@@ -143,58 +180,8 @@ export const layerComfyClient = (
   toComfyClient.pipe(Layer.provide(layerRemote(options)))
 
 /**
- * Connects to a `MultiHost`'s `/rpc` endpoint and provides `ClusterControl` for
- * cluster observability (`ListBackends`, `WatchBackends`, `GetClusterQueue`,
- * `LocatePrompt`, `GetClusterSystemStats`, `ClusterEvents`) and admin
- * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`).
- *
- * Pass the admin token in `options.token` when calling admin procedures against
- * a host configured with a separate `cluster.adminToken` (the admin token is
- * accepted for both read telemetry and admin mutations).
- *
- * @since 0.0.3
- * @category layers
- */
-export const layerControlRemote = (
-  options: ComfyClient.RemoteOptions
-): Layer.Layer<ClusterControl, never, Socket.WebSocketConstructor> =>
-  Layer.effect(
-    ClusterControl,
-    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
-      mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        RpcClientError.RpcClientError,
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        ComfyRequestError
-      >(client, (error) => fromClusterControlTransport(error))
-    )
-  ).pipe(Layer.provide(socketProtocolLayer(options)))
-
-/**
- * Connects to a `MultiHost` served with `protocol: "http"` and exposes the
- * full typed `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
- * `BackendRequired`, `RateLimited`, `Unauthorized`).
- *
- * @since 0.0.3
- * @category layers
- */
-export const layerRemoteHttp = (
-  options: ComfyClient.RemoteHttpOptions
-): Layer.Layer<ClusterClient, never, HttpClient.HttpClient> =>
-  Layer.effect(
-    ClusterClient,
-    Effect.map(RpcClient.make(MultiHostRpcs, { flatten: true }), (client) =>
-      mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof MultiHostRpcs>,
-        RpcClientError.RpcClientError,
-        RpcGroup.Rpcs<typeof MultiHostRpcs>
-      >(client, (error) => fromMultiHostTransport(error))
-    )
-  ).pipe(Layer.provide(httpProtocolLayer(options)))
-
-/**
- * Location-transparent `ComfyClient` talking to a `MultiHost` served with
- * `protocol: "http"` over an `HttpClient`.
+ * Location-transparent `ComfyClient` talking to a `MultiHost` (or single-server
+ * `ComfyHost`) served with `protocol: "http"` over an `HttpClient`.
  *
  * @since 0.0.3
  * @category layers
@@ -205,6 +192,22 @@ export const layerComfyClientHttp = (
   toComfyClient.pipe(Layer.provide(layerRemoteHttp(options)))
 
 /**
+ * Connects to a `MultiHost`'s `/rpc` endpoint and provides `ClusterControl` for
+ * cluster observability (`ListBackends`, `WatchBackends`, `GetClusterQueue`,
+ * `LocatePrompt`, `GetClusterSystemStats`, `ClusterEvents`) and admin
+ * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`).
+ *
+ * Pass the admin token in `options.token` when calling admin procedures against
+ * a host configured with a separate `cluster.adminToken`.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerControlRemote = (
+  options: ComfyClient.RemoteOptions
+): Layer.Layer<ClusterControl, never, Socket.WebSocketConstructor> => makeControlLayer(socketProtocolLayer(options))
+
+/**
  * Connects to a `MultiHost` served with `protocol: "http"` and provides
  * `ClusterControl` over an `HttpClient`.
  *
@@ -213,15 +216,31 @@ export const layerComfyClientHttp = (
  */
 export const layerControlRemoteHttp = (
   options: ComfyClient.RemoteHttpOptions
-): Layer.Layer<ClusterControl, never, HttpClient.HttpClient> =>
-  Layer.effect(
-    ClusterControl,
-    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
-      mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        RpcClientError.RpcClientError,
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        ComfyRequestError
-      >(client, (error) => fromClusterControlTransport(error))
+): Layer.Layer<ClusterControl, never, HttpClient.HttpClient> => makeControlLayer(httpProtocolLayer(options))
+
+/**
+ * In-process `ClusterControl` wired directly to `ComfyBackends` (plus optional
+ * `PromptDirectory` and `Reactivity`) with no network hop or bearer token.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerControl: Layer.Layer<ClusterControl, never, ComfyBackends> = Layer.unwrap(
+  Effect.map(resolvePoolRuntime(), ({ backends, breaker, directory, reactivity }) =>
+    Layer.effect(
+      ClusterControl,
+      Effect.map(InProcess.makeClient(AllClusterRpcs), (client) =>
+        mapFlatClientErrors<
+          RpcGroup.Rpcs<typeof AllClusterRpcs>,
+          never,
+          RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
+          ComfyRequestError
+        >(client, (error) => Effect.fail(error))
+      )
+    ).pipe(
+      Layer.provide(
+        AllClusterRpcs.toLayer(AllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker)))
+      )
     )
-  ).pipe(Layer.provide(httpProtocolLayer(options)))
+  )
+)

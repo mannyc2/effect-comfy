@@ -9,8 +9,8 @@ import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../
 import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
-import { NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../HostError.ts"
-import type { BackendId } from "../HostSchema.ts"
+import { NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../PoolError.ts"
+import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import {
   circuitErrorToNoAvailableBackend,

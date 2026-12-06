@@ -77,7 +77,8 @@ import { RpcClient, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
-import { ClusterClient, HostSchema } from "effect-comfy/host"
+import { ClusterClient } from "effect-comfy/host"
+import { PoolRouting, PoolSchema } from "effect-comfy/pool"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
@@ -220,10 +221,10 @@ export const layerClient: Layer.Layer<
   )
 )
 
-const decodeBackendTag = Schema.decodeUnknownOption(HostSchema.BackendTag)
+const decodeBackendTag = Schema.decodeUnknownOption(PoolSchema.BackendTag)
 
 const TagsCsvSchema = Schema.String.pipe(
-  Schema.decodeTo(Schema.Array(HostSchema.BackendTag), {
+  Schema.decodeTo(Schema.Array(PoolSchema.BackendTag), {
     decode: SchemaGetter.transformEffect((raw) => {
       const parts = Array.filter(
         Array.map(String.split(raw, ","), (part) => String.trim(part)),
@@ -232,7 +233,7 @@ const TagsCsvSchema = Schema.String.pipe(
       if (!Array.isReadonlyArrayNonEmpty(parts)) {
         return Effect.fail(new SchemaIssue.InvalidValue({ message: "must contain at least one tag" }))
       }
-      const tags: Array<HostSchema.BackendTag> = []
+      const tags: Array<PoolSchema.BackendTag> = []
       for (const part of parts) {
         const tag = decodeBackendTag(part)
         if (Option.isNone(tag)) {
@@ -248,7 +249,7 @@ const TagsCsvSchema = Schema.String.pipe(
 
 const BackendFlag = GlobalFlag.Setting("backend")({
   flag: Flag.String("backend").pipe(
-    Flag.withSchema(HostSchema.BackendId),
+    Flag.withSchema(PoolSchema.BackendId),
     Flag.withDescription("Target a named backend on a multi-backend host (x-comfy-backend)"),
     Flag.optional
   )
@@ -292,13 +293,13 @@ const routingHeaders: Effect.Effect<
       : yield* comfyBackend
   let headers = existing
   if (Option.isSome(targetBackend)) {
-    headers = Headers.set(headers, ComfyClient.backendHeader, targetBackend.value)
+    headers = Headers.set(headers, PoolRouting.backendHeader, targetBackend.value)
   }
   if (Option.isSome(tagsFlag)) {
-    headers = Headers.set(headers, ComfyClient.tagsHeader, Array.join(tagsFlag.value, ","))
+    headers = Headers.set(headers, PoolRouting.tagsHeader, Array.join(tagsFlag.value, ","))
   }
   if (Option.isSome(affinityFlag)) {
-    headers = Headers.set(headers, ComfyClient.affinityHeader, affinityFlag.value)
+    headers = Headers.set(headers, PoolRouting.affinityHeader, affinityFlag.value)
   }
   return headers
 })

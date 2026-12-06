@@ -1,20 +1,20 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option, Stream } from "effect"
 import { ComfyConnection } from "../../src/index.ts"
-import { ComfyBackends, ComfyRouter, HostError, HostSchema } from "../../src/host/index.ts"
+import { ComfyBackends, ComfyRouter, PoolError, PoolSchema } from "../../src/pool/index.ts"
 
-const gpu0 = HostSchema.BackendId.make("gpu-0")
-const gpu1 = HostSchema.BackendId.make("gpu-1")
-const gpu2 = HostSchema.BackendId.make("gpu-2")
-const tagFlux = HostSchema.BackendTag.make("flux")
-const tagSdxl = HostSchema.BackendTag.make("sdxl")
+const gpu0 = PoolSchema.BackendId.make("gpu-0")
+const gpu1 = PoolSchema.BackendId.make("gpu-1")
+const gpu2 = PoolSchema.BackendId.make("gpu-2")
+const tagFlux = PoolSchema.BackendTag.make("flux")
+const tagSdxl = PoolSchema.BackendTag.make("sdxl")
 
 const makeSnapshot = (
-  id: HostSchema.BackendId,
-  overrides: Partial<HostSchema.BackendSnapshot> = {}
-): HostSchema.BackendSnapshot => ({
+  id: PoolSchema.BackendId,
+  overrides: Partial<PoolSchema.BackendSnapshot> = {}
+): PoolSchema.BackendSnapshot => ({
   id,
-  health: HostSchema.BackendHealth.cases.Healthy.make({}),
+  health: PoolSchema.BackendHealth.cases.Healthy.make({}),
   connection: ComfyConnection.ConnectionState.cases.Connected.make({}),
   weight: 1,
   tags: [],
@@ -36,35 +36,35 @@ describe("ComfyRouter", () => {
     () =>
       Effect.gen(function* () {
         const empty = yield* Effect.flip(ComfyRouter.filterEligible(writeReq(), []))
-        assert.instanceOf(empty, HostError.NoAvailableBackend)
-        assert.isTrue(HostError.NoBackendReason.guards.EmptyPool(empty.reason))
+        assert.instanceOf(empty, PoolError.NoAvailableBackend)
+        assert.isTrue(PoolError.NoBackendReason.guards.EmptyPool(empty.reason))
 
         const allDraining = yield* Effect.flip(
           ComfyRouter.filterEligible(writeReq(), [
-            makeSnapshot(gpu0, { health: HostSchema.BackendHealth.cases.Draining.make({}) })
+            makeSnapshot(gpu0, { health: PoolSchema.BackendHealth.cases.Draining.make({}) })
           ])
         )
-        assert.isTrue(HostError.NoBackendReason.guards.AllDraining(allDraining.reason))
+        assert.isTrue(PoolError.NoBackendReason.guards.AllDraining(allDraining.reason))
 
         const allUnhealthy = yield* Effect.flip(
           ComfyRouter.filterEligible(writeReq(), [
-            makeSnapshot(gpu0, { health: HostSchema.BackendHealth.cases.Unhealthy.make({ reason: "down" }) }),
+            makeSnapshot(gpu0, { health: PoolSchema.BackendHealth.cases.Unhealthy.make({ reason: "down" }) }),
             makeSnapshot(gpu1, { circuit: "Open" })
           ])
         )
-        assert.isTrue(HostError.NoBackendReason.guards.AllUnhealthy(allUnhealthy.reason))
+        assert.isTrue(PoolError.NoBackendReason.guards.AllUnhealthy(allUnhealthy.reason))
 
         const noTags = yield* Effect.flip(
           ComfyRouter.filterEligible(writeReq({ requiredTags: [tagFlux] }), [makeSnapshot(gpu0, { tags: [tagSdxl] })])
         )
-        assert.isTrue(HostError.NoBackendReason.guards.NoMatchingTags(noTags.reason))
+        assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingTags(noTags.reason))
 
         const allBusy = yield* Effect.flip(
           ComfyRouter.filterEligible(writeReq(), [
             makeSnapshot(gpu0, { maxQueueDepth: 2, queueRunning: 1, inFlight: 1 })
           ])
         )
-        assert.isTrue(HostError.NoBackendReason.guards.AllBusy(allBusy.reason))
+        assert.isTrue(PoolError.NoBackendReason.guards.AllBusy(allBusy.reason))
 
         // Pure reads bypass maxQueueDepth so metadata/image reads succeed while prompt queues are full.
         const readOnFullQueue = yield* ComfyRouter.filterEligible({ procedure: "GetObjectInfo", kind: "read" }, [
@@ -95,7 +95,7 @@ describe("ComfyRouter", () => {
 
       // Healthy beats Degraded / HalfOpen even when degraded has lower queue depth.
       const healthRanked = yield* router.route(writeReq(), [
-        makeSnapshot(gpu0, { health: HostSchema.BackendHealth.cases.Degraded.make({ reason: "reconnecting" }) }),
+        makeSnapshot(gpu0, { health: PoolSchema.BackendHealth.cases.Degraded.make({ reason: "reconnecting" }) }),
         makeSnapshot(gpu1, { circuit: "HalfOpen" }),
         makeSnapshot(gpu2, { queueRunning: 2 })
       ])
@@ -145,9 +145,9 @@ describe("ComfyRouter", () => {
       const ctx = yield* Layer.build(ComfyRouter.layerRoundRobin)
       const router = Context.get(ctx, ComfyRouter.ComfyRouter)
 
-      const a = HostSchema.BackendId.make("a")
-      const b = HostSchema.BackendId.make("b")
-      const c = HostSchema.BackendId.make("c")
+      const a = PoolSchema.BackendId.make("a")
+      const b = PoolSchema.BackendId.make("b")
+      const c = PoolSchema.BackendId.make("c")
       const candidates = [
         makeSnapshot(a, { weight: 5 }),
         makeSnapshot(b, { weight: 1 }),
@@ -155,7 +155,7 @@ describe("ComfyRouter", () => {
       ]
 
       // NGINX smooth weighted RR sequence for 5:1:1 is [a, a, b, a, c, a, a].
-      const picks: Array<HostSchema.BackendId> = []
+      const picks: Array<PoolSchema.BackendId> = []
       for (let i = 0; i < 7; i++) {
         const ranked = yield* router.route(writeReq(), candidates)
         picks.push(ranked[0])
@@ -174,7 +174,7 @@ describe("ComfyRouter", () => {
       assert.strictEqual(failed, "abort")
 
       // Next 7 picks still follow the exact fresh cycle [a, a, b, a, c, a, a].
-      const afterRollback: Array<HostSchema.BackendId> = []
+      const afterRollback: Array<PoolSchema.BackendId> = []
       for (let i = 0; i < 7; i++) {
         const ranked = yield* router.route(writeReq(), candidates)
         afterRollback.push(ranked[0])
@@ -192,15 +192,15 @@ describe("ComfyRouter", () => {
       assert.deepStrictEqual(ok, [gpu1])
 
       const missing = yield* Effect.flip(router.route(writeReq(), [makeSnapshot(gpu0)]))
-      assert.isTrue(HostError.NoBackendReason.guards.EmptyPool(missing.reason))
+      assert.isTrue(PoolError.NoBackendReason.guards.EmptyPool(missing.reason))
 
       const draining = yield* Effect.flip(
         router.route(writeReq(), [
           makeSnapshot(gpu0),
-          makeSnapshot(gpu1, { health: HostSchema.BackendHealth.cases.Draining.make({}) })
+          makeSnapshot(gpu1, { health: PoolSchema.BackendHealth.cases.Draining.make({}) })
         ])
       )
-      assert.isTrue(HostError.NoBackendReason.guards.AllDraining(draining.reason))
+      assert.isTrue(PoolError.NoBackendReason.guards.AllDraining(draining.reason))
     }).pipe(Effect.scoped)
   )
 
@@ -323,17 +323,17 @@ describe("ComfyRouter", () => {
         ComfyBackends.ComfyBackends.of({
           has: () => Effect.succeed(true),
           ids: Effect.succeed([gpu0, gpu1, gpu2]),
-          get: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
+          get: (id) => Effect.fail(new PoolError.UnknownBackend({ backendId: id })),
           snapshots: Effect.succeed([]),
           changes: Stream.empty,
-          snapshot: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
+          snapshot: (id) => Effect.fail(new PoolError.UnknownBackend({ backendId: id })),
           reserve: () => Effect.void,
           acquireEligible: () => Effect.succeed(gpu0),
           reserveWithPlan: (run) => run(() => Effect.succeed([gpu0] as const)),
           drain: () => Effect.void,
           undrain: () => Effect.void,
           invalidate: () => Effect.void,
-          probe: (id) => Effect.fail(new HostError.UnknownBackend({ backendId: id })),
+          probe: (id) => Effect.fail(new PoolError.UnknownBackend({ backendId: id })),
           reportQueue: () => Effect.void,
           capabilities: Effect.succeed(caps),
           reportCapabilities: () => Effect.void,
@@ -341,7 +341,6 @@ describe("ComfyRouter", () => {
           circuitBreaker: Effect.succeedNone,
           circuitKeyFor: (id) => Effect.succeed(`comfy-backend:${id}`),
           resetCircuit: () => Effect.void,
-          attachCircuitBreaker: () => Effect.void,
           preview: () => Effect.succeedNone
         })
       )
@@ -371,9 +370,9 @@ describe("ComfyRouter", () => {
           [makeSnapshot(gpu0), makeSnapshot(gpu1)]
         )
       )
-      assert.instanceOf(impossible, HostError.NoAvailableBackend)
-      assert.isTrue(HostError.NoBackendReason.guards.NoMatchingCapabilities(impossible.reason))
-      if (HostError.NoBackendReason.guards.NoMatchingCapabilities(impossible.reason)) {
+      assert.instanceOf(impossible, PoolError.NoAvailableBackend)
+      assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingCapabilities(impossible.reason))
+      if (PoolError.NoBackendReason.guards.NoMatchingCapabilities(impossible.reason)) {
         assert.deepStrictEqual(impossible.reason.missingNodeClasses, ["SuperSecretNode"])
       }
 
@@ -410,14 +409,14 @@ describe("ComfyRouter", () => {
           makeSnapshot(gpu1)
         ])
       )
-      assert.instanceOf(splitErr, HostError.NoAvailableBackend)
-      assert.isTrue(HostError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason))
-      if (HostError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason)) {
+      assert.instanceOf(splitErr, PoolError.NoAvailableBackend)
+      assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason))
+      if (PoolError.NoBackendReason.guards.NoMatchingCapabilities(splitErr.reason)) {
         assert.deepStrictEqual(splitErr.reason.missingNodeClasses, ["NodeA", "NodeB"])
       }
 
       // Wraps a service-dependent custom base ComfyRouter layer (R !== never).
-      class PreferredBackend extends Context.Service<PreferredBackend, HostSchema.BackendId>()(
+      class PreferredBackend extends Context.Service<PreferredBackend, PoolSchema.BackendId>()(
         "test/PreferredBackend"
       ) {}
       const customBase = Layer.effect(

@@ -18,7 +18,7 @@ import { type BackendProcedures, makeProcedures } from "../../internal/operation
 import * as Previews from "../../internal/previews.ts"
 import * as Prompts from "../../internal/prompts.ts"
 import * as Templates from "../../internal/templates.ts"
-import type { BackendId } from "../HostSchema.ts"
+import type { BackendId } from "../PoolSchema.ts"
 
 /** Direct handle to one isolated ComfyUI backend inside a `ComfyBackends` pool. */
 export interface BackendHandle {
@@ -41,7 +41,7 @@ export interface BackendCallbacks {
 
 /** Internal service key stored in `ComfyBackends`'s `LayerMap`. */
 export class BackendEntry extends Context.Service<BackendEntry, BackendHandle>()(
-  "effect-comfy/host/internal/BackendEntry"
+  "effect-comfy/pool/internal/BackendEntry"
 ) {}
 
 const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks>) =>

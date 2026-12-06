@@ -34,8 +34,8 @@ import {
 import type { CircuitBreaker } from "effect/persistence"
 import type { Queue, SystemStats } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
-import type { UnknownBackend } from "../HostError.ts"
-import type { BackendId, CircuitState } from "../HostSchema.ts"
+import type { UnknownBackend } from "../PoolError.ts"
+import type { BackendId, CircuitState } from "../PoolSchema.ts"
 import type { BackendHandle } from "./backendHandle.ts"
 import { backendIdAndEpochFromCircuitKey, executeWithCircuit, isCircuitBreakerError } from "./circuit.ts"
 

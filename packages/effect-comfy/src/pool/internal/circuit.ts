@@ -33,10 +33,9 @@ import {
   String
 } from "effect"
 import { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError } from "../../ComfyError.ts"
-import * as ComfyHttp from "../../internal/http.ts"
-import { NoAvailableBackend, NoBackendReason } from "../HostError.ts"
-import { BackendId } from "../HostSchema.ts"
+import { ComfyRequestError, isTransient } from "../../ComfyError.ts"
+import { NoAvailableBackend, NoBackendReason } from "../PoolError.ts"
+import { BackendId } from "../PoolSchema.ts"
 
 const CIRCUIT_PREFIX = "comfy-backend:"
 
@@ -98,7 +97,7 @@ export const backendIdAndEpochFromCircuitKey = (
 }
 
 const classifyBackendError = (error: unknown): CircuitBreaker.Outcome =>
-  isComfyRequestError(error) && ComfyHttp.isTransient(error) ? CircuitBreaker.failure() : CircuitBreaker.ignored
+  isComfyRequestError(error) && isTransient(error) ? CircuitBreaker.failure() : CircuitBreaker.ignored
 
 // Domain-aware exit classifier for ComfyUI backend calls: transient
 // infrastructure failures trip the circuit; caller / workflow errors and

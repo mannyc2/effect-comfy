@@ -2,7 +2,7 @@
  * The environment variables the commands read.
  */
 import { Array, Config, Effect, Option, Record, Result, Schema, SchemaGetter, SchemaIssue, String } from "effect"
-import { HostSchema } from "effect-comfy/host"
+import { PoolSchema } from "effect-comfy/pool"
 
 // `gpu.lan:8188` parses as a URL whose scheme is `gpu.lan:`, so a URL alone
 // would let a missing `http://` through to the first request.
@@ -32,7 +32,7 @@ const HostToken = Schema.Redacted(
   Schema.Trimmed.check(Schema.makeFilter((text) => !hasControlChar(text) || "must not contain control characters"))
 )
 
-const decodeBackendId = Schema.decodeUnknownOption(HostSchema.BackendId)
+const decodeBackendId = Schema.decodeUnknownOption(PoolSchema.BackendId)
 const decodeHttpUrl = Schema.decodeUnknownOption(HttpUrlFromString)
 
 /**
@@ -42,11 +42,11 @@ const decodeHttpUrl = Schema.decodeUnknownOption(HttpUrlFromString)
 export const parseBackendEntries = (
   entries: ReadonlyArray<string>,
   source: string
-): Result.Result<Record<HostSchema.BackendId, URL>, string> => {
+): Result.Result<Record<PoolSchema.BackendId, URL>, string> => {
   if (!Array.isReadonlyArrayNonEmpty(entries)) {
     return Result.fail("must contain at least one id=url entry")
   }
-  const pairs: Array<readonly [HostSchema.BackendId, URL]> = []
+  const pairs: Array<readonly [PoolSchema.BackendId, URL]> = []
   const seen = new Set<string>()
   for (const [i, entry] of entries.entries()) {
     const eq = String.indexOf("=")(entry)
@@ -80,7 +80,7 @@ export const parseBackendEntries = (
  * validated `BackendId` → `http(s)://` `URL`.
  */
 const BackendsEnv = Schema.String.pipe(
-  Schema.decodeTo(Schema.Record(HostSchema.BackendId, HttpUrl), {
+  Schema.decodeTo(Schema.Record(PoolSchema.BackendId, HttpUrl), {
     decode: SchemaGetter.transformEffect((raw) => {
       const entries = Array.filter(
         Array.map(String.split(raw, ","), (part) => String.trim(part)),
@@ -104,7 +104,7 @@ export const hostToken = Config.option(Config.schema(HostToken, "COMFY_HOST_TOKE
 export const adminToken = Config.option(Config.schema(HostToken, "COMFY_HOST_ADMIN_TOKEN"))
 
 /** `COMFY_BACKEND`: optional default `x-comfy-backend` target for client commands. */
-export const comfyBackend = Config.option(Config.schema(HostSchema.BackendId, "COMFY_BACKEND"))
+export const comfyBackend = Config.option(Config.schema(PoolSchema.BackendId, "COMFY_BACKEND"))
 
 /** `COMFY_BACKENDS`: optional comma-separated `id=url` list for `comfy serve`. */
 export const comfyBackends = Config.option(Config.schema(BackendsEnv, "COMFY_BACKENDS"))

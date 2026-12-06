@@ -1,14 +1,15 @@
 /**
- * Serves `ComfyRpcs` over a WebSocket and exposes auth-gated image and live
- * preview routes so other processes (a frontend, a remote CLI,
+ * Serves `ComfyRpcs` over a WebSocket (or HTTP) and exposes auth-gated image
+ * and live preview routes so other processes (a frontend, a remote CLI,
  * `ComfyClient.layerRemote`) can call ComfyUI through this one.
  *
- * Every RPC call needs `authorization: Bearer <token>`, and a defect reaches
- * the caller as "Internal error" (see `RpcGuards`) and fails only the call it
- * happened in. An `ErrorStatus` reaches the caller without ComfyUI's `body`,
- * which can name ComfyUI's address, and validation `nodeErrors` reach the
- * caller without Python `traceback` entries, which carry server paths. Over
- * the WebSocket the header is read from the upgrade request, so a client
+ * Every RPC call needs `authorization: Bearer <token>`, optional
+ * `RpcGuards.RateLimit` is enforced when provided in context, and a defect
+ * reaches the caller as "Internal error" (see `RpcGuards`) and fails only the
+ * call it happened in. An `ErrorStatus` reaches the caller without ComfyUI's
+ * `body`, which can name ComfyUI's address, and validation `nodeErrors` reach
+ * the caller without Python `traceback` entries, which carry server paths.
+ * Over the WebSocket the header is read from the upgrade request, so a client
  * sends it once, on connect.
  *
  * Alongside `/rpc`, the host serves two read-only HTTP routes behind the same
@@ -19,6 +20,9 @@
  * - `GET /images/:filename?subfolder=&type=` proxies ComfyUI's `/view`.
  * - `GET /previews/:promptId` serves the latest live preview image seen for a
  *   prompt running through this host.
+ *
+ * Pass `healthEndpoints: true` to also mount unauthenticated `GET /healthz`
+ * and `GET /readyz` operational probes emitting only opaque aggregate counts.
  *
  * A `Run` or `RunTemplate` whose caller's socket closes, or that the host
  * stops as it shuts down, is treated as one whose ComfyUI stopped answering:
@@ -37,30 +41,34 @@
  *
  * @since 0.0.0
  */
-import { Effect, Layer, Option, type Redacted, Result } from "effect"
+import { Effect, Layer, Option, type Redacted, Result, Stream } from "effect"
 import { Digest } from "effect/crypto"
 import { HttpRouter } from "effect/http"
 import type { RpcSerialization } from "effect/rpc"
-import type { ComfyConnection } from "./ComfyConnection.ts"
+import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as Files from "./internal/files.ts"
 import * as HostCommon from "./internal/host.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Previews from "./internal/previews.ts"
-import * as Prompts from "./internal/prompts.ts"
-import { makeVerifier } from "./internal/tokenAuth.ts"
 import * as RpcGuards from "./RpcGuards.ts"
 
 /**
- * `ComfyRpcs` as the host serves it: behind the bearer token check and with
- * defect messages hidden. Remote clients use this group, so they can decode
- * `Unauthorized`.
+ * `ComfyRpcs` as the host serves it: behind optional `RpcGuards.RateLimit`,
+ * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`. Remote clients use
+ * this group so they can decode `Unauthorized` and `RateLimited`.
+ *
+ * Middleware wraps from innermost to outermost, so runtime execution order is:
+ * `HideDefects` → `BearerToken` → `RateLimit` → handler. Unauthenticated
+ * callers fail with `Unauthorized` before consuming rate-limit tokens.
  *
  * @since 0.0.0
  * @category groups
  */
-export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.BearerToken).middleware(RpcGuards.HideDefects) {}
+export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.RateLimit)
+  .middleware(RpcGuards.BearerToken)
+  .middleware(RpcGuards.HideDefects) {}
 
 /**
  * Default cookie name accepted on the host's `/images` and `/previews` routes.
@@ -68,7 +76,7 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.BearerToken).middle
  * @since 0.0.3
  * @category constants
  */
-export const defaultCookieName = "comfy_host_token"
+export const defaultCookieName: string = HostCommon.defaultCookieName
 
 /**
  * @since 0.0.0
@@ -149,55 +157,56 @@ export interface Options {
    * @since 0.0.3
    */
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
+  /**
+   * Mounts unauthenticated `GET /healthz` and `GET /readyz` operational
+   * endpoints emitting only opaque aggregate counts (never opening the
+   * WebSocket or leaking ComfyUI's URL). Defaults to `false`.
+   *
+   * @since 0.0.3
+   */
+  readonly healthEndpoints?: boolean | undefined
 }
 
 /**
- * Adds the RPC route (WebSocket or HTTP) and the auth-gated `/images` and
- * `/previews` HTTP routes to the `HttpRouter`.
+ * Adds the RPC route (WebSocket or HTTP), the auth-gated `/images` and
+ * `/previews` HTTP routes, and optional `/healthz` + `/readyz` and session
+ * routes to the `HttpRouter`.
+ *
+ * Reads optional `RpcGuards.RateLimit` from context via `Effect.serviceOption`
+ * (defaulting to no rate limiting when omitted).
  *
  * @since 0.0.0
  * @category layers
  */
-export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection> =>
+export const layer = (
+  options: Options
+): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyConnection.ComfyConnection> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const verifier = yield* makeVerifier(options.token)
-      const allowedOrigins = yield* HostCommon.normalizeAllowedOrigins(options.allowedOrigins)
+      const setup = yield* HostCommon.prepareHostSetup(options)
+      const connection = yield* ComfyConnection.ComfyConnection
       const files = yield* Files.Files
       const previews = yield* Previews.PreviewStore
-      const cookieName = options.cookieName ?? defaultCookieName
-      const cookieAuth = options.cookieAuth !== false
-      const protocol = options.protocol ?? "websocket"
-      const serialization = options.serialization ?? HostCommon.defaultSerialization(protocol)
-      const withAuth = HostCommon.withAuth(verifier.checkBearerOrCookie, cookieName)
-      const bearerToken = HostCommon.bearerTokenLayer(
-        cookieAuth ? (headers) => verifier.checkBearerOrCookie(headers, cookieName) : verifier.checkBearer
-      )
 
       const rpc = HostCommon.rpcRoute({
         group: HostRpcs,
         path: options.path ?? "/rpc",
-        protocol,
-        allowedOrigins
+        protocol: setup.protocol,
+        allowedOrigins: setup.allowedOrigins
       }).pipe(
         Layer.provide([
-          ComfyHandlers.layer.pipe(
-            Layer.provide([
-              Layer.succeed(ComfyHttp.KeepErrorBodies, false),
-              Layer.succeed(Prompts.KeepTracebacks, false),
-              Layer.succeed(Prompts.CallerGone, (cause) => HostCommon.callerGone(cause))
-            ])
-          ),
+          ComfyHandlers.layer.pipe(Layer.provide(HostCommon.handlerSafetyLayers)),
+          setup.rateLimit,
           RpcGuards.layerHideDefects,
-          bearerToken,
-          serialization
+          setup.bearerToken,
+          setup.serialization
         ])
       )
 
       const images = HttpRouter.add(
         "GET",
         HostCommon.routePrefix(options.imagesPath ?? "/images", ":filename"),
-        withAuth(
+        setup.withAuth(
           Effect.fnUntraced(function* (request) {
             const parsed = yield* Effect.option(HttpRouter.schemaPathParams(HostCommon.ImagePathParams))
             if (Option.isNone(parsed)) {
@@ -212,20 +221,22 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         )
       )
 
-      const livePreviews = HostCommon.previewsRoute(options.previewsPath, withAuth, (promptId) =>
+      const livePreviews = HostCommon.previewsRoute(options.previewsPath, setup.withAuth, (promptId) =>
         previews.get(promptId)
       )
 
-      const session =
-        options.sessionPath === undefined
-          ? Layer.empty
-          : HostCommon.sessionRoutes({
-              path: options.sessionPath,
-              cookieName,
-              allowedOrigins,
-              credentials: [{ token: options.token, checkBearer: verifier.checkBearer, checkRaw: verifier.checkRaw }]
-            })
+      const health =
+        options.healthEndpoints === true
+          ? HostCommon.layerHealthEndpoints(
+              Effect.map(Stream.runHead(connection.state), (state) => ({
+                ready: Option.exists(state, (current) => ComfyConnection.ConnectionState.guards.GaveUp(current))
+                  ? 0
+                  : 1,
+                total: 1
+              }))
+            )
+          : Layer.empty
 
-      return Layer.mergeAll(rpc, images, livePreviews, session)
+      return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer())
     })
   ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), Digest.layerWebCrypto]))

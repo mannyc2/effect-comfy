@@ -1,12 +1,12 @@
 /**
- * Property-based tests for `effect-comfy/host` core invariants.
+ * Property-based tests for `effect-comfy/pool` core invariants.
  */
 import { NodeSocket } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Context, Effect, HashMap, Layer, Option, Record, Schema, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfySchema } from "../../src/index.ts"
-import { ComfyBackends, ComfyRouter, HostSchema, PromptDirectory } from "../../src/host/index.ts"
+import { ComfyBackends, ComfyRouter, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -14,9 +14,9 @@ const BackendCount = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 
 const PromptSlot = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))
 const DispatchBatch = Schema.Array(PromptSlot).check(Schema.isMinLength(1), Schema.isMaxLength(20))
 
-describe("effect-comfy/host properties", () => {
+describe("effect-comfy/pool properties", () => {
   it.prop("BackendId rejects URLs, slashes, whitespace, and control characters", { raw: Schema.String }, ({ raw }) => {
-    const valid = Schema.is(HostSchema.BackendId)(raw)
+    const valid = Schema.is(PoolSchema.BackendId)(raw)
     if (!valid) {
       return true
     }
@@ -75,7 +75,7 @@ describe("effect-comfy/host properties", () => {
 
         // Every occurrence of a given promptId MUST agree on the exact same backendId,
         // and exactly one occurrence per distinct promptId has existing === false.
-        let owners = HashMap.empty<ComfySchema.PromptId, HostSchema.BackendId>()
+        let owners = HashMap.empty<ComfySchema.PromptId, PoolSchema.BackendId>()
         let freshCounts = HashMap.empty<ComfySchema.PromptId, number>()
         for (const item of results) {
           const prev = HashMap.get(owners, item.promptId)

@@ -1,9 +1,10 @@
 /**
- * A ComfyUI client: the connection, the operations as RPCs, and their
- * handlers. The workflow formats are in `effect-comfy/workflow`, the typed
- * builder in `effect-comfy/graph`, the CLI and MCP surfaces in
- * `effect-comfy/cli` and `effect-comfy/mcp`, and a fake ComfyUI for tests in
- * `effect-comfy/testing`.
+ * A ComfyUI client: the connection, the operations as RPCs, their handlers,
+ * and a single-server host. The workflow formats are in `effect-comfy/workflow`,
+ * the typed builder in `effect-comfy/graph`, in-process multi-backend pooling
+ * in `effect-comfy/pool`, the multi-backend network host in `effect-comfy/host`,
+ * the CLI and MCP surfaces in `effect-comfy/cli` and `effect-comfy/mcp`, and a
+ * fake ComfyUI for tests in `effect-comfy/testing`.
  *
  * @since 0.0.0
  */

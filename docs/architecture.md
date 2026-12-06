@@ -255,33 +255,48 @@ bytes) and returns `{ count, last }`; a React component reads it as a pull atom 
 
 ### Multiple ComfyUI servers
 
-The optional `effect-comfy/host` subpath serves a pool of ComfyUI backends behind one host (`MultiHost`),
-keeping single-backend `ComfyHost` in root `effect-comfy` unchanged:
+Multi-backend support is split into two optional subpaths above root `effect-comfy`, leaving root
+single-server `ComfyClient` and `ComfyHost` completely unaware of clusters (exposing only generic
+composable primitives such as `ComfyClient.withHeaders`, `ComfyError.isTransient`, `RpcGuards.RateLimit`,
+and opt-in `healthEndpoints` on `ComfyHost`):
 
-- `ComfyBackends` builds one `Layer.fresh` bundle per validated `BackendId` inside a `LayerMap` (isolating
-  each backend's `ComfyConnection`, `clientId`, WebSocket, and `specCache` while sharing platform services
-  and a bounded live preview store), runs per-backend `FiberMap` monitors combining live WebSocket `Status`
-  events with jittered `GET /queue` and `GET /system_stats` probes, and tracks health, circuit state,
-  draining, and `inFlight` slots via `TxSubscriptionRef`.
-- `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
-  optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerPinned`, or custom),
-  composing atomically inside `Effect.tx` via `ComfyBackends.reserveWithPlan`.
-- Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
-  layer) classifies only infrastructure/transient failures (ignoring user workflow errors) and pairs with
-  `ExecutionPlan` (`Effect.withExecutionPlan` / `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`)
-  for safe read failover and strictly pre-dispatch write failover (never failing over after an
-  outcome-unknown `POST /prompt` failure). `HostObservability.HostHooks` observes health transitions, route
-  decisions, and failovers via `Effect.serviceOption`.
-- `PromptDirectory` tracks `PromptId -> BackendId` and artifact affinity in bounded TTL STM maps (`TxHashMap`
-  - `TxQueue`), composing inside `Effect.tx` with `ComfyBackends.reserveWithPlan` and a per-`promptId`
-    queueing gate so retries and concurrent duplicates execute at most once across the fleet.
-- `MultiHostRpcs` adds `HostGuards.Routing` middleware inside `BearerToken` and `HideDefects`, carrying typed
-  `HostError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`, `RateLimited`) on the wire.
-  `ClusterClient.layerRemote` exposes that full union for `Effect.catchTag`, while
-  `ClusterClient.layerComfyClient` translates those errors at the `ComfyClient` boundary for location-transparent
-  callers. Callers target a specific backend via `ComfyClient.withBackend` (`x-comfy-backend`) or a pinned
-  `/backends/:backend/rpc` WebSocket, filter pooled routing via `ComfyClient.withTags` (`x-comfy-tags`),
-  and steer consistent-hash routing via `ComfyClient.withAffinity` (`x-comfy-affinity`).
+- **`effect-comfy/pool`** (in-process only, zero `HttpRouter` or auth tokens):
+  - `ComfyBackends` builds one `Layer.fresh` bundle per validated `BackendId` inside a `LayerMap` (isolating
+    each backend's `ComfyConnection`, `clientId`, WebSocket, and `specCache` while sharing platform services
+    and a bounded live preview store), runs per-backend `FiberMap` monitors combining live WebSocket `Status`
+    events with jittered `GET /queue` and `GET /system_stats` probes, and tracks health, circuit state,
+    draining, and `inFlight` slots via `TxSubscriptionRef`.
+  - `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
+    optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerConsistentHash`,
+    `layerCapabilityFilter`, `layerPinned`, or custom), composing atomically inside `Effect.tx` via
+    `ComfyBackends.reserveWithPlan`.
+  - Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
+    layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, ignoring
+    user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
+    `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
+    pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure).
+    `PoolHooks.PoolHooks` observes health transitions, route decisions, and failovers via `Effect.serviceOption`.
+  - `PromptDirectory` tracks `PromptId -> BackendId` and artifact affinity in bounded TTL STM maps (`TxHashMap`
+    - `TxQueue`, or durable `layerKeyValueStore`), composing inside `Effect.tx` with
+      `ComfyBackends.reserveWithPlan` and a per-`promptId` queueing gate so retries and concurrent duplicates
+      execute at most once across the fleet.
+  - `PoolRouting` defines `x-comfy-backend`, `x-comfy-tags`, and `x-comfy-affinity` header helpers
+    (`withBackend`, `withTags`, `withAffinity` built over `ComfyClient.withHeaders`) and the `Routing` RPC
+    middleware carrying typed `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`).
+  - `ComfyPool` exposes `PooledRpcs`, `layerHandlers`, in-process `PoolClient` (`layerClient`), and
+    location-transparent in-process `ComfyClient` (`layerComfyClient` / `toComfyClient`) with no HTTP/WS hop.
+- **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
+  - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
+    `RpcGuards.HideDefects`. `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
+    pooled `/images/:filename`, `/previews/:promptId`, `/healthz` + `/readyz`, optional `sessionPath`, and
+    pinned `/backends/:backend/{rpc,images/:filename}` routes, sharing transport assembly with `ComfyHost` via
+    `internal/host.ts`.
+  - `ClusterClient.layerRemote` / `layerRemoteHttp` expose the full typed error union for `Effect.catchTag`,
+    `ClusterClient.layerComfyClient` / `layerComfyClientHttp` translate pool and guard errors at the
+    `ComfyClient` boundary for location-transparent callers, and `ClusterClient.layerControl` /
+    `layerControlRemote` / `layerControlRemoteHttp` expose `ClusterControl`.
+  - `HostObservability` wires `PoolHooks` to Effect `Metric` (`layerMetrics`), syncs per-backend gauges
+    (`layerBackendMetrics`), and exposes Prometheus `GET /metrics` (`layerPrometheus`).
 
 ## Recommended layout
 

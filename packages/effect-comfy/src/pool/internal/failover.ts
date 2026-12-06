@@ -13,12 +13,12 @@
  */
 import { Array, Cause, Context, Effect, ExecutionPlan, Match, Option, Predicate, Ref, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError, PromptValidationError } from "../../ComfyError.ts"
-import * as ComfyHttp from "../../internal/http.ts"
+import { ComfyRequestError, isTransient, PromptValidationError } from "../../ComfyError.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
-import type { NoAvailableBackend } from "../HostError.ts"
-import type { BackendId } from "../HostSchema.ts"
+import type { NoAvailableBackend } from "../PoolError.ts"
+import { type PoolHooks, runHook } from "../PoolHooks.ts"
+import type { BackendId } from "../PoolSchema.ts"
 import {
   type CircuitStepFailure,
   executeWithCircuitStep,
@@ -27,7 +27,6 @@ import {
   isCircuitRejection,
   unwrapCircuitFailure
 } from "./circuit.ts"
-import { type HostHooks, runHook } from "./hooks.ts"
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
 const isPromptValidationError = Schema.is(PromptValidationError)
@@ -35,7 +34,7 @@ const isTemplateInvalid = Schema.is(Template.TemplateInvalid)
 const isConversionFailed = Schema.is(EditorWorkflow.ConversionFailed)
 
 class SelectedBackend extends Context.Service<SelectedBackend, BackendId>()(
-  "effect-comfy/host/internal/SelectedBackend"
+  "effect-comfy/pool/internal/SelectedBackend"
 ) {}
 
 const hasUnknownNodeClass = (error: unknown): boolean => {
@@ -57,7 +56,7 @@ export const canFailoverRead = (error: unknown): boolean => {
     return true
   }
   if (isComfyRequestError(error)) {
-    return ComfyHttp.isTransient(error) || Predicate.isTagged(error.reason, "InvalidAnswer")
+    return isTransient(error) || Predicate.isTagged(error.reason, "InvalidAnswer")
   }
   return hasUnknownNodeClass(error)
 }
@@ -130,7 +129,7 @@ const makePlan = (
 
 const makeFailoverObserver = (
   candidates: Array.NonEmptyReadonlyArray<BackendId>,
-  hooks: Option.Option<HostHooks["Service"]>
+  hooks: Option.Option<PoolHooks["Service"]>
 ) =>
   Option.isNone(hooks) || hooks.value.onFailover === undefined
     ? Effect.succeed<((event: ExecutionPlan.Event<CircuitStepFailure<unknown>>) => Effect.Effect<void>) | undefined>(
@@ -183,7 +182,7 @@ export const runEffectWithFailover = <A, E>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   circuitKeyFor: (id: BackendId) => Effect.Effect<string>,
   shouldFailover: (error: unknown) => boolean,
-  hooks: Option.Option<HostHooks["Service"]>,
+  hooks: Option.Option<PoolHooks["Service"]>,
   run: (id: BackendId, stepIndex: number) => Effect.Effect<A, E>,
   onAttemptFailure?: (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
 ): Effect.Effect<A, E | NoAvailableBackend> =>
@@ -213,7 +212,7 @@ export const runStreamWithFailover = <A, E>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   circuitKeyFor: (id: BackendId) => Effect.Effect<string>,
   shouldFailover: (error: unknown) => boolean,
-  hooks: Option.Option<HostHooks["Service"]>,
+  hooks: Option.Option<PoolHooks["Service"]>,
   run: (id: BackendId, stepIndex: number) => Stream.Stream<A, E>,
   onAttemptFailure: (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
 ): Stream.Stream<A, E | NoAvailableBackend> =>

@@ -8,6 +8,11 @@
  * (`HttpClient`, `Socket.WebSocketConstructor`) and one bounded live preview
  * cache.
  *
+ * Provide optional `CircuitBreaker.CircuitBreaker` (via `layerCircuitBreaker`)
+ * and `PoolHooks` to the pool layer itself so health probes, snapshots, and
+ * downstream consumers (`ComfyPool`, `MultiHost`) share one immutable circuit
+ * breaker configuration.
+ *
  * Requests never touch `LayerMap` with unvalidated client input: membership is
  * checked against the registered pool first, preventing key-cardinality DoS.
  * Calling `invalidate` drops a backend's cached entry immediately while
@@ -20,24 +25,18 @@ import {
   Array,
   Context,
   DateTime,
-  Deferred,
   Duration,
   Effect,
-  Equal,
-  FiberHandle,
   FiberMap,
-  Formatter,
   HashMap,
   HashSet,
   Layer,
   LayerMap,
   Number as EffectNumber,
   Option,
-  Order,
   Record,
   Ref,
   Result,
-  Schema,
   type Scope,
   Semaphore,
   Stream,
@@ -53,8 +52,6 @@ import type { ComfyRequestError } from "../ComfyError.ts"
 import type * as ComfySchema from "../ComfySchema.ts"
 import type { BackendProcedures, ProcedureFn } from "../internal/operations.ts"
 import * as Previews from "../internal/previews.ts"
-import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./HostError.ts"
-import { BackendHealth, BackendId, type BackendSnapshot, BackendTag, type CircuitState } from "./HostSchema.ts"
 import {
   type BackendCallbacks,
   BackendEntry,
@@ -63,8 +60,7 @@ import {
   makeBackendLayerFromConnection
 } from "./internal/backendHandle.ts"
 import { type CircuitBreakerOptions, circuitKey, layerCircuitBreaker } from "./internal/circuit.ts"
-import { effectiveLoad, filterEligibleSnapshots, healthRank } from "./internal/eligibility.ts"
-import { HostHooks, runHook } from "./internal/hooks.ts"
+import { filterEligibleSnapshots } from "./internal/eligibility.ts"
 import {
   type CircuitStateOptions,
   type MonitorConfig,
@@ -75,6 +71,28 @@ import {
   startMonitor,
   watchCircuitBreaker
 } from "./internal/monitor.ts"
+import {
+  type BackendRecord,
+  byRankLoadAndRotated,
+  decodeBackendId,
+  finalizeRecord,
+  healthTransition,
+  initialSnapshot,
+  invalidOption,
+  makeInitialRecord,
+  type RankedSnapshot,
+  sameConnection,
+  sortedSnapshots,
+  type ValidatedEntry,
+  validateEntry,
+  validateHealthCheckInterval,
+  validateIdleTtl,
+  validatePositiveFiniteDuration,
+  validateUnhealthyThreshold
+} from "./internal/poolState.ts"
+import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError.ts"
+import { PoolHooks, runHook } from "./PoolHooks.ts"
+import { type BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
 export { circuitKey, layerCircuitBreaker }
@@ -101,7 +119,7 @@ export interface BackendSpec {
   readonly connection: ComfyConnection.Options
   /** Relative capacity weight for load-aware routing. Must be finite > 0. Default: `1`. */
   readonly weight?: number | undefined
-  /** Capability / pool labels (e.g. `["a100", "flux"]`). Validated against `HostSchema.BackendTag`. */
+  /** Capability / pool labels (e.g. `["a100", "flux"]`). Validated against `PoolSchema.BackendTag`. */
   readonly tags?: ReadonlyArray<string> | undefined
   /** Optional admission cap on `(queueRunning + queuePending + inFlight)`. Must be a positive integer. */
   readonly maxQueueDepth?: number | undefined
@@ -260,7 +278,7 @@ export class ComfyBackends extends Context.Service<
     readonly refreshCapabilities: (
       id: BackendId
     ) => Effect.Effect<HashSet.HashSet<string>, UnknownBackend | ComfyRequestError>
-    /** Optional `CircuitBreaker` attached to this pool. */
+    /** Optional `CircuitBreaker` provided when building this pool. */
     readonly circuitBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
     /** Current epoch-qualified `CircuitBreaker` key for `id`. */
     readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
@@ -269,16 +287,10 @@ export class ComfyBackends extends Context.Service<
      * and returns an open or degraded circuit immediately to `"Closed"`.
      */
     readonly resetCircuit: (id: BackendId) => Effect.Effect<void, UnknownBackend>
-    /**
-     * Links an outer `CircuitBreaker` to this pool's snapshots and health
-     * probes for the lifetime of the enclosing `Scope` (idempotent if already
-     * attached to the same instance).
-     */
-    readonly attachCircuitBreaker: (breaker: CircuitBreaker.CircuitBreaker) => Effect.Effect<void, never, Scope.Scope>
     /** Latest cached live preview frame observed from any backend in the pool. */
     readonly preview: (promptId: ComfySchema.PromptId) => Effect.Effect<Option.Option<LivePreview>>
   }
->()("effect-comfy/host/ComfyBackends") {}
+>()("effect-comfy/pool/ComfyBackends") {}
 
 /**
  * Dynamic pool membership controls provided alongside `ComfyBackends` by
@@ -303,243 +315,10 @@ export class DynamicComfyBackends extends Context.Service<
     /** Removes a backend from routing, stops its health monitor, and invalidates its `LayerMap` entry. */
     readonly deregister: (id: BackendId) => Effect.Effect<void, UnknownBackend>
   }
->()("effect-comfy/host/DynamicComfyBackends") {}
+>()("effect-comfy/pool/DynamicComfyBackends") {}
 
-interface BackendRecord {
-  readonly snapshot: BackendSnapshot
-  readonly draining: boolean
-  readonly probeFailures: number
-  readonly lastProbeSucceeded: boolean
-  readonly circuit: CircuitState | undefined
-  readonly circuitEpoch: number
-}
-
-interface ValidatedEntry {
-  readonly id: BackendId
-  readonly spec: BackendSpec
-  readonly weight: number
-  readonly tags: ReadonlyArray<BackendTag>
-  readonly maxQueueDepth: number | undefined
-  readonly eagerConnect: boolean
-  readonly record: BackendRecord
-}
-
-const decodeBackendId = Schema.decodeUnknownOption(BackendId)
-const decodeBackendTag = Schema.decodeUnknownOption(BackendTag)
-const sameHealth = Schema.toEquivalence(BackendHealth)
-
-const invalid = (option: string, input: unknown, expected: string) =>
-  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
-
-const validateWeight = (id: string, weight: number | undefined): Effect.Effect<number> => {
-  const value = weight ?? 1
-  return globalThis.Number.isFinite(value) && value > 0
-    ? Effect.succeed(value)
-    : invalid(`backends["${id}"].weight`, value, "a finite number greater than zero")
-}
-
-const validateMaxQueueDepth = (id: string, depth: number | undefined): Effect.Effect<number | undefined> => {
-  if (depth === undefined) {
-    return Effect.undefined
-  }
-  return globalThis.Number.isInteger(depth) && depth > 0
-    ? Effect.succeed(depth)
-    : invalid(`backends["${id}"].maxQueueDepth`, depth, "a positive integer")
-}
-
-const validateTags = (
-  id: string,
-  tags: ReadonlyArray<string> | undefined
-): Effect.Effect<ReadonlyArray<BackendTag>> => {
-  if (tags === undefined) {
-    return Effect.succeed([])
-  }
-  return Effect.forEach(tags, (tag) =>
-    Option.match(decodeBackendTag(tag), {
-      onNone: () => invalid(`backends["${id}"].tags`, tag, "a valid BackendTag"),
-      onSome: (valid) => Effect.succeed(valid)
-    })
-  ).pipe(Effect.map((valid) => Array.dedupe(valid)))
-}
-
-const validateIdleTtl = (input: Duration.Input | undefined): Effect.Effect<Duration.Duration> => {
-  if (input === undefined) {
-    return Effect.succeed(Duration.infinity)
-  }
-  return Option.match(Duration.fromInput(input), {
-    onNone: () => invalid("idleTimeToLive", input, "a duration"),
-    onSome: (duration) =>
-      Duration.isPositive(duration) || Duration.isZero(duration)
-        ? Effect.succeed(duration)
-        : invalid("idleTimeToLive", input, "a non-negative duration")
-  })
-}
-
-const validatePositiveFiniteDuration = (option: string, input: Duration.Input): Effect.Effect<Duration.Duration> =>
-  Option.match(Duration.fromInput(input), {
-    onNone: () => invalid(option, input, "a positive finite duration"),
-    onSome: (duration) =>
-      Duration.isFinite(duration) && Duration.isPositive(duration)
-        ? Effect.succeed(duration)
-        : invalid(option, input, "a positive finite duration")
-  })
-
-const validateHealthCheckInterval = (
-  input: Duration.Input | false | undefined,
-  defaultEnabled: boolean
-): Effect.Effect<Duration.Duration | false> => {
-  if (input === false) {
-    return Effect.succeed(false as const)
-  }
-  if (input === undefined) {
-    return Effect.succeed(defaultEnabled ? Duration.seconds(15) : (false as const))
-  }
-  return validatePositiveFiniteDuration("healthCheckInterval", input)
-}
-
-const validateUnhealthyThreshold = (input: number | undefined): Effect.Effect<number> => {
-  const value = input ?? 2
-  return globalThis.Number.isInteger(value) && value >= 1
-    ? Effect.succeed(value)
-    : invalid("unhealthyThreshold", value, "a positive integer")
-}
-
-const sameDurationInput = (a: Duration.Input | undefined, b: Duration.Input | undefined): boolean => {
-  if (a === b) {
-    return true
-  }
-  if (a === undefined || b === undefined) {
-    return false
-  }
-  const da = Duration.fromInput(a)
-  const db = Duration.fromInput(b)
-  return Option.isSome(da) && Option.isSome(db) && Equal.equals(da.value, db.value)
-}
-
-const sameConnection = (a: ComfyConnection.Options, b: ComfyConnection.Options): boolean =>
-  a.baseUrl.href === b.baseUrl.href &&
-  a.clientId === b.clientId &&
-  a.user === b.user &&
-  a.reconnect === b.reconnect &&
-  sameDurationInput(a.connectTimeout, b.connectTimeout) &&
-  sameDurationInput(a.checkAfter, b.checkAfter) &&
-  sameDurationInput(a.unreachableAfter, b.unreachableAfter)
-
-const initialSnapshot = (
-  id: BackendId,
-  weight: number,
-  tags: ReadonlyArray<BackendTag>,
-  maxQueueDepth: number | undefined
-): BackendSnapshot => ({
-  id,
-  health: BackendHealth.cases.Unknown.make({}),
-  connection: ComfyConnection.ConnectionState.cases.Idle.make({}),
-  weight,
-  tags,
-  ...(maxQueueDepth === undefined ? {} : { maxQueueDepth }),
-  queueRunning: 0,
-  queuePending: 0,
-  inFlight: 0
-})
-
-const makeInitialRecord = (
-  id: BackendId,
-  weight: number,
-  tags: ReadonlyArray<BackendTag>,
-  maxQueueDepth: number | undefined
-): BackendRecord => ({
-  snapshot: initialSnapshot(id, weight, tags, maxQueueDepth),
-  draining: false,
-  probeFailures: 0,
-  lastProbeSucceeded: false,
-  circuit: undefined,
-  circuitEpoch: 0
-})
-
-const validateEntry = Effect.fnUntraced(function* (rawId: string, spec: BackendSpec): Effect.fn.Return<ValidatedEntry> {
-  const decoded = decodeBackendId(rawId)
-  if (Option.isNone(decoded)) {
-    return yield* invalid(`backends["${rawId}"]`, rawId, "a valid BackendId")
-  }
-  const weight = yield* validateWeight(rawId, spec.weight)
-  const maxQueueDepth = yield* validateMaxQueueDepth(rawId, spec.maxQueueDepth)
-  const tags = yield* validateTags(rawId, spec.tags)
-  return {
-    id: decoded.value,
-    spec,
-    weight,
-    tags,
-    maxQueueDepth,
-    eagerConnect: spec.eagerConnect ?? false,
-    record: makeInitialRecord(decoded.value, weight, tags, maxQueueDepth)
-  }
-})
-
-const computeHealth = (record: BackendRecord, unhealthyThreshold: number): BackendHealth => {
-  if (record.draining) {
-    return BackendHealth.cases.Draining.make({})
-  }
-  if (record.circuit === "Open") {
-    return BackendHealth.cases.Unhealthy.make({ reason: "Circuit open" })
-  }
-  if (ComfyConnection.ConnectionState.guards.GaveUp(record.snapshot.connection)) {
-    return BackendHealth.cases.Unhealthy.make({ reason: "WebSocket gave up reconnecting" })
-  }
-  if (record.probeFailures >= unhealthyThreshold) {
-    return BackendHealth.cases.Unhealthy.make({ reason: "Health probe failed" })
-  }
-  if (record.circuit === "HalfOpen") {
-    return BackendHealth.cases.Degraded.make({ reason: "Circuit half-open" })
-  }
-  if (ComfyConnection.ConnectionState.guards.Reconnecting(record.snapshot.connection)) {
-    return BackendHealth.cases.Degraded.make({ reason: "WebSocket reconnecting" })
-  }
-  if (record.probeFailures > 0) {
-    return BackendHealth.cases.Degraded.make({ reason: "Health probe failed" })
-  }
-  if (ComfyConnection.ConnectionState.guards.Connected(record.snapshot.connection) || record.lastProbeSucceeded) {
-    return BackendHealth.cases.Healthy.make({})
-  }
-  return BackendHealth.cases.Unknown.make({})
-}
-
-const finalizeRecord = (nextRaw: BackendRecord, unhealthyThreshold: number): BackendRecord => {
-  const nextHealth = computeHealth(nextRaw, unhealthyThreshold)
-  const { circuit: _prevCircuit, ...restSnapshot } = nextRaw.snapshot
-  return {
-    ...nextRaw,
-    snapshot: {
-      ...restSnapshot,
-      health: nextHealth,
-      ...(nextRaw.circuit === undefined ? {} : { circuit: nextRaw.circuit })
-    }
-  }
-}
-
-const healthTransition = (
-  prev: BackendHealth,
-  next: BackendHealth
-): Option.Option<readonly [BackendHealth, BackendHealth]> =>
-  sameHealth(prev, next) ? Option.none() : Option.some([prev, next] as const)
-
-interface RankedSnapshot {
-  readonly snapshot: BackendSnapshot
-  readonly rotated: number
-}
-
-const byRankLoadAndRotated: Order.Order<RankedSnapshot> = Order.combineAll([
-  Order.mapInput(EffectNumber.Order, (item: RankedSnapshot) => healthRank(item.snapshot)),
-  Order.mapInput(EffectNumber.Order, (item: RankedSnapshot) => effectiveLoad(item.snapshot)),
-  Order.mapInput(EffectNumber.Order, (item: RankedSnapshot) => item.rotated)
-])
-
-const byIdOrder: Order.Order<BackendSnapshot> = Order.mapInput(String.Order, (snapshot) => snapshot.id)
-
-const sortedSnapshots = (map: HashMap.HashMap<BackendId, BackendRecord>): ReadonlyArray<BackendSnapshot> =>
-  Array.sort(
-    Array.map(Array.fromIterable(HashMap.values(map)), (record) => record.snapshot),
-    byIdOrder
-  )
+const checkEligibleForReserve = (found: BackendRecord): Effect.Effect<void, NoAvailableBackend> =>
+  Effect.asVoid(filterEligibleSnapshots([found.snapshot], { kind: "write" }))
 
 const buildPool = Effect.fnUntraced(function* <R>(
   initial: ReadonlyArray<readonly [BackendId, BackendRecord]>,
@@ -549,8 +328,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
   previewStore: Previews.PreviewStore["Service"],
   monitorConfig: MonitorConfig,
   unhealthyThreshold: number,
-  hooks: Option.Option<HostHooks["Service"]>,
-  initialBreaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  hooks: Option.Option<PoolHooks["Service"]>,
+  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
   const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
@@ -559,8 +338,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
   const circuitEpochFloorRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   const capabilitiesRef = yield* TxRef.make(HashMap.empty<BackendId, HashSet.HashSet<string>>())
   const cursorRef = yield* TxRef.make(0)
-  const breakerRef = yield* Ref.make(initialBreaker)
-  const watcherHandle = yield* FiberHandle.make<void>()
+  const breakerEffect = Effect.succeed(breaker)
 
   const bumpGenerationTx = (id: BackendId): Effect.Effect<number> =>
     TxRef.modify(generationsRef, (map) => {
@@ -609,8 +387,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
     expectedGeneration?: number,
     onCommitTx?: (prev: BackendRecord, next: BackendRecord) => Effect.Effect<void>
   ): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const transition = yield* Effect.tx(
+    Effect.flatMap(
+      Effect.tx(
         Effect.gen(function* () {
           if (expectedGeneration !== undefined) {
             const currentGen = Option.getOrElse(HashMap.get(yield* TxRef.get(generationsRef), id), () => 0)
@@ -635,16 +413,16 @@ const buildPool = Effect.fnUntraced(function* <R>(
           }
           return healthTransition(prev.snapshot.health, nextRecord.snapshot.health)
         })
-      )
-      yield* notifyHealthChange(id, transition)
-    })
+      ),
+      (transition) => notifyHealthChange(id, transition)
+    )
 
   const updateRecordOrFail = (
     id: BackendId,
     mutateTx: (record: BackendRecord) => Effect.Effect<BackendRecord>
   ): Effect.Effect<void, UnknownBackend> =>
-    Effect.gen(function* () {
-      const transition = yield* Effect.tx(
+    Effect.flatMap(
+      Effect.tx(
         Effect.gen(function* () {
           const map = yield* TxSubscriptionRef.get(stateRef)
           const found = HashMap.get(map, id)
@@ -660,9 +438,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
           yield* TxSubscriptionRef.set(stateRef, HashMap.set(map, id, nextRecord))
           return healthTransition(prev.snapshot.health, nextRecord.snapshot.health)
         })
-      )
-      yield* notifyHealthChange(id, transition)
-    })
+      ),
+      (transition) => notifyHealthChange(id, transition)
+    )
 
   const onConnectionState = (
     id: BackendId,
@@ -768,10 +546,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
           lastProbeSucceeded: recovered ? true : record.lastProbeSucceeded
         }
       }
-      return {
-        ...record,
-        circuit
-      }
+      return { ...record, circuit }
     })
 
   const reportQueue = (id: BackendId, running: number, pending: number): Effect.Effect<void> =>
@@ -796,14 +571,15 @@ const buildPool = Effect.fnUntraced(function* <R>(
     Array.sort(Array.fromIterable(HashMap.keys(map)), String.Order)
   )
 
-  const get = (id: BackendId): Effect.Effect<BackendHandle, UnknownBackend, Scope.Scope> =>
-    Effect.gen(function* () {
-      if (!(yield* has(id))) {
-        return yield* new UnknownBackend({ backendId: id })
-      }
-      const context = yield* layerMap.contextEffect(id)
-      return Context.get(context, BackendEntry)
-    })
+  const get = Effect.fnUntraced(function* (
+    id: BackendId
+  ): Effect.fn.Return<BackendHandle, UnknownBackend, Scope.Scope> {
+    if (!(yield* has(id))) {
+      return yield* new UnknownBackend({ backendId: id })
+    }
+    const context = yield* layerMap.contextEffect(id)
+    return Context.get(context, BackendEntry)
+  })
 
   const snapshots: Effect.Effect<ReadonlyArray<BackendSnapshot>> = Effect.map(TxSubscriptionRef.get(stateRef), (map) =>
     sortedSnapshots(map)
@@ -844,9 +620,6 @@ const buildPool = Effect.fnUntraced(function* <R>(
       }))
     )
 
-  const checkEligibleForReserve = (found: BackendRecord): Effect.Effect<void, NoAvailableBackend> =>
-    Effect.asVoid(filterEligibleSnapshots([found.snapshot], { kind: "write" }))
-
   const reserve = (id: BackendId): Effect.Effect<void, UnknownBackend | NoAvailableBackend, Scope.Scope> =>
     Effect.acquireRelease(
       Effect.tx(
@@ -863,26 +636,25 @@ const buildPool = Effect.fnUntraced(function* <R>(
       () => decrementInFlight(id)
     )
 
-  const defaultRankTx = (
+  const defaultRankTx = Effect.fnUntraced(function* (
     all: ReadonlyArray<BackendSnapshot>,
     options?: SelectionOptions
-  ): Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend> =>
-    Effect.gen(function* () {
-      const withCapacity = yield* filterEligibleSnapshots(all, {
-        kind: "write",
-        requiredTags: options?.requiredTags
-      })
-      // Deterministic cursor breaks exact ties evenly across idle backends so
-      // concurrent requests never pile onto backend #0.
-      const cursor = yield* TxRef.modify(cursorRef, (n) => [n, EffectNumber.increment(n)])
-      const start = cursor % withCapacity.length
-      const indexed = Array.map(withCapacity, (snap, index): RankedSnapshot => ({
-        snapshot: snap,
-        rotated: (index - start + withCapacity.length) % withCapacity.length
-      }))
-      const ordered = Array.sort(indexed, byRankLoadAndRotated)
-      return Array.map(ordered, (item) => item.snapshot.id)
+  ): Effect.fn.Return<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend> {
+    const withCapacity = yield* filterEligibleSnapshots(all, {
+      kind: "write",
+      requiredTags: options?.requiredTags
     })
+    // Deterministic cursor breaks exact ties evenly across idle backends so
+    // concurrent requests never pile onto backend #0.
+    const cursor = yield* TxRef.modify(cursorRef, (n) => [n, EffectNumber.increment(n)])
+    const start = cursor % withCapacity.length
+    const indexed = Array.map(withCapacity, (snap, index): RankedSnapshot => ({
+      snapshot: snap,
+      rotated: (index - start + withCapacity.length) % withCapacity.length
+    }))
+    const ordered = Array.sort(indexed, byRankLoadAndRotated)
+    return Array.map(ordered, (item) => item.snapshot.id)
+  })
 
   const reserveWithPlan = <A, E, R2>(
     run: (
@@ -898,45 +670,44 @@ const buildPool = Effect.fnUntraced(function* <R>(
         Effect.tx(
           Effect.gen(function* () {
             const claimed = yield* TxRef.make<ReadonlyArray<BackendId>>([])
-            const plan = (
+            const plan = Effect.fnUntraced(function* (
               rank: (
                 snapshots: ReadonlyArray<BackendSnapshot>
               ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
-            ): Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend> =>
-              Effect.gen(function* () {
-                const map = yield* TxSubscriptionRef.get(stateRef)
-                const all = sortedSnapshots(map)
-                const ranked = Array.dedupe(yield* rank(all))
-                let firstFailure: Option.Option<NoAvailableBackend> = Option.none()
-                for (const [index, candidate] of ranked.entries()) {
-                  const found = HashMap.get(map, candidate)
-                  if (Option.isNone(found)) {
-                    if (Option.isNone(firstFailure)) {
-                      firstFailure = Option.some(
-                        new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-                      )
-                    }
-                    continue
-                  }
-                  const eligible = yield* Effect.result(checkEligibleForReserve(found.value))
-                  if (Result.isSuccess(eligible)) {
-                    yield* incrementInFlightTx(candidate, map)
-                    yield* TxRef.update(claimed, (prev) => [...prev, candidate])
-                    const remaining: Array.NonEmptyReadonlyArray<BackendId> = [
-                      candidate,
-                      ...Array.drop(ranked, index + 1)
-                    ]
-                    return remaining
-                  }
+            ): Effect.fn.Return<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend> {
+              const map = yield* TxSubscriptionRef.get(stateRef)
+              const all = sortedSnapshots(map)
+              const ranked = Array.dedupe(yield* rank(all))
+              let firstFailure: Option.Option<NoAvailableBackend> = Option.none()
+              for (const [index, candidate] of ranked.entries()) {
+                const found = HashMap.get(map, candidate)
+                if (Option.isNone(found)) {
                   if (Option.isNone(firstFailure)) {
-                    firstFailure = Option.some(eligible.failure)
+                    firstFailure = Option.some(
+                      new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+                    )
                   }
+                  continue
                 }
-                return yield* Option.getOrElse(
-                  firstFailure,
-                  () => new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-                )
-              })
+                const eligible = yield* Effect.result(checkEligibleForReserve(found.value))
+                if (Result.isSuccess(eligible)) {
+                  yield* incrementInFlightTx(candidate, map)
+                  yield* TxRef.update(claimed, (prev) => [...prev, candidate])
+                  const remaining: Array.NonEmptyReadonlyArray<BackendId> = [
+                    candidate,
+                    ...Array.drop(ranked, index + 1)
+                  ]
+                  return remaining
+                }
+                if (Option.isNone(firstFailure)) {
+                  firstFailure = Option.some(eligible.failure)
+                }
+              }
+              return yield* Option.getOrElse(
+                firstFailure,
+                () => new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+              )
+            })
             const value = yield* run((rank) => plan(rank))
             const reserved = yield* TxRef.get(claimed)
             return { value, reserved }
@@ -961,36 +732,34 @@ const buildPool = Effect.fnUntraced(function* <R>(
   const undrain = (id: BackendId): Effect.Effect<void, UnknownBackend> =>
     updateRecordOrFail(id, (record) => Effect.succeed({ ...record, draining: false }))
 
-  const invalidate = (id: BackendId): Effect.Effect<void, UnknownBackend> =>
-    Effect.gen(function* () {
-      yield* Effect.tx(
-        Effect.gen(function* () {
-          if (!HashMap.has(yield* TxSubscriptionRef.get(stateRef), id)) {
-            return yield* new UnknownBackend({ backendId: id })
-          }
-          yield* bumpGenerationTx(id)
-          return yield* TxRef.update(capabilitiesRef, (map) => HashMap.remove(map, id))
-        })
-      )
-      return yield* layerMap.invalidate(id)
-    })
+  const invalidate = Effect.fnUntraced(function* (id: BackendId): Effect.fn.Return<void, UnknownBackend> {
+    yield* Effect.tx(
+      Effect.gen(function* () {
+        if (!HashMap.has(yield* TxSubscriptionRef.get(stateRef), id)) {
+          return yield* new UnknownBackend({ backendId: id })
+        }
+        yield* bumpGenerationTx(id)
+        return yield* TxRef.update(capabilitiesRef, (map) => HashMap.remove(map, id))
+      })
+    )
+    return yield* layerMap.invalidate(id)
+  })
 
   const resetCircuit = (id: BackendId): Effect.Effect<void, UnknownBackend> =>
-    Effect.flatMap(Ref.get(breakerRef), (breaker) =>
-      updateRecordOrFail(id, (prev) =>
-        Effect.gen(function* () {
-          const floors = yield* TxRef.get(circuitEpochFloorRef)
-          const floor = Option.getOrElse(HashMap.get(floors, id), () => 0)
-          const nextEpoch = Math.max(prev.circuitEpoch, floor) + 1
-          yield* TxRef.set(circuitEpochFloorRef, HashMap.set(floors, id, nextEpoch))
-          return {
-            ...prev,
-            circuitEpoch: nextEpoch,
-            probeFailures: 0,
-            circuit: Option.isSome(breaker) ? "Closed" : prev.circuit
-          }
-        })
-      )
+    updateRecordOrFail(
+      id,
+      Effect.fnUntraced(function* (prev) {
+        const floors = yield* TxRef.get(circuitEpochFloorRef)
+        const floor = Option.getOrElse(HashMap.get(floors, id), () => 0)
+        const nextEpoch = Math.max(prev.circuitEpoch, floor) + 1
+        yield* TxRef.set(circuitEpochFloorRef, HashMap.set(floors, id, nextEpoch))
+        return {
+          ...prev,
+          circuitEpoch: nextEpoch,
+          probeFailures: 0,
+          circuit: Option.isSome(breaker) ? "Closed" : prev.circuit
+        }
+      })
     )
 
   const refreshCapabilities = (
@@ -1008,7 +777,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
 
   const monitorHost: MonitorHost = {
     get,
-    getBreaker: Ref.get(breakerRef),
+    getBreaker: breakerEffect,
     circuitKeyAndEpoch,
     onProbeSuccess,
     onProbeFailure,
@@ -1016,96 +785,25 @@ const buildPool = Effect.fnUntraced(function* <R>(
     hasCapabilities: (id: BackendId) => Effect.map(TxRef.get(capabilitiesRef), (map) => HashMap.has(map, id))
   }
 
-  const probe = (id: BackendId): Effect.Effect<BackendSnapshot, UnknownBackend> =>
-    Effect.gen(function* () {
-      if (!(yield* has(id))) {
-        return yield* new UnknownBackend({ backendId: id })
-      }
-      yield* probeBackend(monitorHost, monitorConfig.healthCheckTimeout, id, monitorConfig.probeCapabilities)
-      return yield* snapshot(id)
-    })
+  const probe = Effect.fnUntraced(function* (id: BackendId): Effect.fn.Return<BackendSnapshot, UnknownBackend> {
+    if (!(yield* has(id))) {
+      return yield* new UnknownBackend({ backendId: id })
+    }
+    yield* probeBackend(monitorHost, monitorConfig.healthCheckTimeout, id, monitorConfig.probeCapabilities)
+    return yield* snapshot(id)
+  })
 
-  const startBreakerWatch = (breaker: CircuitBreaker.CircuitBreaker): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const ready = yield* Deferred.make<void>()
-      const currentIds = yield* ids
-      yield* FiberHandle.run(
-        watcherHandle,
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* watchCircuitBreaker(
-              currentIds,
-              breaker,
-              (id) => circuitKeyAndEpoch(id),
-              (id, state, opts) => onCircuitState(id, state, opts)
-            )
-            yield* Deferred.succeed(ready, undefined)
-            return yield* Effect.never
-          })
-        )
-      )
-      yield* Deferred.await(ready)
-    })
-
-  const attachCircuitBreaker = (breaker: CircuitBreaker.CircuitBreaker): Effect.Effect<void, never, Scope.Scope> =>
-    Effect.gen(function* () {
-      const current = yield* Ref.get(breakerRef)
-      if (Option.exists(current, (existing) => existing === breaker)) {
-        return
-      }
-      yield* Ref.set(breakerRef, Option.some(breaker))
-      yield* startBreakerWatch(breaker)
-      yield* Effect.addFinalizer(() =>
-        Effect.gen(function* () {
-          const active = yield* Ref.get(breakerRef)
-          if (!Option.exists(active, (existing) => existing === breaker)) {
-            return
-          }
-          yield* Ref.set(breakerRef, initialBreaker)
-          if (Option.isSome(initialBreaker)) {
-            yield* startBreakerWatch(initialBreaker.value)
-          } else {
-            yield* FiberHandle.clear(watcherHandle)
-            const transitions = yield* Effect.tx(
-              Effect.gen(function* () {
-                const map = yield* TxSubscriptionRef.get(stateRef)
-                let nextMap = map
-                const changed: Array<readonly [BackendId, BackendHealth, BackendHealth]> = []
-                for (const [id, prev] of HashMap.entries(map)) {
-                  if (prev.circuit === undefined) {
-                    continue
-                  }
-                  const nextRecord = finalizeRecord({ ...prev, circuit: undefined }, unhealthyThreshold)
-                  nextMap = HashMap.set(nextMap, id, nextRecord)
-                  if (!sameHealth(prev.snapshot.health, nextRecord.snapshot.health)) {
-                    changed.push([id, prev.snapshot.health, nextRecord.snapshot.health])
-                  }
-                }
-                if (nextMap !== map) {
-                  yield* TxSubscriptionRef.set(stateRef, nextMap)
-                }
-                return changed
-              })
-            )
-            yield* Effect.forEach(
-              transitions,
-              ([id, from, to]) => runHook(hooks, (service) => service.onBackendHealthChange?.(id, from, to)),
-              { discard: true }
-            )
-          }
-        })
-      )
-    })
-
-  if (Option.isSome(initialBreaker)) {
-    yield* startBreakerWatch(initialBreaker.value)
+  const initialIds = Array.map(initial, ([id]) => id)
+  if (Option.isSome(breaker)) {
+    yield* watchCircuitBreaker(
+      initialIds,
+      breaker.value,
+      (id) => circuitKeyAndEpoch(id),
+      (id, state, opts) => onCircuitState(id, state, opts)
+    )
   }
 
-  const probeFibers = yield* startMonitor(
-    Array.map(initial, ([id]) => id),
-    monitorConfig,
-    monitorHost
-  )
+  const probeFibers = yield* startMonitor(initialIds, monitorConfig, monitorHost)
 
   const service = ComfyBackends.of({
     has,
@@ -1125,10 +823,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
     capabilities: TxRef.get(capabilitiesRef),
     reportCapabilities,
     refreshCapabilities,
-    circuitBreaker: Ref.get(breakerRef),
+    circuitBreaker: breakerEffect,
     circuitKeyFor,
     resetCircuit,
-    attachCircuitBreaker,
     preview: (promptId) => previewStore.get(promptId)
   })
 
@@ -1162,8 +859,8 @@ const resolvePoolSetup = Effect.fnUntraced(function* (
   const unhealthyThreshold = yield* validateUnhealthyThreshold(options?.unhealthyThreshold)
   const existingPreviews = yield* Effect.serviceOption(Previews.PreviewStore)
   const previewStore = Option.isSome(existingPreviews) ? existingPreviews.value : yield* Previews.make()
-  const hooks = yield* Effect.serviceOption(HostHooks)
-  const initialBreaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
+  const hooks = yield* Effect.serviceOption(PoolHooks)
+  const breaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
   const monitorConfig: MonitorConfig = {
     healthCheckInterval,
     healthCheckTimeout,
@@ -1172,11 +869,11 @@ const resolvePoolSetup = Effect.fnUntraced(function* (
     eagerIds,
     probeCapabilities: options?.probeCapabilities ?? false
   }
-  return { previewStore, hooks, initialBreaker, unhealthyThreshold, monitorConfig }
+  return { previewStore, hooks, breaker, unhealthyThreshold, monitorConfig }
 })
 
 const backendEntryLayerFor = (
-  specs: HashMap.HashMap<BackendId, ValidatedEntry>,
+  specs: HashMap.HashMap<BackendId, ValidatedEntry<BackendSpec>>,
   id: BackendId,
   previewStore: Previews.PreviewStore["Service"],
   backendPlatform: Layer.Layer<HttpClient.HttpClient | Socket.WebSocketConstructor>,
@@ -1194,7 +891,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
   entries: ReadonlyArray<readonly [string, BackendSpec]>,
   options: PoolOptions | undefined,
   buildLayerMap: (
-    validated: ReadonlyArray<ValidatedEntry>,
+    validated: ReadonlyArray<ValidatedEntry<BackendSpec>>,
     previewStore: Previews.PreviewStore["Service"],
     backendPlatform: Layer.Layer<HttpClient.HttpClient | Socket.WebSocketConstructor>,
     idleTimeToLive: Duration.Duration,
@@ -1209,7 +906,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
       (item) => item.id
     )
   )
-  const { hooks, initialBreaker, monitorConfig, previewStore, unhealthyThreshold } = yield* resolvePoolSetup(
+  const { breaker, hooks, monitorConfig, previewStore, unhealthyThreshold } = yield* resolvePoolSetup(
     options,
     eagerIds,
     true
@@ -1230,7 +927,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
     monitorConfig,
     unhealthyThreshold,
     hooks,
-    initialBreaker
+    breaker
   )
   return { pool, validated, monitorConfig }
 })
@@ -1238,7 +935,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
 /**
  * Static pool of named ComfyUI backends.
  *
- * Reads optional `HostHooks` and `CircuitBreaker.CircuitBreaker` from context
+ * Reads optional `PoolHooks` and `CircuitBreaker.CircuitBreaker` from context
  * via `Effect.serviceOption` when provided.
  *
  * Dies with `ComfyConnection.InvalidOption` when `backends` is empty, any key
@@ -1258,7 +955,7 @@ export const layer = (
     Effect.gen(function* () {
       const entries = Record.toEntries(backends)
       if (!Array.isReadonlyArrayNonEmpty(entries)) {
-        return yield* invalid("backends", backends, "at least one named ComfyUI backend")
+        return yield* invalidOption("backends", backends, "at least one named ComfyUI backend")
       }
       const { pool } = yield* makeManagedPool(
         entries,
@@ -1293,7 +990,7 @@ export const layerDynamic = (
 ): Layer.Layer<ComfyBackends | DynamicComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
   Layer.effectContext(
     Effect.gen(function* () {
-      const specsRef = yield* Ref.make(HashMap.empty<BackendId, ValidatedEntry>())
+      const specsRef = yield* Ref.make(HashMap.empty<BackendId, ValidatedEntry<BackendSpec>>())
       const mutationLock = yield* Semaphore.make(1)
       const { monitorConfig, pool } = yield* makeManagedPool(
         Record.toEntries(initial),
@@ -1313,87 +1010,84 @@ export const layerDynamic = (
           )
       )
 
-      const applyRegistrationLocked = (
+      const applyRegistrationLocked = Effect.fnUntraced(function* (
         id: BackendId,
         spec: BackendSpec,
-        prevSpec: Option.Option<ValidatedEntry>
-      ): Effect.Effect<void> =>
-        Effect.gen(function* () {
-          const entry = yield* validateEntry(id, spec)
-          const connectionChanged =
-            Option.isNone(prevSpec) || !sameConnection(prevSpec.value.spec.connection, spec.connection)
-          const eagerChanged = Option.isNone(prevSpec) || prevSpec.value.eagerConnect !== entry.eagerConnect
+        prevSpec: Option.Option<ValidatedEntry<BackendSpec>>
+      ) {
+        const entry = yield* validateEntry(id, spec)
+        const connectionChanged =
+          Option.isNone(prevSpec) || !sameConnection(prevSpec.value.spec.connection, spec.connection)
+        const eagerChanged = Option.isNone(prevSpec) || prevSpec.value.eagerConnect !== entry.eagerConnect
 
-          yield* Ref.update(specsRef, (map) => HashMap.set(map, id, entry))
+        yield* Ref.update(specsRef, (map) => HashMap.set(map, id, entry))
 
-          const transition = yield* Effect.tx(
-            Effect.gen(function* () {
-              const map = yield* TxSubscriptionRef.get(pool.stateRef)
-              const prev = HashMap.get(map, id)
-              const floors = yield* TxRef.get(pool.circuitEpochFloorRef)
-              const floor = Option.getOrElse(HashMap.get(floors, id), () => 0)
+        const transition = yield* Effect.tx(
+          Effect.gen(function* () {
+            const map = yield* TxSubscriptionRef.get(pool.stateRef)
+            const prev = HashMap.get(map, id)
+            const floors = yield* TxRef.get(pool.circuitEpochFloorRef)
+            const floor = Option.getOrElse(HashMap.get(floors, id), () => 0)
 
-              if (Option.isNone(prev)) {
-                yield* pool.bumpGenerationTx(id)
-                yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
-                const nextRecord: BackendRecord = {
-                  ...entry.record,
-                  circuitEpoch: floor
-                }
-                yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
-                return Option.none<readonly [BackendHealth, BackendHealth]>()
-              }
-
-              const old = prev.value
-              if (connectionChanged) {
-                const nextEpoch = Math.max(old.circuitEpoch, floor) + 1
-                yield* TxRef.set(pool.circuitEpochFloorRef, HashMap.set(floors, id, nextEpoch))
-                yield* pool.bumpGenerationTx(id)
-                yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
-                const fresh = initialSnapshot(id, entry.weight, entry.tags, entry.maxQueueDepth)
-                const nextRecord = finalizeRecord(
-                  {
-                    snapshot: { ...fresh, inFlight: old.snapshot.inFlight },
-                    draining: old.draining,
-                    probeFailures: 0,
-                    lastProbeSucceeded: false,
-                    circuit: undefined,
-                    circuitEpoch: nextEpoch
-                  },
-                  pool.unhealthyThreshold
-                )
-                yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
-                return healthTransition(old.snapshot.health, nextRecord.snapshot.health)
-              }
-
-              // Metadata-only update: preserve connection, health, circuit, and
-              // capabilities while replacing weight, tags, and maxQueueDepth cleanly.
-              const { maxQueueDepth: _prevDepth, ...restSnapshot } = old.snapshot
+            if (Option.isNone(prev)) {
+              yield* pool.bumpGenerationTx(id)
+              yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
               const nextRecord: BackendRecord = {
-                ...old,
-                snapshot: {
-                  ...restSnapshot,
-                  weight: entry.weight,
-                  tags: entry.tags,
-                  ...(entry.maxQueueDepth === undefined ? {} : { maxQueueDepth: entry.maxQueueDepth })
-                }
+                ...entry.record,
+                circuitEpoch: floor
               }
               yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
               return Option.none<readonly [BackendHealth, BackendHealth]>()
-            })
-          )
+            }
 
-          yield* pool.notifyHealthChange(id, transition)
+            const old = prev.value
+            if (connectionChanged) {
+              const nextEpoch = Math.max(old.circuitEpoch, floor) + 1
+              yield* TxRef.set(pool.circuitEpochFloorRef, HashMap.set(floors, id, nextEpoch))
+              yield* pool.bumpGenerationTx(id)
+              yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
+              const fresh = initialSnapshot(id, entry.weight, entry.tags, entry.maxQueueDepth)
+              const nextRecord = finalizeRecord(
+                {
+                  snapshot: { ...fresh, inFlight: old.snapshot.inFlight },
+                  draining: old.draining,
+                  probeFailures: 0,
+                  lastProbeSucceeded: false,
+                  circuit: undefined,
+                  circuitEpoch: nextEpoch
+                },
+                pool.unhealthyThreshold
+              )
+              yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
+              return healthTransition(old.snapshot.health, nextRecord.snapshot.health)
+            }
 
-          if (connectionChanged) {
-            // Always invalidate on new or connection-changed entries so any
-            // previously cached failure or stale connection in LayerMap clears.
-            yield* pool.layerMap.invalidate(id)
-          }
-          if (connectionChanged || eagerChanged) {
-            yield* startBackendMonitor(pool.probeFibers, id, entry.eagerConnect, monitorConfig, pool.monitorHost)
-          }
-        })
+            // Metadata-only update: preserve connection, health, circuit, and
+            // capabilities while replacing weight, tags, and maxQueueDepth cleanly.
+            const { maxQueueDepth: _prevDepth, ...restSnapshot } = old.snapshot
+            const nextRecord: BackendRecord = {
+              ...old,
+              snapshot: {
+                ...restSnapshot,
+                weight: entry.weight,
+                tags: entry.tags,
+                ...(entry.maxQueueDepth === undefined ? {} : { maxQueueDepth: entry.maxQueueDepth })
+              }
+            }
+            yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
+            return Option.none<readonly [BackendHealth, BackendHealth]>()
+          })
+        )
+
+        yield* pool.notifyHealthChange(id, transition)
+
+        if (connectionChanged) {
+          yield* pool.layerMap.invalidate(id)
+        }
+        if (connectionChanged || eagerChanged) {
+          yield* startBackendMonitor(pool.probeFibers, id, entry.eagerConnect, monitorConfig, pool.monitorHost)
+        }
+      })
 
       const dynamic = DynamicComfyBackends.of({
         register: (id, spec) =>
@@ -1445,8 +1139,8 @@ export const layerDynamic = (
 
 /**
  * Adapts a single `ComfyConnection` into a one-backend `ComfyBackends` pool so
- * `MultiHost` can serve a single ComfyUI server with identical semantics to
- * `ComfyHost`.
+ * `ComfyPool` or `MultiHost` can run over a single ComfyUI server with the
+ * same semantics as a direct connection.
  *
  * Dies with `ComfyConnection.InvalidOption` when `options.id` is not a valid
  * `BackendId` or any pool timing/threshold option is invalid.
@@ -1464,10 +1158,10 @@ export const layerFromConnection = (
       const rawId = options?.id ?? defaultBackendId
       const decodedId = decodeBackendId(rawId)
       if (Option.isNone(decodedId)) {
-        return yield* invalid("id", rawId, "a valid BackendId")
+        return yield* invalidOption("id", rawId, "a valid BackendId")
       }
       const id = decodedId.value
-      const { hooks, initialBreaker, monitorConfig, previewStore, unhealthyThreshold } = yield* resolvePoolSetup(
+      const { breaker, hooks, monitorConfig, previewStore, unhealthyThreshold } = yield* resolvePoolSetup(
         options,
         HashSet.empty(),
         false
@@ -1487,7 +1181,7 @@ export const layerFromConnection = (
         monitorConfig,
         unhealthyThreshold,
         hooks,
-        initialBreaker
+        breaker
       )
       return pool.service
     })

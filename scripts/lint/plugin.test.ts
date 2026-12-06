@@ -156,11 +156,11 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     // the rule finds by their `package.json`: a tagged union, a function, and one an `export`
     // list passes on.
     {
-      code: 'import { Array, Effect } from "effect"\nimport { ComfySchema } from "effect-comfy"\nimport { HostSchema } from "effect-comfy/host"\nimport { RpcMcp } from "effect-comfy/mcp"\nimport { PngMetadata } from "effect-comfy/workflow"\nArray.filter([], ComfySchema.RunEvent.guards.Preview)\nArray.map([], ComfySchema.TemplateSource.cases.Inline.make)\nArray.filter([], HostSchema.BackendHealth.guards.Healthy)\nEffect.flatMap(Effect.succeed(new Uint8Array()), PngMetadata.workflow)\nArray.map([], RpcMcp.toolName)',
+      code: 'import { Array, Effect } from "effect"\nimport { ComfySchema } from "effect-comfy"\nimport { PoolSchema } from "effect-comfy/pool"\nimport { RpcMcp } from "effect-comfy/mcp"\nimport { PngMetadata } from "effect-comfy/workflow"\nArray.filter([], ComfySchema.RunEvent.guards.Preview)\nArray.map([], ComfySchema.TemplateSource.cases.Inline.make)\nArray.filter([], PoolSchema.BackendHealth.guards.Healthy)\nEffect.flatMap(Effect.succeed(new Uint8Array()), PngMetadata.workflow)\nArray.map([], RpcMcp.toolName)',
       errors: [
         { message: /ComfySchema\.RunEvent\.guards\.Preview point-free/ },
         { message: /ComfySchema\.TemplateSource\.cases\.Inline\.make point-free/ },
-        { message: /HostSchema\.BackendHealth\.guards\.Healthy point-free/ },
+        { message: /PoolSchema\.BackendHealth\.guards\.Healthy point-free/ },
         { message: /PngMetadata\.workflow point-free/ },
         { message: /RpcMcp\.toolName point-free/ }
       ]

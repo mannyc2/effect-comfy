@@ -20,14 +20,8 @@ import { CliError } from "effect/cli"
 import type { HttpClient, HttpRouter } from "effect/http"
 import { CircuitBreaker, KeyValueStore, UserDirectories } from "effect/persistence"
 import type { Socket } from "effect/socket"
-import {
-  ComfyBackends,
-  ComfyRouter,
-  HostObservability,
-  HostSchema,
-  MultiHost,
-  PromptDirectory
-} from "effect-comfy/host"
+import { HostObservability, MultiHost } from "effect-comfy/host"
+import { ComfyBackends, ComfyRouter, PoolSchema, PromptDirectory } from "effect-comfy/pool"
 import { HttpUrlFromString } from "./config.ts"
 
 const PositiveFinite = Schema.Finite.check(Schema.isGreaterThan(0))
@@ -44,7 +38,7 @@ export const BackendFileEntry = Schema.Struct({
   url: HttpUrlFromString,
   user: Schema.optional(Schema.NonEmptyString),
   weight: Schema.optional(PositiveFinite),
-  tags: Schema.optional(Schema.Array(HostSchema.BackendTag)),
+  tags: Schema.optional(Schema.Array(PoolSchema.BackendTag)),
   maxQueueDepth: Schema.optional(PositiveInt),
   eagerConnect: Schema.optional(Schema.Boolean)
 })
@@ -57,12 +51,12 @@ export const CircuitBreakerFileConfig = Schema.Struct({
 })
 
 /** Target backend for unscoped userdata procedures (`BackendId` or `"shared"`). */
-export const UserdataTargetSchema = Schema.Union([HostSchema.BackendId, Schema.Literal("shared")])
+export const UserdataTargetSchema = Schema.Union([PoolSchema.BackendId, Schema.Literal("shared")])
 
 /** Full schema accepted by `comfy serve --config <file>` (`.toml`, `.yaml`, `.yml`, or `.json`). */
 export const HostFileConfig = Schema.Struct({
   routing: Schema.optional(RoutingStrategy),
-  storage: Schema.optional(HostSchema.StorageMode),
+  storage: Schema.optional(PoolSchema.StorageMode),
   userdataBackend: Schema.optional(UserdataTargetSchema),
   backendRoutes: Schema.optional(Schema.Boolean),
   healthEndpoints: Schema.optional(Schema.Boolean),
@@ -75,7 +69,7 @@ export const HostFileConfig = Schema.Struct({
   unhealthyThreshold: Schema.optional(PositiveInt),
   initialProbe: Schema.optional(Schema.Boolean),
   circuitBreaker: Schema.optional(Schema.Union([Schema.Boolean, CircuitBreakerFileConfig])),
-  backends: Schema.optional(Schema.Record(HostSchema.BackendId, BackendFileEntry))
+  backends: Schema.optional(Schema.Record(PoolSchema.BackendId, BackendFileEntry))
 })
 
 /** @since 0.0.3 */
@@ -94,11 +88,11 @@ export class InvalidHostConfig extends Schema.TaggedError<InvalidHostConfig, { r
 /** CLI overrides passed to `comfy serve` alongside an optional config file and `COMFY_BACKENDS`. */
 export interface MultiServeOverrides {
   readonly fileConfig: Option.Option<HostFileConfig>
-  readonly cliBackends: Option.Option<Readonly<Record<HostSchema.BackendId, URL>>>
-  readonly envBackends: Option.Option<Readonly<Record<HostSchema.BackendId, URL>>>
+  readonly cliBackends: Option.Option<Readonly<Record<PoolSchema.BackendId, URL>>>
+  readonly envBackends: Option.Option<Readonly<Record<PoolSchema.BackendId, URL>>>
   readonly routing: Option.Option<RoutingStrategy>
-  readonly storage: Option.Option<HostSchema.StorageMode>
-  readonly userdataBackend: Option.Option<HostSchema.BackendId | "shared">
+  readonly storage: Option.Option<PoolSchema.StorageMode>
+  readonly userdataBackend: Option.Option<PoolSchema.BackendId | "shared">
   readonly circuitBreaker: Option.Option<boolean>
   readonly healthEndpoints: Option.Option<boolean>
   readonly backendRoutes: Option.Option<boolean>
@@ -156,11 +150,11 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
   InvalidHostConfig
 > {
   const file = Option.getOrUndefined(input.fileConfig)
-  const merged = new Map<HostSchema.BackendId, ComfyBackends.BackendSpec>()
+  const merged = new Map<PoolSchema.BackendId, ComfyBackends.BackendSpec>()
 
   const fileEntries =
     file?.backends === undefined
-      ? Array.empty<readonly [HostSchema.BackendId, typeof BackendFileEntry.Type]>()
+      ? Array.empty<readonly [PoolSchema.BackendId, typeof BackendFileEntry.Type]>()
       : Record.toEntries(file.backends)
   for (const [id, entry] of fileEntries) {
     merged.set(id, {
@@ -172,14 +166,14 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     })
   }
 
-  const overrideEntries: ReadonlyArray<readonly [HostSchema.BackendId, URL]> = Option.match(input.cliBackends, {
+  const overrideEntries: ReadonlyArray<readonly [PoolSchema.BackendId, URL]> = Option.match(input.cliBackends, {
     onNone: () =>
       Array.isReadonlyArrayEmpty(fileEntries)
         ? Option.match(input.envBackends, {
-            onNone: () => Array.empty<readonly [HostSchema.BackendId, URL]>(),
+            onNone: () => Array.empty<readonly [PoolSchema.BackendId, URL]>(),
             onSome: (record) => Record.toEntries(record)
           })
-        : Array.empty<readonly [HostSchema.BackendId, URL]>(),
+        : Array.empty<readonly [PoolSchema.BackendId, URL]>(),
     onSome: (record) => Record.toEntries(record)
   })
 

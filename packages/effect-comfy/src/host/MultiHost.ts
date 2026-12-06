@@ -1,80 +1,66 @@
 /**
- * Multi-backend ComfyUI RPC and media host.
+ * Thin multi-backend HTTP/WebSocket RPC and media host layered over
+ * `effect-comfy/pool`.
  *
- * Serves `MultiHostRpcs` (all 28 `ComfyRpcs` procedures wrapped with
- * `HostGuards.Routing`, `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`)
- * merged with `ClusterRpcs.HostAllClusterRpcs` over `/rpc`, plus optional
- * pinned per-backend WebSocket and image routes under
- * `/backends/:backend/{rpc,images/:filename}`, pooled `/images/:filename`,
- * shared live `/previews/:promptId`, and operational `/healthz` + `/readyz`.
+ * Serves `MultiHostRpcs` (all 33 `ComfyRpcs` procedures via
+ * `ComfyPool.PooledRpcs`, wrapped with `RpcGuards.RateLimit`,
+ * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`) merged with
+ * `ClusterRpcs.HostAllClusterRpcs` over `/rpc`, plus optional pinned
+ * per-backend routes under `/backends/:backend/{rpc,images/:filename}`, pooled
+ * `/images/:filename`, shared live `/previews/:promptId`, and operational
+ * `/healthz` + `/readyz`.
  *
  * - **Explicit targeting:** callers send `x-comfy-backend` (via
- *   `ComfyClient.withBackend`) or connect to `/backends/:backend/rpc`.
- * - **Pluggable pooled routing:** provide a `ComfyRouter` layer
- *   (`ComfyRouter.layerLeastLoaded`, `ComfyRouter.layerRoundRobin`,
- *   `ComfyRouter.layerConsistentHash`, `ComfyRouter.layerCapabilityFilter`, or
- *   custom); defaults to `ComfyRouter.layerLeastLoaded()`. Unscoped
- *   `QueuePrompt`, `Run`, and `RunTemplate` atomically check `PromptDirectory`
- *   (guaranteeing at-most-once `promptId` queueing across retries) and claim an
- *   `inFlight` slot on the chosen backend (preventing thundering-herd pile-ups).
- * - **Opt-in circuit breaking, rate limiting & safe failover:** provide
- *   `ComfyBackends.layerCircuitBreaker()` (or any `CircuitBreaker` layer) to
- *   guard backend calls with domain-aware classification and `ExecutionPlan`
- *   failover (reads on transient failures; writes strictly pre-dispatch only),
- *   and `HostGuards.layerRateLimit(...)` to enforce bounded request rates.
- * - **Explicit scoping for destructive/ambiguous calls:** against a pool with
- *   more than one backend, unscoped `ClearQueue`, `ClearHistory`, `FreeMemory`,
- *   `Interrupt` (without `promptId`), `GetSystemStats`, and local `*Workflow*`
- *   calls fail with a self-describing `HostError.BackendRequired` carrying
- *   `availableBackends`. A 1-backend pool routes them unambiguously.
+ *   `PoolRouting.withBackend`) or connect to `/backends/:backend/rpc`.
+ * - **Pluggable pooling & routing:** provide `ComfyBackends` (with optional
+ *   `ComfyBackends.layerCircuitBreaker()`), `ComfyRouter` (defaults to
+ *   `ComfyRouter.layerLeastLoaded()`), `PromptDirectory` (defaults to
+ *   `PromptDirectory.layerMemory()`), `PoolHooks`, and `RpcGuards.RateLimit`
+ *   layers from `effect-comfy/pool` and `effect-comfy`.
  * - **Zero backend leakage:** internal URLs, hostnames, ports, error bodies
  *   (`KeepErrorBodies = false`), and Python tracebacks (`KeepTracebacks = false`)
  *   never leave the host. Unauthenticated callers always fail with
- *   `Unauthorized` before backend names are validated.
+ *   `Unauthorized` before rate limiting or backend validation runs.
  *
  * @since 0.0.3
  */
-import { Context, Effect, Formatter, Layer, Match, Option, type Redacted, Result, Schema } from "effect"
+import { Array, Effect, Layer, Match, Option, type Redacted, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
-import { CircuitBreaker } from "effect/persistence"
-import { Reactivity } from "effect/reactivity"
-import { backendHeader } from "../ComfyClient.ts"
-import * as ComfyConnection from "../ComfyConnection.ts"
-import * as ComfyHost from "../ComfyHost.ts"
-import { ComfyRpcs } from "../ComfyRpcs.ts"
+import type { CircuitBreaker } from "effect/persistence"
+import type * as ComfyHost from "../ComfyHost.ts"
 import * as HostCommon from "../internal/host.ts"
 import * as ComfyHttp from "../internal/http.ts"
-import * as Prompts from "../internal/prompts.ts"
 import { secureRandom } from "../internal/random.ts"
 import { makeVerifier } from "../internal/tokenAuth.ts"
+import type { ComfyBackends } from "../pool/ComfyBackends.ts"
+import { PooledRpcs } from "../pool/ComfyPool.ts"
+import { makeHandlers } from "../pool/internal/dispatch.ts"
+import { isReadyBackend } from "../pool/internal/eligibility.ts"
+import { canFailoverRead, runEffectWithFailover } from "../pool/internal/failover.ts"
+import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
+import { locateImage, withBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
+import { runHook } from "../pool/PoolHooks.ts"
+import * as PoolRouting from "../pool/PoolRouting.ts"
+import { BackendId } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
 import * as ClusterRpcs from "./ClusterRpcs.ts"
-import { ComfyBackends } from "./ComfyBackends.ts"
-import * as ComfyRouter from "./ComfyRouter.ts"
 import * as HostGuards from "./HostGuards.ts"
-import { HostHooks, runHook } from "./internal/hooks.ts"
-import { BackendId, type StorageMode } from "./HostSchema.ts"
-import * as PromptDirectory from "./PromptDirectory.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
-import { makeHandlers } from "./internal/dispatch.ts"
-import { canFailoverRead, runEffectWithFailover } from "./internal/failover.ts"
-import { layerHealthEndpoints } from "./internal/httpRoutes.ts"
-import { locateImage, withBackend, withGuardedBackend } from "./internal/scatter.ts"
 
 /**
- * `ComfyRpcs` as `MultiHost` serves it: behind `HostGuards.Routing` (which
- * validates routing headers and carries typed `HostError`s on the wire),
- * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`.
+ * `ComfyRpcs` as `MultiHost` serves it: `ComfyPool.PooledRpcs` behind
+ * `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`.
  *
  * Middleware wraps from innermost to outermost, so runtime execution order is:
- * `HideDefects` → `BearerToken` → `Routing` → handler. Unauthenticated callers
- * always receive `Unauthorized` before backend existence is checked.
+ * `HideDefects` → `BearerToken` → `RateLimit` → `Routing` → handler.
+ * Unauthenticated callers fail with `Unauthorized`, and rate-limited callers
+ * fail with `RateLimited`, before backend existence is checked.
  *
  * @since 0.0.3
  * @category groups
  */
-export class MultiHostRpcs extends ComfyRpcs.middleware(HostGuards.Routing)
+export class MultiHostRpcs extends PooledRpcs.middleware(RpcGuards.RateLimit)
   .middleware(RpcGuards.BearerToken)
   .middleware(RpcGuards.HideDefects) {}
 
@@ -97,22 +83,7 @@ export class MultiHostClusterRpcs extends MultiHostRpcs.merge(ClusterRpcs.HostAl
  * @since 0.0.3
  * @category models
  */
-export interface Options extends ComfyHost.Options {
-  /**
-   * Whether backends have independent local disks (`"local"`, default) or
-   * share input/output/userdata storage (`"shared"`).
-   */
-  readonly storage?: StorageMode | undefined
-  /**
-   * Which backend handles unscoped userdata procedures (`ListWorkflows`,
-   * `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow`, `DeleteWorkflow`) when
-   * serving multiple backends.
-   *
-   * Pass a registered `BackendId`, `"shared"` when backends share userdata
-   * storage, or omit to require `x-comfy-backend` (in `storage: "shared"`,
-   * unscoped userdata defaults to `"shared"`).
-   */
-  readonly userdataBackend?: BackendId | "shared" | undefined
+export interface Options extends ComfyHost.Options, PoolDispatchConfig {
   /**
    * Prefix for pinned per-backend WebSocket and image routes:
    * `GET <backendRoutes>/:backend/rpc` and
@@ -160,6 +131,12 @@ const adminBearerTokenLayer = (
     )
   )
 
+const mapPoolImageError = (error: { readonly _tag: "UnknownBackend" | "NoAvailableBackend" }) =>
+  Match.valueTags(error, {
+    UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
+    NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
+  })
+
 const serveBackendImage = (
   backends: ComfyBackends["Service"],
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
@@ -174,16 +151,12 @@ const serveBackendImage = (
   return HostCommon.respondImage(
     withGuardedBackend(backends, breaker, backendId, (handle) => handle.procedures.GetImage(ref.success)),
     ref.success.filename,
-    (error) =>
-      Match.valueTags(error, {
-        UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
-        NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
-      })
+    (error) => mapPoolImageError(error)
   )
 }
 
 /**
- * Adds the multi-backend `/rpc` WebSocket route (including `ClusterRpcs` and
+ * Adds the multi-backend `/rpc` route (including `ClusterRpcs` and
  * `ClusterAdminRpcs` unless `cluster: false`), optional pinned
  * `/backends/:backend/rpc` and `/backends/:backend/images/:filename` routes,
  * auth-gated `/images/:filename` and `/previews/:promptId` routes, and
@@ -192,14 +165,13 @@ const serveBackendImage = (
  * Reads optional services via `Effect.serviceOption`:
  * - `PromptDirectory` (defaults to `PromptDirectory.layerMemory()`)
  * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
- * - `CircuitBreaker.CircuitBreaker` (opt-in; also adopted from `ComfyBackends`
- *   if provided there, and linked back to `ComfyBackends` if provided here)
- * - `HostGuards.RateLimit` (opt-in RPC rate limiting via `HostGuards.layerRateLimit`)
- * - `HostHooks` (opt-in observability callbacks)
+ * - `RpcGuards.RateLimit` (opt-in RPC rate limiting via `RpcGuards.layerRateLimit`)
+ * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
- * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
- * unregistered backend id, or with `IllegalArgumentError` when `token` (or
+ * Uses the `CircuitBreaker` attached when `ComfyBackends` was built. Dies with
+ * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
+ * backend id, or with `IllegalArgumentError` when `token` (or
  * `cluster.adminToken`) is invalid.
  *
  * @since 0.0.3
@@ -208,64 +180,19 @@ const serveBackendImage = (
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const verifier = yield* makeVerifier(options.token)
-      const allowedOrigins = yield* HostCommon.normalizeAllowedOrigins(options.allowedOrigins)
-      const backends = yield* ComfyBackends
-      const existingDirectory = yield* Effect.serviceOption(PromptDirectory.PromptDirectory)
-      const directory = Option.isSome(existingDirectory)
-        ? existingDirectory.value
-        : Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
-      const existingRouter = yield* Effect.serviceOption(ComfyRouter.ComfyRouter)
-      const router = Option.isSome(existingRouter)
-        ? existingRouter.value
-        : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
-      const hooks = yield* Effect.serviceOption(HostHooks)
-      const localBreaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
-      const poolBreaker = yield* backends.circuitBreaker
-      const breaker = Option.orElse(localBreaker, () => poolBreaker)
-      if (Option.isSome(localBreaker)) {
-        yield* backends.attachCircuitBreaker(localBreaker.value)
-      }
-      const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
-      const storage: StorageMode = options.storage ?? "local"
+      const setup = yield* HostCommon.prepareHostSetup(options)
+      const runtime = yield* resolvePoolRuntime(options)
+      const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
 
-      if (
-        options.userdataBackend !== undefined &&
-        options.userdataBackend !== "shared" &&
-        !(yield* backends.has(options.userdataBackend))
-      ) {
-        return yield* Effect.die(
-          new ComfyConnection.InvalidOption({
-            option: "userdataBackend",
-            value: Formatter.format(options.userdataBackend),
-            expected: 'a registered BackendId or "shared"'
-          })
-        )
-      }
-
-      const cookieName = options.cookieName ?? ComfyHost.defaultCookieName
-      const cookieAuth = options.cookieAuth !== false
-      const protocol = options.protocol ?? "websocket"
-      const serialization = options.serialization ?? HostCommon.defaultSerialization(protocol)
-      const withAuth = HostCommon.withAuth(verifier.checkBearerOrCookie, cookieName)
-      const checkUserRpc = cookieAuth
-        ? (headers: Headers.Headers) => verifier.checkBearerOrCookie(headers, cookieName)
-        : verifier.checkBearer
-      const bearerToken = HostCommon.bearerTokenLayer(checkUserRpc)
       const handlers = yield* makeHandlers(backends, directory, reactivity, {
         storage,
-        userdataBackend: options.userdataBackend,
+        userdataBackend,
         router,
         breaker,
         hooks
       })
-
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(
-        Layer.provide([
-          Layer.succeed(ComfyHttp.KeepErrorBodies, false),
-          Layer.succeed(Prompts.KeepTracebacks, false),
-          Layer.succeed(Prompts.CallerGone, (cause) => HostCommon.callerGone(cause))
-        ])
+        Layer.provide(HostCommon.handlerSafetyLayers)
       )
 
       const clusterEnabled = options.cluster !== false
@@ -273,35 +200,34 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const adminVerifier = adminTokenOption !== undefined ? yield* makeVerifier(adminTokenOption) : undefined
       const checkAdminRpc =
         adminVerifier === undefined
-          ? checkUserRpc
-          : cookieAuth
-            ? (headers: Headers.Headers) => adminVerifier.checkBearerOrCookie(headers, cookieName)
+          ? setup.checkUserRpc
+          : setup.cookieAuth
+            ? (headers: Headers.Headers) => adminVerifier.checkBearerOrCookie(headers, setup.cookieName)
             : adminVerifier.checkBearer
-      // When a separate adminToken is configured, allow it as a superset for
-      // read-only /rpc procedures too so a single admin token can drive
-      // ClusterControl and `comfy backends` while regular tokens stay denied
-      // on ClusterAdminRpcs.
+      // Allow a separate adminToken on read-only /rpc procedures too so one
+      // admin token can drive ClusterControl and `comfy backends`.
       const rpcBearerToken =
         clusterEnabled && adminVerifier !== undefined
           ? HostCommon.bearerTokenLayer((headers) =>
-              Effect.flatMap(checkUserRpc(headers), (ok) => (ok ? Effect.succeed(true) : checkAdminRpc(headers)))
+              Effect.flatMap(setup.checkUserRpc(headers), (ok) => (ok ? Effect.succeed(true) : checkAdminRpc(headers)))
             )
-          : bearerToken
+          : setup.bearerToken
 
       const baseRpcLayers = Layer.mergeAll(
         handlersLayer,
-        HostGuards.layerRouting({ hasBackend: (id) => backends.has(id) }),
+        PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id) }),
+        setup.rateLimit,
         RpcGuards.layerHideDefects,
         rpcBearerToken,
-        serialization
+        setup.serialization
       )
 
       const rpc = clusterEnabled
         ? HostCommon.rpcRoute({
             group: MultiHostClusterRpcs,
             path: options.path ?? "/rpc",
-            protocol,
-            allowedOrigins
+            protocol: setup.protocol,
+            allowedOrigins: setup.allowedOrigins
           }).pipe(
             Layer.provide([
               baseRpcLayers,
@@ -314,21 +240,21 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         : HostCommon.rpcRoute({
             group: MultiHostRpcs,
             path: options.path ?? "/rpc",
-            protocol,
-            allowedOrigins
+            protocol: setup.protocol,
+            allowedOrigins: setup.allowedOrigins
           }).pipe(Layer.provide(baseRpcLayers))
 
       const images = HttpRouter.add(
         "GET",
         HostCommon.routePrefix(options.imagesPath ?? "/images", ":filename"),
-        withAuth(
+        setup.withAuth(
           Effect.fnUntraced(function* (request) {
             const parsed = yield* Effect.option(HttpRouter.schemaPathParams(HostCommon.ImagePathParams))
             if (Option.isNone(parsed)) {
               return HostCommon.textError("Missing filename", "BadRequest")
             }
             const explicitRaw = Option.orElse(HostCommon.queryParam(request, "backend"), () =>
-              Headers.get(request.headers, backendHeader)
+              Headers.get(request.headers, PoolRouting.backendHeader)
             )
             if (Option.isSome(explicitRaw)) {
               const decoded = decodeBackendId(explicitRaw.value)
@@ -367,37 +293,30 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                   })
                 : locateImage(backends, directory, ref.success, breaker)
 
-            return yield* HostCommon.respondImage(fetchBytes, ref.success.filename, (error) =>
-              Match.valueTags(error, {
-                UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
-                NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
-              })
-            )
+            return yield* HostCommon.respondImage(fetchBytes, ref.success.filename, (error) => mapPoolImageError(error))
           })
         )
       )
 
-      const livePreviews = HostCommon.previewsRoute(options.previewsPath, withAuth, (promptId) =>
+      const livePreviews = HostCommon.previewsRoute(options.previewsPath, setup.withAuth, (promptId) =>
         backends.preview(promptId)
       )
 
-      const health = options.healthEndpoints === false ? Layer.empty : layerHealthEndpoints(backends)
-
-      const sessionCredentials: ReadonlyArray<HostCommon.SessionCredential> = [
-        { token: options.token, checkBearer: verifier.checkBearer, checkRaw: verifier.checkRaw },
-        ...(adminTokenOption !== undefined && adminVerifier !== undefined
-          ? [{ token: adminTokenOption, checkBearer: adminVerifier.checkBearer, checkRaw: adminVerifier.checkRaw }]
-          : [])
-      ]
-      const session =
-        options.sessionPath === undefined
+      const health =
+        options.healthEndpoints === false
           ? Layer.empty
-          : HostCommon.sessionRoutes({
-              path: options.sessionPath,
-              cookieName,
-              allowedOrigins,
-              credentials: sessionCredentials
-            })
+          : HostCommon.layerHealthEndpoints(
+              Effect.map(backends.snapshots, (snaps) => ({
+                ready: Array.countBy(snaps, (snap) => isReadyBackend(snap)),
+                total: snaps.length
+              }))
+            )
+
+      const session = setup.sessionLayer(
+        adminTokenOption !== undefined && adminVerifier !== undefined
+          ? [{ token: adminTokenOption, checkBearer: adminVerifier.checkBearer, checkRaw: adminVerifier.checkRaw }]
+          : []
+      )
 
       const backendPrefix = options.backendRoutes === undefined ? "/backends" : options.backendRoutes
       if (backendPrefix === false) {
@@ -405,15 +324,15 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       }
 
       const random = yield* secureRandom
-      // Server-only random header name so a client on a pinned WebSocket or HTTP
-      // route cannot spoof or override the URL's backend via per-request RPC headers.
+      // Server-only random header name so a client on a pinned route cannot
+      // spoof or override the URL's backend via per-request RPC headers.
       const pinnedHeader = `x-comfy-pin-${yield* random.uuidV4()}`
 
       const pinnedRpc = HostCommon.rpcRoute({
         group: MultiHostRpcs,
         path: HostCommon.routePrefix(backendPrefix, ":backend/rpc"),
-        protocol,
-        allowedOrigins,
+        protocol: setup.protocol,
+        allowedOrigins: setup.allowedOrigins,
         transformRequest: Effect.fnUntraced(function* (request) {
           const params = yield* Effect.option(HttpRouter.schemaPathParams(BackendPathParam))
           const raw = Option.match(params, { onNone: () => "", onSome: (found) => found.backend })
@@ -422,17 +341,18 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       }).pipe(
         Layer.provide([
           handlersLayer,
-          HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
+          PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
+          setup.rateLimit,
           RpcGuards.layerHideDefects,
-          bearerToken,
-          serialization
+          setup.bearerToken,
+          setup.serialization
         ])
       )
 
       const pinnedImages = HttpRouter.add(
         "GET",
         HostCommon.routePrefix(backendPrefix, ":backend/images/:filename"),
-        withAuth(
+        setup.withAuth(
           Effect.fnUntraced(function* (request) {
             const parsed = yield* Effect.option(HttpRouter.schemaPathParams(BackendImagePathParams))
             if (Option.isNone(parsed)) {

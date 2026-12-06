@@ -107,7 +107,8 @@ packages/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
       graph/index.ts      "effect-comfy/graph": Graph and NodeCodegen
-      host/index.ts       "effect-comfy/host": multi-backend ComfyBackends, PromptDirectory, MultiHost, ClusterClient
+      pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting
+      host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       testing/index.ts    "effect-comfy/testing": FakeComfy and Samples
@@ -206,7 +207,8 @@ anything. The library now has seven entry points, chosen by what each one needs:
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                          |
 | `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                               |
 | `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                  |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `ComfyBackends`, `ComfyRouter`, `HostError`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`, `PromptDirectory`      | the client, `workflow`                      |
+| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                             | the client, `workflow`                      |
+| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                      | the client, `pool`, `workflow`              |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools` |
 | `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client, an `HttpServer`                 |
@@ -262,15 +264,22 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
   `packages/effect-comfy/src/cli/`, its test, `examples/src/09-your-own-cli.ts` and its test, and
   the `./cli` entry in `exports`.
-- **Multi-backend hosting (`effect-comfy/host`: `ClusterClient`, `ClusterRpcs`, `ComfyBackends`, `ComfyRouter`, `HostError`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`, `PromptDirectory`).**
+- **Multi-backend hosting (`effect-comfy/host`: `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`).**
   Delete `packages/effect-comfy/src/host/` and `packages/effect-comfy/test/host/`,
   `examples/src/11-multi-backend-host.ts` and its test, plus `apps/cli/src/commands/backends.ts`,
-  `apps/cli/src/internal/hostConfig.ts`, and `apps/cli/test/ServeMulti.test.ts`, then drop the
-  `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction and override
-  from `.oxlintrc.json`, the `HostSchema` line in `scripts/lint/plugin.test.ts`, the example's row
-  in `examples/README.md`, and the multi-backend flags/subcommand wiring in `apps/cli/src/Cli.ts`,
-  `apps/cli/src/commands/serve.ts`, and `apps/cli/src/internal/config.ts`. Single-backend
-  `ComfyHost` in root `effect-comfy` stays untouched.
+  `apps/cli/src/internal/hostConfig.ts`, and `apps/cli/test/ServeMulti.test.ts`,
+  then drop the `./host` entry from `packages/effect-comfy/package.json`, the `host/**` restriction
+  and override from `.oxlintrc.json`, the example's row in `examples/README.md`, and the
+  multi-backend host wiring in `apps/cli/src/Cli.ts` and `apps/cli/src/commands/serve.ts`.
+  In-process pooling (`effect-comfy/pool`) and single-backend `ComfyHost` stay untouched.
+- **In-process multi-backend pooling (`effect-comfy/pool`: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`).**
+  Remove `effect-comfy/host` above first, then delete `packages/effect-comfy/src/pool/` and
+  `packages/effect-comfy/test/pool/`, drop the `./pool` entry from
+  `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
+  `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
+  backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
+  `apps/cli/src/internal/config.ts`. Root `effect-comfy` stays untouched with zero references to
+  `pool` or `host`.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

@@ -138,8 +138,8 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/host/**", "**/cli/**", "**/mcp/**"],
-                "message": "The client does not depend on effect-comfy/graph, /host, /cli or /mcp."
+                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**"],
+                "message": "The client does not depend on effect-comfy/graph, /pool, /host, /cli or /mcp."
               }
             ]
           }
@@ -166,6 +166,7 @@
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
                   "**/cli/**",
+                  "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
                   "**/internal/erasedRpc.ts",
@@ -212,6 +213,7 @@
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
                   "**/cli/**",
+                  "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
                   "**/internal/erasedRpc.ts",
@@ -243,6 +245,46 @@
       }
     },
     {
+      "files": ["packages/effect-comfy/src/pool/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "effect/http",
+                "importNames": ["HttpRouter", "HttpServer", "HttpServerRequest", "HttpServerResponse"],
+                "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/host/**",
+                  "**/ComfyHost.ts",
+                  "**/internal/host.ts",
+                  "**/graph/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "effect/observability",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/pool sits above the client and workflow, with no HTTP/WS hosting, observability routes, or platform imports."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["packages/effect-comfy/src/host/**"],
       "rules": {
         "no-restricted-imports": [
@@ -259,7 +301,7 @@
               },
               {
                 "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
-                "message": "effect-comfy/host sits above the client and workflow, and stays platform-independent."
+                "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
               }
             ]
           }
@@ -282,8 +324,8 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/host/**"],
-                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/host."
+                "group": ["**/pool/**", "**/host/**"],
+                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/pool or effect-comfy/host."
               }
             ]
           }

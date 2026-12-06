@@ -21,7 +21,7 @@ import { type HttpClient, HttpRouter, HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
 import type { Socket } from "effect/socket"
 import { type ComfyConnection, ComfyHost } from "effect-comfy"
-import { HostSchema } from "effect-comfy/host"
+import { PoolSchema } from "effect-comfy/pool"
 import { adminToken, comfyBackends, hostToken, parseBackendEntries } from "../internal/config.ts"
 import {
   buildMultiHostLayer,
@@ -143,7 +143,7 @@ export const serve = <E, EN, RN>(options: {
         Flag.withDescription("Multi-backend router: least-loaded, p2c, round-robin, or consistent-hash"),
         Flag.optional
       ),
-      storage: Flag.Literals("storage", HostSchema.StorageMode.literals).pipe(
+      storage: Flag.Literals("storage", PoolSchema.StorageMode.literals).pipe(
         Flag.withDescription("Backend storage layout: local or shared"),
         Flag.optional
       ),
@@ -157,7 +157,9 @@ export const serve = <E, EN, RN>(options: {
         Flag.optional
       ),
       healthEndpoints: Flag.Boolean("health-endpoints").pipe(
-        Flag.withDescription("Mount unauthenticated /healthz and /readyz routes (default true)"),
+        Flag.withDescription(
+          "Mount unauthenticated /healthz and /readyz routes (default true in multi-backend, false in single-backend)"
+        ),
         Flag.optional
       ),
       backendRoutes: Flag.Boolean("backend-routes").pipe(
@@ -224,7 +226,6 @@ export const serve = <E, EN, RN>(options: {
           Option.as(storage, "--storage"),
           Option.as(userdataBackend, "--userdata-backend"),
           Option.as(circuitBreaker, "--circuit-breaker"),
-          Option.as(healthEndpoints, "--health-endpoints"),
           Option.as(backendRoutes, "--backend-routes"),
           Option.as(cluster, "--cluster"),
           Option.as(metrics, "--metrics"),
@@ -238,7 +239,15 @@ export const serve = <E, EN, RN>(options: {
         }
         return yield* Layer.launch(
           announce.pipe(
-            Layer.provide(HttpRouter.serve(ComfyHost.layer({ token: token.value }), { disableListenLog: true })),
+            Layer.provide(
+              HttpRouter.serve(
+                ComfyHost.layer({
+                  token: token.value,
+                  healthEndpoints: Option.getOrUndefined(healthEndpoints)
+                }),
+                { disableListenLog: true }
+              )
+            ),
             Layer.provide(options.connection),
             Layer.provide(options.server({ port, host: listen, maxPayload }))
           )
