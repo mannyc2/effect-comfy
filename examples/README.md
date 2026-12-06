@@ -21,6 +21,7 @@ time: each one introduces what the next ones take for granted.
 | [08-mcp-server](./src/08-mcp-server.ts)                                 | Give an AI agent ComfyUI as MCP tools: a chosen few procedures, and your saved workflows as tools that take their inputs by name.                  |
 | [09-your-own-cli](./src/09-your-own-cli.ts)                             | A command-line tool for your team: procedures as derived commands (with `--yes` on destructive ones) beside a command you write.                   |
 | [10-test-your-code](./src/10-test-your-code.ts)                         | Your own service on top of ComfyUI, mapping its failures to your error, and [its test](./test/10-test-your-code.test.ts) against `FakeComfy`.      |
+| [11-multi-backend-host](./src/11-multi-backend-host.ts)                 | Serve multiple ComfyUI GPUs behind one host with consistent-hash VRAM affinity, circuit breaking, Prometheus `/metrics`, and `ClusterControl`.     |
 
 ## Running them
 

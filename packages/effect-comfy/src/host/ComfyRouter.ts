@@ -4,8 +4,9 @@
  * `ComfyRouter` ranks eligible backends in preference order — the first entry
  * is the primary target and the rest are failover candidates for
  * `ExecutionPlan`. Configure strategy by providing a `Layer` (such as
- * `layerLeastLoaded`, `layerRoundRobin`, or `layerPinned`), never by string
- * flags in the library API.
+ * `layerLeastLoaded`, `layerRoundRobin`, `layerConsistentHash`,
+ * `layerCapabilityFilter`, or `layerPinned`), never by string flags in the
+ * library API.
  *
  * When no `ComfyRouter` layer is provided, `MultiHost` defaults to
  * `layerLeastLoaded()`.
@@ -16,18 +17,26 @@ import {
   Array,
   Context,
   Effect,
+  Formatter,
+  Hash,
   HashMap,
+  HashRing,
+  HashSet,
   Layer,
   Number as EffectNumber,
   Option,
   Order,
+  PrimaryKey,
   Random,
   String,
   TxRef
 } from "effect"
+import * as ComfyConnection from "../ComfyConnection.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
+import { ComfyBackends } from "./ComfyBackends.ts"
 import { NoAvailableBackend, NoBackendReason } from "./HostError.ts"
 import type { BackendId, BackendSnapshot } from "./HostSchema.ts"
+import { extractNodeClasses, extractWorkflowAffinity } from "./internal/affinity.ts"
 import { effectiveLoad, filterEligibleSnapshots, healthRank } from "./internal/eligibility.ts"
 
 /**
@@ -68,6 +77,50 @@ export interface LeastLoadedOptions {
    * Default: `false`.
    */
   readonly powerOfTwoChoices?: boolean | undefined
+}
+
+/**
+ * Options for `ComfyRouter.layerConsistentHash`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export interface ConsistentHashOptions {
+  /** Virtual points per unit weight on the `HashRing`. Must be a positive integer. Default: `128`. */
+  readonly baseWeight?: number | undefined
+  /**
+   * Bounded-loads spillover factor: if the primary ring candidate's load
+   * reaches `ceil(maxLoadFactor * (totalLoad + 1) * weight / totalWeight)`,
+   * the request spills over to the next ring candidate with headroom.
+   * Must be `>= 1` or `Infinity`. Default: `1.25`. Set to `Infinity` to
+   * disable load spillover.
+   */
+  readonly maxLoadFactor?: number | undefined
+  /**
+   * Custom affinity key extractor. Defaults to `request.affinityKey`, falling
+   * back to checkpoint/model loader inputs extracted from `request.workflow`.
+   */
+  readonly extractKey?: (request: RoutingRequest) => Option.Option<string>
+}
+
+/**
+ * Options for `ComfyRouter.layerCapabilityFilter`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export interface CapabilityFilterOptions<E = never, R = never> {
+  /**
+   * Inner routing layer used to rank the capability-compatible backends.
+   * Defaults to `layerLeastLoaded()`.
+   */
+  readonly base?: Layer.Layer<ComfyRouter, E, R> | undefined
+  /**
+   * Whether a backend whose `/object_info` capabilities have not yet been
+   * observed stays eligible (`"allow"`, default) or is excluded until probed
+   * (`"exclude"`).
+   */
+  readonly unknownBehavior?: "allow" | "exclude" | undefined
 }
 
 /**
@@ -300,3 +353,279 @@ export const layerPinned = (backendId: BackendId): Layer.Layer<ComfyRouter> =>
       }
     })
   )
+
+interface RingNode extends PrimaryKey.PrimaryKey {
+  readonly id: BackendId
+}
+
+const makeRingNode = (id: BackendId): RingNode => ({
+  id,
+  [PrimaryKey.symbol]() {
+    return id
+  }
+})
+
+interface CachedRing {
+  readonly signature: string
+  readonly ring: HashRing.HashRing<RingNode>
+}
+
+const bySnapshotId: Order.Order<BackendSnapshot> = Order.mapInput(String.Order, (snapshot) => snapshot.id)
+
+const ringSignature = (candidates: ReadonlyArray<BackendSnapshot>): string =>
+  Array.join(
+    Array.map(Array.sort(candidates, bySnapshotId), (snapshot) => `${snapshot.id}\0${snapshot.weight}`),
+    "\n"
+  )
+
+const buildHashRing = (candidates: ReadonlyArray<BackendSnapshot>, baseWeight: number): HashRing.HashRing<RingNode> => {
+  const ring = HashRing.make<RingNode>({ baseWeight })
+  for (const snapshot of Array.sort(candidates, bySnapshotId)) {
+    HashRing.add(ring, makeRingNode(snapshot.id), { weight: snapshot.weight })
+  }
+  return ring
+}
+
+const findStartIndex = (points: ReadonlyArray<readonly [number, string]>, hash: number): number => {
+  const len = points.length
+  let lo = 0
+  let hi = len - 1
+  while (lo <= hi) {
+    const mid = ((lo + hi) / 2) >>> 0
+    const entry = Array.get(points, mid)
+    if (Option.isSome(entry) && entry.value[0] >= hash) {
+      hi = mid - 1
+    } else {
+      lo = mid + 1
+    }
+  }
+  const a = lo === len ? len - 1 : lo
+  const b = lo - 1
+  if (b < 0) {
+    return a
+  }
+  const entryA = Array.get(points, a)
+  const entryB = Array.get(points, b)
+  if (Option.isNone(entryA) || Option.isNone(entryB)) {
+    return a
+  }
+  return Math.abs(entryA.value[0] - hash) <= Math.abs(entryB.value[0] - hash) ? a : b
+}
+
+const rawLoad = (snapshot: BackendSnapshot): number => snapshot.queueRunning + snapshot.queuePending + snapshot.inFlight
+
+const normalizeAffinityKey = (key: string): Option.Option<string> => {
+  const trimmed = String.trim(key)
+  return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed)
+}
+
+const resolveAffinityKey = (
+  request: RoutingRequest,
+  extractKey?: (request: RoutingRequest) => Option.Option<string>
+): Option.Option<string> => {
+  if (extractKey !== undefined) {
+    const custom = Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key))
+    if (Option.isSome(custom)) {
+      return custom
+    }
+  }
+  if (request.affinityKey !== undefined) {
+    const explicit = normalizeAffinityKey(request.affinityKey)
+    if (Option.isSome(explicit)) {
+      return explicit
+    }
+  }
+  return request.workflow === undefined ? Option.none() : extractWorkflowAffinity(request.workflow)
+}
+
+const rankConsistentHash = (
+  ring: HashRing.HashRing<RingNode>,
+  eligible: Array.NonEmptyReadonlyArray<BackendSnapshot>,
+  key: string,
+  maxLoadFactor: number
+): Array.NonEmptyReadonlyArray<BackendId> => {
+  const eligibleById = HashMap.fromIterable(Array.map(eligible, (snap) => [snap.id as string, snap] as const))
+  const points = ring.ring
+  const len = points.length
+  const ordered: Array<BackendSnapshot> = []
+  if (len > 0) {
+    let seen = HashSet.empty<BackendId>()
+    const start = findStartIndex(points, Hash.string(key))
+    for (let offset = 0; offset < len && ordered.length < eligible.length; offset++) {
+      const point = Array.get(points, (start + offset) % len)
+      if (Option.isNone(point)) {
+        continue
+      }
+      const snap = HashMap.get(eligibleById, point.value[1])
+      if (Option.isSome(snap) && !HashSet.has(seen, snap.value.id)) {
+        seen = HashSet.add(seen, snap.value.id)
+        ordered.push(snap.value)
+      }
+    }
+  }
+
+  if (!Array.isReadonlyArrayNonEmpty(ordered)) {
+    return [eligible[0].id]
+  }
+
+  if (!globalThis.Number.isFinite(maxLoadFactor) || ordered.length <= 1) {
+    return Array.map(ordered, (item) => item.id)
+  }
+
+  // Consistent hashing with bounded loads: spill over when a candidate's load
+  // reaches ceil(maxLoadFactor * (totalLoad + 1) * weight / totalWeight).
+  let totalLoad = 0
+  let totalWeight = 0
+  for (const snapshot of ordered) {
+    totalLoad += rawLoad(snapshot)
+    totalWeight += snapshot.weight
+  }
+  const underCap: Array<BackendId> = []
+  const overCap: Array<BackendId> = []
+  for (const snapshot of ordered) {
+    const limit = Math.max(1, Math.ceil((maxLoadFactor * (totalLoad + 1) * snapshot.weight) / totalWeight))
+    if (rawLoad(snapshot) < limit) {
+      underCap.push(snapshot.id)
+    } else {
+      overCap.push(snapshot.id)
+    }
+  }
+  const combined = [...underCap, ...overCap]
+  return Array.isReadonlyArrayNonEmpty(combined) ? combined : [ordered[0].id]
+}
+
+const invalidRouterOption = (option: string, input: unknown, expected: string) =>
+  Effect.die(new ComfyConnection.InvalidOption({ option, value: Formatter.format(input), expected }))
+
+/**
+ * Consistent-hashing router with bounded loads (`effect/HashRing` +
+ * `effect/PrimaryKey`) for VRAM checkpoint/model locality.
+ *
+ * Caches the `HashRing` across requests as long as pool membership and weights
+ * stay unchanged, walking virtual points clockwise without mutating or
+ * rebuilding the ring per request. Routes workflows using the same
+ * checkpoint/UNET/LoRA (or explicit `x-comfy-affinity` header) to the same
+ * warm GPU while automatically spilling over to the next ring neighbor when
+ * that GPU's load exceeds `maxLoadFactor`. Requests with no affinity key fall
+ * back to least-loaded ranking.
+ *
+ * Dies with `ComfyConnection.InvalidOption` when `baseWeight` is not a
+ * positive integer or `maxLoadFactor` is neither `Infinity` nor a finite
+ * number `>= 1`.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Layer<ComfyRouter> =>
+  Layer.effect(
+    ComfyRouter,
+    Effect.gen(function* () {
+      const baseWeight = options?.baseWeight ?? 128
+      if (!globalThis.Number.isInteger(baseWeight) || baseWeight <= 0) {
+        return yield* invalidRouterOption("baseWeight", baseWeight, "a positive integer")
+      }
+      const maxLoadFactor = options?.maxLoadFactor ?? 1.25
+      if (
+        maxLoadFactor !== globalThis.Number.POSITIVE_INFINITY &&
+        (!globalThis.Number.isFinite(maxLoadFactor) || maxLoadFactor < 1)
+      ) {
+        return yield* invalidRouterOption("maxLoadFactor", maxLoadFactor, "a finite number >= 1 or Infinity")
+      }
+      const extractKey = options?.extractKey
+      const cacheRef = yield* TxRef.make<Option.Option<CachedRing>>(Option.none())
+
+      const getOrBuildRing = (candidates: ReadonlyArray<BackendSnapshot>): Effect.Effect<HashRing.HashRing<RingNode>> =>
+        Effect.tx(
+          Effect.gen(function* () {
+            const sig = ringSignature(candidates)
+            const cached = yield* TxRef.get(cacheRef)
+            if (Option.isSome(cached) && cached.value.signature === sig) {
+              return cached.value.ring
+            }
+            const ring = buildHashRing(candidates, baseWeight)
+            yield* TxRef.set(cacheRef, Option.some({ signature: sig, ring }))
+            return ring
+          })
+        )
+
+      return ComfyRouter.of({
+        route: (request, candidates) =>
+          Effect.flatMap(filterEligible(request, candidates), (eligible) => {
+            const key = resolveAffinityKey(request, extractKey)
+            return Option.match(key, {
+              onNone: () => rankLeastLoaded(eligible, false),
+              onSome: (affinity) =>
+                Effect.map(getOrBuildRing(candidates), (ring) =>
+                  rankConsistentHash(ring, eligible, affinity, maxLoadFactor)
+                )
+            })
+          })
+      })
+    })
+  )
+
+/**
+ * Higher-order router layer that filters candidate backends by their cached
+ * ComfyUI `/object_info` node classes (`ComfyBackends.capabilities`) before
+ * delegating ranking to `options.base` (default: `layerLeastLoaded()`).
+ *
+ * Fails with `NoAvailableBackend(NoMatchingCapabilities({ missingNodeClasses }))`
+ * when no eligible backend supports every `class_type` required by the request.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerCapabilityFilter = <E = never, R = never>(
+  options?: CapabilityFilterOptions<E, R>
+): Layer.Layer<ComfyRouter, E, ComfyBackends | R> => {
+  const baseLayer: Layer.Layer<ComfyRouter, E, R> = options?.base ?? layerLeastLoaded()
+  const unknownBehavior = options?.unknownBehavior ?? "allow"
+  return Layer.effect(
+    ComfyRouter,
+    Effect.gen(function* () {
+      const backends = yield* ComfyBackends
+      const inner = yield* ComfyRouter
+      return ComfyRouter.of({
+        route: (request, candidates) =>
+          Effect.gen(function* () {
+            const required =
+              request.requiredNodeClasses ??
+              (request.workflow === undefined ? [] : extractNodeClasses(request.workflow))
+            if (!Array.isReadonlyArrayNonEmpty(required)) {
+              return yield* inner.route(request, candidates)
+            }
+            const eligible = yield* filterEligible(request, candidates)
+            const capsMap = yield* backends.capabilities
+            const compatible = Array.filter(eligible, (snapshot) =>
+              Option.match(HashMap.get(capsMap, snapshot.id), {
+                onNone: () => unknownBehavior === "allow",
+                onSome: (supported) => Array.every(required, (cls) => HashSet.has(supported, cls))
+              })
+            )
+            if (Array.isReadonlyArrayNonEmpty(compatible)) {
+              return yield* inner.route(request, compatible)
+            }
+            // Prefer reporting classes absent on every known backend; if
+            // capabilities are split across backends, report only the classes
+            // missing on at least one known backend (never blaming universally
+            // supported nodes like KSampler).
+            const knownCaps = Array.getSomes(Array.map(eligible, (snapshot) => HashMap.get(capsMap, snapshot.id)))
+            const missingEverywhere = Array.filter(required, (cls) =>
+              Array.every(knownCaps, (supported) => !HashSet.has(supported, cls))
+            )
+            const missingOnSome = Array.filter(required, (cls) =>
+              Array.some(knownCaps, (supported) => !HashSet.has(supported, cls))
+            )
+            const reported = Array.isReadonlyArrayNonEmpty(missingEverywhere)
+              ? missingEverywhere
+              : Array.isReadonlyArrayNonEmpty(missingOnSome)
+                ? missingOnSome
+                : required
+            return yield* new NoAvailableBackend({
+              reason: NoBackendReason.cases.NoMatchingCapabilities.make({ missingNodeClasses: reported })
+            })
+          })
+      })
+    })
+  ).pipe(Layer.provide(baseLayer))
+}

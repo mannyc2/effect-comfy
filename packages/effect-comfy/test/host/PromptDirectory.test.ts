@@ -1,5 +1,7 @@
+import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Context, DateTime, Effect, Exit, Layer, Option, Ref } from "effect"
+import { Array, Cause, Context, DateTime, Effect, Exit, FileSystem, Layer, Option, Ref, Scope, String } from "effect"
+import { KeyValueStore } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfySchema } from "../../src/index.ts"
 import { HostSchema, PromptDirectory } from "../../src/host/index.ts"
@@ -89,6 +91,16 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
       assert.isTrue(Option.isSome(yield* directory.get(promptId)))
       yield* directory.evict(promptId, gpu0)
       assert.isTrue(Option.isNone(yield* directory.get(promptId)))
+
+      // set populates recordedAt automatically when omitted.
+      yield* directory.set(promptId, { backendId: gpu1, uncertain: false })
+      const defaulted = yield* directory.get(promptId)
+      assert.isTrue(Option.isSome(defaulted))
+      if (Option.isSome(defaulted)) {
+        assert.strictEqual(defaulted.value.backendId, gpu1)
+        assert.isFalse(defaulted.value.uncertain)
+        assert.isTrue(DateTime.isDateTime(defaulted.value.recordedAt))
+      }
     }).pipe(Effect.scoped)
   )
 
@@ -136,5 +148,166 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
       assert.deepStrictEqual(yield* directory.locateArtifact(inputRef), Option.some(gpu0))
       assert.deepStrictEqual(yield* directory.locateArtifact(outputRef), Option.some(gpu1))
     }).pipe(Effect.scoped)
+  )
+})
+
+layer(NodeServices.layer)("PromptDirectory.layerKeyValueStore", (it) => {
+  it.effect("persists prompt and artifact ownership across restarts on filesystem KeyValueStore", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const kvsLayer = KeyValueStore.layerFileSystem(dir)
+      const promptId = yield* ComfySchema.randomPromptId
+      const reservedId = yield* ComfySchema.randomPromptId
+      const releasedId = yield* ComfySchema.randomPromptId
+      const artifactRef: ComfySchema.ImageRef = { filename: "render 01.png", subfolder: "sub/dir", type: "output" }
+
+      // Boot #1: record confirmed prompt, STM-reserved prompt, released prompt, and artifact.
+      const scope1 = yield* Scope.make()
+      const ctx1 = yield* Scope.provide(
+        Layer.build(PromptDirectory.layerKeyValueStore({ ttl: "1 hour" }).pipe(Layer.provide(kvsLayer))),
+        scope1
+      )
+      const dir1 = Context.get(ctx1, PromptDirectory.PromptDirectory)
+      const now = yield* DateTime.now
+      yield* dir1.set(promptId, { backendId: gpu0, uncertain: false, recordedAt: now })
+      yield* dir1.getOrReserve(reservedId, Effect.succeed(gpu1))
+      yield* dir1.getOrReserve(releasedId, Effect.succeed(gpu0))
+      yield* dir1.release(releasedId, gpu0)
+      yield* dir1.recordArtifact(artifactRef, gpu1)
+      // Closing scope1 flushes every queued STM write to disk.
+      yield* Scope.close(scope1, Exit.void)
+
+      // Boot #2: fresh PromptDirectory hydrated from the same directory remembers everything!
+      const ctx2 = yield* Layer.build(
+        PromptDirectory.layerKeyValueStore({ ttl: "1 hour" }).pipe(Layer.provide(kvsLayer))
+      )
+      const dir2 = Context.get(ctx2, PromptDirectory.PromptDirectory)
+
+      const loaded = yield* dir2.get(promptId)
+      assert.isTrue(Option.isSome(loaded))
+      assert.strictEqual(Option.getOrThrow(loaded).backendId, gpu0)
+      assert.isFalse(Option.getOrThrow(loaded).uncertain)
+
+      const loadedReserved = yield* dir2.get(reservedId)
+      assert.isTrue(Option.isSome(loadedReserved))
+      assert.strictEqual(Option.getOrThrow(loadedReserved).backendId, gpu1)
+
+      assert.isTrue(Option.isNone(yield* dir2.get(releasedId)))
+      assert.deepStrictEqual(yield* dir2.locateArtifact(artifactRef), Option.some(gpu1))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("prunes expired entries on restart and never persists rolled-back STM transactions", () =>
+    Effect.gen(function* () {
+      const kvsCtx = yield* Layer.build(KeyValueStore.layerMemory)
+      const sharedKvs = Layer.succeed(KeyValueStore.KeyValueStore, Context.get(kvsCtx, KeyValueStore.KeyValueStore))
+      const rolledBackId = yield* ComfySchema.randomPromptId
+      const expiringId = yield* ComfySchema.randomPromptId
+
+      const scope1 = yield* Scope.make()
+      const ctx1 = yield* Scope.provide(
+        Layer.build(PromptDirectory.layerKeyValueStore({ ttl: "10 seconds" }).pipe(Layer.provide(sharedKvs))),
+        scope1
+      )
+      const dir1 = Context.get(ctx1, PromptDirectory.PromptDirectory)
+
+      // Failing STM transaction rolls back both TxHashMap and TxQueue!
+      const aborted = yield* Effect.flip(
+        Effect.tx(
+          Effect.gen(function* () {
+            yield* dir1.getOrReserve(rolledBackId, Effect.succeed(gpu0))
+            return yield* Effect.fail("rollback" as const)
+          })
+        )
+      )
+      assert.strictEqual(aborted, "rollback")
+
+      yield* dir1.getOrReserve(expiringId, Effect.succeed(gpu1))
+      yield* Scope.close(scope1, Exit.void)
+
+      // Advance TestClock past TTL before rebooting.
+      yield* TestClock.adjust("15 seconds")
+      const ctx2 = yield* Layer.build(
+        PromptDirectory.layerKeyValueStore({ ttl: "10 seconds" }).pipe(Layer.provide(sharedKvs))
+      )
+      const dir2 = Context.get(ctx2, PromptDirectory.PromptDirectory)
+      assert.isTrue(Option.isNone(yield* dir2.get(rolledBackId)))
+      assert.isTrue(Option.isNone(yield* dir2.get(expiringId)))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "deletes evicted & explicitly evicted entries from KVS, avoids case/length collisions, and hydrates newest on cap",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const dir = yield* fs.makeTempDirectoryScoped()
+        const kvsLayer = KeyValueStore.layerFileSystem(dir)
+
+        // Boot #1: write 3 prompts with capacity 2 so p1 is evicted, and evict p2 explicitly;
+        // also store case-differing & >255-byte artifact names on filesystem KVS.
+        const scope1 = yield* Scope.make()
+        const ctx1 = yield* Scope.provide(
+          Layer.build(PromptDirectory.layerKeyValueStore({ capacity: 2, ttl: "1 hour" }).pipe(Layer.provide(kvsLayer))),
+          scope1
+        )
+        const dir1 = Context.get(ctx1, PromptDirectory.PromptDirectory)
+        const p1 = ComfySchema.PromptId.make("prompt-AbC")
+        const p2 = ComfySchema.PromptId.make("prompt-abc")
+        const p3 = ComfySchema.PromptId.make("prompt-3")
+        const now = yield* DateTime.now
+
+        yield* dir1.set(p1, { backendId: gpu0, uncertain: false, recordedAt: now })
+        yield* dir1.set(p2, { backendId: gpu1, uncertain: false, recordedAt: now })
+        // p3 evicts p1 from memory AND queues RemovePrompt for p1 in KVS.
+        yield* dir1.set(p3, { backendId: gpu0, uncertain: false, recordedAt: now })
+        // Explicit evict removes p2 from memory AND queues RemovePrompt for p2 in KVS.
+        yield* dir1.evict(p2, gpu1)
+
+        // Case-colliding and >255-byte artifact keys both persist distinctly without ENAMETOOLONG.
+        const upperRef: ComfySchema.ImageRef = { filename: "FrameA.png", subfolder: "", type: "output" }
+        const lowerRef: ComfySchema.ImageRef = { filename: "framea.png", subfolder: "", type: "output" }
+        const longRef: ComfySchema.ImageRef = {
+          filename: `${String.repeat("x", 300)}.png`,
+          subfolder: "nested/dir",
+          type: "output"
+        }
+        yield* dir1.recordArtifact(upperRef, gpu0)
+        yield* dir1.recordArtifact(lowerRef, gpu1)
+        yield* dir1.recordArtifact(longRef, gpu0)
+
+        yield* Scope.close(scope1, Exit.void)
+
+        // Boot #2 with larger capacity proves p1 & p2 were actually removed on disk, not resurrected!
+        const scope2 = yield* Scope.make()
+        const ctx2 = yield* Scope.provide(
+          Layer.build(
+            PromptDirectory.layerKeyValueStore({ capacity: 10, ttl: "1 hour" }).pipe(Layer.provide(kvsLayer))
+          ),
+          scope2
+        )
+        const dir2 = Context.get(ctx2, PromptDirectory.PromptDirectory)
+        assert.isTrue(Option.isNone(yield* dir2.get(p1)))
+        assert.isTrue(Option.isNone(yield* dir2.get(p2)))
+        assert.strictEqual(Option.getOrThrow(yield* dir2.get(p3)).backendId, gpu0)
+        assert.deepStrictEqual(yield* dir2.locateArtifact(upperRef), Option.some(gpu0))
+        assert.deepStrictEqual(yield* dir2.locateArtifact(lowerRef), Option.some(gpu1))
+        assert.deepStrictEqual(yield* dir2.locateArtifact(longRef), Option.some(gpu0))
+
+        // Add a newer prompt p4 after advancing TestClock so p4 expires AFTER p3.
+        yield* TestClock.adjust("5 seconds")
+        const p4 = ComfySchema.PromptId.make("prompt-4")
+        yield* dir2.set(p4, { backendId: gpu1, uncertain: false, recordedAt: yield* DateTime.now })
+        yield* Scope.close(scope2, Exit.void)
+
+        // Boot #3 with capacity: 1 hydrates deterministically by expiry, keeping the newest entry (p4) and pruning p3.
+        const ctx3 = yield* Layer.build(
+          PromptDirectory.layerKeyValueStore({ capacity: 1, ttl: "1 hour" }).pipe(Layer.provide(kvsLayer))
+        )
+        const dir3 = Context.get(ctx3, PromptDirectory.PromptDirectory)
+        assert.isTrue(Option.isNone(yield* dir3.get(p3)))
+        assert.strictEqual(Option.getOrThrow(yield* dir3.get(p4)).backendId, gpu1)
+      }).pipe(Effect.scoped)
   )
 })

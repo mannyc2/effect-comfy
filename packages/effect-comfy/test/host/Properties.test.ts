@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array, Context, Effect, HashMap, Layer, Option, Record, Schema, String } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfySchema } from "../../src/index.ts"
-import { ComfyBackends, HostSchema, PromptDirectory } from "../../src/host/index.ts"
+import { ComfyBackends, ComfyRouter, HostSchema, PromptDirectory } from "../../src/host/index.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -32,7 +32,7 @@ describe("effect-comfy/host properties", () => {
   })
 
   it.effect.prop(
-    "composed reserveWith + getOrReserve assigns every promptId to at most one backend and never leaks inFlight slots",
+    "composed reserveWithPlan + getOrReserve assigns every promptId to at most one backend and never leaks inFlight slots",
     { backendCount: BackendCount, batch: DispatchBatch },
     ({ backendCount, batch }) =>
       Effect.gen(function* () {
@@ -44,8 +44,10 @@ describe("effect-comfy/host properties", () => {
           )
         )
         const poolCtx = yield* Layer.build(ComfyBackends.layer(specs).pipe(Layer.provide(PlatformLayer)))
+        const routerCtx = yield* Layer.build(ComfyRouter.layerLeastLoaded())
         const dirCtx = yield* Layer.build(PromptDirectory.layerMemory())
         const backends = Context.get(poolCtx, ComfyBackends.ComfyBackends)
+        const router = Context.get(routerCtx, ComfyRouter.ComfyRouter)
         const directory = Context.get(dirCtx, PromptDirectory.PromptDirectory)
 
         const promptIds = Array.map(Array.range(0, 4), (i) => ComfySchema.PromptId.make(`prompt-${i}`))
@@ -56,7 +58,15 @@ describe("effect-comfy/host properties", () => {
             (slot) => {
               const promptId = Option.getOrElse(Array.get(promptIds, slot), () => promptIds[0])
               return backends
-                .reserveWith((select) => directory.getOrReserve(promptId, select()))
+                .reserveWithPlan((plan) =>
+                  directory.getOrReserve(
+                    promptId,
+                    Effect.map(
+                      plan((all) => router.route({ procedure: "QueuePrompt", kind: "write" }, all)),
+                      (ranked) => ranked[0]
+                    )
+                  )
+                )
                 .pipe(Effect.map((res) => ({ promptId, ...res })))
             },
             { concurrency: 8 }

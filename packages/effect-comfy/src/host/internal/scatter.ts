@@ -2,9 +2,9 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, DateTime, Effect, HashMap, HashSet, Option, Result } from "effect"
+import { Array, Effect, HashMap, HashSet, Option, Result, Schema } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import type { ComfyRequestError } from "../../ComfyError.ts"
+import { ComfyRequestError } from "../../ComfyError.ts"
 import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../ComfySchema.ts"
 import { isNotFound } from "../../internal/http.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
@@ -70,16 +70,15 @@ export const withCircuitBackend = <A>(
     Effect.catchTag("UnknownBackend", () => Effect.succeedNone)
   )
 
+const isComfyRequestError = Schema.is(ComfyRequestError)
+
 const toScatterFailure = (error: ProbeError): ComfyRequestError | NoAvailableBackend =>
   isCircuitBreakerError(error) ? circuitErrorToNoAvailableBackend(error) : error
 
 const firstScatterFailure = (errors: Array.NonEmptyReadonlyArray<ProbeError>): ComfyRequestError | NoAvailableBackend =>
-  Option.match(
-    Array.findFirst(errors, (error) => !isCircuitBreakerError(error)),
-    {
-      onSome: (requestError) => toScatterFailure(requestError),
-      onNone: () => toScatterFailure(errors[0])
-    }
+  Option.getOrElse(
+    Array.findFirst(errors, (error) => isComfyRequestError(error)),
+    () => toScatterFailure(errors[0])
   )
 
 /** Records every output `ImageRef` of `entries` under `backendId` in `directory`. */
@@ -116,7 +115,7 @@ export const locatePrompt = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
   promptId: PromptId,
-  breaker: MaybeBreaker = Option.none()
+  breaker: MaybeBreaker
 ): Effect.fn.Return<Option.Option<BackendId>, ComfyRequestError | NoAvailableBackend> {
   const cached = yield* directory.get(promptId)
   if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
@@ -138,7 +137,9 @@ export const locatePrompt = Effect.fnUntraced(function* (
             return Option.some({ id, history: Array.empty<HistoryEntry>() })
           }
           const history = yield* handle.procedures.GetHistory({ promptId })
-          return Array.isReadonlyArrayNonEmpty(history) ? Option.some({ id, history }) : Option.none()
+          return Array.isReadonlyArrayNonEmpty(history)
+            ? Option.some<{ readonly id: BackendId; readonly history: ReadonlyArray<HistoryEntry> }>({ id, history })
+            : Option.none()
         })
       ).pipe(Effect.result),
     { concurrency: SCATTER_CONCURRENCY }
@@ -146,10 +147,9 @@ export const locatePrompt = Effect.fnUntraced(function* (
 
   const [successes, errors] = Array.separate(probes)
   const answered = Array.getSomes(successes)
-  const found = Array.findFirst(Array.getSomes(answered), () => true)
+  const found = Array.findFirst(answered, (item) => item)
   if (Option.isSome(found)) {
-    const recordedAt = yield* DateTime.now
-    yield* directory.set(promptId, { backendId: found.value.id, uncertain: false, recordedAt })
+    yield* directory.set(promptId, { backendId: found.value.id, uncertain: false })
     yield* recordOutputs(directory, found.value.id, found.value.history)
     return Option.some(found.value.id)
   }
@@ -168,7 +168,7 @@ export const locateHistoryWithBackend = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
   promptId: PromptId,
-  breaker: MaybeBreaker = Option.none()
+  breaker: MaybeBreaker
 ): Effect.fn.Return<
   Option.Option<{ readonly backendId: BackendId; readonly entries: ReadonlyArray<HistoryEntry> }>,
   ComfyRequestError | NoAvailableBackend
@@ -219,8 +219,7 @@ export const locateHistoryWithBackend = Effect.fnUntraced(function* (
   const answered = Array.getSomes(successes)
   const hit = Array.findFirst(answered, (item) => Array.isReadonlyArrayNonEmpty(item.entries))
   if (Option.isSome(hit)) {
-    const recordedAt = yield* DateTime.now
-    yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false, recordedAt })
+    yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false })
     yield* recordOutputs(directory, hit.value.id, hit.value.entries)
     return Option.some({ backendId: hit.value.id, entries: hit.value.entries })
   }
@@ -240,7 +239,7 @@ export const locateHistory = (
   backends: BackendsService,
   directory: DirectoryService,
   promptId: PromptId,
-  breaker: MaybeBreaker = Option.none()
+  breaker: MaybeBreaker
 ): Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError | NoAvailableBackend> =>
   Effect.map(locateHistoryWithBackend(backends, directory, promptId, breaker), (found) =>
     Option.match(found, {
@@ -258,7 +257,7 @@ export const locateImage = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
   ref: ImageRef,
-  breaker: MaybeBreaker = Option.none()
+  breaker: MaybeBreaker
 ): Effect.fn.Return<Uint8Array, ComfyRequestError | NoAvailableBackend> {
   const cached = yield* directory.locateArtifact(ref)
   let triedCached: Option.Option<BackendId> = Option.none()
@@ -294,7 +293,7 @@ export const locateImage = Effect.fnUntraced(function* (
   )
 
   const [successes, errors] = Array.separate(probes)
-  const hit = Array.findFirst(Array.getSomes(successes), () => true)
+  const hit = Array.findFirst(successes, (item) => item)
   if (Option.isSome(hit)) {
     yield* directory.recordArtifact(ref, hit.value.id)
     return hit.value.bytes
@@ -325,7 +324,7 @@ export const locateImage = Effect.fnUntraced(function* (
 export const fanOutRead = Effect.fnUntraced(function* <A>(
   backends: BackendsService,
   run: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>,
-  breaker: MaybeBreaker = Option.none()
+  breaker: MaybeBreaker
 ): Effect.fn.Return<
   ReadonlyArray<{ readonly id: BackendId; readonly value: A }>,
   ComfyRequestError | NoAvailableBackend
@@ -364,7 +363,7 @@ export const scatterByPromptIds = Effect.fnUntraced(function* (
   directory: DirectoryService,
   promptIds: ReadonlyArray<PromptId>,
   run: (handle: BackendHandle, ids: ReadonlyArray<PromptId>) => Effect.Effect<void, ComfyRequestError>,
-  breaker: MaybeBreaker = Option.none()
+  breaker: MaybeBreaker
 ): Effect.fn.Return<void, ComfyRequestError | NoAvailableBackend> {
   if (!Array.isReadonlyArrayNonEmpty(promptIds)) {
     return undefined
@@ -397,10 +396,6 @@ export const scatterByPromptIds = Effect.fnUntraced(function* (
   }
 
   const targets = Array.fromIterable(HashMap.entries(plan))
-  if (!Array.isReadonlyArrayNonEmpty(targets)) {
-    return undefined
-  }
-
   const results = yield* Effect.forEach(
     targets,
     ([id, ids]) =>

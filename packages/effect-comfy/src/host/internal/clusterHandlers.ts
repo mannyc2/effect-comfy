@@ -2,7 +2,7 @@
  * Handlers for `ClusterRpcs` (read-only cluster telemetry) and
  * `ClusterAdminRpcs` (drain, undrain, reset circuit) mounted on `MultiHost`.
  */
-import { Array, DateTime, Effect, HashMap, Match, Option, Record, Ref, Result, Schema, Stream, String } from "effect"
+import { Array, DateTime, Effect, HashMap, Match, Option, Order, Record, Result, Schema, Stream, String } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
@@ -24,7 +24,7 @@ import {
 } from "../HostSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { executeWithCircuit, isCircuitBreakerError } from "./circuit.ts"
-import { mergeHistoryFair, recordStreamDrop, recordStreamError, type StreamHealth } from "./dispatch.ts"
+import { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams } from "./dispatch.ts"
 import {
   fanOutRead,
   locateHistoryWithBackend,
@@ -56,13 +56,12 @@ const toClusterRequestError = (error: ProbeError): ComfyRequestError =>
   isCircuitBreakerError(error) ? ComfyHttp.unreachable() : error
 
 const firstClusterRequestError = (errors: Array.NonEmptyReadonlyArray<ProbeError>): ComfyRequestError =>
-  Option.match(
-    Array.findFirst(errors, (error) => !isCircuitBreakerError(error)),
-    {
-      onSome: (err) => toClusterRequestError(err),
-      onNone: () => ComfyHttp.unreachable()
-    }
+  Option.getOrElse(
+    Array.findFirst(errors, (error) => isComfyRequestError(error)),
+    () => ComfyHttp.unreachable()
   )
+
+const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
 
 const queueToClusterEntries = (backendId: BackendId, queue: Queue): ReadonlyArray<ClusterQueueEntry> => [
   ...Array.map(queue.running, (entry): ClusterQueueEntry => ({
@@ -79,15 +78,10 @@ const queueToClusterEntries = (backendId: BackendId, queue: Queue): ReadonlyArra
   }))
 ]
 
-const flattenClusterQueues = (map: HashMap.HashMap<BackendId, Queue>): ReadonlyArray<ClusterQueueEntry> => {
-  const sortedIds = Array.sort(Array.fromIterable(HashMap.keys(map)), String.Order)
-  return Array.flatMap(sortedIds, (id) =>
-    Option.match(HashMap.get(map, id), {
-      onNone: () => Array.empty<ClusterQueueEntry>(),
-      onSome: (queue) => queueToClusterEntries(id, queue)
-    })
+const flattenClusterQueues = (map: HashMap.HashMap<BackendId, Queue>): ReadonlyArray<ClusterQueueEntry> =>
+  Array.flatMap(Array.sort(Array.fromIterable(HashMap.entries(map)), byBackendIdEntry), ([id, queue]) =>
+    queueToClusterEntries(id, queue)
   )
-}
 
 const findPromptPlaceOnBackend = (
   backends: ComfyBackends["Service"],
@@ -178,44 +172,11 @@ export const makeClusterHandlers = (
           if (!Array.isReadonlyArrayNonEmpty(ids)) {
             return Stream.make(Array.empty<ClusterQueueEntry>())
           }
-          const latest = yield* Ref.make(HashMap.empty<BackendId, Queue>())
-          const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
-          const streams = Array.map(ids, (id) =>
-            Stream.unwrap(
-              backends.get(id).pipe(
-                Effect.map((handle) =>
-                  handle.procedures.QueueStatus(undefined).pipe(
-                    Stream.mapEffect((queue) =>
-                      Effect.andThen(
-                        backends.reportQueue(id, queue.running.length, queue.pending.length),
-                        Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
-                          Effect.map((map) => flattenClusterQueues(map))
-                        )
-                      )
-                    ),
-                    Stream.catchTag("ComfyRequestError", (error) =>
-                      Stream.unwrap(
-                        Effect.gen(function* () {
-                          const hadEntry = yield* Ref.modify(latest, (map) => [
-                            HashMap.has(map, id),
-                            HashMap.remove(map, id)
-                          ])
-                          const terminal = yield* recordStreamError(healthRef, error)
-                          if (Option.isSome(terminal)) {
-                            return Stream.fail(terminal.value)
-                          }
-                          return hadEntry ? Stream.make(flattenClusterQueues(yield* Ref.get(latest))) : Stream.empty
-                        })
-                      )
-                    )
-                  )
-                ),
-                Effect.catchTag("UnknownBackend", () => Effect.succeed(recordStreamDrop(healthRef)))
-              )
-            )
-          )
-          return Stream.mergeAll(streams, { concurrency: streams.length }).pipe(
-            Stream.changesWith((a, b) => sameClusterQueue(a, b))
+          return mergeQueueStatusStreams(
+            backends,
+            ids,
+            (map) => flattenClusterQueues(map),
+            (a, b) => sameClusterQueue(a, b)
           )
         })
       ),
@@ -293,8 +254,7 @@ export const makeClusterHandlers = (
             cachedAnswered = true
             const match = probe.success.value
             if (Option.isSome(match)) {
-              const recordedAt = yield* DateTime.now
-              yield* directory.set(promptId, { backendId: cachedId, uncertain: false, recordedAt })
+              yield* directory.set(promptId, { backendId: cachedId, uncertain: false })
               if (Array.isReadonlyArrayNonEmpty(match.value.history)) {
                 yield* recordOutputs(directory, cachedId, match.value.history)
               }
@@ -320,10 +280,9 @@ export const makeClusterHandlers = (
 
         const [successes, errors] = Array.separate(probes)
         const answered = Array.getSomes(successes)
-        const hit = Array.findFirst(Array.getSomes(answered), () => true)
+        const hit = Array.findFirst(answered, (item) => item)
         if (Option.isSome(hit)) {
-          const recordedAt = yield* DateTime.now
-          yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false, recordedAt })
+          yield* directory.set(promptId, { backendId: hit.value.id, uncertain: false })
           if (Array.isReadonlyArrayNonEmpty(hit.value.history)) {
             yield* recordOutputs(directory, hit.value.id, hit.value.history)
           }
@@ -382,27 +341,7 @@ export const makeClusterHandlers = (
           if (!Array.isReadonlyArrayNonEmpty(ids)) {
             return Stream.empty
           }
-          const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
-          const streams = Array.map(ids, (id) =>
-            Stream.unwrap(
-              backends.get(id).pipe(
-                Effect.map((handle) =>
-                  handle.procedures.Events(payload).pipe(
-                    Stream.map((event): ClusterEvent => ({ backendId: id, event })),
-                    Stream.catchTag("ComfyRequestError", (error) =>
-                      Stream.unwrap(
-                        Effect.map(recordStreamError(healthRef, error), (terminal) =>
-                          Option.isSome(terminal) ? Stream.fail(terminal.value) : Stream.empty
-                        )
-                      )
-                    )
-                  )
-                ),
-                Effect.catchTag("UnknownBackend", () => Effect.succeed(recordStreamDrop(healthRef)))
-              )
-            )
-          )
-          return Stream.mergeAll(streams, { concurrency: streams.length })
+          return mergeEventStreams(backends, ids, payload, (backendId, event): ClusterEvent => ({ backendId, event }))
         })
       ),
 

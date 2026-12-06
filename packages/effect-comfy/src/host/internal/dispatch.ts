@@ -25,6 +25,7 @@ import type { CircuitBreaker } from "effect/persistence"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
 import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
+import type { ServerEvent } from "../../ComfyEvents.ts"
 import type * as ComfyRpcs from "../../ComfyRpcs.ts"
 import { ReactivityKeys } from "../../ComfyRpcs.ts"
 import {
@@ -44,24 +45,25 @@ import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import type { ComfyRouter, RoutingRequest } from "../ComfyRouter.ts"
 import { BackendRequired, NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../HostError.ts"
 import { RoutingContext, type RoutingMetadata } from "../HostGuards.ts"
-import { type HostHooks, runHook } from "../HostObservability.ts"
 import type { BackendId, StorageMode } from "../HostSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
+import { extractNodeClasses } from "./affinity.ts"
 import { guardStreamOpenMapped, isCircuitRejection } from "./circuit.ts"
 import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWithFailover } from "./failover.ts"
+import { type HostHooks, runHook } from "./hooks.ts"
 import {
   fanOutRead,
   locateHistory,
   locateImage,
   locatePrompt,
+  recordOutputs,
   SCATTER_CONCURRENCY,
   scatterByPromptIds,
   withBackend,
   withGuardedBackend
 } from "./scatter.ts"
 
-/** Dispatch configuration derived from `MultiHost.Options` and optional services. */
-export interface DispatchOptions {
+interface DispatchOptions {
   readonly storage: StorageMode
   readonly userdataBackend: BackendId | "shared" | undefined
   readonly router: ComfyRouter["Service"]
@@ -167,30 +169,27 @@ const routingRequestOf = (
 ): RoutingRequest => ({
   procedure,
   kind,
-  ...(workflow === undefined ? {} : { workflow }),
+  ...(workflow === undefined ? {} : { workflow, requiredNodeClasses: extractNodeClasses(workflow) }),
   ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {}),
   ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
 })
 
-/** Per-stream health counter isolating single-backend errors across merged streams. */
-export interface StreamHealth {
+interface StreamHealth {
   readonly live: number
   readonly failed: number
   readonly firstError: Option.Option<ComfyRequestError>
 }
 
-export const recordStreamDrop = (healthRef: Ref.Ref<StreamHealth>): Stream.Stream<never, ComfyRequestError> =>
-  Stream.unwrap(
-    Ref.updateAndGet(healthRef, (state) => ({ ...state, live: state.live - 1 })).pipe(
-      Effect.map((state) =>
-        state.failed > 0 && state.failed >= state.live && Option.isSome(state.firstError)
-          ? Stream.fail(state.firstError.value)
-          : Stream.empty
-      )
+const recordStreamDrop = (healthRef: Ref.Ref<StreamHealth>): Effect.Effect<Stream.Stream<never, ComfyRequestError>> =>
+  Ref.updateAndGet(healthRef, (state) => ({ ...state, live: state.live - 1 })).pipe(
+    Effect.map((state) =>
+      state.failed > 0 && state.failed >= state.live && Option.isSome(state.firstError)
+        ? Stream.fail(state.firstError.value)
+        : Stream.empty
     )
   )
 
-export const recordStreamError = (
+const recordStreamError = (
   healthRef: Ref.Ref<StreamHealth>,
   error: ComfyRequestError
 ): Effect.Effect<Option.Option<ComfyRequestError>> =>
@@ -202,6 +201,88 @@ export const recordStreamError = (
     Effect.map((state) =>
       state.failed >= state.live ? Option.some(Option.getOrElse(state.firstError, () => error)) : Option.none()
     )
+  )
+
+/** Fans in per-backend `QueueStatus` streams with single-backend error isolation. */
+export const mergeQueueStatusStreams = <A>(
+  backends: ComfyBackends["Service"],
+  ids: Array.NonEmptyReadonlyArray<BackendId>,
+  project: (map: HashMap.HashMap<BackendId, Queue>) => A,
+  equivalence: (a: A, b: A) => boolean
+): Stream.Stream<A, ComfyRequestError> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const latest = yield* Ref.make(HashMap.empty<BackendId, Queue>())
+      const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
+      const streams = Array.map(ids, (id) =>
+        Stream.unwrap(
+          backends.get(id).pipe(
+            Effect.map((handle) =>
+              handle.procedures.QueueStatus(undefined).pipe(
+                Stream.mapEffect((queue) =>
+                  Effect.andThen(
+                    backends.reportQueue(id, queue.running.length, queue.pending.length),
+                    Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
+                      Effect.map((map) => project(map))
+                    )
+                  )
+                ),
+                Stream.catchTag("ComfyRequestError", (error) =>
+                  Stream.unwrap(
+                    Effect.gen(function* () {
+                      const hadEntry = yield* Ref.modify(latest, (map) => [
+                        HashMap.has(map, id),
+                        HashMap.remove(map, id)
+                      ])
+                      const terminal = yield* recordStreamError(healthRef, error)
+                      if (Option.isSome(terminal)) {
+                        return Stream.fail(terminal.value)
+                      }
+                      return hadEntry ? Stream.make(project(yield* Ref.get(latest))) : Stream.empty
+                    })
+                  )
+                )
+              )
+            ),
+            Effect.catchTag("UnknownBackend", () => recordStreamDrop(healthRef))
+          )
+        )
+      )
+      return Stream.mergeAll(streams, { concurrency: streams.length }).pipe(Stream.changesWith(equivalence))
+    })
+  )
+
+/** Fans in per-backend `Events` streams with single-backend error isolation. */
+export const mergeEventStreams = <A>(
+  backends: ComfyBackends["Service"],
+  ids: Array.NonEmptyReadonlyArray<BackendId>,
+  payload: Rpc.Payload<typeof ComfyRpcs.Events>,
+  mapEvent: (id: BackendId, event: ServerEvent) => A
+): Stream.Stream<A, ComfyRequestError> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
+      const streams = Array.map(ids, (id) =>
+        Stream.unwrap(
+          backends.get(id).pipe(
+            Effect.map((handle) =>
+              handle.procedures.Events(payload).pipe(
+                Stream.map((event) => mapEvent(id, event)),
+                Stream.catchTag("ComfyRequestError", (error) =>
+                  Stream.unwrap(
+                    Effect.map(recordStreamError(healthRef, error), (terminal) =>
+                      Option.isSome(terminal) ? Stream.fail(terminal.value) : Stream.empty
+                    )
+                  )
+                )
+              )
+            ),
+            Effect.catchTag("UnknownBackend", () => recordStreamDrop(healthRef))
+          )
+        )
+      )
+      return Stream.mergeAll(streams, { concurrency: streams.length })
+    })
   )
 
 interface WritePlan {
@@ -225,7 +306,6 @@ export const makeHandlers = Effect.fnUntraced(function* (
 ) {
   const { breaker, hooks, router } = options
   const { invalidate, mutates } = makeReactivity(reactivity)
-  const circuitKeyFor = (id: BackendId) => backends.circuitKeyFor(id)
 
   // Singleflight gate per `promptId` while its initial `POST /prompt` is in
   // flight so concurrent duplicate `QueuePrompt` / `Run` / `RunTemplate` calls
@@ -319,14 +399,13 @@ export const makeHandlers = Effect.fnUntraced(function* (
     entries: ReadonlyArray<HistoryEntry>,
     recordedAt: DateTime.Utc
   ): Effect.Effect<void> =>
-    Effect.forEach(
-      entries,
-      (entry) =>
-        Effect.andThen(
-          directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-          Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, id), { discard: true })
-        ),
-      { discard: true }
+    Effect.andThen(
+      Effect.forEach(
+        entries,
+        (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
+        { discard: true }
+      ),
+      recordOutputs(directory, id, entries)
     )
 
   const recordRunEvent = (
@@ -335,13 +414,9 @@ export const makeHandlers = Effect.fnUntraced(function* (
     preserveExistingOwner = false
   ): Effect.Effect<void> => {
     if (RunEvent.guards.Queued(event)) {
-      return Effect.flatMap(DateTime.now, (recordedAt) =>
-        Effect.andThen(
-          preserveExistingOwner
-            ? Effect.void
-            : directory.set(event.promptId, { backendId, uncertain: false, recordedAt }),
-          invalidate([ReactivityKeys.queue])
-        )
+      return Effect.andThen(
+        preserveExistingOwner ? Effect.void : directory.set(event.promptId, { backendId, uncertain: false }),
+        invalidate([ReactivityKeys.queue])
       )
     }
     if (RunEvent.guards.Executed(event)) {
@@ -353,11 +428,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
     }
     if (RunEvent.guards.Succeeded(event)) {
       return Effect.andThen(
-        preserveExistingOwner
-          ? Effect.void
-          : Effect.flatMap(DateTime.now, (recordedAt) =>
-              directory.set(event.promptId, { backendId, uncertain: false, recordedAt })
-            ),
+        preserveExistingOwner ? Effect.void : directory.set(event.promptId, { backendId, uncertain: false }),
         Effect.forEach(filesOf(event.outputs), (ref) => directory.recordArtifact(ref, backendId), { discard: true })
       )
     }
@@ -431,8 +502,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
   const runPooledRead = <A, E>(
     procedure: string,
     ctx: RoutingMetadata,
-    run: (handle: BackendHandle) => Effect.Effect<A, E>,
-    workflow?: ApiWorkflow
+    run: (handle: BackendHandle) => Effect.Effect<A, E>
   ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
     Effect.gen(function* () {
       if (Option.isSome(ctx.backendId)) {
@@ -440,15 +510,12 @@ export const makeHandlers = Effect.fnUntraced(function* (
         yield* notifyRoute(procedure, id, [id], true)
         return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
       }
-      const candidates = yield* router.route(
-        routingRequestOf(procedure, "read", ctx, workflow),
-        yield* backends.snapshots
-      )
+      const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
       yield* notifyRoute(procedure, candidates[0], candidates, false)
       return yield* runEffectWithFailover(
         candidates,
         breaker,
-        (id) => circuitKeyFor(id),
+        (id) => backends.circuitKeyFor(id),
         (error) => canFailoverRead(error),
         hooks,
         (id) => withBackend(backends, id, (handle) => run(handle))
@@ -469,8 +536,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
     }
     yield* backends.reserve(backendId)
     if (promptId !== undefined) {
-      const recordedAt = yield* DateTime.now
-      yield* directory.set(promptId, { backendId, uncertain: true, recordedAt })
+      yield* directory.set(promptId, { backendId, uncertain: true })
     }
   })
 
@@ -495,7 +561,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         return yield* runEffectWithFailover(
           candidates,
           breaker,
-          (id) => circuitKeyFor(id),
+          (id) => backends.circuitKeyFor(id),
           (error) => canFailoverWrite(error),
           hooks,
           (backendId, stepIndex) =>
@@ -726,7 +792,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         return runStreamWithFailover(
           plan.candidates,
           breaker,
-          (id) => circuitKeyFor(id),
+          (id) => backends.circuitKeyFor(id),
           (error) => canFailoverWrite(error),
           hooks,
           (backendId, stepIndex) =>
@@ -777,43 +843,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
           )
         return handle.procedures.QueueStatus(undefined)
       }
-      const latest = yield* Ref.make(HashMap.empty<BackendId, Queue>())
-      const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
-      const streams = Array.map(ids, (id) =>
-        Stream.unwrap(
-          backends.get(id).pipe(
-            Effect.map((handle) =>
-              handle.procedures.QueueStatus(undefined).pipe(
-                Stream.mapEffect((queue) =>
-                  Effect.andThen(
-                    backends.reportQueue(id, queue.running.length, queue.pending.length),
-                    Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
-                      Effect.map((map) => mergeQueueMap(map))
-                    )
-                  )
-                ),
-                Stream.catchTag("ComfyRequestError", (error) =>
-                  Stream.unwrap(
-                    Effect.gen(function* () {
-                      const hadEntry = yield* Ref.modify(latest, (map) => [
-                        HashMap.has(map, id),
-                        HashMap.remove(map, id)
-                      ])
-                      const terminal = yield* recordStreamError(healthRef, error)
-                      if (Option.isSome(terminal)) {
-                        return Stream.fail(terminal.value)
-                      }
-                      return hadEntry ? Stream.make(mergeQueueMap(yield* Ref.get(latest))) : Stream.empty
-                    })
-                  )
-                )
-              )
-            ),
-            Effect.catchTag("UnknownBackend", () => Effect.succeed(recordStreamDrop(healthRef)))
-          )
-        )
-      )
-      return Stream.mergeAll(streams, { concurrency: streams.length }).pipe(Stream.changesWith(Wire.sameQueue))
+      return mergeQueueStatusStreams(backends, ids, (map) => mergeQueueMap(map), Wire.sameQueue)
     })
   )
 
@@ -826,9 +856,13 @@ export const makeHandlers = Effect.fnUntraced(function* (
         if (Option.isSome(ctx.backendId)) {
           const id = ctx.backendId.value
           yield* notifyRoute("GetObjectInfo", id, [id], true)
-          return yield* withGuardedBackend(backends, breaker, id, (handle) =>
+          const info = yield* withGuardedBackend(backends, breaker, id, (handle) =>
             handle.procedures.GetObjectInfo({ nodeClass })
           )
+          if (nodeClass === undefined) {
+            yield* backends.reportCapabilities(id, Record.keys(info))
+          }
+          return info
         }
         const candidates = yield* router.route(
           routingRequestOf("GetObjectInfo", "read", ctx),
@@ -838,7 +872,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
         const primary = yield* runEffectWithFailover(
           candidates,
           breaker,
-          (id) => circuitKeyFor(id),
+          (id) => backends.circuitKeyFor(id),
           (error) => canFailoverRead(error),
           hooks,
           (id) =>
@@ -846,6 +880,9 @@ export const makeHandlers = Effect.fnUntraced(function* (
               Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, info }))
             )
         )
+        if (nodeClass === undefined) {
+          yield* backends.reportCapabilities(primary.id, Record.keys(primary.info))
+        }
         if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary.info)) {
           return primary.info
         }
@@ -904,7 +941,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
           const queued = yield* runEffectWithFailover(
             plan.candidates,
             breaker,
-            (id) => circuitKeyFor(id),
+            (id) => backends.circuitKeyFor(id),
             (error) => canFailoverWrite(error),
             hooks,
             (backendId, stepIndex) =>
@@ -914,8 +951,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
                   const handle = yield* backends.get(backendId)
                   const result = yield* handle.procedures.QueuePrompt(queueing)
                   if (!(stepIndex === 0 && plan.preserveExistingOwner)) {
-                    const recordedAt = yield* DateTime.now
-                    yield* directory.set(result.promptId, { backendId, uncertain: false, recordedAt })
+                    yield* directory.set(result.promptId, { backendId, uncertain: false })
                   }
                   return result
                 })
@@ -1078,7 +1114,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
             : yield* Effect.flatMap(locatePrompt(backends, directory, payload.promptId, breaker), (found) =>
                 Effect.fromOption(found).pipe(Effect.mapError(() => new PromptNotFound({ promptId: payload.promptId })))
               )
-          const key = yield* circuitKeyFor(id)
+          const key = yield* backends.circuitKeyFor(id)
           // Acquire the backend handle lazily inside the guarded stream so an
           // open circuit fails fast without building a LayerMap entry.
           return guardStreamOpenMapped(
@@ -1117,28 +1153,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
             const handle = yield* backends.get(ids[0])
             return handle.procedures.Events(payload)
           }
-          const healthRef = yield* Ref.make<StreamHealth>({ live: ids.length, failed: 0, firstError: Option.none() })
-          const streams = Array.map(ids, (id) =>
-            Stream.unwrap(
-              backends.get(id).pipe(
-                Effect.map((handle) =>
-                  handle.procedures
-                    .Events(payload)
-                    .pipe(
-                      Stream.catchTag("ComfyRequestError", (error) =>
-                        Stream.unwrap(
-                          Effect.map(recordStreamError(healthRef, error), (terminal) =>
-                            Option.isSome(terminal) ? Stream.fail(terminal.value) : Stream.empty
-                          )
-                        )
-                      )
-                    )
-                ),
-                Effect.catchTag("UnknownBackend", () => Effect.succeed(recordStreamDrop(healthRef)))
-              )
-            )
-          )
-          return Stream.mergeAll(streams, { concurrency: streams.length })
+          return mergeEventStreams(backends, ids, payload, (_id, event) => event)
         })
       ),
 
