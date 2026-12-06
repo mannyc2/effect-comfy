@@ -17,6 +17,11 @@ export * as ClusterClient from "./ClusterClient.ts"
 /**
  * @since 0.0.3
  */
+export * as ClusterRpcs from "./ClusterRpcs.ts"
+
+/**
+ * @since 0.0.3
+ */
 export * as ComfyBackends from "./ComfyBackends.ts"
 
 /**

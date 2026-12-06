@@ -5,7 +5,8 @@
 import { Array, type Cause, Context, Effect, Layer, Option, type PlatformError, Schema, type Scope } from "effect"
 import { McpProtocol, McpServer, Tool } from "effect/ai"
 import { Argument, CliError, Command, Flag } from "effect/cli"
-import { Rpc, type RpcGroup } from "effect/rpc"
+import type { Headers } from "effect/http"
+import { Rpc, RpcClient, type RpcGroup } from "effect/rpc"
 import { ComfyClient, ComfyRpcs } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
 import type { PngMetadata } from "effect-comfy/workflow"
@@ -41,13 +42,15 @@ const readonlyTools = (tools: ReadonlyArray<Tag>): ReadonlyArray<Tag> =>
  * templates, a workflow cannot be read or described, or a tool cannot be
  * defined.
  */
-export const mcp = <E, R>(options: {
+export const mcp = <E, R, EH = never, RH = never>(options: {
   readonly version: string
   readonly tools: ReadonlyArray<Tag>
   readonly client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>
+  readonly headers?: Effect.Effect<Headers.Headers, EH, RH> | undefined
 }): Subcommand<
   "mcp",
   | E
+  | EH
   | ReadonlyTemplates
   | PngMetadata.InvalidPng
   | Schema.SchemaError
@@ -55,7 +58,7 @@ export const mcp = <E, R>(options: {
   | Cause.IllegalArgumentError
   | RpcMcp.DefinitionError
   | TemplateTools.DescribeError,
-  Command.Environment | Exclude<R, Scope.Scope>
+  Command.Environment | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
     "mcp",
@@ -82,7 +85,7 @@ export const mcp = <E, R>(options: {
       const registrations = readonly
         ? rpcTools
         : Layer.mergeAll(rpcTools, TemplateTools.layer(read, { reserved: expose }))
-      return yield* Layer.launch(
+      const launch = Layer.launch(
         McpServer.layerStdio({
           name: "effect-comfy",
           version: options.version,
@@ -99,5 +102,8 @@ export const mcp = <E, R>(options: {
           registrations
         }).pipe(Layer.provide(Layer.effect(ComfyClient.ComfyClient, options.client)))
       )
+      return yield* options.headers === undefined
+        ? launch
+        : Effect.provideServiceEffect(launch, RpcClient.CurrentHeaders, options.headers)
     })
   ).pipe(Command.withDescription("Serve ComfyUI as MCP tools over stdin and stdout."))

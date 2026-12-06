@@ -62,6 +62,7 @@ import {
 import { type CircuitBreakerOptions, circuitKey, layerCircuitBreaker } from "./internal/circuit.ts"
 import { effectiveLoad, filterEligibleSnapshots, healthRank } from "./internal/eligibility.ts"
 import {
+  type CircuitStateOptions,
   type MonitorConfig,
   type ProbeSuccess,
   probeBackend,
@@ -244,6 +245,13 @@ export class ComfyBackends extends Context.Service<
     readonly reportQueue: (id: BackendId, running: number, pending: number) => Effect.Effect<void>
     /** Optional `CircuitBreaker` attached to this pool. */
     readonly circuitBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
+    /** Current epoch-qualified `CircuitBreaker` key for `id`. */
+    readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
+    /**
+     * Atomically bumps `id`'s circuit breaker epoch, clears `probeFailures`,
+     * and returns an open or degraded circuit immediately to `"Closed"`.
+     */
+    readonly resetCircuit: (id: BackendId) => Effect.Effect<void, UnknownBackend>
     /**
      * Links an outer `CircuitBreaker` to this pool's snapshots and health
      * probes for the lifetime of the enclosing `Scope` (idempotent if already
@@ -261,6 +269,7 @@ interface BackendRecord {
   readonly probeFailures: number
   readonly lastProbeSucceeded: boolean
   readonly circuit: CircuitState | undefined
+  readonly circuitEpoch: number
 }
 
 const decodeBackendId = Schema.decodeUnknownOption(BackendId)
@@ -422,6 +431,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
   const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
+  // Pool-wide monotonic floor per BackendId (never cleared on removal) so a
+  // reset or re-registered backend never collides with old breaker keys.
+  const circuitEpochFloorRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
   const cursorRef = yield* TxRef.make(0)
   const breakerRef = yield* Ref.make(initialBreaker)
   const watcherHandle = yield* FiberHandle.make<void>()
@@ -433,6 +445,21 @@ const buildPool = Effect.fnUntraced(function* <R>(
         return [next, HashMap.set(map, id, next)]
       })
     )
+
+  const circuitKeyAndEpoch = (id: BackendId): Effect.Effect<{ readonly key: string; readonly epoch: number }> =>
+    Effect.tx(
+      Effect.gen(function* () {
+        const map = yield* TxSubscriptionRef.get(stateRef)
+        const found = HashMap.get(map, id)
+        const epoch = Option.isSome(found)
+          ? found.value.circuitEpoch
+          : Option.getOrElse(HashMap.get(yield* TxRef.get(circuitEpochFloorRef), id), () => 0)
+        return { key: circuitKey(id, epoch), epoch }
+      })
+    )
+
+  const circuitKeyFor = (id: BackendId): Effect.Effect<string> =>
+    Effect.map(circuitKeyAndEpoch(id), (entry) => entry.key)
 
   const updateRecord = (
     id: BackendId,
@@ -548,16 +575,23 @@ const buildPool = Effect.fnUntraced(function* <R>(
       }
     }))
 
-  const onProbeFailure = (id: BackendId): Effect.Effect<void> =>
-    updateRecord(id, (record) => ({
-      ...record,
-      probeFailures: EffectNumber.increment(record.probeFailures),
-      lastProbeSucceeded: false
-    }))
+  const onProbeFailure = (id: BackendId, expectedEpoch: number): Effect.Effect<void> =>
+    updateRecord(id, (record) =>
+      record.circuitEpoch !== expectedEpoch
+        ? record
+        : {
+            ...record,
+            probeFailures: EffectNumber.increment(record.probeFailures),
+            lastProbeSucceeded: false
+          }
+    )
 
-  const onCircuitState = (id: BackendId, circuit: CircuitState, onlyIfOpen = false): Effect.Effect<void> =>
+  const onCircuitState = (id: BackendId, circuit: CircuitState, options?: CircuitStateOptions): Effect.Effect<void> =>
     updateRecord(id, (record) => {
-      if (onlyIfOpen && record.circuit !== "Open") {
+      if (options?.expectedEpoch !== undefined && record.circuitEpoch !== options.expectedEpoch) {
+        return record
+      }
+      if (options?.onlyIfOpen === true && record.circuit !== "Open") {
         return record
       }
       if (circuit === "Closed") {
@@ -789,9 +823,52 @@ const buildPool = Effect.fnUntraced(function* <R>(
       return yield* layerMap.invalidate(id)
     })
 
+  const resetCircuit = (id: BackendId): Effect.Effect<void, UnknownBackend> =>
+    Effect.gen(function* () {
+      const breaker = yield* Ref.get(breakerRef)
+      const transition = yield* Effect.tx(
+        Effect.gen(function* () {
+          const map = yield* TxSubscriptionRef.get(stateRef)
+          const found = HashMap.get(map, id)
+          if (Option.isNone(found)) {
+            return yield* new UnknownBackend({ backendId: id })
+          }
+          const prev = found.value
+          const floors = yield* TxRef.get(circuitEpochFloorRef)
+          const floor = Option.getOrElse(HashMap.get(floors, id), () => 0)
+          const nextEpoch = Math.max(prev.circuitEpoch, floor) + 1
+          yield* TxRef.set(circuitEpochFloorRef, HashMap.set(floors, id, nextEpoch))
+          const nextRaw: BackendRecord = {
+            ...prev,
+            circuitEpoch: nextEpoch,
+            probeFailures: 0,
+            circuit: Option.isSome(breaker) ? "Closed" : prev.circuit
+          }
+          const nextHealth = computeHealth(nextRaw, unhealthyThreshold)
+          const nextRecord: BackendRecord = {
+            ...nextRaw,
+            snapshot: {
+              ...nextRaw.snapshot,
+              health: nextHealth,
+              ...(nextRaw.circuit === undefined ? {} : { circuit: nextRaw.circuit })
+            }
+          }
+          yield* TxSubscriptionRef.set(stateRef, HashMap.set(map, id, nextRecord))
+          return sameHealth(prev.snapshot.health, nextHealth)
+            ? Option.none<readonly [BackendHealth, BackendHealth]>()
+            : Option.some([prev.snapshot.health, nextHealth] as const)
+        })
+      )
+      if (Option.isSome(transition)) {
+        const [from, to] = transition.value
+        yield* runHook(hooks, (service) => service.onBackendHealthChange?.(id, from, to))
+      }
+    })
+
   const monitorHost = {
     get,
     getBreaker: Ref.get(breakerRef),
+    circuitKeyAndEpoch,
     onProbeSuccess,
     onProbeFailure,
     onCircuitState
@@ -814,8 +891,11 @@ const buildPool = Effect.fnUntraced(function* <R>(
         watcherHandle,
         Effect.scoped(
           Effect.gen(function* () {
-            yield* watchCircuitBreaker(currentIds, breaker, (id, state, onlyIfOpen) =>
-              onCircuitState(id, state, onlyIfOpen)
+            yield* watchCircuitBreaker(
+              currentIds,
+              breaker,
+              (id) => circuitKeyAndEpoch(id),
+              (id, state, opts) => onCircuitState(id, state, opts)
             )
             yield* Deferred.succeed(ready, undefined)
             return yield* Effect.never
@@ -876,6 +956,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
     probe,
     reportQueue,
     circuitBreaker: Ref.get(breakerRef),
+    circuitKeyFor,
+    resetCircuit,
     attachCircuitBreaker,
     preview: (promptId) => previewStore.get(promptId)
   })
@@ -932,7 +1014,8 @@ export const layer = (
               draining: false,
               probeFailures: 0,
               lastProbeSucceeded: false,
-              circuit: undefined
+              circuit: undefined,
+              circuitEpoch: 0
             } satisfies BackendRecord
           }
         })
@@ -1024,7 +1107,8 @@ export const layerFromConnection = (
         draining: false,
         probeFailures: 0,
         lastProbeSucceeded: false,
-        circuit: undefined
+        circuit: undefined,
+        circuitEpoch: 0
       }
       const monitorConfig: MonitorConfig = {
         healthCheckInterval,

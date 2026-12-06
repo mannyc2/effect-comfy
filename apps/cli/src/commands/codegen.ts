@@ -6,6 +6,8 @@
  */
 import { Console, Effect, FileSystem, Option, type PlatformError, Record, type Schema, type Scope } from "effect"
 import { Command, Flag } from "effect/cli"
+import type { Headers } from "effect/http"
+import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { NodeCodegen } from "effect-comfy/graph"
@@ -26,12 +28,13 @@ const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | N
  * classes, in a scope that closes once it has them. A declared error is
  * printed as JSON.
  */
-export const codegen = <E, R>(
-  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>
+export const codegen = <E, R, EH = never, RH = never>(
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "codegen",
-  Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E,
-  FileSystem.FileSystem | Exclude<R, Scope.Scope>
+  Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
+  FileSystem.FileSystem | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
     "codegen",
@@ -60,8 +63,8 @@ export const codegen = <E, R>(
         // file records no version.
         const { definitions, comfyui_version } = yield* Option.match(input.objectInfo, {
           onSome: (saved) => Effect.succeed({ definitions: saved, comfyui_version: undefined }),
-          onNone: () =>
-            Effect.scoped(
+          onNone: () => {
+            const fetchFromServer = Effect.scoped(
               Effect.gen(function* () {
                 const comfy = yield* client
                 const all = yield* comfy("GetObjectInfo", {})
@@ -69,6 +72,10 @@ export const codegen = <E, R>(
                 return { definitions: all, comfyui_version: stats.system.comfyui_version }
               })
             )
+            return headers === undefined
+              ? fetchFromServer
+              : Effect.provideServiceEffect(fetchFromServer, RpcClient.CurrentHeaders, headers)
+          }
         })
         const generated = NodeCodegen.generate(
           NodeCodegen.selectModules(NodeSpec.fromObjectInfo(definitions), input.module),
