@@ -9,10 +9,16 @@
  *
  * - **Explicit targeting:** callers send `x-comfy-backend` (via
  *   `ComfyClient.withBackend`) or connect to `/backends/:backend/rpc`.
- * - **Pooled routing:** unscoped `QueuePrompt`, `Run`, and `RunTemplate`
- *   atomically check `PromptDirectory` (guaranteeing at-most-once `promptId`
- *   queueing across retries) and claim an `inFlight` slot on an eligible
- *   backend (preventing thundering-herd pile-ups).
+ * - **Pluggable pooled routing:** provide a `ComfyRouter` layer
+ *   (`ComfyRouter.layerLeastLoaded`, `ComfyRouter.layerRoundRobin`, or custom);
+ *   defaults to `ComfyRouter.layerLeastLoaded()`. Unscoped `QueuePrompt`,
+ *   `Run`, and `RunTemplate` atomically check `PromptDirectory` (guaranteeing
+ *   at-most-once `promptId` queueing across retries) and claim an `inFlight`
+ *   slot on the chosen backend (preventing thundering-herd pile-ups).
+ * - **Opt-in circuit breaking & safe failover:** provide
+ *   `ComfyBackends.layerCircuitBreaker()` (or any `CircuitBreaker` layer) to
+ *   guard backend calls with domain-aware classification and `ExecutionPlan`
+ *   failover (reads on transient failures; writes strictly pre-dispatch only).
  * - **Explicit scoping for destructive/ambiguous calls:** against a pool with
  *   more than one backend, unscoped `ClearQueue`, `ClearHistory`, `FreeMemory`,
  *   `Interrupt` (without `promptId`), `GetSystemStats`, and local `*Workflow*`
@@ -28,6 +34,7 @@
 import { Context, Effect, Formatter, Layer, Match, Option, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, HttpServerRequest, type HttpServerResponse } from "effect/http"
+import { CircuitBreaker } from "effect/persistence"
 import { Reactivity } from "effect/reactivity"
 import { RpcSerialization, RpcServer } from "effect/rpc"
 import { backendHeader } from "../ComfyClient.ts"
@@ -41,11 +48,14 @@ import { secureRandom } from "../internal/random.ts"
 import { makeVerifier } from "../internal/tokenAuth.ts"
 import * as RpcGuards from "../RpcGuards.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
+import * as ComfyRouter from "./ComfyRouter.ts"
 import * as HostGuards from "./HostGuards.ts"
+import { HostHooks, runHook } from "./HostObservability.ts"
 import { BackendId, type StorageMode } from "./HostSchema.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import { makeHandlers } from "./internal/dispatch.ts"
-import { locateImage, withBackend } from "./internal/scatter.ts"
+import { canFailoverRead, runEffectWithFailover } from "./internal/failover.ts"
+import { locateImage, withBackend, withGuardedBackend } from "./internal/scatter.ts"
 
 /**
  * `ComfyRpcs` as `MultiHost` serves it: behind `HostGuards.Routing` (which
@@ -104,6 +114,7 @@ const decodeBackendId = Schema.decodeUnknownOption(BackendId)
 
 const serveBackendImage = (
   backends: ComfyBackends["Service"],
+  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
   backendId: BackendId,
   request: HttpServerRequest.HttpServerRequest,
   filename: string
@@ -113,9 +124,13 @@ const serveBackendImage = (
     return Effect.succeed(ref.failure)
   }
   return HostCommon.respondImage(
-    withBackend(backends, backendId, (handle) => handle.procedures.GetImage(ref.success)),
+    withGuardedBackend(backends, breaker, backendId, (handle) => handle.procedures.GetImage(ref.success)),
     ref.success.filename,
-    () => HostCommon.textError("Not found", "NotFound")
+    (error) =>
+      Match.valueTags(error, {
+        UnknownBackend: () => HostCommon.textError("Not found", "NotFound"),
+        NoAvailableBackend: () => HostCommon.textError("Service unavailable", "ServiceUnavailable")
+      })
   )
 }
 
@@ -125,8 +140,13 @@ const serveBackendImage = (
  * and auth-gated `/images/:filename` and `/previews/:promptId` routes to the
  * `HttpRouter`.
  *
- * Uses a `PromptDirectory` from context when provided, or a default
- * `PromptDirectory.layerMemory()` otherwise.
+ * Reads optional services via `Effect.serviceOption`:
+ * - `PromptDirectory` (defaults to `PromptDirectory.layerMemory()`)
+ * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
+ * - `CircuitBreaker.CircuitBreaker` (opt-in; also adopted from `ComfyBackends`
+ *   if provided there, and linked back to `ComfyBackends` if provided here)
+ * - `HostHooks` (opt-in observability callbacks)
+ * - `Reactivity` (opt-in cache invalidation)
  *
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id, or with `IllegalArgumentError` when `token` is
@@ -144,6 +164,17 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const directory = Option.isSome(existingDirectory)
         ? existingDirectory.value
         : Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
+      const existingRouter = yield* Effect.serviceOption(ComfyRouter.ComfyRouter)
+      const router = Option.isSome(existingRouter)
+        ? existingRouter.value
+        : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
+      const hooks = yield* Effect.serviceOption(HostHooks)
+      const localBreaker = yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)
+      const poolBreaker = yield* backends.circuitBreaker
+      const breaker = Option.orElse(localBreaker, () => poolBreaker)
+      if (Option.isSome(localBreaker)) {
+        yield* backends.attachCircuitBreaker(localBreaker.value)
+      }
       const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
       const storage: StorageMode = options.storage ?? "local"
 
@@ -167,7 +198,10 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const serialization = options.serialization ?? RpcSerialization.layerJson
       const handlers = yield* makeHandlers(backends, directory, reactivity, {
         storage,
-        userdataBackend: options.userdataBackend
+        userdataBackend: options.userdataBackend,
+        router,
+        breaker,
+        hooks
       })
 
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(
@@ -210,7 +244,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
               if (Option.isNone(decoded) || !(yield* backends.has(decoded.value))) {
                 return HostCommon.textError("Not found", "NotFound")
               }
-              return yield* serveBackendImage(backends, decoded.value, request, parsed.value.filename)
+              return yield* serveBackendImage(backends, breaker, decoded.value, request, parsed.value.filename)
             }
             const ref = HostCommon.parseImageRef(request, parsed.value.filename)
             if (Result.isFailure(ref)) {
@@ -218,12 +252,28 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             }
             const fetchBytes =
               storage === "shared"
-                ? Effect.scoped(
-                    Effect.flatMap(backends.acquireEligible(), (id) =>
-                      withBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
+                ? Effect.gen(function* () {
+                    const candidates = yield* router.route(
+                      { procedure: "GetImage", kind: "read" },
+                      yield* backends.snapshots
                     )
-                  )
-                : locateImage(backends, directory, ref.success)
+                    yield* runHook(hooks, (service) =>
+                      service.onRouteDecision?.({
+                        procedure: "GetImage",
+                        backendId: candidates[0],
+                        candidates,
+                        pinned: false
+                      })
+                    )
+                    return yield* runEffectWithFailover(
+                      candidates,
+                      breaker,
+                      (error) => canFailoverRead(error),
+                      hooks,
+                      (id) => withBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
+                    )
+                  })
+                : locateImage(backends, directory, ref.success, breaker)
 
             return yield* HostCommon.respondImage(fetchBytes, ref.success.filename, (error) =>
               Match.valueTags(error, {
@@ -251,9 +301,9 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       const pinnedRpc = Layer.effectDiscard(
         Effect.gen(function* () {
-          const router = yield* HttpRouter.HttpRouter
+          const routerService = yield* HttpRouter.HttpRouter
           const httpEffect = yield* RpcServer.toHttpEffectWebsocket(MultiHostRpcs, { disableFatalDefects: true })
-          yield* router.add(
+          yield* routerService.add(
             "GET",
             HostCommon.routePrefix(backendPrefix, ":backend/rpc"),
             Effect.gen(function* () {
@@ -292,7 +342,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             if (Option.isNone(decoded) || !(yield* backends.has(decoded.value))) {
               return HostCommon.textError("Not found", "NotFound")
             }
-            return yield* serveBackendImage(backends, decoded.value, request, parsed.value.filename)
+            return yield* serveBackendImage(backends, breaker, decoded.value, request, parsed.value.filename)
           })
         )
       )
