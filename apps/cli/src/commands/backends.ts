@@ -3,12 +3,12 @@
  * derived from `ClusterRpcs.HostClusterRpcs` and
  * `ClusterRpcs.HostClusterAdminRpcs` via `RpcCli`.
  */
-import { type Config, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { type Config, Context, Effect, Layer, Option, Schema } from "effect"
 import { CliError, Command } from "effect/cli"
-import { RpcClient, type RpcGroup, RpcSerialization } from "effect/rpc"
-import { Socket } from "effect/socket"
+import type { RpcGroup } from "effect/rpc"
+import type { Socket } from "effect/socket"
 import { RpcCli } from "effect-comfy/cli"
-import { ClusterRpcs } from "effect-comfy/host"
+import { ClusterClient, ClusterRpcs } from "effect-comfy/host"
 import { adminToken, hostToken, hostUrl } from "../internal/config.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
 
@@ -51,32 +51,18 @@ const resolveToken = (preferAdmin: boolean) =>
     return Option.isSome(primary) ? primary : yield* preferAdmin ? hostToken : adminToken
   })
 
-const buildProtocol = (preferAdmin: boolean) =>
+const buildControl = (preferAdmin: boolean) =>
   Effect.gen(function* () {
     const host = yield* hostUrl
     if (Option.isNone(host)) {
       return yield* new MissingHostUrl()
     }
     const chosen = yield* resolveToken(preferAdmin)
-    return yield* Layer.build(
-      RpcClient.layerProtocolSocket().pipe(
-        Layer.provide([
-          Socket.layerWebSocket(host.value.href, {
-            headers: Option.isSome(chosen) ? { authorization: `Bearer ${Redacted.value(chosen.value)}` } : undefined
-          }),
-          RpcSerialization.layerJson
-        ])
-      )
+    const context = yield* Layer.build(
+      ClusterClient.layerControlRemote({ url: host.value.href, token: Option.getOrUndefined(chosen) })
     )
+    return Context.get(context, ClusterClient.ClusterControl)
   })
-
-const readClient = Effect.flatMap(buildProtocol(false), (protocol) =>
-  RpcClient.make(ClusterRpcs.HostClusterRpcs, { flatten: true }).pipe(Effect.provide(protocol))
-)
-
-const adminClient = Effect.flatMap(buildProtocol(true), (protocol) =>
-  RpcClient.make(ClusterRpcs.HostClusterAdminRpcs, { flatten: true }).pipe(Effect.provide(protocol))
-)
 
 /**
  * The `comfy backends` subcommand group: read-only telemetry subcommands send
@@ -97,7 +83,7 @@ export const backends: Subcommand<
 > = Command.make("backends").pipe(
   Command.withDescription("Inspect and manage backends on a multi-backend comfy serve host."),
   Command.withSubcommands([
-    ...RpcCli.subcommands(ClusterRpcs.HostClusterRpcs, { client: readClient, expose: readCommands }),
-    ...RpcCli.subcommands(ClusterRpcs.HostClusterAdminRpcs, { client: adminClient, expose: adminCommands })
+    ...RpcCli.subcommands(ClusterRpcs.HostAllClusterRpcs, { client: buildControl(false), expose: readCommands }),
+    ...RpcCli.subcommands(ClusterRpcs.HostAllClusterRpcs, { client: buildControl(true), expose: adminCommands })
   ])
 )

@@ -34,8 +34,8 @@ import {
 import * as ComfyConnection from "../ComfyConnection.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
-import { NoAvailableBackend, NoBackendReason } from "./HostError.ts"
-import type { BackendId, BackendSnapshot } from "./HostSchema.ts"
+import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
+import type { BackendId, BackendSnapshot } from "./PoolSchema.ts"
 import { extractNodeClasses, extractWorkflowAffinity } from "./internal/affinity.ts"
 import { effectiveLoad, filterEligibleSnapshots, healthRank } from "./internal/eligibility.ts"
 
@@ -143,7 +143,7 @@ export class ComfyRouter extends Context.Service<
       candidates: ReadonlyArray<BackendSnapshot>
     ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
   }
->()("effect-comfy/host/ComfyRouter") {}
+>()("effect-comfy/pool/ComfyRouter") {}
 
 /**
  * Filters `candidates` down to backends eligible to serve `request`:
@@ -159,15 +159,15 @@ export class ComfyRouter extends Context.Service<
  * ```ts import.meta.vitest
  * import { Effect } from "effect"
  * import { ComfyConnection } from "effect-comfy"
- * import { ComfyRouter, HostSchema } from "effect-comfy/host"
+ * import { ComfyRouter, PoolSchema } from "effect-comfy/pool"
  *
- * const candidates: ReadonlyArray<HostSchema.BackendSnapshot> = [
+ * const candidates: ReadonlyArray<PoolSchema.BackendSnapshot> = [
  *   {
- *     id: HostSchema.BackendId.make("gpu-0"),
- *     health: HostSchema.BackendHealth.cases.Healthy.make({}),
+ *     id: PoolSchema.BackendId.make("gpu-0"),
+ *     health: PoolSchema.BackendHealth.cases.Healthy.make({}),
  *     connection: ComfyConnection.ConnectionState.cases.Connected.make({}),
  *     weight: 1,
- *     tags: [HostSchema.BackendTag.make("flux")],
+ *     tags: [PoolSchema.BackendTag.make("flux")],
  *     queueRunning: 0,
  *     queuePending: 0,
  *     inFlight: 0

@@ -4,10 +4,10 @@ import { Array, Cause, Context, DateTime, Effect, Exit, FileSystem, Layer, Optio
 import { KeyValueStore } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfySchema } from "../../src/index.ts"
-import { HostSchema, PromptDirectory } from "../../src/host/index.ts"
+import { PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 
-const gpu0 = HostSchema.BackendId.make("gpu-0")
-const gpu1 = HostSchema.BackendId.make("gpu-1")
+const gpu0 = PoolSchema.BackendId.make("gpu-0")
+const gpu1 = PoolSchema.BackendId.make("gpu-1")
 
 layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
   it.effect("dies with InvalidOption on invalid capacity or ttl", () =>

@@ -22,7 +22,7 @@ import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfySchema } from "../../src/index.ts"
-import { ComfyBackends, HostError, HostObservability, HostSchema } from "../../src/host/index.ts"
+import { ComfyBackends, PoolError, PoolHooks, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 
@@ -40,12 +40,12 @@ const busyWorkflow = {
   "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } }
 }
 
-const gpu0 = HostSchema.BackendId.make("gpu-0")
-const gpu1 = HostSchema.BackendId.make("gpu-1")
-const gpu2 = HostSchema.BackendId.make("gpu-2")
+const gpu0 = PoolSchema.BackendId.make("gpu-0")
+const gpu1 = PoolSchema.BackendId.make("gpu-1")
+const gpu2 = PoolSchema.BackendId.make("gpu-2")
 
-const healthLabel = (health: HostSchema.BackendHealth): string =>
-  HostSchema.BackendHealth.match(health, {
+const healthLabel = (health: PoolSchema.BackendHealth): string =>
+  PoolSchema.BackendHealth.match(health, {
     Unknown: () => "Unknown",
     Healthy: () => "Healthy",
     Degraded: () => "Degraded",
@@ -132,16 +132,16 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       assert.strictEqual(missingOn1.status, 404)
 
       // Unknown backend never allocates a LayerMap entry.
-      const unknown = yield* Effect.flip(backends.get(HostSchema.BackendId.make("nope")))
-      assert.instanceOf(unknown, HostError.UnknownBackend)
+      const unknown = yield* Effect.flip(backends.get(PoolSchema.BackendId.make("nope")))
+      assert.instanceOf(unknown, PoolError.UnknownBackend)
       assert.strictEqual(unknown.backendId, "nope")
       const snaps = yield* backends.snapshots
       assert.deepStrictEqual(
         Array.map(snaps, (s) => s.id),
         [gpu0, gpu1]
       )
-      assert.deepStrictEqual(snaps[0]?.tags, [HostSchema.BackendTag.make("flux")])
-      assert.deepStrictEqual(snaps[1]?.tags, [HostSchema.BackendTag.make("sdxl")])
+      assert.deepStrictEqual(snaps[0]?.tags, [PoolSchema.BackendTag.make("flux")])
+      assert.deepStrictEqual(snaps[1]?.tags, [PoolSchema.BackendTag.make("sdxl")])
     }).pipe(Effect.scoped)
   )
 
@@ -154,15 +154,15 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
           ComfyBackends.layer({
             "gpu-0": {
               connection: { baseUrl: dummyUrl },
-              tags: [HostSchema.BackendTag.make("flux")],
+              tags: [PoolSchema.BackendTag.make("flux")],
               maxQueueDepth: 2
             },
             "gpu-1": {
               connection: { baseUrl: dummyUrl },
-              tags: [HostSchema.BackendTag.make("flux")],
+              tags: [PoolSchema.BackendTag.make("flux")],
               maxQueueDepth: 2
             },
-            "gpu-2": { connection: { baseUrl: dummyUrl }, tags: [HostSchema.BackendTag.make("sdxl")], maxQueueDepth: 2 }
+            "gpu-2": { connection: { baseUrl: dummyUrl }, tags: [PoolSchema.BackendTag.make("sdxl")], maxQueueDepth: 2 }
           })
         )
         const backends = Context.get(poolCtx, ComfyBackends.ComfyBackends)
@@ -179,8 +179,8 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
 
             // 7th hits maxQueueDepth -> AllBusy
             const busy = yield* Effect.flip(backends.acquireEligible())
-            assert.instanceOf(busy, HostError.NoAvailableBackend)
-            assert.isTrue(HostError.NoBackendReason.guards.AllBusy(busy.reason))
+            assert.instanceOf(busy, PoolError.NoAvailableBackend)
+            assert.isTrue(PoolError.NoBackendReason.guards.AllBusy(busy.reason))
           })
         )
 
@@ -195,8 +195,8 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
         const noMatch = yield* Effect.flip(
           Effect.scoped(backends.acquireEligible({ requiredTags: ["flux", "nonexistent"] }))
         )
-        assert.instanceOf(noMatch, HostError.NoAvailableBackend)
-        assert.isTrue(HostError.NoBackendReason.guards.NoMatchingTags(noMatch.reason))
+        assert.instanceOf(noMatch, PoolError.NoAvailableBackend)
+        assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingTags(noMatch.reason))
       }).pipe(Effect.scoped)
   )
 
@@ -236,7 +236,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       // Drain gpu-0 and invalidate its LayerMap entry mid-stream!
       yield* backends.drain(gpu0)
       const snap0 = yield* backends.snapshot(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Draining(snap0.health))
+      assert.isTrue(PoolSchema.BackendHealth.guards.Draining(snap0.health))
 
       // New pooled acquisitions skip draining gpu-0 and always choose gpu-1.
       const nextPicked = yield* Effect.scoped(backends.acquireEligible())
@@ -251,7 +251,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       // Undraining restores gpu-0, and a new lease after invalidation builds a fresh connection.
       yield* backends.undrain(gpu0)
       const snapAfter = yield* backends.snapshot(gpu0)
-      assert.isFalse(HostSchema.BackendHealth.guards.Draining(snapAfter.health))
+      assert.isFalse(PoolSchema.BackendHealth.guards.Draining(snapAfter.health))
 
       const handle0After = yield* backends.get(gpu0)
       assert.notStrictEqual(handle0After.connection.clientId, clientIdBefore)
@@ -260,12 +260,12 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       yield* backends.drain(gpu0)
       yield* backends.drain(gpu1)
       const allDraining = yield* Effect.flip(Effect.scoped(backends.acquireEligible()))
-      assert.instanceOf(allDraining, HostError.NoAvailableBackend)
-      assert.isTrue(HostError.NoBackendReason.guards.AllDraining(allDraining.reason))
+      assert.instanceOf(allDraining, PoolError.NoAvailableBackend)
+      assert.isTrue(PoolError.NoBackendReason.guards.AllDraining(allDraining.reason))
 
       // BackendSnapshot never carries URLs or hostnames.
       const json = yield* Schema.encodeEffect(
-        Schema.fromJsonString(Schema.toCodecJson(Schema.Array(HostSchema.BackendSnapshot)))
+        Schema.fromJsonString(Schema.toCodecJson(Schema.Array(PoolSchema.BackendSnapshot)))
       )(yield* backends.snapshots)
       assert.notInclude(json, b0.connection.baseUrl.host)
       assert.notInclude(json, b1.connection.baseUrl.host)
@@ -284,7 +284,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       assert.strictEqual(stats.system.os, "posix")
 
       // Custom id + probeCapabilities option.
-      const customId = HostSchema.BackendId.make("single-gpu")
+      const customId = PoolSchema.BackendId.make("single-gpu")
       const customCtx = yield* Layer.build(
         ComfyBackends.layerFromConnection({ id: "single-gpu", probeCapabilities: true }).pipe(Layer.provide(connLayer))
       )
@@ -360,10 +360,10 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
         )
       )
 
-      const transitions: Array<readonly [HostSchema.BackendId, string, string]> = []
+      const transitions: Array<readonly [PoolSchema.BackendId, string, string]> = []
       const hooksLayer = Layer.succeed(
-        HostObservability.HostHooks,
-        HostObservability.HostHooks.of({
+        PoolHooks.PoolHooks,
+        PoolHooks.PoolHooks.of({
           onBackendHealthChange: (id, from, to) =>
             Effect.sync(() => {
               transitions.push([id, healthLabel(from), healthLabel(to)])
@@ -381,20 +381,20 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
 
       // Before first tick, snapshot is Unknown with no VRAM stats yet.
       const before = yield* backends.snapshot(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Unknown(before.health))
+      assert.isTrue(PoolSchema.BackendHealth.guards.Unknown(before.health))
       assert.isUndefined(before.vramTotal)
 
       // Advance 1 interval: probe populates Healthy, VRAM, comfyuiVersion, and lastSeen.
       yield* TestClock.adjust("5 seconds")
       const healthyEvent = yield* backends.changes.pipe(
         Stream.filter((snaps) =>
-          Array.some(snaps, (s) => s.id === gpu0 && HostSchema.BackendHealth.guards.Healthy(s.health))
+          Array.some(snaps, (s) => s.id === gpu0 && PoolSchema.BackendHealth.guards.Healthy(s.health))
         ),
         Stream.runHead
       )
       assert.isTrue(Option.isSome(healthyEvent))
       const healthy = yield* backends.snapshot(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Healthy(healthy.health))
+      assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(healthy.health))
       assert.isDefined(healthy.vramTotal)
       assert.isDefined(healthy.vramFree)
       assert.isDefined(healthy.lastSeen)
@@ -404,7 +404,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       yield* TestClock.adjust("5 seconds")
       const degradedEvent = yield* backends.changes.pipe(
         Stream.filter((snaps) =>
-          Array.some(snaps, (s) => s.id === gpu0 && HostSchema.BackendHealth.guards.Degraded(s.health))
+          Array.some(snaps, (s) => s.id === gpu0 && PoolSchema.BackendHealth.guards.Degraded(s.health))
         ),
         Stream.runHead
       )
@@ -413,20 +413,20 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       yield* TestClock.adjust("5 seconds")
       const unhealthyEvent = yield* backends.changes.pipe(
         Stream.filter((snaps) =>
-          Array.some(snaps, (s) => s.id === gpu0 && HostSchema.BackendHealth.guards.Unhealthy(s.health))
+          Array.some(snaps, (s) => s.id === gpu0 && PoolSchema.BackendHealth.guards.Unhealthy(s.health))
         ),
         Stream.runHead
       )
       assert.isTrue(Option.isSome(unhealthyEvent))
       const excluded = yield* Effect.flip(Effect.scoped(backends.acquireEligible()))
-      assert.isTrue(HostError.NoBackendReason.guards.AllUnhealthy(excluded.reason))
+      assert.isTrue(PoolError.NoBackendReason.guards.AllUnhealthy(excluded.reason))
 
       // Restore the network: next probe recovers back to Healthy.
       MutableRef.set(cut, false)
       yield* TestClock.adjust("5 seconds")
       const recoveredEvent = yield* backends.changes.pipe(
         Stream.filter((snaps) =>
-          Array.some(snaps, (s) => s.id === gpu0 && HostSchema.BackendHealth.guards.Healthy(s.health))
+          Array.some(snaps, (s) => s.id === gpu0 && PoolSchema.BackendHealth.guards.Healthy(s.health))
         ),
         Stream.runHead
       )
@@ -476,11 +476,12 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("attachCircuitBreaker cleans up on scope close and HalfOpen -> Closed clears probeFailures", () =>
+  it.effect("CircuitBreaker provided via Layer tracks Open -> HalfOpen -> Closed and clears probeFailures", () =>
     Effect.gen(function* () {
       const b0 = yield* makeFakeBackend
       const baseHttp = yield* HttpClient.HttpClient
       const cut = MutableRef.make(true)
+      const transitions: Array<readonly [PoolSchema.BackendId, string, string]> = []
       const switchableHttp = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
@@ -493,119 +494,51 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
             : baseHttp.execute(request)
         )
       )
-      const poolCtx = yield* Layer.build(
-        ComfyBackends.layer(
-          { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
-          { healthCheckInterval: false, unhealthyThreshold: 1 }
-        ).pipe(Layer.provide(switchableHttp))
-      )
-      const backends = Context.get(poolCtx, ComfyBackends.ComfyBackends)
-
-      // Drive probeFailures >= unhealthyThreshold so gpu-0 becomes Unhealthy.
-      yield* backends.probe(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Unhealthy((yield* backends.snapshot(gpu0)).health))
-
-      // Attach a circuit breaker inside a child scope, trip it, recover via HalfOpen -> Closed, then close child scope.
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const breakerCtx = yield* Layer.build(
-            ComfyBackends.layerCircuitBreaker({
-              tripPolicy: CircuitBreaker.consecutive(1),
-              openDuration: "1 second"
-            })
-          )
-          const breaker = Context.get(breakerCtx, CircuitBreaker.CircuitBreaker)
-          yield* backends.attachCircuitBreaker(breaker)
-          assert.isTrue(Option.isSome(yield* backends.circuitBreaker))
-
-          // Trip circuit Open via a failing probe.
-          yield* backends.probe(gpu0)
-          assert.strictEqual((yield* backends.snapshot(gpu0)).circuit, "Open")
-
-          // Advance past openDuration -> HalfOpen, restore backend, and run one non-probe call through the breaker -> Closed!
-          yield* TestClock.adjust("2 seconds")
-          MutableRef.set(cut, false)
-          yield* breaker.execute(Effect.void, { key: ComfyBackends.circuitKey(gpu0) })
-
-          const recovered = yield* backends.changes.pipe(
-            Stream.filter((snaps) =>
-              Array.some(
-                snaps,
-                (s) => s.id === gpu0 && s.circuit === "Closed" && HostSchema.BackendHealth.guards.Healthy(s.health)
-              )
-            ),
-            Stream.runHead
-          )
-          assert.isTrue(Option.isSome(recovered))
-        })
-      )
-
-      // Closing the attaching scope restores circuitBreaker back to Option.none().
-      assert.isTrue(Option.isNone(yield* backends.circuitBreaker))
-    }).pipe(Effect.scoped)
-  )
-
-  it.effect("attachCircuitBreaker detach clears stale Open circuit state and fires health transition", () =>
-    Effect.gen(function* () {
-      const b0 = yield* makeFakeBackend
-      const transitions: Array<readonly [HostSchema.BackendId, string, string]> = []
       const hooksLayer = Layer.succeed(
-        HostObservability.HostHooks,
-        HostObservability.HostHooks.of({
+        PoolHooks.PoolHooks,
+        PoolHooks.PoolHooks.of({
           onBackendHealthChange: (id, from, to) =>
             Effect.sync(() => {
               transitions.push([id, healthLabel(from), healthLabel(to)])
             })
         })
       )
+      const breakerLayer = ComfyBackends.layerCircuitBreaker({
+        tripPolicy: CircuitBreaker.consecutive(1),
+        openDuration: "1 second"
+      })
       const poolCtx = yield* Layer.build(
         ComfyBackends.layer(
           { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
-          { healthCheckInterval: false }
-        ).pipe(Layer.provide(hooksLayer))
+          { healthCheckInterval: false, unhealthyThreshold: 1 }
+        ).pipe(Layer.provideMerge(breakerLayer), Layer.provide([switchableHttp, hooksLayer]))
       )
       const backends = Context.get(poolCtx, ComfyBackends.ComfyBackends)
+      const breaker = Context.get(poolCtx, CircuitBreaker.CircuitBreaker)
+      assert.isTrue(Option.isSome(yield* backends.circuitBreaker))
 
-      // Establish Healthy baseline with zero probe failures.
+      // Failing probe trips the circuit Open and marks gpu-0 Unhealthy.
       yield* backends.probe(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Healthy((yield* backends.snapshot(gpu0)).health))
+      const opened = yield* backends.snapshot(gpu0)
+      assert.strictEqual(opened.circuit, "Open")
+      assert.isTrue(PoolSchema.BackendHealth.guards.Unhealthy(opened.health))
 
-      // Attach a circuit breaker inside a child scope and trip it Open without any probe failures.
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const breakerCtx = yield* Layer.build(
-            ComfyBackends.layerCircuitBreaker({
-              tripPolicy: CircuitBreaker.consecutive(1),
-              openDuration: "1 hour"
-            })
-          )
-          const breaker = Context.get(breakerCtx, CircuitBreaker.CircuitBreaker)
-          yield* backends.attachCircuitBreaker(breaker)
+      // Advance past openDuration -> HalfOpen, restore backend, and run one non-probe call -> Closed + Healthy.
+      yield* TestClock.adjust("2 seconds")
+      MutableRef.set(cut, false)
+      yield* breaker.execute(Effect.void, { key: ComfyBackends.circuitKey(gpu0) })
 
-          yield* Effect.ignore(breaker.execute(Effect.fail("boom"), { key: ComfyBackends.circuitKey(gpu0) }))
-          const opened = yield* backends.changes.pipe(
-            Stream.filter((snaps) =>
-              Array.some(
-                snaps,
-                (s) => s.id === gpu0 && s.circuit === "Open" && HostSchema.BackendHealth.guards.Unhealthy(s.health)
-              )
-            ),
-            Stream.runHead
+      const recovered = yield* backends.changes.pipe(
+        Stream.filter((snaps) =>
+          Array.some(
+            snaps,
+            (s) => s.id === gpu0 && s.circuit === "Closed" && PoolSchema.BackendHealth.guards.Healthy(s.health)
           )
-          assert.isTrue(Option.isSome(opened))
-        })
+        ),
+        Stream.runHead
       )
-
-      // Detaching to Option.none() clears the stale Open circuit and restores Healthy.
-      assert.isTrue(Option.isNone(yield* backends.circuitBreaker))
-      const after = yield* backends.snapshot(gpu0)
-      assert.isUndefined(after.circuit)
-      assert.isTrue(HostSchema.BackendHealth.guards.Healthy(after.health))
-      assert.deepStrictEqual(transitions, [
-        [gpu0, "Unknown", "Healthy"],
-        [gpu0, "Healthy", "Unhealthy"],
-        [gpu0, "Unhealthy", "Healthy"]
-      ])
+      assert.isTrue(Option.isSome(recovered))
+      assert.isTrue(Array.some(transitions, ([, , to]) => to === "Healthy"))
     }).pipe(Effect.scoped)
   )
 })

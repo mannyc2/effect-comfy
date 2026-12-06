@@ -1,34 +1,25 @@
 /**
- * Observability hooks and opt-in Effect `Metric` / `PrometheusMetrics` layers
- * for a multi-backend ComfyUI host (`MultiHost` and `ComfyBackends`).
+ * Opt-in Effect `Metric` and `PrometheusMetrics` layers for `ComfyBackends`
+ * and `MultiHost`.
  *
- * - Provide `HostHooks` as an optional layer (read via `Effect.serviceOption`,
- *   matching `ComfyConnection.ConnectionHooks`) to observe backend health
- *   transitions, routing decisions, and failover events without coupling the
- *   pool or dispatcher to a particular logger or metrics backend.
- * - Provide `layerMetrics` to record route decisions, failovers, and health
- *   transitions into Effect's `Metric` registry (tagged only with opaque
- *   `BackendId`, `procedure`, `pinned`, `from`, `to`, `reason` — never URLs).
- * - Provide `layerPrometheus` to sync live per-backend gauges from
- *   `ComfyBackends.changes` (removing series when backends deregister or the
- *   layer closes) and expose `GET /metrics` via
+ * - `layerMetrics` provides `PoolHooks` recording route decisions, failovers,
+ *   and health transitions into Effect's `Metric` registry (tagged only with
+ *   opaque `BackendId`, `procedure`, `pinned`, `from`, `to`, `reason` — never
+ *   URLs).
+ * - `layerBackendMetrics` keeps per-backend pool gauges synced from
+ *   `ComfyBackends.changes`.
+ * - `layerPrometheus` pairs `layerBackendMetrics` with `GET /metrics` via
  *   `effect/observability/PrometheusMetrics`.
- *
- * Hook failures are logged and ignored so an observer error can never disrupt
- * routing or health monitoring.
  *
  * @since 0.0.3
  */
 import { Array, Effect, HashSet, Layer, Metric, Ref, Stream } from "effect"
 import type { HttpRouter } from "effect/http"
 import { PrometheusMetrics } from "effect/observability"
-import { ComfyBackends } from "./ComfyBackends.ts"
-import { BackendHealth, type BackendId, type BackendSnapshot } from "./HostSchema.ts"
-import { isReadyBackend } from "./internal/eligibility.ts"
-import { HostHooks, type RouteDecision, runHook } from "./internal/hooks.ts"
-
-export { HostHooks }
-export type { RouteDecision }
+import { ComfyBackends } from "../pool/ComfyBackends.ts"
+import { isReadyBackend } from "../pool/internal/eligibility.ts"
+import { PoolHooks, runHook } from "../pool/PoolHooks.ts"
+import { BackendHealth, type BackendId, type BackendSnapshot } from "../pool/PoolSchema.ts"
 
 const healthLabel = (health: BackendHealth): string =>
   BackendHealth.match(health, {
@@ -80,17 +71,17 @@ export const metrics = {
 } as const
 
 /**
- * Provides `HostHooks` that records routing decisions, failovers, and health
- * transitions into Effect's `Metric` registry (preserving any outer `HostHooks`
+ * Provides `PoolHooks` that records routing decisions, failovers, and health
+ * transitions into Effect's `Metric` registry (preserving any outer `PoolHooks`
  * already in context).
  *
  * @since 0.0.3
  * @category layers
  */
-export const layerMetrics: Layer.Layer<HostHooks> = Layer.effect(
-  HostHooks,
-  Effect.map(Effect.serviceOption(HostHooks), (outer) =>
-    HostHooks.of({
+export const layerMetrics: Layer.Layer<PoolHooks> = Layer.effect(
+  PoolHooks,
+  Effect.map(Effect.serviceOption(PoolHooks), (outer) =>
+    PoolHooks.of({
       onRouteDecision: (decision) =>
         Effect.andThen(
           Metric.update(

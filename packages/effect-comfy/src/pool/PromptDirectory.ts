@@ -41,7 +41,7 @@ import { Digest } from "effect/crypto"
 import { KeyValueStore } from "effect/persistence"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { type ImageRef, PromptId } from "../ComfySchema.ts"
-import { BackendId, PromptOwner } from "./HostSchema.ts"
+import { BackendId, PromptOwner } from "./PoolSchema.ts"
 
 /**
  * Result of `PromptDirectory.getOrReserve`.
@@ -105,7 +105,7 @@ export class PromptDirectory extends Context.Service<
     /** Looks up which backend holds an `ImageRef`, if known and unexpired. */
     readonly locateArtifact: (ref: ImageRef) => Effect.Effect<Option.Option<BackendId>>
   }
->()("effect-comfy/host/PromptDirectory") {}
+>()("effect-comfy/pool/PromptDirectory") {}
 
 /**
  * Options for `PromptDirectory.layerMemory`.

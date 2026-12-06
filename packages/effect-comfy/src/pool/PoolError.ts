@@ -1,18 +1,21 @@
 /**
- * Self-describing tagged errors produced by a multi-backend ComfyUI host.
+ * Self-describing tagged errors produced when routing across a pool of ComfyUI
+ * backends.
  *
  * Every error carries only opaque `BackendId`s and structured reasons — never
- * backend URLs, hostnames, ports, or tokens — so it travels safely on the RPC
- * wire via `HostGuards.Routing` middleware.
+ * backend URLs, hostnames, ports, or tokens — so it travels safely across both
+ * in-process clients and remote RPC hosts.
  *
  * @since 0.0.3
  */
-import { Array, Schema } from "effect"
-import { BackendId } from "./HostSchema.ts"
+import { Array, Match, Schema } from "effect"
+import type { ComfyRequestError } from "../ComfyError.ts"
+import { errorStatus } from "../internal/http.ts"
+import { BackendId } from "./PoolSchema.ts"
 
 /**
- * The caller named a backend (via `x-comfy-backend` or `/backends/:backend/rpc`)
- * that is not registered in the host's pool.
+ * The caller named a backend (via `x-comfy-backend` or a pinned route) that is
+ * not registered in the pool.
  *
  * @since 0.0.3
  * @category errors
@@ -52,7 +55,7 @@ export type NoBackendReason = typeof NoBackendReason.Type
 
 const describeNoBackend = (reason: NoBackendReason): string =>
   NoBackendReason.match(reason, {
-    EmptyPool: () => "No ComfyUI backends are registered in the host pool",
+    EmptyPool: () => "No ComfyUI backends are registered in the pool",
     AllUnhealthy: () => "Every ComfyUI backend in the pool is currently unhealthy",
     AllDraining: () => "Every ComfyUI backend in the pool is currently draining",
     AllBusy: ({ maxQueueDepth }) =>
@@ -117,27 +120,29 @@ export class BackendRequired extends Schema.TaggedError<BackendRequired, { reado
 }
 
 /**
- * The caller exceeded a configured request or admission rate limit on the host.
+ * Union of every pool-level routing error carried by `PoolRouting.Routing`.
  *
  * @since 0.0.3
  * @category errors
  */
-export class RateLimited extends Schema.TaggedError<RateLimited, { readonly brand: unique symbol }>()("RateLimited", {
-  message: Schema.String,
-  retryAfterMs: Schema.optional(Schema.Int)
-}) {}
-
-/**
- * Union of every host-level routing and admission error carried on the wire by
- * `MultiHostRpcs`.
- *
- * @since 0.0.3
- * @category errors
- */
-export const HostError = Schema.Union([UnknownBackend, NoAvailableBackend, BackendRequired, RateLimited])
+export const PoolError = Schema.Union([UnknownBackend, NoAvailableBackend, BackendRequired])
 
 /**
  * @since 0.0.3
  * @category errors
  */
-export type HostError = typeof HostError.Type
+export type PoolError = typeof PoolError.Type
+
+/**
+ * Translates a `PoolError` into a `ComfyRequestError` (`ErrorStatus` 400 / 404
+ * / 503) at the location-transparent `ComfyClient` boundary.
+ *
+ * @since 0.0.3
+ * @category conversions
+ */
+export const toComfyRequestError = (error: PoolError): ComfyRequestError =>
+  Match.valueTags(error, {
+    UnknownBackend: (err) => errorStatus(404, err.message),
+    BackendRequired: (err) => errorStatus(400, err.message),
+    NoAvailableBackend: (err) => errorStatus(503, err.message)
+  })

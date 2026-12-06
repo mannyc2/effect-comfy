@@ -125,15 +125,16 @@ client observes its own socket to the host with Effect's `RpcClient.ConnectionHo
 
 ## Entry points
 
-| Import                  | What it holds                                                                                                 |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                     |
-| `effect-comfy/host`     | Multi-backend fleet host: `MultiHost`, `ComfyBackends`, `ComfyRouter`, `ClusterClient`, `ClusterRpcs`, ...    |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template` |
-| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                   |
-| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                          |
-| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                     |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, and `Samples`, the data it serves                                |
+| Import                  | What it holds                                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                       |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting` |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`      |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`   |
+| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                     |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                            |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                       |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, and `Samples`, the data it serves                                  |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.

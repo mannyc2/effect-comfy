@@ -10,21 +10,10 @@ import { ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
 import { type HistoryEntry, type PromptId, type Queue } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
 import { makeReactivity } from "../../internal/operations.ts"
-import * as ClusterRpcs from "../ClusterRpcs.ts"
-import type { ComfyBackends } from "../ComfyBackends.ts"
-import { UnknownBackend } from "../HostError.ts"
-import {
-  type BackendId,
-  BackendStatsResult,
-  type ClusterEvent,
-  type ClusterHistoryEntry,
-  ClusterQueueEntry,
-  type PromptLocation,
-  type PromptPlace
-} from "../HostSchema.ts"
-import type { PromptDirectory } from "../PromptDirectory.ts"
-import { executeWithCircuit, isCircuitBreakerError } from "./circuit.ts"
-import { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams } from "./dispatch.ts"
+import type { ComfyBackends } from "../../pool/ComfyBackends.ts"
+import { executeWithCircuit, isCircuitBreakerError } from "../../pool/internal/circuit.ts"
+import { mergeHistoryFair } from "../../pool/internal/dispatchMerge.ts"
+import { mergeEventStreams, mergeQueueStatusStreams } from "../../pool/internal/dispatchStreams.ts"
 import {
   fanOutRead,
   locateHistoryWithBackend,
@@ -33,7 +22,19 @@ import {
   SCATTER_CONCURRENCY,
   withBackend,
   withCircuitBackend
-} from "./scatter.ts"
+} from "../../pool/internal/scatter.ts"
+import { UnknownBackend } from "../../pool/PoolError.ts"
+import type { BackendId } from "../../pool/PoolSchema.ts"
+import type { PromptDirectory } from "../../pool/PromptDirectory.ts"
+import * as ClusterRpcs from "../ClusterRpcs.ts"
+import {
+  BackendStatsResult,
+  type ClusterEvent,
+  type ClusterHistoryEntry,
+  ClusterQueueEntry,
+  type PromptLocation,
+  type PromptPlace
+} from "../HostSchema.ts"
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
 const sameClusterQueue = Schema.toEquivalence(Schema.Array(ClusterQueueEntry))

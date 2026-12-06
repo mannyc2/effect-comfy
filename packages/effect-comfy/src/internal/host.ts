@@ -16,7 +16,16 @@ import {
   type Scope,
   String
 } from "effect"
-import { Headers, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus, Url, UrlParams } from "effect/http"
+import {
+  Headers,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+  HttpStatus,
+  ProblemDetails,
+  Url,
+  UrlParams
+} from "effect/http"
 import { type Rpc, type RpcGroup, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { ComfyRequestError } from "../ComfyError.ts"
@@ -25,7 +34,12 @@ import type { ImageRequest } from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import { mimeTypeOf } from "./media.ts"
 import type { CachedPreview } from "./previews.ts"
+import * as Prompts from "./prompts.ts"
+import { makeVerifier } from "./tokenAuth.ts"
 import * as RpcGuards from "../RpcGuards.ts"
+
+/** Default cookie name accepted by `ComfyHost` and `MultiHost`. */
+export const defaultCookieName = "comfy_host_token"
 
 /**
  * A call stopped without its client asking: the client's socket closed, or
@@ -456,3 +470,132 @@ export const previewsRoute = (
       })
     )
   )
+
+/** Shared safety context layers applied to RPC handlers served over a host boundary. */
+export const handlerSafetyLayers = Layer.mergeAll(
+  Layer.succeed(ComfyHttp.KeepErrorBodies, false),
+  Layer.succeed(Prompts.KeepTracebacks, false),
+  Layer.succeed(Prompts.CallerGone, (cause) => callerGone(cause))
+)
+
+/** Common transport and auth options shared by `ComfyHost` and `MultiHost`. */
+export interface HostTransportOptions {
+  readonly token: Redacted.Redacted
+  readonly path?: HttpRouter.PathInput | undefined
+  readonly imagesPath?: HttpRouter.PathInput | undefined
+  readonly previewsPath?: HttpRouter.PathInput | undefined
+  readonly cookieName?: string | undefined
+  readonly cookieAuth?: boolean | undefined
+  readonly allowedOrigins?: ReadonlyArray<string> | undefined
+  readonly protocol?: "websocket" | "http" | undefined
+  readonly sessionPath?: HttpRouter.PathInput | undefined
+  readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
+}
+
+/**
+ * Resolves the shared verifier, origin allowlist, cookie/token auth guards,
+ * transport protocol, RPC serialization, optional `RpcGuards.RateLimit` layer,
+ * and optional browser cookie session routes for `ComfyHost` and `MultiHost`.
+ */
+export const prepareHostSetup = Effect.fnUntraced(function* (options: HostTransportOptions) {
+  const verifier = yield* makeVerifier(options.token)
+  const allowedOrigins = yield* normalizeAllowedOrigins(options.allowedOrigins)
+  const existingRateLimit = yield* Effect.serviceOption(RpcGuards.RateLimit)
+  const rateLimit: Layer.Layer<RpcGuards.RateLimit> = Option.match(existingRateLimit, {
+    onNone: () => RpcGuards.layerRateLimitDisabled,
+    onSome: (service) => Layer.succeed(RpcGuards.RateLimit, service)
+  })
+  const cookieName = options.cookieName ?? defaultCookieName
+  const cookieAuth = options.cookieAuth !== false
+  const protocol = options.protocol ?? "websocket"
+  const serialization = options.serialization ?? defaultSerialization(protocol)
+  const auth = withAuth(verifier.checkBearerOrCookie, cookieName)
+  const checkUserRpc = cookieAuth
+    ? (headers: Headers.Headers) => verifier.checkBearerOrCookie(headers, cookieName)
+    : verifier.checkBearer
+  const bearerToken = bearerTokenLayer(checkUserRpc)
+  const baseCredential: SessionCredential = {
+    token: options.token,
+    checkBearer: verifier.checkBearer,
+    checkRaw: verifier.checkRaw
+  }
+  const sessionLayer = (
+    extraCredentials: ReadonlyArray<SessionCredential> = []
+  ): Layer.Layer<never, never, HttpRouter.HttpRouter> =>
+    options.sessionPath === undefined
+      ? Layer.empty
+      : sessionRoutes({
+          path: options.sessionPath,
+          cookieName,
+          allowedOrigins,
+          credentials: [baseCredential, ...extraCredentials]
+        })
+
+  return {
+    verifier,
+    allowedOrigins,
+    cookieName,
+    cookieAuth,
+    protocol,
+    serialization,
+    withAuth: auth,
+    checkUserRpc,
+    bearerToken,
+    rateLimit,
+    sessionLayer
+  }
+})
+
+/** Point-in-time aggregate readiness counts emitted by `/healthz` and `/readyz`. */
+export interface ReadinessCounts {
+  readonly ready: number
+  readonly total: number
+}
+
+/**
+ * Mounts unauthenticated `GET /healthz` (process liveness) and `GET /readyz`
+ * (at least one backend eligible to accept work, else 503 RFC 9457
+ * `application/problem+json`), emitting only opaque aggregate counts with
+ * `Cache-Control: no-store`.
+ */
+export const layerHealthEndpoints = (
+  readiness: Effect.Effect<ReadinessCounts>
+): Layer.Layer<never, never, HttpRouter.HttpRouter> => {
+  const healthz = HttpRouter.add(
+    "GET",
+    "/healthz",
+    Effect.map(readiness, ({ total }) =>
+      HttpServerResponse.jsonUnsafe(
+        { status: "ok", backends: total },
+        { status: HttpStatus.fromLiteral("OK"), headers: noStore }
+      )
+    )
+  )
+
+  const readyz = HttpRouter.add(
+    "GET",
+    "/readyz",
+    Effect.map(readiness, ({ ready, total }) => {
+      if (ready > 0) {
+        return HttpServerResponse.jsonUnsafe(
+          { status: "ready", ready, total },
+          { status: HttpStatus.fromLiteral("OK"), headers: noStore }
+        )
+      }
+      return HttpServerResponse.setHeader(
+        ProblemDetails.toResponse({
+          type: ProblemDetails.blankType,
+          status: HttpStatus.fromLiteral("ServiceUnavailable"),
+          title: "Service Unavailable",
+          detail: total === 0 ? "No ComfyUI backends are registered" : "No ComfyUI backend is currently ready",
+          ready: 0,
+          total
+        }),
+        "cache-control",
+        "no-store"
+      )
+    })
+  )
+
+  return Layer.merge(healthz, readyz)
+}

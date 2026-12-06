@@ -19,24 +19,17 @@ import {
 } from "effect"
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpRouter, HttpServer } from "effect/http"
 import { CircuitBreaker, RateLimiter } from "effect/persistence"
-import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
-import {
-  ClusterClient,
-  ComfyBackends,
-  ComfyRouter,
-  HostError,
-  HostGuards,
-  HostObservability,
-  HostSchema,
-  MultiHost
-} from "../../src/host/index.ts"
+import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
+import { ComfyClient, ComfyConnection, ComfyError, ComfySchema, RpcGuards } from "../../src/index.ts"
+import { ClusterClient, HostObservability, MultiHost } from "../../src/host/index.ts"
+import { ComfyBackends, ComfyRouter, PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
-const gpu0 = HostSchema.BackendId.make("gpu-0")
-const gpu1 = HostSchema.BackendId.make("gpu-1")
+const gpu0 = PoolSchema.BackendId.make("gpu-0")
+const gpu1 = PoolSchema.BackendId.make("gpu-1")
 
 const workflow = (classType = "KSampler") => ({
   "1": { class_type: classType, inputs: {} },
@@ -80,8 +73,8 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
 
       // Empty pool fails with EmptyPool.
       const emptyErr = yield* Effect.flip(client("GetObjectInfo", {}))
-      assert.instanceOf(emptyErr, HostError.NoAvailableBackend)
-      assert.isTrue(HostError.NoBackendReason.guards.EmptyPool(emptyErr.reason))
+      assert.instanceOf(emptyErr, PoolError.NoAvailableBackend)
+      assert.isTrue(PoolError.NoBackendReason.guards.EmptyPool(emptyErr.reason))
 
       // Register gpu-0 dynamically and start a Busy stream on it.
       yield* dynamic.register(gpu0, { connection: { baseUrl: a.connection.baseUrl } })
@@ -106,7 +99,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       yield* client("GetSystemStats", undefined)
 
       // Update gpu-1's weight/tags dynamically.
-      const tagFast = HostSchema.BackendTag.make("fast")
+      const tagFast = PoolSchema.BackendTag.make("fast")
       yield* dynamic.update(gpu1, { connection: { baseUrl: b.connection.baseUrl }, weight: 4, tags: [tagFast] })
       const snap1 = yield* backends.snapshot(gpu1)
       assert.strictEqual(snap1.weight, 4)
@@ -119,20 +112,20 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
 
       // Deregistering, draining, undraining, or invalidating an unknown backend all fail with UnknownBackend.
       const missing = yield* Effect.flip(dynamic.deregister(gpu0))
-      assert.instanceOf(missing, HostError.UnknownBackend)
-      assert.instanceOf(yield* Effect.flip(backends.drain(gpu0)), HostError.UnknownBackend)
-      assert.instanceOf(yield* Effect.flip(backends.undrain(gpu0)), HostError.UnknownBackend)
-      assert.instanceOf(yield* Effect.flip(backends.invalidate(gpu0)), HostError.UnknownBackend)
+      assert.instanceOf(missing, PoolError.UnknownBackend)
+      assert.instanceOf(yield* Effect.flip(backends.drain(gpu0)), PoolError.UnknownBackend)
+      assert.instanceOf(yield* Effect.flip(backends.undrain(gpu0)), PoolError.UnknownBackend)
+      assert.instanceOf(yield* Effect.flip(backends.invalidate(gpu0)), PoolError.UnknownBackend)
     }).pipe(Effect.scoped)
   )
 
-  it.effect("HostGuards.layerRateLimit fails with typed RateLimited on ClusterClient and HTTP 429 on ComfyClient", () =>
+  it.effect("RpcGuards.layerRateLimit fails with typed RateLimited on ClusterClient and HTTP 429 on ComfyClient", () =>
     Effect.gen(function* () {
       const a = yield* makeFakeBackend
       const hostLayer = HttpRouter.serve(
         MultiHost.layer({ token: FakeComfy.token }).pipe(
           Layer.provide(
-            HostGuards.layerRateLimit({
+            RpcGuards.layerRateLimit({
               limit: 2,
               window: "1 minute",
               procedures: ["QueuePrompt"]
@@ -167,9 +160,9 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       yield* cluster("QueuePrompt", { workflow: workflow() })
       yield* cluster("QueuePrompt", { workflow: workflow() })
 
-      // 3rd call hits HostError.RateLimited on ClusterClient.
+      // 3rd call hits RpcGuards.RateLimited on ClusterClient.
       const limited = yield* Effect.flip(cluster("QueuePrompt", { workflow: workflow() }))
-      assert.instanceOf(limited, HostError.RateLimited)
+      assert.instanceOf(limited, RpcGuards.RateLimited)
       assert.isTrue(limited.retryAfterMs !== undefined && limited.retryAfterMs >= 0)
 
       // Same limit surfaces as HTTP 429 ComfyRequestError through location-transparent ComfyClient.
@@ -273,8 +266,8 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
 
       // Workflow requiring an unavailable node class fails fast BEFORE touching any GPU.
       const missing = yield* Effect.flip(client("QueuePrompt", { workflow: workflow("NonExistentCustomNode") }))
-      assert.instanceOf(missing, HostError.NoAvailableBackend)
-      assert.isTrue(HostError.NoBackendReason.guards.NoMatchingCapabilities(missing.reason))
+      assert.instanceOf(missing, PoolError.NoAvailableBackend)
+      assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingCapabilities(missing.reason))
     }).pipe(Effect.scoped)
   )
 
@@ -315,7 +308,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
 
         // Probe once to mark gpu-0 Healthy.
         const initialSnap = yield* backends.probe(gpu0)
-        assert.isTrue(HostSchema.BackendHealth.guards.Healthy(initialSnap.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(initialSnap.health))
         assert.strictEqual(initialSnap.maxQueueDepth, 2)
 
         // Metadata-only update (same connection, omitting maxQueueDepth) clears maxQueueDepth
@@ -324,20 +317,20 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
         const afterMeta = yield* backends.snapshot(gpu0)
         assert.strictEqual(afterMeta.weight, 3)
         assert.strictEqual(afterMeta.maxQueueDepth, undefined)
-        assert.isTrue(HostSchema.BackendHealth.guards.Healthy(afterMeta.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(afterMeta.health))
 
         // Trip gpu-0's circuit breaker via a failed probe.
         MutableRef.set(failA, true)
         const tripped = yield* backends.probe(gpu0)
         assert.strictEqual(tripped.circuit, "Open")
-        assert.isTrue(HostSchema.BackendHealth.guards.Unhealthy(tripped.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Unhealthy(tripped.health))
 
         // Deregistering and re-registering gpu-0 against a healthy server gets a fresh circuit epoch
         // and does NOT inherit the stale Open circuit!
         yield* dynamic.deregister(gpu0)
         yield* dynamic.register(gpu0, { connection: { baseUrl: b.connection.baseUrl } })
         const freshProbe = yield* backends.probe(gpu0)
-        assert.isTrue(HostSchema.BackendHealth.guards.Healthy(freshProbe.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(freshProbe.health))
         assert.notStrictEqual(freshProbe.circuit, "Open")
       }).pipe(Effect.scoped)
   )
@@ -391,10 +384,10 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
   it.effect("layerRateLimit validates options and adopts an outer RateLimiterStore", () =>
     Effect.gen(function* () {
       const badCases = [
-        HostGuards.layerRateLimit({ limit: 0, window: "1 minute" }),
-        HostGuards.layerRateLimit({ limit: 1.5, window: "1 minute" }),
-        HostGuards.layerRateLimit({ limit: 5, window: "0 seconds" }),
-        HostGuards.layerRateLimit({ limit: 5, window: Number.POSITIVE_INFINITY })
+        RpcGuards.layerRateLimit({ limit: 0, window: "1 minute" }),
+        RpcGuards.layerRateLimit({ limit: 1.5, window: "1 minute" }),
+        RpcGuards.layerRateLimit({ limit: 5, window: "0 seconds" }),
+        RpcGuards.layerRateLimit({ limit: 5, window: Number.POSITIVE_INFINITY })
       ]
       for (const bad of badCases) {
         const exit = yield* Effect.exit(Layer.build(bad))
@@ -419,11 +412,15 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
             )
         })
       )
+      class PingRpcs extends RpcGroup.make(Rpc.make("QueuePrompt")).middleware(RpcGuards.RateLimit) {}
       const rlCtx = yield* Layer.build(
-        HostGuards.layerRateLimit({ limit: 5, window: "1 minute" }).pipe(Layer.provide(spyStore))
+        Layer.merge(
+          PingRpcs.toLayer({ QueuePrompt: () => Effect.void }),
+          RpcGuards.layerRateLimit({ limit: 5, window: "1 minute" }).pipe(Layer.provide(spyStore))
+        )
       )
-      const rl = Context.get(rlCtx, HostGuards.RateLimit)
-      yield* rl.check({ procedure: "QueuePrompt", headers: Headers.empty })
+      const ping = yield* Effect.provide(RpcTest.makeClient(PingRpcs, { flatten: true }), rlCtx)
+      yield* ping("QueuePrompt", undefined, { headers: Headers.empty })
       assert.strictEqual(yield* Ref.get(calls), 1)
     }).pipe(Effect.scoped)
   )
@@ -456,19 +453,19 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       )
       const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
       const snap = yield* backends.probe(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Healthy(snap.health))
+      assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(snap.health))
       assert.notStrictEqual(snap.circuit, "Open")
 
       // Explicit refreshCapabilities also bypasses the health CircuitBreaker.
       const refreshErr = yield* Effect.flip(backends.refreshCapabilities(gpu0))
       assert.instanceOf(refreshErr, ComfyError.ComfyRequestError)
       const afterRefresh = yield* backends.snapshot(gpu0)
-      assert.isTrue(HostSchema.BackendHealth.guards.Healthy(afterRefresh.health))
+      assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(afterRefresh.health))
       assert.notStrictEqual(afterRefresh.circuit, "Open")
     }).pipe(Effect.scoped)
   )
 
-  it.effect("ComfyClient.withAffinity forwards x-comfy-affinity on both Effect and Stream calls", () =>
+  it.effect("PoolRouting.withAffinity forwards x-comfy-affinity on both Effect and Stream calls", () =>
     Effect.gen(function* () {
       const a = yield* makeFakeBackend
       const b = yield* makeFakeBackend
@@ -510,9 +507,9 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       )
 
       // Data-first Effect, data-last Effect, and Stream calls all propagate x-comfy-affinity.
-      yield* ComfyClient.withAffinity(comfy("QueuePrompt", { workflow: workflow() }), "ckpt:unary")
-      yield* comfy("GetObjectInfo", {}).pipe(ComfyClient.withAffinity("ckpt:piped"))
-      const runEvents = yield* ComfyClient.withAffinity(comfy("Run", { workflow: workflow() }), "ckpt:stream").pipe(
+      yield* PoolRouting.withAffinity(comfy("QueuePrompt", { workflow: workflow() }), "ckpt:unary")
+      yield* comfy("GetObjectInfo", {}).pipe(PoolRouting.withAffinity("ckpt:piped"))
+      const runEvents = yield* PoolRouting.withAffinity(comfy("Run", { workflow: workflow() }), "ckpt:stream").pipe(
         Stream.runCollect
       )
       assert.isTrue(Array.some(runEvents, (ev) => ComfySchema.RunEvent.guards.Succeeded(ev)))

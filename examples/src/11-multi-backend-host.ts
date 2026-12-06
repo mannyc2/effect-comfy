@@ -11,14 +11,8 @@ import { NodeHttpServer, NodeRuntime, NodeSocket } from "@effect/platform-node"
 import { Config, Console, Effect, Layer, type Redacted } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
 import { ComfyClient } from "effect-comfy"
-import {
-  ClusterClient,
-  ComfyBackends,
-  ComfyRouter,
-  HostObservability,
-  type HostSchema,
-  MultiHost
-} from "effect-comfy/host"
+import { ClusterClient, HostObservability, MultiHost } from "effect-comfy/host"
+import { ComfyBackends, ComfyRouter, PoolRouting, type PoolSchema } from "effect-comfy/pool"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 
 /**
@@ -62,11 +56,11 @@ export const inspectAndQueue = (workflow: ApiWorkflow.ApiWorkflow) =>
 
 /**
  * Same workflow through the location-transparent `ComfyClient` adapter with
- * explicit backend targeting (`ComfyClient.withBackend`).
+ * explicit backend targeting (`PoolRouting.withBackend`).
  */
-export const statsOnBackend = (backendId: HostSchema.BackendId) =>
+export const statsOnBackend = (backendId: PoolSchema.BackendId) =>
   Effect.flatMap(ComfyClient.ComfyClient, (client) =>
-    client("GetSystemStats", undefined).pipe(ComfyClient.withBackend(backendId))
+    client("GetSystemStats", undefined).pipe(PoolRouting.withBackend(backendId))
   )
 
 export const program = Effect.gen(function* () {

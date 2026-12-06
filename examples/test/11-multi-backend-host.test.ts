@@ -3,7 +3,8 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient, HttpServer } from "effect/http"
 import { ComfyConnection } from "effect-comfy"
-import { ClusterClient, HostSchema } from "effect-comfy/host"
+import { ClusterClient } from "effect-comfy/host"
+import { PoolSchema } from "effect-comfy/pool"
 import { FakeComfy, Samples } from "effect-comfy/testing"
 import { inspectAndQueue, multiHostRoutes, statsOnBackend } from "../src/11-multi-backend-host.ts"
 
@@ -25,8 +26,8 @@ layer(TestPlatform)("11-multi-backend-host", (it) => {
       const hostCtx = yield* Layer.build(
         multiHostRoutes(
           {
-            "gpu-0": { connection: { baseUrl: gpu0Url }, weight: 2, tags: [HostSchema.BackendTag.make("a100")] },
-            "gpu-1": { connection: { baseUrl: gpu1Url }, weight: 1, tags: [HostSchema.BackendTag.make("4090")] }
+            "gpu-0": { connection: { baseUrl: gpu0Url }, weight: 2, tags: [PoolSchema.BackendTag.make("a100")] },
+            "gpu-1": { connection: { baseUrl: gpu1Url }, weight: 1, tags: [PoolSchema.BackendTag.make("4090")] }
           },
           FakeComfy.token
         ).pipe(Layer.provide(FetchHttpClient.layer), Layer.provideMerge(Layer.fresh(NodeHttpServer.layerTest)))
@@ -47,14 +48,14 @@ layer(TestPlatform)("11-multi-backend-host", (it) => {
       const { backends, location } = yield* inspectAndQueue(Samples.txt2img).pipe(Effect.provideContext(clientCtx))
       assert.deepStrictEqual(
         Array.map(backends, (b) => b.id),
-        [HostSchema.BackendId.make("gpu-0"), HostSchema.BackendId.make("gpu-1")]
+        [PoolSchema.BackendId.make("gpu-0"), PoolSchema.BackendId.make("gpu-1")]
       )
       assert.isTrue(
-        location.backendId === HostSchema.BackendId.make("gpu-0") ||
-          location.backendId === HostSchema.BackendId.make("gpu-1")
+        location.backendId === PoolSchema.BackendId.make("gpu-0") ||
+          location.backendId === PoolSchema.BackendId.make("gpu-1")
       )
 
-      const stats = yield* statsOnBackend(HostSchema.BackendId.make("gpu-0")).pipe(Effect.provideContext(clientCtx))
+      const stats = yield* statsOnBackend(PoolSchema.BackendId.make("gpu-0")).pipe(Effect.provideContext(clientCtx))
       assert.strictEqual(stats.system.comfyui_version, FakeComfy.systemStats.system.comfyui_version)
 
       const http = yield* HttpClient.HttpClient

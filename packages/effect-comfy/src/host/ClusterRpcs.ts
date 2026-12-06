@@ -17,12 +17,11 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
 import { ComfyRequestError, PromptNotFound } from "../ComfyError.ts"
 import * as ComfyRpcs from "../ComfyRpcs.ts"
 import { PromptId } from "../ComfySchema.ts"
+import { UnknownBackend } from "../pool/PoolError.ts"
+import { BackendId, BackendSnapshot } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
-import { UnknownBackend } from "./HostError.ts"
 import * as HostGuards from "./HostGuards.ts"
 import {
-  BackendId,
-  BackendSnapshot,
   BackendStatsResult,
   ClusterEvent,
   ClusterHistoryEntry,

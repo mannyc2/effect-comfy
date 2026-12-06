@@ -4,7 +4,7 @@
  * that is down from one that answered with an error. No message names the
  * server's address, so a host can pass them on.
  */
-import { Array, Context, Effect, Layer, Match, Option, Predicate, type Schema, Stream, String } from "effect"
+import { Context, Effect, Layer, Match, Option, Predicate, type Schema, Stream, String } from "effect"
 import {
   HttpBody,
   HttpClient,
@@ -14,7 +14,7 @@ import {
   type UrlParams
 } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
-import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer } from "../ComfyError.ts"
+import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer, isTransient } from "../ComfyError.ts"
 
 /**
  * Text as one part of a URL path. A lone surrogate, which no file or class
@@ -93,20 +93,7 @@ export const isOutcomeUnknown = (error: HttpClientError.HttpClientError): boolea
 /** ComfyUI answered 404. */
 export const isNotFound = (error: ComfyRequestError): boolean => error.status === 404
 
-// The answers Effect's `HttpClient.isTransientResponse` counts as worth trying again.
-const transientStatuses: ReadonlyArray<number> = [408, 429, 500, 502, 503, 504]
-
-/**
- * Whether the same request may succeed later, as Effect's
- * `HttpClient.isTransientError` decides: nothing answered, or the answer was
- * a timeout, a busy server or a proxy that could not reach ComfyUI.
- */
-export const isTransient = (error: ComfyRequestError): boolean =>
-  Match.valueTags(error.reason, {
-    ComfyUnreachable: () => true,
-    ErrorStatus: ({ status }) => Array.contains(transientStatuses, status),
-    InvalidAnswer: () => false
-  })
+export { isTransient }
 
 /** Reads a JSON body; a body of another shape is an `InvalidAnswer`. */
 export const decodeJson = <S extends Schema.Codec<unknown, unknown>>(

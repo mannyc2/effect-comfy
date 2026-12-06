@@ -5,7 +5,7 @@
  *
  * @since 0.0.0
  */
-import { Predicate, Schema } from "effect"
+import { Array, Match, Predicate, Schema } from "effect"
 import { NodeFailure, PromptId, WorkflowPath } from "./ComfySchema.ts"
 
 /**
@@ -113,6 +113,39 @@ export class ComfyRequestError extends Schema.TaggedError<ComfyRequestError, { r
     return Predicate.isTagged(this.reason, "ErrorStatus") ? this.reason.body : undefined
   }
 }
+
+// The answers Effect's `HttpClient.isTransientResponse` counts as worth trying again.
+const transientStatuses: ReadonlyArray<number> = [408, 429, 500, 502, 503, 504]
+
+/**
+ * Whether `error` is a transient request failure worth retrying or tripping a
+ * circuit breaker on: nothing answered (`ComfyUnreachable`), or ComfyUI (or a
+ * proxy in front of it) answered with 408, 429, or 500–504.
+ *
+ * `InvalidAnswer` and other 4xx statuses return `false`, matching Effect's
+ * `HttpClient.isTransientError`.
+ *
+ * **Example** (Checking whether a request failure is transient)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError } from "effect-comfy"
+ *
+ * const down = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+ * const missing = new ComfyError.ComfyRequestError({ reason: new ComfyError.ErrorStatus({ status: 404, message: "Not found" }) })
+ *
+ * ComfyError.isTransient(down) // => true
+ * ComfyError.isTransient(missing) // => false
+ * ```
+ *
+ * @since 0.0.3
+ * @category predicates
+ */
+export const isTransient = (error: ComfyRequestError): boolean =>
+  Match.valueTags(error.reason, {
+    ComfyUnreachable: () => true,
+    ErrorStatus: ({ status }) => Array.contains(transientStatuses, status),
+    InvalidAnswer: () => false
+  })
 
 /**
  * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is

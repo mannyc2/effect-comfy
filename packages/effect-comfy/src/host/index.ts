@@ -1,10 +1,12 @@
 /**
- * Multi-GPU / multi-backend hosting for `effect-comfy`: isolated backend pools
- * and health monitors (`ComfyBackends`), pluggable routing strategies
- * (`ComfyRouter`), at-most-once prompt ownership (`PromptDirectory`), typed
- * host routing middleware (`HostGuards`), observability hooks
- * (`HostObservability`), the multi-backend host (`MultiHost`), and typed +
- * location-transparent remote clients (`ClusterClient`).
+ * Multi-backend HTTP/WebSocket RPC host and cluster control plane layered over
+ * `effect-comfy/pool`: the gateway (`MultiHost`), admin token middleware
+ * (`HostGuards`), cluster telemetry/admin contracts (`ClusterRpcs`,
+ * `HostSchema`), Effect metrics & Prometheus `/metrics` (`HostObservability`),
+ * and remote + in-process control clients (`ClusterClient`).
+ *
+ * For in-process multi-GPU pooling without running an HTTP/WS server, import
+ * directly from `effect-comfy/pool`.
  *
  * @since 0.0.3
  */
@@ -18,21 +20,6 @@ export * as ClusterClient from "./ClusterClient.ts"
  * @since 0.0.3
  */
 export * as ClusterRpcs from "./ClusterRpcs.ts"
-
-/**
- * @since 0.0.3
- */
-export * as ComfyBackends from "./ComfyBackends.ts"
-
-/**
- * @since 0.0.3
- */
-export * as ComfyRouter from "./ComfyRouter.ts"
-
-/**
- * @since 0.0.3
- */
-export * as HostError from "./HostError.ts"
 
 /**
  * @since 0.0.3
@@ -53,8 +40,3 @@ export * as HostSchema from "./HostSchema.ts"
  * @since 0.0.3
  */
 export * as MultiHost from "./MultiHost.ts"
-
-/**
- * @since 0.0.3
- */
-export * as PromptDirectory from "./PromptDirectory.ts"

@@ -43,6 +43,11 @@
       "types": "./dist/mcp/index.d.ts",
       "default": "./dist/mcp/index.js"
     },
+    "./pool": {
+      "@effect-comfy/source": "./src/pool/index.ts",
+      "types": "./dist/pool/index.d.ts",
+      "default": "./dist/pool/index.js"
+    },
     "./testing": {
       "@effect-comfy/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",

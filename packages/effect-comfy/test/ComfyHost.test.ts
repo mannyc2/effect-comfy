@@ -1,9 +1,9 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Bytes, Context, Effect, Formatter, Layer, Redacted, String } from "effect"
-import { HttpBody, HttpClient, HttpClientRequest } from "effect/http"
-import { RpcSerialization } from "effect/rpc"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema } from "../src/index.ts"
+import { Bytes, Context, Effect, Formatter, Layer, Option, Redacted, Stream, String } from "effect"
+import { Headers, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
+import { RpcClient, RpcSerialization } from "effect/rpc"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode, hostThrough } from "./FakeComfyNode.ts"
 
@@ -343,5 +343,117 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.strictEqual(h2.length, 1)
       assert.notInclude(Formatter.formatJson(h2), "File ...")
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("mounts /healthz and /readyz when healthEndpoints: true and leaves them off by default", () =>
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient
+      const connection = yield* ComfyConnection.ComfyConnection
+
+      // Default single-backend host does not expose /healthz.
+      const defaultHealth = yield* http.get(new URL("/healthz", connection.baseUrl))
+      assert.strictEqual(defaultHealth.status, 404)
+
+      const secret = Redacted.make("health-secret")
+      const hostCtx = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
+          token: secret,
+          healthEndpoints: true
+        })
+      )
+      const wsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
+      const httpBase = new URL(String.replace(/^ws/, "http")(wsUrl)).origin
+
+      const health = yield* http.get(`${httpBase}/healthz`)
+      assert.strictEqual(health.status, 200)
+      assert.deepStrictEqual(yield* health.json, { status: "ok", backends: 1 })
+
+      const ready = yield* http.get(`${httpBase}/readyz`)
+      assert.strictEqual(ready.status, 200)
+      assert.deepStrictEqual(yield* ready.json, { status: "ready", ready: 1, total: 1 })
+
+      // A connection whose WebSocket gave up reports 503 ProblemDetails on /readyz.
+      const gaveUpConnection = {
+        ...connection,
+        state: Stream.make(ComfyConnection.ConnectionState.cases.GaveUp.make({}))
+      }
+      const unreadyCtx = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, gaveUpConnection), {
+          token: secret,
+          healthEndpoints: true
+        })
+      )
+      const unreadyWsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(unreadyCtx))
+      const unreadyBase = new URL(String.replace(/^ws/, "http")(unreadyWsUrl)).origin
+      const unready = yield* http.get(`${unreadyBase}/readyz`)
+      assert.strictEqual(unready.status, 503)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("enforces optional RpcGuards.layerRateLimit on ComfyHost and maps RateLimited to 429", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const secret = Redacted.make("rate-secret")
+      const hostCtx = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { token: secret }).pipe(
+          Layer.provide(RpcGuards.layerRateLimit({ limit: 1, window: "1 minute", procedures: ["GetSystemStats"] }))
+        )
+      )
+      const wsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
+      const remote = yield* Layer.build(ComfyClient.layerRemote({ url: wsUrl, token: secret }))
+      const comfy = Context.get(remote, ComfyClient.ComfyClient)
+
+      const first = yield* comfy("GetSystemStats", undefined)
+      assert.strictEqual(first.system.os, "posix")
+
+      const limited = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      assert.instanceOf(limited, ComfyError.ComfyRequestError)
+      assert.strictEqual(limited.status, 429)
+      assert.isTrue(ComfyError.isTransient(limited))
+
+      // Unlisted procedure is not throttled.
+      const folders = yield* comfy("ListModelFolders", undefined)
+      assert.isAbove(folders.length, 0)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "ComfyClient.withHeaders merges headers on both Effect and Stream, and ComfyError.isTransient classifies errors",
+    () =>
+      Effect.gen(function* () {
+        const readHeader = Effect.map(RpcClient.CurrentHeaders, (headers) => Headers.get(headers, "x-tenant"))
+        assert.deepStrictEqual(
+          yield* readHeader.pipe(ComfyClient.withHeaders({ "x-tenant": "studio-a" })),
+          Option.some("studio-a")
+        )
+        const streamHeaders = yield* Stream.fromEffect(readHeader).pipe(
+          ComfyClient.withHeaders({ "x-tenant": "studio-b" }),
+          Stream.runCollect
+        )
+        assert.deepStrictEqual(streamHeaders, [Option.some("studio-b")])
+
+        assert.isTrue(
+          ComfyError.isTransient(new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) }))
+        )
+        assert.isTrue(
+          ComfyError.isTransient(
+            new ComfyError.ComfyRequestError({ reason: new ComfyError.ErrorStatus({ status: 503, message: "busy" }) })
+          )
+        )
+        assert.isFalse(
+          ComfyError.isTransient(
+            new ComfyError.ComfyRequestError({
+              reason: new ComfyError.ErrorStatus({ status: 404, message: "missing" })
+            })
+          )
+        )
+        assert.isFalse(
+          ComfyError.isTransient(
+            new ComfyError.ComfyRequestError({
+              reason: new ComfyError.InvalidAnswer({ status: 200, message: "bad json" })
+            })
+          )
+        )
+      })
   )
 })

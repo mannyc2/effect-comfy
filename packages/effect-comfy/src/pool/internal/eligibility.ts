@@ -3,8 +3,8 @@
  * and `ComfyRouter`.
  */
 import { Array, Effect, Option } from "effect"
-import { NoAvailableBackend, NoBackendReason } from "../HostError.ts"
-import { BackendHealth, type BackendSnapshot, type BackendTag } from "../HostSchema.ts"
+import { NoAvailableBackend, NoBackendReason } from "../PoolError.ts"
+import { BackendHealth, type BackendSnapshot, type BackendTag } from "../PoolSchema.ts"
 
 interface EligibilityFilter {
   readonly kind: "read" | "write"

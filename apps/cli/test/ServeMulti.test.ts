@@ -22,7 +22,7 @@ import { FetchHttpClient, HttpClient } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyConnection } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
-import { HostSchema } from "effect-comfy/host"
+import { PoolSchema } from "effect-comfy/pool"
 import { FakeComfy } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
 import { MissingHostUrl } from "../src/commands/backends.ts"
@@ -76,7 +76,7 @@ const awaitRpcUrl = (fromIndex: number) =>
   )
 
 const decodeSnapshots = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.toCodecJson(Schema.Array(HostSchema.BackendSnapshot)))
+  Schema.fromJsonString(Schema.toCodecJson(Schema.Array(PoolSchema.BackendSnapshot)))
 )
 
 const awaitAllHealthy = (rpcUrl: string, token: string) =>
@@ -86,7 +86,7 @@ const awaitAllHealthy = (rpcUrl: string, token: string) =>
       withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: token })
     )
     const snaps = yield* decodeSnapshots(Option.getOrElse(Array.get(yield* stdoutLines, listStart), () => ""))
-    return Array.every(snaps, (snap) => HostSchema.BackendHealth.guards.Healthy(snap.health))
+    return Array.every(snaps, (snap) => PoolSchema.BackendHealth.guards.Healthy(snap.health))
       ? snaps
       : yield* Effect.fail("still-probing" as const)
   }).pipe(Effect.retry({ times: 100, schedule: Schedule.spaced("20 millis") }), TestClock.withLive)
@@ -159,7 +159,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       const snapshots = yield* decodeSnapshots(listLine)
       assert.deepStrictEqual(
         Array.map(snapshots, (s) => s.id),
-        [HostSchema.BackendId.make("gpu-0"), HostSchema.BackendId.make("gpu-1")]
+        [PoolSchema.BackendId.make("gpu-0"), PoolSchema.BackendId.make("gpu-1")]
       )
 
       // `comfy backends list-backends` works with ONLY COMFY_HOST_ADMIN_TOKEN too (and ignores malformed admin token when user token is set).
@@ -269,8 +269,8 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       assert.strictEqual(snapshots.length, 2)
       assert.strictEqual(snapshots[0]?.weight, 2)
       assert.deepStrictEqual(snapshots[0]?.tags, [
-        HostSchema.BackendTag.make("a100"),
-        HostSchema.BackendTag.make("flux")
+        PoolSchema.BackendTag.make("a100"),
+        PoolSchema.BackendTag.make("flux")
       ])
       assert.strictEqual(snapshots[1]?.weight, 1)
 
@@ -321,6 +321,22 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
     "rejects multi-backend flags in single-backend mode, hides URLs on malformed COMFY_BACKENDS, and keeps COMFY_BACKEND lazy",
     () =>
       Effect.gen(function* () {
+        // Single-backend serve accepts --health-endpoints directly via ComfyHost.
+        const single = yield* makeFakeBackend
+        const beforeSingle = (yield* stderrLines).length
+        const singleFiber = yield* Effect.forkScoped(
+          configured(["serve", "--health-endpoints"]).pipe(
+            withConfig({ COMFY_HOST_TOKEN: "single-tok", COMFYUI_URL: single.connection.baseUrl.href })
+          )
+        )
+        const singleRpc = yield* awaitRpcUrl(beforeSingle)
+        const singleBase = String.replace(/\/rpc$/, "")(String.replace(/^ws/, "http")(singleRpc))
+        const http = yield* HttpClient.HttpClient
+        const singleHealth = yield* http.get(`${singleBase}/healthz`)
+        assert.strictEqual(singleHealth.status, 200)
+        assert.deepStrictEqual(yield* singleHealth.json, { status: "ok", backends: 1 })
+        yield* Fiber.interrupt(singleFiber)
+
         // Multi-backend-only flags fail fast in single-backend mode.
         const multiFlagErr = yield* Effect.flip(
           configured(["serve", "--routing", "round-robin", "--metrics", "--capability-filter"]).pipe(
@@ -484,7 +500,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
 
         const snapshots = yield* awaitAllHealthy(rpcUrl, "cfg-tok")
         assert.strictEqual(snapshots.length, 2)
-        assert.isTrue(Array.every(snapshots, (snap) => HostSchema.BackendHealth.guards.Healthy(snap.health)))
+        assert.isTrue(Array.every(snapshots, (snap) => PoolSchema.BackendHealth.guards.Healthy(snap.health)))
 
         // 3) Client --affinity suppresses ambient COMFY_BACKEND and routes cleanly through consistent-hash.
         const affinityStart = (yield* stdoutLines).length

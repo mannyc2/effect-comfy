@@ -32,15 +32,8 @@ import { RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../../src/index.ts"
-import {
-  ClusterClient,
-  ComfyBackends,
-  ComfyRouter,
-  HostError,
-  HostObservability,
-  HostSchema,
-  MultiHost
-} from "../../src/host/index.ts"
+import { ClusterClient, MultiHost } from "../../src/host/index.ts"
+import { ComfyBackends, ComfyRouter, PoolError, PoolHooks, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer, refusedAddress, refusingHttpClient } from "../FakeComfyNode.ts"
 
@@ -51,10 +44,10 @@ const workflow = (classType = "KSampler") => ({
   "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } }
 })
 
-const gpu0 = HostSchema.BackendId.make("gpu-0")
-const gpu1 = HostSchema.BackendId.make("gpu-1")
-const tagFlux = HostSchema.BackendTag.make("flux")
-const tagSdxl = HostSchema.BackendTag.make("sdxl")
+const gpu0 = PoolSchema.BackendId.make("gpu-0")
+const gpu1 = PoolSchema.BackendId.make("gpu-1")
+const tagFlux = PoolSchema.BackendTag.make("flux")
+const tagSdxl = PoolSchema.BackendTag.make("sdxl")
 
 const makeFakeBackend = Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHttpServer))).pipe(
   Effect.map((context) => ({
@@ -142,33 +135,33 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const cluster = yield* makeClusterClient(host.rpcUrl)
       const comfy = yield* makeComfyClient(host.rpcUrl)
 
-      // Upload distinct images to gpu-0 and gpu-1 via ComfyClient.withBackend.
+      // Upload distinct images to gpu-0 and gpu-1 via PoolRouting.withBackend.
       const bytes0 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 1])
       const bytes1 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 2])
       const ref0 = yield* cluster("UploadImage", { image: bytes0, filename: "img0.png" }).pipe(
-        ComfyClient.withBackend("gpu-0")
+        PoolRouting.withBackend("gpu-0")
       )
       const ref1 = yield* cluster("UploadImage", { image: bytes1, filename: "img1.png" }).pipe(
-        ComfyClient.withBackend("gpu-1")
+        PoolRouting.withBackend("gpu-1")
       )
 
-      assert.isTrue(Bytes.Equivalence(yield* cluster("GetImage", ref0).pipe(ComfyClient.withBackend("gpu-0")), bytes0))
-      assert.isTrue(Bytes.Equivalence(yield* cluster("GetImage", ref1).pipe(ComfyClient.withBackend("gpu-1")), bytes1))
+      assert.isTrue(Bytes.Equivalence(yield* cluster("GetImage", ref0).pipe(PoolRouting.withBackend("gpu-0")), bytes0))
+      assert.isTrue(Bytes.Equivalence(yield* cluster("GetImage", ref1).pipe(PoolRouting.withBackend("gpu-1")), bytes1))
 
       // Streaming Run targeted explicitly to gpu-1 runs ONLY on gpu-1.
       const outputs = yield* ComfySchema.outputsOf(
-        cluster("Run", { workflow: workflow("KSampler") }).pipe(ComfyClient.withBackend("gpu-1"))
+        cluster("Run", { workflow: workflow("KSampler") }).pipe(PoolRouting.withBackend("gpu-1"))
       )
       assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(outputs)))
       assert.strictEqual((yield* promptPostsOf(b0.fake)).length, 0)
       assert.strictEqual((yield* promptPostsOf(b1.fake)).length, 1)
 
       // Unknown backend -> typed UnknownBackend on ClusterClient, ErrorStatus 404 on layerComfyClient.
-      const typedErr = yield* Effect.flip(cluster("GetSystemStats", undefined).pipe(ComfyClient.withBackend("gpu-99")))
-      assert.instanceOf(typedErr, HostError.UnknownBackend)
+      const typedErr = yield* Effect.flip(cluster("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-99")))
+      assert.instanceOf(typedErr, PoolError.UnknownBackend)
       assert.strictEqual(typedErr.backendId, "gpu-99")
 
-      const comfyErr = yield* Effect.flip(comfy("GetSystemStats", undefined).pipe(ComfyClient.withBackend("gpu-99")))
+      const comfyErr = yield* Effect.flip(comfy("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-99")))
       assert.instanceOf(comfyErr, ComfyError.ComfyRequestError)
       assert.strictEqual(comfyErr.status, 404)
     }).pipe(Effect.scoped)
@@ -194,7 +187,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(stats.system.os, "posix")
 
         // Even if a caller passes x-comfy-backend: gpu-1 on /backends/gpu-0/rpc, it stays pinned to gpu-0!
-        yield* plain("QueuePrompt", { workflow: workflow("KSampler") }).pipe(ComfyClient.withBackend("gpu-1"))
+        yield* plain("QueuePrompt", { workflow: workflow("KSampler") }).pipe(PoolRouting.withBackend("gpu-1"))
         assert.strictEqual((yield* promptPostsOf(b0.fake)).length, 1)
         assert.strictEqual((yield* promptPostsOf(b1.fake)).length, 0)
 
@@ -206,7 +199,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         // Authenticated call on unknown pinned backend -> typed UnknownBackend.
         const badPin = yield* makeClusterClient(host.pinnedRpcUrl("does-not-exist"))
         const badPinErr = yield* Effect.flip(badPin("GetSystemStats", undefined))
-        assert.instanceOf(badPinErr, HostError.UnknownBackend)
+        assert.instanceOf(badPinErr, PoolError.UnknownBackend)
         assert.strictEqual(badPinErr.backendId, "does-not-exist")
       }).pipe(Effect.scoped)
   )
@@ -299,19 +292,19 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
         // Tag routing sends sdxl work ONLY to gpu-2.
         yield* ComfySchema.outputsOf(
-          cluster("Run", { workflow: workflow("KSampler") }).pipe(ComfyClient.withTags(["sdxl"]))
+          cluster("Run", { workflow: workflow("KSampler") }).pipe(PoolRouting.withTags(["sdxl"]))
         )
         assert.strictEqual((yield* promptPostsOf(b2.fake)).length, 3)
 
         // Unmatched tags -> NoAvailableBackend(NoMatchingTags) on ClusterClient, 503 on layerComfyClient.
         const noTag = yield* Effect.flip(
-          Stream.runDrain(cluster("Run", { workflow: workflow("KSampler") }).pipe(ComfyClient.withTags(["h200"])))
+          Stream.runDrain(cluster("Run", { workflow: workflow("KSampler") }).pipe(PoolRouting.withTags(["h200"])))
         )
-        assert.instanceOf(noTag, HostError.NoAvailableBackend)
-        assert.isTrue(HostError.NoBackendReason.guards.NoMatchingTags(noTag.reason))
+        assert.instanceOf(noTag, PoolError.NoAvailableBackend)
+        assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingTags(noTag.reason))
 
         const noTagComfy = yield* Effect.flip(
-          Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }).pipe(ComfyClient.withTags(["h200"])))
+          Stream.runDrain(comfy("Run", { workflow: workflow("KSampler") }).pipe(PoolRouting.withTags(["h200"])))
         )
         assert.instanceOf(noTagComfy, ComfyError.ComfyRequestError)
         assert.strictEqual(noTagComfy.status, 503)
@@ -404,7 +397,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const droppedPid = yield* ComfySchema.randomPromptId
       const started = yield* Deferred.make<void>()
       const droppedFiber = yield* cuttable.client("Run", { workflow: workflow("Busy"), promptId: droppedPid }).pipe(
-        ComfyClient.withBackend("gpu-0"),
+        PoolRouting.withBackend("gpu-0"),
         Stream.tap((event) =>
           ComfySchema.RunEvent.guards.Started(event) ? Deferred.succeed(started, undefined) : Effect.void
         ),
@@ -428,14 +421,14 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       // 2) Explicit client stream abort (Stream.takeUntil(Started) -> ClientAbort) cancels the prompt on its GPU!
       const abortPid = yield* ComfySchema.randomPromptId
       const taken = yield* fresh("Run", { workflow: workflow("Busy"), promptId: abortPid }).pipe(
-        ComfyClient.withBackend("gpu-1"),
+        PoolRouting.withBackend("gpu-1"),
         Stream.takeUntil((event) => ComfySchema.RunEvent.guards.Started(event)),
         Stream.runCollect
       )
       assert.strictEqual(taken.length, 2)
       // The Busy prompt only ends if the host interrupted it upon ClientAbort.
       const ended = yield* Stream.runDrain(
-        fresh("WatchPrompt", { promptId: abortPid }).pipe(ComfyClient.withBackend("gpu-1"))
+        fresh("WatchPrompt", { promptId: abortPid }).pipe(PoolRouting.withBackend("gpu-1"))
       ).pipe(Effect.flip)
       assert.instanceOf(ended, ComfyError.RunInterrupted)
       assert.strictEqual(ended.promptId, abortPid)
@@ -464,7 +457,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           ["ListWorkflows", cluster("ListWorkflows", undefined)]
         ] as const) {
           const err = yield* Effect.flip(call)
-          assert.instanceOf(err, HostError.BackendRequired, name)
+          assert.instanceOf(err, PoolError.BackendRequired, name)
           assert.strictEqual(err.procedure, name)
           assert.deepStrictEqual(err.availableBackends, [gpu0, gpu1])
         }
@@ -528,7 +521,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         // Upload a file on gpu-1 only.
         const bytes1 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7, 7, 7])
         const uploaded = yield* cluster("UploadImage", { image: bytes1, filename: "unique-gpu1.png" }).pipe(
-          ComfyClient.withBackend("gpu-1")
+          PoolRouting.withBackend("gpu-1")
         )
 
         // Unauthenticated request on nonexistent backend returns 401 (no enumeration oracle!).
@@ -654,10 +647,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const p0 = yield* ComfySchema.randomPromptId
       const p1 = yield* ComfySchema.randomPromptId
       yield* ComfySchema.outputsOf(
-        cluster("Run", { workflow: workflow("KSampler"), promptId: p0 }).pipe(ComfyClient.withBackend("gpu-0"))
+        cluster("Run", { workflow: workflow("KSampler"), promptId: p0 }).pipe(PoolRouting.withBackend("gpu-0"))
       )
       yield* ComfySchema.outputsOf(
-        cluster("Run", { workflow: workflow("KSampler"), promptId: p1 }).pipe(ComfyClient.withBackend("gpu-1"))
+        cluster("Run", { workflow: workflow("KSampler"), promptId: p1 }).pipe(PoolRouting.withBackend("gpu-1"))
       )
 
       const mergedHistory = yield* cluster("GetHistory", {})
@@ -676,10 +669,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const wait0 = yield* ComfySchema.randomPromptId
       const wait1 = yield* ComfySchema.randomPromptId
       yield* cluster("QueuePrompt", { workflow: workflow("Waits"), promptId: wait0 }).pipe(
-        ComfyClient.withBackend("gpu-0")
+        PoolRouting.withBackend("gpu-0")
       )
       yield* cluster("QueuePrompt", { workflow: workflow("Waits"), promptId: wait1 }).pipe(
-        ComfyClient.withBackend("gpu-1")
+        PoolRouting.withBackend("gpu-1")
       )
       const mergedQueue = yield* cluster("GetQueue", undefined)
       const queuedIds = Array.map([...mergedQueue.running, ...mergedQueue.pending], (entry) => entry.promptId)
@@ -704,12 +697,12 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const b2Id = yield* ComfySchema.randomPromptId
       for (const id of [a1, a2]) {
         yield* ComfySchema.outputsOf(
-          cluster("Run", { workflow: workflow("KSampler"), promptId: id }).pipe(ComfyClient.withBackend("gpu-0"))
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id }).pipe(PoolRouting.withBackend("gpu-0"))
         )
       }
       for (const id of [b1Id, b2Id]) {
         yield* ComfySchema.outputsOf(
-          cluster("Run", { workflow: workflow("KSampler"), promptId: id }).pipe(ComfyClient.withBackend("gpu-1"))
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id }).pipe(PoolRouting.withBackend("gpu-1"))
         )
       }
 
@@ -725,10 +718,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
     Effect.gen(function* () {
       const b0 = yield* makeFakeBackend
       const b1 = yield* makeFakeBackend
-      const decisions: Array<HostObservability.RouteDecision> = []
+      const decisions: Array<PoolHooks.RouteDecision> = []
       const hooksLayer = Layer.succeed(
-        HostObservability.HostHooks,
-        HostObservability.HostHooks.of({
+        PoolHooks.PoolHooks,
+        PoolHooks.PoolHooks.of({
           onRouteDecision: (decision) =>
             Effect.sync(() => {
               decisions.push(decision)
@@ -794,12 +787,12 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const p0 = yield* ComfySchema.randomPromptId
         const pDead = yield* ComfySchema.randomPromptId
         yield* ComfySchema.outputsOf(
-          cluster("Run", { workflow: workflow("KSampler"), promptId: p0 }).pipe(ComfyClient.withBackend("gpu-0"))
+          cluster("Run", { workflow: workflow("KSampler"), promptId: p0 }).pipe(PoolRouting.withBackend("gpu-0"))
         )
         // Attempt QueuePrompt on gpu-1 with pDead — records uncertain ownership on gpu-1 and fails unreachable.
         const qErr = yield* Effect.flip(
           cluster("QueuePrompt", { workflow: workflow("KSampler"), promptId: pDead }).pipe(
-            ComfyClient.withBackend("gpu-1")
+            PoolRouting.withBackend("gpu-1")
           )
         )
         assert.instanceOf(qErr, ComfyError.ComfyRequestError)
@@ -826,13 +819,13 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
       const promptId = yield* ComfySchema.randomPromptId
       yield* ComfySchema.outputsOf(
-        cluster("Run", { workflow: workflow("KSampler"), promptId }).pipe(ComfyClient.withBackend("gpu-0"))
+        cluster("Run", { workflow: workflow("KSampler"), promptId }).pipe(PoolRouting.withBackend("gpu-0"))
       )
 
       // Explicitly target gpu-1 with an invalid workflow reusing the same promptId:
       // gpu-1 rejects it with PromptValidationError, and gpu-0's confirmed ownership must stay intact!
       const err = yield* Effect.flip(
-        cluster("QueuePrompt", { workflow: workflow("BadNode"), promptId }).pipe(ComfyClient.withBackend("gpu-1"))
+        cluster("QueuePrompt", { workflow: workflow("BadNode"), promptId }).pipe(PoolRouting.withBackend("gpu-1"))
       )
       assert.instanceOf(err, ComfyError.PromptValidationError)
 
@@ -864,10 +857,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           )
         )
 
-        const failovers: Array<readonly [HostSchema.BackendId, HostSchema.BackendId, string]> = []
+        const failovers: Array<readonly [PoolSchema.BackendId, PoolSchema.BackendId, string]> = []
         const hooksLayer = Layer.succeed(
-          HostObservability.HostHooks,
-          HostObservability.HostHooks.of({
+          PoolHooks.PoolHooks,
+          PoolHooks.PoolHooks.of({
             onFailover: (from, to, reason) =>
               Effect.sync(() => {
                 failovers.push([from, to, reason])
@@ -914,25 +907,25 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         // 1. Invariant: 10 consecutive PromptValidationError / RunFailed errors must NEVER open gpu-0's circuit!
         for (let i = 0; i < 5; i++) {
           const badErr = yield* Effect.flip(
-            cluster("QueuePrompt", { workflow: workflow("BadNode") }).pipe(ComfyClient.withBackend("gpu-0"))
+            cluster("QueuePrompt", { workflow: workflow("BadNode") }).pipe(PoolRouting.withBackend("gpu-0"))
           )
           assert.instanceOf(badErr, ComfyError.PromptValidationError)
           const runErr = yield* Effect.flip(
             ComfySchema.outputsOf(
-              cluster("Run", { workflow: workflow("Fails") }).pipe(ComfyClient.withBackend("gpu-0"))
+              cluster("Run", { workflow: workflow("Fails") }).pipe(PoolRouting.withBackend("gpu-0"))
             )
           )
           assert.instanceOf(runErr, ComfyError.RunFailed)
         }
         const afterDomainErrors = yield* backends.snapshot(gpu0)
         assert.notStrictEqual(afterDomainErrors.circuit, "Open")
-        assert.isFalse(HostSchema.BackendHealth.guards.Unhealthy(afterDomainErrors.health))
+        assert.isFalse(PoolSchema.BackendHealth.guards.Unhealthy(afterDomainErrors.health))
 
         // 2. Cut gpu-0: 3 ComfyUnreachable failures trip gpu-0's circuit to Open -> Unhealthy!
         MutableRef.set(cutGpu0, true)
         for (let i = 0; i < 3; i++) {
           const err = yield* Effect.flip(
-            cluster("GetObjectInfo", { nodeClass: "KSampler" }).pipe(ComfyClient.withBackend("gpu-0"))
+            cluster("GetObjectInfo", { nodeClass: "KSampler" }).pipe(PoolRouting.withBackend("gpu-0"))
           )
           assert.instanceOf(err, ComfyError.ComfyRequestError)
         }
@@ -944,13 +937,13 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.isTrue(Option.isSome(openSnap))
         const snapOpen = yield* backends.snapshot(gpu0)
         assert.strictEqual(snapOpen.circuit, "Open")
-        assert.isTrue(HostSchema.BackendHealth.guards.Unhealthy(snapOpen.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Unhealthy(snapOpen.health))
 
         // Pinned call against an Open circuit fails fast with NoAvailableBackend + retryAfterMs.
         const rejectedPinned = yield* Effect.flip(
-          cluster("GetObjectInfo", { nodeClass: "KSampler" }).pipe(ComfyClient.withBackend("gpu-0"))
+          cluster("GetObjectInfo", { nodeClass: "KSampler" }).pipe(PoolRouting.withBackend("gpu-0"))
         )
-        assert.instanceOf(rejectedPinned, HostError.NoAvailableBackend)
+        assert.instanceOf(rejectedPinned, PoolError.NoAvailableBackend)
         assert.isDefined(rejectedPinned.retryAfterMs)
 
         // 3. Pooled read AND pooled write fail over cleanly from Open gpu-0 -> gpu-1 via ExecutionPlan!
@@ -962,7 +955,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(outputs)))
 
         // Prompt ran on gpu-1, gpu-0's inFlight is cleanly back to 0, and HostHooks recorded both CircuitOpen failovers!
-        const h1 = yield* cluster("GetHistory", { promptId: pid }).pipe(ComfyClient.withBackend("gpu-1"))
+        const h1 = yield* cluster("GetHistory", { promptId: pid }).pipe(PoolRouting.withBackend("gpu-1"))
         assert.strictEqual(h1.length, 1)
         assert.strictEqual((yield* backends.snapshot(gpu0)).inFlight, 0)
         assert.isTrue(
@@ -974,12 +967,12 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         yield* TestClock.adjust("10 seconds")
         const halfOpenSnap = yield* backends.snapshot(gpu0)
         assert.strictEqual(halfOpenSnap.circuit, "HalfOpen")
-        assert.isTrue(HostSchema.BackendHealth.guards.Degraded(halfOpenSnap.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Degraded(halfOpenSnap.health))
 
         // Probing gpu-0 succeeds and transitions HalfOpen -> Closed -> Healthy!
         const closedSnap = yield* backends.probe(gpu0)
         assert.strictEqual(closedSnap.circuit, "Closed")
-        assert.isTrue(HostSchema.BackendHealth.guards.Healthy(closedSnap.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Healthy(closedSnap.health))
       }).pipe(Effect.scoped)
   )
 
@@ -1028,10 +1021,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           )
         )
 
-        const failovers: Array<readonly [HostSchema.BackendId, HostSchema.BackendId, string]> = []
+        const failovers: Array<readonly [PoolSchema.BackendId, PoolSchema.BackendId, string]> = []
         const hooksLayer = Layer.succeed(
-          HostObservability.HostHooks,
-          HostObservability.HostHooks.of({
+          PoolHooks.PoolHooks,
+          PoolHooks.PoolHooks.of({
             onFailover: (from, to, reason) =>
               Effect.sync(() => {
                 failovers.push([from, to, reason])
@@ -1080,9 +1073,9 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         // gpu-1 never received droppedId, while gpu-0 did execute it; retrying droppedId stays on gpu-0!
         const retried = yield* cluster("QueuePrompt", { workflow: workflow("KSampler"), promptId: droppedId })
         assert.strictEqual(retried.promptId, droppedId)
-        const gpu0History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(ComfyClient.withBackend("gpu-0"))
-        const gpu1History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(ComfyClient.withBackend("gpu-1"))
-        const gpu1Queue = yield* cluster("GetQueue", undefined).pipe(ComfyClient.withBackend("gpu-1"))
+        const gpu0History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(PoolRouting.withBackend("gpu-0"))
+        const gpu1History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(PoolRouting.withBackend("gpu-1"))
+        const gpu1Queue = yield* cluster("GetQueue", undefined).pipe(PoolRouting.withBackend("gpu-1"))
         assert.strictEqual(gpu0History.length, 1)
         assert.strictEqual(gpu1History.length, 0)
         assert.isFalse(
@@ -1137,7 +1130,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const survivingId = yield* ComfySchema.randomPromptId
         const started = yield* Deferred.make<void>()
         const runFiber = yield* cuttable.client("Run", { workflow: workflow("Busy"), promptId: survivingId }).pipe(
-          ComfyClient.withBackend("gpu-0"),
+          PoolRouting.withBackend("gpu-0"),
           Stream.tap((event) =>
             ComfySchema.RunEvent.guards.Started(event) ? Deferred.succeed(started, undefined) : Effect.void
           ),
@@ -1157,7 +1150,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const abortedId = yield* ComfySchema.randomPromptId
         const startedAbort = yield* Deferred.make<void>()
         const abortFiber = yield* observer("Run", { workflow: workflow("Busy"), promptId: abortedId }).pipe(
-          ComfyClient.withBackend("gpu-1"),
+          PoolRouting.withBackend("gpu-1"),
           Stream.tap((event) =>
             ComfySchema.RunEvent.guards.Started(event) ? Deferred.succeed(startedAbort, undefined) : Effect.void
           ),
@@ -1202,10 +1195,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
       const unknownId = yield* ComfySchema.randomPromptId
       const histErr = yield* Effect.flip(cluster("GetHistory", { promptId: unknownId }))
-      assert.instanceOf(histErr, HostError.NoAvailableBackend)
+      assert.instanceOf(histErr, PoolError.NoAvailableBackend)
 
       const watchErr = yield* Effect.flip(Stream.runCollect(cluster("WatchPrompt", { promptId: unknownId })))
-      assert.instanceOf(watchErr, HostError.NoAvailableBackend)
+      assert.instanceOf(watchErr, PoolError.NoAvailableBackend)
     }).pipe(Effect.scoped)
   )
 
@@ -1237,7 +1230,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           headers: { cookie, origin }
         })
         assert.strictEqual(
-          (yield* browserCluster("GetSystemStats", undefined).pipe(ComfyClient.withBackend("gpu-0"))).system.os,
+          (yield* browserCluster("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-0"))).system.os,
           "posix"
         )
 
@@ -1294,7 +1287,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         )
         const clusterHttp = Context.get(clusterHttpCtx, ClusterClient.ClusterClient)
         assert.strictEqual(
-          (yield* clusterHttp("GetSystemStats", undefined).pipe(ComfyClient.withBackend("gpu-0"))).system.os,
+          (yield* clusterHttp("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-0"))).system.os,
           "posix"
         )
 
@@ -1314,7 +1307,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         yield* controlHttp("DrainBackend", { backendId: gpu1 })
         const afterDrain = yield* controlHttp("ListBackends", undefined)
         const gpu1Snap = Option.getOrUndefined(Array.findFirst(afterDrain, (b) => b.id === gpu1))
-        assert.isTrue(HostSchema.BackendHealth.guards.Draining(gpu1Snap?.health))
+        assert.isTrue(PoolSchema.BackendHealth.guards.Draining(gpu1Snap?.health))
       }).pipe(Effect.scoped)
   )
 
@@ -1335,7 +1328,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           image: FakeComfy.imageBytes,
           filename: "portrait.png",
           subfolder: "masks"
-        }).pipe(ComfyClient.withBackend("gpu-1"))
+        }).pipe(PoolRouting.withBackend("gpu-1"))
         const mask = yield* cluster("UploadMask", {
           image: FakeComfy.imageBytes,
           filename: "portrait-mask.png",
@@ -1343,17 +1336,17 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           subfolder: "masks"
         })
         assert.strictEqual(mask.filename, "portrait-mask.png")
-        const downloadedMask = yield* cluster("GetImage", mask).pipe(ComfyClient.withBackend("gpu-1"))
+        const downloadedMask = yield* cluster("GetImage", mask).pipe(PoolRouting.withBackend("gpu-1"))
         assert.isTrue(Bytes.Equivalence(downloadedMask, FakeComfy.imageBytes))
 
         // Run one prompt on each backend
         const id0 = yield* ComfySchema.randomPromptId
         const id1 = yield* ComfySchema.randomPromptId
         yield* ComfySchema.outputsOf(
-          cluster("Run", { workflow: workflow("KSampler"), promptId: id0 }).pipe(ComfyClient.withBackend("gpu-0"))
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id0 }).pipe(PoolRouting.withBackend("gpu-0"))
         )
         yield* ComfySchema.outputsOf(
-          cluster("Run", { workflow: workflow("KSampler"), promptId: id1 }).pipe(ComfyClient.withBackend("gpu-1"))
+          cluster("Run", { workflow: workflow("KSampler"), promptId: id1 }).pipe(PoolRouting.withBackend("gpu-1"))
         )
 
         // GetJob routes directly to the owning backend without x-comfy-backend
@@ -1376,12 +1369,12 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(mergedJobs.pagination.total, 2)
 
         const cursorErr = yield* Effect.flip(cluster("ListJobs", { after: "opaque" }))
-        assert.instanceOf(cursorErr, HostError.BackendRequired)
+        assert.instanceOf(cursorErr, PoolError.BackendRequired)
         const offsetErr = yield* Effect.flip(cluster("ListJobs", { offset: 1 }))
-        assert.instanceOf(offsetErr, HostError.BackendRequired)
+        assert.instanceOf(offsetErr, PoolError.BackendRequired)
 
         // Targeting a specific backend allows offset/cursor pagination cleanly
-        const pinnedJobs = yield* cluster("ListJobs", { offset: 0, limit: 1 }).pipe(ComfyClient.withBackend("gpu-0"))
+        const pinnedJobs = yield* cluster("ListJobs", { offset: 0, limit: 1 }).pipe(PoolRouting.withBackend("gpu-0"))
         assert.strictEqual(pinnedJobs.jobs.length, 1)
         assert.strictEqual(pinnedJobs.jobs[0]?.id, id0)
 
