@@ -1,6 +1,6 @@
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Bytes, Effect, Layer, Redacted } from "effect"
+import { Bytes, Effect, Layer, Redacted, String } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyHost } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
@@ -60,7 +60,7 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
       assert.strictEqual(authImage.status, 200)
       assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* authImage.arrayBuffer), FakeComfy.imageBytes))
 
-      // 5. Remote RPC WebSocket on the exact same router
+      // 5. Remote RPC WebSocket on the exact same router (Bearer token)
       const remoteClient = yield* Layer.build(
         ComfyClient.layerRemote({ url: hostUrl, token: FakeComfy.token }).pipe(
           Layer.provide(NodeSocket.layerWebSocketConstructor)
@@ -70,6 +70,28 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
         Effect.provide(remoteClient)
       )
       assert.strictEqual(stats.system.os, "posix")
+
+      // 6. Browser-style cookie-authenticated /rpc WebSocket (same-origin allowed, cross-origin rejected with 403)
+      const httpOrigin = new URL(String.replace(/^ws/, "http")(hostUrl)).origin
+      const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}`
+      const browserClient = yield* Layer.build(
+        ComfyClient.layerRemote({
+          url: hostUrl,
+          headers: { cookie, origin: httpOrigin }
+        }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
+      )
+      const browserStats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+        comfy("GetSystemStats", undefined)
+      ).pipe(Effect.provide(browserClient))
+      assert.strictEqual(browserStats.system.os, "posix")
+
+      const crossOrigin = yield* http.execute(
+        HttpClientRequest.get("/rpc").pipe(
+          HttpClientRequest.setHeader("origin", "https://evil.example"),
+          HttpClientRequest.setHeader("cookie", cookie)
+        )
+      )
+      assert.strictEqual(crossOrigin.status, 403)
     })
   )
 })

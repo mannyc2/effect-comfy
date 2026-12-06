@@ -18,6 +18,7 @@ import type * as Files from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import type * as Prompts from "./prompts.ts"
 import type * as Templates from "./templates.ts"
+import * as Wire from "./wire.ts"
 
 const Names = Schema.Array(Schema.String)
 
@@ -91,6 +92,8 @@ export const makeProcedures = (
     GetSystemStats: () => getJson("/system_stats", SystemStats),
     GetObjectInfo: ({ nodeClass }) =>
       getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
+    SearchNodes: (options) =>
+      Effect.map(getJson("/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
     ListModelFolders: () => getJson("/models", Names),
     ListModels: ({ folder }) =>
       getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
@@ -112,11 +115,15 @@ export const makeProcedures = (
         mutates([ReactivityKeys.systemStats])
       ),
     GetHistory: (options) => prompts.history(options),
+    GetHistoryV2: (options) => prompts.historyV2(options),
+    ListJobs: (options) => prompts.listJobs(options),
+    GetJob: ({ jobId }) => prompts.getJob(jobId),
     DeleteHistory: ({ promptIds }) =>
       postJson("/history", { delete: promptIds }).pipe(mutates([ReactivityKeys.history])),
     ClearHistory: () => postJson("/history", { clear: true }).pipe(mutates([ReactivityKeys.history])),
     GetImage: (ref) => files.image(ref),
     UploadImage: (uploading) => files.upload(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
+    UploadMask: (uploading) => files.uploadMask(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
     Run: ({ workflow, ...queueing }) => notifyRun(prompts.run({ ...queueing, workflow: Effect.succeed(workflow) })),
     WatchPrompt: (watching) => prompts.watch(watching),
     QueueStatus: () => prompts.queueStatus,

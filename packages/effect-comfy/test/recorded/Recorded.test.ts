@@ -42,6 +42,7 @@ const read = [
   "execution_cached",
   "executing",
   "progress",
+  "progress_state",
   "executed",
   "execution_success",
   "execution_error",
@@ -49,9 +50,7 @@ const read = [
 ]
 const skipped = [
   // The server's answer to the client's own feature flags.
-  "feature_flags",
-  // Every node's state at once; `progress` and `executing` say the same for the node that runs.
-  "progress_state"
+  "feature_flags"
 ]
 
 const exchange = (exchanges: ReadonlyArray<Recording.Exchange>, name: string) =>

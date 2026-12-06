@@ -200,6 +200,38 @@ export const ImageRef = Schema.Struct({
 export type ImageRef = typeof ImageRef.Type
 
 /**
+ * Image channel extraction mode accepted by ComfyUI's `GET /view?channel=`.
+ *
+ * - `"rgb"`: opaque RGB channels (alpha stripped).
+ * - `"a"` / `"alpha"`: alpha channel as a grayscale image.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const ImageChannel = Schema.Literals(["rgb", "a", "alpha"])
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type ImageChannel = typeof ImageChannel.Type
+
+/**
+ * Maximum thumbnail dimension in pixels accepted by ComfyUI's `GET /view?res=`
+ * (64 to 1024 inclusive).
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const ImageResolution = Schema.Int.check(Schema.isBetween({ minimum: 64, maximum: 1024 }))
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type ImageResolution = typeof ImageResolution.Type
+
+/**
  * What a node shows in the UI after it runs, as ComfyUI reports it: each key
  * (`images`, `text`, `audio`, ...) maps to a list. An image entry is an
  * `ImageRef`.
@@ -388,6 +420,274 @@ export const HistoryEntry = Schema.TaggedUnion({
 export type HistoryEntry = typeof HistoryEntry.Type
 
 /**
+ * Status of a ComfyUI job reported by `GET /api/jobs` and `GET /api/jobs/{job_id}`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobStatus = Schema.Literals(["pending", "in_progress", "completed", "failed", "cancelled"])
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobStatus = typeof JobStatus.Type
+
+/**
+ * Output media category filter accepted by `GET /api/jobs?output_type=`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobOutputType = Schema.Literals(["image", "video", "audio", "3d"])
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobOutputType = typeof JobOutputType.Type
+
+/**
+ * Sort field accepted by `GET /api/jobs?sort_by=`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobSortBy = Schema.Literals(["create_time", "execution_time"])
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobSortBy = typeof JobSortBy.Type
+
+/**
+ * Sort direction accepted by `GET /api/jobs?sort_order=`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const SortOrder = Schema.Literals(["asc", "desc"])
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type SortOrder = typeof SortOrder.Type
+
+/**
+ * Structured execution failure reported on a failed ComfyUI job. Through a
+ * `ComfyHost` or `MultiHost`, `traceback` is omitted so server paths stay off
+ * the wire.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobError = Schema.Struct({
+  nodeId: Schema.String,
+  nodeType: Schema.String,
+  exceptionType: Schema.String,
+  message: Schema.String,
+  traceback: Schema.optional(Schema.Array(Schema.String))
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobError = typeof JobError.Type
+
+/**
+ * Lightweight job summary returned by `GET /api/jobs`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobEntry = Schema.Struct({
+  id: PromptId,
+  status: JobStatus,
+  createTime: Schema.Finite,
+  executionStartTime: Schema.optional(Schema.Finite),
+  executionEndTime: Schema.optional(Schema.Finite),
+  workflowId: Schema.optional(Schema.String),
+  outputsCount: Schema.optional(Schema.Int),
+  previewableOutputsCount: Schema.optional(Schema.Int),
+  previewOutput: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  executionError: Schema.optional(JobError)
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobEntry = typeof JobEntry.Type
+
+/**
+ * Pagination metadata returned by `GET /api/jobs`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobsPagination = Schema.Struct({
+  offset: Schema.Int,
+  limit: Schema.Int,
+  total: Schema.Int,
+  hasMore: Schema.Boolean,
+  nextCursor: Schema.optional(Schema.String)
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobsPagination = typeof JobsPagination.Type
+
+/**
+ * Paginated response from `GET /api/jobs`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobsPage = Schema.Struct({
+  jobs: Schema.Array(JobEntry),
+  pagination: JobsPagination
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobsPage = typeof JobsPage.Type
+
+/**
+ * Full job detail returned by `GET /api/jobs/{job_id}`, including outputs,
+ * execution metadata, and the submitted workflow when available.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const JobDetail = Schema.Struct({
+  ...JobEntry.fields,
+  updateTime: Schema.optional(Schema.Finite),
+  outputs: Schema.optional(Outputs),
+  executionMeta: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  executionStatus: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  workflow: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  workflowVersionId: Schema.optional(Schema.String),
+  userId: Schema.optional(Schema.String),
+  workspaceId: Schema.optional(Schema.String)
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type JobDetail = typeof JobDetail.Type
+
+/**
+ * An execution history record returned by `GET /api/history_v2` or
+ * `GET /api/history_v2/{prompt_id}`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const HistoryV2Entry = Schema.Struct({
+  promptId: PromptId,
+  priority: Schema.optional(Schema.Finite),
+  createTime: Schema.optional(Schema.Finite),
+  workflowId: Schema.optional(Schema.String),
+  outputs: Outputs,
+  status: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  meta: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  prompt: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  outputsToExecute: Schema.optional(Schema.Array(Schema.String))
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type HistoryV2Entry = typeof HistoryV2Entry.Type
+
+/**
+ * Compact summary of one ComfyUI node class returned by `SearchNodes`.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const NodeSummary = Schema.Struct({
+  name: Schema.String,
+  displayName: Schema.String,
+  category: Schema.String,
+  description: Schema.optional(Schema.String),
+  module: Schema.optional(Schema.String),
+  outputNode: Schema.Boolean,
+  inputs: Schema.Array(Schema.String),
+  outputs: Schema.Array(Schema.String)
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type NodeSummary = typeof NodeSummary.Type
+
+/**
+ * Result of `SearchNodes`: total matching classes and the returned page.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const NodeSearchResult = Schema.Struct({
+  total: Schema.Int,
+  nodes: Schema.Array(NodeSummary)
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type NodeSearchResult = typeof NodeSearchResult.Type
+
+/**
+ * Execution state of one node reported by ComfyUI's `progress_state` event.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const NodeExecutionState = Schema.Literals(["pending", "running", "finished", "error"])
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type NodeExecutionState = typeof NodeExecutionState.Type
+
+/**
+ * Per-node progress reported in a `progress_state` WebSocket message, including
+ * optional subgraph parent/display/real node ids.
+ *
+ * @since 0.0.3
+ * @category models
+ */
+export const NodeProgress = Schema.Struct({
+  nodeId: Schema.String,
+  displayNodeId: Schema.optional(Schema.String),
+  parentNodeId: Schema.optional(Schema.String),
+  realNodeId: Schema.optional(Schema.String),
+  state: NodeExecutionState,
+  value: Schema.Finite,
+  max: Schema.Finite
+})
+
+/**
+ * @since 0.0.3
+ * @category models
+ */
+export type NodeProgress = typeof NodeProgress.Type
+
+/**
  * What happens to a prompt, from queueing to its outputs. `Run` and
  * `WatchPrompt` emit these and end with `Succeeded`, or fail with `RunFailed`
  * or `RunInterrupted`.
@@ -398,6 +698,8 @@ export type HistoryEntry = typeof HistoryEntry.Type
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
  * - `Progress`: a node's progress bar, `value` of `max`.
+ * - `ProgressState`: structured per-node execution state and progress across
+ *   all active/finished nodes (including subgraph node relationships).
  * - `Preview`: a live preview image (only when asked for).
  * - `Executed`: this node produced UI output.
  * - `Succeeded`: the prompt finished; `outputs` is every node's UI output.
@@ -415,6 +717,10 @@ export const RunEvent = Schema.TaggedUnion({
     node: Schema.NullOr(Schema.String),
     value: Schema.Finite,
     max: Schema.Finite
+  },
+  ProgressState: {
+    promptId: PromptId,
+    nodes: Schema.Record(Schema.String, NodeProgress)
   },
   Preview: {
     promptId: PromptId,

@@ -105,12 +105,14 @@ const workflow = Graph.build((graph) => {
 comfy("Run", { workflow })
 ```
 
-`ComfyClient.layerRemote({ url, token })` gives the same client over a WebSocket to a `ComfyHost`
-(`comfy serve`), with the same error types, so the code above does not change when ComfyUI moves
-behind a host. A host that cannot be reached is `ComfyUnreachable`, and a refused token an
-`ErrorStatus` 401. A `Run` whose connection to the host drops is treated as one whose ComfyUI
-stopped answering: its prompt is left running when the caller has its id. The client also drives
-the adapters:
+`ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
+(HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
+code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
+`ComfyUnreachable`, and a refused token an `ErrorStatus` 401. Browsers authenticate against `/rpc`
+with the host's `HttpOnly` session cookie (protected by same-origin / `allowedOrigins` checks), and
+`ComfyConnection` accepts custom `headers` for reverse proxies or cloud ComfyUI endpoints. A `Run`
+whose connection to the host drops is treated as one whose ComfyUI stopped answering: its prompt is
+left running when the caller has its id. The client also drives the adapters:
 `RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })` and
 `RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
@@ -126,6 +128,7 @@ client observes its own socket to the host with Effect's `RpcClient.ConnectionHo
 | Import                  | What it holds                                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                     |
+| `effect-comfy/host`     | Multi-backend fleet host: `MultiHost`, `ComfyBackends`, `ComfyRouter`, `ClusterClient`, `ClusterRpcs`, ...    |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template` |
 | `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                   |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                          |

@@ -17,7 +17,9 @@
  * - An input with a choice list shows the choices the server listed, and
  *   takes another value of their type too: the files it lists (models,
  *   images) change while the tool is served, so the run checks the value,
- *   against a list it reads again once ComfyUI restarts.
+ *   against a list it reads again once ComfyUI restarts. An upload-capable
+ *   input (`LoadImage.image`, etc.) also takes `{ filename, bytes }` (with
+ *   base64-encoded bytes), uploading the file through `RunTemplate.uploads`.
  * - Seeds the call leaves out are drawn anew, as ComfyUI's editor does after
  *   each run, so calling a tool twice gives two images.
  * - The tool runs the template to the end, sends each event as an MCP
@@ -34,7 +36,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from "effect"
+import { Array, Context, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
 import { McpSchema, McpServer, Prompt as AiPrompt, Tool, Toolkit } from "effect/ai"
 import type { Headers } from "effect/http"
 import { Rpc, RpcClient } from "effect/rpc"
@@ -94,6 +96,12 @@ interface AttachedImage {
   readonly data: Uint8Array
 }
 
+const isUpload = Schema.is(ComfySchema.Upload)
+
+const uploadValue = ComfySchema.Upload.annotate({
+  description: "A file to upload for this input (filename and base64-encoded bytes)."
+})
+
 const makeRunHandler = (
   comfy: ComfyClient["Service"],
   server: McpServer.McpServer["Service"],
@@ -102,18 +110,23 @@ const makeRunHandler = (
   includeImages: boolean
 ) =>
   Effect.fnUntraced(function* (
-    params: Readonly<Record<string, unknown>>,
+    args: Readonly<Record<string, unknown>>,
     context: { readonly modelOutput: (parts: ReadonlyArray<AiPrompt.ToolModelOutputPart>) => Effect.Effect<void> }
   ) {
     const sent = yield* headers
+    // An optional input's schema takes null, as MCP clients send for
+    // an argument they leave out, and decodes it as undefined, which
+    // a template would read as a value.
+    const defined = Record.filter(args, (value) => value !== undefined)
+    const [uploads, params] = Record.partition(defined, (value) =>
+      isUpload(value) ? Result.succeed(value) : Result.fail(value)
+    )
     const stream = withStreamHeaders(
       comfy("RunTemplate", {
         source: template.source,
         settings: template.settings,
-        // An optional input's schema takes null, as MCP clients send for
-        // an argument they leave out, and decodes it as undefined, which
-        // a template would read as a value.
-        params: Record.filter(params, (value) => value !== undefined),
+        params,
+        ...(Record.isEmptyRecord(uploads) ? {} : { uploads }),
         randomizeSeeds: true
       }),
       sent
@@ -204,7 +217,8 @@ const valueOf = (spec: NodeSpec.InputSpec): Option.Option<Value> => {
     return NodeSpec.valueSchema(spec)
   }
   const single = singleChoice(spec.options)
-  return Option.some(spec.multiselect === true ? Schema.Union([single, Schema.Array(single)]) : single)
+  const base = spec.multiselect === true ? Schema.Union([single, Schema.Array(single)]) : single
+  return Option.some(spec.upload === undefined ? base : Schema.Union([base, uploadValue]))
 }
 
 // The schema of one input, optional when it can be left out.

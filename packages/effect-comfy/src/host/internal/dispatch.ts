@@ -32,6 +32,11 @@ import {
   filesOf,
   GalleryEntry,
   type HistoryEntry,
+  type HistoryV2Entry,
+  type JobDetail,
+  type JobEntry,
+  type JobsPage,
+  type NodeSummary,
   type PromptId,
   type Queue,
   RunEvent,
@@ -97,6 +102,49 @@ const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArray<Gall
     }
   }
   return Array.sort(Array.fromIterable(HashMap.values(seen)), byGalleryKey)
+}
+
+const byNodeSummaryName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
+
+const jobDuration = (job: JobEntry): number =>
+  job.executionStartTime !== undefined && job.executionEndTime !== undefined
+    ? job.executionEndTime - job.executionStartTime
+    : -1
+
+const orderJobs = (
+  sortBy: "create_time" | "execution_time" | undefined,
+  sortOrder: "asc" | "desc" | undefined
+): Order.Order<JobEntry> => {
+  const asc: Order.Order<JobEntry> =
+    sortBy === "execution_time"
+      ? Order.combine(
+          Order.mapInput(Order.Number, (job) => jobDuration(job)),
+          Order.mapInput(String.Order, (job) => job.id)
+        )
+      : Order.combine(
+          Order.mapInput(Order.Number, (job) => job.createTime),
+          Order.mapInput(String.Order, (job) => job.id)
+        )
+  return sortOrder === "asc" ? asc : Order.flip(asc)
+}
+
+const byHistoryV2Oldest: Order.Order<HistoryV2Entry> = Order.combine(
+  Order.mapInput(Order.Number, (entry) => entry.createTime ?? entry.priority ?? 0),
+  Order.mapInput(String.Order, (entry) => entry.promptId)
+)
+const byHistoryV2Newest: Order.Order<HistoryV2Entry> = Order.flip(byHistoryV2Oldest)
+
+const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string): ReadonlyArray<A> => {
+  let seen = HashSet.empty<string>()
+  const out: Array<A> = []
+  for (const item of items) {
+    const key = keyOf(item)
+    if (!HashSet.has(seen, key)) {
+      seen = HashSet.add(seen, key)
+      out.push(item)
+    }
+  }
+  return out
 }
 
 const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
@@ -407,6 +455,36 @@ export const makeHandlers = Effect.fnUntraced(function* (
       ),
       recordOutputs(directory, id, entries)
     )
+
+  const indexV2Entries = (id: BackendId, entries: ReadonlyArray<HistoryV2Entry>): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (!Array.isReadonlyArrayNonEmpty(entries)) {
+        return
+      }
+      const recordedAt = yield* DateTime.now
+      yield* Effect.forEach(
+        entries,
+        (entry) =>
+          Effect.andThen(
+            directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
+            Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, id), { discard: true })
+          ),
+        { discard: true }
+      )
+    })
+
+  const indexJobPage = (id: BackendId, page: JobsPage): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      if (!Array.isReadonlyArrayNonEmpty(page.jobs)) {
+        return
+      }
+      const recordedAt = yield* DateTime.now
+      yield* Effect.forEach(
+        page.jobs,
+        (job) => directory.set(job.id, { backendId: id, uncertain: false, recordedAt }),
+        { discard: true }
+      )
+    })
 
   const recordRunEvent = (
     backendId: BackendId,
@@ -912,6 +990,36 @@ export const makeHandlers = Effect.fnUntraced(function* (
         )
       }),
 
+    SearchNodes: (payload: Rpc.Payload<typeof ComfyRpcs.SearchNodes>) =>
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        if (Option.isSome(ctx.backendId)) {
+          const id = ctx.backendId.value
+          yield* notifyRoute("SearchNodes", id, [id], true)
+          return yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.SearchNodes(payload))
+        }
+        const ids = yield* backends.ids
+        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
+          return yield* withGuardedBackend(backends, breaker, ids[0], (handle) =>
+            handle.procedures.SearchNodes(payload)
+          )
+        }
+        const limit = payload.limit ?? 50
+        const all = yield* fanOutRead(
+          backends,
+          (handle) => handle.procedures.SearchNodes({ ...payload, limit: 100_000 }),
+          breaker
+        )
+        const merged = Array.sort(
+          dedupeByKey(
+            Array.flatMap(all, (item) => item.value.nodes),
+            (node) => node.name
+          ),
+          byNodeSummaryName
+        )
+        return { total: merged.length, nodes: Array.take(merged, limit) }
+      }),
+
     ListModelFolders: () =>
       fanOutMerged(
         (handle) => handle.procedures.ListModelFolders(undefined),
@@ -1059,6 +1167,164 @@ export const makeHandlers = Effect.fnUntraced(function* (
         )
       }),
 
+    GetHistoryV2: (payload: Rpc.Payload<typeof ComfyRpcs.GetHistoryV2>) =>
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        if (Option.isSome(ctx.backendId)) {
+          const id = ctx.backendId.value
+          const entries = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.GetHistoryV2(payload)
+          )
+          yield* indexV2Entries(id, entries)
+          return entries
+        }
+        if (payload.promptId !== undefined) {
+          const owner = yield* locatePrompt(backends, directory, payload.promptId, breaker)
+          if (Option.isSome(owner)) {
+            const entries = yield* withGuardedBackend(backends, breaker, owner.value, (handle) =>
+              handle.procedures.GetHistoryV2(payload)
+            )
+            yield* indexV2Entries(owner.value, entries)
+            return entries
+          }
+          const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistoryV2(payload), breaker)
+          const hit = Array.findFirst(all, (item) => Array.isReadonlyArrayNonEmpty(item.value))
+          if (Option.isSome(hit)) {
+            yield* indexV2Entries(hit.value.id, hit.value.value)
+            return hit.value.value
+          }
+          return []
+        }
+        const ids = yield* backends.ids
+        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
+          const entries = yield* withGuardedBackend(backends, breaker, ids[0], (handle) =>
+            handle.procedures.GetHistoryV2(payload)
+          )
+          yield* indexV2Entries(ids[0], entries)
+          return entries
+        }
+        if (payload.offset !== undefined && payload.offset > 0) {
+          const id = yield* singleOrRequire("GetHistoryV2", ctx)
+          const entries = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.GetHistoryV2(payload)
+          )
+          yield* indexV2Entries(id, entries)
+          return entries
+        }
+        const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistoryV2(payload), breaker)
+        yield* Effect.forEach(all, ({ id, value }) => indexV2Entries(id, value), { discard: true })
+        const merged = Array.sort(
+          dedupeByKey(
+            Array.flatMap(all, (item) => item.value),
+            (entry) => entry.promptId
+          ),
+          byHistoryV2Newest
+        )
+        return payload.maxItems === undefined ? merged : Array.take(merged, payload.maxItems)
+      }),
+
+    ListJobs: (payload: Rpc.Payload<typeof ComfyRpcs.ListJobs>) =>
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        if (Option.isSome(ctx.backendId)) {
+          const id = ctx.backendId.value
+          const page = yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.ListJobs(payload))
+          yield* indexJobPage(id, page)
+          return page
+        }
+        const ids = yield* backends.ids
+        if (Array.isReadonlyArrayNonEmpty(ids) && ids.length === 1) {
+          const page = yield* withGuardedBackend(backends, breaker, ids[0], (handle) =>
+            handle.procedures.ListJobs(payload)
+          )
+          yield* indexJobPage(ids[0], page)
+          return page
+        }
+        if (payload.after !== undefined || (payload.offset !== undefined && payload.offset > 0)) {
+          const id = yield* singleOrRequire("ListJobs", ctx)
+          const page = yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.ListJobs(payload))
+          yield* indexJobPage(id, page)
+          return page
+        }
+        const all = yield* fanOutRead(backends, (handle) => handle.procedures.ListJobs(payload), breaker)
+        yield* Effect.forEach(all, ({ id, value }) => indexJobPage(id, value), { discard: true })
+        const limit = payload.limit ?? 100
+        const merged = Array.sort(
+          dedupeByKey(
+            Array.flatMap(all, (item) => item.value.jobs),
+            (job) => job.id
+          ),
+          orderJobs(payload.sortBy, payload.sortOrder)
+        )
+        const sliced = Array.take(merged, limit)
+        const total = Array.reduce(all, 0, (sum, item) => sum + item.value.pagination.total)
+        const hasMore = merged.length > limit || Array.some(all, (item) => item.value.pagination.hasMore)
+        return {
+          jobs: sliced,
+          pagination: {
+            offset: 0,
+            limit,
+            total,
+            hasMore
+          }
+        }
+      }),
+
+    GetJob: ({ jobId }: Rpc.Payload<typeof ComfyRpcs.GetJob>) =>
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        const indexJob = (id: BackendId, detail: JobDetail) =>
+          Effect.gen(function* () {
+            const recordedAt = yield* DateTime.now
+            yield* directory.set(detail.id, { backendId: id, uncertain: false, recordedAt })
+            if (detail.outputs !== undefined) {
+              yield* Effect.forEach(filesOf(detail.outputs), (ref) => directory.recordArtifact(ref, id), {
+                discard: true
+              })
+            }
+          })
+        if (Option.isSome(ctx.backendId)) {
+          const id = ctx.backendId.value
+          const detail = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.GetJob({ jobId })
+          )
+          yield* indexJob(id, detail)
+          return detail
+        }
+        const cached = yield* directory.get(jobId)
+        if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
+          const cachedId = cached.value.backendId
+          const found = yield* withGuardedBackend(backends, breaker, cachedId, (handle) =>
+            handle.procedures.GetJob({ jobId })
+          ).pipe(
+            Effect.asSome,
+            Effect.catchTag("PromptNotFound", () => Effect.succeedNone)
+          )
+          if (Option.isSome(found)) {
+            yield* indexJob(cachedId, found.value)
+            return found.value
+          }
+          if (!cached.value.uncertain) {
+            return yield* new PromptNotFound({ promptId: jobId })
+          }
+        }
+        const all = yield* fanOutRead(
+          backends,
+          (handle) =>
+            handle.procedures.GetJob({ jobId }).pipe(
+              Effect.asSome,
+              Effect.catchTag("PromptNotFound", () => Effect.succeedNone)
+            ),
+          breaker
+        )
+        const hit = Array.findFirst(all, (item) => Option.map(item.value, (detail) => ({ id: item.id, detail })))
+        if (Option.isSome(hit)) {
+          yield* indexJob(hit.value.id, hit.value.detail)
+          return hit.value.detail
+        }
+        return yield* new PromptNotFound({ promptId: jobId })
+      }),
+
     DeleteHistory: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>
       dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.DeleteHistory({ promptIds: batch })).pipe(
         mutates([ReactivityKeys.history])
@@ -1097,6 +1363,37 @@ export const makeHandlers = Effect.fnUntraced(function* (
         }
         return yield* runPooledWrite("UploadImage", ctx, (handle, backendId) =>
           Effect.tap(handle.procedures.UploadImage(uploading), (uploaded) =>
+            directory.recordArtifact(uploaded, backendId)
+          )
+        )
+      }).pipe(mutates([ReactivityKeys.objectInfo])),
+
+    UploadMask: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadMask>) =>
+      Effect.gen(function* () {
+        const ctx = yield* RoutingContext
+        if (Option.isSome(ctx.backendId)) {
+          const id = ctx.backendId.value
+          yield* notifyRoute("UploadMask", id, [id], true)
+          const uploaded = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+            handle.procedures.UploadMask(uploading)
+          )
+          yield* directory.recordArtifact(uploaded, id)
+          return uploaded
+        }
+        if (options.storage === "local") {
+          const owner = yield* directory.locateArtifact(uploading.originalRef)
+          if (Option.isSome(owner) && (yield* backends.has(owner.value))) {
+            const id = owner.value
+            yield* notifyRoute("UploadMask", id, [id], false)
+            const uploaded = yield* withGuardedBackend(backends, breaker, id, (handle) =>
+              handle.procedures.UploadMask(uploading)
+            )
+            yield* directory.recordArtifact(uploaded, id)
+            return uploaded
+          }
+        }
+        return yield* runPooledWrite("UploadMask", ctx, (handle, backendId) =>
+          Effect.tap(handle.procedures.UploadMask(uploading), (uploaded) =>
             directory.recordArtifact(uploaded, backendId)
           )
         )

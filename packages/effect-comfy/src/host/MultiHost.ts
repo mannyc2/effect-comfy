@@ -36,10 +36,9 @@
  */
 import { Context, Effect, Formatter, Layer, Match, Option, type Redacted, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
-import { Headers, HttpRouter, HttpServerRequest, type HttpServerResponse } from "effect/http"
+import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { Reactivity } from "effect/reactivity"
-import { RpcSerialization, RpcServer } from "effect/rpc"
 import { backendHeader } from "../ComfyClient.ts"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
@@ -209,7 +208,8 @@ const serveBackendImage = (
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const { checkBearer, checkBearerOrCookie } = yield* makeVerifier(options.token)
+      const verifier = yield* makeVerifier(options.token)
+      const allowedOrigins = yield* HostCommon.normalizeAllowedOrigins(options.allowedOrigins)
       const backends = yield* ComfyBackends
       const existingDirectory = yield* Effect.serviceOption(PromptDirectory.PromptDirectory)
       const directory = Option.isSome(existingDirectory)
@@ -244,9 +244,14 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       }
 
       const cookieName = options.cookieName ?? ComfyHost.defaultCookieName
-      const withAuth = HostCommon.withAuth(checkBearerOrCookie, cookieName)
-      const bearerToken = HostCommon.bearerTokenLayer(checkBearer)
-      const serialization = options.serialization ?? RpcSerialization.layerJson
+      const cookieAuth = options.cookieAuth !== false
+      const protocol = options.protocol ?? "websocket"
+      const serialization = options.serialization ?? HostCommon.defaultSerialization(protocol)
+      const withAuth = HostCommon.withAuth(verifier.checkBearerOrCookie, cookieName)
+      const checkUserRpc = cookieAuth
+        ? (headers: Headers.Headers) => verifier.checkBearerOrCookie(headers, cookieName)
+        : verifier.checkBearer
+      const bearerToken = HostCommon.bearerTokenLayer(checkUserRpc)
       const handlers = yield* makeHandlers(backends, directory, reactivity, {
         storage,
         userdataBackend: options.userdataBackend,
@@ -265,16 +270,21 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       const clusterEnabled = options.cluster !== false
       const adminTokenOption = typeof options.cluster === "object" ? options.cluster.adminToken : undefined
-      const adminCheckBearer =
-        adminTokenOption !== undefined ? (yield* makeVerifier(adminTokenOption)).checkBearer : checkBearer
+      const adminVerifier = adminTokenOption !== undefined ? yield* makeVerifier(adminTokenOption) : undefined
+      const checkAdminRpc =
+        adminVerifier === undefined
+          ? checkUserRpc
+          : cookieAuth
+            ? (headers: Headers.Headers) => adminVerifier.checkBearerOrCookie(headers, cookieName)
+            : adminVerifier.checkBearer
       // When a separate adminToken is configured, allow it as a superset for
       // read-only /rpc procedures too so a single admin token can drive
       // ClusterControl and `comfy backends` while regular tokens stay denied
       // on ClusterAdminRpcs.
       const rpcBearerToken =
-        clusterEnabled && adminTokenOption !== undefined
+        clusterEnabled && adminVerifier !== undefined
           ? HostCommon.bearerTokenLayer((headers) =>
-              Effect.flatMap(checkBearer(headers), (ok) => (ok ? Effect.succeed(true) : adminCheckBearer(headers)))
+              Effect.flatMap(checkUserRpc(headers), (ok) => (ok ? Effect.succeed(true) : checkAdminRpc(headers)))
             )
           : bearerToken
 
@@ -287,25 +297,25 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       )
 
       const rpc = clusterEnabled
-        ? RpcServer.layerHttp({
+        ? HostCommon.rpcRoute({
             group: MultiHostClusterRpcs,
             path: options.path ?? "/rpc",
-            protocol: "websocket",
-            disableFatalDefects: true
+            protocol,
+            allowedOrigins
           }).pipe(
             Layer.provide([
               baseRpcLayers,
               ClusterRpcs.HostAllClusterRpcs.toLayer(
                 ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker))
               ).pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
-              adminBearerTokenLayer(adminCheckBearer)
+              adminBearerTokenLayer(checkAdminRpc)
             ])
           )
-        : RpcServer.layerHttp({
+        : HostCommon.rpcRoute({
             group: MultiHostRpcs,
             path: options.path ?? "/rpc",
-            protocol: "websocket",
-            disableFatalDefects: true
+            protocol,
+            allowedOrigins
           }).pipe(Layer.provide(baseRpcLayers))
 
       const images = HttpRouter.add(
@@ -373,37 +383,43 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       const health = options.healthEndpoints === false ? Layer.empty : layerHealthEndpoints(backends)
 
+      const sessionCredentials: ReadonlyArray<HostCommon.SessionCredential> = [
+        { token: options.token, checkBearer: verifier.checkBearer, checkRaw: verifier.checkRaw },
+        ...(adminTokenOption !== undefined && adminVerifier !== undefined
+          ? [{ token: adminTokenOption, checkBearer: adminVerifier.checkBearer, checkRaw: adminVerifier.checkRaw }]
+          : [])
+      ]
+      const session =
+        options.sessionPath === undefined
+          ? Layer.empty
+          : HostCommon.sessionRoutes({
+              path: options.sessionPath,
+              cookieName,
+              allowedOrigins,
+              credentials: sessionCredentials
+            })
+
       const backendPrefix = options.backendRoutes === undefined ? "/backends" : options.backendRoutes
       if (backendPrefix === false) {
-        return Layer.mergeAll(rpc, images, livePreviews, health)
+        return Layer.mergeAll(rpc, images, livePreviews, health, session)
       }
 
       const random = yield* secureRandom
-      // Server-only random header name so a client on a pinned WebSocket
-      // cannot spoof or override the URL's backend via per-request RPC headers.
+      // Server-only random header name so a client on a pinned WebSocket or HTTP
+      // route cannot spoof or override the URL's backend via per-request RPC headers.
       const pinnedHeader = `x-comfy-pin-${yield* random.uuidV4()}`
 
-      const pinnedRpc = Layer.effectDiscard(
-        Effect.gen(function* () {
-          const routerService = yield* HttpRouter.HttpRouter
-          const httpEffect = yield* RpcServer.toHttpEffectWebsocket(MultiHostRpcs, { disableFatalDefects: true })
-          yield* routerService.add(
-            "GET",
-            HostCommon.routePrefix(backendPrefix, ":backend/rpc"),
-            Effect.gen(function* () {
-              const request = yield* HttpServerRequest.HttpServerRequest
-              const params = yield* Effect.option(HttpRouter.schemaPathParams(BackendPathParam))
-              const raw = Option.match(params, { onNone: () => "", onSome: (found) => found.backend })
-              const headers = Headers.set(request.headers, pinnedHeader, raw)
-              return yield* Effect.provideService(
-                httpEffect,
-                HttpServerRequest.HttpServerRequest,
-                request.modify({ headers })
-              )
-            })
-          )
+      const pinnedRpc = HostCommon.rpcRoute({
+        group: MultiHostRpcs,
+        path: HostCommon.routePrefix(backendPrefix, ":backend/rpc"),
+        protocol,
+        allowedOrigins,
+        transformRequest: Effect.fnUntraced(function* (request) {
+          const params = yield* Effect.option(HttpRouter.schemaPathParams(BackendPathParam))
+          const raw = Option.match(params, { onNone: () => "", onSome: (found) => found.backend })
+          return request.modify({ headers: Headers.set(request.headers, pinnedHeader, raw) })
         })
-      ).pipe(
+      }).pipe(
         Layer.provide([
           handlersLayer,
           HostGuards.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
@@ -431,6 +447,6 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         )
       )
 
-      return Layer.mergeAll(rpc, images, livePreviews, health, pinnedRpc, pinnedImages)
+      return Layer.mergeAll(rpc, images, livePreviews, health, session, pinnedRpc, pinnedImages)
     })
   ).pipe(Layer.provide(Digest.layerWebCrypto))

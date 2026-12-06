@@ -19,8 +19,8 @@
  *
  * @since 0.0.0
  */
-import { Option, Predicate, Schema, SchemaGetter } from "effect"
-import { NodeOutput, PromptId } from "./ComfySchema.ts"
+import { Option, Predicate, Record, Schema, SchemaGetter } from "effect"
+import { NodeExecutionState, NodeOutput, NodeProgress, PromptId } from "./ComfySchema.ts"
 import { NullAsMissing } from "./internal/nullAsMissing.ts"
 
 // The node that raised, as ComfyUI reports it.
@@ -46,6 +46,10 @@ export const ServerEvent = Schema.TaggedUnion({
     node: Schema.NullOr(Schema.String),
     value: Schema.Finite,
     max: Schema.Finite
+  },
+  ProgressState: {
+    promptId: PromptId,
+    nodes: Schema.Record(Schema.String, NodeProgress)
   },
   Preview: {
     promptId: PromptId,
@@ -94,6 +98,16 @@ const message = <const Type extends string, Data>(
 
 const PromptOnly = Schema.Struct({ prompt_id: PromptId })
 
+const RawNodeProgress = Schema.Struct({
+  value: Schema.Finite,
+  max: Schema.Finite,
+  state: NodeExecutionState,
+  node_id: NullAsMissing(Schema.String),
+  display_node_id: NullAsMissing(Schema.String),
+  parent_node_id: NullAsMissing(Schema.String),
+  real_node_id: NullAsMissing(Schema.String)
+})
+
 // A text frame of a kind this client uses. Anything else fails to decode and is skipped.
 const TextFrame = Schema.fromJsonString(
   Schema.Union([
@@ -127,6 +141,26 @@ const TextFrame = Schema.fromJsonString(
           node: data.node ?? null,
           value: data.value,
           max: data.max
+        })
+    ),
+    message(
+      "progress_state",
+      Schema.Struct({
+        prompt_id: PromptId,
+        nodes: Schema.Record(Schema.String, RawNodeProgress)
+      }),
+      (data) =>
+        ServerEvent.cases.ProgressState.make({
+          promptId: data.prompt_id,
+          nodes: Record.map(data.nodes, (entry, key) => ({
+            nodeId: entry.node_id ?? key,
+            ...(entry.display_node_id === undefined ? {} : { displayNodeId: entry.display_node_id }),
+            ...(entry.parent_node_id === undefined ? {} : { parentNodeId: entry.parent_node_id }),
+            ...(entry.real_node_id === undefined ? {} : { realNodeId: entry.real_node_id }),
+            state: entry.state,
+            value: entry.value,
+            max: entry.max
+          }))
         })
     ),
     message(

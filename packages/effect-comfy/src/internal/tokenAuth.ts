@@ -40,6 +40,9 @@ export const makeVerifier = Effect.fnUntraced(function* (token: Redacted.Redacte
   const expectedBearer = yield* sha256(`Bearer ${raw}`)
   const expectedRaw = yield* sha256(raw)
 
+  const checkRaw = (candidate: string): Effect.Effect<boolean> =>
+    Effect.map(sha256(candidate), (given) => Mac.timingSafeEqual(given, expectedRaw))
+
   const checkBearer = (headers: Headers.Headers): Effect.Effect<boolean> =>
     Effect.map(sha256(Option.getOrElse(Headers.get(headers, "authorization"), () => "")), (given) =>
       Mac.timingSafeEqual(given, expectedBearer)
@@ -53,8 +56,8 @@ export const makeVerifier = Effect.fnUntraced(function* (token: Redacted.Redacte
       const cookie = Option.flatMap(Headers.get(headers, "cookie"), (header) =>
         Record.get(Cookies.parseHeader(header), cookieName)
       )
-      return Option.isSome(cookie) && Mac.timingSafeEqual(yield* sha256(cookie.value), expectedRaw)
+      return Option.isSome(cookie) && (yield* checkRaw(cookie.value))
     })
 
-  return { checkBearer, checkBearerOrCookie }
+  return { checkRaw, checkBearer, checkBearerOrCookie }
 })

@@ -31,15 +31,28 @@ export const getImage: Subcommand<
     type: Flag.Literals("type", ComfySchema.FolderType.literals).pipe(
       Flag.withDescription("ComfyUI folder: output (default), input, or temp"),
       Flag.withDefault("output")
+    ),
+    res: Flag.Int("res").pipe(
+      Flag.withSchema(ComfySchema.ImageResolution),
+      Flag.withDescription("Resize raster image to fit within res x res (64 to 1024) as a JPEG thumbnail"),
+      Flag.optional
+    ),
+    channel: Flag.Literals("channel", ComfySchema.ImageChannel.literals).pipe(
+      Flag.withDescription('Extract PNG channel: "rgb" (opaque RGB) or "a" / "alpha" (grayscale alpha)'),
+      Flag.optional
     )
   },
-  Effect.fnUntraced(function* ({ filename, out, subfolder, type }) {
+  Effect.fnUntraced(function* ({ channel, filename, out, res, subfolder, type }) {
     const comfy = yield* ComfyClient.ComfyClient
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const bytes = yield* comfy("GetImage", { filename, subfolder, type }).pipe(
-      Effect.catchTag("ComfyRequestError", (error) => printDeclared(error, "GetImage"))
-    )
+    const bytes = yield* comfy("GetImage", {
+      filename,
+      subfolder,
+      type,
+      res: Option.getOrUndefined(res),
+      channel: Option.getOrUndefined(channel)
+    }).pipe(Effect.catchTag("ComfyRequestError", (error) => printDeclared(error, "GetImage")))
     const dir = path.dirname(out)
     if (dir !== "" && dir !== ".") {
       yield* fs.makeDirectory(dir, { recursive: true })
@@ -91,3 +104,73 @@ export const uploadImage: Subcommand<
     yield* Console.log(yield* Schema.encodeEffect(ImageRefJson)(ref))
   })
 ).pipe(Command.withDescription("Upload a local image to ComfyUI and print its ImageRef as JSON."))
+
+/**
+ * `comfy upload-mask <file> --original-filename <name> [--original-subfolder ...] [--original-type input|output|temp] [--name ...] [--subfolder ...] [--type input|output|temp] [--overwrite]`:
+ * uploads a local mask image applied to an existing image on ComfyUI and prints the resulting `ImageRef` as JSON.
+ */
+export const uploadMask: Subcommand<
+  "upload-mask",
+  PlatformError.PlatformError | Schema.SchemaError | RpcCli.ProcedureFailed,
+  ComfyClient.ComfyClient | FileSystem.FileSystem | Path.Path
+> = Command.make(
+  "upload-mask",
+  {
+    file: Argument.File("file", { mustExist: true }).pipe(Argument.withDescription("Local mask image file to upload")),
+    originalFilename: Flag.String("original-filename").pipe(
+      Flag.withDescription("Filename of the existing ComfyUI image this mask applies to")
+    ),
+    originalSubfolder: Flag.String("original-subfolder").pipe(
+      Flag.withDescription("Subfolder of the existing ComfyUI image"),
+      Flag.withDefault("")
+    ),
+    originalType: Flag.Literals("original-type", ComfySchema.FolderType.literals).pipe(
+      Flag.withDescription("Folder of the existing ComfyUI image: input (default), output, or temp"),
+      Flag.withDefault("input")
+    ),
+    name: Flag.String("name").pipe(
+      Flag.withDescription("Remote filename (defaults to the local file's basename)"),
+      Flag.optional
+    ),
+    subfolder: Flag.String("subfolder").pipe(Flag.withDescription("Subfolder under ComfyUI's folder"), Flag.optional),
+    type: Flag.Literals("type", ComfySchema.FolderType.literals).pipe(
+      Flag.withDescription("Destination folder: input (default), output, or temp"),
+      Flag.withDefault("input")
+    ),
+    overwrite: Flag.Boolean("overwrite").pipe(
+      Flag.withDescription("Overwrite an existing file with the same name"),
+      Flag.withDefault(false)
+    )
+  },
+  Effect.fnUntraced(function* ({
+    file,
+    name,
+    originalFilename,
+    originalSubfolder,
+    originalType,
+    overwrite,
+    subfolder,
+    type
+  }) {
+    const comfy = yield* ComfyClient.ComfyClient
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const image = yield* fs.readFile(file)
+    const filename = Option.getOrElse(name, () => path.basename(file))
+    const ref = yield* comfy("UploadMask", {
+      image,
+      filename,
+      originalRef: {
+        filename: originalFilename,
+        subfolder: originalSubfolder,
+        type: originalType
+      },
+      subfolder: Option.getOrUndefined(subfolder),
+      type,
+      overwrite
+    }).pipe(Effect.catchTag("ComfyRequestError", (error) => printDeclared(error, "UploadMask")))
+    yield* Console.log(yield* Schema.encodeEffect(ImageRefJson)(ref))
+  })
+).pipe(
+  Command.withDescription("Upload a local mask image for an existing ComfyUI image and print its ImageRef as JSON.")
+)

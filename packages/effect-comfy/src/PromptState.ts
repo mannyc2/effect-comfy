@@ -18,7 +18,7 @@
  */
 import { Array, Effect, Match, Ref, Schema, Stream, Struct } from "effect"
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
-import { HistoryEntry, NodeFailure, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
+import { HistoryEntry, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
 
 /**
  * The lifecycle phase of a tracked prompt.
@@ -66,6 +66,7 @@ export const PromptState = Schema.Struct({
   cachedNodes: Schema.Array(Schema.String),
   currentNode: Schema.optional(Schema.String),
   progress: Schema.optional(Progress),
+  nodes: Schema.Record(Schema.String, NodeProgress),
   previewCount: Schema.Int,
   outputs: Outputs,
   failure: Schema.optional(NodeFailure),
@@ -87,6 +88,7 @@ export type PromptState = typeof PromptState.Type
 export const initial: PromptState = {
   status: "idle",
   cachedNodes: [],
+  nodes: {},
   previewCount: 0,
   outputs: {}
 }
@@ -168,6 +170,12 @@ export const reduce = (state: PromptState, event: RunEvent): PromptState =>
       status: "running",
       promptId,
       progress: { node, value, max }
+    }),
+    ProgressState: ({ nodes, promptId }): PromptState => ({
+      ...state,
+      status: "running",
+      promptId,
+      nodes: { ...state.nodes, ...nodes }
     }),
     Preview: ({ promptId }): PromptState => ({
       ...state,

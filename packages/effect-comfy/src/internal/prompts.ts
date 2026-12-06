@@ -64,7 +64,21 @@ import {
 import { HttpBody, HttpClientResponse } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
-import { HistoryEntry, PromptId, type Queue as ComfyQueue, QueueEntry, type Queued, RunEvent } from "../ComfySchema.ts"
+import {
+  HistoryEntry,
+  type HistoryV2Entry,
+  type JobDetail,
+  type JobOutputType,
+  type JobSortBy,
+  type JobsPage,
+  type JobStatus,
+  PromptId,
+  type Queue as ComfyQueue,
+  QueueEntry,
+  type Queued,
+  RunEvent,
+  type SortOrder
+} from "../ComfySchema.ts"
 import {
   ComfyRequestError,
   PromptNotFound,
@@ -74,7 +88,17 @@ import {
 } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { type Followed, finish, isLast, react, Reaction, type Step } from "./follow.ts"
-import { ComfyHttp, decodeJson, isOutcomeUnknown, isTransient, pathPart, requestError, unreachable } from "./http.ts"
+import {
+  ComfyHttp,
+  decodeJson,
+  errorByStatus,
+  isNotFound,
+  isOutcomeUnknown,
+  isTransient,
+  pathPart,
+  requestError,
+  unreachable
+} from "./http.ts"
 import { PreviewStore } from "./previews.ts"
 import { secureRandom } from "./random.ts"
 import * as Wire from "./wire.ts"
@@ -88,6 +112,9 @@ export interface Queueing {
   readonly front?: boolean | undefined
   readonly promptId?: PromptId | undefined
   readonly outputs?: ReadonlyArray<string> | undefined
+  readonly number?: number | undefined
+  readonly extraData?: Readonly<Record<string, unknown>> | undefined
+  readonly workflowMetadata?: Readonly<Record<string, string>> | undefined
 }
 
 /**
@@ -103,6 +130,18 @@ export interface Running<E> extends Omit<Queueing, "workflow"> {
 /** How following a prompt can fail. */
 export type FollowError = ComfyRequestError | PromptNotFound | RunFailed | RunInterrupted
 
+/** Filters and pagination options for `GET /api/jobs`. */
+export interface ListJobsOptions {
+  readonly status?: ReadonlyArray<JobStatus> | undefined
+  readonly workflowId?: string | undefined
+  readonly outputType?: JobOutputType | undefined
+  readonly sortBy?: JobSortBy | undefined
+  readonly sortOrder?: SortOrder | undefined
+  readonly after?: string | undefined
+  readonly offset?: number | undefined
+  readonly limit?: number | undefined
+}
+
 /** Queueing and following prompts. */
 export class Prompts extends Context.Service<
   Prompts,
@@ -112,6 +151,13 @@ export class Prompts extends Context.Service<
       readonly promptId?: PromptId | undefined
       readonly maxItems?: number | undefined
     }) => Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError>
+    readonly historyV2: (options: {
+      readonly promptId?: PromptId | undefined
+      readonly maxItems?: number | undefined
+      readonly offset?: number | undefined
+    }) => Effect.Effect<ReadonlyArray<HistoryV2Entry>, ComfyRequestError>
+    readonly listJobs: (options: ListJobsOptions) => Effect.Effect<JobsPage, ComfyRequestError>
+    readonly getJob: (jobId: PromptId) => Effect.Effect<JobDetail, PromptNotFound | ComfyRequestError>
     readonly queuePrompt: (queueing: Queueing) => Effect.Effect<Queued, ComfyRequestError | PromptValidationError>
     readonly run: <E>(running: Running<E>) => Stream.Stream<RunEvent, E | PromptValidationError | FollowError>
     readonly watch: (watching: {
@@ -265,6 +311,9 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       readonly prompt_id: PromptId
       readonly client_id: string
       readonly partial_execution_targets: ReadonlyArray<string> | undefined
+      readonly number: number | undefined
+      readonly extra_data: Readonly<Record<string, unknown>> | undefined
+      readonly workflow_metadata: Readonly<Record<string, string>> | undefined
     }) {
       const keepTracebacks = yield* KeepTracebacks
       const response = yield* raw.post("/prompt", { body: HttpBody.jsonUnsafe(body) })
@@ -299,7 +348,10 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         prompt_id: promptId,
         // Prompt events go only to the socket with this client id.
         client_id: connection.clientId,
-        partial_execution_targets: queueing.outputs
+        partial_execution_targets: queueing.outputs,
+        number: queueing.number,
+        extra_data: queueing.extraData,
+        workflow_metadata: queueing.workflowMetadata
       }
       const retry = Effect.flatMap(lookUp(promptId, earlier), (found) =>
         Option.isSome(found)
@@ -606,6 +658,69 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       })
     )
 
+    const historyV2 = Effect.fnUntraced(function* ({
+      maxItems,
+      offset,
+      promptId
+    }: {
+      readonly promptId?: PromptId | undefined
+      readonly maxItems?: number | undefined
+      readonly offset?: number | undefined
+    }): Effect.fn.Return<ReadonlyArray<HistoryV2Entry>, ComfyRequestError> {
+      const keepTracebacks = yield* KeepTracebacks
+      if (promptId !== undefined) {
+        return yield* getJson(`/api/history_v2/${pathPart(promptId)}`, Wire.RawHistoryV2DetailResponse).pipe(
+          Effect.map((response) => Wire.toHistoryV2Detail(response, promptId, keepTracebacks)),
+          Effect.catchIf(
+            (error) => isNotFound(error),
+            () => Effect.succeed([])
+          )
+        )
+      }
+      return yield* Effect.map(
+        getJson("/api/history_v2", Wire.RawHistoryV2ListResponse, {
+          ...(maxItems === undefined ? {} : { max_items: maxItems }),
+          ...(offset === undefined ? {} : { offset })
+        }),
+        (response) => Wire.toHistoryV2List(response, keepTracebacks)
+      )
+    })
+
+    const listJobs = Effect.fnUntraced(function* (
+      options: ListJobsOptions
+    ): Effect.fn.Return<JobsPage, ComfyRequestError> {
+      const keepTracebacks = yield* KeepTracebacks
+      const status =
+        options.status !== undefined && Array.isReadonlyArrayNonEmpty(options.status)
+          ? Array.join(options.status, ",")
+          : undefined
+      return yield* Effect.map(
+        getJson("/api/jobs", Wire.RawJobsListResponse, {
+          ...(status === undefined ? {} : { status }),
+          ...(options.workflowId === undefined ? {} : { workflow_id: options.workflowId }),
+          ...(options.outputType === undefined ? {} : { output_type: options.outputType }),
+          ...(options.sortBy === undefined ? {} : { sort_by: options.sortBy }),
+          ...(options.sortOrder === undefined ? {} : { sort_order: options.sortOrder }),
+          ...(options.after === undefined ? {} : { after: options.after }),
+          ...(options.offset === undefined ? {} : { offset: options.offset }),
+          ...(options.limit === undefined ? {} : { limit: options.limit })
+        }),
+        (response) => Wire.toJobsPage(response, keepTracebacks)
+      )
+    })
+
+    const getJob = Effect.fnUntraced(function* (
+      jobId: PromptId
+    ): Effect.fn.Return<JobDetail, PromptNotFound | ComfyRequestError> {
+      const keepTracebacks = yield* KeepTracebacks
+      return yield* getJson(`/api/jobs/${pathPart(jobId)}`, Wire.RawJobDetailResponse).pipe(
+        Effect.map((response) => Wire.toJobDetail(response, keepTracebacks)),
+        Effect.catchTag("ComfyRequestError", (error) =>
+          errorByStatus(error, { 404: () => new PromptNotFound({ promptId: jobId }) })
+        )
+      )
+    })
+
     return Prompts.of({
       queue,
       history: ({ promptId, maxItems }) =>
@@ -615,6 +730,9 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           }),
           (answer) => Wire.toHistory(answer)
         ),
+      historyV2,
+      listJobs,
+      getJob,
       queuePrompt,
       run,
       watch,

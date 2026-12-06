@@ -7,8 +7,16 @@ import {
   GalleryEntry,
   type GalleryName,
   HistoryEntry,
+  type HistoryV2Entry,
   ImageRef,
+  type JobDetail,
+  type JobEntry,
+  type JobError,
+  type JobsPage,
+  JobStatus,
   NodeOutput,
+  type NodeSearchResult,
+  type NodeSummary,
   PromptId,
   type Queue,
   type QueueEntry,
@@ -17,6 +25,7 @@ import {
   WorkflowPath
 } from "../ComfySchema.ts"
 import { PromptValidationError } from "../ComfyError.ts"
+import type { ObjectInfo } from "../workflow/NodeSpec.ts"
 import { pathPart } from "./http.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
 
@@ -199,6 +208,257 @@ export const toHistory = (history: typeof RawHistory.Type): ReadonlyArray<Histor
 /** One prompt from a history answer, if it has finished. */
 export const historyEntry = (history: typeof RawHistory.Type, promptId: string): Option.Option<HistoryEntry> =>
   Option.map(Record.get(history, promptId), (entry) => toHistoryEntry(entry))
+
+// -----------------------------------------------------------------------------
+// Jobs & History v2
+// -----------------------------------------------------------------------------
+
+const RawJobError = Schema.Struct({
+  node_id: Schema.String,
+  node_type: Schema.String,
+  exception_type: Schema.String,
+  exception_message: Schema.String,
+  traceback: NullAsMissing(Schema.Array(Schema.String))
+})
+
+const rawJobFields = {
+  id: PromptId,
+  status: JobStatus,
+  create_time: Schema.Finite,
+  execution_start_time: NullAsMissing(Schema.Finite),
+  execution_end_time: NullAsMissing(Schema.Finite),
+  workflow_id: NullAsMissing(Schema.String),
+  outputs_count: NullAsMissing(Schema.Int),
+  previewable_outputs_count: NullAsMissing(Schema.Int),
+  preview_output: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  execution_error: NullAsMissing(RawJobError)
+}
+
+const RawJobEntry = Schema.Struct(rawJobFields)
+
+const RawPagination = Schema.Struct({
+  offset: Schema.Int,
+  limit: Schema.Int,
+  total: Schema.Int,
+  has_more: Schema.Boolean,
+  next_cursor: NullAsMissing(Schema.String)
+})
+
+/** `GET /api/jobs`. */
+export const RawJobsListResponse = Schema.Struct({
+  jobs: Schema.Array(RawJobEntry),
+  pagination: RawPagination
+})
+
+/** `GET /api/jobs/{job_id}`. */
+export const RawJobDetailResponse = Schema.Struct({
+  ...rawJobFields,
+  update_time: NullAsMissing(Schema.Finite),
+  outputs: NullAsMissing(Schema.Record(Schema.String, NodeOutput)),
+  execution_meta: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  execution_status: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  workflow: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  workflow_version_id: NullAsMissing(Schema.String),
+  user_id: NullAsMissing(Schema.String),
+  workspace_id: NullAsMissing(Schema.String)
+})
+
+const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobError => ({
+  nodeId: raw.node_id,
+  nodeType: raw.node_type,
+  exceptionType: raw.exception_type,
+  message: raw.exception_message,
+  ...(keepTracebacks && raw.traceback !== undefined ? { traceback: raw.traceback } : {})
+})
+
+const toJobEntry = (raw: typeof RawJobEntry.Type, keepTracebacks: boolean): JobEntry => ({
+  id: raw.id,
+  status: raw.status,
+  createTime: raw.create_time,
+  ...(raw.execution_start_time === undefined ? {} : { executionStartTime: raw.execution_start_time }),
+  ...(raw.execution_end_time === undefined ? {} : { executionEndTime: raw.execution_end_time }),
+  ...(raw.workflow_id === undefined ? {} : { workflowId: raw.workflow_id }),
+  ...(raw.outputs_count === undefined ? {} : { outputsCount: raw.outputs_count }),
+  ...(raw.previewable_outputs_count === undefined ? {} : { previewableOutputsCount: raw.previewable_outputs_count }),
+  ...(raw.preview_output === undefined ? {} : { previewOutput: raw.preview_output }),
+  ...(raw.execution_error === undefined ? {} : { executionError: toJobError(raw.execution_error, keepTracebacks) })
+})
+
+/** Decodes a `GET /api/jobs` response, stripping tracebacks when `keepTracebacks` is false. */
+export const toJobsPage = (raw: typeof RawJobsListResponse.Type, keepTracebacks: boolean): JobsPage => ({
+  jobs: Array.map(raw.jobs, (entry) => toJobEntry(entry, keepTracebacks)),
+  pagination: {
+    offset: raw.pagination.offset,
+    limit: raw.pagination.limit,
+    total: raw.pagination.total,
+    hasMore: raw.pagination.has_more,
+    ...(raw.pagination.next_cursor === undefined || raw.pagination.next_cursor === ""
+      ? {}
+      : { nextCursor: raw.pagination.next_cursor })
+  }
+})
+
+/** Decodes a `GET /api/jobs/{job_id}` response, stripping tracebacks when `keepTracebacks` is false. */
+export const toJobDetail = (raw: typeof RawJobDetailResponse.Type, keepTracebacks: boolean): JobDetail => ({
+  ...toJobEntry(raw, keepTracebacks),
+  ...(raw.update_time === undefined ? {} : { updateTime: raw.update_time }),
+  ...(raw.outputs === undefined ? {} : { outputs: raw.outputs }),
+  ...(raw.execution_meta === undefined ? {} : { executionMeta: raw.execution_meta }),
+  ...(raw.execution_status === undefined
+    ? {}
+    : { executionStatus: keepTracebacks ? raw.execution_status : withoutTracebacks(raw.execution_status) }),
+  ...(raw.workflow === undefined ? {} : { workflow: raw.workflow }),
+  ...(raw.workflow_version_id === undefined ? {} : { workflowVersionId: raw.workflow_version_id }),
+  ...(raw.user_id === undefined ? {} : { userId: raw.user_id }),
+  ...(raw.workspace_id === undefined ? {} : { workspaceId: raw.workspace_id })
+})
+
+const RawHistoryV2Prompt = Schema.Struct({
+  prompt_id: NullAsMissing(PromptId),
+  priority: NullAsMissing(Schema.Finite),
+  extra_data: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  prompt: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  outputs_to_execute: NullAsMissing(Schema.Array(Schema.String))
+})
+
+const RawHistoryV2Item = Schema.Struct({
+  prompt_id: NullAsMissing(PromptId),
+  create_time: NullAsMissing(Schema.Finite),
+  workflow_id: NullAsMissing(Schema.String),
+  outputs: Schema.Record(Schema.String, NodeOutput).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  status: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  meta: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  prompt: NullAsMissing(RawHistoryV2Prompt)
+})
+
+/** `GET /api/history_v2`. */
+export const RawHistoryV2ListResponse = Schema.Struct({
+  history: Schema.Array(RawHistoryV2Item)
+})
+
+/** `GET /api/history_v2/{prompt_id}`. */
+export const RawHistoryV2DetailResponse = Schema.Record(Schema.String, RawHistoryV2Item)
+
+const toHistoryV2Entry = (
+  raw: typeof RawHistoryV2Item.Type,
+  fallbackId: PromptId | undefined,
+  keepTracebacks: boolean
+): Option.Option<HistoryV2Entry> => {
+  const promptId = raw.prompt_id ?? raw.prompt?.prompt_id ?? fallbackId
+  if (promptId === undefined) {
+    return Option.none()
+  }
+  const priority = raw.prompt?.priority
+  const extraData = raw.prompt?.extra_data
+  const prompt = raw.prompt?.prompt
+  const outputsToExecute = raw.prompt?.outputs_to_execute
+  return Option.some({
+    promptId,
+    ...(priority === undefined ? {} : { priority }),
+    ...(raw.create_time === undefined ? {} : { createTime: raw.create_time }),
+    ...(raw.workflow_id === undefined ? {} : { workflowId: raw.workflow_id }),
+    outputs: raw.outputs,
+    ...(raw.status === undefined ? {} : { status: keepTracebacks ? raw.status : withoutTracebacks(raw.status) }),
+    ...(raw.meta === undefined ? {} : { meta: raw.meta }),
+    ...(extraData === undefined ? {} : { extraData }),
+    ...(prompt === undefined ? {} : { prompt }),
+    ...(outputsToExecute === undefined ? {} : { outputsToExecute })
+  })
+}
+
+/** Decodes `GET /api/history_v2`. */
+export const toHistoryV2List = (
+  raw: typeof RawHistoryV2ListResponse.Type,
+  keepTracebacks: boolean
+): ReadonlyArray<HistoryV2Entry> =>
+  Array.getSomes(Array.map(raw.history, (item) => toHistoryV2Entry(item, undefined, keepTracebacks)))
+
+/** Decodes `GET /api/history_v2/{prompt_id}`. */
+export const toHistoryV2Detail = (
+  raw: typeof RawHistoryV2DetailResponse.Type,
+  promptId: PromptId,
+  keepTracebacks: boolean
+): ReadonlyArray<HistoryV2Entry> =>
+  Option.match(
+    Option.flatMap(Record.get(raw, promptId), (item) => toHistoryV2Entry(item, promptId, keepTracebacks)),
+    {
+      onNone: () => [],
+      onSome: (entry) => [entry]
+    }
+  )
+
+// -----------------------------------------------------------------------------
+// Node search
+// -----------------------------------------------------------------------------
+
+const defaultSearchLimit = 50
+
+const inputNamesOf = (definition: ObjectInfo[string]): ReadonlyArray<string> => {
+  const required = definition.input_order?.required ?? Record.keys(definition.input.required ?? {})
+  const optional = definition.input_order?.optional ?? Record.keys(definition.input.optional ?? {})
+  return Array.dedupe([...required, ...optional])
+}
+
+const outputNamesOf = (definition: ObjectInfo[string]): ReadonlyArray<string> => {
+  if (definition.output_name !== undefined && definition.output_name !== null) {
+    return definition.output_name
+  }
+  return Array.map(definition.output, (item) => (typeof item === "string" ? item : "*"))
+}
+
+const byNodeName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
+
+/** Summarizes and filters `/object_info` entries for `SearchNodes`. */
+export const searchNodes = (
+  info: ObjectInfo,
+  options: {
+    readonly query?: string | undefined
+    readonly category?: string | undefined
+    readonly outputOnly?: boolean | undefined
+    readonly limit?: number | undefined
+  }
+): NodeSearchResult => {
+  const query = options.query === undefined ? "" : String.toLowerCase(String.trim(options.query))
+  const category = options.category === undefined ? "" : String.toLowerCase(String.trim(options.category))
+  const outputOnly = options.outputOnly === true
+  const limit = options.limit ?? defaultSearchLimit
+
+  const matched = Array.filterMap(Record.toEntries(info), ([name, def]) => {
+    const outputNode = def.output_node === true
+    if (outputOnly && !outputNode) {
+      return Result.failVoid
+    }
+    const cat = def.category ?? ""
+    if (category !== "" && !String.startsWith(category)(String.toLowerCase(cat))) {
+      return Result.failVoid
+    }
+    const displayName = def.display_name ?? name
+    const description = def.description ?? undefined
+    if (query !== "") {
+      const haystack = String.toLowerCase(`${name}\0${displayName}\0${cat}\0${description ?? ""}`)
+      if (!String.includes(query)(haystack)) {
+        return Result.failVoid
+      }
+    }
+    const summary: NodeSummary = {
+      name,
+      displayName,
+      category: cat,
+      ...(description === undefined || description === "" ? {} : { description }),
+      ...(def.python_module === undefined || def.python_module === null ? {} : { module: def.python_module }),
+      outputNode,
+      inputs: inputNamesOf(def),
+      outputs: outputNamesOf(def)
+    }
+    return Result.succeed(summary)
+  })
+
+  const sorted = Array.sort(matched, byNodeName)
+  return {
+    total: sorted.length,
+    nodes: Array.take(sorted, limit)
+  }
+}
 
 // -----------------------------------------------------------------------------
 // Files

@@ -406,27 +406,35 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 28 procedures (the table above, without `GetQueueRemaining`, plus
-  `ListModelFolders`, `Run`, `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved
-  workflow procedures in [workflows.md](workflows.md)), annotated with
-  `OpenRpc.Description` and MCP hints, plus `ReactivityKeys`. `QueuePrompt` and `Run` take an
-  optional `promptId`, a lowercase UUID (`NewPromptId`).
+- `src/ComfyRpcs.ts`: 33 procedures (the table above, without `GetQueueRemaining`, plus
+  `SearchNodes`, `ListModelFolders`, `GetHistoryV2`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
+  `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
+  [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
+  `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
+  `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
+  `GetImage` accepts optional `res` (64–1024 JPEG thumbnail) and `channel` (`rgb`, `a`, `alpha`).
 - `src/ComfyError.ts`: the errors the procedures declare.
-- `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages and the connection, as
-  "How the handlers do it" describes.
-- `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` and
-  `QueueStatus` streams for live UIs and optimistic queue updates.
+- `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
+  `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
+  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes.
+- `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
+  cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
+  queue updates.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
   `ComfyRpcs.ReactivityKeys` whenever `Reactivity` is provided. `QueuePrompt`
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
   and `/history/{id}` and post again only when the id is in neither.
-- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's three layers and the host. Both
-  `ComfyHost.layer` and `ComfyClient.layerRemote` accept an optional `serialization` layer
-  (default `RpcSerialization.layerJson`, or `RpcSerialization.layerSchemaBinary()` for binary
-  transfers). `ComfyHost.layer` also serves auth-gated `GET /images/:filename` (proxying `/view`)
-  and `GET /previews/:promptId` (serving the latest cached preview per prompt), accepting either a
-  bearer header or an `HttpOnly` cookie (`comfy_host_token`).
+- `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
+  `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
+  accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
+  `RpcSerialization.layerNdjson` for HTTP, or `RpcSerialization.layerSchemaBinary()` for binary
+  transfers) and custom `headers`. `ComfyHost.layer` supports `protocol: "websocket" | "http"`,
+  accepts either bearer auth or the `HttpOnly` session cookie (`comfy_host_token`) on `/rpc`
+  (with same-origin + `allowedOrigins` CSWSH/CSRF protection at the HTTP layer before WebSocket
+  upgrade or HTTP RPC dispatch), optionally mounts a `sessionPath` login/logout route, and serves
+  auth-gated `GET /images/:filename` (proxying `/view` with `res`/`channel`) and
+  `GET /previews/:promptId` (serving the latest cached preview per prompt).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.
@@ -472,7 +480,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   each call forwards the MCP request's `authorization` header via `RpcClient.withHeaders`;
   `headers` replaces that. `TemplateTools` also attaches up to four saved output images as MCP
   `ImageContent` blocks via `Toolkit.HandlerContext.modelOutput` alongside `structuredContent`
-  unless `includeImages: false`.
+  unless `includeImages: false`, and accepts inline `{ filename, bytes }` (base64) uploads on
+  upload-capable template inputs.
 - `src/RpcGuards.ts`: middleware for the host. `BearerToken` (with `layerBearerToken(token)`,
   which dies on a token that is empty or only whitespace) fails a call without
   `authorization: Bearer <token>` with `Unauthorized`. `HideDefects` (with `layerHideDefects`)
@@ -509,5 +518,5 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   for values, paths, editor conversion, the queue, codegen and every unary procedure, each seen to
   catch a planted bug.
 
-Not built yet: browser/terminal/native UI wiring (see [effect-ui-plan.md](effect-ui-plan.md)) and
-multi-backend routing.
+See [effect-ui-plan.md](effect-ui-plan.md) for the UI apps (`apps/console`, `apps/tui`,
+`apps/native`).

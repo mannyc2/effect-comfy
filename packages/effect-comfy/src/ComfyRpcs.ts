@@ -19,12 +19,22 @@ import {
   FolderType,
   GalleryEntry,
   HistoryEntry,
+  HistoryV2Entry,
+  ImageChannel,
   ImageRef,
+  ImageResolution,
+  JobDetail,
+  JobOutputType,
+  JobSortBy,
+  JobsPage,
+  JobStatus,
   NewPromptId,
+  NodeSearchResult,
   PromptId,
   Queue,
   Queued,
   RunEvent,
+  SortOrder,
   SystemStats,
   TemplateSource,
   Upload,
@@ -90,6 +100,38 @@ export const GetObjectInfo = Rpc.make("GetObjectInfo", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * Summarizes and filters ComfyUI's node classes (`GET /object_info`) without
+ * sending the full multi-megabyte schema payload. Use `GetObjectInfo` with a
+ * single `nodeClass` to inspect full input specs for a match.
+ *
+ * @since 0.0.3
+ * @category rpcs
+ */
+export const SearchNodes = Rpc.make("SearchNodes", {
+  payload: {
+    query: Schema.optional(Schema.String).annotate({
+      description: "Case-insensitive substring matched against node name, display name, category, and description"
+    }),
+    category: Schema.optional(Schema.String).annotate({
+      description: "Filter to nodes whose category starts with this prefix (case-insensitive)"
+    }),
+    outputOnly: Schema.optional(Schema.Boolean).annotate({
+      description: "When true, return only output nodes (SaveImage, PreviewImage, etc.)"
+    }),
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "Maximum number of matching nodes to return (defaults to 50)"
+    })
+  },
+  success: NodeSearchResult,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Search and summarize available ComfyUI node classes without fetching the full /object_info document. Follow up with GetObjectInfo({ nodeClass }) for full input details."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * `GET /models`.
  *
  * @since 0.0.0
@@ -129,6 +171,21 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
   .annotate(OpenRpc.Description, "List the textual inversion embeddings.")
   .annotate(Tool.Readonly, true)
 
+// Optional `POST /prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
+const promptOptions = {
+  number: Schema.optional(Schema.Finite).annotate({
+    description: "Explicit queue priority number (lower numbers run sooner)"
+  }),
+  extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+    description:
+      "Extra data passed as ComfyUI's extra_data (for example extra_pnginfo to embed editor workflows, or api_key_comfy_org for partner API nodes)"
+  }),
+  workflowMetadata: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({
+    description:
+      "Key/value strings echoed by ComfyUI on prompt WebSocket messages (limited to 256 bytes serialized by ComfyUI)"
+  })
+}
+
 /**
  * `POST /prompt`.
  *
@@ -141,7 +198,11 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
     front: Schema.optional(Schema.Boolean),
     promptId: Schema.optional(NewPromptId).annotate({
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
-    })
+    }),
+    outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "Run only these output node ids (partial_execution_targets) and what they depend on"
+    }),
+    ...promptOptions
   },
   success: Queued,
   error: Schema.Union([ComfyRequestError, PromptValidationError])
@@ -241,6 +302,96 @@ export const GetHistory = Rpc.make("GetHistory", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * `GET /api/history_v2`, or `/api/history_v2/{promptId}` for one prompt.
+ *
+ * @since 0.0.3
+ * @category rpcs
+ */
+export const GetHistoryV2 = Rpc.make("GetHistoryV2", {
+  payload: {
+    promptId: Schema.optional(PromptId).annotate({
+      description: "Fetch detailed history (including full workflow prompt) for a single prompt id"
+    }),
+    maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "Maximum number of history entries to return"
+    }),
+    offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+      description: "Zero-based starting offset for pagination"
+    })
+  },
+  success: Schema.Array(HistoryV2Entry),
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Read ComfyUI's v2 execution history (newest first, with timestamps, metadata, and pagination)."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /api/jobs` — paginated, filterable job listing across pending, running,
+ * and finished jobs.
+ *
+ * @since 0.0.3
+ * @category rpcs
+ */
+export const ListJobs = Rpc.make("ListJobs", {
+  payload: {
+    status: Schema.optional(Schema.Array(JobStatus)).annotate({
+      description: "Filter by one or more job statuses (pending, in_progress, completed, failed, cancelled)"
+    }),
+    workflowId: Schema.optional(Schema.String).annotate({
+      description: "Filter by exact workflow id"
+    }),
+    outputType: Schema.optional(JobOutputType).annotate({
+      description: "Filter completed jobs by output media type (image, video, audio, 3d)"
+    }),
+    sortBy: Schema.optional(JobSortBy).annotate({
+      description: "Sort field: create_time (default) or execution_time"
+    }),
+    sortOrder: Schema.optional(SortOrder).annotate({
+      description: "Sort direction: desc (default) or asc"
+    }),
+    after: Schema.optional(Schema.String).annotate({
+      description: "Opaque cursor from a previous page's pagination.nextCursor"
+    }),
+    offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
+      description: "Zero-based pagination offset (prefer after cursor when sorting by create_time)"
+    }),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
+      description: "Maximum jobs per page (1 to 1000, default 100)"
+    })
+  },
+  success: JobsPage,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "List ComfyUI jobs (pending, running, completed, failed, cancelled) with cursor pagination, filtering, and timing."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /api/jobs/{jobId}` — full details for a single job, including outputs
+ * and workflow when available.
+ *
+ * @since 0.0.3
+ * @category rpcs
+ */
+export const GetJob = Rpc.make("GetJob", {
+  payload: {
+    jobId: PromptId.annotate({ description: "The job (prompt) id to inspect" })
+  },
+  success: JobDetail,
+  error: Schema.Union([PromptNotFound, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Fetch full details for one ComfyUI job by id, including outputs, execution metadata, error details, and workflow."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * `POST /history { delete }`. Deleting is a postcondition: ComfyUI skips ids
  * it does not have, so a prompt already gone, or deleted twice, is not an
  * error.
@@ -275,7 +426,15 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
  * @category rpcs
  */
 export const GetImage = Rpc.make("GetImage", {
-  payload: ImageRef,
+  payload: {
+    ...ImageRef.fields,
+    res: Schema.optional(ImageResolution).annotate({
+      description: "Fit raster images inside a res x res box (64 to 1024) and return a JPEG thumbnail"
+    }),
+    channel: Schema.optional(ImageChannel).annotate({
+      description: 'Extract channels from PNGs: "rgb" (opaque RGB) or "a" / "alpha" (grayscale alpha mask)'
+    })
+  },
   success: Schema.Uint8Array,
   error: ComfyRequestError
 })
@@ -305,6 +464,32 @@ export const UploadImage = Rpc.make("UploadImage", {
   )
   .annotate(Tool.Destructive, false)
 
+/**
+ * `POST /upload/mask`.
+ *
+ * @since 0.0.3
+ * @category rpcs
+ */
+export const UploadMask = Rpc.make("UploadMask", {
+  payload: {
+    image: Schema.Uint8Array,
+    filename: Schema.String,
+    originalRef: ImageRef.annotate({
+      description: "The existing image on ComfyUI that this mask applies to"
+    }),
+    subfolder: Schema.optional(Schema.String),
+    type: Schema.optional(FolderType),
+    overwrite: Schema.optional(Schema.Boolean)
+  },
+  success: ImageRef,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "Upload a mask image applied to an existing image on ComfyUI (POST /upload/mask), returning the stored file reference."
+  )
+  .annotate(Tool.Destructive, false)
+
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
   front: Schema.optional(Schema.Boolean),
@@ -312,7 +497,8 @@ const queueing = {
     description:
       "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again: a queued or running one to its end, a finished one to how it ended. One that was interrupted is queued again under this id; one that failed fails again, so run it again with a new id"
   }),
-  previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
+  previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" }),
+  ...promptOptions
 }
 
 /**
@@ -341,7 +527,13 @@ const queueing = {
  * @category rpcs
  */
 export const Run = Rpc.make("Run", {
-  payload: { workflow: ApiWorkflow, ...queueing },
+  payload: {
+    workflow: ApiWorkflow,
+    outputs: Schema.optional(Schema.Array(Schema.String)).annotate({
+      description: "Run only these output node ids (partial_execution_targets) and what they depend on"
+    }),
+    ...queueing
+  },
   success: RunEvent,
   error: RunErrors,
   stream: true
@@ -610,6 +802,7 @@ export const ReactivityKeys = {
 export class ComfyRpcs extends RpcGroup.make(
   GetSystemStats,
   GetObjectInfo,
+  SearchNodes,
   ListModelFolders,
   ListModels,
   ListEmbeddings,
@@ -620,10 +813,14 @@ export class ComfyRpcs extends RpcGroup.make(
   Interrupt,
   FreeMemory,
   GetHistory,
+  GetHistoryV2,
+  ListJobs,
+  GetJob,
   DeleteHistory,
   ClearHistory,
   GetImage,
   UploadImage,
+  UploadMask,
   Run,
   WatchPrompt,
   QueueStatus,

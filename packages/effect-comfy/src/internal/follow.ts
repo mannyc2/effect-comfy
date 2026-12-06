@@ -83,6 +83,8 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
       ours(e.promptId)
         ? emit(RunEvent.cases.Progress.make({ promptId, node: e.node, value: e.value, max: e.max }))
         : skip,
+    ProgressState: (e) =>
+      ours(e.promptId) ? emit(RunEvent.cases.ProgressState.make({ promptId, nodes: e.nodes })) : skip,
     Preview: (e) =>
       prompt.previews && ours(e.promptId)
         ? emit(RunEvent.cases.Preview.make({ promptId, node: e.node, format: e.format, image: e.image }))

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Schema, Stream } from "effect"
+import { Array, Effect, Option, Record, Schema, Stream } from "effect"
 import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
 
 const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
@@ -54,6 +54,71 @@ describe("PromptState", () => {
     assert.isUndefined(states[9]?.progress)
     assert.strictEqual(states[9]?.previewCount, 1)
   })
+
+  it.effect("folds ProgressState events into cumulative per-node progress (including subgraph fields)", () =>
+    Effect.gen(function* () {
+      const first = PromptState.reduce(
+        PromptState.initial,
+        ComfySchema.RunEvent.cases.ProgressState.make({
+          promptId,
+          nodes: {
+            "10:3": {
+              nodeId: "10:3",
+              value: 4,
+              max: 20,
+              state: "running",
+              displayNodeId: "10",
+              parentNodeId: "10",
+              realNodeId: "3"
+            }
+          }
+        })
+      )
+      assert.strictEqual(first.status, "running")
+      assert.deepStrictEqual(
+        Record.get(first.nodes, "10:3"),
+        Option.some<ComfySchema.NodeProgress>({
+          nodeId: "10:3",
+          value: 4,
+          max: 20,
+          state: "running",
+          displayNodeId: "10",
+          parentNodeId: "10",
+          realNodeId: "3"
+        })
+      )
+
+      const second = PromptState.reduce(
+        first,
+        ComfySchema.RunEvent.cases.ProgressState.make({
+          promptId,
+          nodes: {
+            "10:3": {
+              nodeId: "10:3",
+              value: 20,
+              max: 20,
+              state: "finished",
+              displayNodeId: "10",
+              parentNodeId: "10",
+              realNodeId: "3"
+            },
+            "9": {
+              nodeId: "9",
+              value: 0,
+              max: 1,
+              state: "running"
+            }
+          }
+        })
+      )
+      assert.strictEqual(Record.keys(second.nodes).length, 2)
+      assert.strictEqual(Option.getOrUndefined(Record.get(second.nodes, "10:3"))?.state, "finished")
+      assert.strictEqual(Option.getOrUndefined(Record.get(second.nodes, "9"))?.state, "running")
+
+      const restored = yield* decodeJson(yield* encodeJson(second))
+      assert.deepStrictEqual(restored, second)
+    })
+  )
 
   it("records RunFailed and RunInterrupted terminal states", () => {
     const running = PromptState.reduce(

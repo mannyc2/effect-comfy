@@ -10,7 +10,7 @@
  * Set `COMFYUI_URL` when ComfyUI is not at http://127.0.0.1:8188.
  */
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
-import { Array, Config, Console, Effect, FileSystem, Layer, Path, Schema, Stream } from "effect"
+import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { ApiWorkflow } from "effect-comfy/workflow"
@@ -60,6 +60,7 @@ const describe = ComfySchema.RunEvent.match({
   Cached: ({ nodes }) => `reused ${nodes.length} cached node(s)`,
   Executing: ({ node }) => `running node ${node}`,
   Progress: ({ value, max }) => `  ${value}/${max}`,
+  ProgressState: ({ nodes }) => `  ${Record.keys(nodes).length} node(s) in progress`,
   Preview: ({ node }) => `preview from node ${node}`,
   Executed: ({ node }) => `node ${node} finished`,
   Succeeded: () => "done"

@@ -4,11 +4,26 @@
  */
 import { Array, Context, Effect, Layer, Schema } from "effect"
 import { HttpBody, HttpClientRequest } from "effect/http"
-import type { FolderType, GalleryEntry, GalleryName, ImageRef, WorkflowEntry, WorkflowPath } from "../ComfySchema.ts"
+import {
+  type FolderType,
+  type GalleryEntry,
+  type GalleryName,
+  type ImageChannel,
+  ImageRef,
+  type ImageResolution,
+  type WorkflowEntry,
+  type WorkflowPath
+} from "../ComfySchema.ts"
 import { type ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, requestError } from "./http.ts"
 import * as Wire from "./wire.ts"
+
+/** A file to fetch from ComfyUI's `/view` endpoint, with optional resize/channel transforms. */
+export interface ImageRequest extends ImageRef {
+  readonly res?: ImageResolution | undefined
+  readonly channel?: ImageChannel | undefined
+}
 
 /** A file to store in one of ComfyUI's folders. */
 export interface Uploading {
@@ -19,12 +34,20 @@ export interface Uploading {
   readonly overwrite?: boolean | undefined
 }
 
+/** A mask image to upload against an existing image on ComfyUI (`POST /upload/mask`). */
+export interface UploadingMask extends Uploading {
+  readonly originalRef: ImageRef
+}
+
+const encodeImageRefJson = Schema.encodeEffect(Schema.fromJsonString(ImageRef))
+
 /** ComfyUI's files. */
 export class Files extends Context.Service<
   Files,
   {
-    readonly image: (ref: ImageRef) => Effect.Effect<Uint8Array, ComfyRequestError>
+    readonly image: (ref: ImageRequest) => Effect.Effect<Uint8Array, ComfyRequestError>
     readonly upload: (uploading: Uploading) => Effect.Effect<ImageRef, ComfyRequestError>
+    readonly uploadMask: (uploading: UploadingMask) => Effect.Effect<ImageRef, ComfyRequestError>
     readonly listWorkflows: Effect.Effect<ReadonlyArray<WorkflowEntry>, ComfyRequestError>
     readonly readWorkflow: <S extends Schema.Codec<unknown, unknown>>(
       path: WorkflowPath,
@@ -55,11 +78,21 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
   Effect.gen(function* () {
     const { client, getJson, send } = yield* ComfyHttp
 
-    const image = (ref: ImageRef) =>
-      client.get("/view", { urlParams: ref }).pipe(
-        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
-        Effect.map((buffer) => new Uint8Array(buffer))
-      )
+    const image = (ref: ImageRequest) =>
+      client
+        .get("/view", {
+          urlParams: {
+            filename: ref.filename,
+            subfolder: ref.subfolder,
+            type: ref.type,
+            ...(ref.res === undefined ? {} : { res: ref.res }),
+            ...(ref.channel === undefined ? {} : { channel: ref.channel })
+          }
+        })
+        .pipe(
+          Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
+          Effect.map((buffer) => new Uint8Array(buffer))
+        )
 
     const upload = (uploading: Uploading) =>
       client
@@ -72,6 +105,21 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
           })
         })
         .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
+
+    const uploadMask = (uploading: UploadingMask) =>
+      Effect.flatMap(Effect.orDie(encodeImageRefJson(uploading.originalRef)), (originalRefJson) =>
+        client
+          .post("/upload/mask", {
+            body: HttpBody.formDataRecord({
+              image: new File([uploading.image.slice()], uploading.filename),
+              original_ref: originalRefJson,
+              type: uploading.type ?? "input",
+              subfolder: uploading.subfolder,
+              overwrite: uploading.overwrite
+            })
+          })
+          .pipe(Effect.flatMap((response) => decodeJson(response, Wire.Uploaded)))
+      )
 
     const listWorkflows = getJson("/v2/userdata", Schema.Array(Wire.RawUserFile), { path: "workflows" }).pipe(
       Effect.map((files) => Array.filterMap(files, (file) => Wire.toWorkflowEntry(file))),
@@ -167,6 +215,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
     return Files.of({
       image,
       upload,
+      uploadMask,
       listWorkflows,
       readWorkflow,
       saveWorkflow,
