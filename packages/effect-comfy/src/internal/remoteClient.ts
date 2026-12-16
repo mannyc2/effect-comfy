@@ -197,6 +197,10 @@ const statusMessage = (status: number): string =>
         ? "The request is larger than the ComfyUI host accepts"
         : `The ComfyUI host answered ${status}`
 
+// The WebSocket close code for a message larger than the other side takes
+// (RFC 6455 section 7.4.1); `ws` closes with it past its `maxPayload`.
+const messageTooBig = 1009
+
 // The status of an HTTP call the host answered with a bare status, or of a
 // WebSocket it refused (`tellingRefusals`).
 const answeredStatus = (error: RpcClientError.RpcClientError): number | undefined =>
@@ -208,11 +212,21 @@ const answeredStatus = (error: RpcClientError.RpcClientError): number | undefine
 /**
  * Maps an `RpcClientError` to `ComfyUnreachable`, or to `ErrorStatus` when the
  * host answered an HTTP call with a bare status or refused the WebSocket,
- * dying on a protocol defect.
+ * dying on a protocol defect. A socket the host closed because a message was
+ * too large is no outage either: it is a 413 that names the limit, so the
+ * caller sends less or raises it.
  */
 export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> => {
   if (Predicate.isTagged(error.reason, "RpcClientDefect")) {
     return Effect.die(error)
+  }
+  if (Predicate.isTagged(error.reason, "SocketCloseError") && error.reason.code === messageTooBig) {
+    return Effect.fail(
+      errorStatus(
+        413,
+        "The host closed the connection because a message was larger than it accepts; comfy serve sets that limit with --max-payload"
+      )
+    )
   }
   const status = answeredStatus(error)
   return Effect.fail(status === undefined ? unreachable() : errorStatus(status, statusMessage(status)))

@@ -434,6 +434,15 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         firstClient("UploadImage", { image: new Uint8Array(2048), filename: "big.bin" })
       )
       assert.instanceOf(oversized, ComfyError.ComfyRequestError)
+      // It names the limit rather than calling the host unreachable.
+      assert.deepStrictEqual(
+        oversized.reason,
+        new ComfyError.ErrorStatus({
+          status: 413,
+          message:
+            "The host closed the connection because a message was larger than it accepts; comfy serve sets that limit with --max-payload"
+        })
+      )
 
       const second = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const after = yield* Context.get(second, ComfyClient.ComfyClient)("GetSystemStats", undefined)
