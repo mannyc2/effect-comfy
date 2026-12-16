@@ -1229,15 +1229,21 @@ describe("EditorWorkflow.toApi", () => {
           // ComfyUI fills in %year% and %width% itself.
           { id: 2, type: "SaveImage", widgets_values: ["renders/%year%-%width%"] },
           { id: 3, type: "SaveText", widgets_values: ["%date:yyyy%/%KSampler.seed%"] },
-          // Escapes inside `{...}` are unescaped once at the end, not per level.
-          { id: 4, type: "CLIPTextEncode", widgets_values: ["{\\\\\\{}"] }
+          // An escape inside `{...}` loses a backslash at each level, as
+          // the editor unescapes the option it picks and then the whole text.
+          { id: 4, type: "CLIPTextEncode", widgets_values: ["{\\\\\\{}"] },
+          { id: 5, type: "CLIPTextEncode", widgets_values: ["x {{\\\\\\|}} y"] },
+          { id: 6, type: "CLIPTextEncode", widgets_values: ["\\\\\\{"] }
         ]
       }
       const api = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(workflow), classes)
       assert.deepStrictEqual(api["1"]?.inputs, { text: "a photo \nred cat {x}a" })
       assert.deepStrictEqual(api["2"]?.inputs, { filename_prefix: "renders/%year%-%width%" })
       assert.deepStrictEqual(api["3"]?.inputs, { filename_prefix: "%date:yyyy%/%KSampler.seed%" })
-      assert.deepStrictEqual(api["4"]?.inputs, { text: "\\\\{" })
+      assert.deepStrictEqual(api["4"]?.inputs, { text: "\\{" })
+      assert.deepStrictEqual(api["5"]?.inputs, { text: "x | y" })
+      // Outside a `{...}`, the text is unescaped once.
+      assert.deepStrictEqual(api["6"]?.inputs, { text: "\\\\{" })
       // The editor fills in a widget's value, by a node's title or class, and dates even with dots.
       const problems = yield* problemsOf({
         nodes: [
