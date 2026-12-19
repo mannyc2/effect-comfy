@@ -96,7 +96,13 @@ const formOf = (body: Recording.Body): string =>
           ? Record.isEmptyRecord(value)
             ? "json {}"
             : "json object"
-          : `json ${typeof value}`,
+          : Predicate.isString(value)
+            ? "json string"
+            : Predicate.isNumber(value)
+              ? "json number"
+              : Predicate.isBoolean(value)
+                ? "json boolean"
+                : "json null",
     Text: () => "text",
     Bytes: () => "bytes",
     Empty: () => "empty"

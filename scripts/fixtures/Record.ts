@@ -202,7 +202,9 @@ export const record = Effect.fn("record")(function* (options: { readonly concurr
 
   // Formatted as the repo formats JSON, so `bun run lint` passes on it.
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  yield* spawner.exitCode(ChildProcess.make("bun", ["x", "oxfmt", dir], { stdout: "inherit", stderr: "inherit" }))
+  yield* spawner.exitCode(
+    ChildProcess.make("bun", ["x", "oxfmt", dir], { stdout: "inherit", stderr: "inherit", forceKillAfter: "5 seconds" })
+  )
 
   const failed = Array.countBy(templates, (template) => "error" in template.conversion)
   yield* Effect.logInfo(

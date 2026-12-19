@@ -138,9 +138,11 @@ Why this shape:
   modules, flat within each entry point. Apps follow ratstack and Effect UI's guide: `domain/`,
   `queries/`, `components/`, `pages/`, `platform/`, `main.ts`; `apps/cli` has `commands/`, one
   file per hand-written command.
-- **`RpcCli` and `RpcMcp` stay in the library for now**, as `effect-comfy/cli` and
-  `effect-comfy/mcp`. They work for any `RpcGroup` and could be their own package, but nobody else
-  uses them yet. Extracting them later is a move, not a rewrite.
+- **`RpcCli` and `RpcMcp` stay in the library**, as `effect-comfy/cli` and `effect-comfy/mcp`.
+  They work for any `RpcGroup`, so another project that wants commands or MCP tools for its own
+  group imports these subpaths rather than copying the files: a copy misses every fix made here.
+  They bring no dependency beyond `effect`, so they do not need a package of their own;
+  extracting them later would be a move, not a rewrite.
 - **`apps/` for products, `examples/` for demonstrations.** `apps/` holds what we ship;
   `examples/` holds single-file programs that show library users how to use the packages, as
   Effect's examples do. They import only through entry points and are tested against `FakeComfy`.
@@ -171,7 +173,7 @@ Why this shape:
 - **Gate:** `bun run check`, which CI's `check` job runs on Node 24 and `main` requires; the
   pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
   CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
-  support, and `main` does not require it. Apps that depend on Effect UI snapshots run in a
+  support, and `main` requires it too. Apps that depend on Effect UI snapshots run in a
   separate CI job that does not block releases, until Effect UI is on npm.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.
 - **Release:** keep Alchemy. `alchemy.run.ts` loops over non-private workspace packages: `bun pm pack` and
