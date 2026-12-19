@@ -120,6 +120,19 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
       expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof OneWrong>>>().toEqualTypeOf<"Streamed">()
       expectTypeOf<CompatibleProcedures<SourceRpcs, RpcsOf<typeof OneWrong>>>().toBeNever()
 
+      // A call's type asks for the services of the target's schemas, so the
+      // target must declare every one the source's need.
+      interface Encoder {
+        readonly encoder: unique symbol
+      }
+      type Plain = RpcsOf<ReturnType<typeof unary<Schema.Codec<number>, typeof Schema.String>>>
+      type NeedsEncoder = RpcsOf<
+        ReturnType<typeof unary<Schema.Codec<number, number, never, Encoder>, typeof Schema.String>>
+      >
+      expectTypeOf<IncompatibleProcedures<NeedsEncoder, Plain>>().toEqualTypeOf<"Unary">()
+      expectTypeOf<IncompatibleProcedures<NeedsEncoder, NeedsEncoder>>().toBeNever()
+      expectTypeOf<IncompatibleProcedures<Plain, NeedsEncoder>>().toBeNever()
+
       // So a mapper for a target that does not forward fails to compile, naming the procedure.
       expectTypeOf<ForwardsAll<SourceRpcs, RpcsOf<typeof Target>>>().toBeUnknown()
       expectTypeOf<ForwardsAll<SourceRpcs, RpcsOf<typeof OneWrong>>>().toEqualTypeOf<{

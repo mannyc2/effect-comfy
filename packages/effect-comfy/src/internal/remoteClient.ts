@@ -66,21 +66,24 @@ export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.
   Predicate.isTagged(error.reason, "RpcClientDefect") ? Effect.die(error) : Effect.fail(unreachable())
 
 // Whether a call made with `Out`'s payload can be sent to `In` and `In`'s result
-// read as `Out`'s: both unary or both streams, and the success fits. The
-// results are `true` or `false`, never `never`: a `never` would vanish from the
-// union below and let a mismatch through.
-type Forwards<In, Out> = [Rpc.PayloadConstructor<Out>] extends [Rpc.PayloadConstructor<In>]
-  ? [Rpc.SuccessSchema<In>] extends [RpcSchema.Stream<infer AIn, infer _EIn>]
-    ? [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer AOut, infer _EOut>]
-      ? [AIn["Type"]] extends [AOut["Type"]]
-        ? true
+// read as `Out`'s: both unary or both streams, the success fits, and `Out`
+// declares every service `In`'s schemas need, since a call's type asks for the
+// services of the target's. The results are `true` or `false`, never `never`:
+// a `never` would vanish from the union below and let a mismatch through.
+type Forwards<In, Out> = [Rpc.ServicesClient<In>] extends [Rpc.ServicesClient<Out>]
+  ? [Rpc.PayloadConstructor<Out>] extends [Rpc.PayloadConstructor<In>]
+    ? [Rpc.SuccessSchema<In>] extends [RpcSchema.Stream<infer AIn, infer _EIn>]
+      ? [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer AOut, infer _EOut>]
+        ? [AIn["Type"]] extends [AOut["Type"]]
+          ? true
+          : false
         : false
-      : false
-    : [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer _AOut, infer _EOut>]
-      ? false
-      : [Rpc.Success<In>] extends [Rpc.Success<Out>]
-        ? true
-        : false
+      : [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer _AOut, infer _EOut>]
+        ? false
+        : [Rpc.Success<In>] extends [Rpc.Success<Out>]
+          ? true
+          : false
+    : false
   : false
 
 /**
@@ -136,8 +139,9 @@ export const mapFlatClientErrors = <Rpcs extends Rpc.Any, EIn, TargetRpcs extend
       return result.pipe(Effect.catch((error) => mapError(error)))
     }
     const stream = mapStream(result)
-    // 16 is RpcClient's own default buffer for a stream.
-    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: options.streamBufferSize ?? 16 }) : stream
+    // The stream already buffers `streamBufferSize` elements, as a direct
+    // client's queue does; a second buffer that size would hold twice as many.
+    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: 1 }) : stream
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares the target error channel; the rest of the result is the underlying client's own
   return wrapped as unknown as RpcClient.RpcClient.Flat<TargetRpcs, EOut>
