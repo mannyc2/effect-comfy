@@ -1,4 +1,4 @@
-import { NodeSocket } from "@effect/platform-node"
+import { NodeHttpClient, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -19,6 +19,7 @@ import {
   String
 } from "effect"
 import {
+  Cookies,
   FetchHttpClient,
   HttpBody,
   HttpClient,
@@ -32,7 +33,7 @@ import { CircuitBreaker } from "effect/persistence"
 import { RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema } from "../../src/index.ts"
 import { ClusterClient, MultiHost } from "../../src/host/index.ts"
 import { ComfyBackends, ComfyRouter, PoolError, PoolHooks, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
@@ -196,10 +197,14 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual((yield* promptPostsOf(b0.fake)).length, 1)
         assert.strictEqual((yield* promptPostsOf(b1.fake)).length, 0)
 
-        // Unauthenticated call on unknown pinned backend -> Unauthorized (no enumeration oracle!).
-        const unauth = yield* makeClusterClient(host.pinnedRpcUrl("does-not-exist"), { token: undefined })
-        const unauthErr = yield* Effect.flip(unauth("GetSystemStats", undefined))
-        assert.instanceOf(unauthErr, RpcGuards.Unauthorized)
+        // Without the token, a pinned backend is refused before the upgrade,
+        // known or not, so the answer tells nobody which backends exist.
+        for (const backend of ["does-not-exist", "gpu-0"]) {
+          const unauth = yield* makeClusterClient(host.pinnedRpcUrl(backend), { token: undefined })
+          const unauthErr = yield* Effect.flip(unauth("GetSystemStats", undefined))
+          assert.instanceOf(unauthErr, ComfyError.ComfyRequestError)
+          assert.strictEqual(unauthErr.status, 401)
+        }
 
         // Authenticated call on unknown pinned backend -> typed UnknownBackend.
         const badPin = yield* makeClusterClient(host.pinnedRpcUrl("does-not-exist"))
@@ -571,6 +576,108 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(previewRes.headers["content-type"], "image/jpeg")
         assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* previewRes.arrayBuffer), FakeComfy.previewBytes))
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("accepts the cluster adminToken, as a bearer token or session cookie, on media and pinned routes", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const adminToken = Redacted.make("admin-secret")
+      const host = yield* startMultiHost(
+        {
+          "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+        },
+        { cluster: { adminToken }, sessionPath: "/session" }
+      )
+      const http = yield* HttpClient.HttpClient
+      const admin = yield* makeClusterClient(host.rpcUrl, { token: adminToken })
+      const uploaded = yield* admin("UploadImage", { image: FakeComfy.imageBytes, filename: "admin.png" }).pipe(
+        PoolRouting.withBackend("gpu-1")
+      )
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* ComfySchema.outputsOf(admin("Run", { workflow: workflow("KSampler"), promptId }))
+
+      const adminLogin = yield* http.execute(
+        HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
+          HttpClientRequest.setHeader("origin", host.baseUrl.origin),
+          HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(adminToken)}`)
+        )
+      )
+      assert.strictEqual(adminLogin.status, 204)
+      const adminCookie = Cookies.toCookieHeader(adminLogin.cookies)
+
+      const media = [
+        `/images/${uploaded.filename}?type=input`,
+        `/backends/gpu-1/images/${uploaded.filename}?type=input`,
+        `/previews/${promptId}`
+      ]
+      for (const path of media) {
+        const url = new URL(path, host.baseUrl)
+        assert.strictEqual((yield* http.get(url)).status, 401, path)
+        const bearer = yield* http.execute(
+          HttpClientRequest.get(url).pipe(
+            HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(adminToken)}`)
+          )
+        )
+        assert.strictEqual(bearer.status, 200, path)
+        const cookie = yield* http.execute(
+          HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("cookie", adminCookie))
+        )
+        assert.strictEqual(cookie.status, 200, path)
+      }
+
+      // The pinned RPC route takes the admin token too.
+      const pinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"), { token: adminToken })
+      assert.strictEqual((yield* pinned("GetSystemStats", undefined)).system.os, "posix")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("lets a caller with only the adminToken send a large HTTP call", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const adminToken = Redacted.make("admin-secret")
+      const host = yield* startMultiHost(
+        { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+        { protocol: "http", cluster: { adminToken } }
+      )
+      // More than a caller the host does not know may send.
+      const image = new Uint8Array(80 * 1024)
+      const client = yield* Layer.build(
+        ClusterClient.layerComfyClientHttp({ url: new URL("/rpc", host.baseUrl).href, token: adminToken })
+      )
+      const uploaded = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+        comfy("UploadImage", { image, filename: "admin-large.png" })
+      ).pipe(Effect.provide(client))
+      assert.strictEqual(uploaded.filename, "admin-large.png")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reads ComfyUI answers larger than maxBodySize through Node's HTTP client, pooled and pinned", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      // Node's client reads a response's body under the same `MaxBodySize` the
+      // host caps a request's with, so the cap must not reach the handlers.
+      const backendsLayer = ComfyBackends.layer({ "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } }).pipe(
+        Layer.provide(NodeHttpClient.layerNodeHttp)
+      )
+      const ctx = yield* Layer.build(
+        HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token, protocol: "http", maxBodySize: "1 KiB" }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(Layer.provideMerge(backendsLayer), Layer.provideMerge(nodeHttpServer))
+      )
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      for (const path of ["/rpc", "/backends/gpu-0/rpc"]) {
+        const client = yield* Layer.build(
+          ClusterClient.layerComfyClientHttp({ url: new URL(path, baseUrl).href, token: FakeComfy.token })
+        )
+        const info = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetObjectInfo", {})).pipe(
+          Effect.provide(client)
+        )
+        assert.isAbove(Formatter.formatJson(info).length, 1024, path)
+      }
+    }).pipe(Effect.scoped)
   )
 
   it.effect("never leaks internal backend URLs, ports, or tokens in RPC or HTTP errors", () =>
@@ -1169,6 +1276,31 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       }).pipe(Effect.scoped)
   )
 
+  it.effect("builds and runs with a CircuitBreaker in context that the pool was not built with", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      // An app's own breaker, for its other calls: the pool runs without one.
+      const appBreaker = ComfyBackends.layerCircuitBreaker({ tripPolicy: CircuitBreaker.consecutive(1) })
+      const backendsLayer = ComfyBackends.layer(
+        { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+        { healthCheckInterval: false }
+      )
+      const ctx = yield* Layer.build(
+        HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(Layer.provide(appBreaker), Layer.provideMerge(backendsLayer), Layer.provideMerge(nodeHttpServer))
+      )
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
+      const outputs = yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler") }))
+      assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
+      const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
+      assert.isTrue(Option.isNone(yield* backends.circuitBreaker))
+      assert.strictEqual((yield* backends.snapshot(gpu0)).circuit, undefined)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("locatePrompt and locateHistory return NoAvailableBackend when all backend circuits are Open", () =>
     Effect.gen(function* () {
       const deadUrl = yield* Effect.scoped(Effect.map(makeFakeBackend, (b) => b.connection.baseUrl))
@@ -1222,12 +1354,37 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           },
           {
             cluster: { adminToken },
+            cookieAuth: true,
             sessionPath: "/session",
             allowedOrigins: ["https://studio.example"]
           }
         )
         const origin = host.baseUrl.origin
-        const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}`
+
+        // POST /session accepts both user token and cluster adminToken, and the
+        // cookie it sets holds neither.
+        const userLogin = yield* http.execute(
+          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
+            HttpClientRequest.setHeader("origin", origin),
+            HttpClientRequest.setBody(HttpBody.jsonUnsafe({ token: Redacted.value(FakeComfy.token) }))
+          )
+        )
+        assert.strictEqual(userLogin.status, 204)
+        assert.include(userLogin.headers["set-cookie"] ?? "", `${ComfyHost.defaultCookieName}=`)
+        const cookie = Cookies.toCookieHeader(userLogin.cookies)
+        assert.notInclude(cookie, Redacted.value(FakeComfy.token))
+
+        const adminLogin = yield* http.execute(
+          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
+            HttpClientRequest.setHeader("origin", origin),
+            HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(adminToken)}`)
+          )
+        )
+        assert.strictEqual(adminLogin.status, 204)
+        const adminCookie = Cookies.toCookieHeader(adminLogin.cookies)
+        assert.include(adminCookie, `${ComfyHost.defaultCookieName}=`)
+        assert.notInclude(adminCookie, Redacted.value(adminToken))
+        assert.notStrictEqual(adminCookie, cookie)
 
         // Browser cookie auth on /rpc and /backends/gpu-1/rpc (same-origin allowed)
         const browserCluster = yield* makeClusterClient(host.rpcUrl, {
@@ -1256,26 +1413,15 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           assert.strictEqual(evil.status, 403)
         }
 
-        // POST /session accepts both user token and cluster adminToken
-        const userLogin = yield* http.execute(
-          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
-            HttpClientRequest.setHeader("origin", origin),
-            HttpClientRequest.setBody(HttpBody.jsonUnsafe({ token: Redacted.value(FakeComfy.token) }))
+        // The admin session cookie reaches the admin RPCs on /rpc as the admin token does.
+        const browserControl = yield* Layer.build(
+          ClusterClient.layerControlRemote({ url: host.rpcUrl, headers: { cookie: adminCookie, origin } }).pipe(
+            Layer.provide(NodeSocket.layerWebSocketConstructor)
           )
         )
-        assert.strictEqual(userLogin.status, 204)
-        assert.include(userLogin.headers["set-cookie"] ?? "", `${ComfyHost.defaultCookieName}=`)
-
-        const adminLogin = yield* http.execute(
-          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
-            HttpClientRequest.setHeader("origin", origin),
-            HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(adminToken)}`)
-          )
-        )
-        assert.strictEqual(adminLogin.status, 204)
-        assert.include(
-          adminLogin.headers["set-cookie"] ?? "",
-          `${ComfyHost.defaultCookieName}=${Redacted.value(adminToken)}`
+        assert.strictEqual(
+          (yield* Context.get(browserControl, ClusterClient.ClusterControl)("ListBackends", undefined)).length,
+          2
         )
 
         // protocol: "http" + ClusterClient HTTP layers (cluster, comfy, control)

@@ -7,7 +7,7 @@ import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src
 import { RpcMcp, TemplateTools } from "../../src/mcp/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { ApiWorkflow, Template } from "../../src/workflow/index.ts"
-import { FakeComfyNode } from "../FakeComfyNode.ts"
+import { FakeComfyNode, hostThrough } from "../FakeComfyNode.ts"
 
 const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyNode))
 
@@ -152,8 +152,15 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
 
   it.effect("describes its templates with the headers it sends with every call", () =>
     Effect.gen(function* () {
-      // A client of the fake's host that sends no token of its own.
-      const Tokenless = ComfyClient.layerRemote({ url: yield* FakeComfy.hostUrl })
+      // A client of a host over HTTP that sends no token of its own: the host
+      // reads a token sent with each call from a small enough request. Over
+      // WebSocket it wants the token on the connection.
+      const connection = yield* ComfyConnection.ComfyConnection
+      const host = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { protocol: "http" })
+      )
+      const url = String.replace(yield* FakeComfy.hostUrl.pipe(Effect.provide(host)), /^ws/, "http")
+      const Tokenless = ComfyClient.layerRemoteHttp({ url })
       const headers = Effect.succeed({ authorization: `Bearer ${Redacted.value(FakeComfy.token)}` })
       const session = yield* McpTest.makeClient(
         TemplateTools.layer([draw], { headers }).pipe(Layer.provide(Tokenless)),

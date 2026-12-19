@@ -29,7 +29,16 @@ import {
   Stream,
   String
 } from "effect"
-import { Headers, HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import {
+  FetchHttpClient,
+  Headers,
+  HttpBody,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+  type HttpServer
+} from "effect/http"
 import { RpcClient } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
@@ -1495,6 +1504,17 @@ const remote = (token: typeof FakeComfy.token | undefined) =>
     Effect.map((context) => Context.get(context, ComfyClient.ComfyClient))
   )
 
+// `remote`, built as if no `HttpClient` were provided.
+const remoteWithoutHttpClient = (token: typeof FakeComfy.token | undefined) =>
+  Effect.updateContext(
+    remote(token),
+    (
+      context: Context.Context<
+        HttpClient.HttpClient | HttpServer.HttpServer | Scope.Scope | Socket.WebSocketConstructor
+      >
+    ) => Context.omit(HttpClient.HttpClient)(context)
+  )
+
 // A client of the host at `url` whose RPC sockets the test can close, as when
 // the network between them drops. It connects again for the calls after.
 const remoteToCut = (url: string, hooks?: RpcClient.ConnectionHooks["Service"]) =>
@@ -1528,6 +1548,15 @@ const directClient = Effect.gen(function* () {
   const { baseUrl } = yield* ComfyConnection.ComfyConnection
   return Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl })), ComfyClient.ComfyClient)
 })
+
+// A client over HTTP of a host with `protocol: "http"` calling ComfyUI through `connection`.
+const remoteHttp = <E, R>(connection: Layer.Layer<ComfyConnection.ComfyConnection, E, R>) =>
+  Effect.gen(function* () {
+    const host = yield* Layer.build(hostThrough(connection, { protocol: "http" }))
+    const url = String.replace(yield* Effect.provide(FakeComfy.hostUrl, host), /^ws/, "http")
+    const context = yield* Layer.build(ComfyClient.layerRemoteHttp({ url, token: FakeComfy.token }))
+    return Context.get(context, ComfyClient.ComfyClient)
+  })
 
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
   it.effect("serves the procedures and streams to a remote client with the token", () =>
@@ -1581,9 +1610,135 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const comfy = yield* remote(Redacted.make(wrong))
       const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
       assert.instanceOf(error.reason, ComfyError.ErrorStatus)
+      assert.strictEqual(error.status, 401)
       for (const text of [error.message, Formatter.format(error), Cause.pretty(Cause.fail(error))]) {
         assert.isFalse(String.includes(text, wrong), text)
       }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cannot tell a refused token from a host that is down without an HttpClient", () =>
+    Effect.gen(function* () {
+      const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      for (const token of [undefined, Redacted.make("wrong")]) {
+        const comfy = yield* remoteWithoutHttpClient(token)
+        assert.deepStrictEqual(yield* Effect.flip(comfy("GetSystemStats", undefined)), unreachable)
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("asks the host why its socket failed to open at most once every five seconds", () =>
+    Effect.gen(function* () {
+      const tries = MutableRef.make(0)
+      const asked = MutableRef.make(0)
+      const context = yield* Layer.build(
+        ComfyClient.layerRemote({ url: "ws://host.invalid/rpc" }).pipe(
+          Layer.provide([
+            Layer.succeed(Socket.WebSocketConstructor, () => {
+              MutableRef.increment(tries)
+              return refusedSocket
+            }),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.sync(() => {
+                  MutableRef.increment(asked)
+                  return HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }))
+                })
+              )
+            )
+          ])
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      const refused = new ComfyError.ComfyRequestError({
+        reason: new ComfyError.ErrorStatus({ status: 401, message: "The ComfyUI host refused the token" })
+      })
+      // The client opens its socket as it starts, and tries again and again.
+      for (let second = 0; second < 4; second++) {
+        yield* TestClock.adjust("1 second")
+      }
+      assert.isAbove(MutableRef.get(tries), 3)
+      assert.strictEqual(MutableRef.get(asked), 1)
+      assert.deepStrictEqual(yield* Effect.flip(comfy("GetSystemStats", undefined)), refused)
+      for (let second = 0; second < 4; second++) {
+        yield* TestClock.adjust("1 second")
+      }
+      assert.strictEqual(MutableRef.get(asked), 2)
+      assert.deepStrictEqual(yield* Effect.flip(comfy("GetSystemStats", undefined)), refused)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("asks why a socket failed at the socket's own URL, following no redirect", () =>
+    Effect.gen(function* () {
+      const asked: Array<{ readonly url: string; readonly init: globalThis.RequestInit | undefined }> = []
+      // The app's client follows redirects itself, and its `/rpc` sends it to
+      // a path that answers 401: that is not the host refusing the socket.
+      const redirecting = HttpClient.make((request, url, _signal, fiber) =>
+        Effect.sync(() => {
+          asked.push({ url: url.href, init: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit) })
+          return HttpClientResponse.fromWeb(
+            request,
+            url.pathname === "/rpc"
+              ? new Response(null, { status: 302, headers: { location: "/elsewhere" } })
+              : new Response(null, { status: 401 })
+          )
+        })
+      )
+      const context = yield* Layer.build(
+        ComfyClient.layerRemote({ url: "WS://host.invalid/rpc" }).pipe(
+          Layer.provide([
+            Layer.succeed(Socket.WebSocketConstructor, () => refusedSocket),
+            Layer.succeed(HttpClient.HttpClient, HttpClient.followRedirects(redirecting)),
+            Layer.succeed(FetchHttpClient.RequestInit, { credentials: "include" })
+          ])
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      // The client opens its socket as it starts.
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(
+        yield* Effect.flip(comfy("GetSystemStats", undefined)),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      // An upper-case scheme is still a WebSocket's, asked over HTTP.
+      assert.deepStrictEqual(Array.map(asked, (entry) => entry.url).slice(0, 2), [
+        "http://host.invalid/rpc",
+        "http://host.invalid/elsewhere"
+      ])
+      // `fetch` is told not to follow one, keeping the app's own options.
+      assert.deepStrictEqual(asked[0]?.init, { credentials: "include", redirect: "manual" })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("tells a refused Origin from a refused token, over HTTP and over the WebSocket", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const origin = { origin: "https://elsewhere.example" }
+      const refused = new ComfyError.ComfyRequestError({
+        reason: new ComfyError.ErrorStatus({
+          status: 403,
+          message: "The ComfyUI host refused the request's Origin, or a proxy in front of it refused the request"
+        })
+      })
+      const httpHost = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { protocol: "http" })
+      )
+      const httpUrl = String.replace(yield* Effect.provide(FakeComfy.hostUrl, httpHost), /^ws/, "http")
+      const overHttp = yield* Layer.build(
+        ComfyClient.layerRemoteHttp({ url: httpUrl, token: FakeComfy.token, headers: origin })
+      )
+      assert.deepStrictEqual(
+        yield* Effect.flip(Context.get(overHttp, ComfyClient.ComfyClient)("GetSystemStats", undefined)),
+        refused
+      )
+      const overSocket = yield* Layer.build(
+        ComfyClient.layerRemote({ url: yield* FakeComfy.hostUrl, token: FakeComfy.token, headers: origin })
+      )
+      assert.deepStrictEqual(
+        yield* Effect.flip(Context.get(overSocket, ComfyClient.ComfyClient)("GetSystemStats", undefined)),
+        refused
+      )
     }).pipe(Effect.scoped)
   )
 
@@ -1832,6 +1987,56 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       yield* Deferred.await(reached)
       yield* caller.cut
       assert.isTrue(Exit.isFailure(yield* Effect.exit(Queue.collect(events))))
+      const [promptId] = yield* postedIds
+      assert.isDefined(promptId)
+      if (promptId !== undefined) {
+        const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
+        assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+      }
+    }).pipe(Effect.scoped)
+  )
+  it.effect("leaves the prompt of a run with its id over HTTP when the caller stops it", () =>
+    Effect.gen(function* () {
+      const { release } = yield* FakeComfy.Fake
+      const connection = yield* ComfyConnection.ComfyConnection
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e03")
+      const comfy = yield* remoteHttp(Layer.succeed(ComfyConnection.ComfyConnection, connection))
+      yield* Stream.runDrain(
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), (event) =>
+          ComfySchema.RunEvent.guards.Started(event)
+        )
+      )
+      const retry = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const following = yield* Queue.take(retry)
+      yield* release
+      const rest = yield* Queue.collect(retry)
+      assert.deepStrictEqual(tags([following, ...rest]).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels the prompt of a run over HTTP that the caller stops before it has the id", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const reached = yield* Deferred.make<void>()
+      // ComfyUI queues the prompt, but the host never gets the answer.
+      const holdsQueued = gate(
+        http,
+        () =>
+          ({ method, path }) =>
+            method === "POST" && path === "/prompt"
+              ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+              : "passes",
+        MutableRef.make<ReadonlyArray<string>>([])
+      )
+      const comfy = yield* remoteHttp(
+        ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, holdsQueued)))
+      )
+      const running = yield* Effect.forkScoped(Stream.runDrain(comfy("Run", { workflow: workflow("Busy") })))
+      yield* Deferred.await(reached)
+      yield* Fiber.interrupt(running)
       const [promptId] = yield* postedIds
       assert.isDefined(promptId)
       if (promptId !== undefined) {

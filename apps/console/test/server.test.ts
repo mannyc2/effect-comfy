@@ -1,7 +1,7 @@
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Bytes, Effect, Layer, Redacted, String } from "effect"
-import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
+import { Cookies, HttpClient, HttpClientRequest, HttpRouter } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyHost } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
 import { layerServer } from "../src/index.ts"
@@ -18,7 +18,7 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
       // `Layer.fresh` starts a dedicated test server distinct from FakeComfy's
       // own memoized `NodeHttpServer.layerTest`.
       const served = yield* Layer.build(
-        HttpRouter.serve(layerServer({ token: FakeComfy.token }), {
+        HttpRouter.serve(layerServer({ token: FakeComfy.token, cookieAuth: true, sessionPath: "/session" }), {
           disableListenLog: true,
           disableLogger: true
         }).pipe(
@@ -71,9 +71,17 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
       )
       assert.strictEqual(stats.system.os, "posix")
 
-      // 6. Browser-style cookie-authenticated /rpc WebSocket (same-origin allowed, cross-origin rejected with 403)
+      // 6. Browser-style cookie-authenticated /rpc WebSocket (same-origin allowed, cross-origin rejected with 403),
+      // with the session cookie that POST /session sets
       const httpOrigin = new URL(String.replace(hostUrl, /^ws/, "http")).origin
-      const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}`
+      const login = yield* http.execute(
+        HttpClientRequest.post("/session").pipe(
+          HttpClientRequest.setHeader("origin", httpOrigin),
+          HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(FakeComfy.token)}`)
+        )
+      )
+      assert.strictEqual(login.status, 204)
+      const cookie = Cookies.toCookieHeader(login.cookies)
       const browserClient = yield* Layer.build(
         ComfyClient.layerRemote({
           url: hostUrl,

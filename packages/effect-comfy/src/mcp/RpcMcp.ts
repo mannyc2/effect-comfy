@@ -27,8 +27,10 @@
  *   an internal server error.".
  * - Every call sends headers to the RPC middleware via `RpcClient.withHeaders`.
  *   By default it forwards the `authorization` header of the MCP request (over
- *   HTTP), so the agent's token reaches the host's auth check; pass `headers`
- *   to choose them yourself.
+ *   HTTP), so the agent's token reaches the server's RPC middleware; pass
+ *   `headers` to choose them yourself. A `ComfyHost` or `MultiHost` checks its
+ *   token on the client's connection before any call, so give the host's token
+ *   to the client's layer.
  * - A streaming procedure is run to the end. Each element is sent as an MCP
  *   progress notification (when the caller asked for progress) whose message
  *   is the element as JSON, but for an element that holds bytes, such as a

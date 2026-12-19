@@ -196,8 +196,12 @@ const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
  * made inside `self` — supporting both `Effect` and `Stream` (where Effect's
  * `RpcClient.withHeaders` only accepts `Effect`).
  *
- * Useful for attaching per-call metadata (authorization, tenant ids, tracing,
- * or routing middleware headers) to unary and streaming procedures alike.
+ * Useful for attaching per-call metadata (tenant ids, tracing, or routing
+ * middleware headers) to unary and streaming procedures alike. Not for a
+ * `ComfyHost` or `MultiHost` token: a host refuses a WebSocket whose upgrade
+ * request lacks it, and over HTTP reads at most 64 KiB of a request that lacks
+ * it in its own headers, so give it as `token` (or in `headers`) to
+ * `layerRemote` or `layerRemoteHttp`.
  *
  * **Example** (Attaching a custom RPC header to an effect)
  *
@@ -251,6 +255,17 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * run effects as that socket connects and disconnects; the host's own
  * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
  *
+ * A host refuses a WebSocket without its token by answering the upgrade with
+ * 401, which no `WebSocket` reports: the socket only fails to open, as it does
+ * when the host is down. Provide an `HttpClient` too, to tell a refused token
+ * from an unreachable host: after such a failure the client sends the socket's
+ * URL and headers to the host as a plain GET through that client, transforms
+ * included, at most once every five seconds. `fetch` is told not to follow a
+ * redirect, and an answer from any other URL is ignored. Calls then fail with
+ * `ErrorStatus` 401, or 403 for an `origin` header the host refuses.
+ * A browser page whose origin the host refuses cannot read that answer, and
+ * sees `ComfyUnreachable`, as every caller does without an `HttpClient`.
+ *
  * For a `MultiHost`, use `ClusterClient.layerComfyClient` (or
  * `ClusterClient.layerRemote`, for the pool's typed errors) from
  * `effect-comfy/host`: this client decodes only a `ComfyHost`'s errors, so
@@ -267,7 +282,11 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
  * Calls a `ComfyHost` served with `protocol: "http"` over an `HttpClient`
  * (NDJSON streaming by default). Suits browsers, proxies, and serverless
  * runtimes where WebSockets are unavailable or cookie/Bearer `fetch` is
- * preferred.
+ * preferred. A call the host answers with a bare status fails with
+ * `ErrorStatus` and that status: 401 for a token refused before a large body
+ * was read, 403 for a browser `Origin` the host does not allow (or a proxy in
+ * front of it refusing the request), 413 for a body past the host's
+ * `maxBodySize`.
  *
  * For a `MultiHost`, use `ClusterClient.layerComfyClientHttp` (or
  * `ClusterClient.layerRemoteHttp`) from `effect-comfy/host`, as with
