@@ -282,7 +282,7 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       execute at most once across the fleet. The gate and the default in-memory directory belong to the
       `ComfyBackends` instance, so every client of one pool shares them, and no two pools do.
       Under `storage: "local"`, a prompt that loads files uploaded through the pool goes to the backend holding
-      them.
+      them, if the router, offered that backend alone, accepts it.
   - A `RunTemplate` without `x-comfy-affinity`, under a router that ranks by affinity (`ComfyRouter.usesAffinity`,
     set by `layerConsistentHash`), is described on one backend before it is routed, so its model loaders give it
     the key a `Run` of the same workflow gets.

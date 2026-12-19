@@ -93,15 +93,19 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * first of: the backend `x-comfy-backend` names; under `storage: "local"`, the
  * backend holding the saved template it runs, then the one backend holding
  * every file it loads that was uploaded through the pool; else the backend
- * `ComfyRouter` ranks first. When the router ranks by affinity
+ * `ComfyRouter` ranks first. A backend chosen for its template or files still
+ * goes past the router alone, which can refuse it (`x-comfy-tags`, health,
+ * capabilities): the write then fails with the router's `NoAvailableBackend`,
+ * since no other backend has what it needs. When the router ranks by affinity
  * (`ComfyRouter.layerConsistentHash`) and the call carries no
  * `x-comfy-affinity`, a `RunTemplate` is described on one backend first, so it
  * gets the key its model loaders make, as `Run` gets one from its workflow.
  *
  * Under `storage: "local"`, `UploadMask` goes to the backend holding its
  * original. When the pool has no record of it, the backends are asked for it
- * (`GET /view`, which downloads it), and the mask fails with that 404 when
- * none has it: ComfyUI would answer 200 and store nothing.
+ * (`GET /view`, which downloads it, stopping at the first that has it), and
+ * the mask fails with that 404 when none has it: ComfyUI would answer 200 and
+ * store nothing. A pool of one sends it straight to its backend.
  *
  * @since 0.0.3
  * @category layers

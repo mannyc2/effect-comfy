@@ -199,7 +199,8 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
   )
 })
 
-// Ranks the backends in `order(procedure)`'s order and records every request.
+// Ranks the backends in `order(procedure)`'s order and records every request
+// that offers it a choice: asked about one backend, it only vets it.
 const orderedRouter = (
   order: (procedure: string) => ReadonlyArray<PoolSchema.BackendId>,
   seen: Array<ComfyRouter.RoutingRequest>,
@@ -211,7 +212,9 @@ const orderedRouter = (
       usesAffinity,
       route: (request, candidates) =>
         Effect.sync(() => {
-          seen.push(request)
+          if (candidates.length > 1) {
+            seen.push(request)
+          }
         }).pipe(
           Effect.andThen(ComfyRouter.filterEligible(request, candidates)),
           Effect.map((eligible) => {
@@ -333,6 +336,37 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       const sharedQueued = yield* shared.pool("QueuePrompt", { workflow: loading(uploaded.filename) })
       const sharedOwner = yield* shared.directory.get(sharedQueued.promptId)
       assert.isTrue(Option.exists(sharedOwner, (entry) => entry.backendId === gpu1))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a run off the backend holding its uploads when that backend lacks the tags asked for", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const ctx = yield* Layer.build(
+        ComfyPool.layerClient().pipe(
+          Layer.provide(
+            ComfyBackends.layer(
+              {
+                "gpu-0": { connection: { baseUrl: a.connection.baseUrl }, tags: ["small"] },
+                "gpu-1": { connection: { baseUrl: b.connection.baseUrl }, tags: ["big"] }
+              },
+              { healthCheckInterval: false }
+            )
+          )
+        )
+      )
+      const pool = Context.get(ctx, ComfyPool.PoolClient)
+      const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" }).pipe(
+        PoolRouting.withBackend("gpu-0")
+      )
+
+      const refused = yield* Effect.flip(
+        pool("QueuePrompt", { workflow: loading(uploaded.filename) }).pipe(PoolRouting.withTags(["big"]))
+      )
+      assert.instanceOf(refused, PoolError.NoAvailableBackend)
+      assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingTags(refused.reason))
+      yield* pool("QueuePrompt", { workflow: loading(uploaded.filename) }).pipe(PoolRouting.withTags(["small"]))
     }).pipe(Effect.scoped)
   )
 

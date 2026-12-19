@@ -433,6 +433,11 @@ export const makeHandlers = (
     const savedOn = Option.fromUndefinedOr(hints.savedOn)
     const target = Option.isSome(savedOn) ? savedOn : yield* uploadsOwner(hints.inputs ?? [])
     if (Option.isSome(target)) {
+      // The router still decides whether that backend may take the write (its
+      // tags, health, capabilities): no other backend has what it needs, so a
+      // refusal fails the write.
+      const snapshot = yield* backends.snapshot(target.value)
+      yield* router.route(routingRequestOf(procedure, "write", ctx, hints.workflow), [snapshot])
       return yield* claimTargetedPlan(target.value, promptId, false, primaryScope)
     }
 
@@ -1055,8 +1060,11 @@ export const makeHandlers = (
     UploadMask: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadMask>) =>
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
-        if (Option.isSome(ctx.backendId)) {
-          return yield* fetchAndRecordUpload("UploadMask", ctx.backendId.value, true, (handle) =>
+        // A pool of one has nowhere else to send it, so it checks no more
+        // than a direct client does.
+        const direct = yield* pinnedOrSole(ctx)
+        if (Option.isSome(direct)) {
+          return yield* fetchAndRecordUpload("UploadMask", direct.value, Option.isSome(ctx.backendId), (handle) =>
             handle.procedures.UploadMask(uploading)
           )
         }
@@ -1064,6 +1072,7 @@ export const makeHandlers = (
         // a reference, writing nothing, so under local storage the mask goes
         // where the original is, found by downloading it when the directory
         // has no record (a pool restarted, an image that came another way).
+        // A record the backend no longer matches still sends it there.
         if (options.storage === "local") {
           const known = yield* directory.locateArtifact(uploading.originalRef)
           const owner =

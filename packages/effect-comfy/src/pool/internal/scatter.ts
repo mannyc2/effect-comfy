@@ -2,7 +2,7 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, Effect, HashMap, HashSet, Option, Result, Schema } from "effect"
+import { Array, Effect, HashMap, HashSet, Option, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { ComfyRequestError } from "../../ComfyError.ts"
 import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../ComfySchema.ts"
@@ -252,8 +252,9 @@ export const locateHistory = (
 /**
  * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
  * it: tries `PromptDirectory`'s recorded artifact owner first, then a bounded
- * scatter-probe across the remaining backends, recording the one that has it.
- * Fails with the 404 of `/view` when no backend has it.
+ * scatter-probe across the remaining backends that stops at the first one
+ * that has it, and records it. Fails with the 404 of `/view` when no backend
+ * has it.
  */
 export const findImage = Effect.fnUntraced(function* (
   backends: BackendsService,
@@ -289,13 +290,19 @@ export const findImage = Effect.fnUntraced(function* (
       : yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
   }
 
-  const probes = yield* Effect.forEach(
-    remaining,
-    (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
-        Effect.map(handle.procedures.GetImage(ref), (bytes) => ({ id, bytes }))
-      ).pipe(Effect.result),
-    { concurrency: SCATTER_CONCURRENCY }
+  // Probes are taken as they finish, up to the first backend that has the
+  // file; the others are interrupted, so at most the probes in flight then
+  // download it.
+  const probes = yield* Stream.fromIterable(remaining).pipe(
+    Stream.mapEffect(
+      (id) =>
+        withCircuitBackend(backends, breaker, id, (handle) =>
+          Effect.map(handle.procedures.GetImage(ref), (bytes) => ({ id, bytes }))
+        ).pipe(Effect.result),
+      { concurrency: SCATTER_CONCURRENCY, unordered: true }
+    ),
+    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.isSome(probe.success)),
+    Stream.runCollect
   )
 
   const [successes, errors] = Array.separate(probes)
