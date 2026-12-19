@@ -128,7 +128,9 @@ export const layerRemote = (
 /**
  * Connects to a `MultiHost` served with `protocol: "http"` and exposes the
  * full typed `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
- * `BackendRequired`, `RateLimited`, `Unauthorized`).
+ * `BackendRequired`, `RateLimited`, `Unauthorized`). A call the host answers
+ * with a bare status (401 before a large body is read, 413 past `maxBodySize`)
+ * fails with `ComfyRequestError`'s `ErrorStatus` and that status.
  *
  * @since 0.0.3
  * @category layers

@@ -258,7 +258,9 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
  * Calls a `ComfyHost` served with `protocol: "http"` over an `HttpClient`
  * (NDJSON streaming by default). Suits browsers, proxies, and serverless
  * runtimes where WebSockets are unavailable or cookie/Bearer `fetch` is
- * preferred.
+ * preferred. A call the host answers with a bare status fails with
+ * `ErrorStatus` and that status: 401 for a token refused before a large body
+ * was read, 413 for a body past the host's `maxBodySize`.
  *
  * @since 0.0.3
  * @category layers

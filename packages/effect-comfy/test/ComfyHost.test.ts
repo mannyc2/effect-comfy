@@ -7,7 +7,9 @@ import {
   Context,
   Effect,
   Exit,
+  Fiber,
   Formatter,
+  Latch,
   Layer,
   Option,
   Redacted,
@@ -62,6 +64,12 @@ const httpOriginOf = (context: Context.Context<never>) =>
     FakeComfy.hostUrl.pipe(Effect.provide(context)),
     (url) => new URL(String.replace(/^ws/, "http")(url)).origin
   )
+
+// Uploads 80 KiB through `client`, giving the failure.
+const uploadTooBig = (client: Context.Context<ComfyClient.ComfyClient>) =>
+  Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+    comfy("UploadImage", { image: new Uint8Array(80 * 1024), filename: "big.png" })
+  ).pipe(Effect.provide(client), Effect.flip)
 
 // `n` KiB of text.
 const kib = (n: number) => String.repeat("a", n * 1024)
@@ -522,6 +530,31 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
     }).pipe(Effect.scoped)
   )
 
+  it.effect("reports /readyz not ready when ComfyUI hangs past two seconds, while /healthz answers", () =>
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient
+      const connection = yield* ComfyConnection.ComfyConnection
+      const asked = yield* Latch.make(false)
+      // ComfyUI answers everything but the readiness check, which never returns.
+      const hung = {
+        ...connection,
+        http: HttpClient.transform(connection.http, (answer, request) =>
+          String.endsWith(request.url, "/system_stats") ? Effect.andThen(asked.open, Effect.never) : answer
+        )
+      }
+      const host = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, hung), { healthEndpoints: true })
+      )
+      const base = yield* httpOriginOf(host)
+
+      const ready = yield* Effect.forkChild(http.get(`${base}/readyz`))
+      yield* asked.await
+      assert.strictEqual((yield* http.get(`${base}/healthz`)).status, 200)
+      yield* TestClock.adjust("2 seconds")
+      assert.strictEqual((yield* Fiber.join(ready)).status, 503)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("reports /readyz from whether ComfyUI answers, checking it at most once every five seconds", () =>
     Effect.gen(function* () {
       const http = yield* HttpClient.HttpClient
@@ -631,6 +664,15 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         Effect.provide(authorized)
       )
       assert.strictEqual(stats.system.os, "posix")
+
+      // A call the host refuses with a bare status, before reading its body,
+      // fails with that status rather than a decoding defect.
+      const tooBig = yield* uploadTooBig(authorized)
+      assert.instanceOf(tooBig, ComfyError.ComfyRequestError)
+      assert.strictEqual(tooBig.status, 413)
+      const refusedBig = yield* uploadTooBig(unauthorized)
+      assert.instanceOf(refusedBig, ComfyError.ComfyRequestError)
+      assert.strictEqual(refusedBig.status, 401)
     }).pipe(Effect.scoped)
   )
 

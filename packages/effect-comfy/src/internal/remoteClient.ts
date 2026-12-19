@@ -3,12 +3,12 @@
  * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
  */
 import { Effect, Layer, Predicate, Record, Redacted, Stream } from "effect"
-import { Headers, HttpClient, HttpClientRequest } from "effect/http"
+import { Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { type CallError, type CallOptions, erase } from "./erasedRpc.ts"
-import { unreachable } from "./http.ts"
+import { errorStatus, unreachable } from "./http.ts"
 
 /** WebSocket transport options shared by remote RPC client layers. */
 export interface SocketProtocolOptions {
@@ -50,20 +50,47 @@ export const httpProtocolLayer = (
 ): Layer.Layer<RpcClient.Protocol, never, HttpClient.HttpClient> => {
   const headers = mergedHeaders(options.headers, options.token)
   const hasHeaders = !Record.isEmptyReadonlyRecord(headers)
-  return RpcClient.layerProtocolHttp({
-    url: options.url,
-    ...(hasHeaders
-      ? {
-          transformClient: (client) =>
-            HttpClient.mapRequest(client, (request) => HttpClientRequest.setHeaders(request, headers))
-        }
-      : {})
-  }).pipe(Layer.provide(options.serialization ?? RpcSerialization.layerNdjson))
+  // A status the host answers without an RPC body is a failure the caller can
+  // read (see `mapRpcClientError`), not a body that fails to decode.
+  const client = Layer.effect(
+    HttpClient.HttpClient,
+    Effect.map(HttpClient.HttpClient, (base) =>
+      HttpClient.filterStatusOk(
+        hasHeaders ? HttpClient.mapRequest(base, (request) => HttpClientRequest.setHeaders(request, headers)) : base
+      )
+    )
+  )
+  return RpcClient.layerProtocolHttp({ url: options.url }).pipe(
+    Layer.provide([client, options.serialization ?? RpcSerialization.layerNdjson])
+  )
 }
 
-/** Maps an `RpcClientError` to `ComfyUnreachable`, dying on a protocol defect. */
-export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> =>
-  Predicate.isTagged(error.reason, "RpcClientDefect") ? Effect.die(error) : Effect.fail(unreachable())
+// A host answers some HTTP calls with a bare status: 401 for a token it
+// refused before reading a large body, 413 for a body past `maxBodySize`, and
+// a proxy in front of it may answer 502.
+const statusMessage = (status: number): string =>
+  status === 401 || status === 403
+    ? "The ComfyUI host refused the token"
+    : status === 413
+      ? "The request is larger than the ComfyUI host accepts"
+      : `The ComfyUI host answered ${status}`
+
+const answeredStatus = (error: RpcClientError.RpcClientError): number | undefined =>
+  Predicate.isTagged(error.reason, "HttpError") && error.reason.cause instanceof HttpClientError.StatusCodeError
+    ? error.reason.cause.response.status
+    : undefined
+
+/**
+ * Maps an `RpcClientError` to `ComfyUnreachable`, or to `ErrorStatus` when the
+ * host answered an HTTP call with a bare status, dying on a protocol defect.
+ */
+export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> => {
+  if (Predicate.isTagged(error.reason, "RpcClientDefect")) {
+    return Effect.die(error)
+  }
+  const status = answeredStatus(error)
+  return Effect.fail(status === undefined ? unreachable() : errorStatus(status, statusMessage(status)))
+}
 
 // Whether a call made with `Out`'s payload can be sent to `In` and `In`'s result
 // read as `Out`'s: both unary or both streams, the success fits, and `Out`
