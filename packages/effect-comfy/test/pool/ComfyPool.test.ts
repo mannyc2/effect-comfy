@@ -201,7 +201,8 @@ const twoBackendPool = (router: Layer.Layer<ComfyRouter.ComfyRouter>, options?: 
     )
     return {
       pool: Context.get(ctx, ComfyPool.PoolClient),
-      directory: Context.get(ctx, PromptDirectory.PromptDirectory)
+      directory: Context.get(ctx, PromptDirectory.PromptDirectory),
+      gpu1Url: b.connection.baseUrl
     }
   })
 
@@ -292,6 +293,28 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       const sharedQueued = yield* shared.pool("QueuePrompt", { workflow: loading(uploaded.filename) })
       const sharedOwner = yield* shared.directory.get(sharedQueued.promptId)
       assert.isTrue(Option.exists(sharedOwner, (entry) => entry.backendId === gpu1))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("uploads a mask where its original is, asking the backends when the pool has no record", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { directory, gpu1Url, pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], seen))
+      // Uploaded to gpu-1 past the pool, so the pool has no record of it.
+      const direct = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu1Url })), ComfyClient.ComfyClient)
+      const original = yield* direct("UploadImage", { image: photo, filename: "photo.png" })
+
+      const mask = yield* pool("UploadMask", { image: photo, filename: "mask.png", originalRef: original })
+      assert.deepStrictEqual(yield* directory.locateArtifact(mask), Option.some(gpu1))
+      assert.lengthOf(routed(seen, "UploadMask"), 0)
+
+      // ComfyUI would store nothing and answer 200 on a backend without the
+      // original; the pool answers as `/view` does.
+      const missing = yield* Effect.flip(
+        pool("UploadMask", { image: photo, filename: "mask.png", originalRef: { ...original, filename: "gone.png" } })
+      )
+      assert.instanceOf(missing, ComfyError.ComfyRequestError)
+      assert.strictEqual(missing.status, 404)
     }).pipe(Effect.scoped)
   )
 

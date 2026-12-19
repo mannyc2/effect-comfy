@@ -250,16 +250,20 @@ export const locateHistory = (
   )
 
 /**
- * Downloads `ref` in `storage: "local"` mode: tries `PromptDirectory`'s
- * recorded artifact owner first, then falls back to a bounded scatter-probe
- * across the remaining backends.
+ * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
+ * it: tries `PromptDirectory`'s recorded artifact owner first, then a bounded
+ * scatter-probe across the remaining backends, recording the one that has it.
+ * Fails with the 404 of `/view` when no backend has it.
  */
-export const locateImage = Effect.fnUntraced(function* (
+export const findImage = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
   ref: ImageRequest,
   breaker: MaybeBreaker
-): Effect.fn.Return<Uint8Array, ComfyRequestError | NoAvailableBackend> {
+): Effect.fn.Return<
+  { readonly backendId: BackendId; readonly bytes: Uint8Array },
+  ComfyRequestError | NoAvailableBackend
+> {
   const artifact: ImageRef = { filename: ref.filename, subfolder: ref.subfolder, type: ref.type }
   const cached = yield* directory.locateArtifact(artifact)
   let triedCached: Option.Option<BackendId> = Option.none()
@@ -271,7 +275,7 @@ export const locateImage = Effect.fnUntraced(function* (
       handle.procedures.GetImage(ref)
     ).pipe(Effect.result)
     if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
-      return attempt.success.value
+      return { backendId: cached.value, bytes: attempt.success.value }
     }
     if (Result.isFailure(attempt)) {
       cachedError = Option.some(attempt.failure)
@@ -298,7 +302,7 @@ export const locateImage = Effect.fnUntraced(function* (
   const hit = Array.findFirst(successes, (item) => item)
   if (Option.isSome(hit)) {
     yield* directory.recordArtifact(artifact, hit.value.id)
-    return hit.value.bytes
+    return { backendId: hit.value.id, bytes: hit.value.bytes }
   }
 
   const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
@@ -316,6 +320,15 @@ export const locateImage = Effect.fnUntraced(function* (
   }
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
+
+/** Downloads `ref` in `storage: "local"` mode from whichever backend holds it (`findImage`). */
+export const locateImage = (
+  backends: BackendsService,
+  directory: DirectoryService,
+  ref: ImageRequest,
+  breaker: MaybeBreaker
+): Effect.Effect<Uint8Array, ComfyRequestError | NoAvailableBackend> =>
+  Effect.map(findImage(backends, directory, ref, breaker), ({ bytes }) => bytes)
 
 /**
  * Fans out a read across all registered backends with bounded concurrency.

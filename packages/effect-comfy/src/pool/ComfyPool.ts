@@ -98,6 +98,11 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * `x-comfy-affinity`, a `RunTemplate` is described on one backend first, so it
  * gets the key its model loaders make, as `Run` gets one from its workflow.
  *
+ * Under `storage: "local"`, `UploadMask` goes to the backend holding its
+ * original. When the pool has no record of it, the backends are asked for it
+ * (`GET /view`, which downloads it), and the mask fails with that 404 when
+ * none has it: ComfyUI would answer 200 and store nothing.
+ *
  * @since 0.0.3
  * @category layers
  */

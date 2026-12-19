@@ -56,6 +56,7 @@ import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWith
 import {
   fanOutRead,
   locateHistory,
+  findImage,
   locateImage,
   locatePrompt,
   SCATTER_CONCURRENCY,
@@ -1131,13 +1132,19 @@ export const makeHandlers = (
             handle.procedures.UploadMask(uploading)
           )
         }
+        // ComfyUI answers a mask upload whose original it lacks with 200 and
+        // a reference, writing nothing, so under local storage the mask goes
+        // where the original is, found by downloading it when the directory
+        // has no record (a pool restarted, an image that came another way).
         if (options.storage === "local") {
-          const owner = yield* directory.locateArtifact(uploading.originalRef)
-          if (Option.isSome(owner) && (yield* backends.has(owner.value))) {
-            return yield* fetchAndRecordUpload("UploadMask", owner.value, false, (handle) =>
-              handle.procedures.UploadMask(uploading)
-            )
-          }
+          const known = yield* directory.locateArtifact(uploading.originalRef)
+          const owner =
+            Option.isSome(known) && (yield* backends.has(known.value))
+              ? known.value
+              : (yield* findImage(backends, directory, uploading.originalRef, breaker)).backendId
+          return yield* fetchAndRecordUpload("UploadMask", owner, false, (handle) =>
+            handle.procedures.UploadMask(uploading)
+          )
         }
         return yield* runPooledWrite("UploadMask", ctx, (handle, backendId) =>
           Effect.tap(handle.procedures.UploadMask(uploading), (uploaded) =>
