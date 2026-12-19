@@ -441,20 +441,22 @@ export const makeHandlers = (
     if (Option.isSome(ctx.backendId)) {
       return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
+    // A prompt id the pool already placed goes back to its backend, so it
+    // needs neither the router's word nor a key.
+    const placed = promptId === undefined ? false : Option.isSome(yield* directory.get(promptId))
     const savedOn = Option.fromUndefinedOr(hints.savedOn)
     const target = Option.isSome(savedOn) ? savedOn : yield* uploadsOwner(hints.files ?? {})
     if (Option.isSome(target)) {
-      // The router still decides whether that backend may take the write (its
-      // tags, health, capabilities): no other backend has what it needs, so a
-      // refusal fails the write.
-      const snapshot = yield* backends.snapshot(target.value)
-      yield* router.route(routingRequestOf(procedure, "write", ctx, hints.workflow), [snapshot])
+      // For a new prompt, the router still decides whether that backend may
+      // take the write (its tags, health, capabilities): no other backend has
+      // what it needs, so a refusal fails the write.
+      if (!placed) {
+        const snapshot = yield* backends.snapshot(target.value)
+        yield* router.route(routingRequestOf(procedure, "write", ctx, hints.workflow), [snapshot])
+      }
       return yield* claimTargetedPlan(target.value, promptId, false, primaryScope)
     }
 
-    // A prompt id the pool already placed goes back to its backend, so it
-    // needs no key.
-    const placed = promptId === undefined ? false : Option.isSome(yield* directory.get(promptId))
     const derived =
       !placed && Option.isNone(ctx.affinityKey) && router.usesAffinity === true && hints.affinity !== undefined
         ? yield* hints.affinity

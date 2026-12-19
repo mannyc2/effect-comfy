@@ -183,6 +183,22 @@ describe("ComfyRouter", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("layerRoundRobin keeps the place of a backend a call leaves out", () =>
+    Effect.gen(function* () {
+      const router = Context.get(yield* Layer.build(ComfyRouter.layerRoundRobin), ComfyRouter.ComfyRouter)
+      const a = PoolSchema.BackendId.make("a")
+      const b = PoolSchema.BackendId.make("b")
+      const c = PoolSchema.BackendId.make("c")
+      const all = [makeSnapshot(a), makeSnapshot(b), makeSnapshot(c)]
+      const first = yield* router.route(writeReq(), all)
+      const second = yield* router.route(writeReq(), all)
+      // The pool asks about b alone, as it does for the backend holding a write's files.
+      yield* router.route(writeReq(), [makeSnapshot(b)])
+      const third = yield* router.route(writeReq(), all)
+      assert.deepStrictEqual([first[0], second[0], third[0]], [a, b, c])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("layerPinned routes exclusively to the named backend when eligible", () =>
     Effect.gen(function* () {
       const ctx = yield* Layer.build(ComfyRouter.layerPinned(gpu1))

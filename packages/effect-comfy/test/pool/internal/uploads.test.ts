@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Option, String } from "effect"
+import { Array, Option, Record, String } from "effect"
 import type { ImageRef } from "../../../src/ComfySchema.ts"
 import { canonicalRef, filesNamedBy, fileRefOf } from "../../../src/pool/internal/uploads.ts"
 
@@ -89,5 +89,13 @@ describe("filesNamedBy", () => {
     assert.isTrue(Option.isNone(filesNamedBy({ params: { huge } })))
     assert.isTrue(Option.isNone(filesNamedBy({ params: { deep: [[[huge]]] } })))
     assert.isTrue(Option.isSome(filesNamedBy({ params: { few: Array.take(huge, 100) } })))
+
+    // Too many nodes are refused before any is decoded.
+    const nodes = Array.makeBy(10_001, (i) => ({ class_type: "LoadImage", inputs: { image: `${i}.png` } }))
+    assert.isTrue(
+      Option.isNone(filesNamedBy({ workflow: Record.fromEntries(Array.map(nodes, (node, i) => [`${i}`, node])) }))
+    )
+    const editorNodes = Array.makeBy(10_001, (id) => ({ id, type: "LoadImage", widgets_values: [] }))
+    assert.isTrue(Option.isNone(filesNamedBy({ workflow: { nodes: editorNodes, links: [] } })))
   })
 })

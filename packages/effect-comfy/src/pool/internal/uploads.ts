@@ -19,7 +19,19 @@ const annotations: ReadonlyArray<readonly [suffix: string, type: FolderType]> = 
 ]
 
 const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
-const decodeEditor = Schema.decodeUnknownOption(EditorWorkflow.EditorWorkflow)
+const decodeEditorNode = Schema.decodeUnknownOption(EditorWorkflow.Node)
+// Where an editor workflow keeps its nodes, read without decoding a node, so
+// that counting them costs little whatever they hold.
+const decodeEditorShape = Schema.decodeUnknownOption(
+  Schema.Struct({
+    nodes: Schema.Array(Schema.Unknown),
+    definitions: Schema.optional(
+      Schema.Struct({
+        subgraphs: Schema.optional(Schema.Array(Schema.Struct({ nodes: Schema.Array(Schema.Unknown) })))
+      })
+    )
+  })
+)
 // An API node's input wired to another node's output: `[node id, output index]`.
 const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
 
@@ -34,26 +46,42 @@ export interface FileSources {
 
 // The values a workflow gives its nodes: an editor node's widget values, its
 // subgraphs' included, or an API node's inputs without its links. Titles,
-// class names and ids name no file.
-const nodeValues = (workflow: Readonly<Record<string, unknown>>): ReadonlyArray<unknown> => {
+// class names and ids name no file. None past `MAX_VALUES` nodes, counted
+// before any is decoded.
+const nodeValues = (workflow: Readonly<Record<string, unknown>>): Option.Option<ReadonlyArray<unknown>> => {
   if (!EditorWorkflow.isEditorFormat(workflow)) {
-    return Array.flatMap(Record.values(workflow), (raw) =>
-      Option.match(decodeApiNode(raw), {
-        onNone: () => [],
-        onSome: (node) => Array.filter(Record.values(node.inputs), (value) => !isLink(value))
-      })
-    )
+    const nodes = Record.values(workflow)
+    return nodes.length > MAX_VALUES
+      ? Option.none()
+      : Option.some(
+          Array.flatMap(nodes, (raw) =>
+            Option.match(decodeApiNode(raw), {
+              onNone: () => [],
+              onSome: (node) => Array.filter(Record.values(node.inputs), (value) => !isLink(value))
+            })
+          )
+        )
   }
-  return Option.match(decodeEditor(workflow), {
-    onNone: () => [],
-    onSome: (editor) => Array.flatMap(editorNodes(editor), (node) => [node.widgets_values, node.widgets_values_named])
+  return Option.match(decodeEditorShape(workflow), {
+    onNone: () => Option.some([]),
+    onSome: (editor) => {
+      const nodes = [
+        ...editor.nodes,
+        ...Array.flatMap(editor.definitions?.subgraphs ?? [], (subgraph) => subgraph.nodes)
+      ]
+      return nodes.length > MAX_VALUES
+        ? Option.none()
+        : Option.some(
+            Array.flatMap(nodes, (raw) =>
+              Option.match(decodeEditorNode(raw), {
+                onNone: () => [],
+                onSome: (node) => [node.widgets_values, node.widgets_values_named]
+              })
+            )
+          )
+    }
   })
 }
-
-const editorNodes = (editor: EditorWorkflow.EditorWorkflow): ReadonlyArray<EditorWorkflow.Node> => [
-  ...editor.nodes,
-  ...Array.flatMap(editor.definitions?.subgraphs ?? [], (subgraph) => subgraph.nodes)
-]
 
 // Every string in `roots`, however deeply nested, or none past `MAX_VALUES`
 // values: a file left unread could be on another backend, so a partial list
@@ -118,10 +146,9 @@ export const fileRefOf = (value: string): Option.Option<ImageRef> => {
  * pool reads.
  */
 export const filesNamedBy = (sources: FileSources): Option.Option<ReadonlyArray<ImageRef>> =>
-  Option.map(
-    stringsIn([
-      ...(sources.workflow === undefined ? [] : nodeValues(sources.workflow)),
-      ...(sources.params === undefined ? [] : Record.values(sources.params))
-    ]),
-    (strings) => Array.getSomes(Array.map(Array.dedupe(strings), (value) => fileRefOf(value)))
+  Option.flatMap(sources.workflow === undefined ? Option.some([]) : nodeValues(sources.workflow), (values) =>
+    Option.map(
+      stringsIn([...values, ...(sources.params === undefined ? [] : Record.values(sources.params))]),
+      (strings) => Array.getSomes(Array.map(Array.dedupe(strings), (value) => fileRefOf(value)))
+    )
   )

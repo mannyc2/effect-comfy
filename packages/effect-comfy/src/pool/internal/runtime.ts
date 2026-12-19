@@ -35,12 +35,17 @@ export interface PoolDispatchConfig {
 
 // ComfyUI answers an upload with the subfolder as it was sent (`pets/`) and a
 // run names the file `pets/cat.png`: every directory, a caller's own included,
-// sees one ref for one file.
+// sees one ref for one file. Each method is called on `directory` itself, which
+// may be a class instance whose methods live on its prototype.
 const canonicalArtifacts = (
   directory: PromptDirectory.PromptDirectory["Service"]
 ): PromptDirectory.PromptDirectory["Service"] =>
   PromptDirectory.PromptDirectory.of({
-    ...directory,
+    getOrReserve: (promptId, choose) => directory.getOrReserve(promptId, choose),
+    get: (promptId) => directory.get(promptId),
+    set: (promptId, owner) => directory.set(promptId, owner),
+    release: (promptId, backendId) => directory.release(promptId, backendId),
+    evict: (promptId, backendId) => directory.evict(promptId, backendId),
     recordArtifact: (ref, backendId) => directory.recordArtifact(canonicalRef(ref), backendId),
     locateArtifact: (ref) => directory.locateArtifact(canonicalRef(ref))
   })

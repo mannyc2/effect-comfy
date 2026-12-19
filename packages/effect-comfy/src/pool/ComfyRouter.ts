@@ -298,7 +298,9 @@ export const layerLeastLoaded = (options?: LeastLoadedOptions): Layer.Layer<Comf
 
 /**
  * Smooth weighted round-robin strategy (NGINX algorithm) over eligible
- * backends.
+ * backends. A backend a call leaves out (draining, refused by tags, filtered
+ * by `layerCapabilityFilter`) keeps its place in the rotation until it is
+ * offered again.
  *
  * Uses `TxRef` so weight adjustments compose atomically inside `Effect.tx` and
  * automatically roll back on transaction retry.
@@ -328,8 +330,11 @@ export const layerRoundRobin: Layer.Layer<ComfyRouter> = Layer.effect(
                 return [eligible[0].id]
               }
               const winner = ordered[0]
-              // Drop absent/deregistered backends so active weights stay balanced and bounded.
-              let nextMap = HashMap.empty<BackendId, number>()
+              // A backend left out of this call (not eligible now, or not
+              // offered, as when the pool asks about the one backend holding
+              // a write's files) keeps its weight, as NGINX keeps a down
+              // peer's, so a call that offers a few backends resets no other.
+              let nextMap = current
               for (const entry of ordered) {
                 const nextWeight =
                   entry.snapshot.id === winner.snapshot.id ? entry.effectiveWeight - totalWeight : entry.effectiveWeight
