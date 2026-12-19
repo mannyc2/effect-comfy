@@ -189,9 +189,9 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `ManagedRuntime.make` in tests, no mocks, fixed waits or lifecycle hooks in tests, no
   `throw`/`try`/silent catch-alls, no module-level mutable state, no unbounded concurrency or
   retry, no `Effect.Do`/`Effect.bind` and no directly nested `Effect.gen`, no `typeof` where a
-  `Predicate` guard does it, no `new Error` except straight into `Effect.die`, a `forceKillAfter`
-  on every child process, a fiber forked once and joined rather than `Effect.cached`, and a dozen
-  more that nothing breaks today. Its full preset is stricter (no comments, no ternaries); add more
+  `Predicate` guard does it, no `new Error` except straight into `Effect.die`, `Cause.die` or
+  `Exit.die`, a `forceKillAfter` on every child process, a fiber forked once and joined rather than
+  `Effect.cached`, and the others `.oxlintrc.json` lists. Its full preset is stricter (no comments, no ternaries); add more
   rules one at a time. `noPositionalLogArguments` stays off: Effect attaches a `Cause` passed after
   the message to the log entry, as Effect's own code does with `Effect.logWarning("...", cause)`.
 - The repo's own rules live in `scripts/lint/plugin.ts`, tested in `scripts/lint/plugin.test.ts`.

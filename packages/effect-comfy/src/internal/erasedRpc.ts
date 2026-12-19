@@ -69,9 +69,10 @@ export interface Procedure {
 }
 
 /**
- * The options a caller may pass to a flat client call, which
- * `mapFlatClientErrors` forwards unchanged. The adapters never pass them:
- * their outgoing headers go through `RpcClient.CurrentHeaders`.
+ * The options a caller may pass to a flat client call. `mapFlatClientErrors`
+ * passes them on, except that it builds the queue for `asQueue` itself, from
+ * the mapped stream. The adapters never pass them: their outgoing headers go
+ * through `RpcClient.CurrentHeaders`.
  */
 export interface CallOptions {
   readonly asQueue?: boolean | undefined
@@ -80,6 +81,18 @@ export interface CallOptions {
   readonly context?: Context.Context<never> | undefined
   readonly discard?: boolean | undefined
 }
+
+/**
+ * Every error a flat client call of a procedure in `Rpcs` can fail with: its
+ * declared error, its stream's error, its middleware's errors and what that
+ * middleware adds on the client (`~ClientError`), as `RpcClient` types a call.
+ * It takes each procedure on its own: `Rpc.ErrorExit` of a union sees the
+ * stream errors only when every procedure in it streams.
+ */
+export type CallError<Rpcs extends Rpc.Any> =
+  Rpcs extends Rpc.Rpc<infer _Tag, infer _Payload, infer _Success, infer _Error, infer _Middleware, infer _Requires>
+    ? Rpc.ErrorExit<Rpcs> | _Middleware["~ClientError"]
+    : never
 
 /**
  * A client call with procedure tags and payloads erased, keeping the error
@@ -137,11 +150,9 @@ export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>)
   })
 
 /** Erases a flat client's procedure tags and payloads while preserving its error union. */
-export const erase = <Rpcs extends Rpc.Any, E>(
-  client: RpcClient.RpcClient.Flat<Rpcs, E>
-): Call<Rpc.ErrorExit<Rpcs> | E> =>
+export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<Rpcs, E>): Call<CallError<Rpcs> | E> =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads taken from the same group
-  client as unknown as Call<Rpc.ErrorExit<Rpcs> | E>
+  client as unknown as Call<CallError<Rpcs> | E>
 
 /**
  * The procedures named in `expose`, in group order, and a problem for each
