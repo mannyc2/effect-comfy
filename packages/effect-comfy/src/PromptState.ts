@@ -14,7 +14,7 @@
  * fetches the latest bytes from the host's `/previews/{promptId}` route using
  * `previewCount` to bust browser caches.
  *
- * @since 0.0.3
+ * @since 0.0.2
  */
 import { Array, Effect, Match, Ref, Schema, Stream, Struct } from "effect"
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
@@ -23,13 +23,13 @@ import { HistoryEntry, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } 
 /**
  * The lifecycle phase of a tracked prompt.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export const Status = Schema.Literals(["idle", "queued", "running", "succeeded", "failed", "interrupted"])
 
 /**
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export type Status = typeof Status.Type
@@ -37,7 +37,7 @@ export type Status = typeof Status.Type
 /**
  * Step progress reported by the currently executing node.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export const Progress = Schema.Struct({
@@ -47,7 +47,7 @@ export const Progress = Schema.Struct({
 })
 
 /**
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export type Progress = typeof Progress.Type
@@ -55,7 +55,7 @@ export type Progress = typeof Progress.Type
 /**
  * A snapshot of a prompt's state as it moves from queued to finished.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export const PromptState = Schema.Struct({
@@ -74,7 +74,7 @@ export const PromptState = Schema.Struct({
 })
 
 /**
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export type PromptState = typeof PromptState.Type
@@ -82,7 +82,7 @@ export type PromptState = typeof PromptState.Type
 /**
  * The snapshot before any event has arrived.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constants
  */
 export const initial: PromptState = {
@@ -137,7 +137,7 @@ const toNodeFailure = ({
  * final.outputs // => { "9": { text: ["done"] } }
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category reducers
  */
 export const reduce = (state: PromptState, event: RunEvent): PromptState =>
@@ -215,7 +215,7 @@ export const reduce = (state: PromptState, event: RunEvent): PromptState =>
  * failed.failure?.message // => "Out of memory"
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category reducers
  */
 export const fail = (state: PromptState, error: RunFailed | RunInterrupted): PromptState =>
@@ -251,7 +251,7 @@ export const fail = (state: PromptState, error: RunFailed | RunInterrupted): Pro
  * PromptState.fromHistory(entry).status // => "succeeded"
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constructors
  */
 export const fromHistory = (entry: HistoryEntry): PromptState =>
@@ -309,7 +309,7 @@ const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted
  * statuses // => ["idle", "queued", "succeeded"]
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category streams
  */
 export const fold = <E, R>(

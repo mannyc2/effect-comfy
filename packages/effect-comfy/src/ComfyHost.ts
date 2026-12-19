@@ -91,7 +91,7 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.RateLimit)
 /**
  * Default name of the session cookie (`cookieName`).
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constants
  */
 export const defaultCookieName = HostCommon.defaultCookieName
