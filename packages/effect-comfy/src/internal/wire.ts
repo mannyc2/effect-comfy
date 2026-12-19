@@ -2,7 +2,7 @@
  * ComfyUI's HTTP shapes, and how they become the contract's values. Pure:
  * `ComfyHandlers` does the requests, this module reads their bodies.
  */
-import { Array, DateTime, Effect, Equivalence, Option, Order, Record, Result, Schema, String } from "effect"
+import { Array, DateTime, Effect, Equivalence, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import {
   GalleryEntry,
   type GalleryName,
@@ -403,7 +403,7 @@ const outputNamesOf = (definition: ObjectInfo[string]): ReadonlyArray<string> =>
   if (definition.output_name !== undefined && definition.output_name !== null) {
     return definition.output_name
   }
-  return Array.map(definition.output, (item) => (typeof item === "string" ? item : "*"))
+  return Array.map(definition.output, (item) => (Predicate.isString(item) ? item : "*"))
 }
 
 const byNodeName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)

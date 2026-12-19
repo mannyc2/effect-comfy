@@ -612,12 +612,11 @@ const typeCheck = Effect.fnUntraced(function* (classes: Readonly<Record<string, 
     NodeCodegen.generate(classes, { importFrom: graph }).source
   )
   const handle = yield* spawner.spawn(
-    ChildProcess.make(path.join(root, "node_modules", ".bin", "tsc"), [
-      "--project",
-      path.join(directory, "tsconfig.json"),
-      "--pretty",
-      "false"
-    ])
+    ChildProcess.make(
+      path.join(root, "node_modules", ".bin", "tsc"),
+      ["--project", path.join(directory, "tsconfig.json"), "--pretty", "false"],
+      { forceKillAfter: "5 seconds" }
+    )
   )
   const output = yield* Stream.mkString(Stream.decodeText(handle.all))
   const exitCode = yield* handle.exitCode

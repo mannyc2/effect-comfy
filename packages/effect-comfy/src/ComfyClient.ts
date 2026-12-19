@@ -37,7 +37,7 @@
  */
 import { Context, Effect, Function, Layer, type Redacted, Schema, Stream } from "effect"
 import { Headers, type HttpClient } from "effect/http"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import { RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
@@ -52,6 +52,7 @@ import {
   socketProtocolLayer
 } from "./internal/remoteClient.ts"
 import { RateLimited, Unauthorized } from "./RpcGuards.ts"
+import type { CallError } from "./internal/erasedRpc.ts"
 
 /**
  * One function for every procedure in `ComfyRpcs`, called by name:
@@ -167,7 +168,7 @@ export interface RemoteHttpOptions {
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
-type Declared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
+type Declared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 type HostError = Declared | Unauthorized | RateLimited | RpcClientError.RpcClientError
 

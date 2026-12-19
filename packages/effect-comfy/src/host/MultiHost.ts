@@ -24,7 +24,7 @@
  *
  * @since 0.0.3
  */
-import { Array, Effect, Layer, Match, Option, type Redacted, Result, Schema } from "effect"
+import { Array, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { CircuitBreaker } from "effect/persistence"
@@ -202,7 +202,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       )
 
       const clusterEnabled = options.cluster !== false
-      const adminTokenOption = typeof options.cluster === "object" ? options.cluster.adminToken : undefined
+      const adminTokenOption = Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined
       const adminVerifier = adminTokenOption !== undefined ? yield* makeVerifier(adminTokenOption) : undefined
       const checkAdminRpc =
         adminVerifier === undefined

@@ -10,7 +10,7 @@
  * type, `{ (f): (self) => B; (self, f): B; }`. A type it cannot read as call
  * signatures, such as a named one (`fn.Traced`), gives none.
  */
-import { Array, Option, Predicate, String } from "effect"
+import { Array, Data, Option, Predicate, String } from "effect"
 
 export interface Signature {
   readonly minArguments: number
@@ -22,11 +22,14 @@ export interface Signature {
  * What a module declares under a name. `from` is an import path as the file
  * spells it, `./Parser.ts`, or `""` for the file itself.
  */
-export type Declaration =
-  | { readonly _tag: "Function"; readonly signatures: ReadonlyArray<Signature> }
-  // Another declaration under a new name: `typeof Parser.is`, `export { is } from "./Parser.ts"`.
-  | { readonly _tag: "Alias"; readonly from: string; readonly path: ReadonlyArray<string> }
-  | { readonly _tag: "Namespace"; readonly from: string }
+export type Declaration = Data.TaggedEnum<{
+  Function: { readonly signatures: ReadonlyArray<Signature> }
+  /** Another declaration under a new name: `typeof Parser.is`, `export { is } from "./Parser.ts"`. */
+  Alias: { readonly from: string; readonly path: ReadonlyArray<string> }
+  Namespace: { readonly from: string }
+}>
+
+export const Declaration = Data.taggedEnum<Declaration>()
 
 export interface Module {
   readonly declarations: ReadonlyMap<string, Declaration>
@@ -212,8 +215,8 @@ const aliasOf = (type: string, imports: Imports): Option.Option<Declaration> =>
   Option.map(String.match(/^typeof ([\w$]+(?:\.[\w$]+)*)$/u)(type), ([, reference = ""]) => {
     const [head, ...tail] = String.split(reference, ".")
     return Option.match(Option.fromUndefinedOr(imports.get(head)), {
-      onNone: (): Declaration => ({ _tag: "Alias", from: "", path: [head, ...tail] }),
-      onSome: ([from, name]): Declaration => ({ _tag: "Alias", from, path: name === "*" ? tail : [name, ...tail] })
+      onNone: () => Declaration.Alias({ from: "", path: [head, ...tail] }),
+      onSome: ([from, name]) => Declaration.Alias({ from, path: name === "*" ? tail : [name, ...tail] })
     })
   })
 
@@ -235,20 +238,20 @@ export const moduleOf = (text: string): Module => {
     if (kind === "function") {
       const known = declarations.get(name)
       const overloads = Predicate.isTagged(known, "Function") ? known.signatures : []
-      declarations.set(name, {
-        _tag: "Function",
-        signatures: [...overloads, ...Option.toArray(signatureOf(declared, ":"))]
-      })
+      declarations.set(
+        name,
+        Declaration.Function({ signatures: [...overloads, ...Option.toArray(signatureOf(declared, ":"))] })
+      )
     } else {
       const type = String.trim(String.slice(1)(declared))
       declarations.set(
         name,
-        Option.getOrElse(aliasOf(type, imports), () => ({ _tag: "Function", signatures: signaturesOfType(type) }))
+        Option.getOrElse(aliasOf(type, imports), () => Declaration.Function({ signatures: signaturesOfType(type) }))
       )
     }
   }
   for (const [, name = "", from = ""] of String.matchAll(/^export \* as ([\w$]+) from "([^"]+)";/gmu)(code)) {
-    declarations.set(name, { _tag: "Namespace", from })
+    declarations.set(name, Declaration.Namespace({ from }))
   }
   for (const [, list = "", from] of String.matchAll(/^export \{([^}]*)\}(?: from "([^"]+)")?;/gmu)(code)) {
     for (const [name, exported] of entriesOf(list)) {
@@ -257,9 +260,11 @@ export const moduleOf = (text: string): Module => {
       declarations.set(
         exported,
         Option.match(source, {
-          onNone: (): Declaration => ({ _tag: "Alias", from: "", path: [name] }),
-          onSome: ([path, original]): Declaration =>
-            original === "*" ? { _tag: "Namespace", from: path } : { _tag: "Alias", from: path, path: [original] }
+          onNone: () => Declaration.Alias({ from: "", path: [name] }),
+          onSome: ([path, original]) =>
+            original === "*"
+              ? Declaration.Namespace({ from: path })
+              : Declaration.Alias({ from: path, path: [original] })
         })
       )
     }

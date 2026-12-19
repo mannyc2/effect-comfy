@@ -12,6 +12,7 @@ import {
   Option,
   Path,
   type PlatformError,
+  Predicate,
   Record,
   type Redacted,
   Schema
@@ -117,8 +118,8 @@ const breakerLayerOf = (
   cliOverride: Option.Option<boolean>,
   fileSetting: HostFileConfig["circuitBreaker"]
 ): Option.Option<Layer.Layer<CircuitBreaker.CircuitBreaker>> => {
-  const fileConfig = typeof fileSetting === "object" ? fileSetting : undefined
-  const fileEnabled = typeof fileSetting === "boolean" ? fileSetting : (fileConfig?.enabled ?? true)
+  const fileConfig = Predicate.isObject(fileSetting) ? fileSetting : undefined
+  const fileEnabled = Predicate.isBoolean(fileSetting) ? fileSetting : (fileConfig?.enabled ?? true)
   const enabled = Option.getOrElse(cliOverride, () => fileEnabled)
   if (!enabled) {
     return Option.none()

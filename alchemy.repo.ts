@@ -2,7 +2,8 @@
  * Repository settings stack: the GitHub settings the release depends on, kept in code.
  *
  *   1. the repository deletes a pull request's branch once it merges
- *   2. a ruleset on the default branch requires CI's `check` job and blocks force pushes and deletion
+ *   2. a ruleset on the default branch requires CI's `check` and `node-22` jobs and blocks force pushes
+ *      and deletion
  *   3. the `npm` environment that `.github/workflows/release.yml` runs in waits for an approval from
  *      the owner and only accepts runs from `main`
  *
@@ -18,13 +19,16 @@
 import * as GitHub from "@alchemy.run/github"
 import * as Alchemy from "alchemy"
 import * as RemovalPolicy from "alchemy/RemovalPolicy"
-import { Effect } from "effect"
+import { Array, Effect } from "effect"
 
 const owner = "mannyc2"
 const repository = "effect-comfy"
 
-/** The check run that CI's `check` job reports, from `.github/workflows/ci.yml`. */
-const ciCheck = "check"
+/**
+ * The check runs CI's jobs report, from `.github/workflows/ci.yml`: `check` is the gate on Node 24,
+ * `node-22` the tests and packed packages on the oldest Node the packages support.
+ */
+const ciChecks = ["check", "node-22"]
 
 /** GitHub Actions' app id, so only a check run from Actions satisfies the rule. */
 const githubActionsAppId = 15368
@@ -43,7 +47,7 @@ export const repositoryProgram = Effect.gen(function* () {
     target: "branch",
     conditions: { include: ["~DEFAULT_BRANCH"] },
     requiredStatusChecks: {
-      checks: [{ context: ciCheck, integrationId: githubActionsAppId }]
+      checks: Array.map(ciChecks, (context) => ({ context, integrationId: githubActionsAppId }))
     },
     nonFastForward: true,
     deletion: true
