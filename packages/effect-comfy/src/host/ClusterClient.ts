@@ -24,7 +24,6 @@ import type { HttpClient } from "effect/http"
 import { RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
-import type { ComfyRequestError } from "../ComfyError.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { errorStatus } from "../internal/http.ts"
 import * as InProcess from "../internal/inProcess.ts"
@@ -59,26 +58,32 @@ export class ClusterClient extends Context.Service<
  * Flat RPC client for `ClusterRpcs.HostAllClusterRpcs` (the 8 read-only
  * cluster observability procedures plus 3 admin control-plane procedures).
  *
+ * A remote one fails with `RpcClientError` when the host cannot be reached or
+ * its answer read, kept apart from the `ComfyRequestError` a procedure
+ * declares for a backend's ComfyUI: `comfy backends` reports the host, not
+ * ComfyUI, as unreachable. A bare status the host answered (401 for a refused
+ * token, 403 for a refused `Origin` or a proxy's refusal, 413 for a body past
+ * `maxBodySize`) is
+ * kept on that error as `reason.cause`, an `HttpClientError.StatusCodeError`:
+ * read it from `reason.cause.response.status`. Over the WebSocket the host
+ * refuses before the upgrade, and the status is there only when an
+ * `HttpClient` is provided as well (see `ComfyClient.layerRemote`).
+ *
  * @since 0.0.3
  * @category services
  */
 export class ClusterControl extends Context.Service<
   ClusterControl,
-  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, ComfyRequestError>
+  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>
 >()("effect-comfy/host/ClusterControl") {}
 
 type MultiHostDeclared = CallError<RpcGroup.Rpcs<typeof MultiHostRpcs>>
 type RawMultiHostError = MultiHostDeclared | RpcClientError.RpcClientError
-type ClusterControlDeclared = CallError<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | ComfyRequestError
-type RawClusterControlError = CallError<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | RpcClientError.RpcClientError
 type ComfyDeclared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
 
 const fromMultiHostTransport = (error: RawMultiHostError): Effect.Effect<never, MultiHostDeclared> =>
-  isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
-
-const fromClusterControlTransport = (error: RawClusterControlError): Effect.Effect<never, ClusterControlDeclared> =>
   isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
 
 const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDeclared> =>
@@ -110,24 +115,18 @@ const makeClusterLayer = <R>(
 const makeControlLayer = <R>(
   protocol: Layer.Layer<RpcClient.Protocol, never, R>
 ): Layer.Layer<ClusterControl, never, R> =>
-  Layer.effect(
-    ClusterControl,
-    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
-      mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        RpcClientError.RpcClientError,
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        ComfyRequestError
-      >(client, (error) => fromClusterControlTransport(error))
-    )
-  ).pipe(Layer.provide(protocol))
+  Layer.effect(ClusterControl, RpcClient.make(HostAllClusterRpcs, { flatten: true })).pipe(Layer.provide(protocol))
 
 /**
  * Connects to a `MultiHost` over its WebSocket and exposes the full typed
  * `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
  * `BackendRequired`, `RateLimited`, `Unauthorized`) directly for
  * `Effect.catchTag`. Transport failures become `ComfyUnreachable`; protocol
- * defects remain defects.
+ * defects remain defects. The host refuses the WebSocket of a caller without
+ * the token before any call: provide an `HttpClient` as well to tell a refused
+ * token (`ErrorStatus` 401) from an unreachable host (`ComfyUnreachable`), as
+ * `ComfyClient.layerRemote` explains. Without one, both are
+ * `ComfyUnreachable`.
  *
  * @since 0.0.3
  * @category layers
@@ -139,7 +138,9 @@ export const layerRemote = (
 /**
  * Connects to a `MultiHost` served with `protocol: "http"` and exposes the
  * full typed `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
- * `BackendRequired`, `RateLimited`, `Unauthorized`).
+ * `BackendRequired`, `RateLimited`, `Unauthorized`). A call the host answers
+ * with a bare status (401 before a large body is read, 413 past `maxBodySize`)
+ * fails with `ComfyRequestError`'s `ErrorStatus` and that status.
  *
  * @since 0.0.3
  * @category layers
@@ -196,7 +197,10 @@ export const layerComfyClientHttp = (
  * Connects to a `MultiHost`'s `/rpc` endpoint and provides `ClusterControl` for
  * cluster observability (`ListBackends`, `WatchBackends`, `GetClusterQueue`,
  * `LocatePrompt`, `GetClusterSystemStats`, `ClusterEvents`) and admin
- * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`).
+ * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`). A host that
+ * cannot be reached fails a call with `RpcClientError`. Provide an
+ * `HttpClient` as well to tell a refused token from an unreachable host (see
+ * `ClusterControl`).
  *
  * Pass the admin token in `options.token` when calling admin procedures against
  * a host configured with a separate `cluster.adminToken`.
@@ -238,7 +242,7 @@ export const layerControl: Layer.Layer<ClusterControl, never, ComfyBackends> = L
           RpcGroup.Rpcs<typeof AllClusterRpcs>,
           never,
           RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-          ComfyRequestError
+          RpcClientError.RpcClientError
         >(client, (error) => Effect.fail(error))
       )
     ).pipe(

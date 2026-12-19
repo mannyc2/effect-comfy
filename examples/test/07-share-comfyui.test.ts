@@ -1,7 +1,7 @@
 import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Context, Effect, Layer, Redacted } from "effect"
-import { HttpServer } from "effect/http"
+import { FetchHttpClient, HttpServer } from "effect/http"
 import { NodeSocket } from "@effect/platform-node"
 import { ComfyClient, ComfyError } from "effect-comfy"
 import { hostRoutes } from "../src/07-share-comfyui.ts"
@@ -18,11 +18,14 @@ const startHost = Effect.gen(function* () {
   return "port" in address ? `ws://127.0.0.1:${address.port}/rpc` : yield* Effect.die("not on TCP")
 })
 
-// The example client's report, through the host at `url` with `token`.
+// The example client's report, through the host at `url` with `token`, wired
+// as the example wires it.
 const reportVia = (url: string, token: Redacted.Redacted) =>
   Effect.gen(function* () {
     const client = yield* Layer.build(
-      ComfyClient.layerRemote({ url, token }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
+      ComfyClient.layerRemote({ url, token }).pipe(
+        Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor])
+      )
     )
     return yield* Effect.provideContext(report, client)
   })

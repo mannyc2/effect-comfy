@@ -1,10 +1,11 @@
 /**
  * Shared timing-safe bearer token verification for `RpcGuards.layerBearerToken`
- * and `ComfyHost`'s HTTP routes (which also accept an `HttpOnly` cookie so
+ * and the hosts' HTTP routes (which also accept an `HttpOnly` session cookie so
  * browser `<img>` tags can authenticate without putting tokens in URLs).
  */
-import { Array, Cause, Effect, Option, Record, Redacted, String } from "effect"
-import { Digest, Mac } from "effect/crypto"
+import { Array, Cause, Effect, Layer, Option, Record, Redacted, String } from "effect"
+import { Digest, Mac, SecureRandom } from "effect/crypto"
+import { Base64Url } from "effect/encoding"
 import { Cookies, Headers } from "effect/http"
 
 const utf8 = new TextEncoder()
@@ -15,7 +16,13 @@ const hasControlChar = (text: string): boolean =>
     Option.exists(String.charCodeAt(char, 0), (code) => code < 0x20 || code === 0x7f)
   )
 
-/** Validates `token` and builds timing-safe header and cookie verifiers. */
+// What the session cookie signs. The cookie holds HMAC-SHA256(token, sessionLabel), never the
+// token: cookies are not isolated by port, and one without `Secure` travels over plain http, so a
+// cookie can leak where a header would not. What leaks then opens only the routes that read the
+// cookie, and does not reveal a token that may be in use elsewhere.
+const sessionLabel = utf8.encode("effect-comfy/host/session")
+
+/** Validates `token` and builds timing-safe checks of a bearer header or of the token itself. */
 export const makeVerifier = Effect.fnUntraced(function* (token: Redacted.Redacted) {
   const raw = Redacted.value(token)
   if (String.isEmpty(String.trim(raw))) {
@@ -48,16 +55,58 @@ export const makeVerifier = Effect.fnUntraced(function* (token: Redacted.Redacte
       Mac.timingSafeEqual(given, expectedBearer)
     )
 
-  const checkBearerOrCookie = (headers: Headers.Headers, cookieName: string): Effect.Effect<boolean> =>
-    Effect.gen(function* () {
-      if (yield* checkBearer(headers)) {
-        return true
-      }
-      const cookie = Option.flatMap(Headers.get(headers, "cookie"), (header) =>
-        Record.get(Cookies.parseHeader(header), cookieName)
-      )
-      return Option.isSome(cookie) && (yield* checkRaw(cookie.value))
-    })
-
-  return { checkRaw, checkBearer, checkBearerOrCookie }
+  return { sha256, expectedRaw, checkRaw, checkBearer }
 })
+
+/**
+ * `makeVerifier` plus the session cookie: the value `POST sessionPath` sets
+ * for `token`, and checks of a request's cookie against it.
+ */
+export const makeSessionVerifier = Effect.fnUntraced(function* (token: Redacted.Redacted) {
+  const { sha256, expectedRaw, checkRaw, checkBearer } = yield* makeVerifier(token)
+  const mac = yield* Mac.Mac
+  const key = yield* Effect.orDie(Mac.key(Mac.hmacSha256, utf8.encode(Redacted.value(token))))
+  const sessionValue = Base64Url.encode(yield* Effect.orDie(mac.sign(key, sessionLabel)))
+  const expectedSession = yield* sha256(sessionValue)
+
+  // Whether the cookie holds the session value, or, with `orToken`, the token itself.
+  const checkCookie = (headers: Headers.Headers, cookieName: string, orToken: boolean): Effect.Effect<boolean> =>
+    Option.match(
+      Option.flatMap(Headers.get(headers, "cookie"), (header) => Record.get(Cookies.parseHeader(header), cookieName)),
+      {
+        onNone: () => Effect.succeed(false),
+        onSome: (cookie) =>
+          Effect.map(sha256(cookie), (given) => {
+            const isSession = Mac.timingSafeEqual(given, expectedSession)
+            const isToken = Mac.timingSafeEqual(given, expectedRaw)
+            return isSession || (orToken && isToken)
+          })
+      }
+    )
+
+  const orCookie =
+    (orToken: boolean) =>
+    (headers: Headers.Headers, cookieName: string): Effect.Effect<boolean> =>
+      Effect.flatMap(checkBearer(headers), (ok) =>
+        ok ? Effect.succeed(true) : checkCookie(headers, cookieName, orToken)
+      )
+
+  return {
+    checkRaw,
+    checkBearer,
+    /** The bearer token, or the session cookie. */
+    checkBearerOrSession: orCookie(false),
+    /**
+     * The bearer token, the session cookie, or a cookie that holds the token:
+     * in 0.0.2 `/images` and `/previews` took such a cookie, which the app set.
+     */
+    checkMedia: orCookie(true),
+    sessionValue
+  }
+})
+
+/** The crypto services `makeSessionVerifier` needs, on Web Crypto. */
+export const layerCrypto: Layer.Layer<Digest.Digest | Mac.Mac> = Layer.merge(
+  Digest.layerWebCrypto,
+  Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))
+)

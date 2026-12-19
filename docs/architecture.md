@@ -327,7 +327,10 @@ The contract decides the operations; the client keeps its plain service API.
     so the client and a `ComfyHost` can share one WebSocket and client id.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
     only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
-    a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect.
+    a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
+    refuses the upgrade itself with 401, which no `WebSocket` reports, so with an `HttpClient`
+    provided the client asks the host once over HTTP after the socket fails to open; without one, a
+    refused token reads as `ComfyUnreachable`.
 - `ComfyHost`: `RpcServer.layerHttp` at `/rpc` over WebSocket, serving `HostRpcs` (the contract
   behind `RpcGuards.BearerToken` and `RpcGuards.HideDefects`). A `Run` whose caller's connection
   drops keeps its prompt when the caller can find it again (above).
@@ -453,11 +456,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
   `RpcSerialization.layerNdjson` for HTTP, or `RpcSerialization.layerSchemaBinary()` for binary
   transfers) and custom `headers`. `ComfyHost.layer` supports `protocol: "websocket" | "http"`,
-  accepts either bearer auth or the `HttpOnly` session cookie (`comfy_host_token`) on `/rpc`
-  (with same-origin + `allowedOrigins` CSWSH/CSRF protection at the HTTP layer before WebSocket
-  upgrade or HTTP RPC dispatch), optionally mounts a `sessionPath` login/logout route, and serves
+  accepts bearer auth on `/rpc`, and the `HttpOnly` session cookie (`comfy_host_token`, an
+  HMAC of the token, never the token itself) there too with `cookieAuth: true` (with same-origin +
+  `allowedOrigins` CSWSH/CSRF protection at the HTTP layer before WebSocket upgrade or HTTP RPC
+  dispatch; no CORS). It answers a WebSocket upgrade without the token (or the cookie) with 401
+  and does not upgrade it. Over HTTP it reads the token before the body, which it caps at
+  `maxBodySize` (100 MiB by default), and at 64 KiB (or `maxBodySize`, if smaller) for a request
+  without the token in its headers, whose calls the RPC middleware checks one by one. The cap
+  covers the request body alone: the handlers read ComfyUI's answers without it. It optionally mounts a `sessionPath` login/logout route, and serves
   auth-gated `GET /images/:filename` (proxying `/view` with `res`/`channel`) and
-  `GET /previews/:promptId` (serving the latest cached preview per prompt).
+  `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
+  bearer token or the session cookie. With `healthEndpoints: true`, `/readyz` reports whether
+  ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)
+  and its WebSocket has not given up since it last connected; a socket that gave up is reopened
+  when ComfyUI answers, and the host is ready again once it connects. `/healthz` runs no check.
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.
@@ -501,7 +513,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   declared error comes back as an `isError` result carrying the encoded error
   (`failureMode: "return"`), since `McpServer` would otherwise send its message alone. By default
   each call forwards the MCP request's `authorization` header via `RpcClient.withHeaders`;
-  `headers` replaces that. `TemplateTools` also attaches up to four saved output images as MCP
+  `headers` replaces that. A `ComfyHost` or `MultiHost` checks its own token on the client's
+  connection (the WebSocket upgrade, or each HTTP request's headers), so give the host's token to
+  the client's layer; a forwarded token reaches only the RPC middleware, which over HTTP sees
+  requests up to 64 KiB without one. `TemplateTools` also attaches up to four saved output images as MCP
   `ImageContent` blocks via `Toolkit.HandlerContext.modelOutput` alongside `structuredContent`
   unless `includeImages: false`, and accepts inline `{ filename, bytes }` (base64) uploads on
   upload-capable template inputs.

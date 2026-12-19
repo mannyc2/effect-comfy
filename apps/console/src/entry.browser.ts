@@ -5,9 +5,17 @@
  * and hydrates the server-rendered DOM in place. Launch with
  * `Layer.launch(layerHydrate(...))` from the browser bundle entry.
  *
+ * A browser cannot set a header on a WebSocket, so the socket authenticates
+ * with the host's session cookie: serve the host with `cookieAuth: true` and a
+ * `sessionPath` (see `layerServer`), and log the page in with
+ * `POST <sessionPath>` before launching. Without that the host refuses the
+ * WebSocket with 401, which the client learns over `fetch` (the cookie goes
+ * with it), so calls fail with `ErrorStatus` 401.
+ *
  * @since 0.0.0
  */
 import { Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import { type Renderer, Router } from "effect/ui"
@@ -33,7 +41,9 @@ export const layerHydrate = (options: {
       Layer.mergeAll(
         BrowserRouter.layer({ routes: ConsoleRoute }),
         Reactivity.layer,
-        ComfyClient.layerRemote({ url: options.rpcUrl }).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
+        ComfyClient.layerRemote({ url: options.rpcUrl }).pipe(
+          Layer.provide([FetchHttpClient.layer, Socket.layerWebSocketConstructorGlobal])
+        )
       )
     )
   )

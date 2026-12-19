@@ -10,16 +10,30 @@
  * `body`, which can name ComfyUI's address, and validation `nodeErrors` reach
  * the caller without Python `traceback` entries, which carry server paths.
  * Over the WebSocket the header is read from the upgrade request, so a client
- * sends it once, on connect.
+ * sends it once, on connect, and an upgrade without it is answered with 401
+ * and never opened: a token sent only in a call's own headers does not open
+ * one. Over HTTP it is read before the request body, which is capped
+ * (`maxBodySize`).
  *
  * Alongside `/rpc`, the host serves two read-only HTTP routes behind the same
- * token (either `authorization: Bearer <token>` or an `HttpOnly` cookie named
- * by `cookieName`, default `comfy_host_token`, so browser `<img>` tags can
- * load outputs without putting tokens in URLs):
+ * token (either `authorization: Bearer <token>` or the `HttpOnly` session
+ * cookie named by `cookieName`, so browser `<img>` tags can load outputs
+ * without putting tokens in URLs):
  *
  * - `GET /images/:filename?subfolder=&type=` proxies ComfyUI's `/view`.
  * - `GET /previews/:promptId` serves the latest live preview image seen for a
  *   prompt running through this host.
+ *
+ * Browsers. A page cannot set a header on a WebSocket or an `<img>`, so a
+ * browser logs in with `POST sessionPath`, which sets the session cookie, and
+ * the host must be built with `cookieAuth: true` for that cookie to open
+ * `/rpc`. The cookie is `SameSite=Strict`, so a browser sends it only from a
+ * page on the host's own site, and the host answers no CORS preflight. What
+ * works, then: a page on the host's own origin, over the WebSocket or HTTP;
+ * a page on another origin of the same site (another port or subdomain) that
+ * `allowedOrigins` lists, over the WebSocket only, with `/images` and
+ * `/previews`. A page on another site cannot call the host from the browser;
+ * serve it and the host under one site behind a reverse proxy.
  *
  * Pass `healthEndpoints: true` to also mount unauthenticated `GET /healthz`
  * and `GET /readyz` operational probes emitting only opaque aggregate counts.
@@ -28,8 +42,12 @@
  * stops as it shuts down, is treated as one whose ComfyUI stopped answering:
  * its prompt is left on ComfyUI when the caller can find it again (it gave a
  * `promptId`, or got `Queued`), for a `Run` with that id to follow to its
- * end, and cancelled otherwise. A call the client interrupts (the stream
- * taken from, or interrupted) cancels its prompt, as in process.
+ * end, and cancelled otherwise. Over the WebSocket, a call the client
+ * interrupts (the stream taken from, or interrupted) cancels its prompt, as
+ * in process. Over HTTP the host cannot tell a client's own stop from a
+ * dropped connection or a proxy's timeout, so a call the client interrupts
+ * leaves its prompt by the same rule; stop such a prompt with `Interrupt` or
+ * `CancelQueued`.
  *
  * ```ts
  * const Host = ComfyHost.layer({ token }).pipe(
@@ -41,8 +59,7 @@
  *
  * @since 0.0.0
  */
-import { Effect, Layer, Option, type Redacted, Result, Stream } from "effect"
-import { Digest } from "effect/crypto"
+import { type ByteSize, Effect, Layer, Option, type Redacted, Result } from "effect"
 import { HttpRouter } from "effect/http"
 import type { RpcSerialization } from "effect/rpc"
 import * as ComfyConnection from "./ComfyConnection.ts"
@@ -71,12 +88,12 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.RateLimit)
   .middleware(RpcGuards.HideDefects) {}
 
 /**
- * Default cookie name accepted on the host's `/images` and `/previews` routes.
+ * Default name of the session cookie (`cookieName`).
  *
  * @since 0.0.2
  * @category constants
  */
-export const defaultCookieName: string = HostCommon.defaultCookieName
+export const defaultCookieName = HostCommon.defaultCookieName
 
 /**
  * @since 0.0.0
@@ -106,29 +123,38 @@ export interface Options {
    */
   readonly previewsPath?: HttpRouter.PathInput | undefined
   /**
-   * Cookie name accepted alongside `authorization: Bearer <token>` on the
-   * read-only `/images` and `/previews` routes (and `/rpc` unless
-   * `cookieAuth: false`) for browser clients. Defaults to `comfy_host_token`.
+   * Name of the `HttpOnly` session cookie that `POST sessionPath` sets and
+   * that `/images` and `/previews` (and `/rpc`, with `cookieAuth: true`)
+   * accept in place of `authorization: Bearer <token>`. The cookie holds a
+   * value derived from the token (HMAC-SHA256 keyed by it), never the token.
+   * `/images` and `/previews` still accept a cookie that holds the token
+   * itself, as they did in 0.0.2.
+   * Defaults to `comfy_host_token`. The layer dies with `InvalidOption` on a
+   * name that is not a cookie name. A `__Host-` name works only over https,
+   * where the host marks the cookie `Secure`.
    *
    * @since 0.0.3
    */
   readonly cookieName?: string | undefined
   /**
-   * Whether `/rpc` accepts the `HttpOnly` cookie named by `cookieName`
-   * alongside `authorization: Bearer <token>` so browser WebSocket and HTTP
-   * clients can authenticate without exposing the token to JS. Browser
-   * requests carrying an `Origin` header are checked against `Host`
-   * (same-origin) and `allowedOrigins` before WebSocket upgrade to prevent
-   * cross-site WebSocket hijacking. Defaults to `true`.
+   * Whether `/rpc` accepts the session cookie in place of
+   * `authorization: Bearer <token>`, for a browser page calling it over the
+   * WebSocket, where it cannot set a header (the module docs say which pages
+   * can). Defaults to `false`: the cookie then opens only `/images` and
+   * `/previews`.
    *
    * @since 0.0.3
    */
   readonly cookieAuth?: boolean | undefined
   /**
-   * Additional browser `Origin`s (e.g. `https://console.example.com`) allowed
-   * to connect to `/rpc` (and `sessionPath`, when mounted). Same-origin
-   * requests matching the `Host` header are always allowed; any other browser
-   * `Origin` is rejected with `403 Forbidden` before upgrade.
+   * Browser `Origin`s besides the host's own (e.g. `https://console.example.com`)
+   * that may call `/rpc` and `sessionPath`. A browser request with any other
+   * `Origin` is refused with `403 Forbidden` before the WebSocket upgrade or
+   * the HTTP call; a request without `Origin` (not from a browser) is not
+   * checked. Only origins on the host's own site gain anything, and only over
+   * the WebSocket: the session cookie is `SameSite=Strict`, and the host
+   * answers no CORS preflight. The layer dies with `InvalidOption` on an
+   * entry that is not an http(s) origin.
    *
    * @since 0.0.3
    */
@@ -136,18 +162,35 @@ export interface Options {
   /**
    * Transport protocol for `/rpc`: `"websocket"` (`GET`, default) or `"http"`
    * (`POST`, streaming with NDJSON by default for proxies and browser `fetch`).
+   * Over HTTP a `Run` the client interrupts leaves its prompt, as one whose
+   * connection dropped does (see the module docs).
    *
    * @since 0.0.3
    */
   readonly protocol?: "websocket" | "http" | undefined
   /**
    * Optional route path for browser cookie session login/logout (`POST` sets
-   * an `HttpOnly; SameSite=Strict` cookie from `Authorization: Bearer` or
-   * `{ token }`; `DELETE` clears it). Omitted by default.
+   * an `HttpOnly; SameSite=Strict; Path=/` cookie, `Secure` over https, from
+   * `Authorization: Bearer` or `{ token }`; `DELETE` clears it). Omitted by
+   * default.
    *
    * @since 0.0.3
    */
   readonly sessionPath?: HttpRouter.PathInput | undefined
+  /**
+   * The largest HTTP RPC request body (`protocol: "http"`) the host reads
+   * from a caller whose headers authenticate it; a larger one is answered
+   * with 413. Defaults to 100 MiB, what a WebSocket message gets from Node's
+   * `ws` by default. From any other caller the host reads 64 KiB at most (or
+   * `maxBodySize`, when smaller), enough for a call that carries the token in
+   * its own headers, for one to be refused with `Unauthorized`, or for a
+   * `POST sessionPath` login, and answers 401 past that. The layer dies with
+   * `InvalidOption` on a size of zero. The WebSocket's own limit is the
+   * server's (`maxPayload` on `NodeHttpServer`).
+   *
+   * @since 0.0.3
+   */
+  readonly maxBodySize?: ByteSize.Input | undefined
   /**
    * RPC serialization layer for `/rpc`. Defaults to `RpcSerialization.layerJson`
    * for `"websocket"` and `RpcSerialization.layerNdjson` for `"http"`; pass
@@ -159,8 +202,12 @@ export interface Options {
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
   /**
    * Mounts unauthenticated `GET /healthz` and `GET /readyz` operational
-   * endpoints emitting only opaque aggregate counts (never opening the
-   * WebSocket or leaking ComfyUI's URL). Defaults to `false`.
+   * endpoints emitting only opaque aggregate counts (never leaking ComfyUI's
+   * URL). `/healthz` answers while the host runs. `/readyz` answers 200 when
+   * ComfyUI answered `GET /system_stats` within 2 seconds and the
+   * connection's WebSocket has not given up, and 503 otherwise; one check
+   * stands for 5 seconds. A WebSocket that gave up is opened again once
+   * ComfyUI answers. Defaults to `false`.
    *
    * @since 0.0.3
    */
@@ -173,7 +220,9 @@ export interface Options {
  * routes to the `HttpRouter`.
  *
  * Reads optional `RpcGuards.RateLimit` from context via `Effect.serviceOption`
- * (defaulting to no rate limiting when omitted).
+ * (defaulting to no rate limiting when omitted). Dies with
+ * `ComfyConnection.InvalidOption` when `allowedOrigins`, `cookieName` or
+ * `maxBodySize` is invalid, and with `IllegalArgumentError` when `token` is.
  *
  * @since 0.0.0
  * @category layers
@@ -188,20 +237,17 @@ export const layer = (
       const files = yield* Files.Files
       const previews = yield* Previews.PreviewStore
 
-      const rpc = HostCommon.rpcRoute({
-        group: HostRpcs,
-        path: options.path ?? "/rpc",
-        protocol: setup.protocol,
-        allowedOrigins: setup.allowedOrigins
-      }).pipe(
-        Layer.provide([
-          ComfyHandlers.layer.pipe(Layer.provide(HostCommon.handlerSafetyLayers)),
-          setup.rateLimit,
-          RpcGuards.layerHideDefects,
-          setup.bearerToken,
-          setup.serialization
-        ])
-      )
+      const rpc = setup
+        .rpc(HostRpcs, options.path ?? "/rpc")
+        .pipe(
+          Layer.provide([
+            ComfyHandlers.layer.pipe(Layer.provide(setup.handlerSafety)),
+            setup.rateLimit,
+            RpcGuards.layerHideDefects,
+            setup.bearerToken,
+            setup.serialization
+          ])
+        )
 
       const images = HttpRouter.add(
         "GET",
@@ -225,18 +271,8 @@ export const layer = (
         previews.get(promptId)
       )
 
-      const health =
-        options.healthEndpoints === true
-          ? HostCommon.layerHealthEndpoints(
-              Effect.map(Stream.runHead(connection.state), (state) => ({
-                ready: Option.exists(state, (current) => ComfyConnection.ConnectionState.guards.GaveUp(current))
-                  ? 0
-                  : 1,
-                total: 1
-              }))
-            )
-          : Layer.empty
+      const health = options.healthEndpoints === true ? HostCommon.layerConnectionHealth(connection) : Layer.empty
 
-      return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer())
+      return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer)
     })
-  ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), Digest.layerWebCrypto]))
+  ).pipe(Layer.provide([Previews.layer, Files.layer.pipe(Layer.provide(ComfyHttp.layer)), HostCommon.layerCrypto]))
