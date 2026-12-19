@@ -73,9 +73,8 @@
  */
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule reads the files a module imports from
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- the rule resolves the files a module imports from
-import { dirname, join, resolve } from "node:path"
-import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { NodePath } from "@effect/platform-node"
+import { Array, Effect, Match, Option, Path, Predicate, Record, Result, Schema, String } from "effect"
 import { invisible } from "../../packages/effect-comfy/src/internal/invisible.ts"
 import { type Module, type Signature, givesFunction, moduleOf, signaturesOfType } from "./declarations.ts"
 import {
@@ -178,6 +177,8 @@ const makesFunction: Readonly<Record<string, RegExp>> = {
   Effect: /^(?:fn|fnUntraced)$/u,
   Function: /^dual$/u
 }
+
+const { dirname, join, resolve } = Effect.runSync(Effect.provide(Path.Path, NodePath.layer))
 
 const effectDist = resolve(import.meta.dirname, "../../node_modules/effect/dist")
 

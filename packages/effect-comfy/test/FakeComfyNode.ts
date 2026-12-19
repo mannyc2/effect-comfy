@@ -3,16 +3,22 @@
  * Node's WebSocket for the tests' own clients, which send headers, and
  * `fetch` for their HTTP.
  */
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- NodeHttpServer.layer takes Node's createServer
-import { createServer } from "node:http"
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError, HttpRouter } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientError, HttpRouter, HttpServer } from "effect/http"
 import { ComfyConnection, ComfyHost } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 
-/** Ephemeral localhost Node HTTP server layer for tests (fresh per build). */
-export const nodeHttpServer = Layer.fresh(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }))
+/**
+ * Ephemeral localhost Node HTTP server layer for tests (fresh per build).
+ * Projects only `HttpServer` from `NodeHttpServer.layerTest` so callers keep
+ * their own `HttpClient` without `layerTestClient`'s URL prefixing.
+ */
+export const nodeHttpServer = Layer.fresh(
+  Layer.effect(HttpServer.HttpServer, Effect.service(HttpServer.HttpServer)).pipe(
+    Layer.provide(NodeHttpServer.layerTest)
+  )
+)
 
 const NodeServer = Layer.merge(nodeHttpServer, NodeSocket.layerWebSocketConstructor)
 
@@ -61,7 +67,4 @@ export const hostThrough = <E, R>(
   HttpRouter.serve(ComfyHost.layer({ token: FakeComfy.token, ...options }), {
     disableListenLog: true,
     disableLogger: true
-  }).pipe(
-    Layer.provide(connection),
-    Layer.provideMerge(NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" }))
-  )
+  }).pipe(Layer.provide(connection), Layer.provideMerge(nodeHttpServer))
