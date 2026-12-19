@@ -445,11 +445,14 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
   `RpcSerialization.layerNdjson` for HTTP, or `RpcSerialization.layerSchemaBinary()` for binary
   transfers) and custom `headers`. `ComfyHost.layer` supports `protocol: "websocket" | "http"`,
-  accepts either bearer auth or the `HttpOnly` session cookie (`comfy_host_token`) on `/rpc`
-  (with same-origin + `allowedOrigins` CSWSH/CSRF protection at the HTTP layer before WebSocket
-  upgrade or HTTP RPC dispatch), optionally mounts a `sessionPath` login/logout route, and serves
+  accepts bearer auth on `/rpc`, and the `HttpOnly` session cookie (`comfy_host_token`, an
+  HMAC of the token, never the token itself) there too with `cookieAuth: true` (with same-origin +
+  `allowedOrigins` CSWSH/CSRF protection at the HTTP layer before WebSocket upgrade or HTTP RPC
+  dispatch; no CORS). Over HTTP it reads the token before the body, which it caps at
+  `maxBodySize`. It optionally mounts a `sessionPath` login/logout route, and serves
   auth-gated `GET /images/:filename` (proxying `/view` with `res`/`channel`) and
-  `GET /previews/:promptId` (serving the latest cached preview per prompt).
+  `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
+  bearer token or the session cookie.
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.

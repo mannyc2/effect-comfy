@@ -108,11 +108,16 @@ comfy("Run", { workflow })
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
 code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
-`ComfyUnreachable`, and a refused token an `ErrorStatus` 401. Browsers authenticate against `/rpc`
-with the host's `HttpOnly` session cookie (protected by same-origin / `allowedOrigins` checks), and
-`ComfyConnection` accepts custom `headers` for reverse proxies or cloud ComfyUI endpoints. A `Run`
-whose connection to the host drops is treated as one whose ComfyUI stopped answering: its prompt is
-left running when the caller has its id. The client also drives the adapters:
+`ComfyUnreachable`, and a refused token an `ErrorStatus` 401. A browser logs in at the host's
+`sessionPath`, which sets an `HttpOnly`, `SameSite=Strict` session cookie for `/images` and
+`/previews`; `/rpc` takes it only from a host built with `cookieAuth: true`. The host answers no CORS
+preflight, so a page calls it from the host's own site (its own origin, or over the WebSocket another
+origin that `allowedOrigins` lists); a page on another site needs a reverse proxy that puts both
+under one site. `ComfyConnection` accepts custom `headers` for reverse proxies or cloud ComfyUI
+endpoints. A `Run` whose connection to the host drops is treated as one whose ComfyUI stopped
+answering: its prompt is left running when the caller has its id. Over HTTP the host cannot tell
+that from the caller stopping the call, so stop such a prompt with `Interrupt`. The client also
+drives the adapters:
 `RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })` and
 `RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can

@@ -1528,6 +1528,15 @@ const directClient = Effect.gen(function* () {
   return Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl })), ComfyClient.ComfyClient)
 })
 
+// A client over HTTP of a host with `protocol: "http"` calling ComfyUI through `connection`.
+const remoteHttp = <E, R>(connection: Layer.Layer<ComfyConnection.ComfyConnection, E, R>) =>
+  Effect.gen(function* () {
+    const host = yield* Layer.build(hostThrough(connection, { protocol: "http" }))
+    const url = String.replace(/^ws/, "http")(yield* Effect.provide(FakeComfy.hostUrl, host))
+    const context = yield* Layer.build(ComfyClient.layerRemoteHttp({ url, token: FakeComfy.token }))
+    return Context.get(context, ComfyClient.ComfyClient)
+  })
+
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
   it.effect("serves the procedures and streams to a remote client with the token", () =>
     Effect.gen(function* () {
@@ -1831,6 +1840,56 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       yield* Deferred.await(reached)
       yield* caller.cut
       assert.isTrue(Exit.isFailure(yield* Effect.exit(Queue.collect(events))))
+      const [promptId] = yield* postedIds
+      assert.isDefined(promptId)
+      if (promptId !== undefined) {
+        const watched = yield* Effect.flip(Stream.runDrain((yield* directClient)("WatchPrompt", { promptId })))
+        assert.deepStrictEqual(watched, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
+      }
+    }).pipe(Effect.scoped)
+  )
+  it.effect("leaves the prompt of a run with its id over HTTP when the caller stops it", () =>
+    Effect.gen(function* () {
+      const { release } = yield* FakeComfy.Fake
+      const connection = yield* ComfyConnection.ComfyConnection
+      const promptId = promptIdOf("5a0c7e9e-2d41-4f8b-9c3e-7b1d2f6a8e03")
+      const comfy = yield* remoteHttp(Layer.succeed(ComfyConnection.ComfyConnection, connection))
+      yield* Stream.runDrain(
+        Stream.takeUntil(comfy("Run", { workflow: workflow("Busy"), promptId }), (event) =>
+          ComfySchema.RunEvent.guards.Started(event)
+        )
+      )
+      const retry = yield* inBackground(comfy("Run", { workflow: workflow("Busy"), promptId }))
+      const following = yield* Queue.take(retry)
+      yield* release
+      const rest = yield* Queue.collect(retry)
+      assert.deepStrictEqual(tags([following, ...rest]).at(-1), "Succeeded")
+      assert.deepStrictEqual(yield* postedIds, [promptId])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels the prompt of a run over HTTP that the caller stops before it has the id", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const http = yield* HttpClient.HttpClient
+      const reached = yield* Deferred.make<void>()
+      // ComfyUI queues the prompt, but the host never gets the answer.
+      const holdsQueued = gate(
+        http,
+        () =>
+          ({ method, path }) =>
+            method === "POST" && path === "/prompt"
+              ? { answersAfter: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never) }
+              : "passes",
+        MutableRef.make<ReadonlyArray<string>>([])
+      )
+      const comfy = yield* remoteHttp(
+        ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, holdsQueued)))
+      )
+      const running = yield* Effect.forkScoped(Stream.runDrain(comfy("Run", { workflow: workflow("Busy") })))
+      yield* Deferred.await(reached)
+      yield* Fiber.interrupt(running)
       const [promptId] = yield* postedIds
       assert.isDefined(promptId)
       if (promptId !== undefined) {

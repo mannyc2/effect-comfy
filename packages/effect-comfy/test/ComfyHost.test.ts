@@ -1,8 +1,9 @@
 import { NodeSocket } from "@effect/platform-node"
-import { assert, layer } from "@effect/vitest"
-import { Bytes, Context, Effect, Formatter, Layer, Option, Redacted, Stream, String } from "effect"
-import { Headers, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
+import { assert, expectTypeOf, layer } from "@effect/vitest"
+import { Array, Bytes, Cause, Context, Effect, Exit, Formatter, Layer, Option, Redacted, Stream, String } from "effect"
+import { Cookies, Headers, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import { RpcClient, RpcSerialization } from "effect/rpc"
+import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode, hostThrough } from "./FakeComfyNode.ts"
@@ -23,6 +24,55 @@ const roundTripBinary = Effect.gen(function* () {
   const stats = yield* comfy("GetSystemStats", undefined)
   assert.strictEqual(stats.system.os, "posix")
 })
+
+// Logs in at `origin`'s `/session` with `token` and returns the session cookie as a `cookie` header.
+const sessionCookie = (origin: string, token: Redacted.Redacted) =>
+  Effect.gen(function* () {
+    const http = yield* HttpClient.HttpClient
+    const login = yield* http.execute(
+      HttpClientRequest.post(new URL("/session", origin)).pipe(
+        HttpClientRequest.setHeader("origin", origin),
+        HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(token)}`)
+      )
+    )
+    assert.strictEqual(login.status, 204)
+    const cookie = Cookies.toCookieHeader(login.cookies)
+    assert.notInclude(cookie, Redacted.value(token))
+    return cookie
+  })
+
+// `n` KiB of text.
+const kib = (n: number) => String.repeat("a", n * 1024)
+
+// POSTs to `path` at `url`'s host over a raw TCP connection, sending `sent`
+// of a body declared ten times as long, and gives the response's status. The
+// rest of the body never comes, so a response means the server answered
+// without reading it.
+const statusBeforeUploadEnds = (
+  url: URL,
+  path: string,
+  headers: ReadonlyArray<string>,
+  sent: string,
+  options?: { readonly chunked?: boolean }
+) =>
+  Effect.gen(function* () {
+    const socket = yield* NodeSocket.makeNet({ host: url.hostname, port: Number(url.port) })
+    const writer = yield* socket.writer
+    const pull = yield* Socket.readerBytes(socket)
+    const framing = options?.chunked === true ? "Transfer-Encoding: chunked" : `Content-Length: ${sent.length * 10}`
+    const body = options?.chunked === true ? `${sent.length.toString(16)}\r\n${sent}\r\n` : sent
+    yield* writer.write(Array.join([`POST ${path} HTTP/1.1`, `Host: ${url.host}`, framing, ...headers, "", ""], "\r\n"))
+    // A server that answers early may close the connection before all of `sent` is written.
+    yield* Effect.forkScoped(Effect.option(writer.write(body)))
+    const decoder = new TextDecoder()
+    let response = ""
+    while (!String.includes("\r\n")(response)) {
+      for (const chunk of yield* pull) {
+        response += decoder.decode(chunk, { stream: true })
+      }
+    }
+    return Number(String.split(response, " ")[1])
+  }).pipe(Effect.scoped)
 
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serialization", (it) => {
   it.effect("serves /images/:filename behind bearer token or cookie auth", () =>
@@ -52,7 +102,24 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.strictEqual(withBearer.headers["x-content-type-options"], "nosniff")
       assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* withBearer.arrayBuffer), FakeComfy.imageBytes))
 
-      // Valid cookie (for browser <img> tags) -> 200 PNG bytes
+      // The session cookie from POST /session (for browser <img> tags) -> 200 PNG bytes
+      const connection = yield* ComfyConnection.ComfyConnection
+      const sessionHost = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { sessionPath: "/session" })
+      )
+      const sessionOrigin = new URL(
+        String.replace(/^ws/, "http")(yield* FakeComfy.hostUrl.pipe(Effect.provide(sessionHost)))
+      ).origin
+      const sessionCookieHeader = yield* sessionCookie(sessionOrigin, FakeComfy.token)
+      const withSession = yield* http.execute(
+        HttpClientRequest.get(new URL(imageUrl.pathname, sessionOrigin)).pipe(
+          HttpClientRequest.setHeader("cookie", `other=1; ${sessionCookieHeader}`)
+        )
+      )
+      assert.strictEqual(withSession.status, 200)
+      assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* withSession.arrayBuffer), FakeComfy.imageBytes))
+
+      // A cookie holding the token itself, as 0.0.2 accepted here, still works
       const withCookie = yield* http.execute(
         HttpClientRequest.get(imageUrl).pipe(
           HttpClientRequest.setHeader(
@@ -63,6 +130,14 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       )
       assert.strictEqual(withCookie.status, 200)
       assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* withCookie.arrayBuffer), FakeComfy.imageBytes))
+
+      // A cookie with any other value -> 401
+      const forged = yield* http.execute(
+        HttpClientRequest.get(imageUrl).pipe(
+          HttpClientRequest.setHeader("cookie", `${ComfyHost.defaultCookieName}=forged`)
+        )
+      )
+      assert.strictEqual(forged.status, 401)
 
       // Invalid folder type -> 400
       const badType = yield* http.execute(
@@ -99,7 +174,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         )
         assert.strictEqual(invalid.status, 400)
       }
-    })
+    }).pipe(Effect.scoped)
   )
 
   it.effect("serves /previews/:promptId from live previews seen by the host", () =>
@@ -168,12 +243,14 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const hostCtx = yield* Layer.build(
         hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
           token: secret,
+          cookieAuth: true,
+          sessionPath: "/session",
           allowedOrigins: ["https://studio.example"]
         })
       )
       const wsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
       const httpOrigin = new URL(String.replace(/^ws/, "http")(wsUrl)).origin
-      const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`
+      const cookie = yield* sessionCookie(httpOrigin, secret)
 
       // Same-origin browser WebSocket authenticates with the session cookie alone.
       const sameOrigin = yield* Layer.build(
@@ -199,6 +276,19 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       ).pipe(Effect.provide(allowedOrigin))
       assert.strictEqual(statsAllowed.system.os, "posix")
 
+      // A cookie that holds the token itself opens only /images and /previews, not /rpc.
+      const tokenCookie = yield* Layer.build(
+        ComfyClient.layerRemote({
+          url: wsUrl,
+          headers: { cookie: `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`, origin: httpOrigin }
+        }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
+      )
+      const tokenRefused = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+        comfy("GetSystemStats", undefined)
+      ).pipe(Effect.provide(tokenCookie), Effect.flip)
+      assert.instanceOf(tokenRefused, ComfyError.ComfyRequestError)
+      assert.strictEqual(tokenRefused.status, 401)
+
       // Disallowed cross-origin request is rejected with HTTP 403 before WebSocket upgrade.
       const rpcHttpUrl = new URL(String.replace(/^ws/, "http")(wsUrl))
       const evil = yield* http.execute(
@@ -209,12 +299,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       )
       assert.strictEqual(evil.status, 403)
 
-      // cookieAuth: false refuses cookie-authenticated /rpc WebSockets while keeping Bearer working.
+      // Without cookieAuth (the default), /rpc refuses the session cookie while keeping Bearer working.
       const noCookieCtx = yield* Layer.build(
-        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
-          token: secret,
-          cookieAuth: false
-        })
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { token: secret })
       )
       const noCookieUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(noCookieCtx))
       const noCookieOrigin = new URL(String.replace(/^ws/, "http")(noCookieUrl)).origin
@@ -229,6 +316,15 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       ).pipe(Effect.provide(cookieClient), Effect.flip)
       assert.instanceOf(rejected, ComfyError.ComfyRequestError)
       assert.strictEqual(rejected.status, 401)
+      const bearerClient = yield* Layer.build(
+        ComfyClient.layerRemote({ url: noCookieUrl, token: secret }).pipe(
+          Layer.provide(NodeSocket.layerWebSocketConstructor)
+        )
+      )
+      const bearerStats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+        comfy("GetSystemStats", undefined)
+      ).pipe(Effect.provide(bearerClient))
+      assert.strictEqual(bearerStats.system.os, "posix")
     }).pipe(Effect.scoped)
   )
 
@@ -243,6 +339,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
             token: secret,
             protocol: "http",
+            cookieAuth: true,
             sessionPath: "/session"
           })
         )
@@ -270,7 +367,8 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         )
         assert.strictEqual(evilLogin.status, 403)
 
-        // Valid POST /session (via JSON token) sets HttpOnly SameSite=Strict cookie
+        // Valid POST /session (via JSON token) sets an HttpOnly SameSite=Strict cookie
+        // that does not hold the token, and is not Secure over plain http.
         const goodLogin = yield* http.execute(
           HttpClientRequest.post(sessionUrl).pipe(
             HttpClientRequest.setHeader("origin", baseOrigin),
@@ -279,19 +377,31 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         )
         assert.strictEqual(goodLogin.status, 204)
         const setCookie = goodLogin.headers["set-cookie"] ?? ""
-        assert.include(setCookie, `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`)
+        assert.include(setCookie, `${ComfyHost.defaultCookieName}=`)
+        assert.notInclude(setCookie, Redacted.value(secret))
         assert.include(setCookie, "HttpOnly")
         assert.include(setCookie, "SameSite=Strict")
         assert.include(setCookie, "Path=/")
+        assert.notInclude(setCookie, "Secure")
+        const cookie = Cookies.toCookieHeader(goodLogin.cookies)
+
+        // Behind a TLS proxy (x-forwarded-proto: https) the cookie is Secure.
+        const proxiedLogin = yield* http.execute(
+          HttpClientRequest.post(sessionUrl).pipe(
+            HttpClientRequest.setHeader("origin", baseOrigin),
+            HttpClientRequest.setHeader("x-forwarded-proto", "https"),
+            HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(secret)}`)
+          )
+        )
+        assert.strictEqual(proxiedLogin.status, 204)
+        assert.include(proxiedLogin.headers["set-cookie"] ?? "", "Secure")
+        assert.strictEqual(Cookies.toCookieHeader(proxiedLogin.cookies), cookie)
 
         // Unary + streaming RPCs over HTTP using the cookie (and Bearer)
         const httpClient = yield* Layer.build(
           ComfyClient.layerRemoteHttp({
             url: rpcHttpUrl,
-            headers: {
-              cookie: `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`,
-              origin: baseOrigin
-            }
+            headers: { cookie, origin: baseOrigin }
           })
         )
         const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
@@ -308,7 +418,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         const evilRpc = yield* http.execute(
           HttpClientRequest.post(rpcHttpUrl).pipe(
             HttpClientRequest.setHeader("origin", "https://evil.example"),
-            HttpClientRequest.setHeader("cookie", `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`)
+            HttpClientRequest.setHeader("cookie", cookie)
           )
         )
         assert.strictEqual(evilRpc.status, 403)
@@ -387,6 +497,82 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const unreadyBase = new URL(String.replace(/^ws/, "http")(unreadyWsUrl)).origin
       const unready = yield* http.get(`${unreadyBase}/readyz`)
       assert.strictEqual(unready.status, 503)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("dies at build on an invalid cookieName or maxBodySize", () =>
+    Effect.gen(function* () {
+      const connection = Layer.succeed(ComfyConnection.ComfyConnection, yield* ComfyConnection.ComfyConnection)
+      const cases: ReadonlyArray<readonly [option: string, options: Partial<ComfyHost.Options>]> = [
+        ["cookieName", { cookieName: "has space" }],
+        ["cookieName", { cookieName: "semi;colon" }],
+        ["cookieName", { cookieName: "" }],
+        ["maxBodySize", { maxBodySize: 0 }],
+        ["maxBodySize", { maxBodySize: -1 }]
+      ]
+      for (const [option, options] of cases) {
+        const exit = yield* Effect.exit(Layer.build(hostThrough(connection, options)))
+        assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause), option)
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause)
+          assert.instanceOf(error, ComfyConnection.InvalidOption)
+          assert.strictEqual(error.option, option)
+        }
+      }
+      // `__Host-` names are valid cookie names.
+      yield* Layer.build(hostThrough(connection, { cookieName: "__Host-comfy" }))
+      expectTypeOf<typeof ComfyHost.defaultCookieName>().toEqualTypeOf<"comfy_host_token">()
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks the bearer token before reading an HTTP RPC or session body, and caps the body", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const secret = Redacted.make("upload-secret")
+      const hostCtx = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
+          token: secret,
+          protocol: "http",
+          sessionPath: "/session",
+          maxBodySize: "16 KiB"
+        })
+      )
+      const rpcUrl = new URL(String.replace(/^ws/, "http")(yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))))
+
+      // A caller without the token is refused once it sends more than a small
+      // call needs, while most of its upload is still to come, whatever
+      // maxBodySize allows a caller with it.
+      const defaultCapCtx = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { token: secret, protocol: "http" })
+      )
+      const defaultCapUrl = new URL(
+        String.replace(/^ws/, "http")(yield* FakeComfy.hostUrl.pipe(Effect.provide(defaultCapCtx)))
+      )
+      assert.strictEqual(yield* statusBeforeUploadEnds(defaultCapUrl, "/rpc", [], kib(80)), 401)
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [], kib(80)), 401)
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [], kib(80), { chunked: true }), 401)
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", ["Authorization: Bearer wrong"], kib(80)), 401)
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/session", [], kib(80)), 401)
+
+      // A caller with the token may send up to maxBodySize.
+      const bearer = `Authorization: Bearer ${Redacted.value(secret)}`
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [bearer], kib(20)), 413)
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [bearer], kib(20), { chunked: true }), 413)
+
+      // Small calls still get their typed answers.
+      const unauthorized = yield* Layer.build(
+        ComfyClient.layerRemoteHttp({ url: rpcUrl.href, token: Redacted.make("wrong") })
+      )
+      const refused = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+        comfy("GetSystemStats", undefined)
+      ).pipe(Effect.provide(unauthorized), Effect.flip)
+      assert.instanceOf(refused, ComfyError.ComfyRequestError)
+      assert.strictEqual(refused.status, 401)
+      const authorized = yield* Layer.build(ComfyClient.layerRemoteHttp({ url: rpcUrl.href, token: secret }))
+      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined)).pipe(
+        Effect.provide(authorized)
+      )
+      assert.strictEqual(stats.system.os, "posix")
     }).pipe(Effect.scoped)
   )
 
