@@ -69,6 +69,8 @@ packages/
       internal/      private implementation, never exported from a barrel
       workflow/      "effect-comfy/workflow": the two workflow formats, node specs, templates
       graph/         "effect-comfy/graph": the typed builder and its code generator
+      pool/          "effect-comfy/pool": several ComfyUI servers as one client, in process
+      host/          "effect-comfy/host": a pool served over HTTP and WebSocket (MultiHost)
       cli/  mcp/     "effect-comfy/cli", "effect-comfy/mcp": any RpcGroup as commands or tools
       testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
     test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
@@ -102,8 +104,12 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
 - A subpath is a folder under `src/` with an `index.ts` barrel and its own entry in `exports`
   (`"./workflow": { "@effect-comfy/source": "./src/workflow/index.ts", ... }`), the way
   `effect/rpc` is `src/rpc/index.ts`. Private code of one subpath lives in its own `internal/`.
-- Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it;
-  `graph` and the root (the client) use `workflow`; `cli`, `mcp` and `testing` sit on top. No
+  Besides the root's `internal/`, whose pure helpers every subpath may use, `host` is the one
+  subpath that reads another's `internal/`: it serves the pool over the network, so it uses
+  `pool/internal/` (the dispatcher, the runtime, the scatter reads) rather than a public copy of them.
+- Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it but
+  the root's pure helpers (`internal/nullAsMissing.ts`); `graph` and the root (the client) use `workflow`; `pool` uses the root and `workflow`; `host`
+  uses `pool` too; `cli`, `mcp` and `testing` sit on top, `cli` and `mcp` without `pool` or `host`. No
   other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
   use `effect-comfy/testing`. Apps import a package by its entry points
   (`effect-comfy/workflow`), never by a path into it.

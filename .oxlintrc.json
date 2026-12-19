@@ -277,7 +277,19 @@
             "paths": [
               {
                 "name": "effect/http",
-                "importNames": ["HttpRouter", "HttpServer", "HttpServerRequest", "HttpServerResponse"],
+                "importNames": [
+                  "FindMyWay",
+                  "HttpEffect",
+                  "HttpMiddleware",
+                  "HttpPlatform",
+                  "HttpRouter",
+                  "HttpServer",
+                  "HttpServerError",
+                  "HttpServerRequest",
+                  "HttpServerRespondable",
+                  "HttpServerResponse",
+                  "HttpStaticServer"
+                ],
                 "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
               }
             ],
@@ -302,6 +314,22 @@
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/pool sits above the client and workflow, with no HTTP/WS hosting, observability routes, or platform imports."
+              },
+              {
+                "group": [
+                  "effect/http/FindMyWay",
+                  "effect/http/HttpEffect",
+                  "effect/http/HttpMiddleware",
+                  "effect/http/HttpPlatform",
+                  "effect/http/HttpRouter",
+                  "effect/http/HttpServer",
+                  "effect/http/HttpServerError",
+                  "effect/http/HttpServerRequest",
+                  "effect/http/HttpServerRespondable",
+                  "effect/http/HttpServerResponse",
+                  "effect/http/HttpStaticServer"
+                ],
+                "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
               }
             ]
           }

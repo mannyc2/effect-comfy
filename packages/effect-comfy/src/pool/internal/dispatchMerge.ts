@@ -145,15 +145,21 @@ export const mergeHistoryFair = <T>(
   return Array.reverse(picked)
 }
 
+// `x-comfy-affinity` wins over `derivedAffinity`, a key the pool worked out
+// from the request itself (a template's model loaders).
 export const routingRequestOf = (
   procedure: string,
   kind: "read" | "write",
   ctx: RoutingMetadata,
-  workflow?: ApiWorkflow
-): RoutingRequest => ({
-  procedure,
-  kind,
-  ...(workflow === undefined ? {} : { workflow, requiredNodeClasses: extractNodeClasses(workflow) }),
-  ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {}),
-  ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
-})
+  workflow?: ApiWorkflow,
+  derivedAffinity?: string
+): RoutingRequest => {
+  const affinityKey = Option.getOrElse(ctx.affinityKey, () => derivedAffinity)
+  return {
+    procedure,
+    kind,
+    ...(workflow === undefined ? {} : { workflow, requiredNodeClasses: extractNodeClasses(workflow) }),
+    ...(affinityKey === undefined ? {} : { affinityKey }),
+    ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
+  }
+}

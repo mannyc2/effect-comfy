@@ -80,9 +80,37 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
+ * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
+ * queues a prompt id through the pool's own gate, so every client of one
+ * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
+ * `MultiHost.layer`, `ClusterClient.layerControl`) sends a prompt id to one
+ * backend, once, whichever of them sends it.
+ *
  * Also reads the `CircuitBreaker` configured on `ComfyBackends` when present.
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id.
+ *
+ * A write that runs a prompt (`QueuePrompt`, `Run`, `RunTemplate`) goes to the
+ * first of: the backend `x-comfy-backend` names; under `storage: "local"`, the
+ * backend holding the saved template it runs, then the one backend holding
+ * every file it loads that was uploaded through the pool; else the backend
+ * `ComfyRouter` ranks first. A backend chosen for its template or files still
+ * goes past the router alone, which can refuse it (`x-comfy-tags`, health,
+ * capabilities): a new prompt then fails with the router's
+ * `NoAvailableBackend`, since no other backend has what it needs. A prompt id
+ * the pool already placed goes back to its backend without asking. The files are the values of the
+ * workflow's node inputs (an editor workflow's widget values) and of a
+ * template's params, read as ComfyUI reads a file name; a request with more
+ * than 10,000 values is left to the router. When the router ranks by affinity
+ * (`ComfyRouter.layerConsistentHash`) and the call carries no
+ * `x-comfy-affinity`, a `RunTemplate` is described on one backend first, so it
+ * gets the key its model loaders make, as `Run` gets one from its workflow.
+ *
+ * Under `storage: "local"`, `UploadMask` goes to the backend holding its
+ * original. When the pool has no record of it, the backends are asked for it
+ * (`GET /view`, which downloads it, stopping at the first that has it), and
+ * the mask fails with that 404 when none has it: ComfyUI would answer 200 and
+ * store nothing. A pool of one sends it straight to its backend.
  *
  * @since 0.0.3
  * @category layers
@@ -93,7 +121,7 @@ export const layerHandlers = (
   Layer.unwrap(
     Effect.gen(function* () {
       const runtime = yield* resolvePoolRuntime(options)
-      const handlers = yield* makeHandlers(runtime.backends, runtime.directory, runtime.reactivity, {
+      const handlers = makeHandlers(runtime.backends, runtime.directory, runtime.reactivity, {
         storage: runtime.storage,
         userdataBackend: runtime.userdataBackend,
         router: runtime.router,
