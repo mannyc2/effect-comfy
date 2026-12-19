@@ -1158,6 +1158,8 @@ layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4
       for (const [name, originalRef] of [
         ["missing.png", '{"filename":"missing.png","type":"input"}'],
         ["climbs.png", '{"filename":"../x.png","type":"input"}'],
+        ["nowhere.png", `{"filename":"${output}","type":"nowhere"}`],
+        ["null.png", `{"filename":"${output}","type":null}`],
         ["outside.png", `{"filename":"${output}","type":"output","subfolder":".."}`]
       ] as const) {
         assert.deepStrictEqual(yield* upload("mask", ref(originalRef), mask, name), {
@@ -1166,15 +1168,12 @@ layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4
         })
         assert.strictEqual(yield* statusAt(`/view?filename=${name}&type=input`), 404, name)
       }
-      // No original_ref, one that is no object with a filename, an original of
-      // a type ComfyUI does not have, a mask of another size, or one Pillow
-      // cannot read: Python raises.
+      // No original_ref, one that is no object with a filename, a mask of
+      // another size, or one Pillow cannot read: Python raises.
       const small = yield* Png.encode({ width: 1, height: 1, mode: "L", samples: new Uint8Array([0]), text: [] })
       for (const [fields, image] of [
         [{ type: "input" }, mask],
         [{ original_ref: "[]", type: "input" }, mask],
-        [ref(`{"filename":"${output}","type":"nowhere"}`), mask],
-        [ref(`{"filename":"${output}","type":null}`), mask],
         [ref(original), small],
         [ref(original), new Uint8Array([1, 2, 3])]
       ] as const) {

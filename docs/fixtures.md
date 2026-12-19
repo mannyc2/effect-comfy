@@ -10,14 +10,14 @@ history, no models, no user files.
 
 `packages/effect-comfy/test/fixtures/comfyui/<version>/`, one folder per ComfyUI version:
 
-| File                 | What it is                                                                                                                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `manifest.json`      | The ComfyUI version, the Python packages it pins (frontend, templates, ...), the browser, the template count, the scenarios, and what the recorder normalized                                                            |
-| `system_stats.json`  | `GET /system_stats`, with memory sizes fixed                                                                                                                                                                             |
-| `http.json`          | Requests and ComfyUI's answers: queue, models, user data (saves, conflicts, moves, traversal probes, a `%` in a name), uploads, `/view`, rejected prompts, history, interrupts                                           |
-| `transcripts/*.json` | One per scenario (`success`, `cached`, `error`, `interrupt`): the prompts queued, every WebSocket message the client got, and the requests it made on the way                                                            |
-| `images/`            | The image the success scenario saved, for `PngMetadata`                                                                                                                                                                  |
-| `recording.zip`      | `object_info.json`, ComfyUI's OpenAPI document (`openapi.json`), the template gallery (`templates/index.json` and every template), and the editor's conversion of each template to the API format (`editor/<name>.json`) |
+| File                 | What it is                                                                                                                                                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manifest.json`      | The ComfyUI version, the Python packages it pins (frontend, templates, ...), the browser, the template count, the scenarios, and what the recorder normalized                                                                                              |
+| `system_stats.json`  | `GET /system_stats`, with memory sizes fixed                                                                                                                                                                                                               |
+| `http.json`          | Requests and ComfyUI's answers: queue, models, user data (saves, conflicts, moves, traversal probes, a `%` in a name), uploads and masks, `/view` and its channels, rejected prompts, history, jobs (filters, sorting, pages, refused queries), interrupts |
+| `transcripts/*.json` | One per scenario (`success`, `cached`, `error`, `interrupt`): the prompts queued, every WebSocket message the client got, and the requests it made on the way (the queue and jobs while one prompt runs and one waits)                                     |
+| `images/`            | The image the success scenario saved, for `PngMetadata`                                                                                                                                                                                                    |
+| `recording.zip`      | `object_info.json`, ComfyUI's OpenAPI document (`openapi.json`), the template gallery (`templates/index.json` and every template), and the editor's conversion of each template to the API format (`editor/<name>.json`)                                   |
 
 The editor's conversions come from ComfyUI's own frontend. Headless Chrome loads each template into
 the editor ComfyUI serves and calls `graphToPrompt`, the function the editor's Queue button calls.

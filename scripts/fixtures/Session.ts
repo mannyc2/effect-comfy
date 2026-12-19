@@ -38,7 +38,7 @@ export interface Request {
   readonly method: "GET" | "POST" | "DELETE"
   readonly url: string
   readonly json?: unknown
-  /** A multipart form, for `/upload/image`. */
+  /** A multipart form, for `/upload/image` and `/upload/mask`. */
   readonly form?: Readonly<Record<string, string | { readonly name: string; readonly bytes: Uint8Array }>>
 }
 

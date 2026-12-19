@@ -1316,11 +1316,11 @@ const decodeOriginalRef = Schema.decodeUnknownOption(OriginalRef)
 /**
  * What ComfyUI's `/upload/mask` writes as the mask `name`: the original that
  * `original_ref` names, in RGBA, with the alpha of `mask`. A missing or
- * unreadable `original_ref`, an original of a type ComfyUI does not have, or
- * an image Pillow cannot read, makes a 500. An original whose name is empty
- * or climbs out of its folder, in a subfolder outside it, or not there at
- * all, makes nothing to write, and the upload still answers 200: ComfyUI
- * ignores what the function that writes a mask returns.
+ * unreadable `original_ref`, or an image Pillow cannot read, makes a 500.
+ * An original whose name is empty or climbs out of its folder, of a type
+ * ComfyUI does not have, in a subfolder outside it, or not there at all,
+ * makes nothing to write, and the upload still answers 200: ComfyUI ignores
+ * what the function that writes a mask returns.
  */
 const maskedOriginal = Effect.fnUntraced(function* (
   originalRef: Option.Option<string>,
@@ -1336,14 +1336,13 @@ const maskedOriginal = Effect.fnUntraced(function* (
   if (filename === "" || String.startsWith("/")(filename) || String.includes("..")(filename)) {
     return Result.succeed(Option.none())
   }
-  // A `type` sent as null is not left out: Python looks up `None`.
+  // A `type` sent as null is not left out: Python looks up `None`, and finds no folder.
   const type = ref.value.type === undefined ? "output" : ref.value.type
   const folder = Option.orElse(annotated, () =>
     Predicate.isString(type) ? Record.get(comfyFolders, type) : Option.none()
   )
-  // For a type it does not have, ComfyUI joins `None` to the name, and raises.
   if (Option.isNone(folder)) {
-    return Result.fail(serverError)
+    return Result.succeed(Option.none())
   }
   const subfolder = ref.value.subfolder ?? ""
   const parts = Python.resolve(folder.value, subfolder)

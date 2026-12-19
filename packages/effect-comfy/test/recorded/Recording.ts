@@ -127,6 +127,12 @@ export interface Template {
  */
 export const recorded: ReadonlyArray<string> = ["0.46.0", "0.46.4"]
 
+/**
+ * Whether the recording of `version` asked for jobs (`/api/jobs`), image
+ * channels and masks: 0.46.0 was last recorded before the recorder did.
+ */
+export const hasJobs = (version: string) => version !== "0.46.0"
+
 /** The folder every recording is in, one subfolder per ComfyUI version. */
 export const root = new URL("../fixtures/comfyui/", import.meta.url)
 

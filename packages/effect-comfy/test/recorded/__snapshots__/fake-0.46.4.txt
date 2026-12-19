@@ -1,5 +1,5 @@
 ComfyUI 0.46.4
-requests: 42 of 57 the same
+requests: 69 of 87 the same
 scenarios: 3 of 4 the same
 
 == requests
@@ -28,6 +28,25 @@ history of the interrupted prompt: ComfyUI 200 json object, fake 200 json {}
 history of the deleted prompt: same
 history of an unknown prompt: same
 the latest history entry: same
+jobs: same
+jobs, two after the first: same
+jobs, oldest first: same
+failed and cancelled jobs: same
+completed jobs, shortest first: same
+jobs of the saved workflow: same
+jobs of an unknown workflow: same
+jobs from a negative offset: same
+jobs sorted by an unknown key: same
+jobs in an unknown order: same
+jobs of an unknown status: same
+jobs with a limit of zero: same
+jobs with a limit that is no number: same
+jobs from an offset that is no number: same
+the success job: ComfyUI 200 json object, fake 404 json object
+the failed job: ComfyUI 200 json object, fake 404 json object
+the cancelled job: ComfyUI 200 json object, fake 404 json object
+the deleted job: same
+an unknown job: same
 a missing image: same
 an image outside the output folder: same
 an unknown folder type: same
@@ -53,7 +72,18 @@ upload it again: same
 upload it again, overwriting: same
 upload into a subfolder: same
 the uploaded image: same
+the uploaded image's colors: same
+the uploaded image's alpha: same
+the uploaded image, for a channel ComfyUI does not know: same
 LoadImage after the uploads: same
+upload a mask: same
+the mask: same
+the mask's alpha: same
+upload the mask again: same
+a mask whose original is not there: same
+the mask whose original is not there: same
+a mask without original_ref: same
+a mask whose original has an unknown type: same
 delete an unknown prompt from the queue: same
 clear the queue: same
 interrupt a prompt that is not running: same

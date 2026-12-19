@@ -64,6 +64,10 @@ const jsonBody = (e: Recording.Exchange): unknown =>
 
 const decode = <A>(schema: Schema.Decoder<A>, value: unknown) => Schema.decodeUnknownEffect(schema)(value)
 
+// A recorded `GET /api/jobs` answer, as the client reads it.
+const jobsPage = (exchanges: ReadonlyArray<Recording.Exchange>, name: string) =>
+  Effect.map(decode(Wire.RawJobsListResponse, jsonBody(exchange(exchanges, name))), (raw) => Wire.toJobsPage(raw, true))
+
 const specsOf = (recording: Recording.Recording["Service"]) =>
   Effect.flatMap(recording.objectInfo, (objectInfo) =>
     Effect.map(decode(NodeSpec.ObjectInfo, objectInfo), (decoded) => NodeSpec.fromObjectInfo(decoded))
@@ -136,7 +140,11 @@ const readers: ReadonlyArray<Reader> = [
   { request: "POST /prompt", status: 400, schema: Wire.PromptRejected, keyed: false },
   { request: "POST /userdata/", status: 200, schema: Wire.RawFileInfo, keyed: false },
   { request: "GET /v2/userdata", status: 200, schema: Schema.Array(Wire.RawUserFile), keyed: false },
-  { request: "POST /upload/image", status: 200, schema: Wire.Uploaded, keyed: false }
+  { request: "POST /upload/image", status: 200, schema: Wire.Uploaded, keyed: false },
+  { request: "POST /upload/mask", status: 200, schema: Wire.Uploaded, keyed: false },
+  // Before `GET /api/jobs`, which a job's own URL starts with too.
+  { request: "GET /api/jobs/", status: 200, schema: Wire.RawJobDetailResponse, keyed: false },
+  { request: "GET /api/jobs", status: 200, schema: Wire.RawJobsListResponse, keyed: false }
 ]
 
 const readerOf = (request: string, status: number): Option.Option<Reader> =>
@@ -377,6 +385,107 @@ for (const version of Recording.recorded) {
         )
       })
     )
+
+    if (Recording.hasJobs(version)) {
+      it.effect("jobs decode: each filter, sort and page ComfyUI applied, and each job", () =>
+        Effect.gen(function* () {
+          const recording = yield* Recording.Recording
+          const listed = (name: string) =>
+            Effect.map(jobsPage(recording.http, name), ({ jobs }) =>
+              Array.map(jobs, (job) => `${job.id} ${job.status}`)
+            )
+          const success = promptId(1)
+          const cached = promptId(2)
+          const failed = promptId(3)
+          const cancelled = promptId(4)
+          assert.deepStrictEqual(yield* listed("jobs"), [
+            `${cancelled} cancelled`,
+            `${failed} failed`,
+            `${cached} completed`,
+            `${success} completed`
+          ])
+          const all = yield* jobsPage(recording.http, "jobs")
+          assert.deepStrictEqual(all.pagination, { offset: 0, total: 4, hasMore: false })
+          const second = yield* jobsPage(recording.http, "jobs, two after the first")
+          assert.deepStrictEqual(
+            Array.map(second.jobs, (job) => job.id),
+            [failed, cached]
+          )
+          assert.deepStrictEqual(second.pagination, { offset: 1, limit: 2, total: 4, hasMore: true })
+          assert.deepStrictEqual(yield* listed("jobs, oldest first"), Array.reverse(yield* listed("jobs")))
+          assert.deepStrictEqual(yield* listed("failed and cancelled jobs"), [
+            `${cancelled} cancelled`,
+            `${failed} failed`
+          ])
+          assert.deepStrictEqual(yield* listed("completed jobs, shortest first"), [
+            `${cached} completed`,
+            `${success} completed`
+          ])
+          assert.deepStrictEqual(yield* listed("jobs of the saved workflow"), [
+            `${cached} completed`,
+            `${success} completed`
+          ])
+          assert.deepStrictEqual(yield* listed("jobs of an unknown workflow"), [])
+          // A negative offset counts from the start.
+          const negative = yield* jobsPage(recording.http, "jobs from a negative offset")
+          assert.deepStrictEqual(negative.pagination, { offset: 0, limit: 1, total: 4, hasMore: true })
+
+          const detail = (name: string) =>
+            Effect.map(decode(Wire.RawJobDetailResponse, jsonBody(exchange(recording.http, name))), (raw) =>
+              Wire.toJobDetail(raw, true)
+            )
+          const done = yield* detail("the success job")
+          assert.strictEqual(done.outputsCount, 4)
+          assert.strictEqual(done.previewOutput?.filename, savedImage)
+          assert.isDefined(done.workflow)
+          assert.isDefined(done.executionStatus)
+          const error = (yield* detail("the failed job")).executionError
+          assert.strictEqual(error?.nodeType, "RegexReplace")
+          assert.isDefined(error?.traceback)
+          assert.strictEqual((yield* detail("the cancelled job")).status, "cancelled")
+
+          // While the interrupted prompt ran and the deleted one waited.
+          const { exchanges } = yield* recording.transcript("interrupt")
+          const running = yield* jobsPage(exchanges, "jobs while running")
+          assert.deepStrictEqual(
+            Array.map(Array.take(running.jobs, 2), (job) => `${job.id} ${job.status}`),
+            [`${promptId(5)} pending`, `${cancelled} in_progress`]
+          )
+          for (const [name, status] of [
+            ["the running job", "in_progress"],
+            ["the pending job", "pending"]
+          ] as const) {
+            const job = Wire.toJobDetail(
+              yield* decode(Wire.RawJobDetailResponse, jsonBody(exchange(exchanges, name))),
+              true
+            )
+            assert.strictEqual(job.status, status, name)
+          }
+        })
+      )
+
+      it.effect("masks upload, and decode", () =>
+        Effect.gen(function* () {
+          const recording = yield* Recording.Recording
+          const uploaded = (name: string) => decode(Wire.Uploaded, jsonBody(exchange(recording.http, name)))
+          assert.deepStrictEqual(yield* uploaded("upload a mask"), {
+            filename: "fixture-mask.png",
+            subfolder: "clipspace",
+            type: "input"
+          })
+          // What ComfyUI stored is the original with the mask's alpha, not the
+          // mask, so the same mask again is another file.
+          assert.strictEqual((yield* uploaded("upload the mask again")).filename, "fixture-mask (1).png")
+          // An original ComfyUI does not find, or of a type it does not have,
+          // writes nothing, and still answers 200.
+          assert.strictEqual((yield* uploaded("a mask whose original is not there")).filename, "orphan-mask.png")
+          assert.strictEqual(exchange(recording.http, "the mask whose original is not there").response.status, 404)
+          assert.strictEqual((yield* uploaded("a mask whose original has an unknown type")).filename, "bad-mask.png")
+          // One that `original_ref` does not name at all raises.
+          assert.strictEqual(exchange(recording.http, "a mask without original_ref").response.status, 500)
+        })
+      )
+    }
 
     it.effect("the gallery index decodes, and names every template", () =>
       Effect.gen(function* () {
