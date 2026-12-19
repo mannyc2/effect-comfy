@@ -13,6 +13,11 @@
  * so unauthenticated and rate-limited callers fail before backend existence is
  * checked.
  *
+ * Over the network, call a `MultiHost` through `ClusterClient.layerComfyClient`
+ * or `ClusterClient.layerRemote` from `effect-comfy/host`, which decode these
+ * errors: `ComfyClient.layerRemote` decodes only a `ComfyHost`'s, so an
+ * unknown backend or unmatched tags reach it as defects.
+ *
  * @since 0.0.3
  */
 import { Array, Context, Effect, Function, Layer, Option, Schema, type Stream, String } from "effect"
@@ -50,6 +55,7 @@ export const affinityHeader = "x-comfy-affinity"
 /**
  * Attaches `x-comfy-backend` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), pinning pooled calls to `backend`.
+ * Against a `MultiHost`, connect with `ClusterClient` (see the module notes).
  *
  * **Example** (Pinning an RPC call to a named backend)
  *
@@ -78,7 +84,8 @@ export const withBackend: {
 /**
  * Attaches `x-comfy-tags` to every outgoing RPC call made inside `self`
  * (either an `Effect` or a `Stream`), restricting pooled routing to backends
- * carrying all given `tags`.
+ * carrying all given `tags`. Against a `MultiHost`, connect with
+ * `ClusterClient` (see the module notes).
  *
  * **Example** (Requiring capability tags on pooled RPC calls)
  *

@@ -1,6 +1,6 @@
 /**
  * Direct in-fiber implementations of every procedure in `ComfyRpcs`, shared by
- * `ComfyHandlers` (single server) and `effect-comfy/host`'s `ComfyBackends`
+ * `ComfyHandlers` (single server) and `effect-comfy/pool`'s `ComfyBackends`
  * (per-backend handles with no inner RPC hop so `Prompts.CallerGone` and fiber
  * context propagate directly).
  */

@@ -2,7 +2,7 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, Effect, HashMap, HashSet, Option, Result, Schema } from "effect"
+import { Array, Effect, HashMap, HashSet, Option, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { ComfyRequestError } from "../../ComfyError.ts"
 import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../ComfySchema.ts"
@@ -250,16 +250,21 @@ export const locateHistory = (
   )
 
 /**
- * Downloads `ref` in `storage: "local"` mode: tries `PromptDirectory`'s
- * recorded artifact owner first, then falls back to a bounded scatter-probe
- * across the remaining backends.
+ * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
+ * it: tries `PromptDirectory`'s recorded artifact owner first, then a bounded
+ * scatter-probe across the remaining backends that stops at the first one
+ * that has it, and records it. Fails with the 404 of `/view` when no backend
+ * has it.
  */
-export const locateImage = Effect.fnUntraced(function* (
+export const findImage = Effect.fnUntraced(function* (
   backends: BackendsService,
   directory: DirectoryService,
   ref: ImageRequest,
   breaker: MaybeBreaker
-): Effect.fn.Return<Uint8Array, ComfyRequestError | NoAvailableBackend> {
+): Effect.fn.Return<
+  { readonly backendId: BackendId; readonly bytes: Uint8Array },
+  ComfyRequestError | NoAvailableBackend
+> {
   const artifact: ImageRef = { filename: ref.filename, subfolder: ref.subfolder, type: ref.type }
   const cached = yield* directory.locateArtifact(artifact)
   let triedCached: Option.Option<BackendId> = Option.none()
@@ -271,7 +276,7 @@ export const locateImage = Effect.fnUntraced(function* (
       handle.procedures.GetImage(ref)
     ).pipe(Effect.result)
     if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
-      return attempt.success.value
+      return { backendId: cached.value, bytes: attempt.success.value }
     }
     if (Result.isFailure(attempt)) {
       cachedError = Option.some(attempt.failure)
@@ -285,20 +290,26 @@ export const locateImage = Effect.fnUntraced(function* (
       : yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
   }
 
-  const probes = yield* Effect.forEach(
-    remaining,
-    (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
-        Effect.map(handle.procedures.GetImage(ref), (bytes) => ({ id, bytes }))
-      ).pipe(Effect.result),
-    { concurrency: SCATTER_CONCURRENCY }
+  // Probes are taken as they finish, up to the first backend that has the
+  // file; the others are interrupted, so at most the probes in flight then
+  // download it.
+  const probes = yield* Stream.fromIterable(remaining).pipe(
+    Stream.mapEffect(
+      (id) =>
+        withCircuitBackend(backends, breaker, id, (handle) =>
+          Effect.map(handle.procedures.GetImage(ref), (bytes) => ({ id, bytes }))
+        ).pipe(Effect.result),
+      { concurrency: SCATTER_CONCURRENCY, unordered: true }
+    ),
+    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.isSome(probe.success)),
+    Stream.runCollect
   )
 
   const [successes, errors] = Array.separate(probes)
   const hit = Array.findFirst(successes, (item) => item)
   if (Option.isSome(hit)) {
     yield* directory.recordArtifact(artifact, hit.value.id)
-    return hit.value.bytes
+    return { backendId: hit.value.id, bytes: hit.value.bytes }
   }
 
   const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
@@ -316,6 +327,15 @@ export const locateImage = Effect.fnUntraced(function* (
   }
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
+
+/** Downloads `ref` in `storage: "local"` mode from whichever backend holds it (`findImage`). */
+export const locateImage = (
+  backends: BackendsService,
+  directory: DirectoryService,
+  ref: ImageRequest,
+  breaker: MaybeBreaker
+): Effect.Effect<Uint8Array, ComfyRequestError | NoAvailableBackend> =>
+  Effect.map(findImage(backends, directory, ref, breaker), ({ bytes }) => bytes)
 
 /**
  * Fans out a read across all registered backends with bounded concurrency.

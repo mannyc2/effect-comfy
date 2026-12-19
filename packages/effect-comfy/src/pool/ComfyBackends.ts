@@ -92,6 +92,8 @@ import {
 } from "./internal/poolState.ts"
 import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError.ts"
 import { PoolHooks, runHook } from "./PoolHooks.ts"
+import * as PromptDirectory from "./PromptDirectory.ts"
+import { makeQueueGate, type QueueGate } from "./internal/queueGate.ts"
 import { type BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
@@ -289,6 +291,21 @@ export class ComfyBackends extends Context.Service<
     readonly resetCircuit: (id: BackendId) => Effect.Effect<void, UnknownBackend>
     /** Latest cached live preview frame observed from any backend in the pool. */
     readonly preview: (promptId: ComfySchema.PromptId) => Effect.Effect<Option.Option<LivePreview>>
+    /**
+     * The pool's own in-memory `PromptDirectory`. Its clients
+     * (`ComfyPool`, `MultiHost`, `ClusterClient.layerControl`) use it when no
+     * `PromptDirectory` is provided, so every client of this pool agrees on
+     * where each prompt and upload went, and no two pools share one.
+     */
+    readonly directory: PromptDirectory.PromptDirectory["Service"]
+    /**
+     * Holds a call that queues `promptId` while another call through this
+     * pool queues it, until `settled` says the prompt has a settled owner or
+     * the other call lets go. Gives the effect that lets the next call
+     * through; closing the scope does too. This is what keeps two clients of
+     * one pool from queueing a prompt id twice.
+     */
+    readonly queueGate: QueueGate
   }
 >()("effect-comfy/pool/ComfyBackends") {}
 
@@ -826,7 +843,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
     circuitBreaker: breakerEffect,
     circuitKeyFor,
     resetCircuit,
-    preview: (promptId) => previewStore.get(promptId)
+    preview: (promptId) => previewStore.get(promptId),
+    directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
+    queueGate: yield* makeQueueGate
   })
 
   return {
