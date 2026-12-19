@@ -24,10 +24,10 @@
  *
  * @since 0.0.3
  */
-import { Array, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
+import { Array, Cause, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
-import type { CircuitBreaker } from "effect/persistence"
+import { CircuitBreaker } from "effect/persistence"
 import type * as ComfyHost from "../ComfyHost.ts"
 import * as HostCommon from "../internal/host.ts"
 import * as ComfyHttp from "../internal/http.ts"
@@ -169,7 +169,10 @@ const serveBackendImage = (
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
- * Uses the `CircuitBreaker` attached when `ComfyBackends` was built. Dies with
+ * Uses the `CircuitBreaker` attached when `ComfyBackends` was built, and dies
+ * with `IllegalArgumentError` when one is provided to this layer but not to
+ * `ComfyBackends`, where it would be ignored (provide
+ * `ComfyBackends.layerCircuitBreaker()` to the pool instead). Dies with
  * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
  * backend id, or with `IllegalArgumentError` when `token` (or
  * `cluster.adminToken`) is invalid.
@@ -183,6 +186,15 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const setup = yield* HostCommon.prepareHostSetup(options)
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
+      // Only the pool's breaker is used, so one provided here alone would be
+      // ignored, silently: the pool would run without one.
+      if (Option.isSome(yield* Effect.serviceOption(CircuitBreaker.CircuitBreaker)) && Option.isNone(breaker)) {
+        return yield* Effect.die(
+          new Cause.IllegalArgumentError(
+            "A CircuitBreaker is provided to MultiHost.layer, but ComfyBackends was built without one, so it would be ignored: provide it to the ComfyBackends layer instead (ComfyBackends.layerCircuitBreaker())"
+          )
+        )
+      }
 
       const handlers = yield* makeHandlers(backends, directory, reactivity, {
         storage,

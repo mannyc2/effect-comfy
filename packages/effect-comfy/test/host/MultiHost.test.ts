@@ -7,6 +7,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Exit,
   Fiber,
   Formatter,
   Layer,
@@ -1162,6 +1163,40 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const interrupted = yield* Effect.flip(ComfySchema.outputsOf(observer("WatchPrompt", { promptId: abortedId })))
         assert.instanceOf(interrupted, ComfyError.RunInterrupted)
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("dies at build when a CircuitBreaker reaches MultiHost.layer but not the pool", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const backendsLayer = ComfyBackends.layer({ "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } })
+      const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+        disableListenLog: true,
+        disableLogger: true
+      }).pipe(
+        Layer.provide(ComfyBackends.layerCircuitBreaker()),
+        Layer.provideMerge(backendsLayer),
+        Layer.provideMerge(nodeHttpServer)
+      )
+      const exit = yield* Effect.exit(Layer.build(hostLayer))
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      if (Exit.isFailure(exit)) {
+        const error = Cause.squash(exit.cause)
+        assert.instanceOf(error, Cause.IllegalArgumentError)
+        assert.include(error.message, "ComfyBackends.layerCircuitBreaker")
+      }
+
+      // Provided to the pool, the breaker reaches MultiHost too, and is used.
+      yield* Layer.build(
+        HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(
+          Layer.provideMerge(backendsLayer),
+          Layer.provide(ComfyBackends.layerCircuitBreaker()),
+          Layer.provideMerge(nodeHttpServer)
+        )
+      )
+    }).pipe(Effect.scoped)
   )
 
   it.effect("locatePrompt and locateHistory return NoAvailableBackend when all backend circuits are Open", () =>
