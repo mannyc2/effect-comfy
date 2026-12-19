@@ -70,6 +70,29 @@
     "effect/noEffectDo": "error",
     "effect/noEffectBind": "error",
     "effect/noNestedEffectGen": "error",
+    "effect/noManagedRuntimeInEffect": "error",
+    "effect/noPerCallCacheConstruction": "error",
+    "effect/noTimeoutDieInTests": "error",
+    "effect/noRepoTempDirectory": "error",
+    "effect/noSharedTestHome": "error",
+    "effect/requireSpawnBudget": "error",
+    "effect/requireForceKillAfter": "error",
+    "effect/noRuntimeTypeof": "error",
+    "effect/noInterruptibleMemo": "error",
+    "effect/noNewError": "error",
+    "effect/noReduceAccumulatorCopy": "error",
+    "effect/noArrayFilterMap": "error",
+    "effect/noSequentialEffectAll": "error",
+    "effect/noLocaleCompare": "error",
+    "effect/noReflectApply": "error",
+    "effect/noReflectGet": "error",
+    "effect/noWidenThenAssert": "error",
+    "effect/preferServiceOf": "error",
+    "effect/preferMatchTagsExhaustive": "error",
+    "effect/preferPredicateIsTagged": "error",
+    "effect/preferCatchTag": "error",
+    "effect/preferEffectFn": "error",
+    "effect/preferSchemaTaggedUnion": "error",
     "effect-comfy/no-point-free": "error",
     "effect-comfy/no-invisible-characters": "error",
     "effect-comfy/well-formed": "error"
@@ -253,7 +276,19 @@
             "paths": [
               {
                 "name": "effect/http",
-                "importNames": ["HttpRouter", "HttpServer", "HttpServerRequest", "HttpServerResponse"],
+                "importNames": [
+                  "FindMyWay",
+                  "HttpEffect",
+                  "HttpMiddleware",
+                  "HttpPlatform",
+                  "HttpRouter",
+                  "HttpServer",
+                  "HttpServerError",
+                  "HttpServerRequest",
+                  "HttpServerRespondable",
+                  "HttpServerResponse",
+                  "HttpStaticServer"
+                ],
                 "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
               }
             ],
@@ -278,6 +313,22 @@
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/pool sits above the client and workflow, with no HTTP/WS hosting, observability routes, or platform imports."
+              },
+              {
+                "group": [
+                  "effect/http/FindMyWay",
+                  "effect/http/HttpEffect",
+                  "effect/http/HttpMiddleware",
+                  "effect/http/HttpPlatform",
+                  "effect/http/HttpRouter",
+                  "effect/http/HttpServer",
+                  "effect/http/HttpServerError",
+                  "effect/http/HttpServerRequest",
+                  "effect/http/HttpServerRespondable",
+                  "effect/http/HttpServerResponse",
+                  "effect/http/HttpStaticServer"
+                ],
+                "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
               }
             ]
           }
@@ -393,14 +444,6 @@
             ]
           }
         ]
-      }
-    },
-    {
-      "files": ["scripts/**", "*.config.ts", "alchemy.run.ts"],
-      "rules": {
-        "no-console": "off",
-        "effecttsgo/global-console": "off",
-        "effecttsgo/async-function": "off"
       }
     },
     {

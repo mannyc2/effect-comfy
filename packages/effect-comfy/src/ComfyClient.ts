@@ -15,6 +15,9 @@
  * - `layerRemote` talks to a `ComfyHost` over a WebSocket.
  * - `layerRemoteHttp` talks to a `ComfyHost` over HTTP (NDJSON streaming).
  *
+ * A `MultiHost` (`effect-comfy/host`) needs `ClusterClient.layerComfyClient`
+ * instead, which turns the pool's errors into `ComfyRequestError`s too.
+ *
  * Either way the client is the same function, failing only with each
  * procedure's declared errors, so code written against it does not change
  * when ComfyUI moves behind a host (or a pool layer). What only a host adds is
@@ -34,7 +37,7 @@
  */
 import { Context, Effect, Function, Layer, type Redacted, Schema, Stream } from "effect"
 import { Headers, type HttpClient } from "effect/http"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import { RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
@@ -49,6 +52,7 @@ import {
   socketProtocolLayer
 } from "./internal/remoteClient.ts"
 import { RateLimited, Unauthorized } from "./RpcGuards.ts"
+import type { CallError } from "./internal/erasedRpc.ts"
 
 /**
  * One function for every procedure in `ComfyRpcs`, called by name:
@@ -164,7 +168,7 @@ export interface RemoteHttpOptions {
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
 }
 
-type Declared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
+type Declared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 type HostError = Declared | Unauthorized | RateLimited | RpcClientError.RpcClientError
 
@@ -247,6 +251,12 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * run effects as that socket connects and disconnects; the host's own
  * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
  *
+ * For a `MultiHost`, use `ClusterClient.layerComfyClient` (or
+ * `ClusterClient.layerRemote`, for the pool's typed errors) from
+ * `effect-comfy/host`: this client decodes only a `ComfyHost`'s errors, so
+ * the pool's (`UnknownBackend`, `BackendRequired`, `NoAvailableBackend`)
+ * reach it as defects.
+ *
  * @since 0.0.0
  * @category layers
  */
@@ -258,6 +268,10 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
  * (NDJSON streaming by default). Suits browsers, proxies, and serverless
  * runtimes where WebSockets are unavailable or cookie/Bearer `fetch` is
  * preferred.
+ *
+ * For a `MultiHost`, use `ClusterClient.layerComfyClientHttp` (or
+ * `ClusterClient.layerRemoteHttp`) from `effect-comfy/host`, as with
+ * `layerRemote`.
  *
  * @since 0.0.3
  * @category layers

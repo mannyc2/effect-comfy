@@ -3,7 +3,6 @@
  * that walk every procedure at runtime. The typed API stays on the public
  * side; adapters re-check everything they read with `Schema`.
  */
-/* oxlint-disable effecttsgo/any-unknown-in-error-context -- erased view of a group: a call fails with the procedure's declared error, which callers check against its error schema */
 import { Array, Context, Data, Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
 import { Headers } from "effect/http"
 import { OpenRpc, Rpc, RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
@@ -70,11 +69,41 @@ export interface Procedure {
 }
 
 /**
- * A client call with the types erased. Its error is `unknown` on purpose: the
- * adapters check it against the procedure's error schema at runtime. Outgoing
- * headers travel through `RpcClient.CurrentHeaders` (`RpcClient.withHeaders`).
+ * The options a caller may pass to a flat client call. `mapFlatClientErrors`
+ * passes them on, except that it builds the queue for `asQueue` itself, from
+ * the mapped stream. The adapters never pass them: their outgoing headers go
+ * through `RpcClient.CurrentHeaders`.
  */
-export type Call = (tag: string, payload: unknown) => Effect.Effect<unknown, unknown> | Stream.Stream<unknown, unknown>
+export interface CallOptions {
+  readonly asQueue?: boolean | undefined
+  readonly streamBufferSize?: number | undefined
+  readonly headers?: Headers.Input | undefined
+  readonly context?: Context.Context<never> | undefined
+  readonly discard?: boolean | undefined
+}
+
+/**
+ * Every error a flat client call of a procedure in `Rpcs` can fail with: its
+ * declared error, its stream's error, its middleware's errors and what that
+ * middleware adds on the client (`~ClientError`), as `RpcClient` types a call.
+ * It takes each procedure on its own: `Rpc.ErrorExit` of a union sees the
+ * stream errors only when every procedure in it streams.
+ */
+export type CallError<Rpcs extends Rpc.Any> =
+  Rpcs extends Rpc.Rpc<infer _Tag, infer _Payload, infer _Success, infer _Error, infer _Middleware, infer _Requires>
+    ? Rpc.ErrorExit<Rpcs> | _Middleware["~ClientError"]
+    : never
+
+/**
+ * A client call with procedure tags and payloads erased, keeping the error
+ * channel `E` of the underlying flat client. The adapters send outgoing
+ * headers through `RpcClient.CurrentHeaders` (`RpcClient.withHeaders`).
+ */
+export type Call<E> = (
+  tag: string,
+  payload: unknown,
+  options?: CallOptions
+) => Effect.Effect<unknown, E> | Stream.Stream<unknown, E>
 
 // The encoded form of a schema, through any `Schema.suspend` at its root.
 const encodedOf = (ast: SchemaAST.AST): SchemaAST.AST => {
@@ -120,10 +149,10 @@ export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>)
     })
   })
 
-/** Erases a flat client's types. Safe because every caller passes a tag and payload from the same group. */
-export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<Rpcs, E>): Call =>
+/** Erases a flat client's procedure tags and payloads while preserving its error union. */
+export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<Rpcs, E>): Call<CallError<Rpcs> | E> =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads taken from the same group
-  client as unknown as Call
+  client as unknown as Call<CallError<Rpcs> | E>
 
 /**
  * The procedures named in `expose`, in group order, and a problem for each
@@ -168,12 +197,12 @@ export const withStreamHeaders = <A, E, R>(
   )
 
 /** Runs a call as a stream: a unary procedure yields one element. */
-export const callStream = (
-  call: Call,
+export const callStream = <E>(
+  call: Call<E>,
   tag: string,
   payload: unknown,
   headers?: Headers.Input
-): Stream.Stream<unknown, unknown> => {
+): Stream.Stream<unknown, E> => {
   const result = call(tag, payload)
   const stream = Stream.isStream(result) ? result : Stream.fromEffect(result)
   return headers === undefined ? stream : withStreamHeaders(stream, headers)

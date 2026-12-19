@@ -46,11 +46,11 @@ class BoomRpcs extends RpcGroup.make(Rpc.make("Boom"), Rpc.make("BoomWhileInterr
   RpcGuards.HideDefects
 ) {}
 
-const secret = new Error("could not read /home/tim/secrets.json")
+const secret = "could not read /home/tim/secrets.json"
 
 const BoomHandlers = BoomRpcs.toLayer({
-  Boom: () => Effect.die(secret),
-  BoomWhileInterrupted: () => Effect.failCause(Cause.combine(Cause.die(secret), Cause.interrupt()))
+  Boom: () => Effect.die(new Error(secret)),
+  BoomWhileInterrupted: () => Effect.failCause(Cause.combine(Cause.die(new Error(secret)), Cause.interrupt()))
 })
 
 layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefects", (it) => {
@@ -84,7 +84,7 @@ layer(Layer.merge(BoomHandlers, RpcGuards.layerHideDefects))("RpcGuards.HideDefe
       const PingHandlers = GuardedRpcs.toLayer({ Ping: () => Effect.void })
       const brokenAuth = Layer.succeed(RpcGuards.BearerToken, (_effect, { headers }) =>
         headers["x-die"] === "1"
-          ? Effect.die(secret)
+          ? Effect.die(new Error(secret))
           : Effect.fail(new RpcGuards.Unauthorized({ message: "missing or wrong bearer token" }))
       )
       const services = yield* Layer.build(Layer.mergeAll(PingHandlers, brokenAuth, RpcGuards.layerHideDefects))

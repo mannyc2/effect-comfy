@@ -100,9 +100,17 @@ export class PromptDirectory extends Context.Service<
      * regardless of `uncertain` (used when `backendId` is no longer in the pool).
      */
     readonly evict: (promptId: PromptId, backendId: BackendId) => Effect.Effect<void>
-    /** Records which backend holds an uploaded or generated `ImageRef`. */
+    /**
+     * Records which backend holds an uploaded or generated `ImageRef`. The
+     * pool passes each ref with its subfolder written one way (`pets/cats`,
+     * never `pets/cats/` or `./pets//cats`), so one file has one key.
+     */
     readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
-    /** Looks up which backend holds an `ImageRef`, if known and unexpired. */
+    /**
+     * Looks up which backend holds an `ImageRef`, if known and unexpired. The
+     * pool asks with the subfolder written as `recordArtifact` got it; a
+     * caller asking directly should write it the same way.
+     */
     readonly locateArtifact: (ref: ImageRef) => Effect.Effect<Option.Option<BackendId>>
   }
 >()("effect-comfy/pool/PromptDirectory") {}

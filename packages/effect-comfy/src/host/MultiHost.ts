@@ -24,7 +24,7 @@
  *
  * @since 0.0.3
  */
-import { Array, Effect, Layer, Match, Option, type Redacted, Result, Schema } from "effect"
+import { Array, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
 import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { CircuitBreaker } from "effect/persistence"
@@ -169,6 +169,12 @@ const serveBackendImage = (
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
+ * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
+ * queues a prompt id through the pool's own gate, so every client of one
+ * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
+ * `MultiHost.layer`, `ClusterClient.layerControl`) sends a prompt id to one
+ * backend, once, whichever of them sends it.
+ *
  * Uses the `CircuitBreaker` attached when `ComfyBackends` was built. Dies with
  * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
  * backend id, or with `IllegalArgumentError` when `token` (or
@@ -184,7 +190,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
 
-      const handlers = yield* makeHandlers(backends, directory, reactivity, {
+      const handlers = makeHandlers(backends, directory, reactivity, {
         storage,
         userdataBackend,
         router,
@@ -196,7 +202,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       )
 
       const clusterEnabled = options.cluster !== false
-      const adminTokenOption = typeof options.cluster === "object" ? options.cluster.adminToken : undefined
+      const adminTokenOption = Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined
       const adminVerifier = adminTokenOption !== undefined ? yield* makeVerifier(adminTokenOption) : undefined
       const checkAdminRpc =
         adminVerifier === undefined

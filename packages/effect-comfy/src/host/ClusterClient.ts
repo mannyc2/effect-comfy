@@ -21,7 +21,7 @@
  */
 import { Context, Effect, Layer, Match, Schema } from "effect"
 import type { HttpClient } from "effect/http"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
+import { RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
@@ -40,6 +40,7 @@ import { toComfyRequestError } from "../pool/PoolError.ts"
 import { AllClusterRpcs, HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
+import type { CallError } from "../internal/erasedRpc.ts"
 
 /**
  * Flat RPC client for `MultiHostRpcs` exposing the full typed pool and guard
@@ -66,11 +67,11 @@ export class ClusterControl extends Context.Service<
   RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, ComfyRequestError>
 >()("effect-comfy/host/ClusterControl") {}
 
-type MultiHostDeclared = Rpc.Error<RpcGroup.Rpcs<typeof MultiHostRpcs>>
+type MultiHostDeclared = CallError<RpcGroup.Rpcs<typeof MultiHostRpcs>>
 type RawMultiHostError = MultiHostDeclared | RpcClientError.RpcClientError
-type ClusterControlDeclared = Rpc.Error<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | ComfyRequestError
-type RawClusterControlError = Rpc.Error<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | RpcClientError.RpcClientError
-type ComfyDeclared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
+type ClusterControlDeclared = CallError<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | ComfyRequestError
+type RawClusterControlError = CallError<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | RpcClientError.RpcClientError
+type ComfyDeclared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
 
@@ -221,6 +222,9 @@ export const layerControlRemoteHttp = (
 /**
  * In-process `ClusterControl` wired directly to `ComfyBackends` (plus optional
  * `PromptDirectory` and `Reactivity`) with no network hop or bearer token.
+ * Without a `PromptDirectory` it reads the one `ComfyBackends` holds, where
+ * the pool's other clients (`ComfyPool.layerClient`, `MultiHost.layer`)
+ * record prompts too.
  *
  * @since 0.0.3
  * @category layers

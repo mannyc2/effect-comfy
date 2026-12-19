@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option, Stream } from "effect"
 import { ComfyConnection } from "../../src/index.ts"
-import { ComfyBackends, ComfyRouter, PoolError, PoolSchema } from "../../src/pool/index.ts"
+import { ComfyBackends, ComfyRouter, PoolError, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 
 const gpu0 = PoolSchema.BackendId.make("gpu-0")
 const gpu1 = PoolSchema.BackendId.make("gpu-1")
@@ -183,6 +183,22 @@ describe("ComfyRouter", () => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("layerRoundRobin keeps the place of a backend a call leaves out", () =>
+    Effect.gen(function* () {
+      const router = Context.get(yield* Layer.build(ComfyRouter.layerRoundRobin), ComfyRouter.ComfyRouter)
+      const a = PoolSchema.BackendId.make("a")
+      const b = PoolSchema.BackendId.make("b")
+      const c = PoolSchema.BackendId.make("c")
+      const all = [makeSnapshot(a), makeSnapshot(b), makeSnapshot(c)]
+      const first = yield* router.route(writeReq(), all)
+      const second = yield* router.route(writeReq(), all)
+      // The pool asks about b alone, as it does for the backend holding a write's files.
+      yield* router.route(writeReq(), [makeSnapshot(b)])
+      const third = yield* router.route(writeReq(), all)
+      assert.deepStrictEqual([first[0], second[0], third[0]], [a, b, c])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("layerPinned routes exclusively to the named backend when eligible", () =>
     Effect.gen(function* () {
       const ctx = yield* Layer.build(ComfyRouter.layerPinned(gpu1))
@@ -341,7 +357,9 @@ describe("ComfyRouter", () => {
           circuitBreaker: Effect.succeedNone,
           circuitKeyFor: (id) => Effect.succeed(`comfy-backend:${id}`),
           resetCircuit: () => Effect.void,
-          preview: () => Effect.succeedNone
+          preview: () => Effect.succeedNone,
+          directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
+          queueGate: () => Effect.succeed(Effect.void)
         })
       )
 

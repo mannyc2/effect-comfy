@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest"
+import { assert, describe, expectTypeOf, it } from "@effect/vitest"
 import { Array, pipe } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
@@ -219,7 +219,7 @@ export const typeErrors = () =>
     graph.add(Nodes.CLIPTextEncode, { text: "a cat", clip: checkpoint.MODEL })
     // @ts-expect-error `text` has no default, so it must be given
     graph.add(Nodes.CLIPTextEncode, { clip: checkpoint.CLIP })
-    // @ts-expect-error not one of the sampler names
+    // @ts-expect-error not one of the upscale methods
     graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, upscale_method: "lanczos" })
     // @ts-expect-error a class with two outputs is not itself an output
     graph.add(Nodes.ImageScaleBy, { image: photo })
@@ -299,26 +299,18 @@ const Device = Graph.node("Device", {
 
 // Never run: each line is checked by the compiler.
 export const comboOptions = () => {
-  // A combo's options are its literal choices, in a generated class or through optional.
-  const methods: readonly ["nearest-exact", "bilinear", "area"] = Nodes.ImageScaleBy.inputs.upscale_method.options
-  const devices: readonly ["default", "cpu"] = Device.inputs.device.options
-  // @ts-expect-error "lanczos" is not one of the choices
-  const lanczos: ReadonlyArray<"lanczos"> = Nodes.ImageScaleBy.inputs.upscale_method.options
-  // @ts-expect-error an optional combo's options are still exactly its choices
-  const gpu: ReadonlyArray<"gpu"> = Device.inputs.device.options
-  return [
-    methods,
-    devices,
-    lanczos,
-    gpu,
-    Graph.build((graph) => {
-      // An optional combo can still be left out, and still takes only its choices.
-      graph.add(Device, {})
-      graph.add(Device, { device: "cpu" })
-      // @ts-expect-error "gpu" is not one of the choices
-      graph.add(Device, { device: "gpu" })
-    })
-  ]
+  // A combo's options are its exact literal choices, in a generated class or through optional.
+  expectTypeOf(Nodes.ImageScaleBy.inputs.upscale_method.options).toEqualTypeOf<
+    readonly ["nearest-exact", "bilinear", "area"]
+  >()
+  expectTypeOf(Device.inputs.device.options).toEqualTypeOf<readonly ["default", "cpu"]>()
+  return Graph.build((graph) => {
+    // An optional combo can still be left out, and still takes only its choices.
+    graph.add(Device, {})
+    graph.add(Device, { device: "cpu" })
+    // @ts-expect-error "gpu" is not one of the choices
+    graph.add(Device, { device: "gpu" })
+  })
 }
 
 const Remesh = Graph.node("Remesh", {

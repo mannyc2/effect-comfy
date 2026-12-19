@@ -69,6 +69,8 @@ packages/
       internal/      private implementation, never exported from a barrel
       workflow/      "effect-comfy/workflow": the two workflow formats, node specs, templates
       graph/         "effect-comfy/graph": the typed builder and its code generator
+      pool/          "effect-comfy/pool": several ComfyUI servers as one client, in process
+      host/          "effect-comfy/host": a pool served over HTTP and WebSocket (MultiHost)
       cli/  mcp/     "effect-comfy/cli", "effect-comfy/mcp": any RpcGroup as commands or tools
       testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
     test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
@@ -102,8 +104,12 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
 - A subpath is a folder under `src/` with an `index.ts` barrel and its own entry in `exports`
   (`"./workflow": { "@effect-comfy/source": "./src/workflow/index.ts", ... }`), the way
   `effect/rpc` is `src/rpc/index.ts`. Private code of one subpath lives in its own `internal/`.
-- Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it;
-  `graph` and the root (the client) use `workflow`; `cli`, `mcp` and `testing` sit on top. No
+  Besides the root's `internal/`, whose pure helpers every subpath may use, `host` is the one
+  subpath that reads another's `internal/`: it serves the pool over the network, so it uses
+  `pool/internal/` (the dispatcher, the runtime, the scatter reads) rather than a public copy of them.
+- Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it but
+  the root's pure helpers (`internal/nullAsMissing.ts`); `graph` and the root (the client) use `workflow`; `pool` uses the root and `workflow`; `host`
+  uses `pool` too; `cli`, `mcp` and `testing` sit on top, `cli` and `mcp` without `pool` or `host`. No
   other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
   use `effect-comfy/testing`. Apps import a package by its entry points
   (`effect-comfy/workflow`), never by a path into it.
@@ -188,8 +194,12 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   hand-picked set of its rules (`effect/*` in `.oxlintrc.json`): no `Effect.run*` or
   `ManagedRuntime.make` in tests, no mocks, fixed waits or lifecycle hooks in tests, no
   `throw`/`try`/silent catch-alls, no module-level mutable state, no unbounded concurrency or
-  retry, no `Effect.Do`/`Effect.bind` and no directly nested `Effect.gen`. Its full preset is
-  stricter (no comments, no ternaries); add more rules one at a time.
+  retry, no `Effect.Do`/`Effect.bind` and no directly nested `Effect.gen`, no `typeof` where a
+  `Predicate` guard does it, no `new Error` except straight into `Effect.die`, `Cause.die` or
+  `Exit.die`, a `forceKillAfter` on every child process, a fiber forked once and joined rather than
+  `Effect.cached`, and the others `.oxlintrc.json` lists. Its full preset is stricter (no comments, no ternaries); add more
+  rules one at a time. `noPositionalLogArguments` stays off: Effect attaches a `Cause` passed after
+  the message to the log entry, as Effect's own code does with `Effect.logWarning("...", cause)`.
 - The repo's own rules live in `scripts/lint/plugin.ts`, tested in `scripts/lint/plugin.test.ts`.
   `effect-comfy/no-point-free` asks for a lambda, `Effect.map((x) => f(x))`, wherever a known
   function would be passed point-free, `Effect.map(f)`, and forbids `flow`: a function passed
@@ -267,7 +277,7 @@ Alchemy is in beta; pin it exactly and read its changelog before bumping.
 ### Repository settings
 
 `alchemy.repo.ts` holds the GitHub settings the release relies on: merged branches are deleted, the
-default branch requires CI's `check` job and refuses force pushes and deletion, and the `npm`
+default branch requires CI's `check` and `node-22` jobs and refuses force pushes and deletion, and the `npm`
 environment waits for the owner's approval and only runs from `main`. Change a setting there, not in
 the GitHub UI. The owner applies it from their machine, since a workflow token cannot change
 repository settings:

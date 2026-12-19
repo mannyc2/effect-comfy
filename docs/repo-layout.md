@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into six
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into eight
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -138,9 +138,11 @@ Why this shape:
   modules, flat within each entry point. Apps follow ratstack and Effect UI's guide: `domain/`,
   `queries/`, `components/`, `pages/`, `platform/`, `main.ts`; `apps/cli` has `commands/`, one
   file per hand-written command.
-- **`RpcCli` and `RpcMcp` stay in the library for now**, as `effect-comfy/cli` and
-  `effect-comfy/mcp`. They work for any `RpcGroup` and could be their own package, but nobody else
-  uses them yet. Extracting them later is a move, not a rewrite.
+- **`RpcCli` and `RpcMcp` stay in the library**, as `effect-comfy/cli` and `effect-comfy/mcp`.
+  They work for any `RpcGroup`, so another project that wants commands or MCP tools for its own
+  group imports these subpaths rather than copying the files: a copy misses every fix made here.
+  They bring no dependency beyond `effect`, so they do not need a package of their own;
+  extracting them later would be a move, not a rewrite.
 - **`apps/` for products, `examples/` for demonstrations.** `apps/` holds what we ship;
   `examples/` holds single-file programs that show library users how to use the packages, as
   Effect's examples do. They import only through entry points and are tested against `FakeComfy`.
@@ -171,8 +173,10 @@ Why this shape:
 - **Gate:** `bun run check`, which CI's `check` job runs on Node 24 and `main` requires; the
   pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
   CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
-  support, and `main` does not require it. Apps that depend on Effect UI snapshots run in a
-  separate CI job that does not block releases, until Effect UI is on npm.
+  support; `alchemy.repo.ts` makes `main` require it too, once the owner applies it
+  (`repo:deploy`). The Effect UI apps (`apps/console`, `apps/tui`, `apps/native`) are type-checked
+  and tested in the same jobs: they use `effect/ui` and the `@effect/ui-*` hosts, all on npm, and
+  are private, so a release never publishes them.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.
 - **Release:** keep Alchemy. `alchemy.run.ts` loops over non-private workspace packages: `bun pm pack` and
   `npm publish` of the tarball when npm lacks that version, each after the packages it depends on
@@ -200,7 +204,7 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has seven entry points, chosen by what each one needs:
+anything. The library now has eight entry points, chosen by what each one needs:
 
 | Entry point             | Modules                                                                                                                                                           | Needs                                       |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
@@ -213,7 +217,8 @@ anything. The library now has seven entry points, chosen by what each one needs:
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools` |
 | `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client, an `HttpServer`                 |
 
-- **Dependencies go one way.** `workflow` imports nothing above it, `graph` and the client only
+- **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
+  (`internal/nullAsMissing.ts`), `graph` and the client only `workflow`, `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
@@ -278,8 +283,10 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
-  `apps/cli/src/internal/config.ts`. Root `effect-comfy` stays untouched with zero references to
-  `pool` or `host`.
+  `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
+  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfySchema` and
+  `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
+  `internal/remoteClient.ts`), and those lines go too.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

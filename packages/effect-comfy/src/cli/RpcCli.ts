@@ -319,8 +319,8 @@ const fieldFlag = (field: Field): Flag.Flag<Option.Option<unknown>> => {
 
 type FlagInput = Readonly<Record<string, Option.Option<unknown>>>
 
-const procedureCommand = <EC, RC, EH, RH>(
-  client: Effect.Effect<Call, EC, RC>,
+const procedureCommand = <E, EC, RC, EH, RH>(
+  client: Effect.Effect<Call<E>, EC, RC>,
   procedure: Procedure,
   headers: Effect.Effect<Headers.Input, EH, RH> | undefined,
   definitions: Effect.Effect<void>

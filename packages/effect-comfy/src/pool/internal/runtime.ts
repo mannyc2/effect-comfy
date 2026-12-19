@@ -1,8 +1,8 @@
 /**
- * Resolves the shared optional pool collaborators (`PromptDirectory`,
- * `ComfyRouter`, `PoolHooks`, `CircuitBreaker`, `Reactivity`) and validates
- * `userdataBackend` once so in-process `ComfyPool` and network `MultiHost`
- * always share one `PromptDirectory` and `ComfyRouter` instance.
+ * Resolves the optional pool collaborators (`PromptDirectory`, `ComfyRouter`,
+ * `PoolHooks`, `CircuitBreaker`, `Reactivity`) and validates
+ * `userdataBackend`. Without a `PromptDirectory`, a pool's clients use the
+ * one its `ComfyBackends` holds, so every client of one pool shares it.
  */
 import { Context, Effect, Formatter, Layer, Option } from "effect"
 import { Reactivity } from "effect/reactivity"
@@ -12,6 +12,7 @@ import * as ComfyRouter from "../ComfyRouter.ts"
 import { PoolHooks } from "../PoolHooks.ts"
 import type { BackendId, StorageMode } from "../PoolSchema.ts"
 import * as PromptDirectory from "../PromptDirectory.ts"
+import { canonicalRef } from "./uploads.ts"
 
 /** Options shared by `ComfyPool` handlers and `MultiHost`. */
 export interface PoolDispatchConfig {
@@ -32,13 +33,29 @@ export interface PoolDispatchConfig {
   readonly userdataBackend?: BackendId | "shared" | undefined
 }
 
+// ComfyUI answers an upload with the subfolder as it was sent (`pets/`) and a
+// run names the file `pets/cat.png`: every directory, a caller's own included,
+// sees one ref for one file. Each method is called on `directory` itself, which
+// may be a class instance whose methods live on its prototype.
+const canonicalArtifacts = (
+  directory: PromptDirectory.PromptDirectory["Service"]
+): PromptDirectory.PromptDirectory["Service"] =>
+  PromptDirectory.PromptDirectory.of({
+    getOrReserve: (promptId, choose) => directory.getOrReserve(promptId, choose),
+    get: (promptId) => directory.get(promptId),
+    set: (promptId, owner) => directory.set(promptId, owner),
+    release: (promptId, backendId) => directory.release(promptId, backendId),
+    evict: (promptId, backendId) => directory.evict(promptId, backendId),
+    recordArtifact: (ref, backendId) => directory.recordArtifact(canonicalRef(ref), backendId),
+    locateArtifact: (ref) => directory.locateArtifact(canonicalRef(ref))
+  })
+
 /** Resolves pool collaborators from context, building defaults in the enclosing scope. */
 export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDispatchConfig) {
   const backends = yield* ComfyBackends
-  const existingDirectory = yield* Effect.serviceOption(PromptDirectory.PromptDirectory)
-  const directory = Option.isSome(existingDirectory)
-    ? existingDirectory.value
-    : Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
+  const directory = canonicalArtifacts(
+    Option.getOrElse(yield* Effect.serviceOption(PromptDirectory.PromptDirectory), () => backends.directory)
+  )
   const existingRouter = yield* Effect.serviceOption(ComfyRouter.ComfyRouter)
   const router = Option.isSome(existingRouter)
     ? existingRouter.value
@@ -59,5 +76,14 @@ export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDis
     )
   }
 
-  return { backends, directory, router, hooks, breaker, reactivity, storage, userdataBackend }
+  return {
+    backends,
+    directory,
+    router,
+    hooks,
+    breaker,
+    reactivity,
+    storage,
+    userdataBackend
+  }
 })
