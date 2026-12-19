@@ -1,4 +1,4 @@
-import { NodeSocket } from "@effect/platform-node"
+import { NodeHttpClient, NodeSocket } from "@effect/platform-node"
 import { assert, expectTypeOf, layer } from "@effect/vitest"
 import {
   Array,
@@ -11,19 +11,23 @@ import {
   Formatter,
   Latch,
   Layer,
+  MutableRef,
   Option,
+  Queue,
   Redacted,
   Ref,
+  Schedule,
+  type Scope,
   Stream,
   String
 } from "effect"
-import { Cookies, Headers, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
+import { Cookies, Headers, HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServerRequest } from "effect/http"
 import { RpcClient, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
-import { FakeComfyNode, hostThrough } from "./FakeComfyNode.ts"
+import { FakeComfyNode, hostThrough, nodeHttpServer } from "./FakeComfyNode.ts"
 
 const workflow = {
   "3": { class_type: "KSampler", inputs: { seed: 1 } },
@@ -71,8 +75,38 @@ const uploadTooBig = (client: Context.Context<ComfyClient.ComfyClient>) =>
     comfy("UploadImage", { image: new Uint8Array(80 * 1024), filename: "big.png" })
   ).pipe(Effect.provide(client), Effect.flip)
 
+// A WebSocket that is closed before it opens, as when ComfyUI refuses it.
+const refusedSocket: Socket.WebSocketLike = {
+  readyState: 3,
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+  close: () => undefined,
+  send: () => undefined
+}
+
 // `n` KiB of text.
 const kib = (n: number) => String.repeat("a", n * 1024)
+
+// Sends `head`, a request line and its headers, to `url`'s host over a raw TCP
+// connection, then `body` without waiting for it to be written, and gives the
+// response's status.
+const rawStatus = (url: URL, head: ReadonlyArray<string>, body: string) =>
+  Effect.gen(function* () {
+    const socket = yield* NodeSocket.makeNet({ host: url.hostname, port: Number(url.port) })
+    const writer = yield* socket.writer
+    const pull = yield* Socket.readerBytes(socket)
+    yield* writer.write(Array.join([...head, "", ""], "\r\n"))
+    // A server that answers early may close the connection before all of `body` is written.
+    yield* Effect.forkScoped(Effect.option(writer.write(body)))
+    const decoder = new TextDecoder()
+    let response = ""
+    while (!String.includes("\r\n")(response)) {
+      for (const chunk of yield* pull) {
+        response += decoder.decode(chunk, { stream: true })
+      }
+    }
+    return Number(String.split(response, " ")[1])
+  }).pipe(Effect.scoped)
 
 // POSTs to `path` at `url`'s host over a raw TCP connection, sending `sent`
 // of a body declared ten times as long, and gives the response's status. The
@@ -84,25 +118,28 @@ const statusBeforeUploadEnds = (
   headers: ReadonlyArray<string>,
   sent: string,
   options?: { readonly chunked?: boolean }
-) =>
-  Effect.gen(function* () {
-    const socket = yield* NodeSocket.makeNet({ host: url.hostname, port: Number(url.port) })
-    const writer = yield* socket.writer
-    const pull = yield* Socket.readerBytes(socket)
-    const framing = options?.chunked === true ? "Transfer-Encoding: chunked" : `Content-Length: ${sent.length * 10}`
-    const body = options?.chunked === true ? `${sent.length.toString(16)}\r\n${sent}\r\n` : sent
-    yield* writer.write(Array.join([`POST ${path} HTTP/1.1`, `Host: ${url.host}`, framing, ...headers, "", ""], "\r\n"))
-    // A server that answers early may close the connection before all of `sent` is written.
-    yield* Effect.forkScoped(Effect.option(writer.write(body)))
-    const decoder = new TextDecoder()
-    let response = ""
-    while (!String.includes("\r\n")(response)) {
-      for (const chunk of yield* pull) {
-        response += decoder.decode(chunk, { stream: true })
-      }
-    }
-    return Number(String.split(response, " ")[1])
-  }).pipe(Effect.scoped)
+) => {
+  const framing = options?.chunked === true ? "Transfer-Encoding: chunked" : `Content-Length: ${sent.length * 10}`
+  const body = options?.chunked === true ? `${sent.length.toString(16)}\r\n${sent}\r\n` : sent
+  return rawStatus(url, [`POST ${path} HTTP/1.1`, `Host: ${url.host}`, framing, ...headers], body)
+}
+
+// Asks for `url` as a WebSocket over a raw TCP connection, with `headers`, and
+// gives the response's status: 101 when the host upgrades the connection.
+const upgradeStatus = (url: URL, headers: ReadonlyArray<string>) =>
+  rawStatus(
+    url,
+    [
+      `GET ${url.pathname} HTTP/1.1`,
+      `Host: ${url.host}`,
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+      ...headers
+    ],
+    ""
+  )
 
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serialization", (it) => {
   it.effect("serves /images/:filename behind bearer token or cookie auth", () =>
@@ -358,6 +395,60 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
     }).pipe(Effect.scoped)
   )
 
+  it.effect("answers a WebSocket upgrade without the token with 401, and upgrades none it refuses", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const secret = Redacted.make("upgrade-secret")
+      const bearerHost = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { token: secret })
+      )
+      const bearerWs = yield* FakeComfy.hostUrl.pipe(Effect.provide(bearerHost))
+      const bearerUrl = new URL(String.replace(/^ws/, "http")(bearerWs))
+      assert.strictEqual(yield* upgradeStatus(bearerUrl, []), 401)
+      assert.strictEqual(yield* upgradeStatus(bearerUrl, ["Authorization: Bearer wrong"]), 401)
+      assert.strictEqual(yield* upgradeStatus(bearerUrl, [`Authorization: Bearer ${Redacted.value(secret)}`]), 101)
+
+      // With cookieAuth, the session cookie opens the WebSocket too; without
+      // it, the same cookie opens nothing.
+      const cookieHost = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
+          token: secret,
+          cookieAuth: true,
+          sessionPath: "/session"
+        })
+      )
+      const cookieUrl = new URL(
+        String.replace(/^ws/, "http")(yield* FakeComfy.hostUrl.pipe(Effect.provide(cookieHost)))
+      )
+      const cookie = yield* sessionCookie(cookieUrl.origin, secret)
+      assert.strictEqual(yield* upgradeStatus(cookieUrl, [`Cookie: ${cookie}`, `Origin: ${cookieUrl.origin}`]), 101)
+      assert.strictEqual(yield* upgradeStatus(cookieUrl, [`Origin: ${cookieUrl.origin}`]), 401)
+      assert.strictEqual(yield* upgradeStatus(bearerUrl, [`Cookie: ${cookie}`, `Origin: ${bearerUrl.origin}`]), 401)
+
+      // The refused socket only fails to open, as when no host answers. With an
+      // HttpClient, the client asks the host why and fails with its 401;
+      // without one, it cannot tell.
+      const tokenless = ComfyClient.layerRemote({ url: bearerWs }).pipe(
+        Layer.provide(NodeSocket.layerWebSocketConstructor)
+      )
+      const stats = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined))
+      const told = yield* stats.pipe(Effect.provide(yield* Layer.build(tokenless)), Effect.flip)
+      assert.instanceOf(told.reason, ComfyError.ErrorStatus)
+      assert.strictEqual(told.status, 401)
+      const untold = yield* stats.pipe(
+        Effect.provide(
+          yield* Layer.build(tokenless).pipe(
+            Effect.updateContext((context: Context.Context<HttpClient.HttpClient | Scope.Scope>) =>
+              Context.omit(HttpClient.HttpClient)(context)
+            )
+          )
+        ),
+        Effect.flip
+      )
+      assert.instanceOf(untold.reason, ComfyError.ComfyUnreachable)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect(
     "serves RPC over HTTP (protocol: 'http') with ComfyClient.layerRemoteHttp and sessionPath login/logout",
     () =>
@@ -580,6 +671,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, counted), { healthEndpoints: true })
       )
       const reachableBase = yield* httpOriginOf(reachable)
+      // /healthz does not ask ComfyUI.
+      assert.strictEqual((yield* http.get(`${reachableBase}/healthz`)).status, 200)
+      assert.strictEqual(yield* Ref.get(probes), 0)
       for (let i = 0; i < 3; i++) {
         assert.strictEqual((yield* http.get(`${reachableBase}/readyz`)).status, 200)
       }
@@ -588,6 +682,123 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       yield* TestClock.adjust("5 seconds")
       assert.strictEqual((yield* http.get(`${reachableBase}/readyz`)).status, 200)
       assert.strictEqual(yield* Ref.get(probes), 2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs one /readyz check at a time, however many probes arrive together", () =>
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient
+      const connection = yield* ComfyConnection.ComfyConnection
+      const probes = yield* Ref.make(0)
+      const asked = yield* Latch.make(false)
+      const answer = yield* Latch.make(false)
+      // ComfyUI answers the readiness check only when the test says so.
+      const slow = {
+        ...connection,
+        http: HttpClient.transform(connection.http, (response, request) =>
+          String.endsWith(request.url, "/system_stats")
+            ? Effect.andThen(
+                Effect.andThen(
+                  Ref.update(probes, (n) => n + 1),
+                  asked.open
+                ),
+                Effect.andThen(answer.await, response)
+              )
+            : response
+        )
+      }
+      const arrived = yield* Queue.unbounded<string>()
+      const host = yield* Layer.build(
+        HttpRouter.serve(ComfyHost.layer({ token: FakeComfy.token, healthEndpoints: true }), {
+          disableListenLog: true,
+          disableLogger: true,
+          middleware: (app) =>
+            Effect.andThen(
+              Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => Queue.offer(arrived, request.url)),
+              app
+            )
+        }).pipe(Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, slow)), Layer.provideMerge(nodeHttpServer))
+      )
+      const base = yield* httpOriginOf(host)
+      const probing = yield* Effect.forkChild(
+        Effect.forEach([1, 2, 3], () => http.get(`${base}/readyz`), { concurrency: 3 })
+      )
+      // All three reached the host, and one of them is asking ComfyUI.
+      yield* Queue.takeN(arrived, 3)
+      yield* asked.await
+      yield* answer.open
+      const answers = yield* Fiber.join(probing)
+      assert.deepStrictEqual(
+        Array.map(answers, (response) => response.status),
+        [200, 200, 200]
+      )
+      assert.strictEqual(yield* Ref.get(probes), 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("opens a WebSocket that gave up again once ComfyUI answers, and is not ready until it connects", () =>
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const webSocket = yield* Socket.WebSocketConstructor
+      const sockets = MutableRef.make(false)
+      const tries = MutableRef.make(0)
+      // ComfyUI's HTTP answers throughout; its WebSocket only once the test lets it.
+      const connection = Context.get(
+        yield* Layer.build(
+          ComfyConnection.layer({
+            baseUrl,
+            reconnect: Schedule.max([Schedule.spaced("10 seconds"), Schedule.recurs(1)])
+          }).pipe(
+            Layer.provide(
+              Layer.succeed(Socket.WebSocketConstructor, (url, options) => {
+                MutableRef.update(tries, (n) => n + 1)
+                return MutableRef.get(sockets) ? webSocket(url, options) : refusedSocket
+              })
+            )
+          )
+        ),
+        ComfyConnection.ComfyConnection
+      )
+      const { guards } = ComfyConnection.ConnectionState
+      const reaches = (guard: (state: ComfyConnection.ConnectionState) => boolean) =>
+        Stream.runHead(Stream.filter(connection.state, (state) => guard(state)))
+      const host = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { healthEndpoints: true })
+      )
+      const base = yield* httpOriginOf(host)
+      const readyz = Effect.map(http.get(`${base}/readyz`), (response) => response.status)
+
+      // A host whose socket was never opened is ready.
+      assert.strictEqual(yield* readyz, 200)
+
+      // The socket is opened, cannot connect, and gives up.
+      const opening = yield* Effect.forkChild(Effect.exit(Effect.scoped(connection.events)))
+      yield* reaches((state) => guards.Connecting(state))
+      yield* Effect.repeat(Effect.andThen(TestClock.adjust("10 seconds"), Stream.runHead(connection.state)), {
+        until: (state) => Option.exists(state, (current) => guards.GaveUp(current)),
+        times: 20
+      })
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(opening)))
+      const triesBefore = MutableRef.get(tries)
+
+      // /readyz finds ComfyUI answering and the socket given up: not ready, and
+      // the socket is opened again.
+      yield* TestClock.adjust("5 seconds")
+      assert.strictEqual(yield* readyz, 503)
+      yield* reaches((state) => guards.Connecting(state))
+      assert.isAbove(MutableRef.get(tries), triesBefore)
+
+      // Trying again, it is still not ready.
+      yield* TestClock.adjust("5 seconds")
+      assert.strictEqual(yield* readyz, 503)
+
+      // Once the socket connects, it is.
+      MutableRef.set(sockets, true)
+      yield* TestClock.adjust("5 seconds")
+      yield* reaches((state) => guards.Connected(state))
+      yield* TestClock.adjust("5 seconds")
+      assert.strictEqual(yield* readyz, 200)
     }).pipe(Effect.scoped)
   )
 
@@ -642,6 +853,8 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.strictEqual(yield* statusBeforeUploadEnds(defaultCapUrl, "/rpc", [], kib(80)), 401)
       assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [], kib(80)), 401)
       assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [], kib(80), { chunked: true }), 401)
+      // ...and never more than one with the token may send.
+      assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", [], kib(20)), 401)
       assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/rpc", ["Authorization: Bearer wrong"], kib(80)), 401)
       assert.strictEqual(yield* statusBeforeUploadEnds(rpcUrl, "/session", [], kib(80)), 401)
 
@@ -673,6 +886,26 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const refusedBig = yield* uploadTooBig(unauthorized)
       assert.instanceOf(refusedBig, ComfyError.ComfyRequestError)
       assert.strictEqual(refusedBig.status, 401)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reads ComfyUI answers larger than maxBodySize through Node's HTTP client", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      // Node's client reads a response's body under the same `MaxBodySize` the
+      // host caps a request's with, so the cap must not reach the handlers.
+      const host = yield* Layer.build(
+        hostThrough(ComfyConnection.layer({ baseUrl }).pipe(Layer.provide(NodeHttpClient.layerNodeHttp)), {
+          protocol: "http",
+          maxBodySize: "1 KiB"
+        })
+      )
+      const url = String.replace(/^ws/, "http")(yield* FakeComfy.hostUrl.pipe(Effect.provide(host)))
+      const client = yield* Layer.build(ComfyClient.layerRemoteHttp({ url, token: FakeComfy.token }))
+      const info = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetObjectInfo", {})).pipe(
+        Effect.provide(client)
+      )
+      assert.isAbove(Formatter.formatJson(info).length, 1024)
     }).pipe(Effect.scoped)
   )
 

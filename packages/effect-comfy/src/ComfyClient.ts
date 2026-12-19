@@ -193,8 +193,12 @@ const fromHost = (error: HostError): Effect.Effect<never, Declared> => {
  * made inside `self` — supporting both `Effect` and `Stream` (where Effect's
  * `RpcClient.withHeaders` only accepts `Effect`).
  *
- * Useful for attaching per-call metadata (authorization, tenant ids, tracing,
- * or routing middleware headers) to unary and streaming procedures alike.
+ * Useful for attaching per-call metadata (tenant ids, tracing, or routing
+ * middleware headers) to unary and streaming procedures alike. Not for a
+ * `ComfyHost` or `MultiHost` token: a host refuses a WebSocket whose upgrade
+ * request lacks it, and over HTTP reads at most 64 KiB of a request that lacks
+ * it in its own headers, so give it as `token` (or in `headers`) to
+ * `layerRemote` or `layerRemoteHttp`.
  *
  * **Example** (Attaching a custom RPC header to an effect)
  *
@@ -247,6 +251,12 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * reconnecting for the calls after it. Provide `RpcClient.ConnectionHooks` to
  * run effects as that socket connects and disconnects; the host's own
  * connection to ComfyUI is the host's to observe (`ComfyConnection.state`).
+ *
+ * A host refuses a WebSocket without its token by answering the upgrade with
+ * 401, which no `WebSocket` reports: the socket only fails to open, as it does
+ * when the host is down. Provide an `HttpClient` too, and after such a failure
+ * the client asks the host once over HTTP, so calls fail with `ErrorStatus`
+ * 401 rather than `ComfyUnreachable`.
  *
  * @since 0.0.0
  * @category layers

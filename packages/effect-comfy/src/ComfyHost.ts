@@ -10,8 +10,10 @@
  * `body`, which can name ComfyUI's address, and validation `nodeErrors` reach
  * the caller without Python `traceback` entries, which carry server paths.
  * Over the WebSocket the header is read from the upgrade request, so a client
- * sends it once, on connect. Over HTTP it is read before the request body,
- * which is capped (`maxBodySize`).
+ * sends it once, on connect, and an upgrade without it is answered with 401
+ * and never opened: a token sent only in a call's own headers does not open
+ * one. Over HTTP it is read before the request body, which is capped
+ * (`maxBodySize`).
  *
  * Alongside `/rpc`, the host serves two read-only HTTP routes behind the same
  * token (either `authorization: Bearer <token>` or the `HttpOnly` session
@@ -179,9 +181,10 @@ export interface Options {
    * The largest HTTP RPC request body (`protocol: "http"`) the host reads
    * from a caller whose headers authenticate it; a larger one is answered
    * with 413. Defaults to 100 MiB, what a WebSocket message gets from Node's
-   * `ws` by default. From any other caller the host reads 64 KiB at most,
-   * enough for its call to be refused with `Unauthorized` (or for a
-   * `POST sessionPath` login), and answers 401 past that. The layer dies with
+   * `ws` by default. From any other caller the host reads 64 KiB at most (or
+   * `maxBodySize`, when smaller), enough for a call that carries the token in
+   * its own headers, for one to be refused with `Unauthorized`, or for a
+   * `POST sessionPath` login, and answers 401 past that. The layer dies with
    * `InvalidOption` on a size of zero. The WebSocket's own limit is the
    * server's (`maxPayload` on `NodeHttpServer`).
    *

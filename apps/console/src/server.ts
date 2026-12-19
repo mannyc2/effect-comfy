@@ -60,6 +60,10 @@ export const layerPages: Layer.Layer<never, never, HttpRouter.HttpRouter | Comfy
  * sharing a single `ComfyConnection` and `Reactivity` instance so `/rpc`
  * mutations invalidate shared queries.
  *
+ * The browser half (`layerHydrate`) reaches `/rpc` with the session cookie, so
+ * pass `cookieAuth: true` and a `sessionPath` (e.g. `"/session"`) in
+ * `options`, and have the page log in with `POST <sessionPath>` first.
+ *
  * @since 0.0.0
  * @category layers
  */

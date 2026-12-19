@@ -1,4 +1,4 @@
-import { NodeSocket } from "@effect/platform-node"
+import { NodeHttpClient, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
@@ -7,7 +7,6 @@ import {
   Context,
   Deferred,
   Effect,
-  Exit,
   Fiber,
   Formatter,
   Layer,
@@ -33,7 +32,7 @@ import { CircuitBreaker } from "effect/persistence"
 import { RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema } from "../../src/index.ts"
 import { ClusterClient, MultiHost } from "../../src/host/index.ts"
 import { ComfyBackends, ComfyRouter, PoolError, PoolHooks, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
@@ -193,10 +192,14 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual((yield* promptPostsOf(b0.fake)).length, 1)
         assert.strictEqual((yield* promptPostsOf(b1.fake)).length, 0)
 
-        // Unauthenticated call on unknown pinned backend -> Unauthorized (no enumeration oracle!).
-        const unauth = yield* makeClusterClient(host.pinnedRpcUrl("does-not-exist"), { token: undefined })
-        const unauthErr = yield* Effect.flip(unauth("GetSystemStats", undefined))
-        assert.instanceOf(unauthErr, RpcGuards.Unauthorized)
+        // Without the token, a pinned backend is refused before the upgrade,
+        // known or not, so the answer tells nobody which backends exist.
+        for (const backend of ["does-not-exist", "gpu-0"]) {
+          const unauth = yield* makeClusterClient(host.pinnedRpcUrl(backend), { token: undefined })
+          const unauthErr = yield* Effect.flip(unauth("GetSystemStats", undefined))
+          assert.instanceOf(unauthErr, ComfyError.ComfyRequestError)
+          assert.strictEqual(unauthErr.status, 401)
+        }
 
         // Authenticated call on unknown pinned backend -> typed UnknownBackend.
         const badPin = yield* makeClusterClient(host.pinnedRpcUrl("does-not-exist"))
@@ -622,6 +625,53 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       // The pinned RPC route takes the admin token too.
       const pinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"), { token: adminToken })
       assert.strictEqual((yield* pinned("GetSystemStats", undefined)).system.os, "posix")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("lets a caller with only the adminToken send a large HTTP call", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const adminToken = Redacted.make("admin-secret")
+      const host = yield* startMultiHost(
+        { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+        { protocol: "http", cluster: { adminToken } }
+      )
+      // More than a caller the host does not know may send.
+      const image = new Uint8Array(80 * 1024)
+      const client = yield* Layer.build(
+        ClusterClient.layerComfyClientHttp({ url: new URL("/rpc", host.baseUrl).href, token: adminToken })
+      )
+      const uploaded = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+        comfy("UploadImage", { image, filename: "admin-large.png" })
+      ).pipe(Effect.provide(client))
+      assert.strictEqual(uploaded.filename, "admin-large.png")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reads ComfyUI answers larger than maxBodySize through Node's HTTP client, pooled and pinned", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      // Node's client reads a response's body under the same `MaxBodySize` the
+      // host caps a request's with, so the cap must not reach the handlers.
+      const backendsLayer = ComfyBackends.layer({ "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } }).pipe(
+        Layer.provide(NodeHttpClient.layerNodeHttp)
+      )
+      const ctx = yield* Layer.build(
+        HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token, protocol: "http", maxBodySize: "1 KiB" }), {
+          disableListenLog: true,
+          disableLogger: true
+        }).pipe(Layer.provideMerge(backendsLayer), Layer.provideMerge(nodeHttpServer))
+      )
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      for (const path of ["/rpc", "/backends/gpu-0/rpc"]) {
+        const client = yield* Layer.build(
+          ClusterClient.layerComfyClientHttp({ url: new URL(path, baseUrl).href, token: FakeComfy.token })
+        )
+        const info = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetObjectInfo", {})).pipe(
+          Effect.provide(client)
+        )
+        assert.isAbove(Formatter.formatJson(info).length, 1024, path)
+      }
     }).pipe(Effect.scoped)
   )
 
@@ -1221,37 +1271,28 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       }).pipe(Effect.scoped)
   )
 
-  it.effect("dies at build when a CircuitBreaker reaches MultiHost.layer but not the pool", () =>
+  it.effect("builds and runs with a CircuitBreaker in context that the pool was not built with", () =>
     Effect.gen(function* () {
       const b0 = yield* makeFakeBackend
-      const backendsLayer = ComfyBackends.layer({ "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } })
-      const hostLayer = HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
-        disableListenLog: true,
-        disableLogger: true
-      }).pipe(
-        Layer.provide(ComfyBackends.layerCircuitBreaker()),
-        Layer.provideMerge(backendsLayer),
-        Layer.provideMerge(nodeHttpServer)
+      // An app's own breaker, for its other calls: the pool runs without one.
+      const appBreaker = ComfyBackends.layerCircuitBreaker({ tripPolicy: CircuitBreaker.consecutive(1) })
+      const backendsLayer = ComfyBackends.layer(
+        { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+        { healthCheckInterval: false }
       )
-      const exit = yield* Effect.exit(Layer.build(hostLayer))
-      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
-      if (Exit.isFailure(exit)) {
-        const error = Cause.squash(exit.cause)
-        assert.instanceOf(error, Cause.IllegalArgumentError)
-        assert.include(error.message, "ComfyBackends.layerCircuitBreaker")
-      }
-
-      // Provided to the pool, the breaker reaches MultiHost too, and is used.
-      yield* Layer.build(
+      const ctx = yield* Layer.build(
         HttpRouter.serve(MultiHost.layer({ token: FakeComfy.token }), {
           disableListenLog: true,
           disableLogger: true
-        }).pipe(
-          Layer.provideMerge(backendsLayer),
-          Layer.provide(ComfyBackends.layerCircuitBreaker()),
-          Layer.provideMerge(nodeHttpServer)
-        )
+        }).pipe(Layer.provide(appBreaker), Layer.provideMerge(backendsLayer), Layer.provideMerge(nodeHttpServer))
       )
+      const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
+      const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
+      const outputs = yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler") }))
+      assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
+      const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
+      assert.isTrue(Option.isNone(yield* backends.circuitBreaker))
+      assert.strictEqual((yield* backends.snapshot(gpu0)).circuit, undefined)
     }).pipe(Effect.scoped)
   )
 

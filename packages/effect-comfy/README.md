@@ -108,7 +108,9 @@ comfy("Run", { workflow })
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
 code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
-`ComfyUnreachable`, and a refused token an `ErrorStatus` 401. A browser logs in at the host's
+`ComfyUnreachable`, and a refused token an `ErrorStatus` 401 (over the WebSocket, when an
+`HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
+the client asks it over HTTP). A browser logs in at the host's
 `sessionPath`, which sets an `HttpOnly`, `SameSite=Strict` session cookie for `/images` and
 `/previews`; `/rpc` takes it only from a host built with `cookieAuth: true`. The host answers no CORS
 preflight, so a page calls it from the host's own site (its own origin, or over the WebSocket another

@@ -15,6 +15,7 @@ import {
   Option,
   Predicate,
   type Redacted,
+  Ref,
   Result,
   Schema,
   type Scope,
@@ -242,12 +243,16 @@ const isBodyTooLarge = (defect: unknown): boolean =>
  * Mounts an RPC group on `HttpRouter` over WebSocket (`GET`) or HTTP (`POST`)
  * with `Origin` validation at the HTTP layer before upgrade/dispatch.
  *
- * Over HTTP the body is the RPC request, which the server reads before its
- * middleware sees the token, so the route checks the headers first with
- * `authenticate`: a caller they authenticate may send up to `maxBodySize`,
- * and any other up to `unauthenticatedBodyLimit`, enough for its call to be
- * refused with the typed `Unauthorized`. A larger body is not read past the
- * limit, and answered with 413, or 401 for a caller not authenticated.
+ * The route checks the headers with `authenticate` before the RPC server sees
+ * anything. Over the WebSocket a caller they do not authenticate is answered
+ * 401 and never upgraded, so it cannot send messages the server would parse
+ * before its middleware refused them. Over HTTP the body is the RPC request: a
+ * caller the headers authenticate may send up to `maxBodySize`, and any other
+ * up to `unauthenticatedBodyLimit` (or `maxBodySize`, when smaller), enough for
+ * a call with the token in its own headers, or for one the middleware refuses
+ * with the typed `Unauthorized`. A larger body is not
+ * read past the limit, and answered with 413, or 401 for a caller not
+ * authenticated.
  */
 export const rpcRoute = <Rpcs extends Rpc.Any>(options: {
   readonly group: RpcGroup.RpcGroup<Rpcs>
@@ -280,28 +285,37 @@ export const rpcRoute = <Rpcs extends Rpc.Any>(options: {
           ? yield* RpcServer.toHttpEffect(options.group, { disableFatalDefects: true })
           : yield* RpcServer.toHttpEffectWebsocket(options.group, { disableFatalDefects: true })
       const method = options.protocol === "http" ? "POST" : "GET"
-      const capped = (authenticated: boolean) =>
-        httpEffect.pipe(
+      const unauthenticatedCap = ByteSize.min(options.maxBodySize, unauthenticatedBodyLimit)
+      // The body is read here, under the cap, and the RPC server runs without
+      // it: the server gives its handlers the request's context, and a
+      // `MaxBodySize` there would cut every ComfyUI answer they read. The
+      // request keeps the body, so the server's own read finds it.
+      const serveHttp = (request: HttpServerRequest.HttpServerRequest, authenticated: boolean) =>
+        request.arrayBuffer.pipe(
           Effect.provideService(
             HttpIncomingMessage.MaxBodySize,
-            authenticated ? options.maxBodySize : unauthenticatedBodyLimit
+            authenticated ? options.maxBodySize : unauthenticatedCap
           ),
-          Effect.catchDefect((defect) =>
-            isBodyTooLarge(defect)
-              ? Effect.succeed(
-                  authenticated
-                    ? textError("Request body too large", "PayloadTooLarge")
-                    : textError("Unauthorized", "Unauthorized")
-                )
-              : Effect.die(defect)
-          )
+          Effect.matchEffect({
+            onFailure: (error) =>
+              isBodyTooLarge(error)
+                ? Effect.succeed(
+                    authenticated
+                      ? textError("Request body too large", "PayloadTooLarge")
+                      : textError("Unauthorized", "Unauthorized")
+                  )
+                : Effect.die(error),
+            onSuccess: () => httpEffect
+          })
         )
-      const serve =
-        options.protocol === "http"
-          ? Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-              Effect.flatMap(options.authenticate(request.headers), (authenticated) => capped(authenticated))
-            )
-          : httpEffect
+      const serve = Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+        Effect.flatMap(options.authenticate(request.headers), (authenticated) => {
+          if (options.protocol === "http") {
+            return serveHttp(request, authenticated)
+          }
+          return authenticated ? httpEffect : Effect.succeed(textError("Unauthorized", "Unauthorized"))
+        })
+      )
       yield* router.add(
         method,
         options.path,
@@ -746,14 +760,15 @@ const freshReadiness = Effect.fnUntraced(function* (
 
 /**
  * `layerHealthEndpoints` for `ComfyHost`, whose `/readyz` reports the ComfyUI
- * behind `connection` ready when it answered `GET /system_stats` with a success within two
- * seconds, and the connection's WebSocket has not given up. One check stands
- * for five seconds, and checks run one at a time, so `/readyz` polling does
- * not reach ComfyUI more often.
+ * behind `connection` ready when it answered `GET /system_stats` with a
+ * success within two seconds, and the connection's WebSocket has not given up
+ * without connecting since. One check stands for five seconds, and checks run
+ * one at a time, so `/readyz` polling does not reach ComfyUI more often.
  *
  * A WebSocket that gave up while ComfyUI answers again is opened again, as
  * the next call through the host would: once the host reads as not ready, a
- * load balancer sends it no calls, and nothing else would.
+ * load balancer sends it no calls, and nothing else would. The host stays not
+ * ready until that socket connects.
  */
 export const layerConnectionHealth = (
   connection: ComfyConnection.ComfyConnection["Service"]
@@ -775,15 +790,31 @@ export const layerConnectionHealth = (
           Effect.logDebug("Could not reopen ComfyUI's WebSocket after it gave up")
         )
       )
+      // Whether the socket gave up and has not connected since. A socket
+      // opened again reads `Connecting`, as a new host's first one does, so
+      // only what came before tells the two apart.
+      const gaveUpSinceConnected = yield* Ref.make(false)
+      const { guards } = ComfyConnection.ConnectionState
+      yield* Effect.forkIn(
+        Stream.runForEach(connection.state, (state) => {
+          if (guards.GaveUp(state)) {
+            return Ref.set(gaveUpSinceConnected, true)
+          }
+          return guards.Connected(state) ? Ref.set(gaveUpSinceConnected, false) : Effect.void
+        }),
+        scope
+      )
       const check = Effect.gen(function* () {
         const reachable = yield* answers
-        const gaveUp = Option.exists(yield* Stream.runHead(connection.state), (state) =>
-          ComfyConnection.ConnectionState.guards.GaveUp(state)
-        )
-        if (reachable && gaveUp) {
-          yield* Effect.forkIn(reopen, scope)
+        const gaveUp = Option.exists(yield* Stream.runHead(connection.state), (state) => guards.GaveUp(state))
+        if (gaveUp) {
+          yield* Ref.set(gaveUpSinceConnected, true)
+          if (reachable) {
+            yield* Effect.forkIn(reopen, scope)
+          }
         }
-        return { ready: reachable && !gaveUp ? 1 : 0, total: 1 }
+        const down = yield* Ref.get(gaveUpSinceConnected)
+        return { ready: reachable && !down ? 1 : 0, total: 1 }
       })
       const last = yield* SynchronizedRef.make(Option.none<ReadinessCheck>())
       return layerHealthEndpoints(

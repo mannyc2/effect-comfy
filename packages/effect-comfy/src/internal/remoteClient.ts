@@ -2,7 +2,7 @@
  * Shared transport and error-mapping helpers for flat RPC clients
  * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
  */
-import { Effect, Layer, Predicate, Record, Redacted, Stream } from "effect"
+import { Duration, Effect, Layer, Option, Predicate, Record, Redacted, Stream, String } from "effect"
 import { Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
@@ -31,16 +31,76 @@ const mergedHeaders = (headers: Headers.Input | undefined, token: Redacted.Redac
   return token === undefined ? base : Headers.set(base, "authorization", `Bearer ${Redacted.value(token)}`)
 }
 
-/** Builds an `RpcClient.Protocol` layer over an authenticated WebSocket. */
+// How long the HTTP request that tells a refused WebSocket from an unreachable
+// host may take.
+const refusalCheckTimeout = Duration.seconds(2)
+
+// A host answers the upgrade of a WebSocket whose token it refuses with 401,
+// which no WebSocket reports: the socket just fails to open, as it does when
+// the host is down. So, after such a failure, the same request is made once
+// over HTTP, and a 401 or 403 there is kept as the open failure's cause.
+const tellingRefusals = (
+  socket: Socket.Socket,
+  http: HttpClient.HttpClient,
+  url: string,
+  headers: Headers.Headers
+): Socket.Socket => {
+  const refusal = HttpClient.filterStatusOk(http)
+    .execute(HttpClientRequest.setHeaders(HttpClientRequest.get(String.replace(url, /^ws/, "http")), headers))
+    .pipe(
+      Effect.as(Option.none<HttpClientError.StatusCodeError>()),
+      Effect.catchTag("HttpClientError", (error) =>
+        Effect.succeed(
+          Predicate.isTagged(error.reason, "StatusCodeError") &&
+            (error.reason.response.status === 401 || error.reason.response.status === 403)
+            ? Option.some(error.reason)
+            : Option.none()
+        )
+      ),
+      Effect.timeoutOrElse({ duration: refusalCheckTimeout, orElse: () => Effect.succeedNone })
+    )
+  return Socket.make({
+    reader: Effect.catchTag(socket.reader, "SocketError", (error) =>
+      Predicate.isTagged(error.reason, "SocketOpenError")
+        ? Effect.flatMap(refusal, (refused) =>
+            Effect.fail(
+              Option.match(refused, {
+                onNone: () => error,
+                onSome: (cause) =>
+                  new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
+              })
+            )
+          )
+        : Effect.fail(error)
+    ),
+    writer: socket.writer
+  })
+}
+
+/**
+ * Builds an `RpcClient.Protocol` layer over an authenticated WebSocket. When
+ * an `HttpClient` is provided too, a socket the host refused for its token
+ * fails as an HTTP call refused with that status does (see `tellingRefusals`).
+ */
 export const socketProtocolLayer = (
   options: SocketProtocolOptions
 ): Layer.Layer<RpcClient.Protocol, never, Socket.WebSocketConstructor> => {
   const headers = mergedHeaders(options.headers, options.token)
+  const socket = Layer.effect(
+    Socket.Socket,
+    Effect.gen(function* () {
+      const opened = yield* Socket.makeWebSocket(
+        options.url,
+        Record.isEmptyReadonlyRecord(headers) ? undefined : { headers }
+      )
+      return Option.match(yield* Effect.serviceOption(HttpClient.HttpClient), {
+        onNone: () => opened,
+        onSome: (http) => tellingRefusals(opened, http, options.url, headers)
+      })
+    })
+  )
   return RpcClient.layerProtocolSocket().pipe(
-    Layer.provide([
-      Socket.layerWebSocket(options.url, Record.isEmptyReadonlyRecord(headers) ? undefined : { headers }),
-      options.serialization ?? RpcSerialization.layerJson
-    ])
+    Layer.provide([socket, options.serialization ?? RpcSerialization.layerJson])
   )
 }
 
@@ -75,14 +135,18 @@ const statusMessage = (status: number): string =>
       ? "The request is larger than the ComfyUI host accepts"
       : `The ComfyUI host answered ${status}`
 
+// The status of an HTTP call the host answered with a bare status, or of a
+// WebSocket it refused (`tellingRefusals`).
 const answeredStatus = (error: RpcClientError.RpcClientError): number | undefined =>
-  Predicate.isTagged(error.reason, "HttpError") && error.reason.cause instanceof HttpClientError.StatusCodeError
+  (Predicate.isTagged(error.reason, "HttpError") || Predicate.isTagged(error.reason, "SocketOpenError")) &&
+  error.reason.cause instanceof HttpClientError.StatusCodeError
     ? error.reason.cause.response.status
     : undefined
 
 /**
  * Maps an `RpcClientError` to `ComfyUnreachable`, or to `ErrorStatus` when the
- * host answered an HTTP call with a bare status, dying on a protocol defect.
+ * host answered an HTTP call with a bare status or refused the WebSocket,
+ * dying on a protocol defect.
  */
 export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> => {
   if (Predicate.isTagged(error.reason, "RpcClientDefect")) {

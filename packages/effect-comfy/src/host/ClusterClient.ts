@@ -116,7 +116,10 @@ const makeControlLayer = <R>(
  * `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
  * `BackendRequired`, `RateLimited`, `Unauthorized`) directly for
  * `Effect.catchTag`. Transport failures become `ComfyUnreachable`; protocol
- * defects remain defects.
+ * defects remain defects. The host refuses the WebSocket of a caller without
+ * the token before any call: with an `HttpClient` provided as well, that
+ * fails calls with `ErrorStatus` 401, as `ComfyClient.layerRemote` explains,
+ * and with none, with `ComfyUnreachable`.
  *
  * @since 0.0.3
  * @category layers
