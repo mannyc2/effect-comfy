@@ -157,6 +157,46 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
       assert.lengthOf(routed(seen, "QueuePrompt"), 0)
     }).pipe(Effect.scoped)
   )
+
+  it.effect("queues a prompt id once when both clients send it at the same time, even built apart", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const backends = ComfyBackends.layer(
+        {
+          "gpu-0": { connection: { baseUrl: a.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: b.connection.baseUrl } }
+        },
+        { healthCheckInterval: false }
+      )
+      // `Layer.fresh` shares nothing with the rest of the graph but the pool.
+      const ctx = yield* Layer.build(
+        Layer.mergeAll(ComfyPool.layerClient(), Layer.fresh(ComfyPool.layerComfyClient())).pipe(Layer.provide(backends))
+      )
+      const pool = Context.get(ctx, ComfyPool.PoolClient)
+      const comfy = Context.get(ctx, ComfyClient.ComfyClient)
+      const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000002")
+      // `Waits` keeps the prompt in the queue, where a second POST would show.
+      const waiting = {
+        "3": { class_type: "Waits", inputs: { seed: 1 } },
+        "9": { class_type: "SaveImage", inputs: { images: ["3", 0] } }
+      }
+
+      yield* Effect.all(
+        [pool("QueuePrompt", { workflow: waiting, promptId }), comfy("QueuePrompt", { workflow: waiting, promptId })],
+        { concurrency: 2, discard: true }
+      )
+      const queues = yield* Effect.forEach([gpu0, gpu1], (id) =>
+        pool("GetQueue", undefined).pipe(PoolRouting.withBackend(id))
+      )
+      const copies = Array.filter(
+        Array.flatMap(queues, (queue) => [...queue.running, ...queue.pending]),
+        (entry) => entry.promptId === promptId
+      )
+      assert.lengthOf(copies, 1)
+      yield* Effect.forEach([a, b], ({ fake }) => fake.release, { discard: true })
+    }).pipe(Effect.scoped)
+  )
 })
 
 // Ranks the backends in `order(procedure)`'s order and records every request.

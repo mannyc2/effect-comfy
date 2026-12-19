@@ -35,7 +35,7 @@ import {
   socketProtocolLayer
 } from "../internal/remoteClient.ts"
 import type { ComfyBackends } from "../pool/ComfyBackends.ts"
-import { layerShared, resolvePoolRuntime } from "../pool/internal/runtime.ts"
+import { resolvePoolRuntime } from "../pool/internal/runtime.ts"
 import { toComfyRequestError } from "../pool/PoolError.ts"
 import { AllClusterRpcs, HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
@@ -221,9 +221,9 @@ export const layerControlRemoteHttp = (
 /**
  * In-process `ClusterControl` wired directly to `ComfyBackends` (plus optional
  * `PromptDirectory` and `Reactivity`) with no network hop or bearer token.
- * Without a `PromptDirectory` it reads the one the pool's other consumers in
- * the same layer graph (`ComfyPool.layerClient`, `MultiHost.layer`) record
- * prompts in.
+ * Without a `PromptDirectory` it reads the one `ComfyBackends` holds, where
+ * the pool's other clients (`ComfyPool.layerClient`, `MultiHost.layer`)
+ * record prompts too.
  *
  * @since 0.0.3
  * @category layers
@@ -246,4 +246,4 @@ export const layerControl: Layer.Layer<ClusterControl, never, ComfyBackends> = L
       )
     )
   )
-).pipe(Layer.provide(layerShared))
+)

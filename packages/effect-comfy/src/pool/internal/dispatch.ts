@@ -3,21 +3,7 @@
  * according to `PoolRouting.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
  * `CircuitBreaker`, `ExecutionPlan`, `PoolHooks`, and `StorageMode`.
  */
-import {
-  Array,
-  DateTime,
-  Effect,
-  Exit,
-  HashMap,
-  Latch,
-  Option,
-  Record,
-  Ref,
-  Scope,
-  Stream,
-  String,
-  TxRef
-} from "effect"
+import { Array, DateTime, Effect, Exit, Option, Record, Ref, Scope, Stream, String, TxRef } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
@@ -75,8 +61,6 @@ export interface DispatchOptions {
   readonly router: ComfyRouter["Service"]
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly hooks: Option.Option<PoolHooks["Service"]>
-  /** The prompts whose first `POST /prompt` is in flight, shared by every consumer of the pool. */
-  readonly pendingQueue: Ref.Ref<HashMap.HashMap<PromptId, Latch.Latch>>
 }
 
 interface WritePlan {
@@ -99,70 +83,6 @@ interface WriteHints {
   readonly affinity?: Effect.Effect<Option.Option<string>> | undefined
 }
 
-/** Singleflight gate per `promptId` while its initial `POST /prompt` is in flight. */
-const makeQueueGate = (
-  directory: PromptDirectory["Service"],
-  pendingQueue: Ref.Ref<HashMap.HashMap<PromptId, Latch.Latch>>
-) => {
-  const enterQueue = (promptId: PromptId): Effect.Effect<{ readonly leader: boolean; readonly latch: Latch.Latch }> =>
-    Ref.modify(
-      pendingQueue,
-      (
-        map
-      ): readonly [
-        { readonly leader: boolean; readonly latch: Latch.Latch },
-        HashMap.HashMap<PromptId, Latch.Latch>
-      ] => {
-        const existing = HashMap.get(map, promptId)
-        if (Option.isSome(existing)) {
-          return [{ leader: false, latch: existing.value }, map]
-        }
-        const latch = Latch.makeUnsafe(false)
-        return [{ leader: true, latch }, HashMap.set(map, promptId, latch)]
-      }
-    )
-
-  const releaseQueueGate = (promptId: PromptId, latch: Latch.Latch): Effect.Effect<void> =>
-    Effect.andThen(
-      Ref.update(pendingQueue, (map) =>
-        Option.exists(HashMap.get(map, promptId), (current) => current === latch) ? HashMap.remove(map, promptId) : map
-      ),
-      latch.open
-    )
-
-  return (promptId: PromptId | undefined): Effect.Effect<Effect.Effect<void>, never, Scope.Scope> => {
-    if (promptId === undefined) {
-      return Effect.succeed(Effect.void)
-    }
-    const release = (gate: Option.Option<Latch.Latch>): Effect.Effect<void> =>
-      Option.match(gate, {
-        onNone: () => Effect.void,
-        onSome: (latch) => releaseQueueGate(promptId, latch)
-      })
-    return Effect.map(
-      Effect.acquireRelease(
-        Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            while (true) {
-              const owner = yield* restore(directory.get(promptId))
-              if (Option.isSome(owner) && !owner.value.uncertain) {
-                return Option.none<Latch.Latch>()
-              }
-              const gate = yield* enterQueue(promptId)
-              if (gate.leader) {
-                return Option.some(gate.latch)
-              }
-              yield* restore(gate.latch.await)
-            }
-          })
-        ),
-        (gate) => release(gate)
-      ),
-      (gate) => release(gate)
-    )
-  }
-}
-
 /**
  * Builds the 33 `PooledRpcs` handler functions routing every `ComfyRpcs`
  * procedure across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`,
@@ -176,7 +96,15 @@ export const makeHandlers = (
 ) => {
   const { breaker, hooks, router } = options
   const { invalidate, mutates } = makeReactivity(reactivity)
-  const acquireQueueGate = makeQueueGate(directory, options.pendingQueue)
+  // A call queueing a prompt id waits while another call through the pool
+  // queues it, until the directory records an owner it is sure of.
+  const acquireQueueGate = (promptId: PromptId | undefined): Effect.Effect<Effect.Effect<void>, never, Scope.Scope> =>
+    promptId === undefined
+      ? Effect.succeed(Effect.void)
+      : backends.queueGate(
+          promptId,
+          Effect.map(directory.get(promptId), (owner) => Option.exists(owner, (entry) => !entry.uncertain))
+        )
   const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, indexV2Entries, recordRunEvent } = makeIndexer(
     backends,
     directory,

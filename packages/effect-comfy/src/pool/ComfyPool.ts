@@ -21,7 +21,7 @@ import * as InProcess from "../internal/inProcess.ts"
 import { mapFlatClientErrors } from "../internal/remoteClient.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { makeHandlers } from "./internal/dispatch.ts"
-import { layerShared, type PoolDispatchConfig, resolvePoolRuntime } from "./internal/runtime.ts"
+import { type PoolDispatchConfig, resolvePoolRuntime } from "./internal/runtime.ts"
 import { toComfyRequestError } from "./PoolError.ts"
 import * as PoolRouting from "./PoolRouting.ts"
 
@@ -79,11 +79,11 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
- * The default `PromptDirectory` and `ComfyRouter` are made once per layer
- * graph and shared by every pool consumer built in it (`layerClient`,
- * `layerComfyClient`, `MultiHost.layer`, `ClusterClient.layerControl`), so a
- * prompt id reaches one backend whichever of them sends it. Two pools in one
- * graph need a `PromptDirectory` each.
+ * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
+ * queues a prompt id through the pool's own gate, so every client of one
+ * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
+ * `MultiHost.layer`, `ClusterClient.layerControl`) sends a prompt id to one
+ * backend, once, whichever of them sends it.
  *
  * Also reads the `CircuitBreaker` configured on `ComfyBackends` when present.
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
@@ -117,12 +117,11 @@ export const layerHandlers = (
         userdataBackend: runtime.userdataBackend,
         router: runtime.router,
         breaker: runtime.breaker,
-        hooks: runtime.hooks,
-        pendingQueue: runtime.pendingQueue
+        hooks: runtime.hooks
       })
       return PooledRpcs.toLayer(PooledRpcs.of(handlers))
     })
-  ).pipe(Layer.provide(layerShared))
+  )
 
 /**
  * Provides an in-process `PoolClient` wired straight to `layerHandlers` and

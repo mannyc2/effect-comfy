@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option, Stream } from "effect"
 import { ComfyConnection } from "../../src/index.ts"
-import { ComfyBackends, ComfyRouter, PoolError, PoolSchema } from "../../src/pool/index.ts"
+import { ComfyBackends, ComfyRouter, PoolError, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 
 const gpu0 = PoolSchema.BackendId.make("gpu-0")
 const gpu1 = PoolSchema.BackendId.make("gpu-1")
@@ -341,7 +341,9 @@ describe("ComfyRouter", () => {
           circuitBreaker: Effect.succeedNone,
           circuitKeyFor: (id) => Effect.succeed(`comfy-backend:${id}`),
           resetCircuit: () => Effect.void,
-          preview: () => Effect.succeedNone
+          preview: () => Effect.succeedNone,
+          directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
+          queueGate: () => Effect.succeed(Effect.void)
         })
       )
 
