@@ -260,8 +260,9 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * when the host is down. Provide an `HttpClient` too, to tell a refused token
  * from an unreachable host: after such a failure the client sends the socket's
  * URL and headers to the host as a plain GET through that client, transforms
- * included (at most once every five seconds, following no redirect), and calls
- * fail with `ErrorStatus` 401, or 403 for an `origin` header the host refuses.
+ * included, at most once every five seconds. `fetch` is told not to follow a
+ * redirect, and an answer from any other URL is ignored. Calls then fail with
+ * `ErrorStatus` 401, or 403 for an `origin` header the host refuses.
  * A browser page whose origin the host refuses cannot read that answer, and
  * sees `ComfyUnreachable`, as every caller does without an `HttpClient`.
  *

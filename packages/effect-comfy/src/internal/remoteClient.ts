@@ -71,10 +71,12 @@ const freshAnswer = Effect.fnUntraced(function* (
   return [refused, Option.some({ at: yield* now, refused })] as const
 })
 
-// A WebSocket never follows a redirect, so neither does the request that asks
-// why one failed: `fetch` would otherwise send the token wherever a `Location`
-// points, and report that place's 401 as the host's. A redirect `fetch`
-// returns (status 3xx, or 0 in a browser) is no refusal.
+// A WebSocket never follows a redirect, so `fetch` is told not to follow one
+// for the request that asks why a socket failed: it would otherwise send the
+// token to another path of the host, the client's other headers anywhere, and
+// report that place's 401 as the host's. A redirect `fetch` returns (status
+// 3xx, or 0 in a browser) is no refusal. A client that follows redirects
+// itself still does; `refusedAt` ignores the answer it gets.
 const withoutRedirects = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) =>
     Effect.provideService(effect, FetchHttpClient.RequestInit, {
