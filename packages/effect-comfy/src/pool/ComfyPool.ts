@@ -83,6 +83,15 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id.
  *
+ * A write that runs a prompt (`QueuePrompt`, `Run`, `RunTemplate`) goes to the
+ * first of: the backend `x-comfy-backend` names; under `storage: "local"`, the
+ * backend holding the saved template it runs, then the one backend holding
+ * every file it loads that was uploaded through the pool; else the backend
+ * `ComfyRouter` ranks first. When the router ranks by affinity
+ * (`ComfyRouter.layerConsistentHash`) and the call carries no
+ * `x-comfy-affinity`, a `RunTemplate` is described on one backend first, so it
+ * gets the key its model loaders make, as `Run` gets one from its workflow.
+ *
  * @since 0.0.3
  * @category layers
  */

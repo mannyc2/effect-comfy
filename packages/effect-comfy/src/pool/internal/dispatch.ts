@@ -36,6 +36,7 @@ import { type PoolHooks, runHook } from "../PoolHooks.ts"
 import { RoutingContext, type RoutingMetadata } from "../PoolRouting.ts"
 import type { BackendId, StorageMode } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
+import { extractTemplateAffinity } from "./affinity.ts"
 import { guardStreamOpenMapped } from "./circuit.ts"
 import { makeIndexer } from "./dispatchIndex.ts"
 import {
@@ -62,6 +63,7 @@ import {
   withBackend,
   withGuardedBackend
 } from "./scatter.ts"
+import { fileRefsIn } from "./uploads.ts"
 
 export { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams }
 
@@ -80,6 +82,18 @@ interface WritePlan {
   readonly preserveExistingOwner: boolean
   readonly pinned: boolean
   readonly primaryScope: Scope.Closeable
+}
+
+/** What a write's payload says about where it should go, when no header pins it. */
+interface WriteHints {
+  /** The backend holding a saved template the write runs. */
+  readonly savedOn?: BackendId | undefined
+  /** The workflow it runs, for capability and affinity routing. */
+  readonly workflow?: ApiWorkflow | undefined
+  /** Values that may name files uploaded earlier: under `storage: "local"` the write goes where they are. */
+  readonly inputs?: ReadonlyArray<unknown> | undefined
+  /** Works out an affinity key, asked only when the request has none and the router ranks by one. */
+  readonly affinity?: Effect.Effect<Option.Option<string>> | undefined
 }
 
 /** Singleflight gate per `promptId` while its initial `POST /prompt` is in flight. */
@@ -387,6 +401,52 @@ export const makeHandlers = Effect.fnUntraced(function* (
     return yield* new BackendRequired({ procedure: "RunTemplate", availableBackends: ids })
   })
 
+  // Under `storage: "local"`, the one backend still in the pool that holds
+  // every upload `values` name. Uploads spread over several backends leave
+  // the choice to the router: no backend can run the write as sent.
+  const uploadsOwner = Effect.fnUntraced(function* (
+    values: ReadonlyArray<unknown>
+  ): Effect.fn.Return<Option.Option<BackendId>> {
+    if (options.storage !== "local") {
+      return Option.none()
+    }
+    const located = yield* Effect.forEach(fileRefsIn(values), (ref) => directory.locateArtifact(ref))
+    const owners = yield* Effect.filter(Array.dedupe(Array.getSomes(located)), (id) => backends.has(id))
+    return owners.length === 1 ? Array.head(owners) : Option.none()
+  })
+
+  // The affinity key of the workflow a `RunTemplate` will run, from its
+  // template described on one backend; none in a pool of one, where there is
+  // nothing to choose. Best effort: when the description fails, the backend
+  // that runs the template reports the problem.
+  const describedAffinity = (
+    payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>,
+    ctx: RoutingMetadata
+  ): Effect.Effect<Option.Option<string>> =>
+    Effect.gen(function* () {
+      const ids = yield* backends.ids
+      if (ids.length < 2) {
+        return Option.none<string>()
+      }
+      const description = yield* runPooledRead("DescribeTemplate", ctx, (handle) =>
+        handle.procedures.DescribeTemplate({
+          source: payload.source,
+          settings: payload.settings,
+          uploading: Record.keys(payload.uploads ?? {})
+        })
+      )
+      return extractTemplateAffinity(description, payload.params ?? {})
+    }).pipe(
+      Effect.catch(({ _tag: reason }) =>
+        Effect.as(
+          Effect.logDebug("RunTemplate routes without an affinity key: describing its template failed").pipe(
+            Effect.annotateLogs({ reason })
+          ),
+          Option.none()
+        )
+      )
+    )
+
   const claimTargetedPlan = Effect.fnUntraced(function* (
     targetId: BackendId,
     promptId: PromptId | undefined,
@@ -424,12 +484,13 @@ export const makeHandlers = Effect.fnUntraced(function* (
   // Atomically resolves ranked candidates, checks/reserves `promptId` in
   // `PromptDirectory`, and reserves `candidates[0]`'s `inFlight` slot. Existing
   // `promptId` owners NEVER fail over to a second GPU.
+  // A header's backend comes first, then where the write's data is (a saved
+  // template, then its uploads), and only then the router.
   const claimWritePlan = Effect.fnUntraced(function* (
     procedure: string,
     ctx: RoutingMetadata,
     promptId: PromptId | undefined,
-    fallbackBackend?: BackendId,
-    workflow?: ApiWorkflow
+    hints: WriteHints
   ): Effect.fn.Return<WritePlan, UnknownBackend | NoAvailableBackend, Scope.Scope> {
     const primaryScope = yield* Scope.make()
     yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
@@ -437,11 +498,17 @@ export const makeHandlers = Effect.fnUntraced(function* (
     if (Option.isSome(ctx.backendId)) {
       return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
-    if (fallbackBackend !== undefined) {
-      return yield* claimTargetedPlan(fallbackBackend, promptId, false, primaryScope)
+    const savedOn = Option.fromUndefinedOr(hints.savedOn)
+    const target = Option.isSome(savedOn) ? savedOn : yield* uploadsOwner(hints.inputs ?? [])
+    if (Option.isSome(target)) {
+      return yield* claimTargetedPlan(target.value, promptId, false, primaryScope)
     }
 
-    const req = routingRequestOf(procedure, "write", ctx, workflow)
+    const derived =
+      Option.isNone(ctx.affinityKey) && router.usesAffinity === true && hints.affinity !== undefined
+        ? yield* hints.affinity
+        : Option.none<string>()
+    const req = routingRequestOf(procedure, "write", ctx, hints.workflow, Option.getOrUndefined(derived))
     if (promptId === undefined) {
       const candidates = yield* Scope.provide(
         backends.reserveWithPlan((plan) => plan((all) => router.route(req, all))),
@@ -502,14 +569,13 @@ export const makeHandlers = Effect.fnUntraced(function* (
     procedure: string,
     promptId: PromptId | undefined,
     start: (handle: BackendHandle) => Stream.Stream<RunEvent, E>,
-    fallbackBackend?: BackendId,
-    workflow?: ApiWorkflow
+    hints: WriteHints
   ): Stream.Stream<RunEvent, E | UnknownBackend | NoAvailableBackend, RoutingContext> =>
     Stream.unwrap(
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         const openGate = yield* acquireQueueGate(promptId)
-        const plan = yield* claimWritePlan(procedure, ctx, promptId, fallbackBackend, workflow)
+        const plan = yield* claimWritePlan(procedure, ctx, promptId, hints)
         yield* notifyRoute(procedure, plan.candidates[0], plan.candidates, plan.pinned)
 
         const queued = yield* Ref.make(false)
@@ -713,7 +779,10 @@ export const makeHandlers = Effect.fnUntraced(function* (
         Effect.gen(function* () {
           const ctx = yield* RoutingContext
           const openGate = yield* acquireQueueGate(queueing.promptId)
-          const plan = yield* claimWritePlan("QueuePrompt", ctx, queueing.promptId, undefined, queueing.workflow)
+          const plan = yield* claimWritePlan("QueuePrompt", ctx, queueing.promptId, {
+            workflow: queueing.workflow,
+            inputs: [queueing.workflow]
+          })
           yield* notifyRoute("QueuePrompt", plan.candidates[0], plan.candidates, plan.pinned)
 
           const queued = yield* runEffectWithFailover(
@@ -801,7 +870,10 @@ export const makeHandlers = Effect.fnUntraced(function* (
       ),
 
     Run: (payload: Rpc.Payload<typeof ComfyRpcs.Run>) =>
-      runStream("Run", payload.promptId, (handle) => handle.procedures.Run(payload), undefined, payload.workflow),
+      runStream("Run", payload.promptId, (handle) => handle.procedures.Run(payload), {
+        workflow: payload.workflow,
+        inputs: [payload.workflow]
+      }),
 
     WatchPrompt: (payload: Rpc.Payload<typeof ComfyRpcs.WatchPrompt>) =>
       Stream.unwrap(
@@ -1085,15 +1157,19 @@ export const makeHandlers = Effect.fnUntraced(function* (
       Stream.unwrap(
         Effect.gen(function* () {
           const ctx = yield* RoutingContext
-          const fallback = TemplateSource.guards.Saved(payload.source)
+          const savedOn = TemplateSource.guards.Saved(payload.source)
             ? yield* resolveSavedTemplateFallback(ctx)
             : undefined
-          return runStream(
-            "RunTemplate",
-            payload.promptId,
-            (handle) => handle.procedures.RunTemplate(payload),
-            fallback
-          )
+          return runStream("RunTemplate", payload.promptId, (handle) => handle.procedures.RunTemplate(payload), {
+            savedOn,
+            // An inline workflow and the params may name files uploaded earlier;
+            // `uploads` are sent with the run to whichever backend it goes to.
+            inputs: [
+              payload.params,
+              TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined
+            ],
+            affinity: describedAffinity(payload, ctx)
+          })
         })
       ),
 

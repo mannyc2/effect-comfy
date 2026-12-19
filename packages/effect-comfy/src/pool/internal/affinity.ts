@@ -4,9 +4,12 @@
  *   (for capability-aware routing across heterogeneous custom-node fleets).
  * - `extractWorkflowAffinity`: deterministic model/checkpoint affinity key from
  *   standard ComfyUI model-loader nodes (for VRAM-warm `HashRing` routing).
+ * - `extractTemplateAffinity`: the same key for a template run with params,
+ *   read from the template's description.
  */
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
 import { ApiNode, type ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
+import type * as Template from "../../workflow/Template.ts"
 
 const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
 
@@ -36,29 +39,57 @@ export const extractNodeClasses = (workflow: ApiWorkflow): ReadonlyArray<string>
   return Array.sort(Array.dedupe(classes), String.Order)
 }
 
+// One model loader input's literal value as a part of an affinity key, or none
+// for any other input or a value that is not a file name.
+const loaderPart = (classType: string, input: string, value: unknown): Option.Option<string> =>
+  Option.flatMap(Record.get(MODEL_LOADER_KEYS, classType), (keys) =>
+    Array.contains(keys, input) && Predicate.isString(value) && !String.isEmpty(value)
+      ? Option.some(`${classType}:${input}=${value}`)
+      : Option.none()
+  )
+
+const affinityOf = (parts: ReadonlyArray<string>): Option.Option<string> => {
+  const unique = Array.sort(Array.dedupe(parts), String.Order)
+  return Array.isReadonlyArrayNonEmpty(unique) ? Option.some(Array.join(unique, "|")) : Option.none()
+}
+
 /**
  * Extracts a deterministic, node-ID-independent affinity key from model loader
  * inputs in `workflow` (e.g. `CheckpointLoaderSimple:ckpt_name=sd_xl_base_1.0.safetensors`),
  * or `Option.none()` when no known model loader has a literal string input.
  */
-export const extractWorkflowAffinity = (workflow: ApiWorkflow): Option.Option<string> => {
-  const parts: Array<string> = []
-  for (const raw of Record.values(workflow)) {
-    const node = decodeApiNode(raw)
-    if (Option.isNone(node)) {
-      continue
-    }
-    const keys = Record.get(MODEL_LOADER_KEYS, node.value.class_type)
-    if (Option.isNone(keys)) {
-      continue
-    }
-    for (const key of keys.value) {
-      const value = Record.get(node.value.inputs, key)
-      if (Option.isSome(value) && Predicate.isString(value.value) && !String.isEmpty(value.value)) {
-        parts.push(`${node.value.class_type}:${key}=${value.value}`)
-      }
-    }
-  }
-  const unique = Array.sort(Array.dedupe(parts), String.Order)
-  return Array.isReadonlyArrayNonEmpty(unique) ? Option.some(Array.join(unique, "|")) : Option.none()
-}
+export const extractWorkflowAffinity = (workflow: ApiWorkflow): Option.Option<string> =>
+  affinityOf(
+    Array.flatMap(Record.values(workflow), (raw) =>
+      Option.match(decodeApiNode(raw), {
+        onNone: () => [],
+        onSome: (node) =>
+          Array.getSomes(
+            Array.map(Record.toEntries(node.inputs), ([input, value]) => loaderPart(node.class_type, input, value))
+          )
+      })
+    )
+  )
+
+/**
+ * The key `extractWorkflowAffinity` gives the workflow a template runs with
+ * `params`, from the template's description: each model loader input takes
+ * the value `params` gives one of its names (its address, or a name from its
+ * title or settings), else the template's own value.
+ */
+export const extractTemplateAffinity = (
+  description: Template.Description,
+  params: Readonly<Record<string, unknown>>
+): Option.Option<string> =>
+  affinityOf(
+    Array.getSomes(
+      Array.map(description.parameters, (parameter) => {
+        const given = Array.findFirst([parameter.address, ...parameter.names], (name) => Record.get(params, name))
+        return loaderPart(
+          parameter.classType,
+          parameter.input,
+          Option.getOrElse(given, () => parameter.value)
+        )
+      })
+    )
+  )

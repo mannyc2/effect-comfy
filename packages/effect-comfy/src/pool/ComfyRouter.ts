@@ -142,6 +142,14 @@ export class ComfyRouter extends Context.Service<
       request: RoutingRequest,
       candidates: ReadonlyArray<BackendSnapshot>
     ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
+    /**
+     * Whether `route` ranks by `request.affinityKey`. When it does, a pooled
+     * `RunTemplate` that carries no `x-comfy-affinity` first describes its
+     * template on one backend, to give the key its model loaders make, as
+     * `Run` gets from its workflow. Default: `false`, so a router that ignores
+     * the key costs no extra call.
+     */
+    readonly usesAffinity?: boolean | undefined
   }
 >()("effect-comfy/pool/ComfyRouter") {}
 
@@ -549,6 +557,7 @@ export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Laye
         )
 
       return ComfyRouter.of({
+        usesAffinity: true,
         route: (request, candidates) =>
           Effect.flatMap(filterEligible(request, candidates), (eligible) => {
             const key = resolveAffinityKey(request, extractKey)
@@ -586,6 +595,7 @@ export const layerCapabilityFilter = <E = never, R = never>(
       const backends = yield* ComfyBackends
       const inner = yield* ComfyRouter
       return ComfyRouter.of({
+        usesAffinity: inner.usesAffinity,
         route: (request, candidates) =>
           Effect.gen(function* () {
             const required =

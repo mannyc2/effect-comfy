@@ -12,7 +12,7 @@ import {
   PoolSchema,
   PromptDirectory
 } from "../../src/pool/index.ts"
-import { FakeComfy } from "../../src/testing/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
@@ -120,6 +120,182 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
       const afterDrain = yield* comfy("QueuePrompt", { workflow })
       const secondOwner = yield* directory.get(afterDrain.promptId)
       assert.isTrue(Option.exists(secondOwner, (entry) => entry.backendId === gpu1))
+    }).pipe(Effect.scoped)
+  )
+})
+
+// Ranks the backends in `order(procedure)`'s order and records every request.
+const orderedRouter = (
+  order: (procedure: string) => ReadonlyArray<PoolSchema.BackendId>,
+  seen: Array<ComfyRouter.RoutingRequest>,
+  usesAffinity = false
+) =>
+  Layer.succeed(
+    ComfyRouter.ComfyRouter,
+    ComfyRouter.ComfyRouter.of({
+      usesAffinity,
+      route: (request, candidates) =>
+        Effect.sync(() => {
+          seen.push(request)
+        }).pipe(
+          Effect.andThen(ComfyRouter.filterEligible(request, candidates)),
+          Effect.map((eligible) => {
+            const ids = Array.map(eligible, (snapshot) => snapshot.id)
+            const ranked = Array.filter(order(request.procedure), (id) => Array.contains(ids, id))
+            return Array.isReadonlyArrayNonEmpty(ranked) ? ranked : ids
+          })
+        )
+    })
+  )
+
+const twoBackendPool = (router: Layer.Layer<ComfyRouter.ComfyRouter>, options?: ComfyPool.Options) =>
+  Effect.gen(function* () {
+    const a = yield* makeFakeBackend
+    const b = yield* makeFakeBackend
+    const backends = ComfyBackends.layer(
+      {
+        "gpu-0": { connection: { baseUrl: a.connection.baseUrl } },
+        "gpu-1": { connection: { baseUrl: b.connection.baseUrl } }
+      },
+      { healthCheckInterval: false }
+    )
+    const ctx = yield* Layer.build(
+      ComfyPool.layerClient(options).pipe(
+        Layer.provideMerge(Layer.mergeAll(backends, PromptDirectory.layerMemory(), router))
+      )
+    )
+    return {
+      pool: Context.get(ctx, ComfyPool.PoolClient),
+      directory: Context.get(ctx, PromptDirectory.PromptDirectory)
+    }
+  })
+
+const ownerOf = (directory: PromptDirectory.PromptDirectory["Service"], events: ReadonlyArray<ComfySchema.RunEvent>) =>
+  Effect.gen(function* () {
+    const queued = Array.findFirst(events, (event) => ComfySchema.RunEvent.guards.Queued(event))
+    assert.isTrue(Option.isSome(queued))
+    if (Option.isNone(queued)) {
+      return Option.none<PoolSchema.BackendId>()
+    }
+    return Option.map(yield* directory.get(queued.value.promptId), (entry) => entry.backendId)
+  })
+
+const photo = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+
+// Loads `image` and saves it, as an img2img run starts.
+const loading = (image: string) => ({
+  ...Samples.upscale,
+  "1": { class_type: "LoadImage", inputs: { image }, _meta: { title: "Photo" } }
+})
+
+const routed = (seen: ReadonlyArray<ComfyRouter.RoutingRequest>, procedure: string) =>
+  Array.filter(seen, (request) => request.procedure === procedure)
+
+// Uploads prefer gpu-0, everything else gpu-1, so only the upload's location
+// can bring a run to gpu-0.
+const uploadsFirstOnGpu0 = (procedure: string) => (procedure === "UploadImage" ? [gpu0, gpu1] : [gpu1, gpu0])
+
+layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run needs", (it) => {
+  it.effect("sends a run to the backend holding the files it loads", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { directory, pool } = yield* twoBackendPool(
+        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), seen)
+      )
+      const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" })
+      const image = uploaded.filename
+      const nested = yield* pool("UploadImage", { image: photo, filename: "photo.png", subfolder: "pets" })
+
+      const events = yield* Stream.runCollect(pool("Run", { workflow: loading(`pets/${nested.filename}`) }))
+      assert.deepStrictEqual(yield* ownerOf(directory, events), Option.some(gpu0))
+
+      const queued = yield* pool("QueuePrompt", { workflow: loading(image) })
+      const owner = yield* directory.get(queued.promptId)
+      assert.isTrue(Option.exists(owner, (entry) => entry.backendId === gpu0))
+
+      const templated = yield* Stream.runCollect(
+        pool("RunTemplate", {
+          source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.upscale }),
+          params: { "Photo.image": image }
+        })
+      )
+      assert.deepStrictEqual(yield* ownerOf(directory, templated), Option.some(gpu0))
+
+      // gpu-1 would refuse the template: only gpu-0 offers the upload as a
+      // choice. The router was asked only where to put the uploads.
+      assert.deepStrictEqual(
+        Array.map(seen, (request) => request.procedure),
+        ["UploadImage", "UploadImage"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves a run to the router when its uploads are on several backends, or storage is shared", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { directory, pool } = yield* twoBackendPool(
+        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), seen)
+      )
+      const first = yield* pool("UploadImage", { image: photo, filename: "a.png" }).pipe(
+        PoolRouting.withBackend("gpu-0")
+      )
+      const second = yield* pool("UploadImage", { image: photo, filename: "b.png" }).pipe(
+        PoolRouting.withBackend("gpu-1")
+      )
+      const both = { ...loading(first.filename), "5": { class_type: "LoadImage", inputs: { image: second.filename } } }
+      const queued = yield* pool("QueuePrompt", { workflow: both })
+      const owner = yield* directory.get(queued.promptId)
+      assert.isTrue(Option.exists(owner, (entry) => entry.backendId === gpu1))
+      assert.lengthOf(routed(seen, "QueuePrompt"), 1)
+
+      const sharedSeen: Array<ComfyRouter.RoutingRequest> = []
+      const shared = yield* twoBackendPool(
+        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), sharedSeen),
+        { storage: "shared" }
+      )
+      const uploaded = yield* shared.pool("UploadImage", { image: photo, filename: "photo.png" })
+      const sharedQueued = yield* shared.pool("QueuePrompt", { workflow: loading(uploaded.filename) })
+      const sharedOwner = yield* shared.directory.get(sharedQueued.promptId)
+      assert.isTrue(Option.exists(sharedOwner, (entry) => entry.backendId === gpu1))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("routes a template by the models it loads when the router ranks by affinity", () =>
+    Effect.gen(function* () {
+      const sdxl = "sd_xl_base_1.0.safetensors"
+      const run = {
+        source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }),
+        params: { "Load Checkpoint.ckpt_name": sdxl }
+      }
+
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], seen, true))
+      const events = yield* Stream.runCollect(pool("RunTemplate", run))
+      assert.isTrue(Array.some(events, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
+      assert.lengthOf(routed(seen, "DescribeTemplate"), 1)
+      assert.deepStrictEqual(
+        Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
+        [`CheckpointLoaderSimple:ckpt_name=${sdxl}`]
+      )
+
+      // A caller's own key wins, and saves the description.
+      seen.length = 0
+      yield* Stream.runDrain(pool("RunTemplate", run).pipe(PoolRouting.withAffinity("mine")))
+      assert.lengthOf(routed(seen, "DescribeTemplate"), 0)
+      assert.deepStrictEqual(
+        Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
+        ["mine"]
+      )
+
+      // A router that ignores the key costs no description.
+      const plainSeen: Array<ComfyRouter.RoutingRequest> = []
+      const plain = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], plainSeen))
+      yield* Stream.runDrain(plain.pool("RunTemplate", run))
+      assert.lengthOf(routed(plainSeen, "DescribeTemplate"), 0)
+      assert.deepStrictEqual(
+        Array.map(routed(plainSeen, "RunTemplate"), (request) => request.affinityKey),
+        [undefined]
+      )
     }).pipe(Effect.scoped)
   )
 })
