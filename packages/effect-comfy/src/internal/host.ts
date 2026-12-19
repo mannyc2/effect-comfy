@@ -6,6 +6,8 @@ import {
   Array,
   ByteSize,
   Cause,
+  Clock,
+  Duration,
   Effect,
   Formatter,
   Layer,
@@ -16,11 +18,14 @@ import {
   Result,
   Schema,
   type Scope,
-  String
+  Stream,
+  String,
+  SynchronizedRef
 } from "effect"
 import {
   Cookies,
   Headers,
+  HttpClient,
   HttpIncomingMessage,
   HttpRouter,
   HttpServerError,
@@ -713,19 +718,99 @@ export interface ReadinessCounts {
   readonly total: number
 }
 
+// How long `layerConnectionHealth` waits for ComfyUI to answer, and how long
+// one answer stands for every `/readyz` after it.
+const readinessTimeout = Duration.seconds(2)
+const readinessTtl = Duration.seconds(5)
+
+// A reading of the monotonic clock, so a change of the wall clock changes no age.
+const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
+
+interface ReadinessCheck {
+  readonly at: Duration.Duration
+  readonly counts: ReadinessCounts
+}
+
+// The last check while it stands, or a new one.
+const freshReadiness = Effect.fnUntraced(function* (
+  check: Effect.Effect<ReadinessCounts>,
+  last: Option.Option<ReadinessCheck>
+) {
+  const started = yield* now
+  if (Option.isSome(last) && Duration.isLessThan(Duration.subtract(started, last.value.at), readinessTtl)) {
+    return [last.value.counts, last] as const
+  }
+  const counts = yield* check
+  return [counts, Option.some({ at: yield* now, counts })] as const
+})
+
 /**
- * Mounts unauthenticated `GET /healthz` (process liveness) and `GET /readyz`
- * (at least one backend eligible to accept work, else 503 RFC 9457
+ * `layerHealthEndpoints` for `ComfyHost`, whose `/readyz` reports the ComfyUI
+ * behind `connection` ready when it answered `GET /system_stats` with a success within two
+ * seconds, and the connection's WebSocket has not given up. One check stands
+ * for five seconds, and checks run one at a time, so `/readyz` polling does
+ * not reach ComfyUI more often.
+ *
+ * A WebSocket that gave up while ComfyUI answers again is opened again, as
+ * the next call through the host would: once the host reads as not ready, a
+ * load balancer sends it no calls, and nothing else would.
+ */
+export const layerConnectionHealth = (
+  connection: ComfyConnection.ComfyConnection["Service"]
+): Layer.Layer<never, never, HttpRouter.HttpRouter> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope
+      const http = HttpClient.filterStatusOk(connection.http)
+      const answers = http.get("/system_stats").pipe(
+        Effect.flatMap((response) => response.arrayBuffer),
+        Effect.as(true),
+        Effect.catchTag("HttpClientError", () =>
+          Effect.as(Effect.logDebug("ComfyUI did not answer the readiness check"), false)
+        ),
+        Effect.timeoutOrElse({ duration: readinessTimeout, orElse: () => Effect.succeed(false) })
+      )
+      const reopen = Effect.scoped(connection.events).pipe(
+        Effect.catchTag("ComfyRequestError", () =>
+          Effect.logDebug("Could not reopen ComfyUI's WebSocket after it gave up")
+        )
+      )
+      const check = Effect.gen(function* () {
+        const reachable = yield* answers
+        const gaveUp = Option.exists(yield* Stream.runHead(connection.state), (state) =>
+          ComfyConnection.ConnectionState.guards.GaveUp(state)
+        )
+        if (reachable && gaveUp) {
+          yield* Effect.forkIn(reopen, scope)
+        }
+        return { ready: reachable && !gaveUp ? 1 : 0, total: 1 }
+      })
+      const last = yield* SynchronizedRef.make(Option.none<ReadinessCheck>())
+      return layerHealthEndpoints(
+        SynchronizedRef.modifyEffect(last, (previous) => freshReadiness(check, previous)),
+        Effect.succeed(1)
+      )
+    })
+  )
+
+/**
+ * Mounts unauthenticated `GET /healthz` (process liveness, with the number of
+ * backends from `backends`) and `GET /readyz` (at least one backend ready to
+ * accept work, as `readiness` counts it, else 503 RFC 9457
  * `application/problem+json`), emitting only opaque aggregate counts with
  * `Cache-Control: no-store`.
+ *
+ * `/healthz` does not run `readiness`: a liveness probe that waited on a
+ * ComfyUI that hangs would time out and get a healthy host restarted.
  */
 export const layerHealthEndpoints = (
-  readiness: Effect.Effect<ReadinessCounts>
+  readiness: Effect.Effect<ReadinessCounts>,
+  backends: Effect.Effect<number> = Effect.map(readiness, ({ total }) => total)
 ): Layer.Layer<never, never, HttpRouter.HttpRouter> => {
   const healthz = HttpRouter.add(
     "GET",
     "/healthz",
-    Effect.map(readiness, ({ total }) =>
+    Effect.map(backends, (total) =>
       HttpServerResponse.jsonUnsafe(
         { status: "ok", backends: total },
         { status: HttpStatus.fromLiteral("OK"), headers: noStore }

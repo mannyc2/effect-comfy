@@ -452,7 +452,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `maxBodySize`. It optionally mounts a `sessionPath` login/logout route, and serves
   auth-gated `GET /images/:filename` (proxying `/view` with `res`/`channel`) and
   `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
-  bearer token or the session cookie.
+  bearer token or the session cookie. With `healthEndpoints: true`, `/readyz` reports whether
+  ComfyUI answered `GET /system_stats` (checked at most every five seconds) and its WebSocket has
+  not given up.
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.

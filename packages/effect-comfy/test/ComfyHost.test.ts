@@ -1,9 +1,24 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, expectTypeOf, layer } from "@effect/vitest"
-import { Array, Bytes, Cause, Context, Effect, Exit, Formatter, Layer, Option, Redacted, Stream, String } from "effect"
+import {
+  Array,
+  Bytes,
+  Cause,
+  Context,
+  Effect,
+  Exit,
+  Formatter,
+  Layer,
+  Option,
+  Redacted,
+  Ref,
+  Stream,
+  String
+} from "effect"
 import { Cookies, Headers, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import { RpcClient, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
+import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode, hostThrough } from "./FakeComfyNode.ts"
@@ -40,6 +55,13 @@ const sessionCookie = (origin: string, token: Redacted.Redacted) =>
     assert.notInclude(cookie, Redacted.value(token))
     return cookie
   })
+
+// The http origin of the host in `context`.
+const httpOriginOf = (context: Context.Context<never>) =>
+  Effect.map(
+    FakeComfy.hostUrl.pipe(Effect.provide(context)),
+    (url) => new URL(String.replace(/^ws/, "http")(url)).origin
+  )
 
 // `n` KiB of text.
 const kib = (n: number) => String.repeat("a", n * 1024)
@@ -497,6 +519,42 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const unreadyBase = new URL(String.replace(/^ws/, "http")(unreadyWsUrl)).origin
       const unready = yield* http.get(`${unreadyBase}/readyz`)
       assert.strictEqual(unready.status, 503)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reports /readyz from whether ComfyUI answers, checking it at most once every five seconds", () =>
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient
+      const connection = yield* ComfyConnection.ComfyConnection
+
+      // A ComfyUI nothing listens for: the host is alive, but not ready.
+      const unreachable = yield* Layer.build(
+        hostThrough(ComfyConnection.layer({ baseUrl: new URL("http://127.0.0.1:1") }), { healthEndpoints: true })
+      )
+      const unreachableBase = yield* httpOriginOf(unreachable)
+      assert.strictEqual((yield* http.get(`${unreachableBase}/healthz`)).status, 200)
+      const unready = yield* http.get(`${unreachableBase}/readyz`)
+      assert.strictEqual(unready.status, 503)
+      assert.strictEqual(unready.headers["content-type"], "application/problem+json")
+
+      // One check stands for five seconds.
+      const probes = yield* Ref.make(0)
+      const counted = {
+        ...connection,
+        http: HttpClient.tapRequest(connection.http, () => Ref.update(probes, (n) => n + 1))
+      }
+      const reachable = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, counted), { healthEndpoints: true })
+      )
+      const reachableBase = yield* httpOriginOf(reachable)
+      for (let i = 0; i < 3; i++) {
+        assert.strictEqual((yield* http.get(`${reachableBase}/readyz`)).status, 200)
+      }
+      assert.strictEqual((yield* http.get(`${reachableBase}/healthz`)).status, 200)
+      assert.strictEqual(yield* Ref.get(probes), 1)
+      yield* TestClock.adjust("5 seconds")
+      assert.strictEqual((yield* http.get(`${reachableBase}/readyz`)).status, 200)
+      assert.strictEqual(yield* Ref.get(probes), 2)
     }).pipe(Effect.scoped)
   )
 

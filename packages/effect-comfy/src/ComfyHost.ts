@@ -57,7 +57,7 @@
  *
  * @since 0.0.0
  */
-import { type ByteSize, Effect, Layer, Option, type Redacted, Result, Stream } from "effect"
+import { type ByteSize, Effect, Layer, Option, type Redacted, Result } from "effect"
 import { HttpRouter } from "effect/http"
 import type { RpcSerialization } from "effect/rpc"
 import * as ComfyConnection from "./ComfyConnection.ts"
@@ -199,8 +199,12 @@ export interface Options {
   readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> | undefined
   /**
    * Mounts unauthenticated `GET /healthz` and `GET /readyz` operational
-   * endpoints emitting only opaque aggregate counts (never opening the
-   * WebSocket or leaking ComfyUI's URL). Defaults to `false`.
+   * endpoints emitting only opaque aggregate counts (never leaking ComfyUI's
+   * URL). `/healthz` answers while the host runs. `/readyz` answers 200 when
+   * ComfyUI answered `GET /system_stats` within 2 seconds and the
+   * connection's WebSocket has not given up, and 503 otherwise; one check
+   * stands for 5 seconds. A WebSocket that gave up is opened again once
+   * ComfyUI answers. Defaults to `false`.
    *
    * @since 0.0.3
    */
@@ -264,17 +268,7 @@ export const layer = (
         previews.get(promptId)
       )
 
-      const health =
-        options.healthEndpoints === true
-          ? HostCommon.layerHealthEndpoints(
-              Effect.map(Stream.runHead(connection.state), (state) => ({
-                ready: Option.exists(state, (current) => ComfyConnection.ConnectionState.guards.GaveUp(current))
-                  ? 0
-                  : 1,
-                total: 1
-              }))
-            )
-          : Layer.empty
+      const health = options.healthEndpoints === true ? HostCommon.layerConnectionHealth(connection) : Layer.empty
 
       return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer)
     })
