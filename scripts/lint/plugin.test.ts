@@ -524,10 +524,11 @@ tester.run("data-first", plugin.rules["data-first"], {
       output: strings + 'String.includes(\n  s // haystack\n, \n  "x" // needle\n)',
       errors: [{ message: calledDataLast("String.includes") }]
     },
+    // Type arguments of the data-last form are not the data-first form's.
     {
-      code: strings + "Array.map<number, number>((n) => n + 1)(numbers)",
-      output: strings + "Array.map<number, number>(numbers, (n) => n + 1)",
-      errors: [{ message: calledDataLast("Array.map") }],
+      code: strings + "Effect.map<number, string>((n) => `${n}`)(effect)",
+      output: null,
+      errors: [{ message: calledDataLast("Effect.map") }],
       filename: typescript
     },
     // Moved in front, data that does something would run before arguments
@@ -547,6 +548,26 @@ tester.run("data-first", plugin.rules["data-first"], {
       output: null,
       errors: [{ message: calledDataLast("String.includes") }]
     },
+    // Data that does something, in each way an expression can, moved in front
+    // of an argument it could change, a name declared nowhere.
+    ...Array.map(
+      [
+        "String.includes(name)(f())",
+        "String.includes(name)(new Text())",
+        "function* run() { String.includes(name)(yield needle) }",
+        "async function run() { String.includes(name)(await needle) }",
+        "String.includes(name)(found = needle)",
+        "String.includes(name)(count++)",
+        "String.includes(name)(tag`needle`)",
+        'String.includes(name)(import("./needle.ts"))',
+        "String.includes(name)(delete box.needle)"
+      ],
+      (code) => ({
+        code: strings + code,
+        output: null,
+        errors: [{ message: calledDataLast("String.includes") }]
+      })
+    ),
     // One side does something, and the other could give something else after
     // it: a `let`, a parameter assigned again, a member, a name declared nowhere.
     ...Array.map(

@@ -1077,16 +1077,19 @@ const dataFirst = {
     /**
      * `F(args)(data)` written `F(data, args)`, from the text between each
      * call's own parentheses, so that an argument in parentheses or a comment
-     * stays whole. None when the call has type arguments of its own, or a
-     * comment between the two calls, which would have nowhere to go.
+     * stays whole. None when either call has type arguments: those of the
+     * data-last form (`Effect.map<A, B>(f)`) are not the data-first form's,
+     * and those of the call of what it gives back have no place there. None
+     * too with a comment between the two calls, which would have nowhere to go.
      */
     const rewritten = (call: Node, curried: Node): Option.Option<string> => {
-      const callee = curried.typeArguments ?? curried.callee
+      const callee = curried.callee
       const openArgs = callee === undefined ? null : code.getTokenAfter(callee, { filter: (token) => isOpen(token) })
       const closeArgs = code.getLastToken(curried)
       const openData = code.getTokenAfter(curried, { filter: (token) => isOpen(token) })
       const closeData = code.getLastToken(call)
       if (
+        Predicate.isNotNullish(curried.typeArguments) ||
         Predicate.isNotNullish(call.typeArguments) ||
         openArgs === null ||
         closeArgs === null ||
