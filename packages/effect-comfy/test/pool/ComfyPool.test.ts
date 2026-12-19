@@ -508,6 +508,24 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
+  it.effect("asks the router about the backend holding a re-sent prompt's files when its first backend left", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { directory, pool } = yield* twoBackendPool(
+        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), seen)
+      )
+      const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" })
+      const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000013")
+      // The directory remembers a backend this pool no longer has.
+      yield* directory.set(promptId, { backendId: PoolSchema.BackendId.make("gpu-9"), uncertain: false })
+
+      const refused = yield* Effect.flip(
+        pool("QueuePrompt", { workflow: loading(uploaded.filename), promptId }).pipe(PoolRouting.withTags(["sdxl"]))
+      )
+      assert.instanceOf(refused, PoolError.NoAvailableBackend)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("stops asking the backends for a mask's original once one has it", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []

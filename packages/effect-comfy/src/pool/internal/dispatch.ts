@@ -441,9 +441,11 @@ export const makeHandlers = (
     if (Option.isSome(ctx.backendId)) {
       return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
-    // A prompt id the pool already placed goes back to its backend, so it
-    // needs neither the router's word nor a key.
-    const placed = promptId === undefined ? false : Option.isSome(yield* directory.get(promptId))
+    // A prompt id the pool already placed, on a backend still in the pool,
+    // goes back there, so it needs neither the router's word nor a key. One
+    // whose backend left is placed anew.
+    const owner = promptId === undefined ? Option.none() : yield* directory.get(promptId)
+    const placed = Option.isSome(owner) && (yield* backends.has(owner.value.backendId))
     const savedOn = Option.fromUndefinedOr(hints.savedOn)
     const target = Option.isSome(savedOn) ? savedOn : yield* uploadsOwner(hints.files ?? {})
     if (Option.isSome(target)) {
