@@ -11,6 +11,7 @@
  */
 import { NodeRuntime, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { ComfyClient } from "effect-comfy"
 
 /** A short report on the server: version, devices, models and queue. */
@@ -49,14 +50,16 @@ export const program = report.pipe(
 // `ComfyClient.layerRemote` connects to the host's WebSocket, sends the token
 // on the handshake (which needs Node's or Bun's WebSocket: a browser's cannot
 // send headers), and reconnects if the connection drops. While it cannot
-// reach the host, calls fail at once with `ComfyUnreachable`.
+// reach the host, calls fail at once with `ComfyUnreachable`. The host refuses
+// a wrong token before the socket opens, which a WebSocket does not report;
+// the `HttpClient` lets the client ask the host why, and fail with the 401.
 const ComfyRemote = Layer.unwrap(
   Effect.gen(function* () {
     const token = yield* Config.Redacted("COMFY_HOST_TOKEN")
     const url = yield* Config.String("COMFY_HOST_URL").pipe(Config.withDefault("ws://127.0.0.1:8189/rpc"))
     return ComfyClient.layerRemote({ url, token })
   })
-).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
+).pipe(Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor]))
 
 if (import.meta.main) {
   program.pipe(Effect.provide(ComfyRemote), NodeRuntime.runMain)

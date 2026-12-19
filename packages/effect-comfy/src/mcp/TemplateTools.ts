@@ -302,7 +302,10 @@ export const layer = <RH = never>(
     /**
      * Headers sent with every call, the `DescribeTemplate` calls that build
      * the layer included. By default, the `authorization` header of the MCP
-     * request, when it came over HTTP.
+     * request, when it came over HTTP. A `ComfyHost` or `MultiHost` reads its
+     * token from the `ComfyClient`'s connection, not from these: a WebSocket
+     * without it is refused, and over HTTP a call without it in the request's
+     * own headers may send at most 64 KiB.
      */
     readonly headers?: Effect.Effect<Headers.Input, never, RH> | undefined
     /**
@@ -337,8 +340,8 @@ export const layer = <RH = never>(
           ? requestHeaders
           : Effect.updateContext(options.headers, (current) => Context.merge(headersContext, current))
       const includeImages = options?.includeImages ?? true
-      // Describing a template is a call too: a host that checks a token on
-      // each call refuses it without the headers.
+      // Describing a template is a call too: RPC middleware that checks a
+      // token on each call refuses it without the headers.
       const describing = yield* headers
       const described = yield* Effect.forEach(
         templates,

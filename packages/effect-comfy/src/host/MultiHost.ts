@@ -19,20 +19,19 @@
  *   layers from `effect-comfy/pool` and `effect-comfy`.
  * - **Zero backend leakage:** internal URLs, hostnames, ports, error bodies
  *   (`KeepErrorBodies = false`), and Python tracebacks (`KeepTracebacks = false`)
- *   never leave the host. Unauthenticated callers always fail with
- *   `Unauthorized` before rate limiting or backend validation runs.
+ *   never leave the host. Unauthenticated callers are refused before rate
+ *   limiting or backend validation runs: a WebSocket upgrade with 401, never
+ *   opened, and an HTTP call with `Unauthorized` (or 401, past 64 KiB).
  *
  * @since 0.0.3
  */
 import { Array, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
-import { Digest } from "effect/crypto"
 import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { CircuitBreaker } from "effect/persistence"
 import type * as ComfyHost from "../ComfyHost.ts"
 import * as HostCommon from "../internal/host.ts"
 import * as ComfyHttp from "../internal/http.ts"
 import { secureRandom } from "../internal/random.ts"
-import { makeVerifier } from "../internal/tokenAuth.ts"
 import type { ComfyBackends } from "../pool/ComfyBackends.ts"
 import { PooledRpcs } from "../pool/ComfyPool.ts"
 import { makeHandlers } from "../pool/internal/dispatch.ts"
@@ -175,10 +174,16 @@ const serveBackendImage = (
  * `MultiHost.layer`, `ClusterClient.layerControl`) sends a prompt id to one
  * backend, once, whichever of them sends it.
  *
- * Uses the `CircuitBreaker` attached when `ComfyBackends` was built. Dies with
+ * Uses only the `CircuitBreaker` attached when `ComfyBackends` was built
+ * (`ComfyBackends.layerCircuitBreaker()`); one provided to this layer alone,
+ * such as an app's own for its other calls, is ignored. Dies with
  * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
- * backend id, or with `IllegalArgumentError` when `token` (or
- * `cluster.adminToken`) is invalid.
+ * backend id, or `allowedOrigins`, `cookieName` or `maxBodySize` is invalid,
+ * and with `IllegalArgumentError` when `token` (or `cluster.adminToken`) is.
+ *
+ * `cluster.adminToken` is accepted wherever `token` is: `/rpc`, the pinned
+ * routes, `/images`, `/previews` and `POST sessionPath`, as a bearer token
+ * or as the session cookie its login sets.
  *
  * @since 0.0.3
  * @category layers
@@ -186,7 +191,9 @@ const serveBackendImage = (
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const setup = yield* HostCommon.prepareHostSetup(options)
+      const clusterEnabled = options.cluster !== false
+      const adminToken = Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined
+      const setup = yield* HostCommon.prepareHostSetup(options, adminToken)
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
 
@@ -197,58 +204,30 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         breaker,
         hooks
       })
-      const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(
-        Layer.provide(HostCommon.handlerSafetyLayers)
-      )
-
-      const clusterEnabled = options.cluster !== false
-      const adminTokenOption = Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined
-      const adminVerifier = adminTokenOption !== undefined ? yield* makeVerifier(adminTokenOption) : undefined
-      const checkAdminRpc =
-        adminVerifier === undefined
-          ? setup.checkUserRpc
-          : setup.cookieAuth
-            ? (headers: Headers.Headers) => adminVerifier.checkBearerOrCookie(headers, setup.cookieName)
-            : adminVerifier.checkBearer
-      // Allow a separate adminToken on read-only /rpc procedures too so one
-      // admin token can drive ClusterControl and `comfy backends`.
-      const rpcBearerToken =
-        clusterEnabled && adminVerifier !== undefined
-          ? HostCommon.bearerTokenLayer((headers) =>
-              Effect.flatMap(setup.checkUserRpc(headers), (ok) => (ok ? Effect.succeed(true) : checkAdminRpc(headers)))
-            )
-          : setup.bearerToken
+      const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(Layer.provide(setup.handlerSafety))
 
       const baseRpcLayers = Layer.mergeAll(
         handlersLayer,
         PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id) }),
         setup.rateLimit,
         RpcGuards.layerHideDefects,
-        rpcBearerToken,
+        setup.bearerToken,
         setup.serialization
       )
 
       const rpc = clusterEnabled
-        ? HostCommon.rpcRoute({
-            group: MultiHostClusterRpcs,
-            path: options.path ?? "/rpc",
-            protocol: setup.protocol,
-            allowedOrigins: setup.allowedOrigins
-          }).pipe(
-            Layer.provide([
-              baseRpcLayers,
-              ClusterRpcs.HostAllClusterRpcs.toLayer(
-                ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker))
-              ).pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
-              adminBearerTokenLayer(checkAdminRpc)
-            ])
-          )
-        : HostCommon.rpcRoute({
-            group: MultiHostRpcs,
-            path: options.path ?? "/rpc",
-            protocol: setup.protocol,
-            allowedOrigins: setup.allowedOrigins
-          }).pipe(Layer.provide(baseRpcLayers))
+        ? setup
+            .rpc(MultiHostClusterRpcs, options.path ?? "/rpc")
+            .pipe(
+              Layer.provide([
+                baseRpcLayers,
+                ClusterRpcs.HostAllClusterRpcs.toLayer(
+                  ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker))
+                ).pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
+                adminBearerTokenLayer(setup.checkAdminRpc)
+              ])
+            )
+        : setup.rpc(MultiHostRpcs, options.path ?? "/rpc").pipe(Layer.provide(baseRpcLayers))
 
       const images = HttpRouter.add(
         "GET",
@@ -318,15 +297,9 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
               }))
             )
 
-      const session = setup.sessionLayer(
-        adminTokenOption !== undefined && adminVerifier !== undefined
-          ? [{ token: adminTokenOption, checkBearer: adminVerifier.checkBearer, checkRaw: adminVerifier.checkRaw }]
-          : []
-      )
-
       const backendPrefix = options.backendRoutes === undefined ? "/backends" : options.backendRoutes
       if (backendPrefix === false) {
-        return Layer.mergeAll(rpc, images, livePreviews, health, session)
+        return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer)
       }
 
       const random = yield* secureRandom
@@ -334,26 +307,26 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       // spoof or override the URL's backend via per-request RPC headers.
       const pinnedHeader = `x-comfy-pin-${yield* random.uuidV4()}`
 
-      const pinnedRpc = HostCommon.rpcRoute({
-        group: MultiHostRpcs,
-        path: HostCommon.routePrefix(backendPrefix, ":backend/rpc"),
-        protocol: setup.protocol,
-        allowedOrigins: setup.allowedOrigins,
-        transformRequest: Effect.fnUntraced(function* (request) {
-          const params = yield* Effect.option(HttpRouter.schemaPathParams(BackendPathParam))
-          const raw = Option.match(params, { onNone: () => "", onSome: (found) => found.backend })
-          return request.modify({ headers: Headers.set(request.headers, pinnedHeader, raw) })
-        })
-      }).pipe(
-        Layer.provide([
-          handlersLayer,
-          PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
-          setup.rateLimit,
-          RpcGuards.layerHideDefects,
-          setup.bearerToken,
-          setup.serialization
-        ])
-      )
+      const pinnedRpc = setup
+        .rpc(
+          MultiHostRpcs,
+          HostCommon.routePrefix(backendPrefix, ":backend/rpc"),
+          Effect.fnUntraced(function* (request) {
+            const params = yield* Effect.option(HttpRouter.schemaPathParams(BackendPathParam))
+            const raw = Option.match(params, { onNone: () => "", onSome: (found) => found.backend })
+            return request.modify({ headers: Headers.set(request.headers, pinnedHeader, raw) })
+          })
+        )
+        .pipe(
+          Layer.provide([
+            handlersLayer,
+            PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id), pinnedHeader }),
+            setup.rateLimit,
+            RpcGuards.layerHideDefects,
+            setup.bearerToken,
+            setup.serialization
+          ])
+        )
 
       const pinnedImages = HttpRouter.add(
         "GET",
@@ -373,6 +346,6 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
         )
       )
 
-      return Layer.mergeAll(rpc, images, livePreviews, health, session, pinnedRpc, pinnedImages)
+      return Layer.mergeAll(rpc, images, livePreviews, health, setup.sessionLayer, pinnedRpc, pinnedImages)
     })
-  ).pipe(Layer.provide(Digest.layerWebCrypto))
+  ).pipe(Layer.provide(HostCommon.layerCrypto))
