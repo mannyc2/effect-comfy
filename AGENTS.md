@@ -224,9 +224,11 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   `self`, gives back the result. A curried function with no data-first form
   (`String.normalize("NFC")(s)`, `Schema.decodeUnknownSync(schema)(input)`) is left alone, and so
   are `Layer.effect(tag)(effect)`, whose other form takes the tag first too, and
-  `Semaphore.withPermit(lock)(effect)`, whose two forms both take the semaphore first. The fix is
-  left to you when both the data and the other arguments do something as they are evaluated (a
-  call, `yield*`, an assignment), since moving the data first would swap their order.
+  `Semaphore.withPermit(lock)(effect)`, whose two forms both take the semaphore first. Moving the
+  data first evaluates it before the other arguments, so the fix is left to you when one side does
+  something as it is evaluated (a call, `yield*`, an assignment) and the other is not stable:
+  stable means literals, functions, a `const`, an import, or a parameter never assigned, and not
+  a `let` or a member (`options.limit`), which a call could change.
   `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
   `record[key]`, with a key from data, is followed by `??`, `||` or `?.`, and for a `Record.has`
   check before it is assigned with `??=` or `||=`: on a plain object it also finds

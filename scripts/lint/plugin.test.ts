@@ -412,7 +412,7 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
   ]
 })
 
-const strings = 'import { Array, Context, Effect, Layer, Schema, String, pipe } from "effect"\n'
+const strings = 'import { Array, Context, Effect, Layer, Record, Schema, String, pipe } from "effect"\n'
 
 // The message of `data-first` for a dual called by `name`.
 const calledDataLast = (name: string) => {
@@ -547,7 +547,25 @@ tester.run("data-first", plugin.rules["data-first"], {
       output: null,
       errors: [{ message: calledDataLast("String.includes") }]
     },
-    // Only one side does something, or a function holds it, to run later.
+    // One side does something, and the other could give something else after
+    // it: a `let`, a parameter assigned again, a member, a name declared nowhere.
+    ...Array.map(
+      [
+        "let n = 1\nString.slice(0, n)(f())",
+        "function cut(n) { n++; return String.slice(0, n)(f()) }",
+        "String.slice(0, options.n)(f())",
+        "String.includes(f())(name)",
+        "String.includes(`${f()}`)(`a${name}`)"
+      ],
+      (code) => ({
+        code: strings + code,
+        output: null,
+        errors: [{ message: /with its data first/ }]
+      })
+    ),
+    // Only one side does something, and nothing it does can change the other:
+    // literals, a template or an array of them, a function, whose body runs
+    // later, a `const`, an import, or a parameter never assigned.
     {
       code: strings + 'function* run() { String.replace(/^ws/, "http")(yield* url) }',
       output: strings + 'function* run() { String.replace(yield* url, /^ws/, "http") }',
@@ -557,6 +575,31 @@ tester.run("data-first", plugin.rules["data-first"], {
       code: strings + "Array.map((n) => f(n))(g())",
       output: strings + "Array.map(g(), (n) => f(n))",
       errors: [{ message: calledDataLast("Array.map") }]
+    },
+    {
+      code: strings + "const n = 1\nString.slice(0, -n)(f())",
+      output: strings + "const n = 1\nString.slice(f(), 0, -n)",
+      errors: [{ message: calledDataLast("String.slice") }]
+    },
+    {
+      code: strings + 'import { n } from "./n.ts"\nfunction cut(m) { return String.slice(n, m)(f()) }',
+      output: strings + 'import { n } from "./n.ts"\nfunction cut(m) { return String.slice(f(), n, m) }',
+      errors: [{ message: calledDataLast("String.slice") }]
+    },
+    {
+      code: strings + "const name = `a${1}`\nString.includes(f())(name)",
+      output: strings + "const name = `a${1}`\nString.includes(name, f())",
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + 'const first = "a"\nArray.append(f())([first, "b"])\nRecord.get(f())({ a: first, [first]: 1 })',
+      output: strings + 'const first = "a"\nArray.append([first, "b"], f())\nRecord.get({ a: first, [first]: 1 }, f())',
+      errors: [{ message: calledDataLast("Array.append") }, { message: calledDataLast("Record.get") }]
+    },
+    {
+      code: strings + "const items = []\nArray.append(f())([...items])",
+      output: null,
+      errors: [{ message: calledDataLast("Array.append") }]
     },
     // A tagged value declared after a type of the same name.
     {

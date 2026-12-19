@@ -21,8 +21,10 @@
  *   `Layer.effect(tag)(effect)`, whose data-first form takes the tag first
  *   too, and `Semaphore.withPermit(lock)(effect)` or `FiberSet.run(set)(effect)`,
  *   which take their data first in both forms. `oxlint --fix` moves the data
- *   in front, unless both the data and the other arguments do something when
- *   evaluated (a call, `yield`, an assignment), whose order it would swap.
+ *   in front when that cannot change what either gives: when neither does
+ *   anything as it is evaluated (a call, `yield`, an assignment), or when the
+ *   other is stable (literals, functions, a `const`, an import, a parameter
+ *   never assigned). Otherwise it reports and leaves the order to you.
  *
  * - `effect-comfy/record-get`: read a record by a key the code does not spell
  *   out with `Record.get`, never `record[key]` followed by `??`, `||` or `?.`,
@@ -137,6 +139,9 @@ interface Node extends AstNode {
   readonly optional?: boolean
   readonly expressions?: ReadonlyArray<Node>
   readonly quasis?: ReadonlyArray<Node>
+  readonly argument?: Node | null
+  readonly elements?: ReadonlyArray<Node | null>
+  readonly key?: Node
   readonly regex?: unknown
   readonly typeArguments?: Node | null
 }
@@ -161,6 +166,7 @@ interface Definition {
 
 interface Variable {
   readonly defs: ReadonlyArray<Definition>
+  readonly references: ReadonlyArray<{ isWrite(): boolean }>
 }
 
 interface Scope {
@@ -548,6 +554,14 @@ const nameOf = (node: Node): string =>
     Match.orElse(() => "")
   )
 
+// A type and a value can share a name, `type Place = ...` then `const Place =
+// Data.taggedEnum<Place>()`, in either order: the value is what code calls.
+const valueDefinitionOf = (variable: Variable): Option.Option<Definition> =>
+  Option.orElse(
+    Array.findFirst(variable.defs, (definition) => definition.type !== "Type"),
+    () => Array.head(variable.defs)
+  )
+
 /** Where the file `context` lints declares a name, and what it imports under one. */
 const bindingsIn = (context: Context) => {
   const variableOf = (id: Node): Option.Option<Variable> => {
@@ -558,13 +572,18 @@ const bindingsIn = (context: Context) => {
     return lookUp(context.sourceCode.getScope(id))
   }
 
-  // A type and a value can share a name, `type Place = ...` then `const Place =
-  // Data.taggedEnum<Place>()`, in either order: the value is what code calls.
   const definitionOf = (id: Node): Option.Option<Definition> =>
-    Option.flatMap(variableOf(id), (variable) =>
-      Option.orElse(
-        Array.findFirst(variable.defs, (definition) => definition.type !== "Type"),
-        () => Array.head(variable.defs)
+    Option.flatMap(variableOf(id), (variable) => valueDefinitionOf(variable))
+
+  /** Whether `id` names what no code can change: a `const`, an import, or a parameter never assigned. */
+  const isUnchanging = (id: Node): boolean =>
+    Option.exists(variableOf(id), (variable) =>
+      Option.exists(
+        valueDefinitionOf(variable),
+        (definition) =>
+          definition.type === "ImportBinding" ||
+          (definition.type === "Variable" && read(definition.parent)?.kind === "const") ||
+          (definition.type === "Parameter" && !Array.some(variable.references, (reference) => reference.isWrite()))
       )
     )
 
@@ -600,7 +619,7 @@ const bindingsIn = (context: Context) => {
           Option.map(effectNameOf(node?.object), ([from, path]) => [from, [...path, name]] as const)
         )
 
-  return { definitionOf, importOf, effectNameOf }
+  return { definitionOf, importOf, effectNameOf, isUnchanging }
 }
 
 /**
@@ -670,7 +689,7 @@ const calleesIn = (context: Context) => {
     return imported.name === "*" ? Option.some(file) : Option.fromUndefinedOr(namespacesAt(file).get(imported.name))
   }
 
-  const { definitionOf, importOf, effectNameOf } = bindingsIn(context)
+  const { definitionOf, importOf, effectNameOf, isUnchanging } = bindingsIn(context)
 
   /** Whether `callee` is one of the Effect functions in `table`: `Effect.fn`, or `fn` imported from `effect/Effect`. */
   const isListed = (table: Readonly<Record<string, RegExp>>, callee: Node | undefined): boolean =>
@@ -770,6 +789,7 @@ const calleesIn = (context: Context) => {
     definitionOf,
     importOf,
     effectNameOf,
+    isUnchanging,
     isListed,
     taggedMemberOf,
     signaturesOf,
@@ -986,7 +1006,7 @@ const dataFirst = {
     }
   },
   create: (context: Context) => {
-    const { signaturesOf } = calleesIn(context)
+    const { signaturesOf, isUnchanging } = calleesIn(context)
     const code = context.sourceCode
     const slice = (from: number, to: number): string => String.slice(code.text, from, to)
 
@@ -1005,6 +1025,45 @@ const dataFirst = {
       (node.type !== "ArrowFunctionExpression" &&
         node.type !== "FunctionExpression" &&
         Array.some(childrenOf(node), (child) => hasEffect(child)))
+
+    /**
+     * Whether nothing evaluated before or after `node` can change what it
+     * gives: a literal; a function, whose body runs later; a template, an
+     * array or an object, or a negation, of such, in a cast or not; or a name no
+     * code can change. A member (`options.limit`) is not: a call can change it.
+     */
+    const isStable = (node: Node): boolean =>
+      Match.value(unwrapped(node) ?? node).pipe(
+        Match.withReturnType<boolean>(),
+        Match.when({ type: "Literal" }, () => true),
+        Match.when({ type: "ArrowFunctionExpression" }, () => true),
+        Match.when({ type: "FunctionExpression" }, () => true),
+        Match.when({ type: "Identifier" }, (id) => isUnchanging(id)),
+        Match.when({ type: "TemplateLiteral" }, (template) =>
+          Array.every(template.expressions ?? [], (part) => isStable(part))
+        ),
+        Match.when({ type: "ArrayExpression" }, (array) =>
+          Array.every(
+            array.elements ?? [],
+            (element) => element === null || (element.type !== "SpreadElement" && isStable(element))
+          )
+        ),
+        Match.when({ type: "ObjectExpression" }, (object) =>
+          Array.every(
+            object.properties ?? [],
+            (entry) =>
+              entry.type === "Property" &&
+              (entry.computed !== true || (entry.key !== undefined && isStable(entry.key))) &&
+              isNode(entry.value) &&
+              isStable(entry.value)
+          )
+        ),
+        Match.when(
+          { type: "UnaryExpression" },
+          (unary) => unary.operator !== "delete" && isNode(unary.argument) && isStable(unary.argument)
+        ),
+        Match.orElse(() => false)
+      )
 
     // What a call's parentheses hold, as written, comments and all, without a
     // comma after the last argument.
@@ -1064,10 +1123,16 @@ const dataFirst = {
           return
         }
         const name = nameOf(curried.callee ?? curried)
-        // Moved in front, the data would be evaluated before the arguments:
-        // when both can do something, the order is left to whoever writes it.
-        const reorders = Array.some(passed, (argument) => hasEffect(argument)) && hasEffect(only)
-        const text = reorders ? Option.none() : rewritten(call, curried)
+        // Moved in front, the data is evaluated before the other arguments. That
+        // changes nothing when neither does anything, or when the one that does
+        // cannot change what the other gives; otherwise the order is left to
+        // whoever writes it.
+        const argumentsAct = Array.some(passed, (argument) => hasEffect(argument))
+        const dataActs = hasEffect(only)
+        const keepsOrder = argumentsAct
+          ? !dataActs && isStable(only)
+          : !dataActs || Array.every(passed, (argument) => isStable(argument))
+        const text = keepsOrder ? rewritten(call, curried) : Option.none()
         context.report({
           node: call,
           message: `Call ${name} with its data first, ${name}(data, ...), not data-last and applied at once, ${name}(...)(data).`,
