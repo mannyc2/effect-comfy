@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Option } from "effect"
-import { fileRefOf, fileRefsIn } from "../../../src/pool/internal/uploads.ts"
+import { Array, Option, String } from "effect"
+import type { ImageRef } from "../../../src/ComfySchema.ts"
+import { canonicalRef, filesNamedBy, fileRefOf } from "../../../src/pool/internal/uploads.ts"
 
 describe("fileRefOf", () => {
   it("reads a name as ComfyUI reads an input's file name", () => {
@@ -30,21 +31,63 @@ describe("fileRefOf", () => {
   })
 })
 
-describe("fileRefsIn", () => {
-  it("finds names nested in objects and arrays, once each", () => {
-    const refs = fileRefsIn([
-      { "1": { class_type: "LoadImage", inputs: { image: "cat.png", links: ["2", 0] } } },
-      { mask: "dog.png [temp]" },
-      undefined,
-      "cat.png"
-    ])
-    assert.isTrue(Array.some(refs, (ref) => ref.filename === "cat.png" && ref.type === "input"))
-    assert.isTrue(Array.some(refs, (ref) => ref.filename === "dog.png" && ref.type === "temp"))
-    assert.strictEqual(Array.filter(refs, (ref) => ref.filename === "cat.png").length, 1)
+const canonicalSubfolder = (subfolder: string) =>
+  canonicalRef({ filename: "cat.png", subfolder, type: "input" }).subfolder
+
+describe("canonicalRef", () => {
+  it("writes a subfolder one way", () => {
+    assert.strictEqual(canonicalSubfolder("pets/"), "pets")
+    assert.strictEqual(canonicalSubfolder("./pets//cats/"), "pets/cats")
+    assert.strictEqual(canonicalSubfolder(""), "")
+  })
+})
+
+const names = (refs: Option.Option<ReadonlyArray<ImageRef>>): ReadonlyArray<string> =>
+  Array.sort(
+    Array.map(
+      Option.getOrElse(refs, () => []),
+      (ref) => `${ref.type}:${ref.subfolder}:${ref.filename}`
+    ),
+    String.Order
+  )
+
+describe("filesNamedBy", () => {
+  it("reads an API workflow's node inputs, not its links, titles or classes", () => {
+    const refs = filesNamedBy({
+      workflow: {
+        "1": {
+          class_type: "Load/Class.png",
+          inputs: { image: "cat.png", list: ["pets/dog.png"] },
+          _meta: { title: "title.png" }
+        },
+        "2": { class_type: "Mask", inputs: { mask: "dog.png [temp]", from: ["1", 0] } }
+      }
+    })
+    assert.deepStrictEqual(names(refs), ["input::cat.png", "input:pets:dog.png", "temp::dog.png"])
   })
 
-  it("reads a bounded number of values from a huge payload", () => {
+  it("reads an editor workflow's widget values, its subgraphs' included", () => {
+    const refs = filesNamedBy({
+      workflow: {
+        nodes: [{ id: 1, type: "LoadImage", title: "title.png", widgets_values: ["cat.png", "image"] }],
+        links: [],
+        definitions: {
+          subgraphs: [{ id: "sub", nodes: [{ id: 2, type: "LoadImage", widgets_values: ["pets/dog.png"] }] }]
+        }
+      }
+    })
+    assert.deepStrictEqual(names(refs), ["input::cat.png", "input::image", "input:pets:dog.png"])
+  })
+
+  it("reads params however nested, and each file once", () => {
+    const refs = filesNamedBy({ params: { image: "cat.png", more: { list: ["cat.png", 3, null] } } })
+    assert.deepStrictEqual(names(refs), ["input::cat.png"])
+  })
+
+  it("reads nothing from a payload with too many values", () => {
     const huge = Array.makeBy(50_000, (i) => `${i}.png`)
-    assert.isAtMost(fileRefsIn([huge]).length, 10_000)
+    assert.isTrue(Option.isNone(filesNamedBy({ params: { huge } })))
+    assert.isTrue(Option.isNone(filesNamedBy({ params: { deep: [[[huge]]] } })))
+    assert.isTrue(Option.isSome(filesNamedBy({ params: { few: Array.take(huge, 100) } })))
   })
 })

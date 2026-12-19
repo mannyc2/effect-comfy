@@ -288,7 +288,10 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       )
       const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" })
       const image = uploaded.filename
-      const nested = yield* pool("UploadImage", { image: photo, filename: "photo.png", subfolder: "pets" })
+      // ComfyUI echoes the subfolder as sent, slash and all, where the run
+      // names the file `pets/photo.png`.
+      const nested = yield* pool("UploadImage", { image: photo, filename: "photo.png", subfolder: "pets/" })
+      assert.strictEqual(nested.subfolder, "pets/")
 
       const events = yield* Stream.runCollect(pool("Run", { workflow: loading(`pets/${nested.filename}`) }))
       assert.deepStrictEqual(yield* ownerOf(directory, events), Option.some(gpu0))

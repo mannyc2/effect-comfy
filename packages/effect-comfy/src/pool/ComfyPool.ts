@@ -97,7 +97,10 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * `ComfyRouter` ranks first. A backend chosen for its template or files still
  * goes past the router alone, which can refuse it (`x-comfy-tags`, health,
  * capabilities): the write then fails with the router's `NoAvailableBackend`,
- * since no other backend has what it needs. When the router ranks by affinity
+ * since no other backend has what it needs. The files are the values of the
+ * workflow's node inputs (an editor workflow's widget values) and of a
+ * template's params, read as ComfyUI reads a file name; a request with more
+ * than 10,000 values is left to the router. When the router ranks by affinity
  * (`ComfyRouter.layerConsistentHash`) and the call carries no
  * `x-comfy-affinity`, a `RunTemplate` is described on one backend first, so it
  * gets the key its model loaders make, as `Run` gets one from its workflow.

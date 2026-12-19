@@ -12,6 +12,7 @@ import * as ComfyRouter from "../ComfyRouter.ts"
 import { PoolHooks } from "../PoolHooks.ts"
 import type { BackendId, StorageMode } from "../PoolSchema.ts"
 import * as PromptDirectory from "../PromptDirectory.ts"
+import { canonicalRef } from "./uploads.ts"
 
 /** Options shared by `ComfyPool` handlers and `MultiHost`. */
 export interface PoolDispatchConfig {
@@ -32,12 +33,23 @@ export interface PoolDispatchConfig {
   readonly userdataBackend?: BackendId | "shared" | undefined
 }
 
+// ComfyUI answers an upload with the subfolder as it was sent (`pets/`) and a
+// run names the file `pets/cat.png`: every directory, a caller's own included,
+// sees one ref for one file.
+const canonicalArtifacts = (
+  directory: PromptDirectory.PromptDirectory["Service"]
+): PromptDirectory.PromptDirectory["Service"] =>
+  PromptDirectory.PromptDirectory.of({
+    ...directory,
+    recordArtifact: (ref, backendId) => directory.recordArtifact(canonicalRef(ref), backendId),
+    locateArtifact: (ref) => directory.locateArtifact(canonicalRef(ref))
+  })
+
 /** Resolves pool collaborators from context, building defaults in the enclosing scope. */
 export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDispatchConfig) {
   const backends = yield* ComfyBackends
-  const directory = Option.getOrElse(
-    yield* Effect.serviceOption(PromptDirectory.PromptDirectory),
-    () => backends.directory
+  const directory = canonicalArtifacts(
+    Option.getOrElse(yield* Effect.serviceOption(PromptDirectory.PromptDirectory), () => backends.directory)
   )
   const existingRouter = yield* Effect.serviceOption(ComfyRouter.ComfyRouter)
   const router = Option.isSome(existingRouter)

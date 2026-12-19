@@ -50,7 +50,7 @@ import {
   withBackend,
   withGuardedBackend
 } from "./scatter.ts"
-import { fileRefsIn } from "./uploads.ts"
+import { type FileSources, filesNamedBy } from "./uploads.ts"
 
 export { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams }
 
@@ -77,8 +77,8 @@ interface WriteHints {
   readonly savedOn?: BackendId | undefined
   /** The workflow it runs, for capability and affinity routing. */
   readonly workflow?: ApiWorkflow | undefined
-  /** Values that may name files uploaded earlier: under `storage: "local"` the write goes where they are. */
-  readonly inputs?: ReadonlyArray<unknown> | undefined
+  /** What may name files uploaded earlier: under `storage: "local"` the write goes where they are. */
+  readonly files?: FileSources | undefined
   /** Works out an affinity key, asked only when the request has none and the router ranks by one. */
   readonly affinity?: Effect.Effect<Option.Option<string>> | undefined
 }
@@ -341,15 +341,15 @@ export const makeHandlers = (
   })
 
   // Under `storage: "local"`, the one backend still in the pool that holds
-  // every upload `values` name. Uploads spread over several backends leave
-  // the choice to the router: no backend can run the write as sent.
-  const uploadsOwner = Effect.fnUntraced(function* (
-    values: ReadonlyArray<unknown>
-  ): Effect.fn.Return<Option.Option<BackendId>> {
-    if (options.storage !== "local") {
+  // every upload `sources` name. Uploads spread over several backends, or a
+  // request too big to read, leave the choice to the router: no backend can
+  // run the write as sent.
+  const uploadsOwner = Effect.fnUntraced(function* (sources: FileSources): Effect.fn.Return<Option.Option<BackendId>> {
+    const files = options.storage === "local" ? filesNamedBy(sources) : Option.none()
+    if (Option.isNone(files)) {
       return Option.none()
     }
-    const located = yield* Effect.forEach(fileRefsIn(values), (ref) => directory.locateArtifact(ref))
+    const located = yield* Effect.forEach(files.value, (ref) => directory.locateArtifact(ref))
     const owners = yield* Effect.filter(Array.dedupe(Array.getSomes(located)), (id) => backends.has(id))
     return owners.length === 1 ? Array.head(owners) : Option.none()
   })
@@ -442,7 +442,7 @@ export const makeHandlers = (
       return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
     const savedOn = Option.fromUndefinedOr(hints.savedOn)
-    const target = Option.isSome(savedOn) ? savedOn : yield* uploadsOwner(hints.inputs ?? [])
+    const target = Option.isSome(savedOn) ? savedOn : yield* uploadsOwner(hints.files ?? {})
     if (Option.isSome(target)) {
       // The router still decides whether that backend may take the write (its
       // tags, health, capabilities): no other backend has what it needs, so a
@@ -732,7 +732,7 @@ export const makeHandlers = (
           const openGate = yield* acquireQueueGate(queueing.promptId)
           const plan = yield* claimWritePlan("QueuePrompt", ctx, queueing.promptId, {
             workflow: queueing.workflow,
-            inputs: [queueing.workflow]
+            files: { workflow: queueing.workflow }
           })
           yield* notifyRoute("QueuePrompt", plan.candidates[0], plan.candidates, plan.pinned)
 
@@ -823,7 +823,7 @@ export const makeHandlers = (
     Run: (payload: Rpc.Payload<typeof ComfyRpcs.Run>) =>
       runStream("Run", payload.promptId, (handle) => handle.procedures.Run(payload), {
         workflow: payload.workflow,
-        inputs: [payload.workflow]
+        files: { workflow: payload.workflow }
       }),
 
     WatchPrompt: (payload: Rpc.Payload<typeof ComfyRpcs.WatchPrompt>) =>
@@ -1125,10 +1125,10 @@ export const makeHandlers = (
             savedOn,
             // An inline workflow and the params may name files uploaded earlier;
             // `uploads` are sent with the run to whichever backend it goes to.
-            inputs: [
-              payload.params,
-              TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined
-            ],
+            files: {
+              params: payload.params,
+              workflow: TemplateSource.guards.Inline(payload.source) ? payload.source.workflow : undefined
+            },
             affinity: describedAffinity(payload, ctx)
           })
         })

@@ -2,10 +2,12 @@
  * The files a run's values may name, so that under `storage: "local"` a run
  * goes to the backend its inputs were uploaded to.
  */
-import { Array, Option, Predicate, Record, String } from "effect"
+import { Array, Option, Predicate, Record, Schema, String } from "effect"
 import type { FolderType, ImageRef } from "../../ComfySchema.ts"
+import { ApiNode } from "../../workflow/ApiWorkflow.ts"
+import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 
-// A request is untrusted: stop reading its values after this many.
+// A request is untrusted: past this many values, it is not read at all.
 const MAX_VALUES = 10_000
 
 // The suffixes ComfyUI reads off an input's file name to pick its folder
@@ -16,11 +18,52 @@ const annotations: ReadonlyArray<readonly [suffix: string, type: FolderType]> = 
   [" [temp]", "temp"]
 ]
 
-// Every string in `values`, however deeply nested. At most `MAX_VALUES`
-// values are ever queued, so a huge or deep payload costs bounded work.
-const stringsIn = (values: ReadonlyArray<unknown>): ReadonlyArray<string> => {
+const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
+const decodeEditor = Schema.decodeUnknownOption(EditorWorkflow.EditorWorkflow)
+// An API node's input wired to another node's output: `[node id, output index]`.
+const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int]))
+
+/**
+ * What a write sends that may name files uploaded earlier: a workflow, in
+ * either format, and a template's params.
+ */
+export interface FileSources {
+  readonly workflow?: Readonly<Record<string, unknown>> | undefined
+  readonly params?: Readonly<Record<string, unknown>> | undefined
+}
+
+// The values a workflow gives its nodes: an editor node's widget values, its
+// subgraphs' included, or an API node's inputs without its links. Titles,
+// class names and ids name no file.
+const nodeValues = (workflow: Readonly<Record<string, unknown>>): ReadonlyArray<unknown> => {
+  if (!EditorWorkflow.isEditorFormat(workflow)) {
+    return Array.flatMap(Record.values(workflow), (raw) =>
+      Option.match(decodeApiNode(raw), {
+        onNone: () => [],
+        onSome: (node) => Array.filter(Record.values(node.inputs), (value) => !isLink(value))
+      })
+    )
+  }
+  return Option.match(decodeEditor(workflow), {
+    onNone: () => [],
+    onSome: (editor) => Array.flatMap(editorNodes(editor), (node) => [node.widgets_values, node.widgets_values_named])
+  })
+}
+
+const editorNodes = (editor: EditorWorkflow.EditorWorkflow): ReadonlyArray<EditorWorkflow.Node> => [
+  ...editor.nodes,
+  ...Array.flatMap(editor.definitions?.subgraphs ?? [], (subgraph) => subgraph.nodes)
+]
+
+// Every string in `roots`, however deeply nested, or none past `MAX_VALUES`
+// values: a file left unread could be on another backend, so a partial list
+// would name the wrong one.
+const stringsIn = (roots: ReadonlyArray<unknown>): Option.Option<ReadonlyArray<string>> => {
+  if (roots.length > MAX_VALUES) {
+    return Option.none()
+  }
   const found: Array<string> = []
-  const pending: Array<unknown> = Array.take(values, MAX_VALUES)
+  const pending: Array<unknown> = [...roots]
   let queued = pending.length
   while (Array.isArrayNonEmpty(pending)) {
     const value = pending.pop()
@@ -29,12 +72,25 @@ const stringsIn = (values: ReadonlyArray<unknown>): ReadonlyArray<string> => {
       continue
     }
     const children = Array.isArray(value) ? value : Predicate.isObject(value) ? Record.values(value) : []
-    const room = Array.take(children, MAX_VALUES - queued)
-    queued += room.length
-    pending.push(...room)
+    queued += children.length
+    if (queued > MAX_VALUES) {
+      return Option.none()
+    }
+    pending.push(...children)
   }
-  return found
+  return Option.some(found)
 }
+
+// ComfyUI joins a subfolder onto its folder as a path, so `pets/`, `pets` and
+// `./pets//` are one folder; an upload's answer echoes the subfolder as sent.
+const canonicalSubfolder = (subfolder: string): string =>
+  Array.join(
+    Array.filter(String.split(subfolder, "/"), (part) => !String.isEmpty(part) && part !== "."),
+    "/"
+  )
+
+/** `ref` with its subfolder written one way, so that the pool keys each file once. */
+export const canonicalRef = (ref: ImageRef): ImageRef => ({ ...ref, subfolder: canonicalSubfolder(ref.subfolder) })
 
 /**
  * The file `value` names when an input that loads a file holds it, as ComfyUI
@@ -57,6 +113,15 @@ export const fileRefOf = (value: string): Option.Option<ImageRef> => {
   return String.isEmpty(ref.filename) ? Option.none() : Option.some(ref)
 }
 
-/** The files any string in `values` (searched through nested objects and arrays) may name. */
-export const fileRefsIn = (values: ReadonlyArray<unknown>): ReadonlyArray<ImageRef> =>
-  Array.getSomes(Array.map(Array.dedupe(stringsIn(values)), (value) => fileRefOf(value)))
+/**
+ * The files `sources` may name, or none when they hold more values than the
+ * pool reads.
+ */
+export const filesNamedBy = (sources: FileSources): Option.Option<ReadonlyArray<ImageRef>> =>
+  Option.map(
+    stringsIn([
+      ...(sources.workflow === undefined ? [] : nodeValues(sources.workflow)),
+      ...(sources.params === undefined ? [] : Record.values(sources.params))
+    ]),
+    (strings) => Array.getSomes(Array.map(Array.dedupe(strings), (value) => fileRefOf(value)))
+  )
