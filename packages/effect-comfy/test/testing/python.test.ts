@@ -44,6 +44,26 @@ describe("python", () => {
     )
   })
 
+  it("writes json.dumps() of what JSON holds as Python does, with its separators and ASCII escapes", () => {
+    // Each expected text is what CPython's json.dumps wrote for the value.
+    const b = backslash
+    const value = {
+      tags: ["a", 1.5, null, true, false],
+      id: `q"${b}\n\t\b\f\r\u{1}\u{7f}\u{e9}\u{1f600}`,
+      n: [1e-7, 1e16, 0.1, 12, -3.25, {}],
+      empty: []
+    }
+    assert.strictEqual(
+      Python.jsonDumps(value),
+      `{"tags": ["a", 1.5, null, true, false], "id": "q${b}"${b}${b}${b}n${b}t${b}b${b}f${b}r${b}u0001${b}u007f${b}u00e9${b}ud83d${b}ude00", "n": [1e-07, 1e+16, 0.1, 12, -3.25, {}], "empty": []}`
+    )
+    assert.strictEqual(Python.jsonDumps("\u{d800}x"), `"${b}ud800x"`)
+    assert.deepStrictEqual(
+      Array.map([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY], (number) => Python.jsonDumps(number)),
+      ["NaN", "Infinity", "-Infinity"]
+    )
+  })
+
   it("writes str() as repr() but for a str, which it leaves as it is", () => {
     assert.deepStrictEqual(
       Array.map(["it's", null, 1.5, ["x"]], (value) => Python.str(value)),

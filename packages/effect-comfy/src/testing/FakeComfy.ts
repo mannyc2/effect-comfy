@@ -152,6 +152,7 @@ import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import * as Jobs from "./internal/jobs.ts"
+import * as Optimistic from "./internal/optimistic.ts"
 import * as Png from "./internal/png.ts"
 import * as Python from "./internal/python.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
@@ -449,13 +450,21 @@ const decodeWorkflowId = Schema.decodeUnknownOption(
   })
 )
 
+// ComfyUI keeps workflow metadata that `json.dumps` writes in at most 256
+// characters, which counts its spaces and its escapes of anything outside ASCII.
+const fitsMetadata = (metadata: Readonly<Record<string, unknown>>) => Python.jsonDumps(metadata).length <= 256
+
 // As ComfyUI's `server.py` does: the body's `workflow_metadata`, when it is
-// an object of at most 256 characters of JSON, or else the id of the editor
-// workflow the prompt carries, or none.
+// an object that fits, or else the id of the editor workflow the prompt
+// carries, when that fits, or none.
 const workflowMetadata = (body: typeof PromptBody.Type): Option.Option<Readonly<Record<string, unknown>>> =>
   Option.orElse(
-    Option.filter(decodeObject(body.workflow_metadata), (metadata) => toJson(metadata).length <= 256),
-    () => Option.map(decodeWorkflowId(body.extra_data), (extra) => ({ workflow_id: extra.extra_pnginfo.workflow.id }))
+    Option.filter(decodeObject(body.workflow_metadata), (metadata) => fitsMetadata(metadata)),
+    () =>
+      Option.filter(
+        Option.map(decodeWorkflowId(body.extra_data), (extra) => ({ workflow_id: extra.extra_pnginfo.workflow.id })),
+        (metadata) => fitsMetadata(metadata)
+      )
   )
 
 // The keys ComfyUI takes out of `extra_data` and keeps apart, so that no
@@ -2076,48 +2085,40 @@ const Routes = Layer.mergeAll(
       // takes effects here, so it runs first, on the original the fake holds,
       // and the step that names and writes starts over if that original
       // changed meanwhile.
-      const store: () => Effect.Effect<Result.Result<string, HttpServerResponse.HttpServerResponse>> =
-        Effect.fnUntraced(function* () {
-          const before = yield* Ref.get(state.images)
-          const read = Option.flatMap(originalFile, (file) => Record.get(before, file))
-          const masked = yield* Effect.transposeOption(Option.map(read, (bytes) => withMaskAlpha(bytes, content)))
-          const stored = yield* Ref.modify(
-            state.images,
-            (
-              images
-            ): readonly [
-              Option.Option<Result.Result<string, HttpServerResponse.HttpServerResponse>>,
-              Readonly<Record<string, Uint8Array>>
-            ] => {
-              const current = Option.flatMap(originalFile, (file) => Record.get(images, file))
-              if (Option.getOrUndefined(current) !== Option.getOrUndefined(read)) {
-                return [Option.none(), images]
-              }
-              const name = overwrite ? filename : uploadName(images, folder, filename, content)
-              const target = pathOf(Python.resolve(folder, name))
-              // A file with the same bytes as the mask is taken as the mask
-              // already uploaded: ComfyUI writes nothing, and reads nothing else.
-              const duplicate =
-                !overwrite && Option.exists(Record.get(images, target), (bytes) => Bytes.Equivalence(bytes, content))
-              if (duplicate) {
-                return [Option.some(Result.succeed(name)), images]
-              }
-              if (Result.isFailure(original)) {
-                return [Option.some(Result.fail(original.failure)), images]
-              }
-              if (Option.isNone(masked)) {
-                return [Option.some(Result.succeed(name)), images]
-              }
-              // Pillow writes the format the mask's name ends in; the fake writes only PNG.
-              if (Option.isNone(masked.value) || !String.endsWith(String.toLowerCase(name), ".png")) {
-                return [Option.some(Result.fail(serverError)), images]
-              }
-              return [Option.some(Result.succeed(name)), Record.set(images, target, masked.value.value)]
-            }
-          )
-          return Option.isSome(stored) ? stored.value : yield* store()
-        })
-      const name = yield* store()
+      const name = yield* Optimistic.modifyAfter(
+        state.images,
+        (images) => Option.getOrUndefined(Option.flatMap(originalFile, (file) => Record.get(images, file))),
+        (read) =>
+          Effect.transposeOption(Option.map(Option.fromUndefinedOr(read), (bytes) => withMaskAlpha(bytes, content))),
+        (
+          images,
+          masked
+        ): readonly [
+          Result.Result<string, HttpServerResponse.HttpServerResponse>,
+          Readonly<Record<string, Uint8Array>>
+        ] => {
+          const stored = overwrite ? filename : uploadName(images, folder, filename, content)
+          const target = pathOf(Python.resolve(folder, stored))
+          // A file with the same bytes as the mask is taken as the mask
+          // already uploaded: ComfyUI writes nothing, and reads nothing else.
+          const duplicate =
+            !overwrite && Option.exists(Record.get(images, target), (bytes) => Bytes.Equivalence(bytes, content))
+          if (duplicate) {
+            return [Result.succeed(stored), images]
+          }
+          if (Result.isFailure(original)) {
+            return [Result.fail(original.failure), images]
+          }
+          if (Option.isNone(masked)) {
+            return [Result.succeed(stored), images]
+          }
+          // Pillow writes the format the mask's name ends in; the fake writes only PNG.
+          if (Option.isNone(masked.value) || !String.endsWith(String.toLowerCase(stored), ".png")) {
+            return [Result.fail(serverError), images]
+          }
+          return [Result.succeed(stored), Record.set(images, target, masked.value.value)]
+        }
+      )
       if (Result.isFailure(name)) {
         return name.failure
       }

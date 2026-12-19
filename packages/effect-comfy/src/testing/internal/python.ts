@@ -1,7 +1,7 @@
 /**
  * What CPython does with the values ComfyUI reads, for the fake ComfyUI to
  * read them the same way: `int()`, `float()` and `bool()` of what a client
- * sends, `str()` and `repr()` of what JSON holds, `urllib.parse.unquote`,
+ * sends, `str()`, `repr()` and `json.dumps()` of what JSON holds, `urllib.parse.unquote`,
  * `os.path.abspath` with `commonpath`, the order of `str` values, and
  * `heapq`, which holds ComfyUI's queue.
  */
@@ -196,6 +196,7 @@ export const repr = (value: unknown): string => {
     )}]`
   }
   if (Predicate.isObject(value)) {
+    // Python keeps JSON's key order; a parsed object has put integer-like keys first, so it is lost here.
     return `{${Array.join(
       Array.map(Record.toEntries(value), ([key, item]) => `${repr(key)}: ${repr(item)}`),
       ", "
@@ -207,6 +208,63 @@ export const repr = (value: unknown): string => {
 
 /** `str(value)` of a value decoded from JSON: a str as it is, anything else as `repr` writes it. */
 export const str = (value: unknown): string => (Predicate.isString(value) ? value : repr(value))
+
+// The escapes `json.dumps` writes for a str's quote, backslash and whitespace.
+const jsonEscapes: Readonly<Record<string, string>> = {
+  '"': '\\"',
+  "\\": "\\\\",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\b": "\\b",
+  "\f": "\\f"
+}
+
+// One character of a str as `json.dumps` writes it with `ensure_ascii`:
+// printable ASCII as it is, and anything else as `\uXXXX`, for each UTF-16
+// unit of it, so a character past U+FFFF takes two.
+const jsonCharacter = (char: string): string => {
+  const codePoint = Option.getOrElse(String.codePointAt(char, 0), () => 0)
+  return Option.getOrElse(Record.get(jsonEscapes, char), () =>
+    codePoint >= 0x20 && codePoint <= 0x7e
+      ? char
+      : codePoint > 0xffff
+        ? `\\u${hex(0xd800 + Math.floor((codePoint - 0x10000) / 0x400), 4)}\\u${hex(0xdc00 + ((codePoint - 0x10000) % 0x400), 4)}`
+        : `\\u${hex(codePoint, 4)}`
+  )
+}
+
+/**
+ * `json.dumps(value)` of a value decoded from JSON, with its defaults: `", "`
+ * and `": "` between items, every character outside printable ASCII escaped,
+ * and a number as `repr` writes it. A float JSON wrote without a fraction
+ * (`1.0`) reaches JavaScript as a whole number, so this writes it as an int
+ * (`1`), shorter than Python would.
+ */
+export const jsonDumps = (value: unknown): string => {
+  if (Predicate.isNumber(value) && !Number.isFinite(value)) {
+    return Number.isNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity"
+  }
+  if (Predicate.isString(value)) {
+    return `"${Array.join(
+      Array.map(Array.fromIterable(value), (char) => jsonCharacter(char)),
+      ""
+    )}"`
+  }
+  if (Array.isArray(value)) {
+    return `[${Array.join(
+      Array.map(value, (item) => jsonDumps(item)),
+      ", "
+    )}]`
+  }
+  if (Predicate.isObject(value)) {
+    return `{${Array.join(
+      Array.map(Record.toEntries(value), ([key, item]) => `${jsonDumps(key)}: ${jsonDumps(item)}`),
+      ", "
+    )}}`
+  }
+  return value === null || value === undefined ? "null" : Predicate.isBoolean(value) ? `${value}` : repr(value)
+}
 
 // `urllib.parse.unquote` decodes each run of ASCII on its own: its escapes as
 // UTF-8 bytes (split on them, an escape is every other piece), a bad sequence

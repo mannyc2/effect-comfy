@@ -160,6 +160,13 @@ const queueWaiting = (promptId: string, body: Readonly<Record<string, unknown>>)
     )
   )
 
+const xs = (count: number) => String.repeat("x", count)
+
+const withId = (workflowId: string) => ({ workflow_id: workflowId })
+
+// A prompt body whose editor workflow has this id.
+const fromWorkflow = (workflowId: string) => ({ extra_data: { extra_pnginfo: { workflow: { id: workflowId } } } })
+
 const Listing = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, type: Schema.String }))
 
 const view = (query: string) => statusAt(`/view?filename=${query}`)
@@ -1301,6 +1308,44 @@ layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4
       assert.deepStrictEqual(
         [ofFirst.keys, ofSecond.keys],
         Array.map(expected, (extra) => Array.makeBy(3, () => Option.some(Record.keys(extra))))
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps workflow metadata that Python's json.dumps writes in 256 characters, and no more", () =>
+    Effect.gen(function* () {
+      // `{"workflow_id": "..."}` is 19 characters around the id. An é counts
+      // 6, `\u00e9`, and a character past U+FFFF 12, two such escapes.
+      const sent: ReadonlyArray<readonly [body: Readonly<Record<string, unknown>>, kept: Option.Option<unknown>]> = [
+        [{ workflow_metadata: withId(xs(237)) }, Option.some(withId(xs(237)))],
+        [{ workflow_metadata: withId(xs(238)) }, Option.none()],
+        [
+          { workflow_metadata: withId(`${String.repeat("\u{e9}", 39)}${xs(3)}`) },
+          Option.some(withId(`${String.repeat("\u{e9}", 39)}${xs(3)}`))
+        ],
+        [{ workflow_metadata: withId(`${String.repeat("\u{e9}", 39)}${xs(4)}`) }, Option.none()],
+        [
+          { workflow_metadata: withId(`${String.repeat("\u{1f600}", 19)}${xs(9)}`) },
+          Option.some(withId(`${String.repeat("\u{1f600}", 19)}${xs(9)}`))
+        ],
+        [{ workflow_metadata: withId(`${String.repeat("\u{1f600}", 19)}${xs(10)}`) }, Option.none()],
+        // Too long, the body's metadata gives way to the workflow's id, which must fit too.
+        [{ ...fromWorkflow("w-1"), workflow_metadata: withId(xs(238)) }, Option.some(withId("w-1"))],
+        [fromWorkflow(xs(237)), Option.some(withId(xs(237)))],
+        [fromWorkflow(xs(238)), Option.none()]
+      ]
+      const promptIds = yield* Effect.forEach(sent, ([body]) =>
+        Effect.tap(ComfySchema.randomPromptId, (promptId) => queueWaiting(promptId, body))
+      )
+      const queued = yield* Schema.decodeUnknownEffect(QueuedExtraData)(yield* jsonAt("/queue"))
+      assert.deepStrictEqual(
+        Array.map(promptIds, (promptId) =>
+          Option.flatMap(
+            Array.findFirst(queued.queue_pending, ([, pending]) => pending === promptId),
+            ([, , , extra]) => Record.get(extra, "workflow_metadata")
+          )
+        ),
+        Array.map(sent, ([, kept]) => kept)
       )
     }).pipe(Effect.scoped)
   )

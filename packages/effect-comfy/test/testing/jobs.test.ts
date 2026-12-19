@@ -52,4 +52,16 @@ describe("jobs", () => {
       mediaType: "text"
     })
   })
+
+  it("counts an item the editor cannot show, and shows one only its format names as video", () => {
+    // SaveLatent's file counts but cannot be shown; VideoHelperSuite's `gifs`
+    // is no media type ComfyUI knows, but its `format` is a video's.
+    const latent = { filename: "ComfyUI_00001_.latent", subfolder: "", type: "output" }
+    const video = { filename: "clip_00001.mp4", subfolder: "", type: "output", format: "video/h264-mp4" }
+    assert.deepStrictEqual(Jobs.outputsSummary({ "1": { latents: [latent] }, "2": { gifs: [video] } }), {
+      count: 2,
+      previewable: 1,
+      preview: { ...video, nodeId: "2", mediaType: "gifs" }
+    })
+  })
 })
