@@ -46,6 +46,7 @@ import type { Headers } from "effect/http"
 import { type Rpc, RpcClient, type RpcGroup } from "effect/rpc"
 import {
   type Call,
+  type CallError,
   callStream,
   DefinitionError,
   erase,
@@ -140,8 +141,9 @@ const toTool = (procedure: Procedure) =>
     dependencies: [McpSchema.McpRequestContext]
   }).annotateMerge(procedure.annotations)
 
-// The handler's error is the procedure's declared error, checked by the
-// toolkit against the tool's failure schema.
+// The handler's error is what the client's call can fail with: the
+// procedure's errors, checked by the toolkit against the tool's failure
+// schema, and the client's own (`E`).
 type Handler<E> = (params: unknown) => Effect.Effect<unknown, E, McpSchema.McpRequestContext>
 
 // The payload to send for a tool's arguments: none, the arguments themselves,
@@ -246,7 +248,7 @@ export const layer = <Rpcs extends Rpc.Any, E, R, RH = never>(
       const call = erase(yield* options.client)
       const server = yield* McpServer.McpServer
       const toolkit = Toolkit.make(...Array.map(selected, (procedure) => toTool(procedure)))
-      const handlers: Record<string, Handler<Rpc.ErrorExit<Rpcs> | E>> = Record.fromEntries(
+      const handlers: Record<string, Handler<CallError<Rpcs> | E>> = Record.fromEntries(
         Array.map(selected, (procedure) => [toolName(procedure.tag), handlerFor(call, procedure, server, headers)])
       )
       const mappedContent = Record.fromEntries(

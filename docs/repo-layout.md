@@ -173,8 +173,10 @@ Why this shape:
 - **Gate:** `bun run check`, which CI's `check` job runs on Node 24 and `main` requires; the
   pre-commit hook runs its typecheck, lint and test, leaving the build and `check:dist` to CI.
   CI's `node-22` job runs the tests and `check:dist` on Node 22.19, the oldest the packages
-  support, and `main` requires it too. Apps that depend on Effect UI snapshots run in a
-  separate CI job that does not block releases, until Effect UI is on npm.
+  support; `alchemy.repo.ts` makes `main` require it too, once the owner applies it
+  (`repo:deploy`). The Effect UI apps (`apps/console`, `apps/tui`, `apps/native`) are type-checked
+  and tested in the same jobs, since Effect UI ships in `effect` itself; they are private, so a
+  release never publishes them.
 - **No Turborepo.** ratstack uses it; at two packages Bun's `--filter` and root scripts are enough.
 - **Release:** keep Alchemy. `alchemy.run.ts` loops over non-private workspace packages: `bun pm pack` and
   `npm publish` of the tarball when npm lacks that version, each after the packages it depends on

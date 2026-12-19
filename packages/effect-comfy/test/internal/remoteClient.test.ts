@@ -1,16 +1,25 @@
 import { assert, expectTypeOf, layer } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
-import { type CompatibleProcedures, mapFlatClientErrors } from "../../src/internal/remoteClient.ts"
+import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from "effect/rpc"
+import type { CallError } from "../../src/internal/erasedRpc.ts"
+import {
+  type CompatibleProcedures,
+  type ForwardsAll,
+  type IncompatibleProcedures,
+  mapFlatClientErrors
+} from "../../src/internal/remoteClient.ts"
 
-class Boom extends Schema.TaggedError<Boom, { readonly brand: unique symbol }>()("Boom", {}) {}
+class UnaryBoom extends Schema.TaggedError<UnaryBoom, { readonly brand: unique symbol }>()("UnaryBoom", {}) {}
+class StreamBoom extends Schema.TaggedError<StreamBoom, { readonly brand: unique symbol }>()("StreamBoom", {}) {}
 class Mapped extends Schema.TaggedError<Mapped, { readonly brand: unique symbol }>()("Mapped", {
   from: Schema.String
 }) {}
 
+// Only the stream procedure declares `StreamBoom`, so `Rpc.ErrorExit` of the
+// group, which does not distribute over its procedures, leaves it out.
 const Source = RpcGroup.make(
-  Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String, error: Boom }),
-  Rpc.make("Streamed", { success: Schema.Finite, error: Boom, stream: true })
+  Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String, error: UnaryBoom }),
+  Rpc.make("Streamed", { success: Schema.Finite, error: StreamBoom, stream: true })
 )
 const Target = RpcGroup.make(
   Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String, error: Mapped }),
@@ -18,14 +27,21 @@ const Target = RpcGroup.make(
 )
 
 type SourceRpcs = RpcGroup.Rpcs<typeof Source>
+type RpcsOf<Group> = Group extends RpcGroup.RpcGroup<infer Rpcs> ? Rpcs : never
+
+// One-procedure groups for the compatibility checks.
+const unary = <Payload extends Schema.Top, Success extends Schema.Top>(payload: Payload, success: Success) =>
+  RpcGroup.make(Rpc.make("Unary", { payload: { n: payload }, success }))
+const streamed = <Element extends Schema.Top>(success: Element) =>
+  RpcGroup.make(Rpc.make("Streamed", { success, stream: true }))
 
 const SourceHandlers = Source.toLayer({
-  Unary: ({ n }) => (n > 0 ? Effect.succeed(`${n}`) : Effect.fail(new Boom())),
-  Streamed: () => Stream.concat(Stream.make(1), Stream.fail(new Boom()))
+  Unary: ({ n }) => (n > 0 ? Effect.succeed(`${n}`) : Effect.fail(new UnaryBoom())),
+  Streamed: () => Stream.concat(Stream.make(1), Stream.fail(new StreamBoom()))
 })
 
 const mappedClient = Effect.map(RpcTest.makeClient(Source, { flatten: true }), (client) =>
-  mapFlatClientErrors<SourceRpcs, never, RpcGroup.Rpcs<typeof Target>>(client, ({ _tag: from }) =>
+  mapFlatClientErrors<SourceRpcs, never, RpcsOf<typeof Target>>(client, ({ _tag: from }) =>
     Effect.fail(new Mapped({ from }))
   )
 )
@@ -35,17 +51,15 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
     Effect.gen(function* () {
       const client = yield* mappedClient
       assert.strictEqual(yield* client("Unary", { n: 1 }), "1")
-      assert.deepStrictEqual(yield* Effect.flip(client("Unary", { n: 0 })), new Mapped({ from: "Boom" }))
+      assert.deepStrictEqual(yield* Effect.flip(client("Unary", { n: 0 })), new Mapped({ from: "UnaryBoom" }))
     }).pipe(Effect.scoped)
   )
 
-  // A stream procedure declares its error on the stream, so `Rpc.Error` of it
-  // is `never`: the mapper has to be typed with `Rpc.ErrorExit` to see it.
   it.effect("maps a failure inside a stream", () =>
     Effect.gen(function* () {
       const client = yield* mappedClient
       const error = yield* Effect.flip(Stream.runCollect(client("Streamed", undefined)))
-      assert.deepStrictEqual(error, new Mapped({ from: "Boom" }))
+      assert.deepStrictEqual(error, new Mapped({ from: "StreamBoom" }))
     }).pipe(Effect.scoped)
   )
 
@@ -54,40 +68,63 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
       const client = yield* mappedClient
       const queue = yield* client("Streamed", undefined, { asQueue: true })
       assert.strictEqual(yield* Queue.take(queue), 1)
-      assert.deepStrictEqual(yield* Effect.flip(Queue.take(queue)), new Mapped({ from: "Boom" }))
+      assert.deepStrictEqual(yield* Effect.flip(Queue.take(queue)), new Mapped({ from: "StreamBoom" }))
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives the mapper every error a call can fail with", () =>
+    Effect.sync(() => {
+      class ClientSide extends Schema.TaggedError<ClientSide, { readonly brand: unique symbol }>()("ClientSide", {}) {}
+      class Guard extends RpcMiddleware.Service<Guard, { clientError: ClientSide }>()("Guard") {}
+      const Guarded = RpcGroup.make(Rpc.make("Ping")).middleware(Guard)
+
+      expectTypeOf<CallError<SourceRpcs>>().toEqualTypeOf<UnaryBoom | StreamBoom>()
+      expectTypeOf<Rpc.ErrorExit<SourceRpcs>>().toEqualTypeOf<UnaryBoom>()
+      expectTypeOf<CallError<RpcsOf<typeof Guarded>>>().toEqualTypeOf<ClientSide>()
+    })
   )
 
   it.effect("accepts only target groups whose procedures forward to the source", () =>
     Effect.sync(() => {
-      const WiderSuccess = RpcGroup.make(
-        Rpc.make("Unary", {
-          payload: { n: Schema.Finite },
-          success: Schema.Union([Schema.String, Schema.Finite])
-        })
-      )
-      const WrongPayload = RpcGroup.make(Rpc.make("Unary", { payload: { n: Schema.String }, success: Schema.String }))
-      const WrongSuccess = RpcGroup.make(Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.Finite }))
+      // A call made with the target's payload must be one the source takes.
+      const NarrowerPayload = unary(Schema.Literals([1, 2]), Schema.String)
+      const WiderPayload = unary(Schema.Union([Schema.Finite, Schema.String]), Schema.String)
+      // The source's result must read as the target's.
+      const WiderSuccess = unary(Schema.Finite, Schema.Union([Schema.String, Schema.Finite]))
+      const NarrowerSuccess = unary(Schema.Finite, Schema.Literal("1"))
+      const WiderElement = streamed(Schema.Union([Schema.Finite, Schema.String]))
+      const NarrowerElement = streamed(Schema.Literal(1))
+      // A unary call cannot be answered by a stream, nor a stream by one result.
       const BecameStream = RpcGroup.make(
         Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String, stream: true })
       )
+      const BecameUnary = RpcGroup.make(Rpc.make("Streamed", { success: Schema.Finite }))
       const Missing = RpcGroup.make(Rpc.make("Other", { success: Schema.String }))
       const OneWrong = RpcGroup.make(
         Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String }),
         Rpc.make("Streamed", { success: Schema.String, stream: true })
       )
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof Target>>>().toEqualTypeOf<
-        RpcGroup.Rpcs<typeof Target>
-      >()
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof WiderSuccess>>>().toEqualTypeOf<
-        RpcGroup.Rpcs<typeof WiderSuccess>
-      >()
+
+      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcsOf<typeof Target>>>().toEqualTypeOf<RpcsOf<typeof Target>>()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof NarrowerPayload>>>().toBeNever()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof WiderSuccess>>>().toBeNever()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof WiderElement>>>().toBeNever()
+
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof WiderPayload>>>().toEqualTypeOf<"Unary">()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof NarrowerSuccess>>>().toEqualTypeOf<"Unary">()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof NarrowerElement>>>().toEqualTypeOf<"Streamed">()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof BecameStream>>>().toEqualTypeOf<"Unary">()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof BecameUnary>>>().toEqualTypeOf<"Streamed">()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof Missing>>>().toEqualTypeOf<"Other">()
       // One incompatible procedure among compatible ones still rejects the group.
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof OneWrong>>>().toBeNever()
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof WrongPayload>>>().toBeNever()
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof WrongSuccess>>>().toBeNever()
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof BecameStream>>>().toBeNever()
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcGroup.Rpcs<typeof Missing>>>().toBeNever()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof OneWrong>>>().toEqualTypeOf<"Streamed">()
+      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcsOf<typeof OneWrong>>>().toBeNever()
+
+      // So a mapper for a target that does not forward fails to compile, naming the procedure.
+      expectTypeOf<ForwardsAll<SourceRpcs, RpcsOf<typeof Target>>>().toBeUnknown()
+      expectTypeOf<ForwardsAll<SourceRpcs, RpcsOf<typeof OneWrong>>>().toEqualTypeOf<{
+        readonly "target procedures that do not forward to the client": "Streamed"
+      }>()
     })
   )
 })
