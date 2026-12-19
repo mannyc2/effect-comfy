@@ -509,8 +509,7 @@ const addressOf = (node: string, input: string): Address => Address(`${node}.${i
 const titledName = (title: string, input: string): string => `${title}.${input}`
 
 // `_meta` is ComfyUI's key, read in this one place.
-// oxlint-disable-next-line no-underscore-dangle -- ComfyUI's own field name
-const titleOf = (apiNode: ApiNode): string | undefined => apiNode._meta?.title
+const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
 
 // An input the workflow sets but its class does not declare. A class with a
 // dynamic input accepts the dotted names that input expands into, and the

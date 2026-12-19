@@ -26,8 +26,10 @@ import {
   Array,
   Context,
   Effect,
+  Fiber,
   FileSystem,
   HashMap,
+  Latch,
   Layer,
   Option,
   Order,
@@ -153,8 +155,8 @@ export class RecordingError extends Schema.TaggedError<RecordingError, { readonl
 ) {}
 
 /**
- * One recording, read from its folder. The archive is read once, on first
- * use, and kept.
+ * One recording, read from its folder. The archive is read once, when a test
+ * first asks for something in it, and kept.
  */
 export class Recording extends Context.Service<
   Recording,
@@ -217,12 +219,18 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
       const systemStats = yield* readJson("system_stats.json", Schema.Unknown)
       const http = yield* readJson("http.json", Schema.Array(Exchange))
 
-      const archive = yield* Effect.cached(
-        readArchive(path.join(dir, "recording.zip")).pipe(
+      // Forked once into the layer's scope, so a test that is interrupted while
+      // it waits does not stop the read for the next one. It starts when a test
+      // first asks: a suite that reads only `http` never unzips the archive.
+      const asked = yield* Latch.make(false)
+      const reader = yield* Effect.forkScoped(
+        asked.await.pipe(
+          Effect.andThen(readArchive(path.join(dir, "recording.zip"))),
           Effect.provideService(FileSystem.FileSystem, fs),
           reading("recording.zip")
         )
       )
+      const archive = Effect.andThen(asked.open, Fiber.join(reader))
       const entry = <A>(file: string, schema: Schema.Decoder<A>) =>
         Effect.flatMap(archive, (all) =>
           Option.match(HashMap.get(all, file), {

@@ -9,7 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  # The gate: alchemy.repo.ts makes `main` require this job by its name.
+  # The gate: alchemy.repo.ts makes `main` require this job, and node-22 below,
+  # by their names.
   check:
     runs-on: ubuntu-latest
     steps:

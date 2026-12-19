@@ -68,7 +68,11 @@ const run = Effect.fnUntraced(function* (step: string, command: ChildProcess.Com
 })
 
 const compose = (file: string, args: ReadonlyArray<string>) =>
-  ChildProcess.make("docker", ["compose", "--file", file, ...args], { stdout: "inherit", stderr: "inherit" })
+  ChildProcess.make("docker", ["compose", "--file", file, ...args], {
+    stdout: "inherit",
+    stderr: "inherit",
+    forceKillAfter: "5 seconds"
+  })
 
 // Prints `openapi.yaml` as JSON, in the document's own order: its response
 // codes may load as numbers beside "default", which cannot be sorted together.
@@ -81,7 +85,7 @@ const spec = Effect.fnUntraced(function* (file: string) {
   const command = ChildProcess.make(
     "docker",
     ["compose", "--file", file, "exec", "-T", "comfyui", "python", "-c", specAsJson],
-    { stderr: "inherit" }
+    { stderr: "inherit", forceKillAfter: "5 seconds" }
   )
   const text = yield* Effect.mapError(
     spawner.string(command),
@@ -121,7 +125,7 @@ const tunnel = Effect.fnUntraced(function* (host: string, ports: Options["ports"
           ...forward(ports.devtools, composePorts.devtools),
           host
         ],
-        { stdout: "inherit", stderr: "inherit" }
+        { stdout: "inherit", stderr: "inherit", forceKillAfter: "5 seconds" }
       )
     ),
     (error) => new StackError({ step: "ssh tunnel", message: error.message })

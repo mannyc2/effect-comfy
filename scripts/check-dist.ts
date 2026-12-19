@@ -71,8 +71,9 @@ process.stdout.write(JSON.stringify(exported))
 const run = Effect.fnUntraced(function* (step: string, cwd: string, command: string, args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const [stdout, code] = yield* Effect.scoped(
-    Effect.flatMap(spawner.spawn(ChildProcess.make(command, args, { cwd, stderr: "inherit" })), (handle) =>
-      Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 2 })
+    Effect.flatMap(
+      spawner.spawn(ChildProcess.make(command, args, { cwd, stderr: "inherit", forceKillAfter: "5 seconds" })),
+      (handle) => Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 2 })
     )
   ).pipe(Effect.mapError((error) => new CheckError({ step, message: error.message })))
   return code === ChildProcessSpawner.ExitCode(0)

@@ -19,6 +19,7 @@ import {
   Order,
   Path,
   PathFilter,
+  Predicate,
   Record,
   Result,
   Schema,
@@ -127,8 +128,8 @@ const parseSymbols = (source: string): ReadonlyArray<string> =>
 
 const resolveSourceTarget = (value: unknown): Option.Option<string> =>
   Option.flatMap(decodeExportTarget(value), (target) => {
-    const raw = typeof target === "string" ? target : (target.bun ?? target.default)
-    if (typeof raw !== "string") {
+    const raw = Predicate.isString(target) ? target : (target.bun ?? target.default)
+    if (!Predicate.isString(raw)) {
       return Option.none()
     }
     if (String.endsWith(".ts")(raw)) {
