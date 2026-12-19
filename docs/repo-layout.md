@@ -217,7 +217,8 @@ anything. The library now has eight entry points, chosen by what each one needs:
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools` |
 | `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client, an `HttpServer`                 |
 
-- **Dependencies go one way.** `workflow` imports nothing above it, `graph` and the client only
+- **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
+  (`internal/nullAsMissing.ts`), `graph` and the client only `workflow`, `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
@@ -283,8 +284,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
   `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
-  its docs mention them (the barrel's overview and notes in `ComfyClient`, `ComfySchema` and
-  `RpcGuards`), and those lines go too.
+  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfySchema` and
+  `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
+  `internal/remoteClient.ts`), and those lines go too.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and
