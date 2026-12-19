@@ -656,6 +656,20 @@ tester.run("data-first", plugin.rules["data-first"], {
         'import { declared, limit } from "./functions.ts"\nimport * as Live from "./live.ts"\nimport * as Other from "elsewhere"\nfunction cut(m) { return String.slice(f(), limit, m) }\nArray.append([declared, Live, Other, pipe], f())',
       errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("Array.append") }]
     },
+    // A namespace imported by name from a barrel that exports it with
+    // `export * as`, of this repo's files or of a workspace package.
+    ...Array.map(
+      [
+        ["Functions", "./index.ts"],
+        ["Template", "effect-comfy/workflow"]
+      ] as const,
+      ([name, from]) => ({
+        filename: fixture,
+        code: `${strings}import { ${name} } from "${from}"\nArray.append(f())([${name}])`,
+        output: `${strings}import { ${name} } from "${from}"\nArray.append([${name}], f())`,
+        errors: [{ message: calledDataLast("Array.append") }]
+      })
+    ),
     // A member on one side, and a stable other side.
     {
       code: strings + 'String.slice(0, 1)(o.text)\nString.includes(o.needle)(`a${"b"}`)',

@@ -718,7 +718,8 @@ const calleesIn = (context: Context) => {
 
   /**
    * Whether the module an import names cannot change what it imports: a
-   * namespace, which is always the same object, or a `const` or a function,
+   * namespace (`* as X`, or one a barrel exports with `export * as`), which
+   * is always the same object, or a `const` or a function,
    * as effect's `.d.ts` or one of this repo's files declares it (TypeScript
    * and `no-func-assign` keep a function declaration from being assigned).
    * Anything else, a `let` or what a file the plugin cannot read exports, its
