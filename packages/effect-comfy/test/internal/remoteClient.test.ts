@@ -2,12 +2,7 @@ import { assert, expectTypeOf, layer } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from "effect/rpc"
 import type { CallError } from "../../src/internal/erasedRpc.ts"
-import {
-  type CompatibleProcedures,
-  type ForwardsAll,
-  type IncompatibleProcedures,
-  mapFlatClientErrors
-} from "../../src/internal/remoteClient.ts"
+import { type ForwardsAll, type IncompatibleProcedures, mapFlatClientErrors } from "../../src/internal/remoteClient.ts"
 
 class UnaryBoom extends Schema.TaggedError<UnaryBoom, { readonly brand: unique symbol }>()("UnaryBoom", {}) {}
 class StreamBoom extends Schema.TaggedError<StreamBoom, { readonly brand: unique symbol }>()("StreamBoom", {}) {}
@@ -19,11 +14,13 @@ class Mapped extends Schema.TaggedError<Mapped, { readonly brand: unique symbol 
 // group, which does not distribute over its procedures, leaves it out.
 const Source = RpcGroup.make(
   Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String, error: UnaryBoom }),
-  Rpc.make("Streamed", { success: Schema.Finite, error: StreamBoom, stream: true })
+  Rpc.make("Streamed", { success: Schema.Finite, error: StreamBoom, stream: true }),
+  Rpc.make("Counted", { success: Schema.Finite, stream: true })
 )
 const Target = RpcGroup.make(
   Rpc.make("Unary", { payload: { n: Schema.Finite }, success: Schema.String, error: Mapped }),
-  Rpc.make("Streamed", { success: Schema.Finite, error: Mapped, stream: true })
+  Rpc.make("Streamed", { success: Schema.Finite, error: Mapped, stream: true }),
+  Rpc.make("Counted", { success: Schema.Finite, stream: true })
 )
 
 type SourceRpcs = RpcGroup.Rpcs<typeof Source>
@@ -37,7 +34,8 @@ const streamed = <Element extends Schema.Top>(success: Element) =>
 
 const SourceHandlers = Source.toLayer({
   Unary: ({ n }) => (n > 0 ? Effect.succeed(`${n}`) : Effect.fail(new UnaryBoom())),
-  Streamed: () => Stream.concat(Stream.make(1), Stream.fail(new StreamBoom()))
+  Streamed: () => Stream.concat(Stream.make(1), Stream.fail(new StreamBoom())),
+  Counted: () => Stream.make(1, 2, 3, 4, 5)
 })
 
 const mappedClient = Effect.map(RpcTest.makeClient(Source, { flatten: true }), (client) =>
@@ -69,6 +67,14 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
       const queue = yield* client("Streamed", undefined, { asQueue: true })
       assert.strictEqual(yield* Queue.take(queue), 1)
       assert.deepStrictEqual(yield* Effect.flip(Queue.take(queue)), new Mapped({ from: "StreamBoom" }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives a queue's elements in batches, as a direct client's queue does", () =>
+    Effect.gen(function* () {
+      const client = yield* mappedClient
+      const queue = yield* client("Counted", undefined, { asQueue: true, streamBufferSize: 8 })
+      assert.deepStrictEqual(yield* Queue.takeN(queue, 5), [1, 2, 3, 4, 5])
     }).pipe(Effect.scoped)
   )
 
@@ -105,7 +111,7 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
         Rpc.make("Streamed", { success: Schema.String, stream: true })
       )
 
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcsOf<typeof Target>>>().toEqualTypeOf<RpcsOf<typeof Target>>()
+      expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof Target>>>().toBeNever()
       expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof NarrowerPayload>>>().toBeNever()
       expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof WiderSuccess>>>().toBeNever()
       expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof WiderElement>>>().toBeNever()
@@ -118,7 +124,6 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
       expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof Missing>>>().toEqualTypeOf<"Other">()
       // One incompatible procedure among compatible ones still rejects the group.
       expectTypeOf<IncompatibleProcedures<SourceRpcs, RpcsOf<typeof OneWrong>>>().toEqualTypeOf<"Streamed">()
-      expectTypeOf<CompatibleProcedures<SourceRpcs, RpcsOf<typeof OneWrong>>>().toBeNever()
 
       // A call's type asks for the services of the target's schemas, so the
       // target must declare every one the source's need.
@@ -138,6 +143,11 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
       expectTypeOf<ForwardsAll<SourceRpcs, RpcsOf<typeof OneWrong>>>().toEqualTypeOf<{
         readonly "target procedures that do not forward to the client": "Streamed"
       }>()
+      type MapperFor<TargetRpcs extends Rpc.Any> = Parameters<
+        typeof mapFlatClientErrors<SourceRpcs, never, TargetRpcs>
+      >[1]
+      expectTypeOf<() => Effect.Effect<never>>().toExtend<MapperFor<RpcsOf<typeof Target>>>()
+      expectTypeOf<() => Effect.Effect<never>>().not.toExtend<MapperFor<RpcsOf<typeof OneWrong>>>()
     })
   )
 })

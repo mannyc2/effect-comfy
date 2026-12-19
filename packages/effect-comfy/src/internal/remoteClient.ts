@@ -99,16 +99,6 @@ export type IncompatibleProcedures<Rpcs extends Rpc.Any, TargetRpcs extends Rpc.
 }[TargetRpcs["_tag"]]
 
 /**
- * `TargetRpcs` when every target procedure exists in `Rpcs` and forwards to it,
- * otherwise `never`.
- */
-export type CompatibleProcedures<Rpcs extends Rpc.Any, TargetRpcs extends Rpc.Any> = [
-  IncompatibleProcedures<Rpcs, TargetRpcs>
-] extends [never]
-  ? TargetRpcs
-  : never
-
-/**
  * Nothing more when every target procedure forwards to `Rpcs`; otherwise a
  * property no mapper has, named so the call fails to compile saying which
  * procedures do not forward.
@@ -134,14 +124,21 @@ export const mapFlatClientErrors = <Rpcs extends Rpc.Any, EIn, TargetRpcs extend
   ): Stream.Stream<unknown, CallError<TargetRpcs> | EOut> =>
     stream.pipe(Stream.catch((error) => Stream.fromEffect(mapError(error))))
   const wrapped = (tag: string, payload: unknown, options?: CallOptions) => {
-    const result = call(tag, payload, options?.asQueue === true ? { ...options, asQueue: false } : options)
+    // For a queue the caller reads the one built below, so the stream feeding
+    // it buffers one element: a second buffer of `streamBufferSize` would pull
+    // about twice what a direct client pulls.
+    const result = call(
+      tag,
+      payload,
+      options?.asQueue === true ? { ...options, asQueue: false, streamBufferSize: 1 } : options
+    )
     if (!Stream.isStream(result)) {
       return result.pipe(Effect.catch((error) => mapError(error)))
     }
     const stream = mapStream(result)
-    // The stream already buffers `streamBufferSize` elements, as a direct
-    // client's queue does; a second buffer that size would hold twice as many.
-    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: 1 }) : stream
+    // 16 is RpcClient's own default buffer for a stream. The queue's capacity
+    // also caps how many elements one `Queue.takeN` gives.
+    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: options.streamBufferSize ?? 16 }) : stream
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares the target error channel; the rest of the result is the underlying client's own
   return wrapped as unknown as RpcClient.RpcClient.Flat<TargetRpcs, EOut>
