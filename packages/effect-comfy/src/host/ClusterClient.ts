@@ -24,7 +24,6 @@ import type { HttpClient } from "effect/http"
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
-import type { ComfyRequestError } from "../ComfyError.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
 import { errorStatus } from "../internal/http.ts"
 import * as InProcess from "../internal/inProcess.ts"
@@ -58,26 +57,26 @@ export class ClusterClient extends Context.Service<
  * Flat RPC client for `ClusterRpcs.HostAllClusterRpcs` (the 8 read-only
  * cluster observability procedures plus 3 admin control-plane procedures).
  *
+ * A remote one fails with `RpcClientError` when the host cannot be reached or
+ * its answer read, kept apart from the `ComfyRequestError` a procedure
+ * declares for a backend's ComfyUI: `comfy backends` reports the host, not
+ * ComfyUI, as unreachable.
+ *
  * @since 0.0.3
  * @category services
  */
 export class ClusterControl extends Context.Service<
   ClusterControl,
-  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, ComfyRequestError>
+  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>
 >()("effect-comfy/host/ClusterControl") {}
 
 type MultiHostDeclared = Rpc.Error<RpcGroup.Rpcs<typeof MultiHostRpcs>>
 type RawMultiHostError = MultiHostDeclared | RpcClientError.RpcClientError
-type ClusterControlDeclared = Rpc.Error<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | ComfyRequestError
-type RawClusterControlError = Rpc.Error<RpcGroup.Rpcs<typeof HostAllClusterRpcs>> | RpcClientError.RpcClientError
 type ComfyDeclared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
 
 const fromMultiHostTransport = (error: RawMultiHostError): Effect.Effect<never, MultiHostDeclared> =>
-  isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
-
-const fromClusterControlTransport = (error: RawClusterControlError): Effect.Effect<never, ClusterControlDeclared> =>
   isRpcClientError(error) ? mapRpcClientError(error) : Effect.fail(error)
 
 const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDeclared> =>
@@ -109,17 +108,7 @@ const makeClusterLayer = <R>(
 const makeControlLayer = <R>(
   protocol: Layer.Layer<RpcClient.Protocol, never, R>
 ): Layer.Layer<ClusterControl, never, R> =>
-  Layer.effect(
-    ClusterControl,
-    Effect.map(RpcClient.make(HostAllClusterRpcs, { flatten: true }), (client) =>
-      mapFlatClientErrors<
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        RpcClientError.RpcClientError,
-        RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-        ComfyRequestError
-      >(client, (error) => fromClusterControlTransport(error))
-    )
-  ).pipe(Layer.provide(protocol))
+  Layer.effect(ClusterControl, RpcClient.make(HostAllClusterRpcs, { flatten: true })).pipe(Layer.provide(protocol))
 
 /**
  * Connects to a `MultiHost` over its WebSocket and exposes the full typed
@@ -195,7 +184,8 @@ export const layerComfyClientHttp = (
  * Connects to a `MultiHost`'s `/rpc` endpoint and provides `ClusterControl` for
  * cluster observability (`ListBackends`, `WatchBackends`, `GetClusterQueue`,
  * `LocatePrompt`, `GetClusterSystemStats`, `ClusterEvents`) and admin
- * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`).
+ * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`). A host that
+ * cannot be reached fails a call with `RpcClientError`.
  *
  * Pass the admin token in `options.token` when calling admin procedures against
  * a host configured with a separate `cluster.adminToken`.
@@ -234,7 +224,7 @@ export const layerControl: Layer.Layer<ClusterControl, never, ComfyBackends> = L
           RpcGroup.Rpcs<typeof AllClusterRpcs>,
           never,
           RpcGroup.Rpcs<typeof HostAllClusterRpcs>,
-          ComfyRequestError
+          RpcClientError.RpcClientError
         >(client, (error) => Effect.fail(error))
       )
     ).pipe(

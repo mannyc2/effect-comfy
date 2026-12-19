@@ -286,6 +286,24 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
     }).pipe(Effect.scoped)
   )
 
+  it.effect("backends reports a host it cannot reach as the host's failure, not ComfyUI's", () =>
+    Effect.gen(function* () {
+      for (const command of [
+        ["backends", "list-backends"],
+        ["backends", "drain-backend", "--backend-id", "gpu-1", "--yes"]
+      ]) {
+        const before = (yield* stderrLines).length
+        const error = yield* Effect.flip(
+          configured(command).pipe(withConfig({ COMFY_HOST_URL: "ws://127.0.0.1:1/rpc", COMFY_HOST_TOKEN: "tok" }))
+        )
+        assert.instanceOf(error, RpcCli.ProcedureFailed)
+        const printed = Array.join(Array.drop(yield* stderrLines, before), "\n")
+        assert.include(printed, '"_tag": "RpcClientError"')
+        assert.notInclude(printed, "ComfyUnreachable")
+      }
+    }).pipe(Effect.scoped)
+  )
+
   it.effect(
     "serve reads COMFY_BACKENDS env var and backends fails with MissingHostUrl when COMFY_HOST_URL is unset",
     () =>
