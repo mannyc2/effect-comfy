@@ -109,13 +109,13 @@ const decodeRowIndex = Schema.decodeUnknownOption(
 type Strip = (input: string) => Option.Option<string>
 
 const stripCombo = (name: string, input: string): Option.Option<string> =>
-  String.startsWith(`${name}.`)(input) ? Option.some(String.slice(name.length + 1)(input)) : Option.none()
+  String.startsWith(input, `${name}.`) ? Option.some(String.slice(input, name.length + 1)) : Option.none()
 
 const stripGroup = (name: string, input: string): Option.Option<string> =>
   Option.flatMap(stripCombo(name, input), (rest) =>
-    Option.flatMap(String.indexOf(".")(rest), (dot) =>
-      dot + 1 < rest.length && Option.isSome(decodeRowIndex(String.slice(0, dot)(rest)))
-        ? Option.some(String.slice(dot + 1)(rest))
+    Option.flatMap(String.indexOf(rest, "."), (dot) =>
+      dot + 1 < rest.length && Option.isSome(decodeRowIndex(String.slice(rest, 0, dot)))
+        ? Option.some(String.slice(rest, dot + 1))
         : Option.none()
     )
   )
@@ -332,8 +332,8 @@ const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string
   const indices = Array.filterMap(Record.keys(inputs), (key) =>
     Result.fromOption(
       Option.flatMap(stripCombo(slot.name, key), (rest) =>
-        Option.flatMap(String.indexOf(".")(rest), (dot) =>
-          dot + 1 < rest.length ? decodeRowIndex(String.slice(0, dot)(rest)) : Option.none()
+        Option.flatMap(String.indexOf(rest, "."), (dot) =>
+          dot + 1 < rest.length ? decodeRowIndex(String.slice(rest, 0, dot)) : Option.none()
         )
       ),
       () => undefined

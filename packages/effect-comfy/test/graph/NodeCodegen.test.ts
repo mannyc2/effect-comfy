@@ -67,7 +67,7 @@ const outputsOf = (names: ReadonlyArray<string>) =>
 const declarationOf = (source: string, classType: string) =>
   Option.getOrElse(
     Array.findFirst(String.split(source, "\n\n"), (declaration) =>
-      String.includes(`Graph.node("${classType}"`)(declaration)
+      String.includes(declaration, `Graph.node("${classType}"`)
     ),
     () => ""
   )
@@ -422,10 +422,10 @@ export const Join_er = Graph.node("Join\\u200Der", {
       )
       assert.deepStrictEqual(NodeCodegen.recordedHashes(generated.source), Option.some(generated.hashes))
       // Every indented line joined to the one above, so the hashes are on one line.
-      const joined = String.replaceAll(/\n[ \t]+/g, " ")(generated.source)
+      const joined = String.replaceAll(generated.source, /\n[ \t]+/g, " ")
       assert.include(joined, `export const generatedFrom = { comfyui: "0.46.0", hashes: { `)
       assert.deepStrictEqual(NodeCodegen.recordedHashes(joined), Option.some(generated.hashes))
-      const crlf = String.replaceAll("\n", "\r\n")(generated.source)
+      const crlf = String.replaceAll(generated.source, "\n", "\r\n")
       assert.deepStrictEqual(NodeCodegen.recordedHashes(crlf), Option.some(generated.hashes))
       assert.deepStrictEqual(NodeCodegen.recordedHashes("export const x = 1"), Option.none())
     })
@@ -441,12 +441,13 @@ export const Join_er = Graph.node("Join\\u200Der", {
       // What a formatter set to single quotes writes: a single quote inside a
       // key is escaped, a double quote is not.
       const singleQuoted = String.replaceAll(
+        String.replaceAll(generated.source, /"((?:[^"\\]|\\.)*)"/g, "'$1'"),
         `'it's \\"quoted\\"'`,
         `'it\\'s "quoted"'`
-      )(String.replaceAll(/"((?:[^"\\]|\\.)*)"/g, "'$1'")(generated.source))
+      )
       assert.include(singleQuoted, `'it\\'s "quoted"': '`)
       assert.notMatch(singleQuoted, /"[0-9a-f]{8}"/)
-      const trailing = String.replaceAll(/('[0-9a-f]{8}')\n/g, "$1,\n")(singleQuoted)
+      const trailing = String.replaceAll(singleQuoted, /('[0-9a-f]{8}')\n/g, "$1,\n")
       assert.deepStrictEqual(NodeCodegen.recordedHashes(singleQuoted), Option.some(generated.hashes))
       assert.deepStrictEqual(NodeCodegen.recordedHashes(trailing), Option.some(generated.hashes))
       // `\'` is valid JavaScript in either quote style, though JSON has no such escape.
@@ -490,13 +491,14 @@ export const Join_er = Graph.node("Join\\u200Der", {
     // What a formatter set to single quotes writes: a double quote in a string
     // needs no escape, so the choice holds a block that reads.
     const singleQuoted = String.replaceAll(
+      String.replaceAll(generated.source, /"((?:[^"\\]|\\.)*)"/g, "'$1'"),
       '\\"',
       '"'
-    )(String.replaceAll(/"((?:[^"\\]|\\.)*)"/g, "'$1'")(generated.source))
+    )
     assert.include(singleQuoted, `Graph.combo(['${decoy}', 'b']`)
     assert.deepStrictEqual(NodeCodegen.recordedHashes(singleQuoted), Option.some(generated.hashes))
     // A real block edited by hand is not read, and nor is a quoted one in its place.
-    const edited = String.replace("hashes: {\n", "hashes: {\n    // regenerated\n")(singleQuoted)
+    const edited = String.replace(singleQuoted, "hashes: {\n", "hashes: {\n    // regenerated\n")
     assert.include(edited, "export const generatedFrom = {\n  hashes: {\n    // regenerated\n")
     assert.deepStrictEqual(NodeCodegen.recordedHashes(edited), Option.none())
     // Nor is a module that declares generatedFrom twice.

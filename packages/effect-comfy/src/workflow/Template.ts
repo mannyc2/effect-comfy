@@ -365,7 +365,7 @@ const escapeChar = (char: string): string =>
       Option.filter(String.charCodeAt(char, 0), (code) => code < 0x20 || code === 0x7f),
       {
         onNone: () => char,
-        onSome: (code) => `\\u${String.padStart(4, "0")(code.toString(16))}`
+        onSome: (code) => `\\u${String.padStart(code.toString(16), 4, "0")}`
       }
     )
   )
@@ -377,7 +377,7 @@ const quote = (value: NodeSpec.Choice): string => {
     return `${value}`
   }
   const shown = Array.join(
-    Array.map(String.split(String.slice(0, MAX_QUOTED)(value), ""), (char) => escapeChar(char)),
+    Array.map(String.split(String.slice(value, 0, MAX_QUOTED), ""), (char) => escapeChar(char)),
     ""
   )
   return value.length > MAX_QUOTED ? `"${shown}..." (${value.length} characters)` : `"${shown}"`
@@ -520,7 +520,7 @@ const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
   !EditorInputs.givenByEditor(spec.classType, input) &&
   !Array.some(
     spec.inputs,
-    (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(`${slot.name}.`)(input)
+    (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(input, `${slot.name}.`)
   )
 
 const isChoice = Schema.is(NodeSpec.Choice)
@@ -598,7 +598,7 @@ const decodeValue = (input: Checked, name: string, value: unknown): Result.Resul
 // Whether the input is a DynamicCombo: the node also has the inputs of the
 // option it holds, named under it (`format` and `format.codec`).
 const choosesInputs = (inputs: Readonly<Record<string, unknown>>, input: string): boolean =>
-  Array.some(Record.keys(inputs), (name) => String.startsWith(`${input}.`)(name))
+  Array.some(Record.keys(inputs), (name) => String.startsWith(name, `${input}.`))
 
 // One input a name can mean.
 interface Target {
@@ -749,13 +749,13 @@ const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string
   }
   const prefix = `${slot.name}.`
   const indices = Array.filterMap(Record.keys(inputs), (key) => {
-    if (!String.startsWith(prefix)(key)) {
+    if (!String.startsWith(key, prefix)) {
       return Result.failVoid
     }
-    const rest = String.slice(prefix.length)(key)
+    const rest = String.slice(key, prefix.length)
     return Result.fromOption(
-      Option.flatMap(String.indexOf(".")(rest), (dot) =>
-        dot + 1 < rest.length ? decodeRowIndex(String.slice(0, dot)(rest)) : Option.none()
+      Option.flatMap(String.indexOf(rest, "."), (dot) =>
+        dot + 1 < rest.length ? decodeRowIndex(String.slice(rest, 0, dot)) : Option.none()
       ),
       () => undefined
     )

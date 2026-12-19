@@ -73,7 +73,7 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
 
       // 6. Browser-style cookie-authenticated /rpc WebSocket (same-origin allowed, cross-origin rejected with 403),
       // with the session cookie that POST /session sets
-      const httpOrigin = new URL(String.replace(/^ws/, "http")(hostUrl)).origin
+      const httpOrigin = new URL(String.replace(hostUrl, /^ws/, "http")).origin
       const login = yield* http.execute(
         HttpClientRequest.post("/session").pipe(
           HttpClientRequest.setHeader("origin", httpOrigin),

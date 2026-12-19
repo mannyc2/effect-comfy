@@ -50,7 +50,7 @@ const requestOf = Effect.fnUntraced(function* (exchange: Recording.Exchange, bas
   if (body === undefined || !Recording.Body.guards.Json(body)) {
     return plain
   }
-  if (!String.startsWith("/upload/")(exchange.request.url)) {
+  if (!String.startsWith(exchange.request.url, "/upload/")) {
     return HttpClientRequest.bodyJsonUnsafe(plain, body.value)
   }
   const form = yield* Effect.orDie(decodeForm(body.value))
@@ -72,13 +72,13 @@ const bodyOf = Effect.fnUntraced(function* (response: HttpClientResponse.HttpCli
     return Recording.Body.cases.Empty.make({})
   }
   const text = new TextDecoder().decode(bytes)
-  if (String.startsWith("application/json")(contentType)) {
+  if (String.startsWith(contentType, "application/json")) {
     return Option.match(decodeJson(text), {
       onNone: () => Recording.Body.cases.Text.make({ value: text }),
       onSome: (value) => Recording.Body.cases.Json.make({ value })
     })
   }
-  return String.startsWith("text/")(contentType)
+  return String.startsWith(contentType, "text/")
     ? Recording.Body.cases.Text.make({ value: text })
     : Recording.Body.cases.Bytes.make({ size: bytes.length })
 })
@@ -107,6 +107,9 @@ const formOf = (body: Recording.Body): string =>
     Bytes: () => "bytes",
     Empty: () => "empty"
   })
+
+// A body's JSON value, or its form.
+const valueOf = (body: Recording.Body): unknown => (Recording.Body.guards.Json(body) ? body.value : formOf(body))
 
 // One line of the report: an exchange, and how the fake's answer differs.
 const exchangeLine = Effect.fnUntraced(function* (exchange: Recording.Exchange, base: URL, image: Uint8Array) {
@@ -264,6 +267,9 @@ const known: Readonly<Record<string, string>> = {
   "history of the cached prompt": ownIds,
   "history of the failing prompt": ownIds,
   "history of the interrupted prompt": ownIds,
+  "the success job": ownIds,
+  "the failed job": ownIds,
+  "the cancelled job": ownIds,
   "workflows before any are saved": "the fake starts with sample workflows saved; a clean ComfyUI starts with none",
   success: "the fake sends a preview while a prompt runs; ComfyUI on a CPU sent none"
 }
@@ -320,14 +326,47 @@ for (const version of Recording.recorded) {
               [],
               "the fake answers these otherwise than ComfyUI, and `known` does not say why"
             )
+            // An older recording may not have asked what `known` names.
+            const asked = [...Array.map(recording.http, (exchange) => exchange.name), ...recording.manifest.scenarios]
             assert.deepStrictEqual(
-              Array.filter(Record.keys(known), (name) => !Array.contains(differing, name)),
+              Array.filter(
+                Record.keys(known),
+                (name) => Array.contains(asked, name) && !Array.contains(differing, name)
+              ),
               [],
               "the fake now answers these as ComfyUI does: delete them from `known`"
             )
           }),
         { timeout: 60_000 }
       )
+
+      if (Recording.hasJobs(version)) {
+        it.effect("refuses the job queries ComfyUI refuses, with ComfyUI's own answers", () =>
+          Effect.gen(function* () {
+            const recording = yield* Recording.Recording
+            const { baseUrl: base } = yield* ComfyConnection.ComfyConnection
+            const client = yield* HttpClient.HttpClient
+            // The answers that do not depend on which prompts the server ran.
+            const answers = Array.filter(
+              recording.http,
+              (exchange) =>
+                String.startsWith(exchange.request.url, "/api/jobs") &&
+                (exchange.response.status !== 200 || exchange.name === "jobs of an unknown workflow")
+            )
+            assert.isAbove(answers.length, 0)
+            for (const exchange of answers) {
+              const response = yield* Effect.orDie(
+                client.execute(HttpClientRequest.get(new URL(exchange.request.url, base)))
+              )
+              assert.deepStrictEqual(
+                [response.status, valueOf(yield* bodyOf(response))],
+                [exchange.response.status, valueOf(exchange.response.body)],
+                exchange.name
+              )
+            }
+          })
+        )
+      }
     }
   )
 }

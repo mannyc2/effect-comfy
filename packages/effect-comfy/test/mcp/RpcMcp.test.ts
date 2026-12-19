@@ -5,6 +5,7 @@ import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcMcp } from "../../src/mcp/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
+import * as Png from "../../src/testing/internal/png.ts"
 import {
   authorization,
   client,
@@ -117,7 +118,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       // The preview's notification has no message, and no message is a preview.
       const messages = Array.map(progress, ({ payload }) => payload.message)
       assert.isTrue(Array.some(messages, (message) => message === undefined))
-      assert.isFalse(Array.some(messages, (message) => message !== undefined && String.includes('"Preview"')(message)))
+      assert.isFalse(Array.some(messages, (message) => message !== undefined && String.includes(message, '"Preview"')))
     }).pipe(Effect.scoped)
   )
 
@@ -170,7 +171,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
 })
 
 // Tool names and output shapes MCP requires.
-const longTag = String.repeat(65)("x")
+const longTag = String.repeat("x", 65)
 
 class ModelRpcs extends RpcGroup.make(
   Rpc.make("models.list", { success: Schema.Array(Schema.String) }),
@@ -316,6 +317,24 @@ layer(CountHandlers)("streaming procedures", (it) => {
 })
 
 layer(Env, { buildPerTest: true })("SearchNodes, UploadImage and UploadMask MCP tools", (it) => {
+  // An upload under a name ComfyUI already has, with overwrite, replaces that file.
+  it.effect("tells an agent the uploads can destroy data", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(
+        RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["UploadImage", "UploadMask"] }),
+        { protocols: [McpProtocol.v2025_11_25] }
+      )
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => [tool.name, tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint]),
+        [
+          ["UploadImage", false, true],
+          ["UploadMask", false, true]
+        ]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("exposes SearchNodes and base64 UploadImage/UploadMask round-trip over MCP", () =>
     Effect.gen(function* () {
       const session = yield* McpTest.makeClient(
@@ -371,7 +390,13 @@ layer(Env, { buildPerTest: true })("SearchNodes, UploadImage and UploadMask MCP 
       const [img] = fetched.content
       assert.strictEqual(img?.type, "image")
       if (img?.type === "image") {
-        assert.isTrue(Bytes.Equivalence(img.data, FakeComfy.imageBytes))
+        // ComfyUI writes the original anew with the mask's alpha: here, the same pixels.
+        const [stored, sent] = yield* Effect.all([Png.decode(img.data), Png.decode(FakeComfy.imageBytes)])
+        assert.isTrue(Option.isSome(stored))
+        assert.deepStrictEqual(
+          Option.map(stored, (image) => [...image.samples]),
+          Option.map(sent, (image) => [...image.samples])
+        )
       }
     }).pipe(Effect.scoped)
   )

@@ -142,7 +142,7 @@ export const releaseProgram = Effect.gen(function* () {
     name: Output.map(Output.all(...Record.values(publishes)), () => tag),
     targetCommitish,
     generateReleaseNotes: true,
-    prerelease: String.includes("-")(pkg.version)
+    prerelease: String.includes(pkg.version, "-")
   }).pipe(RemovalPolicy.retain())
 
   return { tag: release.tagName, url: release.htmlUrl }

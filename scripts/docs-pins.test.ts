@@ -25,13 +25,13 @@ const manifest = Effect.fnUntraced(function* (path: string) {
   return yield* Schema.decodeEffect(Manifest)(yield* read(path))
 })
 
-const matches = (text: string, pattern: RegExp) => Array.fromIterable(String.matchAll(pattern)(text))
+const matches = (text: string, pattern: RegExp) => Array.fromIterable(String.matchAll(text, pattern))
 
 // The Markdown files a reader sees: the repo's and each package's, and the design notes.
 const docs = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const notes = Array.map(
-    Array.filter(yield* fs.readDirectory("docs"), (name) => String.endsWith(".md")(name)),
+    Array.filter(yield* fs.readDirectory("docs"), (name) => String.endsWith(name, ".md")),
     (name) => `docs/${name}`
   )
   return ["AGENTS.md", "README.md", "packages/effect-comfy/README.md", "apps/cli/README.md", ...notes]
@@ -46,9 +46,9 @@ layer(NodeServices.layer)("docs", (it) => {
       const pins = root.devDependencies ?? {}
       const effect = Record.get(pins, "effect")
       assert.isTrue(Option.isSome(effect))
-      const bun = String.replace("bun@", "")(root.packageManager ?? "")
-      const node = String.replace(">=", "")(root.engines?.node ?? "")
-      const peer = String.replace("^", "")(library.peerDependencies?.["effect"] ?? "")
+      const bun = String.replace(root.packageManager ?? "", "bun@", "")
+      const node = String.replace(root.engines?.node ?? "", ">=", "")
+      const peer = String.replace(library.peerDependencies?.["effect"] ?? "", "^", "")
       assert.isDefined(root.engines?.node, "engines.node in package.json")
       assert.strictEqual(
         library.engines?.node,
@@ -77,7 +77,7 @@ layer(NodeServices.layer)("docs", (it) => {
         })
       }
       assert.include(agents, `peer dependency \`^${peer}\``)
-      assert.include(agents, `Node \`>=${String.replace(/\.0$/, "")(node)}\``)
+      assert.include(agents, `Node \`>=${String.replace(node, /\.0$/, "")}\``)
 
       // Every `effect@x.y.z` in the docs, and what they say users need.
       for (const path of yield* docs) {
@@ -93,7 +93,7 @@ layer(NodeServices.layer)("docs", (it) => {
       assert.include(yield* read("packages/effect-comfy/README.md"), `\`effect\` (${peer} or newer`)
       const readme = yield* read("README.md")
       assert.include(readme, `Bun](https://bun.sh) ${bun} or newer`)
-      assert.include(readme, `Node ${String.replace(/\.0$/, "")(node)} or newer`)
+      assert.include(readme, `Node ${String.replace(node, /\.0$/, "")} or newer`)
       // CI runs the tests on the oldest Node the packages support.
       assert.include(yield* read(".github/workflows/ci.yml"), `node-version: ${node}\n`)
       assert.include(agents, `on Node ${node}, the oldest`)

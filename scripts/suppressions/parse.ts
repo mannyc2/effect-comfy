@@ -75,17 +75,17 @@ const commentsOf = (text: string): Array<Comment> => {
   // Whether a `/` here divides rather than starting a regular expression.
   let divides = false
   // A `#!` line is a comment only at the very start of a file.
-  let i = String.startsWith("#!")(text) ? read(lineComment, 0).length : 0
+  let i = String.startsWith(text, "#!") ? read(lineComment, 0).length : 0
   while (i < text.length) {
-    const char = String.slice(i, i + 1)(text)
-    const pair = String.slice(i, i + 2)(text)
+    const char = String.slice(text, i, i + 1)
+    const pair = String.slice(text, i, i + 2)
     const name = read(word, i)
     const gap = read(space, i)
     if (inTemplate) {
       const part = read(templatePart, i)
       i += part.length
       inTemplate = false
-      divides = !String.endsWith("${")(part)
+      divides = !String.endsWith(part, "${")
       if (!divides) {
         templates.push(braces)
         braces = 0
@@ -130,20 +130,20 @@ const commentsOf = (text: string): Array<Comment> => {
  * `\r\n` and `\r` end one, U+2028 and U+2029 do not.
  */
 const lineAt = (text: string, offset: number): number =>
-  1 + Array.fromIterable(String.matchAll(/\r\n?|\n/gu)(String.slice(0, offset)(text))).length
+  1 + Array.fromIterable(String.matchAll(String.slice(text, 0, offset), /\r\n?|\n/gu)).length
 
 /** A block comment's lines as one line, without the `*` that starts each line after the first. */
 const oneLine = (body: string): string => {
   const lines = Array.map(String.split(body, LINE_BREAK), (line, n) =>
-    n === 0 ? line : String.replace(/^\s*\*/u, "")(line)
+    n === 0 ? line : String.replace(line, /^\s*\*/u, "")
   )
-  return String.trim(String.replace(/\s+/gu, " ")(Array.join(lines, " ")))
+  return String.trim(String.replace(Array.join(lines, " "), /\s+/gu, " "))
 }
 
 const suppressionOf = (file: string, text: string, comment: Comment): Result.Result<Suppression, void> => {
   const { start, block, body } = comment
   const trimmed = String.trimStart(body)
-  const disable = String.match(DISABLE)(trimmed)
+  const disable = String.match(trimmed, DISABLE)
   if (Option.isSome(disable)) {
     const [, directive = "", tail = ""] = disable.value
     const [rules, ...reason] = String.split(` ${oneLine(tail)} `, " -- ")
@@ -156,7 +156,7 @@ const suppressionOf = (file: string, text: string, comment: Comment): Result.Res
   }
   const opened = `${block ? "/*" : "//"}${body}`
   const last = Array.lastNonEmpty(String.split(opened, LINE_BREAK))
-  return Option.match(String.match(block ? EXPECT_ERROR_BLOCK : EXPECT_ERROR_LINE)(last), {
+  return Option.match(String.match(last, block ? EXPECT_ERROR_BLOCK : EXPECT_ERROR_LINE), {
     onNone: () => Result.failVoid,
     onSome: ([, reason = ""]) =>
       Result.succeed({

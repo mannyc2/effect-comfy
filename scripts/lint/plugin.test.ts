@@ -1,4 +1,4 @@
-import { Array } from "effect"
+import { Array, String } from "effect"
 import { RuleTester } from "oxlint/plugins-dev"
 import { describe, it } from "vitest"
 import { NodeCodegen } from "../../packages/effect-comfy/src/graph/index.ts"
@@ -34,7 +34,8 @@ const generated = NodeCodegen.generate({
 
 const imports = `import { Array, Effect, Match, Option, Predicate, pipe } from "effect"\n`
 
-// String functions that take their data last only.
+// String functions that, given these first arguments, give back a function:
+// duals called data-last, and the curried `normalize` and `toLocale...`.
 const curriedStrings: ReadonlyArray<readonly [name: string, firstArguments: string]> = [
   ["substring", "1"],
   ["indexOf", '"."'],
@@ -51,6 +52,26 @@ const Shape = Schema.TaggedUnion({ Circle: { radius: Schema.Number }, Square: { 
 const Step = Data.taggedEnum()
 const shapes = [Shape.cases.Circle.make({ radius: 1 })]
 `
+
+// Functions that take their data first both when they give back a function of
+// an effect and when they take the effect too: `withPermit(lock)(effect)` and
+// `withPermit(lock, effect)`.
+const dataFirstModules = 'import { Array, FiberMap, FiberSet, Semaphore } from "effect"\n'
+const takesDataFirstTwice = Array.map(
+  ["FiberSet.run(set)(effect)", "Semaphore.withPermit(lock)(effect)", 'FiberMap.run(map, "k")(effect)'],
+  (call) => dataFirstModules + call
+)
+
+// A tagged enum and a tagged union whose types are declared first, under the same names.
+const typedFirst = `import { Array, Data, Schema } from "effect"
+type Place = Data.TaggedEnum<{ Done: {}; Queued: { readonly at: number } }>
+const Place = Data.taggedEnum<Place>()
+type Shape = typeof Shape.Type
+const Shape = Schema.TaggedUnion({ Circle: { radius: Schema.Number } })
+`
+
+// A file of TypeScript, which can declare types and wrap a lookup in a cast or an assertion.
+const typescript = "lookup.ts"
 
 // A file among the fixtures, so that its relative imports name them.
 const fixture = `${import.meta.dirname}/fixtures/Probe.ts`
@@ -95,6 +116,8 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
     tagged + "Array.append([], Shape.cases.Circle)\nArray.append([], Shape.tag)",
     // Something that only looks like one is not known to be one.
     'import { Array } from "effect"\nconst Shape = { guards: { Circle: (u) => true } }\nArray.filter([], Shape.guards.Circle)',
+    // Called at once, what these give back is not passed point-free.
+    ...takesDataFirstTwice,
     // An exported Order is passed as a value, as Effect's own are; so are a number and a const
     // declared next to a function.
     {
@@ -323,6 +346,29 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
       code: 'import { Array, String } from "effect"\nArray.map(["a"], String.toLocaleLowerCase("tr"))',
       errors: [{ message: /such as \(x\) => String\.toLocaleLowerCase\(\.\.\.\)\(x\)/ }]
     },
+    // Nor has one whose data comes first in both forms: the effect goes after it.
+    ...Array.map(
+      [
+        ["FiberSet.run", "set"],
+        ["Semaphore.withPermit", "lock"],
+        ["FiberMap.run", 'map, "k"']
+      ] as const,
+      ([name, firstArguments]) => ({
+        code: `${dataFirstModules}Array.map(effects, ${name}(${firstArguments}))`,
+        errors: [
+          { message: new RegExp(`such as \\(x\\) => ${String.replace(name, ".", "\\.")}\\(\\.\\.\\.\\)\\(x\\)`) }
+        ]
+      })
+    ),
+    // A tagged value declared after a type of the same name.
+    {
+      code: typedFirst + 'Array.filter([], Place.$is("Done"))\nArray.filter([], Shape.guards.Circle)',
+      filename: typescript,
+      errors: [
+        { message: /such as \(x\) => Place\.\$is\(\.\.\.\)\(x\)/ },
+        { message: /Shape\.guards\.Circle point-free/ }
+      ]
+    },
     {
       // Schema.is is `typeof SchemaParser.is`, declared in another file.
       code: 'import { Array, Schema } from "effect"\nArray.filter([1], Schema.is(Schema.Number))',
@@ -366,8 +412,307 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
   ]
 })
 
-// A file of TypeScript, which can wrap a lookup in a cast or an assertion.
-const typescript = "lookup.ts"
+const strings = 'import { Array, Context, Effect, Layer, Record, Schema, String, pipe } from "effect"\n'
+
+// The message of `data-first` for a dual called by `name`.
+const calledDataLast = (name: string) => {
+  const escaped = String.replace(name, /[$.]/gu, "\\$&")
+  return new RegExp(`Call ${escaped} with its data first, ${escaped}\\(data, \\.\\.\\.\\)`)
+}
+
+tester.run("data-first", plugin.rules["data-first"], {
+  valid: [
+    strings + 'String.endsWith(name, ".png")',
+    // In a pipe, or kept to call later, the data-last form is what is wanted.
+    strings + 'pipe(name, String.endsWith(".png"))',
+    strings + 'const isPng = String.endsWith(".png")',
+    // Curried, with no form that takes the data first.
+    strings + 'String.normalize("NFC")(name)',
+    strings + 'String.toLocaleLowerCase("tr")(name)',
+    strings + "Schema.decodeUnknownSync(schema)(input)",
+    // Both forms take the tag first: no dual.
+    strings + "Layer.effect(Tag)(effect)",
+    strings + "Layer.succeed(Tag)(service)",
+    // `Effect.fn` gives back a function its types do not show, and a class maker takes no argument.
+    strings + 'Effect.fn("name")(function* () {})',
+    strings + 'Context.Service()("Tag")',
+    // Arguments spread, or more than the data, cannot be moved.
+    strings + "String.endsWith(...suffixes)(name)",
+    strings + 'String.endsWith(".png")(...names)',
+    strings + 'String.endsWith(".png")(name, other)',
+    strings + 'String.endsWith(".png")?.(name)',
+    strings + 'String.endsWith?.(".png")(name)',
+    // Not Effect's.
+    'const String = { endsWith: (suffix) => (name) => true }\nString.endsWith(".png")(name)',
+    'import { endsWith } from "./mine.ts"\nendsWith(".png")(name)',
+    // Both forms take the data first, and the effect last: no dual called data-last.
+    ...takesDataFirstTwice
+  ],
+  invalid: [
+    {
+      code: strings + 'String.endsWith(".png")(name)',
+      output: strings + 'String.endsWith(name, ".png")',
+      errors: [{ message: calledDataLast("String.endsWith") }]
+    },
+    {
+      code: strings + "String.slice(0, -1)(name)",
+      output: strings + "String.slice(name, 0, -1)",
+      errors: [{ message: calledDataLast("String.slice") }]
+    },
+    // One argument is a whole call too, `String.slice(name)`, but a call of
+    // what it gives back is the data-last one.
+    {
+      code: strings + "String.slice(1)(name)",
+      output: strings + "String.slice(name, 1)",
+      errors: [{ message: calledDataLast("String.slice") }]
+    },
+    {
+      code: strings + 'String.replace("a", /* with */ "b")(names[0])',
+      output: strings + 'String.replace(names[0], "a", /* with */ "b")',
+      errors: [{ message: calledDataLast("String.replace") }]
+    },
+    {
+      code: strings + "Array.map((n) => n + 1)(numbers)",
+      output: strings + "Array.map(numbers, (n) => n + 1)",
+      errors: [{ message: calledDataLast("Array.map") }]
+    },
+    {
+      code: strings + 'String.endsWith(".png")((first, second))',
+      output: strings + 'String.endsWith((first, second), ".png")',
+      errors: [{ message: calledDataLast("String.endsWith") }]
+    },
+    {
+      code: 'import { endsWith as ends } from "effect/String"\nends(".png")(name)',
+      output: 'import { endsWith as ends } from "effect/String"\nends(name, ".png")',
+      errors: [{ message: calledDataLast("ends") }]
+    },
+    {
+      code: tagged + "Shape.match({ Circle: () => 1, Square: () => 2 })(shapes[0])",
+      output: tagged + "Shape.match(shapes[0], { Circle: () => 1, Square: () => 2 })",
+      errors: [{ message: calledDataLast("Shape.match") }]
+    },
+    {
+      code: tagged + 'Step.$match({ Done: () => "done" })(step)',
+      output: tagged + 'Step.$match(step, { Done: () => "done" })',
+      errors: [{ message: calledDataLast("Step.$match") }]
+    },
+    // The text between each call's own parentheses moves whole: an argument in
+    // parentheses, a comment before the data or after the last argument, a
+    // comma after the last argument or the data.
+    {
+      code: strings + 'String.replace("a", ("b"))(s)',
+      output: strings + 'String.replace(s, "a", ("b"))',
+      errors: [{ message: calledDataLast("String.replace") }]
+    },
+    {
+      code: strings + 'String.replace(("a"), "b")(s)',
+      output: strings + 'String.replace(s, ("a"), "b")',
+      errors: [{ message: calledDataLast("String.replace") }]
+    },
+    {
+      code: strings + 'String.includes("x" /* needle */)(/* haystack */ s)',
+      output: strings + 'String.includes(/* haystack */ s, "x" /* needle */)',
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + 'String.includes("x",)(s,)',
+      output: strings + 'String.includes(s, "x")',
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + 'String.includes(\n  "x", // needle\n)(\n  s // haystack\n)',
+      output: strings + 'String.includes(\n  s // haystack\n, \n  "x" // needle\n)',
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    // Type arguments of the data-last form are not the data-first form's.
+    {
+      code: strings + "Effect.map<number, string>((n) => `${n}`)(effect)",
+      output: null,
+      errors: [{ message: calledDataLast("Effect.map") }],
+      filename: typescript
+    },
+    // Moved in front, data that does something would run before arguments
+    // that do something too: reported, but left to be rewritten by hand.
+    {
+      code: strings + "String.includes(f())(g())",
+      output: null,
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + "function* run() { String.includes(yield* needle)(yield* haystack) }",
+      output: null,
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + "String.includes(found = x)(i++)",
+      output: null,
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    // Data that does something, in each way an expression can, moved in front
+    // of an argument it could change, a name declared nowhere.
+    ...Array.map(
+      [
+        "String.includes(name)(f())",
+        "String.includes(name)(new Text())",
+        "function* run() { String.includes(name)(yield needle) }",
+        "async function run() { String.includes(name)(await needle) }",
+        "String.includes(name)(found = needle)",
+        "String.includes(name)(count++)",
+        "String.includes(name)(tag`needle`)",
+        'String.includes(name)(import("./needle.ts"))',
+        "String.includes(name)(delete box.needle)"
+      ],
+      (code) => ({
+        code: strings + code,
+        output: null,
+        errors: [{ message: calledDataLast("String.includes") }]
+      })
+    ),
+    // One side does something, and the other could give something else after
+    // it: a `let`, a parameter assigned again, a member, a name declared
+    // nowhere, or a name turned into a string or a number, which calls its
+    // `toString` or `valueOf`.
+    ...Array.map(
+      [
+        "let n = 1\nString.slice(0, n)(f())",
+        "function cut(n) { n++; return String.slice(0, n)(f()) }",
+        "String.slice(0, options.n)(f())",
+        "String.includes(f())(name)",
+        "String.includes(`${f()}`)(`a${name}`)",
+        "const n = 1\nString.slice(0, -n)(f())",
+        "const n = 1\nString.slice(0, +n)(f())",
+        "const name = 1\nString.includes(`x${name}`)(f())",
+        'let k = "a"\nRecord.get(f())({ [k]: 1 })',
+        'const k = "a"\nRecord.get(f())({ [k]: 1 })'
+      ],
+      (code) => ({
+        code: strings + code,
+        output: null,
+        errors: [{ message: /with its data first/ }]
+      })
+    ),
+    // Reading a member can run a getter, which could change what the other
+    // side reads: so a member read is something done, like a call.
+    ...Array.map(
+      ["String.slice(o.i)(o.next)", "String.slice(o.i)(f())", "let n = 1\nString.slice(n)(o.next)"],
+      (code) => ({
+        code: strings + code,
+        output: null,
+        errors: [{ message: /with its data first/ }]
+      })
+    ),
+    // A named import reads the export live, so it is stable only when the
+    // export is a `const` or a function the plugin can see; anything else, a
+    // `let`, a name Effect does not export or a file that is not there, could
+    // change.
+    ...Array.map(
+      [
+        'import { bump, counter } from "./live.ts"\nString.slice(counter)(bump())',
+        'import { Nothing } from "effect"\nString.slice(Nothing)(f())',
+        'import { n } from "./missing.ts"\nString.slice(n)(f())',
+        'import { n } from "elsewhere"\nString.slice(n)(f())'
+      ],
+      (code) => ({
+        filename: fixture,
+        code: strings + code,
+        output: null,
+        errors: [{ message: /with its data first/ }]
+      })
+    ),
+    // Only one side does something, and nothing it does can change the other:
+    // literals, a template, a sign or an array of them, a function, whose body
+    // runs later, a `const`, or a parameter never assigned.
+    {
+      code: strings + 'function* run() { String.replace(/^ws/, "http")(yield* url) }',
+      output: strings + 'function* run() { String.replace(yield* url, /^ws/, "http") }',
+      errors: [{ message: calledDataLast("String.replace") }]
+    },
+    {
+      code: strings + "Array.map((n) => f(n))(g())",
+      output: strings + "Array.map(g(), (n) => f(n))",
+      errors: [{ message: calledDataLast("Array.map") }]
+    },
+    {
+      code: strings + "const n = 1\nString.slice(0, -1)(f())\nString.slice(n, ~1)(f())",
+      output: strings + "const n = 1\nString.slice(f(), 0, -1)\nString.slice(f(), n, ~1)",
+      errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("String.slice") }]
+    },
+    // `!`, `typeof` and `void` call nothing of what they are given.
+    {
+      code: strings + "const n = 1\nArray.append(f())([!n, typeof n, void n])",
+      output: strings + "const n = 1\nArray.append([!n, typeof n, void n], f())",
+      errors: [{ message: calledDataLast("Array.append") }]
+    },
+    // A const, a function declaration, a namespace, of this repo or of a
+    // package the plugin cannot read, or one of Effect's own, imported, and a
+    // parameter never assigned.
+    {
+      filename: fixture,
+      code:
+        strings +
+        'import { declared, limit } from "./functions.ts"\nimport * as Live from "./live.ts"\nimport * as Other from "elsewhere"\nfunction cut(m) { return String.slice(limit, m)(f()) }\nArray.append(f())([declared, Live, Other, pipe])',
+      output:
+        strings +
+        'import { declared, limit } from "./functions.ts"\nimport * as Live from "./live.ts"\nimport * as Other from "elsewhere"\nfunction cut(m) { return String.slice(f(), limit, m) }\nArray.append([declared, Live, Other, pipe], f())',
+      errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("Array.append") }]
+    },
+    // A namespace imported by name from a barrel that exports it with
+    // `export * as`, of this repo's files or of a workspace package.
+    ...Array.map(
+      [
+        ["Functions", "./index.ts"],
+        ["Template", "effect-comfy/workflow"]
+      ] as const,
+      ([name, from]) => ({
+        filename: fixture,
+        code: `${strings}import { ${name} } from "${from}"\nArray.append(f())([${name}])`,
+        output: `${strings}import { ${name} } from "${from}"\nArray.append([${name}], f())`,
+        errors: [{ message: calledDataLast("Array.append") }]
+      })
+    ),
+    // A member on one side, and a stable other side.
+    {
+      code: strings + 'String.slice(0, 1)(o.text)\nString.includes(o.needle)(`a${"b"}`)',
+      output: strings + 'String.slice(o.text, 0, 1)\nString.includes(`a${"b"}`, o.needle)',
+      errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + "const name = `a${1}`\nString.includes(f())(name)",
+      output: strings + "const name = `a${1}`\nString.includes(name, f())",
+      errors: [{ message: calledDataLast("String.includes") }]
+    },
+    {
+      code: strings + 'const first = "a"\nArray.append(f())([first, "b"])\nRecord.get(f())({ a: first, ["b"]: 1 })',
+      output: strings + 'const first = "a"\nArray.append([first, "b"], f())\nRecord.get({ a: first, ["b"]: 1 }, f())',
+      errors: [{ message: calledDataLast("Array.append") }, { message: calledDataLast("Record.get") }]
+    },
+    {
+      code: strings + "const items = []\nArray.append(f())([...items])",
+      output: null,
+      errors: [{ message: calledDataLast("Array.append") }]
+    },
+    // A tagged value declared after a type of the same name.
+    {
+      code: typedFirst + "Place.$match({ Done: () => 1, Queued: () => 2 })(place)",
+      output: typedFirst + "Place.$match(place, { Done: () => 1, Queued: () => 2 })",
+      errors: [{ message: calledDataLast("Place.$match") }],
+      filename: typescript
+    },
+    // Type arguments of the outer call have nowhere to go.
+    {
+      code: strings + 'String.includes("x")<string>(s)',
+      output: null,
+      errors: [{ message: calledDataLast("String.includes") }],
+      filename: typescript
+    },
+    // A comment between the two calls has nowhere to go.
+    {
+      code: strings + 'String.includes("x") /* in */ (s)',
+      output: null,
+      errors: [{ message: calledDataLast("String.includes") }]
+    }
+  ]
+})
 
 tester.run("record-get", plugin.rules["record-get"], {
   valid: [

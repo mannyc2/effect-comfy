@@ -49,12 +49,12 @@ export const parseBackendEntries = (
   const pairs: Array<readonly [PoolSchema.BackendId, URL]> = []
   const seen = new Set<string>()
   for (const [i, entry] of entries.entries()) {
-    const eq = String.indexOf("=")(entry)
+    const eq = String.indexOf(entry, "=")
     if (Option.isNone(eq)) {
       return Result.fail("expected id=http(s)://url")
     }
-    const rawId = String.trim(String.slice(0, eq.value)(entry))
-    const rawUrl = String.trim(String.slice(eq.value + 1)(entry))
+    const rawId = String.trim(String.slice(entry, 0, eq.value))
+    const rawUrl = String.trim(String.slice(entry, eq.value + 1))
     const id = decodeBackendId(rawId)
     if (Option.isNone(id)) {
       // Never echo untrusted strings that look like URLs/credentials (e.g.

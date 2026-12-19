@@ -5,11 +5,12 @@
 import { Array, HashMap, HashSet, Option, Order, Predicate, String } from "effect"
 import {
   GalleryEntry,
-  type HistoryV2Entry,
   type JobEntry,
+  type JobSortBy,
   type NodeSummary,
   type PromptId,
-  type Queue
+  type Queue,
+  type SortOrder
 } from "../../ComfySchema.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { RoutingRequest } from "../ComfyRouter.ts"
@@ -49,34 +50,23 @@ export const dedupeGallery = (entries: ReadonlyArray<GalleryEntry>): ReadonlyArr
 
 export const byNodeSummaryName: Order.Order<NodeSummary> = Order.mapInput(String.Order, (node) => node.name)
 
+// As ComfyUI sorts: a job that has not both started and ended takes 0, and
+// one with no creation time was created at 0.
 const jobDuration = (job: JobEntry): number =>
   job.executionStartTime !== undefined && job.executionEndTime !== undefined
     ? job.executionEndTime - job.executionStartTime
-    : -1
+    : 0
 
-export const orderJobs = (
-  sortBy: "create_time" | "execution_time" | undefined,
-  sortOrder: "asc" | "desc" | undefined
-): Order.Order<JobEntry> => {
-  const asc: Order.Order<JobEntry> =
-    sortBy === "execution_time"
-      ? Order.combine(
-          Order.mapInput(Order.Number, (job) => jobDuration(job)),
-          Order.mapInput(String.Order, (job) => job.id)
-        )
-      : Order.combine(
-          Order.mapInput(Order.Number, (job) => job.createTime),
-          Order.mapInput(String.Order, (job) => job.id)
-        )
+/** The order `GET /api/jobs` sorts by, with the job id breaking ties across backends. */
+export const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | undefined): Order.Order<JobEntry> => {
+  const asc: Order.Order<JobEntry> = Order.combine(
+    sortBy === "execution_duration"
+      ? Order.mapInput(Order.Number, (job: JobEntry) => jobDuration(job))
+      : Order.mapInput(Order.Number, (job: JobEntry) => job.createTime ?? 0),
+    Order.mapInput(String.Order, (job) => job.id)
+  )
   return sortOrder === "asc" ? asc : Order.flip(asc)
 }
-
-const byHistoryV2Oldest: Order.Order<HistoryV2Entry> = Order.combine(
-  Order.mapInput(Order.Number, (entry) => entry.createTime ?? entry.priority ?? 0),
-  Order.mapInput(String.Order, (entry) => entry.promptId)
-)
-
-export const byHistoryV2Newest: Order.Order<HistoryV2Entry> = Order.flip(byHistoryV2Oldest)
 
 export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string): ReadonlyArray<A> => {
   let seen = HashSet.empty<string>()

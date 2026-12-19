@@ -4,7 +4,7 @@
  * one recorded request, once it has checked that the client asked the same
  * route the recorder did. Every status the client turns into an error of its
  * own (`errorByStatus` in `internal/files.ts` and `ComfyHandlers.ts`, the
- * rejection in `internal/prompts.ts`) has a case here, so a change in what
+ * rejection and the unknown job in `internal/prompts.ts`) has a case here, so a change in what
  * ComfyUI answers shows up as a failing case rather than as a wrong error.
  */
 import { NodeServices } from "@effect/platform-node"
@@ -12,7 +12,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Layer, Option, Schema, String } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
-import { WorkflowPath } from "../../src/ComfySchema.ts"
+import { PromptId, WorkflowPath } from "../../src/ComfySchema.ts"
 import { ComfyClient, ComfyError } from "../../src/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { EditorWorkflow } from "../../src/workflow/index.ts"
@@ -32,7 +32,7 @@ const responseOf = (exchange: Recording.Exchange): Response => {
   return new Response(text, { status, headers: contentType === undefined ? {} : { "content-type": contentType } })
 }
 
-const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split("?")(url))}`
+const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split(url, "?"))}`
 
 // ComfyUI as it answered `exchange`, to a client that asks the same route.
 const answering = (exchange: Recording.Exchange) =>
@@ -72,6 +72,9 @@ const against = <A, E>(name: string, call: (comfy: ComfyClient.ComfyClient["Serv
 
 const path = (text: string) => WorkflowPath.make(text)
 
+/** The id of the recorder's prompt `n` (`scripts/fixtures/Scenarios.ts`). */
+const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
+
 // A rejection as ComfyUI writes it. It is read here, and the error compared
 // in its encoded form, rather than through the client's own schemas, so that
 // a key the client drops shows up as a difference.
@@ -86,7 +89,7 @@ for (const version of Recording.recorded) {
     it.effect("a prompt ComfyUI rejects is a PromptValidationError with ComfyUI's reason", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
-        const rejections = Array.filter(recording.http, (e) => String.startsWith("reject ")(e.name))
+        const rejections = Array.filter(recording.http, (e) => String.startsWith(e.name, "reject "))
         assert.isAbove(rejections.length, 0)
         for (const rejection of rejections) {
           assert.isTrue(Recording.Body.guards.Json(rejection.response.body), rejection.name)
@@ -184,5 +187,20 @@ for (const version of Recording.recorded) {
         assert.strictEqual(outside.status, 400)
       })
     )
+
+    if (Recording.hasJobs(version)) {
+      it.effect("a job ComfyUI does not know, or no longer has, is PromptNotFound", () =>
+        Effect.gen(function* () {
+          for (const [name, n] of [
+            ["an unknown job", 99],
+            ["the deleted job", 5]
+          ] as const) {
+            const jobId = PromptId.make(promptId(n))
+            const error = yield* Effect.flip(against(name, (comfy) => comfy("GetJob", { jobId })))
+            assert.deepStrictEqual(error, new ComfyError.PromptNotFound({ promptId: jobId }), name)
+          }
+        })
+      )
+    }
   })
 }

@@ -38,7 +38,7 @@ export interface Request {
   readonly method: "GET" | "POST" | "DELETE"
   readonly url: string
   readonly json?: unknown
-  /** A multipart form, for `/upload/image`. */
+  /** A multipart form, for `/upload/image` and `/upload/mask`. */
   readonly form?: Readonly<Record<string, string | { readonly name: string; readonly bytes: Uint8Array }>>
 }
 
@@ -173,7 +173,7 @@ const keptBody = (bytes: Uint8Array, contentType: Option.Option<string>): Body =
     return Body.cases.Empty.make({})
   }
   const text = new TextDecoder().decode(bytes)
-  const isType = (prefix: string) => Option.exists(contentType, (type) => String.startsWith(prefix)(type))
+  const isType = (prefix: string) => Option.exists(contentType, (type) => String.startsWith(type, prefix))
   if (isType("application/json")) {
     return Option.match(decodeJsonOption(text), {
       onNone: () => Body.cases.Text.make({ value: text }),
@@ -224,7 +224,7 @@ export const layer: Layer.Layer<Session, never, Stack | HttpClient.HttpClient | 
     Effect.gen(function* () {
       const stack = yield* Stack
       const constructor = yield* Socket.WebSocketConstructor
-      const base = String.replace(/\/+$/, "")(stack.comfyui.href)
+      const base = String.replace(stack.comfyui.href, /\/+$/, "")
       const http = HttpClient.mapRequest(yield* HttpClient.HttpClient, (request) =>
         HttpClientRequest.prependUrl(request, base)
       )

@@ -192,7 +192,7 @@ const maxTags = 32
 const maxTagLength = 64
 const maxAffinityLength = 256
 
-const boundHeaderValue = (raw: string, max: number): string => String.toWellFormed(String.slice(0, max)(raw))
+const boundHeaderValue = (raw: string, max: number): string => String.toWellFormed(String.slice(raw, 0, max))
 
 const echoBackendId = (raw: string): string => boundHeaderValue(raw, maxEchoedBackendId)
 

@@ -90,8 +90,8 @@ const fixtures = Command.make(
     if (check) {
       const prefix = `${path.relative(fixturesDir, dir)}${path.sep}`
       const replaced = Array.filterMap(HashMap.toEntries(before), ([name, bytes]) =>
-        String.startsWith(prefix)(name)
-          ? Result.succeed([String.slice(prefix.length)(name), bytes] as const)
+        String.startsWith(name, prefix)
+          ? Result.succeed([String.slice(name, prefix.length), bytes] as const)
           : Result.failVoid
       )
       yield* compare(dir, HashMap.fromIterable(replaced))

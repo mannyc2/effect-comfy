@@ -115,7 +115,6 @@ export const makeProcedures = (
         mutates([ReactivityKeys.systemStats])
       ),
     GetHistory: (options) => prompts.history(options),
-    GetHistoryV2: (options) => prompts.historyV2(options),
     ListJobs: (options) => prompts.listJobs(options),
     GetJob: ({ jobId }) => prompts.getJob(jobId),
     DeleteHistory: ({ promptIds }) =>

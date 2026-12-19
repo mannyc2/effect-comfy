@@ -69,8 +69,8 @@ const clientWithClasses = (extra: Ref.Ref<Readonly<Record<string, unknown>>>) =>
     const withExtra = HttpClient.make((request) =>
       Effect.gen(function* () {
         const pathname = new URL(request.url).pathname
-        if (request.method === "GET" && String.startsWith("/object_info/")(pathname)) {
-          const classType = String.slice("/object_info/".length)(pathname)
+        if (request.method === "GET" && String.startsWith(pathname, "/object_info/")) {
+          const classType = String.slice(pathname, "/object_info/".length)
           const definition = Record.get(yield* Ref.get(extra), classType)
           if (Option.isSome(definition)) {
             return HttpClientResponse.fromWeb(request, Response.json({ [classType]: definition.value }))
@@ -159,7 +159,7 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       const host = yield* Layer.build(
         hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { protocol: "http" })
       )
-      const url = String.replace(/^ws/, "http")(yield* FakeComfy.hostUrl.pipe(Effect.provide(host)))
+      const url = String.replace(yield* FakeComfy.hostUrl.pipe(Effect.provide(host)), /^ws/, "http")
       const Tokenless = ComfyClient.layerRemoteHttp({ url })
       const headers = Effect.succeed({ authorization: `Bearer ${Redacted.value(FakeComfy.token)}` })
       const session = yield* McpTest.makeClient(
@@ -215,7 +215,7 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       })
       const { tools } = yield* session.listTools()
       const schemaJson = yield* toJson(tools[0]?.inputSchema)
-      assert.isFalse(String.includes('"not"')(schemaJson))
+      assert.isFalse(String.includes(schemaJson, '"not"'))
       assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
         model: { anyOf: [{ type: "string" }, { type: "null" }] }
       })
@@ -250,7 +250,7 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
         protocols: [McpProtocol.v2025_11_25]
       })
       const { tools } = yield* session.listTools()
-      assert.isFalse(String.includes('"not"')(yield* toJson(tools[0]?.inputSchema)))
+      assert.isFalse(String.includes(yield* toJson(tools[0]?.inputSchema), '"not"'))
 
       const initial = yield* session.callTool({ name: "tagger", arguments: { tags: ["red", "blue"] } })
       assert.notStrictEqual(initial.isError, true)

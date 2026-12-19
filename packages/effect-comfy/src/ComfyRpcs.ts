@@ -19,12 +19,9 @@ import {
   FolderType,
   GalleryEntry,
   HistoryEntry,
-  HistoryV2Entry,
   ImageChannel,
   ImageRef,
-  ImageResolution,
   JobDetail,
-  JobOutputType,
   JobSortBy,
   JobsPage,
   JobStatus,
@@ -174,7 +171,7 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
 // Optional `POST /prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
 const promptOptions = {
   number: Schema.optional(Schema.Finite).annotate({
-    description: "Explicit queue priority number (lower numbers run sooner)"
+    description: "Explicit queue priority number (lower numbers run sooner). ComfyUI ignores front when number is given"
   }),
   extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
     description:
@@ -195,7 +192,9 @@ const promptOptions = {
 export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
     workflow: ApiWorkflow,
-    front: Schema.optional(Schema.Boolean),
+    front: Schema.optional(Schema.Boolean).annotate({
+      description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when number is given"
+    }),
     promptId: Schema.optional(NewPromptId).annotate({
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
     }),
@@ -302,35 +301,8 @@ export const GetHistory = Rpc.make("GetHistory", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /api/history_v2`, or `/api/history_v2/{promptId}` for one prompt.
- *
- * @since 0.0.3
- * @category rpcs
- */
-export const GetHistoryV2 = Rpc.make("GetHistoryV2", {
-  payload: {
-    promptId: Schema.optional(PromptId).annotate({
-      description: "Fetch detailed history (including full workflow prompt) for a single prompt id"
-    }),
-    maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
-      description: "Maximum number of history entries to return"
-    }),
-    offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
-      description: "Zero-based starting offset for pagination"
-    })
-  },
-  success: Schema.Array(HistoryV2Entry),
-  error: ComfyRequestError
-})
-  .annotate(
-    OpenRpc.Description,
-    "Read ComfyUI's v2 execution history (newest first, with timestamps, metadata, and pagination)."
-  )
-  .annotate(Tool.Readonly, true)
-
-/**
- * `GET /api/jobs` — paginated, filterable job listing across pending, running,
- * and finished jobs.
+ * `GET /api/jobs`: the jobs ComfyUI knows (queued, running, and those in its
+ * history), filtered, sorted, then paged by `offset` and `limit`.
  *
  * @since 0.0.3
  * @category rpcs
@@ -338,28 +310,23 @@ export const GetHistoryV2 = Rpc.make("GetHistoryV2", {
 export const ListJobs = Rpc.make("ListJobs", {
   payload: {
     status: Schema.optional(Schema.Array(JobStatus)).annotate({
-      description: "Filter by one or more job statuses (pending, in_progress, completed, failed, cancelled)"
+      description: "Only jobs with one of these statuses (pending, in_progress, completed, failed, cancelled)"
     }),
     workflowId: Schema.optional(Schema.String).annotate({
-      description: "Filter by exact workflow id"
-    }),
-    outputType: Schema.optional(JobOutputType).annotate({
-      description: "Filter completed jobs by output media type (image, video, audio, 3d)"
+      description: "Only jobs queued with this editor workflow id (extra_pnginfo.workflow.id)"
     }),
     sortBy: Schema.optional(JobSortBy).annotate({
-      description: "Sort field: create_time (default) or execution_time"
+      description: "Sort by created_at (the default) or execution_duration"
     }),
     sortOrder: Schema.optional(SortOrder).annotate({
-      description: "Sort direction: desc (default) or asc"
-    }),
-    after: Schema.optional(Schema.String).annotate({
-      description: "Opaque cursor from a previous page's pagination.nextCursor"
+      description: "Sort direction: desc (the default) or asc"
     }),
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
-      description: "Zero-based pagination offset (prefer after cursor when sorting by create_time)"
+      description: "How many of the sorted jobs to skip (0 by default)"
     }),
-    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
-      description: "Maximum jobs per page (1 to 1000, default 100)"
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description:
+        "The most jobs to return. Left out, every job after offset comes back: ComfyUI keeps up to 10,000 in its history, and a pool returns those of every backend, so pass a limit"
     })
   },
   success: JobsPage,
@@ -367,7 +334,7 @@ export const ListJobs = Rpc.make("ListJobs", {
 })
   .annotate(
     OpenRpc.Description,
-    "List ComfyUI jobs (pending, running, completed, failed, cancelled) with cursor pagination, filtering, and timing."
+    "List ComfyUI's jobs (pending, in_progress, completed, failed, cancelled), newest first, with offset paging, filters, and timing. Without limit it returns every job ComfyUI has (it keeps up to 10,000), across every backend in a pool, so pass limit."
   )
   .annotate(Tool.Readonly, true)
 
@@ -428,11 +395,9 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
 export const GetImage = Rpc.make("GetImage", {
   payload: {
     ...ImageRef.fields,
-    res: Schema.optional(ImageResolution).annotate({
-      description: "Fit raster images inside a res x res box (64 to 1024) and return a JPEG thumbnail"
-    }),
     channel: Schema.optional(ImageChannel).annotate({
-      description: 'Extract channels from PNGs: "rgb" (opaque RGB) or "a" / "alpha" (grayscale alpha mask)'
+      description:
+        'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
     })
   },
   success: Schema.Uint8Array,
@@ -460,12 +425,15 @@ export const UploadImage = Rpc.make("UploadImage", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name."
+    "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Destructive, true)
 
 /**
- * `POST /upload/mask`.
+ * `POST /upload/mask`: ComfyUI stores the original image that `originalRef`
+ * names, with the mask's alpha. When that original is missing, or of a folder
+ * type ComfyUI does not have, it writes nothing and still answers with the
+ * reference.
  *
  * @since 0.0.3
  * @category rpcs
@@ -486,13 +454,15 @@ export const UploadMask = Rpc.make("UploadMask", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload a mask image applied to an existing image on ComfyUI (POST /upload/mask), returning the stored file reference."
+    "Upload a mask for an image already on ComfyUI (POST /upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Destructive, true)
 
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
-  front: Schema.optional(Schema.Boolean),
+  front: Schema.optional(Schema.Boolean).annotate({
+    description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when number is given"
+  }),
   promptId: Schema.optional(NewPromptId).annotate({
     description:
       "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again: a queued or running one to its end, a finished one to how it ended. One that was interrupted is queued again under this id; one that failed fails again, so run it again with a new id"
@@ -813,7 +783,6 @@ export class ComfyRpcs extends RpcGroup.make(
   Interrupt,
   FreeMemory,
   GetHistory,
-  GetHistoryV2,
   ListJobs,
   GetJob,
   DeleteHistory,

@@ -30,8 +30,8 @@ const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Descri
 // `key=value`, split at the first `=`, so the value can hold one too, or be
 // empty, as a negative prompt can: `Flag.KeyValuePair` refuses an empty value.
 const keyValue = (text: string): Option.Option<readonly [key: string, value: string]> =>
-  Option.flatMap(String.indexOf("=")(text), (at) =>
-    at === 0 ? Option.none() : Option.some([String.slice(0, at)(text), String.slice(at + 1)(text)] as const)
+  Option.flatMap(String.indexOf(text, "="), (at) =>
+    at === 0 ? Option.none() : Option.some([String.slice(text, 0, at), String.slice(text, at + 1)] as const)
   )
 
 /**

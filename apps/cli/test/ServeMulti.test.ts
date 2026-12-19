@@ -67,10 +67,10 @@ const awaitRpcUrl = (fromIndex: number) =>
   stderrLines.pipe(
     Effect.flatMap((lines) =>
       Effect.fromOption(
-        Array.findFirst(Array.drop(lines, fromIndex), (line) => String.startsWith("comfy serve: RPC at ")(line))
+        Array.findFirst(Array.drop(lines, fromIndex), (line) => String.startsWith(line, "comfy serve: RPC at "))
       )
     ),
-    Effect.map((line) => String.replace("comfy serve: RPC at ", "")(line)),
+    Effect.map((line) => String.replace(line, "comfy serve: RPC at ", "")),
     Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
     TestClock.withLive
   )
@@ -116,14 +116,14 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       )
 
       const rpcUrl = yield* awaitRpcUrl(before)
-      const httpBase = String.replace(/\/rpc$/, "")(String.replace(/^ws/, "http")(rpcUrl))
+      const httpBase = String.replace(String.replace(rpcUrl, /^ws/, "http"), /\/rpc$/, "")
 
       // Neither tokens nor backend URLs are printed to stderr.
       const printed = Array.join(yield* stderrLines, "\n")
-      assert.isFalse(String.includes("user-tok")(printed))
-      assert.isFalse(String.includes("admin-tok")(printed))
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(printed))
-      assert.isFalse(String.includes(b.connection.baseUrl.host)(printed))
+      assert.isFalse(String.includes(printed, "user-tok"))
+      assert.isFalse(String.includes(printed, "admin-tok"))
+      assert.isFalse(String.includes(printed, a.connection.baseUrl.host))
+      assert.isFalse(String.includes(printed, b.connection.baseUrl.host))
 
       // Unauthenticated /healthz and /readyz answer cleanly.
       const http = yield* HttpClient.HttpClient
@@ -359,7 +359,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
           )
         )
         const singleRpc = yield* awaitRpcUrl(beforeSingle)
-        const singleBase = String.replace(/\/rpc$/, "")(String.replace(/^ws/, "http")(singleRpc))
+        const singleBase = String.replace(String.replace(singleRpc, /^ws/, "http"), /\/rpc$/, "")
         const http = yield* HttpClient.HttpClient
         const singleHealth = yield* http.get(`${singleBase}/healthz`)
         assert.strictEqual(singleHealth.status, 200)
@@ -387,8 +387,8 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
           )
         )
         const formatted = String.String(badEnvErr)
-        assert.isFalse(String.includes("secretpass")(formatted))
-        assert.isFalse(String.includes("internal-gpu.lan")(formatted))
+        assert.isFalse(String.includes(formatted, "secretpass"))
+        assert.isFalse(String.includes(formatted, "internal-gpu.lan"))
 
         // Offline/failing commands like `mcp --readonly draw.json` never eagerly evaluate COMFY_BACKEND.
         const mcpErr = yield* Effect.flip(
@@ -423,7 +423,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       )
 
       const rpcUrl = yield* awaitRpcUrl(before)
-      const httpBase = String.replace(/\/rpc$/, "")(String.replace(/^ws/, "http")(rpcUrl))
+      const httpBase = String.replace(String.replace(rpcUrl, /^ws/, "http"), /\/rpc$/, "")
 
       // Execute one RPC so metrics record a route decision.
       yield* configured(["get-object-info"]).pipe(
@@ -437,9 +437,9 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       const body = yield* metricsRes.text
       assert.include(body, "comfy_host_routes_total")
       assert.include(body, "comfy_backend_healthy")
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(body))
-      assert.isFalse(String.includes(b.connection.baseUrl.host)(body))
-      assert.isFalse(String.includes("phase4-tok")(body))
+      assert.isFalse(String.includes(body, a.connection.baseUrl.host))
+      assert.isFalse(String.includes(body, b.connection.baseUrl.host))
+      assert.isFalse(String.includes(body, "phase4-tok"))
 
       yield* Fiber.interrupt(serveFiber)
     }).pipe(Effect.scoped)
@@ -459,9 +459,9 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
           )
           assert.instanceOf(err, InvalidHostConfig)
           const formatted = String.String(err)
-          assert.isFalse(String.includes("[object Object]")(formatted))
-          assert.isFalse(String.includes("secretpass")(formatted))
-          assert.isFalse(String.includes("internal-gpu.lan")(formatted))
+          assert.isFalse(String.includes(formatted, "[object Object]"))
+          assert.isFalse(String.includes(formatted, "secretpass"))
+          assert.isFalse(String.includes(formatted, "internal-gpu.lan"))
         }
 
         // Duplicate --backend ids fail fast with InvalidHostConfig instead of silently overwriting.

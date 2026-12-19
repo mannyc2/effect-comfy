@@ -2,7 +2,9 @@
  * Reads the call signatures of the functions a `.d.ts` file declares, for
  * `no-point-free` in `plugin.ts`, which asks them whether a call of one of
  * Effect's functions gives back a function: a dual called data-last,
- * `String.split(",")`, or a curried function, `String.replace("a", "b")`.
+ * `String.split(",")`, or a curried function, `String.replace("a", "b")`;
+ * and for `data-first`, which asks whether such a call has a form that takes
+ * its data first, `String.split(s, ",")`.
  *
  * It reads `.d.ts` text as `tsc` writes it: each top-level declaration starts
  * a line (`export declare const name: Type;`, `export declare function
@@ -16,6 +18,13 @@ export interface Signature {
   readonly minArguments: number
   readonly maxArguments: number
   readonly returnsFunction: boolean
+  /**
+   * Whether the first parameter is the data the function works on, which
+   * Effect names `self` in a dual's data-first overload. `Layer.effect(tag,
+   * effect)` and `Layer.effect(tag)(effect)` take their first argument first
+   * in both forms, so it is no dual to call data-first.
+   */
+  readonly selfFirst: boolean
 }
 
 /**
@@ -63,9 +72,9 @@ export const depthsOf = (text: string): Array<number> => {
     } else if (char === "=" && text[i + 1] === ">") {
       depths.push(depth)
       i++
-    } else if (String.includes(char)("([{<")) {
+    } else if (String.includes("([{<", char)) {
       depth++
-    } else if (String.includes(char)(")]}>")) {
+    } else if (String.includes(")]}>", char)) {
       depth--
     }
   }
@@ -88,7 +97,7 @@ const splitTopLevel = (text: string, separator: string): Array<string> => {
   const parts: Array<string> = []
   for (let from = 0; from <= text.length;) {
     const to = nextTopLevel(text, depths, from, separator)
-    parts.push(String.trim(String.slice(from, to)(text)))
+    parts.push(String.trim(String.slice(text, from, to)))
     from = to + 1
   }
   return Array.filter(parts, (part) => part !== "")
@@ -105,11 +114,11 @@ export const closing = (text: string, open: number): number => {
   return i
 }
 
-const isRest = (parameter: string): boolean => String.startsWith("...")(parameter)
+const isRest = (parameter: string): boolean => String.startsWith(parameter, "...")
 
 const isOptional = (parameter: string): boolean => {
-  const name = String.slice(0, nextTopLevel(parameter, depthsOf(parameter), 0, ":"))(parameter)
-  return isRest(parameter) || String.endsWith("?")(String.trim(name))
+  const name = String.slice(parameter, 0, nextTopLevel(parameter, depthsOf(parameter), 0, ":"))
+  return isRest(parameter) || String.endsWith(String.trim(name), "?")
 }
 
 /**
@@ -118,22 +127,23 @@ const isOptional = (parameter: string): boolean => {
  */
 const signatureOf = (text: string, separator: "=>" | ":"): Option.Option<Signature> => {
   const trimmed = String.trim(text)
-  const typeParameters = String.startsWith("<")(trimmed) ? closing(trimmed, 0) + 1 : 0
-  const rest = String.trimStart(String.slice(typeParameters)(trimmed))
-  if (!String.startsWith("(")(rest)) {
+  const typeParameters = String.startsWith(trimmed, "<") ? closing(trimmed, 0) + 1 : 0
+  const rest = String.trimStart(String.slice(trimmed, typeParameters))
+  if (!String.startsWith(rest, "(")) {
     return Option.none()
   }
   const close = closing(rest, 0)
-  const after = String.trimStart(String.slice(close + 1)(rest))
-  if (!String.startsWith(separator)(after)) {
+  const after = String.trimStart(String.slice(rest, close + 1))
+  if (!String.startsWith(after, separator)) {
     return Option.none()
   }
   // `this` types the receiver; a caller passes no argument for it.
-  const parameters = Array.filter(splitTopLevel(String.slice(1, close)(rest), ","), (p) => !/^this\??:/u.test(p))
+  const parameters = Array.filter(splitTopLevel(String.slice(rest, 1, close), ","), (p) => !/^this\??:/u.test(p))
   return Option.some({
     minArguments: Array.filter(parameters, (p) => !isOptional(p)).length,
     maxArguments: Array.some(parameters, (p) => isRest(p)) ? Infinity : parameters.length,
-    returnsFunction: Option.isSome(signatureOf(String.slice(separator.length)(after), "=>"))
+    returnsFunction: Option.isSome(signatureOf(String.slice(after, separator.length), "=>")),
+    selfFirst: Option.exists(Array.head(parameters), (first) => /^self\??:/u.test(first))
   })
 }
 
@@ -150,12 +160,12 @@ const membersOfObjectType = (body: string): Array<string> => {
     if (!atEnd && !isDelimiter && !isBreak) {
       continue
     }
-    const before = String.trim(String.slice(from, i)(body))
+    const before = String.trim(String.slice(body, from, i))
     if (
       isBreak &&
       (before === "" ||
         /(?:[:|&]|=>)$/u.test(before) ||
-        /^(?:[|&?:]|=>)/u.test(String.trimStart(String.slice(i + 1)(body))))
+        /^(?:[|&?:]|=>)/u.test(String.trimStart(String.slice(body, i + 1))))
     ) {
       continue
     }
@@ -173,13 +183,13 @@ const membersOfObjectType = (body: string): Array<string> => {
  */
 export const signaturesOfType = (type: string): Array<Signature> =>
   Array.flatMap(splitTopLevel(type, "&"), (part) => {
-    if (String.startsWith("{")(part) && closing(part, 0) === part.length - 1) {
-      return Array.flatMap(membersOfObjectType(String.slice(1, -1)(part)), (member) =>
+    if (String.startsWith(part, "{") && closing(part, 0) === part.length - 1) {
+      return Array.flatMap(membersOfObjectType(String.slice(part, 1, -1)), (member) =>
         /^[<(]/u.test(member) ? Option.toArray(signatureOf(member, ":")) : []
       )
     }
-    return String.startsWith("(")(part) && closing(part, 0) === part.length - 1
-      ? signaturesOfType(String.slice(1, -1)(part))
+    return String.startsWith(part, "(") && closing(part, 0) === part.length - 1
+      ? signaturesOfType(String.slice(part, 1, -1))
       : Option.toArray(signatureOf(part, "=>"))
   })
 
@@ -189,8 +199,9 @@ export const entriesOf = (list: string): Array<readonly [name: string, local: st
     Option.toArray(
       Option.map(
         String.match(
+          entry,
           /^(?!type\s)([$_\p{ID_Start}][$\p{ID_Continue}]*)(?:\s+as\s+([$_\p{ID_Start}][$\p{ID_Continue}]*))?$/u
-        )(entry),
+        ),
         ([, name = "", local]) => [name, local ?? name] as const
       )
     )
@@ -200,11 +211,11 @@ export const entriesOf = (list: string): Array<readonly [name: string, local: st
 const importsOf = (code: string): Imports =>
   new Map([
     ...Array.map(
-      Array.fromIterable(String.matchAll(/^import (?:type )?\* as ([\w$]+) from "([^"]+)";/gmu)(code)),
+      Array.fromIterable(String.matchAll(code, /^import (?:type )?\* as ([\w$]+) from "([^"]+)";/gmu)),
       ([, local = "", from = ""]) => [local, [from, "*"] as const] as const
     ),
     ...Array.flatMap(
-      Array.fromIterable(String.matchAll(/^import (?:type )?\{([^}]*)\} from "([^"]+)";/gmu)(code)),
+      Array.fromIterable(String.matchAll(code, /^import (?:type )?\{([^}]*)\} from "([^"]+)";/gmu)),
       ([, list = "", from = ""]) =>
         Array.map(entriesOf(list), ([name, local]) => [local, [from, name] as const] as const)
     )
@@ -212,7 +223,7 @@ const importsOf = (code: string): Imports =>
 
 /** A declaration whose type is another's, `typeof Parser.is`, as an alias of it. */
 const aliasOf = (type: string, imports: Imports): Option.Option<Declaration> =>
-  Option.map(String.match(/^typeof ([\w$]+(?:\.[\w$]+)*)$/u)(type), ([, reference = ""]) => {
+  Option.map(String.match(type, /^typeof ([\w$]+(?:\.[\w$]+)*)$/u), ([, reference = ""]) => {
     const [head, ...tail] = String.split(reference, ".")
     return Option.match(Option.fromUndefinedOr(imports.get(head)), {
       onNone: () => Declaration.Alias({ from: "", path: [head, ...tail] }),
@@ -224,17 +235,18 @@ const aliasOf = (type: string, imports: Imports): Option.Option<Declaration> =>
 export const moduleOf = (text: string): Module => {
   // Comments go and strings stay, so that a quoted `//` or `/*` is not taken for a comment.
   const code = String.replaceAll(
+    text,
     /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu,
     "$1"
-  )(text)
+  )
   const depths = depthsOf(code)
   const imports = importsOf(code)
   const declarations = new Map<string, Declaration>()
 
-  for (const match of String.matchAll(/^(?:export )?declare (const|function) ([\w$]+)/gmu)(code)) {
+  for (const match of String.matchAll(code, /^(?:export )?declare (const|function) ([\w$]+)/gmu)) {
     const [whole, kind, name = ""] = match
     const start = (match.index ?? 0) + whole.length
-    const declared = String.trim(String.slice(start, nextTopLevel(code, depths, start, ";"))(code))
+    const declared = String.trim(String.slice(code, start, nextTopLevel(code, depths, start, ";")))
     if (kind === "function") {
       const known = declarations.get(name)
       const overloads = Predicate.isTagged(known, "Function") ? known.signatures : []
@@ -243,17 +255,17 @@ export const moduleOf = (text: string): Module => {
         Declaration.Function({ signatures: [...overloads, ...Option.toArray(signatureOf(declared, ":"))] })
       )
     } else {
-      const type = String.trim(String.slice(1)(declared))
+      const type = String.trim(String.slice(declared, 1))
       declarations.set(
         name,
         Option.getOrElse(aliasOf(type, imports), () => Declaration.Function({ signatures: signaturesOfType(type) }))
       )
     }
   }
-  for (const [, name = "", from = ""] of String.matchAll(/^export \* as ([\w$]+) from "([^"]+)";/gmu)(code)) {
+  for (const [, name = "", from = ""] of String.matchAll(code, /^export \* as ([\w$]+) from "([^"]+)";/gmu)) {
     declarations.set(name, Declaration.Namespace({ from }))
   }
-  for (const [, list = "", from] of String.matchAll(/^export \{([^}]*)\}(?: from "([^"]+)")?;/gmu)(code)) {
+  for (const [, list = "", from] of String.matchAll(code, /^export \{([^}]*)\}(?: from "([^"]+)")?;/gmu)) {
     for (const [name, exported] of entriesOf(list)) {
       // Without `from`, it passes on a name of the file's own, or one it imports.
       const source = from === undefined ? Option.fromUndefinedOr(imports.get(name)) : Option.some([from, name] as const)
@@ -272,7 +284,7 @@ export const moduleOf = (text: string): Module => {
   return {
     declarations,
     reexports: Array.map(
-      Array.fromIterable(String.matchAll(/^export \* from "([^"]+)";/gmu)(code)),
+      Array.fromIterable(String.matchAll(code, /^export \* from "([^"]+)";/gmu)),
       ([, from = ""]) => from
     )
   }

@@ -16,13 +16,13 @@ const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template
 const stripPrefix =
   (prefix: string) =>
   (text: string): Option.Option<string> =>
-    String.startsWith(prefix)(text) ? Option.some(String.slice(prefix.length)(text)) : Option.none()
+    String.startsWith(text, prefix) ? Option.some(String.slice(text, prefix.length)) : Option.none()
 
 // `gallery:<name>`, or `gallery:<custom node>/<name>` split at the first `/`.
 const galleryParts = (rest: string): { readonly module: string | undefined; readonly name: string } =>
-  Option.match(String.indexOf("/")(rest), {
+  Option.match(String.indexOf(rest, "/"), {
     onNone: () => ({ module: undefined, name: rest }),
-    onSome: (slash) => ({ module: String.slice(0, slash)(rest), name: String.slice(slash + 1)(rest) })
+    onSome: (slash) => ({ module: String.slice(rest, 0, slash), name: String.slice(rest, slash + 1) })
   })
 
 /**

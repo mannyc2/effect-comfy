@@ -1,8 +1,9 @@
 /**
  * What CPython does with the values ComfyUI reads, for the fake ComfyUI to
  * read them the same way: `int()`, `float()` and `bool()` of what a client
- * sends, `urllib.parse.unquote`, `os.path.abspath` with `commonpath`, the
- * order of `str` values, and `heapq`, which holds ComfyUI's queue.
+ * sends, `str()`, `repr()` and `json.dumps()` of what JSON holds, `urllib.parse.unquote`,
+ * `os.path.abspath` with `commonpath`, the order of `str` values, and
+ * `heapq`, which holds ComfyUI's queue.
  */
 import { Array, Equivalence, Option, Order, Predicate, Record, Schema, SchemaGetter, String } from "effect"
 
@@ -59,7 +60,7 @@ const decodeInt = Schema.decodeUnknownOption(
         const magnitude = Array.reduce(digitsOf(text), 0, (total, digit) =>
           Math.min(total * 10 + digit, Number.MAX_SAFE_INTEGER)
         )
-        return String.includes("-")(text) ? -magnitude : magnitude
+        return String.includes(text, "-") ? -magnitude : magnitude
       }),
       encode: SchemaGetter.forbidden(() => "only text a client sent is read as Python's int()")
     })
@@ -118,6 +119,155 @@ export const truthy = (value: unknown): boolean =>
         ? Record.size(value) > 0
         : value === true
 
+// Python's `repr` of a float: the shortest digits that read back as it, as
+// JavaScript finds them, in exponent form below 1e-4 and from 1e16 on, with
+// two digits of exponent at least, and with `.0` on a whole number.
+const floatRepr = (value: number): string => {
+  if (Number.isNaN(value)) {
+    return "nan"
+  }
+  if (!Number.isFinite(value)) {
+    return value > 0 ? "inf" : "-inf"
+  }
+  const [mantissa, exponent = "0"] = String.split(value.toExponential(), "e")
+  const power = Number.parseInt(exponent, 10)
+  if (power < -4 || power >= 16) {
+    return `${mantissa}e${power < 0 ? "-" : "+"}${String.padStart(`${Math.abs(power)}`, 2, "0")}`
+  }
+  const fixed = Object.is(value, -0) ? "-0" : `${value}`
+  return String.includes(fixed, ".") ? fixed : `${fixed}.0`
+}
+
+// Unicode's general categories that Python does not print in a `repr`:
+// controls, formats, private use, unassigned, and separators other than a
+// space. Surrogates, the last, are found by their code points.
+const unprintable = /^[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]$/u
+
+const hex = (codePoint: number, length: number) => String.padStart(codePoint.toString(16), length, "0")
+
+// One character of a `repr` of a str written between `quote`s.
+const escaped = (char: string, quote: string): string => {
+  const codePoint = Option.getOrElse(String.codePointAt(char, 0), () => 0)
+  return char === quote || char === "\\"
+    ? `\\${char}`
+    : char === "\t"
+      ? "\\t"
+      : char === "\n"
+        ? "\\n"
+        : char === "\r"
+          ? "\\r"
+          : char !== " " && ((codePoint >= 0xd800 && codePoint <= 0xdfff) || unprintable.test(char))
+            ? codePoint <= 0xff
+              ? `\\x${hex(codePoint, 2)}`
+              : codePoint <= 0xffff
+                ? `\\u${hex(codePoint, 4)}`
+                : `\\U${hex(codePoint, 8)}`
+            : char
+}
+
+/**
+ * `repr(value)` of a value decoded from JSON, as Python writes it: `None`,
+ * `True`, an int or a float, a str in quotes, a list or a dict. A number
+ * JSON wrote without a fraction is an int to Python, so a whole number is,
+ * up to the largest safe integer; -0 is a float.
+ */
+export const repr = (value: unknown): string => {
+  if (value === null || value === undefined) {
+    return "None"
+  }
+  if (Predicate.isBoolean(value)) {
+    return value ? "True" : "False"
+  }
+  if (Predicate.isNumber(value)) {
+    return Number.isSafeInteger(value) && !Object.is(value, -0) ? `${value}` : floatRepr(value)
+  }
+  if (Predicate.isString(value)) {
+    // Single quotes, unless the text has one and no double quote.
+    const quote = String.includes(value, "'") && !String.includes(value, '"') ? '"' : "'"
+    return `${quote}${Array.join(
+      Array.map(Array.fromIterable(value), (char) => escaped(char, quote)),
+      ""
+    )}${quote}`
+  }
+  if (Array.isArray(value)) {
+    return `[${Array.join(
+      Array.map(value, (item) => repr(item)),
+      ", "
+    )}]`
+  }
+  if (Predicate.isObject(value)) {
+    // Python keeps JSON's key order; a parsed object has put integer-like keys first, so it is lost here.
+    return `{${Array.join(
+      Array.map(Record.toEntries(value), ([key, item]) => `${repr(key)}: ${repr(item)}`),
+      ", "
+    )}}`
+  }
+  // JSON holds nothing else; a bigint is an int.
+  return Predicate.isBigInt(value) ? `${value}` : "None"
+}
+
+/** `str(value)` of a value decoded from JSON: a str as it is, anything else as `repr` writes it. */
+export const str = (value: unknown): string => (Predicate.isString(value) ? value : repr(value))
+
+// The escapes `json.dumps` writes for a str's quote, backslash and whitespace.
+const jsonEscapes: Readonly<Record<string, string>> = {
+  '"': '\\"',
+  "\\": "\\\\",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\b": "\\b",
+  "\f": "\\f"
+}
+
+// One character of a str as `json.dumps` writes it with `ensure_ascii`:
+// printable ASCII as it is, and anything else as `\uXXXX`, for each UTF-16
+// unit of it, so a character past U+FFFF takes two.
+const jsonCharacter = (char: string): string => {
+  const codePoint = Option.getOrElse(String.codePointAt(char, 0), () => 0)
+  return Option.getOrElse(Record.get(jsonEscapes, char), () =>
+    codePoint >= 0x20 && codePoint <= 0x7e
+      ? char
+      : codePoint > 0xffff
+        ? `\\u${hex(0xd800 + Math.floor((codePoint - 0x10000) / 0x400), 4)}\\u${hex(0xdc00 + ((codePoint - 0x10000) % 0x400), 4)}`
+        : `\\u${hex(codePoint, 4)}`
+  )
+}
+
+/**
+ * `json.dumps(value)` of a value decoded from JSON, with its defaults: `", "`
+ * and `": "` between items, every character outside printable ASCII escaped,
+ * and a number as `repr` writes it. JSON's text is gone by then, and with it
+ * what Python reads in some numbers: a float written without a fraction
+ * (`1.0`) is written as an int (`1`); the int `-0`, which Python writes `0`,
+ * as the float `-0.0`; and an int past 2^53, whose digits Python keeps, as
+ * a float (`1e+16` for `10000000000000000`).
+ */
+export const jsonDumps = (value: unknown): string => {
+  if (Predicate.isNumber(value) && !Number.isFinite(value)) {
+    return Number.isNaN(value) ? "NaN" : value > 0 ? "Infinity" : "-Infinity"
+  }
+  if (Predicate.isString(value)) {
+    return `"${Array.join(
+      Array.map(Array.fromIterable(value), (char) => jsonCharacter(char)),
+      ""
+    )}"`
+  }
+  if (Array.isArray(value)) {
+    return `[${Array.join(
+      Array.map(value, (item) => jsonDumps(item)),
+      ", "
+    )}]`
+  }
+  if (Predicate.isObject(value)) {
+    return `{${Array.join(
+      Array.map(Record.toEntries(value), ([key, item]) => `${jsonDumps(key)}: ${jsonDumps(item)}`),
+      ", "
+    )}}`
+  }
+  return value === null || value === undefined ? "null" : Predicate.isBoolean(value) ? `${value}` : repr(value)
+}
+
 // `urllib.parse.unquote` decodes each run of ASCII on its own: its escapes as
 // UTF-8 bytes (split on them, an escape is every other piece), a bad sequence
 // as U+FFFD, as `errors="replace"` does, and a byte order mark kept.
@@ -126,7 +276,7 @@ const unquoteAscii = (run: string): string =>
     new Uint8Array(
       Array.flatMap(String.split(run, /(%[0-9A-Fa-f]{2})/u), (piece, i) =>
         i % 2 === 1
-          ? [Number.parseInt(String.slice(1)(piece), 16)]
+          ? [Number.parseInt(String.slice(piece, 1), 16)]
           : Array.getSomes(Array.map(Array.fromIterable(piece), (char) => String.codePointAt(char, 0)))
       )
     )
@@ -150,7 +300,7 @@ export const unquote = (text: string): string =>
  * root.
  */
 export const resolve = (base: ReadonlyArray<string>, path: string): ReadonlyArray<string> =>
-  Array.reduce(String.split(path, "/"), String.startsWith("/")(path) ? [] : base, (parts, part) =>
+  Array.reduce(String.split(path, "/"), String.startsWith(path, "/") ? [] : base, (parts, part) =>
     part === "" || part === "." ? parts : part === ".." ? Array.dropRight(parts, 1) : Array.append(parts, part)
   )
 

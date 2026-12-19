@@ -1,6 +1,6 @@
 {
   "scenario": "interrupt",
-  "description": "A slow prompt, and one queued behind it. Once the first reports progress: the queue is read, the pending one is deleted, the queue is read again, and the running one is interrupted.",
+  "description": "A slow prompt, and one queued behind it. Once the first reports progress: the queue, the jobs and each of the two jobs are read, the pending one is deleted, the queue is read again, and the running one is interrupted.",
   "clientId": "fixtures-interrupt",
   "prompts": {
     "00000000-0000-4000-8000-000000000004": {
@@ -504,6 +504,180 @@
                 ["2"]
               ]
             ]
+          }
+        }
+      }
+    },
+    {
+      "name": "jobs while running",
+      "request": {
+        "method": "GET",
+        "url": "/api/jobs"
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "jobs": [
+              {
+                "id": "00000000-0000-4000-8000-000000000005",
+                "status": "pending",
+                "priority": 4,
+                "create_time": 1764000000000,
+                "outputs_count": 0,
+                "previewable_outputs_count": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000004",
+                "status": "in_progress",
+                "priority": 3,
+                "create_time": 1764000000000,
+                "outputs_count": 0,
+                "previewable_outputs_count": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000003",
+                "status": "failed",
+                "priority": 2,
+                "create_time": 1764000000000,
+                "execution_start_time": 1764000000000,
+                "execution_end_time": 1764000000000,
+                "execution_error": {
+                  "prompt_id": "00000000-0000-4000-8000-000000000003",
+                  "node_id": "1",
+                  "node_type": "RegexReplace",
+                  "executed": [],
+                  "exception_message": "missing ), unterminated subpattern at position 0\n",
+                  "exception_type": "re.error",
+                  "traceback": [
+                    "  File \"/comfyui/execution.py\", line 568, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/comfyui/execution.py\", line 353, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/comfyui/execution.py\", line 327, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n",
+                    "  File \"/comfyui/execution.py\", line 315, in process_inputs\n    result = f(**inputs)\n             ^^^^^^^^^^^\n",
+                    "  File \"/comfyui/comfy_api/internal/__init__.py\", line 149, in wrapped_func\n    return method(locked_class, **inputs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/comfyui/comfy_api/latest/_io.py\", line 2219, in EXECUTE_NORMALIZED\n    to_return = cls.execute(*args, **kwargs)\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/comfyui/comfy_extras/nodes_string.py\", line 406, in execute\n    result = re.sub(regex_pattern, replace, string, count=count, flags=flags)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/usr/local/lib/python3.12/re/__init__.py\", line 186, in sub\n    return _compile(pattern, flags).sub(repl, string, count)\n           ^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/usr/local/lib/python3.12/re/__init__.py\", line 307, in _compile\n    p = _compiler.compile(pattern, flags)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/usr/local/lib/python3.12/re/_compiler.py\", line 750, in compile\n    p = _parser.parse(p, flags)\n        ^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 979, in parse\n    p = _parse_sub(source, state, flags & SRE_FLAG_VERBOSE, 0)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 460, in _parse_sub\n    itemsappend(_parse(source, state, verbose, nested + 1,\n                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
+                    "  File \"/usr/local/lib/python3.12/re/_parser.py\", line 864, in _parse\n    raise source.error(\"missing ), unterminated subpattern\",\n"
+                  ],
+                  "current_inputs": {
+                    "string": ["effect-comfy"],
+                    "regex_pattern": ["("],
+                    "replace": [""],
+                    "case_insensitive": [true],
+                    "multiline": [false],
+                    "dotall": [false],
+                    "count": [0]
+                  },
+                  "current_outputs": ["1", "2"],
+                  "timestamp": 1764000000000
+                },
+                "outputs_count": 0,
+                "previewable_outputs_count": 0
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "status": "completed",
+                "priority": 1,
+                "create_time": 1764000000000,
+                "execution_start_time": 1764000000000,
+                "execution_end_time": 1764000000000,
+                "outputs_count": 4,
+                "previewable_outputs_count": 4,
+                "preview_output": {
+                  "filename": "fixture_00001_.png",
+                  "subfolder": "",
+                  "type": "output",
+                  "metadata": {
+                    "kind": "image",
+                    "width": 64,
+                    "height": 64
+                  },
+                  "nodeId": "4",
+                  "mediaType": "images"
+                },
+                "workflow_id": "00000000-0000-4000-9000-000000000001"
+              },
+              {
+                "id": "00000000-0000-4000-8000-000000000001",
+                "status": "completed",
+                "priority": 0,
+                "create_time": 1764000000000,
+                "execution_start_time": 1764000000000,
+                "execution_end_time": 1764000000000,
+                "outputs_count": 4,
+                "previewable_outputs_count": 4,
+                "preview_output": {
+                  "filename": "fixture_00001_.png",
+                  "subfolder": "",
+                  "type": "output",
+                  "metadata": {
+                    "kind": "image",
+                    "width": 64,
+                    "height": 64
+                  },
+                  "nodeId": "4",
+                  "mediaType": "images"
+                },
+                "workflow_id": "00000000-0000-4000-9000-000000000001"
+              }
+            ],
+            "pagination": {
+              "offset": 0,
+              "limit": null,
+              "total": 5,
+              "has_more": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "the running job",
+      "request": {
+        "method": "GET",
+        "url": "/api/jobs/00000000-0000-4000-8000-000000000004"
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "status": "in_progress",
+            "priority": 3,
+            "create_time": 1764000000000,
+            "outputs_count": 0,
+            "previewable_outputs_count": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "the pending job",
+      "request": {
+        "method": "GET",
+        "url": "/api/jobs/00000000-0000-4000-8000-000000000005"
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "id": "00000000-0000-4000-8000-000000000005",
+            "status": "pending",
+            "priority": 4,
+            "create_time": 1764000000000,
+            "outputs_count": 0,
+            "previewable_outputs_count": 0
           }
         }
       }

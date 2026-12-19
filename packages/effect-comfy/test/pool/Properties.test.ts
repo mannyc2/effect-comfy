@@ -23,9 +23,9 @@ describe("effect-comfy/pool properties", () => {
     return (
       raw.length >= 1 &&
       raw.length <= 64 &&
-      !String.includes("/")(raw) &&
-      !String.includes(":")(raw) &&
-      !String.includes(" ")(raw) &&
+      !String.includes(raw, "/") &&
+      !String.includes(raw, ":") &&
+      !String.includes(raw, " ") &&
       String.trim(raw) === raw &&
       String.toLowerCase(raw) === raw
     )

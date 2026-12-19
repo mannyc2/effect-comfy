@@ -4,15 +4,7 @@
  */
 import { Array, DateTime, Effect } from "effect"
 import { ReactivityKeys } from "../../ComfyRpcs.ts"
-import {
-  filesOf,
-  type HistoryEntry,
-  type HistoryV2Entry,
-  type JobDetail,
-  type JobsPage,
-  type Queue,
-  RunEvent
-} from "../../ComfySchema.ts"
+import { filesOf, type HistoryEntry, type JobDetail, type JobsPage, type Queue, RunEvent } from "../../ComfySchema.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
@@ -50,22 +42,6 @@ export const makeIndexer = (
       ),
       recordOutputs(directory, id, entries)
     )
-
-  const indexV2Entries = Effect.fnUntraced(function* (id: BackendId, entries: ReadonlyArray<HistoryV2Entry>) {
-    if (!Array.isReadonlyArrayNonEmpty(entries)) {
-      return
-    }
-    const recordedAt = yield* DateTime.now
-    yield* Effect.forEach(
-      entries,
-      (entry) =>
-        Effect.andThen(
-          directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
-          Effect.forEach(filesOf(entry.outputs), (ref) => directory.recordArtifact(ref, id), { discard: true })
-        ),
-      { discard: true }
-    )
-  })
 
   const indexJobPage = Effect.fnUntraced(function* (id: BackendId, page: JobsPage) {
     if (!Array.isReadonlyArrayNonEmpty(page.jobs)) {
@@ -112,5 +88,5 @@ export const makeIndexer = (
     return Effect.void
   }
 
-  return { indexQueue, indexHistoryEntries, indexV2Entries, indexJobPage, indexJob, recordRunEvent }
+  return { indexQueue, indexHistoryEntries, indexJobPage, indexJob, recordRunEvent }
 }

@@ -432,13 +432,13 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 33 procedures (the table above, without `GetQueueRemaining`, plus
-  `SearchNodes`, `ListModelFolders`, `GetHistoryV2`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
+- `src/ComfyRpcs.ts`: 32 procedures (the table above, without `GetQueueRemaining`, plus
+  `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
   `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
-  `GetImage` accepts optional `res` (64–1024 JPEG thumbnail) and `channel` (`rgb`, `a`, `alpha`).
+  `GetImage` accepts an optional `channel` (`rgb` or `a`, which ComfyUI writes anew as a PNG).
 - `src/ComfyError.ts`: the errors the procedures declare.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
   `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
@@ -464,7 +464,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `maxBodySize` (100 MiB by default), and at 64 KiB (or `maxBodySize`, if smaller) for a request
   without the token in its headers, whose calls the RPC middleware checks one by one. The cap
   covers the request body alone: the handlers read ComfyUI's answers without it. It optionally mounts a `sessionPath` login/logout route, and serves
-  auth-gated `GET /images/:filename` (proxying `/view` with `res`/`channel`) and
+  auth-gated `GET /images/:filename` (proxying `/view` with `channel`) and
   `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
   bearer token or the session cookie. With `healthEndpoints: true`, `/readyz` reports whether
   ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)

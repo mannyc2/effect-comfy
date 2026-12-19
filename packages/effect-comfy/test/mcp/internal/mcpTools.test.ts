@@ -36,9 +36,9 @@ describe("mcpTools", () => {
   })
 
   it("reports a name too long and two names that become one tool", () => {
-    const long = String.repeat(65)("a")
+    const long = String.repeat("a", 65)
     assert.deepStrictEqual(toolNameProblems(named(long)), [`tool name "${long}" is longer than 64 characters`])
-    assert.deepStrictEqual(toolNameProblems(named(String.repeat(64)("a"))), [])
+    assert.deepStrictEqual(toolNameProblems(named(String.repeat("a", 64))), [])
     assert.deepStrictEqual(toolNameProblems(named("a.b", "a_b")), ['"a.b" and "a_b" would both be the tool a_b'])
   })
 })
