@@ -219,11 +219,14 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   (what another library's call returns, say), so write lambdas whether or not it complains.
   `effect-comfy/data-first` asks for a dual of Effect's called data-last and applied at once,
   `String.endsWith(".png")(name)`, to be called data-first, `String.endsWith(name, ".png")`, which
-  `bun run fix` writes. It knows a dual by the same overloads: one that takes the arguments given
-  gives back a function, and one that takes one more, the first named `self`, gives back the
-  result. A curried function with no data-first form (`String.normalize("NFC")(s)`,
-  `Schema.decodeUnknownSync(schema)(input)`) is left alone, and so is `Layer.effect(tag)(effect)`,
-  whose other form takes the tag first too.
+  `bun run fix` writes. It knows a dual by the same overloads: one that takes the arguments given,
+  its first not named `self`, gives back a function, and one that takes one more, the first named
+  `self`, gives back the result. A curried function with no data-first form
+  (`String.normalize("NFC")(s)`, `Schema.decodeUnknownSync(schema)(input)`) is left alone, and so
+  are `Layer.effect(tag)(effect)`, whose other form takes the tag first too, and
+  `Semaphore.withPermit(lock)(effect)`, whose two forms both take the semaphore first. The fix is
+  left to you when both the data and the other arguments do something as they are evaluated (a
+  call, `yield*`, an assignment), since moving the data first would swap their order.
   `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
   `record[key]`, with a key from data, is followed by `??`, `||` or `?.`, and for a `Record.has`
   check before it is assigned with `??=` or `||=`: on a plain object it also finds

@@ -14,12 +14,15 @@
  *   `String.endsWith(".png")(name)`: the curried call builds a function only
  *   to call it, and reads backwards. A dual is known by its overloads in
  *   effect's `.d.ts`, as `no-point-free` knows them: one that takes the
- *   arguments given gives back a function, and one that takes one more, the
- *   first named `self`, gives back the result. A curried function with no
- *   data-first form (`String.normalize("NFC")(s)`,
- *   `Schema.decodeUnknownSync(schema)(input)`) is left as it is, and so is
+ *   arguments given, its first not named `self`, gives back a function, and
+ *   one that takes one more, the first named `self`, gives back the result. A
+ *   curried function with no data-first form (`String.normalize("NFC")(s)`,
+ *   `Schema.decodeUnknownSync(schema)(input)`) is left as it is, and so are
  *   `Layer.effect(tag)(effect)`, whose data-first form takes the tag first
- *   too. `oxlint --fix` moves the data in front.
+ *   too, and `Semaphore.withPermit(lock)(effect)` or `FiberSet.run(set)(effect)`,
+ *   which take their data first in both forms. `oxlint --fix` moves the data
+ *   in front, unless both the data and the other arguments do something when
+ *   evaluated (a call, `yield`, an assignment), whose order it would swap.
  *
  * - `effect-comfy/record-get`: read a record by a key the code does not spell
  *   out with `Record.get`, never `record[key]` followed by `??`, `||` or `?.`,
@@ -135,6 +138,19 @@ interface Node extends AstNode {
   readonly expressions?: ReadonlyArray<Node>
   readonly quasis?: ReadonlyArray<Node>
   readonly regex?: unknown
+  readonly typeArguments?: Node | null
+}
+
+/** A token or a comment: `(`, `,`, `// note`. */
+interface Token {
+  readonly type: string
+  readonly value: string
+  readonly range: [number, number]
+}
+
+interface TokenOptions {
+  readonly filter?: (token: Token) => boolean
+  readonly includeComments?: boolean
 }
 
 interface Definition {
@@ -164,7 +180,15 @@ interface Fixer {
 
 interface Context {
   readonly filename: string
-  readonly sourceCode: { readonly text: string; getScope(node: AstNode): Scope }
+  readonly sourceCode: {
+    readonly text: string
+    readonly visitorKeys: Readonly<Record<string, ReadonlyArray<string>>>
+    getScope(node: AstNode): Scope
+    getTokenAfter(node: Pick<AstNode, "range">, options: TokenOptions): Token | null
+    getTokenBefore(node: Pick<AstNode, "range">, options?: TokenOptions): Token | null
+    getLastToken(node: Pick<AstNode, "range">): Token | null
+    commentsExistBetween(left: Pick<AstNode, "range">, right: Pick<AstNode, "range">): boolean
+  }
   report(diagnostic: {
     readonly node: Pick<AstNode, "range">
     readonly message: string
@@ -534,8 +558,15 @@ const bindingsIn = (context: Context) => {
     return lookUp(context.sourceCode.getScope(id))
   }
 
+  // A type and a value can share a name, `type Place = ...` then `const Place =
+  // Data.taggedEnum<Place>()`, in either order: the value is what code calls.
   const definitionOf = (id: Node): Option.Option<Definition> =>
-    Option.flatMap(variableOf(id), (variable) => Array.head(variable.defs))
+    Option.flatMap(variableOf(id), (variable) =>
+      Option.orElse(
+        Array.findFirst(variable.defs, (definition) => definition.type !== "Type"),
+        () => Array.head(variable.defs)
+      )
+    )
 
   const importOf = (id: Node): Option.Option<Import> =>
     Option.flatMap(definitionOf(id), (definition) => {
@@ -759,13 +790,16 @@ const takesDataFirst = (signatures: ReadonlyArray<Signature>, count: number): bo
 /**
  * Whether a call with `count` arguments of a function with these overloads
  * calls a dual data-last: one of the overloads that take that many gives back
- * a function, and one that takes one more, its data first, gives back the
- * result. `String.slice(1)` is one, though `String.slice(s)` is a whole call
- * too. `Effect.fn("name")` and `Context.Service<A, B>()` are not: neither
- * has an overload that takes `self` first.
+ * a function and does not take `self` first, and one that takes one more, its
+ * data first, gives back the result. `String.slice(1)` is one, though
+ * `String.slice(s)` is a whole call too. `Effect.fn("name")` and
+ * `Context.Service<A, B>()` are not: neither has an overload that takes `self`
+ * first. Nor is `Semaphore.withPermit(lock)`: it takes its data first, and
+ * gives back a function of the effect that `withPermit(lock, effect)` takes second.
  */
 const callsDataLast = (signatures: ReadonlyArray<Signature>, count: number): boolean =>
-  Array.some(signatures, (s) => s.returnsFunction && takes(s, count)) && takesDataFirst(signatures, count + 1)
+  Array.some(signatures, (s) => s.returnsFunction && !s.selfFirst && takes(s, count)) &&
+  takesDataFirst(signatures, count + 1)
 
 const noPointFree = {
   meta: {
@@ -890,15 +924,11 @@ const noPointFree = {
     const isFlow = (callee: Node | undefined): boolean =>
       Option.exists(effectNameOf(callee), ([, path]) => Option.contains(Array.last(path), "flow"))
 
-    /** Whether what `call` calls can also be called with its data first, one argument more. */
-    const hasDataFirst = (call: Node): boolean =>
-      takesDataFirst(signaturesOf(call.callee), (call.arguments ?? []).length + 1)
-
     const report = (node: Node) => {
       const name = nameOf(node)
       // A dual called data-last reads best called data-first: `(x) => String.split(x, ",")`.
       const example =
-        node.type === "CallExpression" && hasDataFirst(node)
+        node.type === "CallExpression" && callsDataLast(signaturesOf(node.callee), (node.arguments ?? []).length)
           ? `(x) => ${nameOf(node.callee ?? node)}(x, ...)`
           : `(x) => ${name}(x)`
       context.report({
@@ -930,6 +960,22 @@ const noPointFree = {
   }
 }
 
+// What evaluating an expression can do that another one evaluated before or
+// after it could see: call or build something, wait, or write. A function's
+// body runs later, so what it holds does none of these then.
+const effectful = [
+  "CallExpression",
+  "NewExpression",
+  "YieldExpression",
+  "AwaitExpression",
+  "AssignmentExpression",
+  "UpdateExpression",
+  "TaggedTemplateExpression",
+  "ImportExpression"
+]
+
+const isOpen = (token: Token): boolean => token.value === "("
+
 const dataFirst = {
   meta: {
     type: "suggestion" as const,
@@ -941,15 +987,67 @@ const dataFirst = {
   },
   create: (context: Context) => {
     const { signaturesOf } = calleesIn(context)
-    const text = context.sourceCode.text
-    const source = (node: Node): string => String.slice(text, node.range[0], node.range[1])
+    const code = context.sourceCode
+    const slice = (from: number, to: number): string => String.slice(code.text, from, to)
+
+    const childrenOf = (node: Node): ReadonlyArray<Node> =>
+      Array.flatMap(
+        Option.getOrElse(Record.get(code.visitorKeys, node.type), () => []),
+        (key) => {
+          const value = property(node, key)
+          return Array.filter(Array.isArray(value) ? value : [value], (child) => isNode(child))
+        }
+      )
+
+    const hasEffect = (node: Node): boolean =>
+      Array.contains(effectful, node.type) ||
+      (node.type === "UnaryExpression" && node.operator === "delete") ||
+      (node.type !== "ArrowFunctionExpression" &&
+        node.type !== "FunctionExpression" &&
+        Array.some(childrenOf(node), (child) => hasEffect(child)))
+
+    // What a call's parentheses hold, as written, comments and all, without a
+    // comma after the last argument.
+    const inside = (open: Token, close: Token): string => {
+      const last = code.getTokenBefore(close)
+      return last !== null && last.value === "," && last.range[0] >= open.range[1]
+        ? slice(open.range[1], last.range[0]) + slice(last.range[1], close.range[0])
+        : slice(open.range[1], close.range[0])
+    }
+
+    /**
+     * `F(args)(data)` written `F(data, args)`, from the text between each
+     * call's own parentheses, so that an argument in parentheses or a comment
+     * stays whole. None when the call has type arguments of its own, or a
+     * comment between the two calls, which would have nowhere to go.
+     */
+    const rewritten = (call: Node, curried: Node): Option.Option<string> => {
+      const callee = curried.typeArguments ?? curried.callee
+      const openArgs = callee === undefined ? null : code.getTokenAfter(callee, { filter: (token) => isOpen(token) })
+      const closeArgs = code.getLastToken(curried)
+      const openData = code.getTokenAfter(curried, { filter: (token) => isOpen(token) })
+      const closeData = code.getLastToken(call)
+      if (
+        Predicate.isNotNullish(call.typeArguments) ||
+        openArgs === null ||
+        closeArgs === null ||
+        openData === null ||
+        closeData === null ||
+        code.commentsExistBetween(closeArgs, openData)
+      ) {
+        return Option.none()
+      }
+      return Option.some(
+        `${slice(curried.range[0], openArgs.range[1])}${inside(openData, closeData)}, ${inside(openArgs, closeArgs)})`
+      )
+    }
+
     return {
       // `F(args)(data)`: the call of what a call of a dual, data-last, gives back.
       CallExpression: (node: AstNode) => {
         const call = read(node)
         const curried = call?.callee
         const passed = curried?.arguments ?? []
-        const [first, ...rest] = passed
         const data = call?.arguments ?? []
         const [only] = data
         if (
@@ -957,7 +1055,7 @@ const dataFirst = {
           curried?.type !== "CallExpression" ||
           call.optional === true ||
           curried.optional === true ||
-          first === undefined ||
+          Array.isReadonlyArrayEmpty(passed) ||
           only === undefined ||
           data.length !== 1 ||
           Array.some([...passed, ...data], (argument) => argument.type === "SpreadElement") ||
@@ -966,15 +1064,14 @@ const dataFirst = {
           return
         }
         const name = nameOf(curried.callee ?? curried)
-        const last = Option.getOrElse(Array.last(rest), () => first)
-        // What the call is up to its first argument keeps its type arguments: `Array.map<A, B>(`.
-        const head = String.slice(text, curried.range[0], first.range[0])
-        const value = only.type === "SequenceExpression" ? `(${source(only)})` : source(only)
-        const others = String.slice(text, first.range[0], last.range[1])
+        // Moved in front, the data would be evaluated before the arguments:
+        // when both can do something, the order is left to whoever writes it.
+        const reorders = Array.some(passed, (argument) => hasEffect(argument)) && hasEffect(only)
+        const text = reorders ? Option.none() : rewritten(call, curried)
         context.report({
           node: call,
           message: `Call ${name} with its data first, ${name}(data, ...), not data-last and applied at once, ${name}(...)(data).`,
-          fix: (fixer) => fixer.replaceTextRange(call.range, `${head}${value}, ${others})`)
+          ...(Option.isSome(text) ? { fix: (fixer: Fixer) => fixer.replaceTextRange(call.range, text.value) } : {})
         })
       }
     }

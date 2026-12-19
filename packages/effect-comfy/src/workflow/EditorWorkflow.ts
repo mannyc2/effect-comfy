@@ -1186,25 +1186,28 @@ const following = (
   const next = HashSet.add(seen, output)
   return Option.match(Graph.getNode(conversion.graph, vertex), {
     onNone: () => noSource,
-    onSome: Vertex.$match({
-      SubgraphOutputs: () => feeding(conversion, vertex, slot, type, next),
-      SubgraphInputs: ({ inputs, promoted }) => {
-        const fed = Option.match(Option.flatten(Array.get(inputs, slot)), {
-          onNone: () => noSource,
-          onSome: (input) => feeding(conversion, vertex, input, type, next)
-        })
-        return Source.$is("Nothing")(fed)
-          ? Option.match(
-              Option.flatMap(Option.flatten(Array.get(promoted, slot)), (widget) => promotedValue(conversion, widget)),
-              {
-                onNone: () => fed,
-                onSome: (value) => Source.Promoted({ value })
-              }
-            )
-          : fed
-      },
-      Node: (node) => followingNode(conversion, vertex, node, slot, type, next)
-    })
+    onSome: (found) =>
+      Vertex.$match(found, {
+        SubgraphOutputs: () => feeding(conversion, vertex, slot, type, next),
+        SubgraphInputs: ({ inputs, promoted }) => {
+          const fed = Option.match(Option.flatten(Array.get(inputs, slot)), {
+            onNone: () => noSource,
+            onSome: (input) => feeding(conversion, vertex, input, type, next)
+          })
+          return Source.$is("Nothing")(fed)
+            ? Option.match(
+                Option.flatMap(Option.flatten(Array.get(promoted, slot)), (widget) =>
+                  promotedValue(conversion, widget)
+                ),
+                {
+                  onNone: () => fed,
+                  onSome: (value) => Source.Promoted({ value })
+                }
+              )
+            : fed
+        },
+        Node: (node) => followingNode(conversion, vertex, node, slot, type, next)
+      })
   })
 }
 
