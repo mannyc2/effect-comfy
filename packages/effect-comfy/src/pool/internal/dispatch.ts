@@ -1,5 +1,5 @@
 /**
- * Dispatches all 33 `ComfyRpcs` procedures across a `ComfyBackends` pool
+ * Dispatches all 32 `ComfyRpcs` procedures across a `ComfyBackends` pool
  * according to `PoolRouting.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
  * `CircuitBreaker`, `ExecutionPlan`, `PoolHooks`, and `StorageMode`.
  */
@@ -83,7 +83,7 @@ interface WriteHints {
 }
 
 /**
- * Builds the 33 `PooledRpcs` handler functions routing every `ComfyRpcs`
+ * Builds the 32 `PooledRpcs` handler functions routing every `ComfyRpcs`
  * procedure across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`,
  * and `ExecutionPlan`.
  */
