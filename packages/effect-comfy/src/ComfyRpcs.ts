@@ -21,7 +21,6 @@ import {
   HistoryEntry,
   ImageChannel,
   ImageRef,
-  ImageResolution,
   JobDetail,
   JobSortBy,
   JobsPage,
@@ -395,11 +394,9 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
 export const GetImage = Rpc.make("GetImage", {
   payload: {
     ...ImageRef.fields,
-    res: Schema.optional(ImageResolution).annotate({
-      description: "Fit raster images inside a res x res box (64 to 1024) and return a JPEG thumbnail"
-    }),
     channel: Schema.optional(ImageChannel).annotate({
-      description: 'Extract channels from PNGs: "rgb" (opaque RGB) or "a" / "alpha" (grayscale alpha mask)'
+      description:
+        'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
     })
   },
   success: Schema.Uint8Array,

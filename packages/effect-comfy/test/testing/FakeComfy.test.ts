@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Bytes,
   Effect,
   Exit,
   Layer,
@@ -20,6 +21,7 @@ import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
+import * as Png from "../../src/testing/internal/png.ts"
 import { FakeComfyNode } from "../FakeComfyNode.ts"
 
 const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
@@ -1043,6 +1045,181 @@ layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
         statuses,
         Array.makeBy(12, () => 500)
       )
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A multipart upload to `/upload/<what>`: its fields, and the file as `image`.
+const upload = (what: "image" | "mask", fields: Readonly<Record<string, string>>, image: Uint8Array, name: string) =>
+  answer(
+    execute(
+      HttpClientRequest.post(`/upload/${what}`).pipe(
+        HttpClientRequest.bodyFormDataRecord({ ...fields, image: new File([image.slice()], name) })
+      )
+    )
+  )
+
+const bytesAt = (url: string) =>
+  Effect.flatMap(get(url), (response) =>
+    Effect.map(response.arrayBuffer, (buffer) => [response.status, new Uint8Array(buffer)] as const)
+  )
+
+// The form fields of a mask upload whose original is the JSON `originalRef`.
+const ref = (originalRef: string) => ({ original_ref: originalRef, type: "input" })
+
+const samplesAt = (url: string) =>
+  Effect.flatMap(bytesAt(url), ([status, bytes]) =>
+    Effect.map(Png.decode(bytes), (image) => [
+      status,
+      Option.getOrUndefined(Option.map(image, (decoded) => [decoded.mode, [...decoded.samples]]))
+    ])
+  )
+
+layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4", (it) => {
+  it.effect("answers /view?channel= as ComfyUI does with Pillow: rgb and a anew, any other as stored", () =>
+    Effect.gen(function* () {
+      const name = `${FakeComfy.outputImage.filename}&type=output`
+      assert.deepStrictEqual(yield* samplesAt(`/view?filename=${name}&channel=rgb`), [
+        200,
+        ["RGB", [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]]
+      ])
+      assert.deepStrictEqual(yield* samplesAt(`/view?filename=${name}&channel=a`), [
+        200,
+        ["RGBA", [0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 255]]
+      ])
+      for (const channel of ["rgba", "alpha", "RGB", ""]) {
+        const [status, bytes] = yield* bytesAt(`/view?filename=${name}&channel=${channel}`)
+        assert.strictEqual(status, 200, channel)
+        assert.isTrue(Bytes.Equivalence(bytes, FakeComfy.imageBytes), channel)
+      }
+      // Only RGBA has alpha to ComfyUI: gray with alpha comes out opaque.
+      const grayAlpha = yield* Png.encode({
+        width: 1,
+        height: 1,
+        mode: "LA",
+        samples: new Uint8Array([9, 7]),
+        text: []
+      })
+      yield* upload("image", { type: "input" }, grayAlpha, "la.png")
+      assert.deepStrictEqual(yield* samplesAt("/view?filename=la.png&type=input&channel=a"), [
+        200,
+        ["RGBA", [0, 0, 0, 255]]
+      ])
+      assert.deepStrictEqual(yield* samplesAt("/view?filename=la.png&type=input&channel=rgb"), [
+        200,
+        ["RGB", [9, 9, 9]]
+      ])
+      // A file Pillow cannot read fails only when it is to be written anew.
+      yield* upload("image", { type: "input" }, new Uint8Array([1, 2, 3]), "text.png")
+      assert.deepStrictEqual(yield* textOf(get("/view?filename=text.png&type=input&channel=rgb")), serverError)
+      assert.strictEqual(yield* statusAt("/view?filename=text.png&type=input"), 200)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("stores a mask as ComfyUI does: the original with the mask's alpha, or nothing", () =>
+    Effect.gen(function* () {
+      const mask = yield* Png.encode({
+        width: 2,
+        height: 2,
+        mode: "LA",
+        samples: new Uint8Array([0, 10, 0, 20, 0, 30, 0, 40]),
+        text: []
+      })
+      const output = FakeComfy.outputImage.filename
+      const original = `{"filename":"${output}","type":"output"}`
+      assert.deepStrictEqual(yield* upload("mask", ref(original), mask, "m.png"), {
+        status: 200,
+        body: { name: "m.png", subfolder: "", type: "input" }
+      })
+      assert.deepStrictEqual(yield* samplesAt("/view?filename=m.png&type=input"), [
+        200,
+        ["RGBA", [255, 0, 0, 10, 0, 255, 0, 20, 0, 0, 255, 30, 255, 255, 255, 40]]
+      ])
+      // What it stored holds the original's colors, so the same mask again
+      // differs from it, and gets a new name, as an image would.
+      assert.deepStrictEqual((yield* upload("mask", ref(original), mask, "m.png")).body, {
+        name: "m (1).png",
+        subfolder: "",
+        type: "input"
+      })
+      // A file with the mask's own bytes is taken as the mask, and kept as it is.
+      yield* upload("image", { type: "input" }, mask, "same.png")
+      assert.deepStrictEqual((yield* upload("mask", ref(original), mask, "same.png")).body, {
+        name: "same.png",
+        subfolder: "",
+        type: "input"
+      })
+      const [, kept] = yield* bytesAt("/view?filename=same.png&type=input")
+      assert.isTrue(Bytes.Equivalence(kept, mask))
+      // The original's type defaults to output; an annotation names it.
+      assert.strictEqual((yield* upload("mask", ref(`{"filename":"${output}"}`), mask, "n.png")).status, 200)
+      assert.strictEqual(yield* statusAt("/view?filename=n.png&type=input"), 200)
+      // An original ComfyUI does not find, or refuses to look for: 200, and nothing written.
+      for (const [name, originalRef] of [
+        ["missing.png", '{"filename":"missing.png","type":"input"}'],
+        ["climbs.png", '{"filename":"../x.png","type":"input"}'],
+        ["outside.png", `{"filename":"${output}","type":"output","subfolder":".."}`]
+      ] as const) {
+        assert.deepStrictEqual(yield* upload("mask", ref(originalRef), mask, name), {
+          status: 200,
+          body: { name, subfolder: "", type: "input" }
+        })
+        assert.strictEqual(yield* statusAt(`/view?filename=${name}&type=input`), 404, name)
+      }
+      // No original_ref, one that is no object with a filename, an original of
+      // a type ComfyUI does not have, a mask of another size, or one Pillow
+      // cannot read: Python raises.
+      const small = yield* Png.encode({ width: 1, height: 1, mode: "L", samples: new Uint8Array([0]), text: [] })
+      for (const [fields, image] of [
+        [{ type: "input" }, mask],
+        [{ original_ref: "[]", type: "input" }, mask],
+        [ref(`{"filename":"${output}","type":"nowhere"}`), mask],
+        [ref(`{"filename":"${output}","type":null}`), mask],
+        [ref(original), small],
+        [ref(original), new Uint8Array([1, 2, 3])]
+      ] as const) {
+        const failed = yield* execute(
+          HttpClientRequest.post("/upload/mask").pipe(
+            HttpClientRequest.bodyFormDataRecord({ ...fields, image: new File([image.slice()], "bad.png") })
+          )
+        )
+        assert.strictEqual(failed.status, 500)
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks /api/jobs's query as ComfyUI does, each with its own 400", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [query: string, error: string]> = [
+        [
+          "status=done,failed,Nope",
+          "Invalid status value(s): done, nope. Valid values: pending, in_progress, completed, failed, cancelled"
+        ],
+        ["sort_by=create_time", "sort_by must be 'created_at' or 'execution_duration'"],
+        ["sort_order=up", "sort_order must be 'asc' or 'desc'"],
+        ["limit=ten", "limit must be an integer"],
+        ["limit=0", "limit must be a positive integer"],
+        ["offset=1.5", "offset must be an integer"]
+      ]
+      for (const [query, error] of cases) {
+        assert.deepStrictEqual(yield* answer(get(`/api/jobs?${query}`)), { status: 400, body: { error } }, query)
+      }
+      // Case does not matter, a negative offset counts as none, and empty filters as none.
+      assert.deepStrictEqual(
+        yield* answer(get("/api/jobs?sort_by=CREATED_AT&sort_order=ASC&offset=-3&status=&limit=%2B5")),
+        {
+          status: 200,
+          body: { jobs: [], pagination: { offset: 0, limit: 5, total: 0, has_more: false } }
+        }
+      )
+      assert.deepStrictEqual(yield* answer(get("/api/jobs")), {
+        status: 200,
+        body: { jobs: [], pagination: { offset: 0, limit: null, total: 0, has_more: false } }
+      })
+      assert.deepStrictEqual(yield* answer(get(`/api/jobs/${zeros(8)}-0000-4000-8000-${zeros(12)}`)), {
+        status: 404,
+        body: { error: "Job not found" }
+      })
     }).pipe(Effect.scoped)
   )
 })

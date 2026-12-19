@@ -84,6 +84,18 @@
  * it is sent, even one it only reads, so a folder stays when its last file
  * goes.
  *
+ * `GET /view?channel=rgb` and `channel=a` answer a new PNG of the image's
+ * colors or of its alpha, and `POST /upload/mask` stores the original image
+ * with the mask's alpha, as ComfyUI does with Pillow. The fake reads only
+ * 8-bit PNGs without a palette or interlacing, writes a mask only under a
+ * `.png` name, and makes no `preview=` re-encodings: for other images it
+ * answers as ComfyUI answers a file Pillow cannot read, with a 500, and it
+ * serves the file itself whatever `preview` asks.
+ *
+ * `GET /api/jobs` and `/api/jobs/{id}` list and describe the queued, running
+ * and finished prompts as ComfyUI's `comfy_execution/jobs.py` does, from the
+ * same history, with the same filters, sorting, paging and 400s.
+ *
  * The same server also serves `ComfyHost` at `/rpc`, with the token `token`,
  * backed by a `ComfyConnection` to the fake itself.
  *
@@ -134,6 +146,7 @@ import { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
+import * as Png from "./internal/png.ts"
 import * as Python from "./internal/python.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
 
@@ -154,12 +167,19 @@ export const token = Redacted.make("s3cret")
 export const previewBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3])
 
 /**
- * The bytes `GET /view` serves for `ComfyUI_00001_.png`.
+ * The bytes `GET /view` serves for `ComfyUI_00001_.png`: a 2 by 2 RGBA PNG
+ * (red, half-transparent green, transparent blue, white), so that
+ * `/view?channel=` and `/upload/mask` have an image to work on.
  *
  * @since 0.0.0
  * @category fixtures
  */
-export const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9])
+export const imageBytes = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+  0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x14, 0x49,
+  0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x08, 0x1b, 0x18, 0xc0, 0x34, 0x10, 0x00, 0x00,
+  0x3f, 0xd7, 0x08, 0x79, 0x5f, 0xc7, 0x6d, 0xb1, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+])
 
 /**
  * The image every prompt that succeeds outputs.
@@ -1284,6 +1304,73 @@ const annotatedFilepath = (name: string): readonly [name: string, folder: Option
     () => [name, Option.none()] as const
   )
 
+const OriginalRef = Schema.fromJsonString(
+  Schema.Struct({
+    filename: Schema.String,
+    type: Schema.optional(Schema.Unknown),
+    subfolder: Schema.optional(Schema.String)
+  })
+)
+const decodeOriginalRef = Schema.decodeUnknownOption(OriginalRef)
+
+/**
+ * What ComfyUI's `/upload/mask` writes as the mask `name`: the original that
+ * `original_ref` names, in RGBA, with the alpha of `mask`. A missing or
+ * unreadable `original_ref`, an original of a type ComfyUI does not have, or
+ * an image Pillow cannot read, makes a 500. An original whose name is empty
+ * or climbs out of its folder, in a subfolder outside it, or not there at
+ * all, makes nothing to write, and the upload still answers 200: ComfyUI
+ * ignores what the function that writes a mask returns.
+ */
+const maskedOriginal = Effect.fnUntraced(function* (
+  originalRef: Option.Option<string>,
+  stored: Readonly<Record<string, Uint8Array>>,
+  mask: Uint8Array,
+  name: string
+): Effect.fn.Return<Result.Result<Option.Option<Uint8Array>, HttpServerResponse.HttpServerResponse>> {
+  const ref = Option.flatMap(originalRef, (text) => decodeOriginalRef(text))
+  if (Option.isNone(ref)) {
+    return Result.fail(serverError)
+  }
+  const [filename, annotated] = annotatedFilepath(ref.value.filename)
+  if (filename === "" || String.startsWith("/")(filename) || String.includes("..")(filename)) {
+    return Result.succeed(Option.none())
+  }
+  // A `type` sent as null is not left out: Python looks up `None`.
+  const type = ref.value.type === undefined ? "output" : ref.value.type
+  const folder = Option.orElse(annotated, () =>
+    Predicate.isString(type) ? Record.get(comfyFolders, type) : Option.none()
+  )
+  // For a type it does not have, ComfyUI joins `None` to the name, and raises.
+  if (Option.isNone(folder)) {
+    return Result.fail(serverError)
+  }
+  const subfolder = ref.value.subfolder ?? ""
+  const parts = Python.resolve(folder.value, subfolder)
+  const directory = subfolder === "" ? Option.some(folder.value) : Option.as(Python.within(folder.value, parts), parts)
+  if (Option.isNone(directory)) {
+    return Result.succeed(Option.none())
+  }
+  // Unlike `/view`, ComfyUI keeps the whole name here, `/`s and all.
+  const original = Record.get(stored, pathOf(Python.resolve(directory.value, filename)))
+  if (Option.isNone(original)) {
+    return Result.succeed(Option.none())
+  }
+  // Pillow writes the format the mask's name ends in; the fake writes only PNG.
+  if (!String.endsWith(".png")(String.toLowerCase(name))) {
+    return Result.fail(serverError)
+  }
+  const originalImage = yield* Png.decode(original.value)
+  const maskImage = yield* Png.decode(mask)
+  const masked = Option.flatMap(Option.all([originalImage, maskImage]), ([image, alpha]) =>
+    Png.withAlphaOf(image, alpha)
+  )
+  if (Option.isNone(masked)) {
+    return Result.fail(serverError)
+  }
+  return Result.succeed(Option.some(yield* Png.encode(masked.value)))
+})
+
 // Python's `os.path.splitext` of a file name: the part before its last `.`,
 // and the rest, but no extension when only dots come before that `.`.
 const splitext = (name: string): readonly [root: string, extension: string] =>
@@ -1953,25 +2040,29 @@ const Routes = Layer.mergeAll(
         return empty(403)
       }
       // ComfyUI serves the name after the last `/`, from that folder.
-      const rawRes = yield* queryParam("res")
-      const decodeRes = Schema.decodeUnknownOption(
-        Schema.FiniteFromString.pipe(Schema.decodeTo(ComfySchema.ImageResolution))
-      )
-      if (Option.isSome(rawRes) && Option.isNone(decodeRes(rawRes.value))) {
-        return empty(400)
-      }
-      const rawChannel = yield* queryParam("channel")
-      if (Option.isSome(rawChannel) && !Schema.is(ComfySchema.ImageChannel)(rawChannel.value)) {
-        return empty(400)
-      }
       const file = pathOf([...directory.value, nameOf(filename)])
-      return Option.match(Record.get(yield* Ref.get(state.images), file), {
-        onNone: () => empty(404),
-        onSome: (bytes) =>
-          Option.isSome(rawRes)
-            ? HttpServerResponse.uint8Array(previewBytes, { contentType: "image/jpeg" })
-            : HttpServerResponse.uint8Array(bytes, { contentType: "image/png" })
-      })
+      const stored = Record.get(yield* Ref.get(state.images), file)
+      if (Option.isNone(stored)) {
+        return empty(404)
+      }
+      // `rgb` and `a` have Pillow write the image anew, as a PNG, and fail on
+      // a file it cannot read; any other channel serves the file as it is.
+      const channel = yield* queryParam("channel")
+      const remake = Option.flatMap(channel, (name) =>
+        name === "rgb"
+          ? Option.some((image: Png.Image) => Png.rgbChannels(image))
+          : name === "a"
+            ? Option.some((image: Png.Image) => Png.alphaChannel(image))
+            : Option.none()
+      )
+      if (Option.isNone(remake)) {
+        return HttpServerResponse.uint8Array(stored.value, { contentType: "image/png" })
+      }
+      const image = yield* Png.decode(stored.value)
+      if (Option.isNone(image)) {
+        return serverError
+      }
+      return HttpServerResponse.uint8Array(yield* Png.encode(remake.value(image.value)), { contentType: "image/png" })
     })
   ),
   HttpRouter.add(
@@ -2030,26 +2121,7 @@ const Routes = Layer.mergeAll(
         Array.findFirst(parts, ({ part }) =>
           Multipart.isField(part) && part.key === name ? Option.some(part.value) : Option.none()
         )
-      const originalRefRaw = field("original_ref")
-      const decodeOriginalRef = Schema.decodeUnknownOption(Schema.fromJsonString(ComfySchema.ImageRef))
-      const originalRef = Option.flatMap(originalRefRaw, (value) => decodeOriginalRef(value))
-      if (Option.isNone(originalRef)) {
-        return empty(400)
-      }
-      const originalRoot = Record.get(comfyFolders, originalRef.value.type)
-      if (Option.isNone(originalRoot)) {
-        return empty(400)
-      }
-      const originalPath = Python.resolve(
-        Python.resolve(originalRoot.value, originalRef.value.subfolder),
-        nameOf(originalRef.value.filename)
-      )
-      if (
-        Option.isNone(Python.within(originalRoot.value, originalPath)) ||
-        Option.isNone(Record.get(yield* Ref.get(state.images), pathOf(originalPath)))
-      ) {
-        return empty(400)
-      }
+      // The mask is checked and named as `/upload/image` checks and names an image.
       const type = Option.getOrElse(field("type"), () => "input")
       const root = Record.get(comfyFolders, type)
       if (Option.isNone(root)) {
@@ -2068,10 +2140,23 @@ const Routes = Layer.mergeAll(
         return empty(400)
       }
       const overwrite = Option.exists(field("overwrite"), (value) => value === "true" || value === "1")
-      const name = yield* Ref.modify(state.images, (stored) => {
-        const kept = overwrite ? filename : uploadName(stored, folder, filename, content)
-        return [kept, Record.set(stored, pathOf(Python.resolve(folder, kept)), content)] as const
-      })
+      const stored = yield* Ref.get(state.images)
+      const name = overwrite ? filename : uploadName(stored, folder, filename, content)
+      const target = pathOf(Python.resolve(folder, name))
+      // A file with the same bytes as the mask is taken as the mask already
+      // uploaded, and nothing is written.
+      const duplicate =
+        !overwrite && Option.exists(Record.get(stored, target), (bytes) => Bytes.Equivalence(bytes, content))
+      if (!duplicate) {
+        const written = yield* maskedOriginal(field("original_ref"), stored, content, name)
+        if (Result.isFailure(written)) {
+          return written.failure
+        }
+        if (Option.isSome(written.success)) {
+          const bytes = written.success.value
+          yield* Ref.update(state.images, (images) => Record.set(images, target, bytes))
+        }
+      }
       return json({ name, subfolder, type })
     })
   ),

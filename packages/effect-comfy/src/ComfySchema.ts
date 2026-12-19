@@ -200,36 +200,26 @@ export const ImageRef = Schema.Struct({
 export type ImageRef = typeof ImageRef.Type
 
 /**
- * Image channel extraction mode accepted by ComfyUI's `GET /view?channel=`.
+ * What ComfyUI's `GET /view?channel=` makes of an image, which it writes anew
+ * as a PNG:
  *
- * - `"rgb"`: opaque RGB channels (alpha stripped).
- * - `"a"` / `"alpha"`: alpha channel as a grayscale image.
+ * - `"rgb"`: its colors, without alpha.
+ * - `"a"`: its alpha, on black. Only an RGBA image has alpha to ComfyUI; any
+ *   other comes out opaque.
+ *
+ * Left out, ComfyUI serves the file as it is. ComfyUI answers 500 for a file
+ * Pillow cannot read as an image.
  *
  * @since 0.0.3
  * @category models
  */
-export const ImageChannel = Schema.Literals(["rgb", "a", "alpha"])
+export const ImageChannel = Schema.Literals(["rgb", "a"])
 
 /**
  * @since 0.0.3
  * @category models
  */
 export type ImageChannel = typeof ImageChannel.Type
-
-/**
- * Maximum thumbnail dimension in pixels accepted by ComfyUI's `GET /view?res=`
- * (64 to 1024 inclusive).
- *
- * @since 0.0.3
- * @category models
- */
-export const ImageResolution = Schema.Int.check(Schema.isBetween({ minimum: 64, maximum: 1024 }))
-
-/**
- * @since 0.0.3
- * @category models
- */
-export type ImageResolution = typeof ImageResolution.Type
 
 /**
  * What a node shows in the UI after it runs, as ComfyUI reports it: each key

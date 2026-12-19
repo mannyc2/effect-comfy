@@ -5,6 +5,7 @@ import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyError, ComfyRpcs } from "../../src/index.ts"
 import { RpcMcp } from "../../src/mcp/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
+import * as Png from "../../src/testing/internal/png.ts"
 import {
   authorization,
   client,
@@ -371,7 +372,13 @@ layer(Env, { buildPerTest: true })("SearchNodes, UploadImage and UploadMask MCP 
       const [img] = fetched.content
       assert.strictEqual(img?.type, "image")
       if (img?.type === "image") {
-        assert.isTrue(Bytes.Equivalence(img.data, FakeComfy.imageBytes))
+        // ComfyUI writes the original anew with the mask's alpha: here, the same pixels.
+        const [stored, sent] = yield* Effect.all([Png.decode(img.data), Png.decode(FakeComfy.imageBytes)])
+        assert.isTrue(Option.isSome(stored))
+        assert.deepStrictEqual(
+          Option.map(stored, (image) => [...image.samples]),
+          Option.map(sent, (image) => [...image.samples])
+        )
       }
     }).pipe(Effect.scoped)
   )

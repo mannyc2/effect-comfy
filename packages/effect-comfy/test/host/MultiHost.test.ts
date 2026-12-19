@@ -14,6 +14,7 @@ import {
   Option,
   Redacted,
   Ref,
+  Schema,
   Stream,
   String
 } from "effect"
@@ -1336,8 +1337,11 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           subfolder: "masks"
         })
         assert.strictEqual(mask.filename, "portrait-mask.png")
+        // gpu-1 wrote the mask: the original anew, with the mask's alpha.
         const downloadedMask = yield* cluster("GetImage", mask).pipe(PoolRouting.withBackend("gpu-1"))
-        assert.isTrue(Bytes.Equivalence(downloadedMask, FakeComfy.imageBytes))
+        assert.isFalse(Bytes.Equivalence(downloadedMask, FakeComfy.imageBytes))
+        const onGpu0 = yield* Effect.flip(cluster("GetImage", mask).pipe(PoolRouting.withBackend("gpu-0")))
+        assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(onGpu0) && onGpu0.status === 404)
 
         // Run one prompt on each backend
         const id0 = yield* ComfySchema.randomPromptId

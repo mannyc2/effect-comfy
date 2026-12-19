@@ -427,7 +427,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
   `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
-  `GetImage` accepts optional `res` (64–1024 JPEG thumbnail) and `channel` (`rgb`, `a`, `alpha`).
+  `GetImage` accepts an optional `channel` (`rgb` or `a`, which ComfyUI writes anew as a PNG).
 - `src/ComfyError.ts`: the errors the procedures declare.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
   `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
@@ -448,7 +448,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   accepts either bearer auth or the `HttpOnly` session cookie (`comfy_host_token`) on `/rpc`
   (with same-origin + `allowedOrigins` CSWSH/CSRF protection at the HTTP layer before WebSocket
   upgrade or HTTP RPC dispatch), optionally mounts a `sessionPath` login/logout route, and serves
-  auth-gated `GET /images/:filename` (proxying `/view` with `res`/`channel`) and
+  auth-gated `GET /images/:filename` (proxying `/view` with `channel`) and
   `GET /previews/:promptId` (serving the latest cached preview per prompt).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and

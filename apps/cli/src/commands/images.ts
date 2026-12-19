@@ -12,7 +12,7 @@ import type { Subcommand } from "../internal/subcommand.ts"
 const ImageRefJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.ImageRef), { space: 2 })
 
 /**
- * `comfy get-image <filename> --out <file> [--subfolder ...] [--type output|input|temp]`:
+ * `comfy get-image <filename> --out <file> [--subfolder ...] [--type output|input|temp] [--channel rgb|a]`:
  * downloads a file from ComfyUI and writes it to `--out`.
  */
 export const getImage: Subcommand<
@@ -32,17 +32,12 @@ export const getImage: Subcommand<
       Flag.withDescription("ComfyUI folder: output (default), input, or temp"),
       Flag.withDefault("output")
     ),
-    res: Flag.Int("res").pipe(
-      Flag.withSchema(ComfySchema.ImageResolution),
-      Flag.withDescription("Resize raster image to fit within res x res (64 to 1024) as a JPEG thumbnail"),
-      Flag.optional
-    ),
     channel: Flag.Literals("channel", ComfySchema.ImageChannel.literals).pipe(
-      Flag.withDescription('Extract PNG channel: "rgb" (opaque RGB) or "a" / "alpha" (grayscale alpha)'),
+      Flag.withDescription('Have ComfyUI write a PNG of the image\'s colors ("rgb") or of its alpha on black ("a")'),
       Flag.optional
     )
   },
-  Effect.fnUntraced(function* ({ channel, filename, out, res, subfolder, type }) {
+  Effect.fnUntraced(function* ({ channel, filename, out, subfolder, type }) {
     const comfy = yield* ComfyClient.ComfyClient
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -50,7 +45,6 @@ export const getImage: Subcommand<
       filename,
       subfolder,
       type,
-      res: Option.getOrUndefined(res),
       channel: Option.getOrUndefined(channel)
     }).pipe(Effect.catchTag("ComfyRequestError", (error) => printDeclared(error, "GetImage")))
     const dir = path.dirname(out)

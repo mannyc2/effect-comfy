@@ -37,6 +37,7 @@ import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, C
 import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
+import * as Png from "../src/testing/internal/png.ts"
 import { txt2img, txt2imgEditor, upscale } from "../src/testing/Samples.ts"
 import {
   FakeComfyNode,
@@ -2368,6 +2369,10 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
   )
 })
 
+// An image's mode and samples; none when it is not a PNG the fake reads.
+const samplesOf = (bytes: Uint8Array) =>
+  Effect.map(Png.decode(bytes), (image) => Option.map(image, (decoded) => [decoded.mode, [...decoded.samples]]))
+
 const saved = (path: string) => ComfySchema.TemplateSource.cases.Saved.make({ path: workflowPath(path) })
 const fromGallery = (name: string, module?: string) =>
   ComfySchema.TemplateSource.cases.Gallery.make({
@@ -2670,42 +2675,61 @@ layer(Env, { buildPerTest: true })(
       }).pipe(Effect.scoped)
     )
 
-    it.effect("fetches resized/channel images via GetImage and uploads masks via UploadMask", () =>
+    it.effect("fetches one channel via GetImage and uploads masks via UploadMask", () =>
       Effect.gen(function* () {
         const comfy = yield* client
         const full = yield* comfy("GetImage", FakeComfy.outputImage)
         assert.isTrue(Bytes.Equivalence(full, FakeComfy.imageBytes))
 
-        const thumb = yield* comfy("GetImage", { ...FakeComfy.outputImage, res: 256, channel: "rgb" })
-        assert.isTrue(Bytes.Equivalence(thumb, FakeComfy.previewBytes))
+        const colors = yield* comfy("GetImage", { ...FakeComfy.outputImage, channel: "rgb" })
+        assert.deepStrictEqual(
+          yield* samplesOf(colors),
+          Option.some(["RGB", [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]])
+        )
+        const alpha = yield* comfy("GetImage", { ...FakeComfy.outputImage, channel: "a" })
+        assert.deepStrictEqual(
+          yield* samplesOf(alpha),
+          Option.some(["RGBA", [0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 255]])
+        )
 
+        // ComfyUI keeps the original's colors and takes the mask's alpha:
+        // an RGB mask has none, so the result is opaque.
         const original = yield* comfy("UploadImage", {
           image: FakeComfy.imageBytes,
           filename: "subject.png",
           subfolder: "edits"
         })
+        const opaqueMask = yield* Png.encode({
+          width: 2,
+          height: 2,
+          mode: "RGB",
+          samples: new Uint8Array(12),
+          text: []
+        })
         const mask = yield* comfy("UploadMask", {
-          image: FakeComfy.imageBytes,
+          image: opaqueMask,
           filename: "subject-mask.png",
           originalRef: original,
           subfolder: "edits",
           type: "input",
           overwrite: true
         })
-        assert.strictEqual(mask.filename, "subject-mask.png")
-        assert.strictEqual(mask.subfolder, "edits")
-        assert.strictEqual(mask.type, "input")
-        const maskBytes = yield* comfy("GetImage", mask)
-        assert.isTrue(Bytes.Equivalence(maskBytes, FakeComfy.imageBytes))
-
-        const missingOriginal = yield* Effect.flip(
-          comfy("UploadMask", {
-            image: FakeComfy.imageBytes,
-            filename: "orphan-mask.png",
-            originalRef: { filename: "does-not-exist.png", subfolder: "", type: "input" }
-          })
+        assert.deepStrictEqual(mask, { filename: "subject-mask.png", subfolder: "edits", type: "input" })
+        assert.deepStrictEqual(
+          yield* samplesOf(yield* comfy("GetImage", mask)),
+          Option.some(["RGBA", [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]])
         )
-        assert.strictEqual(expectError(ComfyError.ComfyRequestError, missingOriginal).status, 400)
+
+        // An original ComfyUI does not have: it still answers with the
+        // mask's reference, but writes nothing there.
+        const orphan = yield* comfy("UploadMask", {
+          image: opaqueMask,
+          filename: "orphan-mask.png",
+          originalRef: { filename: "does-not-exist.png", subfolder: "", type: "input" }
+        })
+        assert.deepStrictEqual(orphan, { filename: "orphan-mask.png", subfolder: "", type: "input" })
+        const missing = yield* Effect.flip(comfy("GetImage", orphan))
+        assert.strictEqual(expectError(ComfyError.ComfyRequestError, missing).status, 404)
       }).pipe(Effect.scoped)
     )
 

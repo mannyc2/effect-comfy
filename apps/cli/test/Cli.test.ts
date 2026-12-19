@@ -851,7 +851,8 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       ])
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(dest), FakeComfy.imageBytes))
 
-      const thumbDest = `${directory}/out/thumb.jpg`
+      // ComfyUI writes the alpha anew, as a PNG: black, with the image's alpha.
+      const alphaDest = `${directory}/out/alpha.png`
       yield* comfy([
         "get-image",
         uploaded.filename,
@@ -859,14 +860,14 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         uploaded.subfolder,
         "--type",
         "input",
-        "--res",
-        "256",
         "--channel",
-        "rgb",
+        "a",
         "--out",
-        thumbDest
+        alphaDest
       ])
-      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(thumbDest), FakeComfy.previewBytes))
+      const alpha = yield* (yield* ComfyClient.ComfyClient)("GetImage", { ...uploaded, channel: "a" })
+      assert.isFalse(Bytes.Equivalence(alpha, FakeComfy.imageBytes))
+      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(alphaDest), alpha))
 
       const maskFile = (yield* writeFiles({ "photo-mask.png": FakeComfy.imageBytes })).file("photo-mask.png")
       yield* comfy([

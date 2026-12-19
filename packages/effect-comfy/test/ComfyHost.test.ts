@@ -4,6 +4,7 @@ import { Bytes, Context, Effect, Formatter, Layer, Option, Redacted, Stream, Str
 import { Headers, HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import { RpcClient, RpcSerialization } from "effect/rpc"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../src/index.ts"
+import * as Png from "../src/testing/internal/png.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { FakeComfyNode, hostThrough } from "./FakeComfyNode.ts"
 
@@ -80,18 +81,22 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       )
       assert.strictEqual(missing.status, 404)
 
-      // Thumbnail resizing & channel extraction -> 200 JPEG
-      const resized = yield* http.execute(
-        HttpClientRequest.get(new URL(`/images/${FakeComfy.outputImage.filename}?res=256&channel=rgb`, baseUrl)).pipe(
+      // One channel, written anew by ComfyUI as a PNG -> 200
+      const colors = yield* http.execute(
+        HttpClientRequest.get(new URL(`/images/${FakeComfy.outputImage.filename}?channel=rgb`, baseUrl)).pipe(
           HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(FakeComfy.token)}`)
         )
       )
-      assert.strictEqual(resized.status, 200)
-      assert.strictEqual(resized.headers["content-type"], "image/jpeg")
-      assert.isTrue(Bytes.Equivalence(new Uint8Array(yield* resized.arrayBuffer), FakeComfy.previewBytes))
+      assert.strictEqual(colors.status, 200)
+      assert.strictEqual(colors.headers["content-type"], "image/png")
+      const decoded = yield* Png.decode(new Uint8Array(yield* colors.arrayBuffer))
+      assert.deepStrictEqual(
+        Option.map(decoded, (image) => [image.mode, [...image.samples]]),
+        Option.some(["RGB", [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]])
+      )
 
-      // Invalid res / channel -> 400
-      for (const query of ["res=16", "res=2048", "res=wide", "channel=cmyk"]) {
+      // A channel ComfyUI does not make -> 400
+      for (const query of ["channel=alpha", "channel=cmyk"]) {
         const invalid = yield* http.execute(
           HttpClientRequest.get(new URL(`/images/${FakeComfy.outputImage.filename}?${query}`, baseUrl)).pipe(
             HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(FakeComfy.token)}`)
