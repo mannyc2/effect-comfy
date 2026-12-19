@@ -10,7 +10,6 @@ import {
   type GalleryName,
   type ImageChannel,
   ImageRef,
-  type ImageResolution,
   type WorkflowEntry,
   type WorkflowPath
 } from "../ComfySchema.ts"
@@ -19,9 +18,8 @@ import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, requestError } from "./http.ts"
 import * as Wire from "./wire.ts"
 
-/** A file to fetch from ComfyUI's `/view` endpoint, with optional resize/channel transforms. */
+/** A file to fetch from ComfyUI's `/view` endpoint, as stored or as one `channel`. */
 export interface ImageRequest extends ImageRef {
-  readonly res?: ImageResolution | undefined
   readonly channel?: ImageChannel | undefined
 }
 
@@ -85,7 +83,6 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
             filename: ref.filename,
             subfolder: ref.subfolder,
             type: ref.type,
-            ...(ref.res === undefined ? {} : { res: ref.res }),
             ...(ref.channel === undefined ? {} : { channel: ref.channel })
           }
         })

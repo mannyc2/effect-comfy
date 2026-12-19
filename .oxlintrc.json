@@ -94,6 +94,7 @@
     "effect/preferEffectFn": "error",
     "effect/preferSchemaTaggedUnion": "error",
     "effect-comfy/no-point-free": "error",
+    "effect-comfy/data-first": "error",
     "effect-comfy/no-invisible-characters": "error",
     "effect-comfy/well-formed": "error"
   },

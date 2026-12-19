@@ -30,7 +30,7 @@ const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebS
 const refusingOriginHttpClient = (origin: string) =>
   Effect.map(HttpClient.HttpClient, (base) =>
     HttpClient.make((request) =>
-      String.startsWith(origin)(request.url)
+      String.startsWith(request.url, origin)
         ? Effect.fail(
             new HttpClientError.HttpClientError({
               reason: new HttpClientError.TransportError({
@@ -117,8 +117,8 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
         [gpu0, gpu1]
       )
       const serialized = Formatter.format(snapshots)
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(serialized))
-      assert.isFalse(String.includes(b.connection.baseUrl.host)(serialized))
+      assert.isFalse(String.includes(serialized, a.connection.baseUrl.host))
+      assert.isFalse(String.includes(serialized, b.connection.baseUrl.host))
 
       // WatchBackends emits initial snapshot, then updates when gpu-1 is drained.
       const sawDrained = yield* Deferred.make<ReadonlyArray<PoolSchema.BackendSnapshot>>()
@@ -241,8 +241,8 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       assert.isTrue(Option.exists(dead1, (res) => HostSchema.BackendStatsResult.guards.Unavailable(res)))
 
       const serialized = Formatter.format(statsMap)
-      assert.isFalse(String.includes(deadUrl.host)(serialized))
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(serialized))
+      assert.isFalse(String.includes(serialized, deadUrl.host))
+      assert.isFalse(String.includes(serialized, a.connection.baseUrl.host))
     }).pipe(Effect.scoped)
   )
 
@@ -352,7 +352,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       const healthText = yield* healthRes.text
       const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
       assert.deepStrictEqual(yield* decodeUnknownJson(healthText), { status: "ok", backends: 2 })
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(healthText))
+      assert.isFalse(String.includes(healthText, a.connection.baseUrl.host))
 
       // Unauthenticated GET /readyz -> 200 OK with ready: 2, total: 2 and Cache-Control: no-store
       const readyRes = yield* http.get(`${host.baseUrl.origin}/readyz`)
@@ -381,9 +381,9 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       assert.strictEqual(problem.status, 503)
       assert.strictEqual(problem.ready, 0)
       assert.strictEqual(problem.total, 2)
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(problemText))
-      assert.isFalse(String.includes(b.connection.baseUrl.host)(problemText))
-      assert.isFalse(String.includes(Redacted.value(FakeComfy.token))(problemText))
+      assert.isFalse(String.includes(problemText, a.connection.baseUrl.host))
+      assert.isFalse(String.includes(problemText, b.connection.baseUrl.host))
+      assert.isFalse(String.includes(problemText, Redacted.value(FakeComfy.token)))
     }).pipe(Effect.scoped)
   )
 

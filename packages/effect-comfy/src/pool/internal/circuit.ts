@@ -77,16 +77,16 @@ export const circuitKey = (id: BackendId, epoch = 0): string =>
 export const backendIdAndEpochFromCircuitKey = (
   key: string
 ): Option.Option<{ readonly id: BackendId; readonly epoch: number }> => {
-  if (!String.startsWith(CIRCUIT_PREFIX)(key)) {
+  if (!String.startsWith(key, CIRCUIT_PREFIX)) {
     return Option.none()
   }
-  const rest = String.slice(CIRCUIT_PREFIX.length)(key)
-  const at = String.indexOf("@")(rest)
+  const rest = String.slice(key, CIRCUIT_PREFIX.length)
+  const at = String.indexOf(rest, "@")
   if (Option.isNone(at)) {
     return Option.map(decodeBackendId(rest), (id) => ({ id, epoch: 0 }))
   }
-  const idPart = String.slice(0, at.value)(rest)
-  const epochPart = String.slice(at.value + 1)(rest)
+  const idPart = String.slice(rest, 0, at.value)
+  const epochPart = String.slice(rest, at.value + 1)
   if (!/^\d+$/.test(epochPart)) {
     return Option.none()
   }

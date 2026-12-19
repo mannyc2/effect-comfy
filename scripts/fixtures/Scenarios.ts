@@ -7,14 +7,14 @@
  * DynamicCombo input, `SaveImage` writes them, and `RegexReplace` raises on
  * a pattern that does not compile. The exchanges then ask every REST
  * endpoint the library uses, including the answers it must handle: missing
- * files, conflicts, rejected prompts and odd paths.
+ * files, conflicts, rejected prompts, refused queries and odd paths.
  */
-import { Array, Effect, String } from "effect"
+import { Array, Effect, Option, Schema, String } from "effect"
 import type { Transcript } from "../../packages/effect-comfy/test/recorded/Recording.ts"
 import { ends, type Exchanging, isAbout, type Messages, type Request, Session, type SessionError } from "./Session.ts"
 
 /** The prompt id of scenario prompt `n`, fixed so recordings compare. */
-export const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(12, "0")(`${n}`)}`
+export const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 
 /** Frames of `size` pixels, color-matched one by one to a reference, then saved. */
 export const colorPrompt = (options: {
@@ -136,7 +136,7 @@ export const scenarios = (workflow: unknown): ReadonlyArray<Scenario> => [
   {
     name: "interrupt",
     description:
-      "A slow prompt, and one queued behind it. Once the first reports progress: the queue is read, the pending one is deleted, the queue is read again, and the running one is interrupted.",
+      "A slow prompt, and one queued behind it. Once the first reports progress: the queue, the jobs and each of the two jobs are read, the pending one is deleted, the queue is read again, and the running one is interrupted.",
     prompts: { [promptId(4)]: slowPrompt, [promptId(5)]: pendingPrompt },
     run: (clientId, messages, exchange) =>
       Effect.gen(function* () {
@@ -144,6 +144,9 @@ export const scenarios = (workflow: unknown): ReadonlyArray<Scenario> => [
         yield* queue(exchange, clientId, promptId(5), pendingPrompt)
         yield* messages.until("progress of the slow prompt", isAbout("progress", promptId(4)))
         yield* exchange("queue while running", { method: "GET", url: "/queue" })
+        yield* exchange("jobs while running", { method: "GET", url: "/api/jobs" })
+        yield* exchange("the running job", { method: "GET", url: `/api/jobs/${promptId(4)}` })
+        yield* exchange("the pending job", { method: "GET", url: `/api/jobs/${promptId(5)}` })
         yield* exchange("delete the pending prompt", { method: "POST", url: "/queue", json: { delete: [promptId(5)] } })
         yield* exchange("queue after the delete", { method: "GET", url: "/queue" })
         yield* exchange("interrupt the running prompt", {
@@ -175,6 +178,82 @@ export const recordScenarios = Effect.fn("recordScenarios")(function* (workflow:
 })
 
 const segment = (path: string) => encodeURIComponent(path)
+
+// The id the editor gave the saved workflow, which ComfyUI files a job under
+// when the prompt carries the workflow.
+const decodeWorkflowId = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }))
+const workflowIdOf = (workflow: unknown) =>
+  Option.match(decodeWorkflowId(workflow), { onNone: () => "none", onSome: ({ id }) => id })
+
+/**
+ * `GET /api/jobs` and `/api/jobs/{id}`, once every scenario's prompt has
+ * ended: the success and cached prompts completed (both with the workflow),
+ * the failing one failed, the interrupted one cancelled, the deleted one
+ * gone. Each filter, sort and page once, and each query ComfyUI refuses.
+ */
+const jobExchanges = (workflow: unknown): ReadonlyArray<readonly [string, Request]> => [
+  ["jobs", { method: "GET", url: "/api/jobs" }],
+  ["jobs, two after the first", { method: "GET", url: "/api/jobs?limit=2&offset=1" }],
+  ["jobs, oldest first", { method: "GET", url: "/api/jobs?sort_order=asc" }],
+  ["failed and cancelled jobs", { method: "GET", url: "/api/jobs?status=failed,cancelled" }],
+  // The cached prompt ran nothing, so it took less time than the success prompt.
+  [
+    "completed jobs, shortest first",
+    { method: "GET", url: "/api/jobs?status=completed&sort_by=execution_duration&sort_order=asc" }
+  ],
+  ["jobs of the saved workflow", { method: "GET", url: `/api/jobs?workflow_id=${workflowIdOf(workflow)}` }],
+  ["jobs of an unknown workflow", { method: "GET", url: "/api/jobs?workflow_id=unknown" }],
+  ["jobs from a negative offset", { method: "GET", url: "/api/jobs?offset=-1&limit=1" }],
+  ["jobs sorted by an unknown key", { method: "GET", url: "/api/jobs?sort_by=name" }],
+  ["jobs in an unknown order", { method: "GET", url: "/api/jobs?sort_order=up" }],
+  ["jobs of an unknown status", { method: "GET", url: "/api/jobs?status=done" }],
+  ["jobs with a limit of zero", { method: "GET", url: "/api/jobs?limit=0" }],
+  ["jobs with a limit that is no number", { method: "GET", url: "/api/jobs?limit=ten" }],
+  ["jobs from an offset that is no number", { method: "GET", url: "/api/jobs?offset=x" }],
+  ["the success job", { method: "GET", url: `/api/jobs/${promptId(1)}` }],
+  ["the failed job", { method: "GET", url: `/api/jobs/${promptId(3)}` }],
+  ["the cancelled job", { method: "GET", url: `/api/jobs/${promptId(4)}` }],
+  ["the deleted job", { method: "GET", url: `/api/jobs/${promptId(5)}` }],
+  ["an unknown job", { method: "GET", url: `/api/jobs/${promptId(99)}` }]
+]
+
+// A mask for `fixture.png`, which the exchanges upload as an input first.
+const fixtureRef = '{"filename":"fixture.png","subfolder":"","type":"input"}'
+
+const uploadMask = (name: string, image: Uint8Array, fields: Readonly<Record<string, string>>): Request => ({
+  method: "POST",
+  url: "/upload/mask",
+  form: { image: { name, bytes: image }, type: "input", ...fields }
+})
+
+/**
+ * `POST /upload/mask`, after the image uploads: ComfyUI writes the original
+ * with the mask's alpha, names a second upload anew because what it stored
+ * differs from the mask, answers 200 and writes nothing when the original is
+ * not there, and raises when it cannot read `original_ref` or its type.
+ */
+const maskExchanges = (image: Uint8Array): ReadonlyArray<readonly [string, Request]> => [
+  ["upload a mask", uploadMask("fixture-mask.png", image, { subfolder: "clipspace", original_ref: fixtureRef })],
+  ["the mask", { method: "GET", url: "/view?filename=fixture-mask.png&type=input&subfolder=clipspace" }],
+  [
+    "the mask's alpha",
+    { method: "GET", url: "/view?filename=fixture-mask.png&type=input&subfolder=clipspace&channel=a" }
+  ],
+  [
+    "upload the mask again",
+    uploadMask("fixture-mask.png", image, { subfolder: "clipspace", original_ref: fixtureRef })
+  ],
+  [
+    "a mask whose original is not there",
+    uploadMask("orphan-mask.png", image, { original_ref: '{"filename":"missing.png","type":"input"}' })
+  ],
+  ["the mask whose original is not there", { method: "GET", url: "/view?filename=orphan-mask.png&type=input" }],
+  ["a mask without original_ref", uploadMask("bad-mask.png", image, {})],
+  [
+    "a mask whose original has an unknown type",
+    uploadMask("bad-mask.png", image, { original_ref: '{"filename":"fixture.png","type":"nowhere"}' })
+  ]
+]
 
 /**
  * Prompts `POST /prompt` rejects, one way each.
@@ -229,6 +308,7 @@ export const exchanges = (workflow: unknown, image: Uint8Array): ReadonlyArray<r
   ["history of the deleted prompt", { method: "GET", url: `/history/${promptId(5)}` }],
   ["history of an unknown prompt", { method: "GET", url: "/history/unknown" }],
   ["the latest history entry", { method: "GET", url: "/history?max_items=1" }],
+  ...jobExchanges(workflow),
   ["a missing image", { method: "GET", url: "/view?filename=missing.png&type=output&subfolder=" }],
   ["an image outside the output folder", { method: "GET", url: "/view?filename=..%2F..%2Fmain.py&type=output" }],
   ["an unknown folder type", { method: "GET", url: `/view?filename=${savedImage}&type=nowhere` }],
@@ -308,7 +388,14 @@ export const exchanges = (workflow: unknown, image: Uint8Array): ReadonlyArray<r
     }
   ],
   ["the uploaded image", { method: "GET", url: "/view?filename=fixture.png&type=input&subfolder=" }],
+  ["the uploaded image's colors", { method: "GET", url: "/view?filename=fixture.png&type=input&channel=rgb" }],
+  ["the uploaded image's alpha", { method: "GET", url: "/view?filename=fixture.png&type=input&channel=a" }],
+  [
+    "the uploaded image, for a channel ComfyUI does not know",
+    { method: "GET", url: "/view?filename=fixture.png&type=input&channel=alpha" }
+  ],
   ["LoadImage after the uploads", { method: "GET", url: "/object_info/LoadImage" }],
+  ...maskExchanges(image),
   ["delete an unknown prompt from the queue", { method: "POST", url: "/queue", json: { delete: ["unknown"] } }],
   ["clear the queue", { method: "POST", url: "/queue", json: { clear: true } }],
   ["interrupt a prompt that is not running", { method: "POST", url: "/interrupt", json: { prompt_id: "unknown" } }],

@@ -23,7 +23,7 @@ const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
 const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
 const show = (value: unknown) => {
   const text = Option.getOrElse(encodeJson(value), () => "?")
-  return text.length > 40 ? `${String.slice(0, 37)(text)}...` : text
+  return text.length > 40 ? `${String.slice(text, 0, 37)}...` : text
 }
 
 /** How the library's conversion of one template differs from the editor's. */

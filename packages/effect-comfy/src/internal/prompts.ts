@@ -66,9 +66,7 @@ import { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import {
   HistoryEntry,
-  type HistoryV2Entry,
   type JobDetail,
-  type JobOutputType,
   type JobSortBy,
   type JobsPage,
   type JobStatus,
@@ -92,7 +90,6 @@ import {
   ComfyHttp,
   decodeJson,
   errorByStatus,
-  isNotFound,
   isOutcomeUnknown,
   isTransient,
   pathPart,
@@ -134,10 +131,8 @@ export type FollowError = ComfyRequestError | PromptNotFound | RunFailed | RunIn
 export interface ListJobsOptions {
   readonly status?: ReadonlyArray<JobStatus> | undefined
   readonly workflowId?: string | undefined
-  readonly outputType?: JobOutputType | undefined
   readonly sortBy?: JobSortBy | undefined
   readonly sortOrder?: SortOrder | undefined
-  readonly after?: string | undefined
   readonly offset?: number | undefined
   readonly limit?: number | undefined
 }
@@ -151,11 +146,6 @@ export class Prompts extends Context.Service<
       readonly promptId?: PromptId | undefined
       readonly maxItems?: number | undefined
     }) => Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError>
-    readonly historyV2: (options: {
-      readonly promptId?: PromptId | undefined
-      readonly maxItems?: number | undefined
-      readonly offset?: number | undefined
-    }) => Effect.Effect<ReadonlyArray<HistoryV2Entry>, ComfyRequestError>
     readonly listJobs: (options: ListJobsOptions) => Effect.Effect<JobsPage, ComfyRequestError>
     readonly getJob: (jobId: PromptId) => Effect.Effect<JobDetail, PromptNotFound | ComfyRequestError>
     readonly queuePrompt: (queueing: Queueing) => Effect.Effect<Queued, ComfyRequestError | PromptValidationError>
@@ -658,34 +648,6 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       })
     )
 
-    const historyV2 = Effect.fnUntraced(function* ({
-      maxItems,
-      offset,
-      promptId
-    }: {
-      readonly promptId?: PromptId | undefined
-      readonly maxItems?: number | undefined
-      readonly offset?: number | undefined
-    }): Effect.fn.Return<ReadonlyArray<HistoryV2Entry>, ComfyRequestError> {
-      const keepTracebacks = yield* KeepTracebacks
-      if (promptId !== undefined) {
-        return yield* getJson(`/api/history_v2/${pathPart(promptId)}`, Wire.RawHistoryV2DetailResponse).pipe(
-          Effect.map((response) => Wire.toHistoryV2Detail(response, promptId, keepTracebacks)),
-          Effect.catchIf(
-            (error) => isNotFound(error),
-            () => Effect.succeed([])
-          )
-        )
-      }
-      return yield* Effect.map(
-        getJson("/api/history_v2", Wire.RawHistoryV2ListResponse, {
-          ...(maxItems === undefined ? {} : { max_items: maxItems }),
-          ...(offset === undefined ? {} : { offset })
-        }),
-        (response) => Wire.toHistoryV2List(response, keepTracebacks)
-      )
-    })
-
     const listJobs = Effect.fnUntraced(function* (
       options: ListJobsOptions
     ): Effect.fn.Return<JobsPage, ComfyRequestError> {
@@ -698,10 +660,8 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         getJson("/api/jobs", Wire.RawJobsListResponse, {
           ...(status === undefined ? {} : { status }),
           ...(options.workflowId === undefined ? {} : { workflow_id: options.workflowId }),
-          ...(options.outputType === undefined ? {} : { output_type: options.outputType }),
           ...(options.sortBy === undefined ? {} : { sort_by: options.sortBy }),
           ...(options.sortOrder === undefined ? {} : { sort_order: options.sortOrder }),
-          ...(options.after === undefined ? {} : { after: options.after }),
           ...(options.offset === undefined ? {} : { offset: options.offset }),
           ...(options.limit === undefined ? {} : { limit: options.limit })
         }),
@@ -730,7 +690,6 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
           }),
           (answer) => Wire.toHistory(answer)
         ),
-      historyV2,
       listJobs,
       getJob,
       queuePrompt,

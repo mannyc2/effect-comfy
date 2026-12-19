@@ -37,7 +37,7 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
         "abc-123",
         `{${promptId}}`,
         `urn:uuid:${promptId}`,
-        String.replaceAll("-", "")(promptId),
+        String.replaceAll(promptId, "-", ""),
         `${promptId}\n`
       ]
       assert.deepStrictEqual(

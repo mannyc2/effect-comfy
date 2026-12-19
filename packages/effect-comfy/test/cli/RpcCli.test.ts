@@ -71,7 +71,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       assert.strictEqual(error[Runtime.errorReported], false)
       const [line] = yield* TestConsole.errorLines
-      assert.isTrue(Predicate.isString(line) && String.includes("PromptValidationError")(line))
+      assert.isTrue(Predicate.isString(line) && String.includes(line, "PromptValidationError"))
     })
   )
 
@@ -154,8 +154,8 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
         Array.filter(yield* TestConsole.logLines, (line) => Predicate.isString(line)),
         "\n"
       )
-      assert.isTrue(String.includes("get-system-stats")(help))
-      assert.isFalse(String.includes("queue-prompt")(help))
+      assert.isTrue(String.includes(help, "get-system-stats"))
+      assert.isFalse(String.includes(help, "queue-prompt"))
     })
   )
 
@@ -169,7 +169,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       })
       yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"])
       const [line] = yield* TestConsole.logLines
-      assert.isTrue(Predicate.isString(line) && String.includes("RTX 4090")(line))
+      assert.isTrue(Predicate.isString(line) && String.includes(line, "RTX 4090"))
     }).pipe(Effect.scoped)
   )
 
@@ -179,7 +179,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       const error = yield* Command.runWith(cli, { version: "0.0.0" })(["get-system-stats"]).pipe(Effect.flip)
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const [line] = yield* TestConsole.errorLines
-      assert.isTrue(Predicate.isString(line) && String.includes('"Unauthorized"')(line))
+      assert.isTrue(Predicate.isString(line) && String.includes(line, '"Unauthorized"'))
     }).pipe(Effect.scoped)
   )
 })

@@ -54,8 +54,8 @@ const ObjectPart = Schema.Struct({
 })
 const decodeObjectPart = Schema.decodeUnknownOption(ObjectPart)
 
-const segments = (path: string): ReadonlyArray<string> => String.split("/")(path)
-const isParameter = (segment: string) => String.startsWith("{")(segment)
+const segments = (path: string): ReadonlyArray<string> => String.split(path, "/")
+const isParameter = (segment: string) => String.startsWith(segment, "{")
 
 // Fewer `{parameter}` segments first, so `/api/jobs/cancel` wins over
 // `/api/jobs/{job_id}`.
@@ -68,7 +68,7 @@ const byParameters = Order.mapInput(Order.Number, (path: string) =>
  * `/api/x`, and the spec lists `/api/x`.
  */
 const route = (spec: { readonly paths: OpenApi["paths"] }, path: string): Option.Option<string> => {
-  const wanted = segments(String.startsWith("/api/")(path) ? path : `/api${path}`)
+  const wanted = segments(String.startsWith(path, "/api/") ? path : `/api${path}`)
   const matches = (template: ReadonlyArray<string>) =>
     template.length === wanted.length &&
     Array.every(Array.zip(template, wanted), ([part, got]) => part === got || (isParameter(part) && got !== ""))
@@ -150,7 +150,7 @@ const failure = (error: unknown) => (Predicate.isError(error) ? error.message : 
 const toDraft = (spec: OpenApi) =>
   Effect.try({
     try: (): Draft => {
-      const convert = String.startsWith("3.0")(spec.openapi)
+      const convert = String.startsWith(spec.openapi, "3.0")
         ? (schema: JsonSchema.JsonSchema) => JsonSchema.fromSchemaOpenApi3_0(schema).schema
         : (schema: JsonSchema.JsonSchema) => JsonSchema.fromSchemaOpenApi3_1(schema).schema
       const definitions = Record.map(spec.components.schemas, (schema) => convert(schema))
@@ -200,7 +200,7 @@ const jsonSchemaOf = (content: Operation["responses"][string]["content"]): Optio
 /** How one exchange disagrees with the spec, a line each. */
 const disagreements = Effect.fnUntraced(function* (spec: Draft, exchange: Recording.Exchange) {
   const { method } = exchange.request
-  const path = Array.headNonEmpty(String.split("?")(exchange.request.url))
+  const path = Array.headNonEmpty(String.split(exchange.request.url, "?"))
   const found = route(spec, path)
   if (Option.isNone(found)) {
     return [`${method} ${path}: no such route in the spec`]

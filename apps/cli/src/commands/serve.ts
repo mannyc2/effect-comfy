@@ -216,7 +216,7 @@ export const serve = <E, EN, RN>(options: {
       const isMulti = hasCliBackends || Option.isSome(config) || Option.isSome(envBackends)
       const announce = Layer.effectDiscard(
         HttpServer.addressFormattedWith((address) =>
-          Console.error(`comfy serve: RPC at ${String.replace(/^http/, "ws")(address)}/rpc`)
+          Console.error(`comfy serve: RPC at ${String.replace(address, /^http/, "ws")}/rpc`)
         )
       )
 

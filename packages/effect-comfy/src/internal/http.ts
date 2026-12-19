@@ -57,7 +57,7 @@ const errorBody = Effect.fnUntraced(function* (response: HttpClientResponse.Http
   if (text === undefined || !(yield* KeepErrorBodies)) {
     return undefined
   }
-  return String.toWellFormed(String.slice(0, maxErrorBody)(text))
+  return String.toWellFormed(String.slice(text, 0, maxErrorBody))
 })
 
 /** ComfyUI answered with `status`, but the body could not be read. */

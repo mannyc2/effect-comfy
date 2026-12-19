@@ -40,7 +40,7 @@ const procedures = ["GetSystemStats", "ListModels", "GetQueue", "Interrupt"] as 
 export const templates = (paths: ReadonlyArray<string>) =>
   Effect.forEach(paths, (path) =>
     Effect.map(Schema.decodeEffect(ComfySchema.WorkflowPath)(path), (workflowPath): TemplateTools.TemplateTool => ({
-      name: RpcMcp.toolName(String.replace(/\.json$/, "")(Array.lastNonEmpty(String.split(path, "/")))),
+      name: RpcMcp.toolName(String.replace(Array.lastNonEmpty(String.split(path, "/")), /\.json$/, "")),
       source: ComfySchema.TemplateSource.cases.Saved.make({ path: workflowPath })
       // Without `settings`, a tool takes every input it can set, named
       // `<node title>.<input>`. To choose the inputs and describe them for

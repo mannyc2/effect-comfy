@@ -60,7 +60,11 @@ const progress = ComfySchema.RunEvent.match({
   Cached: ({ nodes }) => `reused ${nodes.length} cached node(s)`,
   Executing: ({ node }) => `running node ${node}`,
   Progress: ({ value, max }) => `  ${value}/${max}`,
-  ProgressState: ({ nodes }) => `  ${Record.keys(nodes).length} node(s) in progress`,
+  // ComfyUI reports every node that has started: running, finished or failed.
+  ProgressState: ({ nodes }) => {
+    const started = Record.values(nodes)
+    return `  ${Array.countBy(started, (node) => node.state === "finished")} of ${started.length} started node(s) finished`
+  },
   Preview: () => "preview",
   Executed: ({ node }) => `node ${node} finished`,
   Succeeded: () => "done"

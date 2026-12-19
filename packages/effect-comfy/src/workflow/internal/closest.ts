@@ -62,7 +62,7 @@ const scoreOf = (given: string, candidate: string, limit: number): Option.Option
   // No text is the end of every text, so it is after no separator.
   if (
     String.isNonEmpty(given) &&
-    Array.some(separators, (separator) => String.endsWith(`${separator}${given}`)(candidate))
+    Array.some(separators, (separator) => String.endsWith(candidate, `${separator}${given}`))
   ) {
     return Option.some(1)
   }
@@ -72,7 +72,7 @@ const scoreOf = (given: string, candidate: string, limit: number): Option.Option
       return Option.some(1 + distance)
     }
   }
-  return given.length >= MIN_CONTAINED && String.includes(given)(candidate) ? Option.some(limit + 2) : Option.none()
+  return given.length >= MIN_CONTAINED && String.includes(candidate, given) ? Option.some(limit + 2) : Option.none()
 }
 
 /**

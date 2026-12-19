@@ -71,7 +71,7 @@ const keepsName = (name: string): boolean =>
 
 // The name Module.declare is asked for: it keeps an invisible character that
 // may stand in an identifier, so each becomes `_`, as other characters do.
-const declaredName = (name: string): string => String.replaceAll(invisible, "_")(name)
+const declaredName = (name: string): string => String.replaceAll(name, invisible, "_")
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.
@@ -299,7 +299,7 @@ const fingerprint = (text: string): number => {
   return (hash & 0xbfffffff) | ((hash >>> 1) & 0x40000000)
 }
 
-const hashOf = (text: string): string => String.padStart(8, "0")((fingerprint(text) >>> 0).toString(16))
+const hashOf = (text: string): string => String.padStart((fingerprint(text) >>> 0).toString(16), 8, "0")
 
 const byName = Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 
@@ -326,9 +326,9 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
  * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
  * const generated = NodeCodegen.generate(specs, { comfyui: "0.46.0" })
  *
- * String.includes('export const KSampler = Graph.node("KSampler", {')(generated.source) // => true
- * String.includes("steps: Graph.int({ default: 20, min: 1, max: 10000 })")(generated.source) // => true
- * String.includes("sd_xl_base_1.0.safetensors")(generated.source) // => false
+ * String.includes(generated.source, 'export const KSampler = Graph.node("KSampler", {') // => true
+ * String.includes(generated.source, "steps: Graph.int({ default: 20, min: 1, max: 10000 })") // => true
+ * String.includes(generated.source, "sd_xl_base_1.0.safetensors") // => false
  * Record.has(generated.hashes, "KSampler") // => true
  * ```
  *
@@ -422,8 +422,8 @@ const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Str
 // `"`, so it comes back as written, less any `\'`.
 const doubleQuoted = (quoted: string): string =>
   `"${Array.join(
-    Array.map(Array.fromIterable(String.matchAll(/\\[\s\S]|[^\\]+/gu)(String.slice(1, -1)(quoted))), ([part]) =>
-      part === "\\'" ? "'" : String.startsWith("\\")(part) ? part : String.replaceAll('"', '\\"')(part)
+    Array.map(Array.fromIterable(String.matchAll(String.slice(quoted, 1, -1), /\\[\s\S]|[^\\]+/gu)), ([part]) =>
+      part === "\\'" ? "'" : String.startsWith(part, "\\") ? part : String.replaceAll(part, '"', '\\"')
     ),
     ""
   )}"`
@@ -432,7 +432,7 @@ const doubleQuoted = (quoted: string): string =>
 // a quoted key JSON cannot read (`\x41`, `\u{1F600}`), since its text is then
 // unknown.
 const keyText = (written: string): Option.Option<string> =>
-  String.startsWith('"')(written) || String.startsWith("'")(written)
+  String.startsWith(written, '"') || String.startsWith(written, "'")
     ? decodeQuoted(doubleQuoted(written))
     : Option.some(written)
 
@@ -463,15 +463,15 @@ const keyText = (written: string): Option.Option<string> =>
  * @category checking
  */
 export const recordedHashes = (source: string): Option.Option<Record<string, string>> => {
-  const declarations = Array.fromIterable(String.matchAll(declaration)(source))
+  const declarations = Array.fromIterable(String.matchAll(source, declaration))
   // Two are no module `generate` wrote (one cannot declare a name twice), and
   // either could be the one meant.
   return (declarations.length === 1 ? Array.head(declarations) : Option.none()).pipe(
     Option.flatMap(([, body]) => Option.fromUndefinedOr(body)),
     Option.flatMap((body) =>
       Option.all(
-        Array.map(Array.fromIterable(String.matchAll(hashEntry)(body)), ([, written = "", quotedHash = ""]) =>
-          Option.map(keyText(written), (key) => Tuple.make(key, String.slice(1, -1)(quotedHash)))
+        Array.map(Array.fromIterable(String.matchAll(body, hashEntry)), ([, written = "", quotedHash = ""]) =>
+          Option.map(keyText(written), (key) => Tuple.make(key, String.slice(quotedHash, 1, -1)))
         )
       )
     ),
@@ -597,7 +597,7 @@ export const isUpToDate = (changes: Drift): boolean =>
   !Array.isReadonlyArrayNonEmpty(changes.added) &&
   !Array.isReadonlyArrayNonEmpty(changes.removed)
 
-const within = (module: string, name: string) => module === name || String.startsWith(`${name}.`)(module)
+const within = (module: string, name: string) => module === name || String.startsWith(module, `${name}.`)
 
 /**
  * Keeps the classes of the named Python modules: a module matches its name,

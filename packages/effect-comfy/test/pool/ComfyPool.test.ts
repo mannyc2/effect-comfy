@@ -464,22 +464,31 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
+  // ComfyUI opens the original and the mask with Pillow, so both must be real images of the same size.
   it.effect("uploads a mask where its original is, asking the backends when the pool has no record", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
       const { directory, gpu1Url, pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], seen))
       // Uploaded to gpu-1 past the pool, so the pool has no record of it.
       const direct = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu1Url })), ComfyClient.ComfyClient)
-      const original = yield* direct("UploadImage", { image: photo, filename: "photo.png" })
+      const original = yield* direct("UploadImage", { image: FakeComfy.imageBytes, filename: "photo.png" })
 
-      const mask = yield* pool("UploadMask", { image: photo, filename: "mask.png", originalRef: original })
+      const mask = yield* pool("UploadMask", {
+        image: FakeComfy.imageBytes,
+        filename: "mask.png",
+        originalRef: original
+      })
       assert.deepStrictEqual(yield* directory.locateArtifact(mask), Option.some(gpu1))
       assert.lengthOf(routed(seen, "UploadMask"), 0)
 
       // ComfyUI would store nothing and answer 200 on a backend without the
       // original; the pool answers as `/view` does.
       const missing = yield* Effect.flip(
-        pool("UploadMask", { image: photo, filename: "mask.png", originalRef: { ...original, filename: "gone.png" } })
+        pool("UploadMask", {
+          image: FakeComfy.imageBytes,
+          filename: "mask.png",
+          originalRef: { ...original, filename: "gone.png" }
+        })
       )
       assert.instanceOf(missing, ComfyError.ComfyRequestError)
       assert.strictEqual(missing.status, 404)
@@ -526,6 +535,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
+  // ComfyUI opens the original and the mask with Pillow, so both must be real images of the same size.
   it.effect("stops asking the backends for a mask's original once one has it", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
@@ -538,9 +548,13 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         { backend: "gpu1", path: "/view", answer: () => Effect.never }
       )
       const direct = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu0Url })), ComfyClient.ComfyClient)
-      const original = yield* direct("UploadImage", { image: photo, filename: "photo.png" })
+      const original = yield* direct("UploadImage", { image: FakeComfy.imageBytes, filename: "photo.png" })
 
-      const mask = yield* pool("UploadMask", { image: photo, filename: "mask.png", originalRef: original })
+      const mask = yield* pool("UploadMask", {
+        image: FakeComfy.imageBytes,
+        filename: "mask.png",
+        originalRef: original
+      })
       assert.deepStrictEqual(yield* directory.locateArtifact(mask), Option.some(gpu0))
     }).pipe(Effect.scoped)
   )

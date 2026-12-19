@@ -14,6 +14,7 @@ import {
   Option,
   Redacted,
   Ref,
+  Schema,
   Stream,
   String
 } from "effect"
@@ -82,6 +83,10 @@ const startMultiHost = (
     const pinnedRpcUrl = (backend: string) => `ws://${baseUrl.host}/backends/${backend}/rpc`
     return { baseUrl, rpcUrl, pinnedRpcUrl, backends }
   })
+
+// The id of a test's prompt `n`.
+const idOf = (n: number) => ComfySchema.NewPromptId.make(`00000000-0000-4000-8000-00000000000${n}`)
+const idsOf = (...numbers: ReadonlyArray<number>) => Array.map(numbers, (n) => idOf(n))
 
 const makeClusterClient = (url: string, options?: Partial<ComfyClient.RemoteOptions>) =>
   Layer.build(ClusterClient.layerRemote({ url, token: FakeComfy.token, ...options })).pipe(
@@ -695,8 +700,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
       const rpcErr = yield* Effect.flip(cluster("GetSystemStats", undefined))
       for (const text of [rpcErr.message, Formatter.format(rpcErr), Cause.pretty(Cause.fail(rpcErr))]) {
-        assert.isFalse(String.includes(refusedAddress)(text), text)
-        assert.isFalse(String.includes(Redacted.value(FakeComfy.token))(text), text)
+        assert.isFalse(String.includes(text, refusedAddress), text)
+        assert.isFalse(String.includes(text, Redacted.value(FakeComfy.token)), text)
       }
 
       const http = yield* HttpClient.HttpClient
@@ -707,8 +712,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       )
       assert.strictEqual(imgRes.status, 502)
       const body = yield* imgRes.text
-      assert.isFalse(String.includes(refusedAddress)(body), body)
-      assert.isFalse(String.includes(Redacted.value(FakeComfy.token))(body), body)
+      assert.isFalse(String.includes(body, refusedAddress), body)
+      assert.isFalse(String.includes(body, Redacted.value(FakeComfy.token)), body)
     }).pipe(Effect.scoped)
   )
 
@@ -954,7 +959,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const switchableHttp = Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
-            MutableRef.get(cutGpu0) && String.includes(b0.connection.baseUrl.host)(request.url)
+            MutableRef.get(cutGpu0) && String.includes(request.url, b0.connection.baseUrl.host)
               ? Effect.fail(
                   new HttpClientError.HttpClientError({
                     reason: new HttpClientError.TransportError({ request, description: "gpu-0 offline" })
@@ -1098,8 +1103,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           HttpClient.HttpClient,
           HttpClient.make((request) =>
             Effect.gen(function* () {
-              const isGpu0 = String.includes(b0.connection.baseUrl.host)(request.url)
-              const isGpu0Prompt = isGpu0 && String.includes("/prompt")(request.url)
+              const isGpu0 = String.includes(request.url, b0.connection.baseUrl.host)
+              const isGpu0Prompt = isGpu0 && String.includes(request.url, "/prompt")
               if (MutableRef.get(cutGpu0) && isGpu0) {
                 return yield* new HttpClientError.HttpClientError({
                   reason: new HttpClientError.TransportError({ request, description: "gpu-0 disconnected" })
@@ -1458,7 +1463,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
   )
 
   it.effect(
-    "routes UploadMask by artifact affinity, merges SearchNodes/GetHistoryV2/ListJobs, and requires x-comfy-backend for cross-backend job pagination",
+    "routes UploadMask by artifact affinity, merges SearchNodes/ListJobs, and requires x-comfy-backend for cross-backend job pagination",
     () =>
       Effect.gen(function* () {
         const b0 = yield* makeFakeBackend
@@ -1482,8 +1487,11 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           subfolder: "masks"
         })
         assert.strictEqual(mask.filename, "portrait-mask.png")
+        // gpu-1 wrote the mask: the original anew, with the mask's alpha.
         const downloadedMask = yield* cluster("GetImage", mask).pipe(PoolRouting.withBackend("gpu-1"))
-        assert.isTrue(Bytes.Equivalence(downloadedMask, FakeComfy.imageBytes))
+        assert.isFalse(Bytes.Equivalence(downloadedMask, FakeComfy.imageBytes))
+        const onGpu0 = yield* Effect.flip(cluster("GetImage", mask).pipe(PoolRouting.withBackend("gpu-0")))
+        assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(onGpu0) && onGpu0.status === 404)
 
         // Run one prompt on each backend
         const id0 = yield* ComfySchema.randomPromptId
@@ -1502,24 +1510,21 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(job1.id, id1)
         assert.strictEqual(job0.status, "completed")
 
-        // GetHistoryV2 merges across backends and supports single promptId lookup
-        const h2All = yield* cluster("GetHistoryV2", {})
-        assert.strictEqual(h2All.length, 2)
-        const h2Single = yield* cluster("GetHistoryV2", { promptId: id1 })
-        assert.strictEqual(h2Single.length, 1)
-        assert.strictEqual(h2Single[0]?.promptId, id1)
-
-        // ListJobs merges across backends, but rejects cursor / offset > 0 across >1 backends without x-comfy-backend
+        // ListJobs merges across backends, newest first, but rejects offset > 0 across >1 backends without x-comfy-backend
         const mergedJobs = yield* cluster("ListJobs", {})
-        assert.strictEqual(mergedJobs.jobs.length, 2)
-        assert.strictEqual(mergedJobs.pagination.total, 2)
+        assert.sameMembers(
+          Array.map(mergedJobs.jobs, (job) => job.id),
+          [id0, id1]
+        )
+        assert.deepStrictEqual(mergedJobs.pagination, { offset: 0, total: 2, hasMore: false })
+        const firstJob = yield* cluster("ListJobs", { limit: 1 })
+        assert.strictEqual(firstJob.jobs.length, 1)
+        assert.deepStrictEqual(firstJob.pagination, { offset: 0, limit: 1, total: 2, hasMore: true })
 
-        const cursorErr = yield* Effect.flip(cluster("ListJobs", { after: "opaque" }))
-        assert.instanceOf(cursorErr, PoolError.BackendRequired)
         const offsetErr = yield* Effect.flip(cluster("ListJobs", { offset: 1 }))
         assert.instanceOf(offsetErr, PoolError.BackendRequired)
 
-        // Targeting a specific backend allows offset/cursor pagination cleanly
+        // Targeting a specific backend allows offset pagination
         const pinnedJobs = yield* cluster("ListJobs", { offset: 0, limit: 1 }).pipe(PoolRouting.withBackend("gpu-0"))
         assert.strictEqual(pinnedJobs.jobs.length, 1)
         assert.strictEqual(pinnedJobs.jobs[0]?.id, id0)
@@ -1529,5 +1534,54 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.isTrue(search.total >= 1)
         assert.isTrue(Array.some(search.nodes, (node) => node.name === "SaveImage"))
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("orders the jobs of every backend as ComfyUI orders one backend's", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const host = yield* startMultiHost({
+        "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+        "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+      })
+      const cluster = yield* makeClusterClient(host.rpcUrl)
+      // Each fake dates its prompts a second apart from the same start, so
+      // the third prompt on gpu-1 is the newest. The ids run against the
+      // order the prompts are queued in, so the order by id, which breaks
+      // ties, is never the order by time.
+      const queued: ReadonlyArray<readonly [backend: string, id: number]> = [
+        ["gpu-0", 5],
+        ["gpu-1", 4],
+        ["gpu-0", 3],
+        ["gpu-1", 2],
+        ["gpu-1", 1]
+      ]
+      yield* Effect.forEach(
+        queued,
+        ([backend, n]) =>
+          ComfySchema.outputsOf(
+            cluster("Run", { workflow: workflow("KSampler"), promptId: idOf(n) }).pipe(PoolRouting.withBackend(backend))
+          ),
+        { discard: true }
+      )
+      const listed = (payload: {
+        readonly sortBy?: ComfySchema.JobSortBy
+        readonly sortOrder?: ComfySchema.SortOrder
+        readonly limit?: number
+      }) => Effect.map(cluster("ListJobs", payload), (page) => Array.map(page.jobs, (job) => job.id))
+
+      // Newest first: gpu-1's last prompt, then each second's two, the
+      // higher id first.
+      assert.deepStrictEqual(yield* listed({}), idsOf(1, 3, 2, 5, 4))
+      assert.deepStrictEqual(yield* listed({ limit: 1 }), idsOf(1))
+      assert.deepStrictEqual(yield* listed({ sortOrder: "asc" }), idsOf(4, 5, 2, 3, 1))
+      assert.deepStrictEqual(yield* listed({ sortOrder: "asc", limit: 2 }), idsOf(4, 5))
+      // The fake's prompts all take no time, so by duration only the ids decide.
+      assert.deepStrictEqual(yield* listed({ sortBy: "execution_duration" }), idsOf(5, 4, 3, 2, 1))
+      assert.deepStrictEqual(
+        yield* listed({ sortBy: "execution_duration", sortOrder: "asc", limit: 3 }),
+        idsOf(1, 2, 3)
+      )
+    }).pipe(Effect.scoped)
   )
 })

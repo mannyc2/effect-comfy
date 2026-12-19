@@ -73,7 +73,7 @@ export const randomPromptId: Effect.Effect<PromptId> = Effect.flatMap(secureRand
 // makes the mistake ours and typed.
 const isRelativePath = Schema.makeFilter<string>(
   (path) =>
-    (!String.includes("\\")(path) &&
+    (!String.includes(path, "\\") &&
       Array.every(String.split(path, "/"), (part) => part !== "" && part !== "." && part !== "..")) ||
     "a relative path such as portraits/fox.json, without empty, . or .. parts"
 )
@@ -82,7 +82,7 @@ const isRelativePath = Schema.makeFilter<string>(
 // own files, such as its bookmarks in `.index.json`, hidden in the same folder.
 const isWorkflowFile = Schema.makeFilter<string>(
   (path) =>
-    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), (part) => String.startsWith(".")(part))) ||
+    (String.endsWith(path, ".json") && !Array.some(String.split(path, "/"), (part) => String.startsWith(part, "."))) ||
     "a .json file, with no part starting with ."
 )
 
@@ -200,15 +200,20 @@ export const ImageRef = Schema.Struct({
 export type ImageRef = typeof ImageRef.Type
 
 /**
- * Image channel extraction mode accepted by ComfyUI's `GET /view?channel=`.
+ * What ComfyUI's `GET /view?channel=` makes of an image, which it writes anew
+ * as a PNG:
  *
- * - `"rgb"`: opaque RGB channels (alpha stripped).
- * - `"a"` / `"alpha"`: alpha channel as a grayscale image.
+ * - `"rgb"`: its colors, without alpha.
+ * - `"a"`: its alpha, on black. Only an RGBA image has alpha to ComfyUI; any
+ *   other comes out opaque.
+ *
+ * Left out, ComfyUI serves the file as it is. ComfyUI answers 500 for a file
+ * Pillow cannot read as an image.
  *
  * @since 0.0.3
  * @category models
  */
-export const ImageChannel = Schema.Literals(["rgb", "a", "alpha"])
+export const ImageChannel = Schema.Literals(["rgb", "a"])
 
 /**
  * @since 0.0.3
@@ -217,29 +222,27 @@ export const ImageChannel = Schema.Literals(["rgb", "a", "alpha"])
 export type ImageChannel = typeof ImageChannel.Type
 
 /**
- * Maximum thumbnail dimension in pixels accepted by ComfyUI's `GET /view?res=`
- * (64 to 1024 inclusive).
- *
- * @since 0.0.3
- * @category models
- */
-export const ImageResolution = Schema.Int.check(Schema.isBetween({ minimum: 64, maximum: 1024 }))
-
-/**
- * @since 0.0.3
- * @category models
- */
-export type ImageResolution = typeof ImageResolution.Type
-
-/**
  * What a node shows in the UI after it runs, as ComfyUI reports it: each key
- * (`images`, `text`, `audio`, ...) maps to a list. An image entry is an
- * `ImageRef`.
+ * (`images`, `text`, `audio`, ...) maps to a list, and a file entry in one is
+ * an `ImageRef`. ComfyUI makes a list of each value a node returns, but a
+ * custom node can send its own `executed` message, and ComfyUI's `/api/jobs`
+ * passes on what it holds, so a value may be anything JSON holds: read one
+ * with `Array.isArray` first. `imagesOf` and `filesOf` read only lists.
  *
  * @since 0.0.0
  * @category models
  */
-export const NodeOutput = Schema.Record(Schema.String, Schema.Array(Schema.Unknown))
+export const NodeOutput = Schema.Record(
+  Schema.String,
+  Schema.Union([
+    Schema.Array(Schema.Unknown),
+    Schema.String,
+    Schema.Finite,
+    Schema.Boolean,
+    Schema.Null,
+    Schema.Record(Schema.String, Schema.Unknown)
+  ])
+)
 
 /**
  * @since 0.0.0
@@ -263,6 +266,10 @@ export type Outputs = typeof Outputs.Type
 
 const decodeImage = Schema.decodeUnknownOption(ImageRef)
 
+// The `ImageRef`s in one value of a node's output, when it is a list.
+const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> =>
+  Array.isArray(value) ? Array.getSomes(Array.map(value, (entry) => decodeImage(entry))) : []
+
 /**
  * Every image in a prompt's outputs, in node order: the `images` entries
  * that are `ImageRef`s. Fetch one with `GetImage`.
@@ -284,9 +291,7 @@ const decodeImage = Schema.decodeUnknownOption(ImageRef)
  * @category utils
  */
 export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) =>
-    Array.getSomes(Array.map(output["images"] ?? [], (image) => decodeImage(image)))
-  )
+  Array.flatMap(Record.values(outputs), (output) => refsIn(output["images"]))
 
 /**
  * Every file in a prompt's outputs, in node order: the entries of any kind
@@ -314,9 +319,7 @@ export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
  * @category utils
  */
 export const filesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) =>
-    Array.flatMap(Record.values(output), (entries) => Array.getSomes(Array.map(entries, (entry) => decodeImage(entry))))
-  )
+  Array.flatMap(Record.values(outputs), (output) => Array.flatMap(Record.values(output), (value) => refsIn(value)))
 
 /**
  * One prompt in the queue: its id, and the number that orders it.
@@ -420,7 +423,8 @@ export const HistoryEntry = Schema.TaggedUnion({
 export type HistoryEntry = typeof HistoryEntry.Type
 
 /**
- * Status of a ComfyUI job reported by `GET /api/jobs` and `GET /api/jobs/{job_id}`.
+ * Status of a ComfyUI job reported by `GET /api/jobs` and `GET /api/jobs/{job_id}`:
+ * queued, running, or how it ended. An interrupted prompt is `cancelled`.
  *
  * @since 0.0.3
  * @category models
@@ -434,26 +438,14 @@ export const JobStatus = Schema.Literals(["pending", "in_progress", "completed",
 export type JobStatus = typeof JobStatus.Type
 
 /**
- * Output media category filter accepted by `GET /api/jobs?output_type=`.
+ * Sort field accepted by `GET /api/jobs?sort_by=`. ComfyUI sorts a job without
+ * a creation time as created at 0, and one that has not both started and
+ * ended as taking 0.
  *
  * @since 0.0.3
  * @category models
  */
-export const JobOutputType = Schema.Literals(["image", "video", "audio", "3d"])
-
-/**
- * @since 0.0.3
- * @category models
- */
-export type JobOutputType = typeof JobOutputType.Type
-
-/**
- * Sort field accepted by `GET /api/jobs?sort_by=`.
- *
- * @since 0.0.3
- * @category models
- */
-export const JobSortBy = Schema.Literals(["create_time", "execution_time"])
+export const JobSortBy = Schema.Literals(["created_at", "execution_duration"])
 
 /**
  * @since 0.0.3
@@ -476,7 +468,7 @@ export const SortOrder = Schema.Literals(["asc", "desc"])
 export type SortOrder = typeof SortOrder.Type
 
 /**
- * Structured execution failure reported on a failed ComfyUI job. Through a
+ * Why a job failed: the `execution_error` ComfyUI recorded for it. Through a
  * `ComfyHost` or `MultiHost`, `traceback` is omitted so server paths stay off
  * the wire.
  *
@@ -498,7 +490,12 @@ export const JobError = Schema.Struct({
 export type JobError = typeof JobError.Type
 
 /**
- * Lightweight job summary returned by `GET /api/jobs`.
+ * One job from `GET /api/jobs`. `priority` is the prompt's queue `number`.
+ * `createTime` and the execution times are milliseconds since 1970;
+ * `createTime` is set on every prompt queued through `POST /prompt`, and the
+ * execution times once the prompt has run. A job still queued or running has
+ * no outputs yet; `previewOutput` is the output ComfyUI's editor shows for it,
+ * with the node it came from (`nodeId`) and its kind (`mediaType`).
  *
  * @since 0.0.3
  * @category models
@@ -506,7 +503,8 @@ export type JobError = typeof JobError.Type
 export const JobEntry = Schema.Struct({
   id: PromptId,
   status: JobStatus,
-  createTime: Schema.Finite,
+  priority: Schema.optional(Schema.Finite),
+  createTime: Schema.optional(Schema.Finite),
   executionStartTime: Schema.optional(Schema.Finite),
   executionEndTime: Schema.optional(Schema.Finite),
   workflowId: Schema.optional(Schema.String),
@@ -523,17 +521,18 @@ export const JobEntry = Schema.Struct({
 export type JobEntry = typeof JobEntry.Type
 
 /**
- * Pagination metadata returned by `GET /api/jobs`.
+ * Where a page of `GET /api/jobs` sits among all the jobs that match:
+ * `offset` jobs were skipped, `limit` is the most asked for (absent when none
+ * was), and `hasMore` says whether jobs follow this page.
  *
  * @since 0.0.3
  * @category models
  */
 export const JobsPagination = Schema.Struct({
   offset: Schema.Int,
-  limit: Schema.Int,
+  limit: Schema.optional(Schema.Int),
   total: Schema.Int,
-  hasMore: Schema.Boolean,
-  nextCursor: Schema.optional(Schema.String)
+  hasMore: Schema.Boolean
 })
 
 /**
@@ -543,7 +542,7 @@ export const JobsPagination = Schema.Struct({
 export type JobsPagination = typeof JobsPagination.Type
 
 /**
- * Paginated response from `GET /api/jobs`.
+ * A page of jobs from `GET /api/jobs`.
  *
  * @since 0.0.3
  * @category models
@@ -560,22 +559,19 @@ export const JobsPage = Schema.Struct({
 export type JobsPage = typeof JobsPage.Type
 
 /**
- * Full job detail returned by `GET /api/jobs/{job_id}`, including outputs,
- * execution metadata, and the submitted workflow when available.
+ * One job from `GET /api/jobs/{job_id}`. A finished job adds its outputs, the
+ * history's `status` (`executionStatus`) and `meta` (`executionMeta`), and
+ * what was queued (`workflow`: the API format `prompt` and its `extra_data`).
  *
  * @since 0.0.3
  * @category models
  */
 export const JobDetail = Schema.Struct({
   ...JobEntry.fields,
-  updateTime: Schema.optional(Schema.Finite),
   outputs: Schema.optional(Outputs),
   executionMeta: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   executionStatus: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  workflow: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  workflowVersionId: Schema.optional(Schema.String),
-  userId: Schema.optional(Schema.String),
-  workspaceId: Schema.optional(Schema.String)
+  workflow: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
 })
 
 /**
@@ -583,32 +579,6 @@ export const JobDetail = Schema.Struct({
  * @category models
  */
 export type JobDetail = typeof JobDetail.Type
-
-/**
- * An execution history record returned by `GET /api/history_v2` or
- * `GET /api/history_v2/{prompt_id}`.
- *
- * @since 0.0.3
- * @category models
- */
-export const HistoryV2Entry = Schema.Struct({
-  promptId: PromptId,
-  priority: Schema.optional(Schema.Finite),
-  createTime: Schema.optional(Schema.Finite),
-  workflowId: Schema.optional(Schema.String),
-  outputs: Outputs,
-  status: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  meta: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  prompt: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  outputsToExecute: Schema.optional(Schema.Array(Schema.String))
-})
-
-/**
- * @since 0.0.3
- * @category models
- */
-export type HistoryV2Entry = typeof HistoryV2Entry.Type
 
 /**
  * Compact summary of one ComfyUI node class returned by `SearchNodes`.
@@ -665,8 +635,9 @@ export const NodeExecutionState = Schema.Literals(["pending", "running", "finish
 export type NodeExecutionState = typeof NodeExecutionState.Type
 
 /**
- * Per-node progress reported in a `progress_state` WebSocket message, including
- * optional subgraph parent/display/real node ids.
+ * One node's progress in a `progress_state` WebSocket message, with its
+ * subgraph parent, display and real node ids when ComfyUI has them. A message
+ * lists every node of the prompt that has started, finished ones included.
  *
  * @since 0.0.3
  * @category models
@@ -698,8 +669,9 @@ export type NodeProgress = typeof NodeProgress.Type
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
  * - `Progress`: a node's progress bar, `value` of `max`.
- * - `ProgressState`: structured per-node execution state and progress across
- *   all active/finished nodes (including subgraph node relationships).
+ * - `ProgressState`: the state and progress of every node that has started
+ *   (running, finished or failed; ComfyUI leaves out those still pending),
+ *   with their subgraph relationships.
  * - `Preview`: a live preview image (only when asked for).
  * - `Executed`: this node produced UI output.
  * - `Succeeded`: the prompt finished; `outputs` is every node's UI output.

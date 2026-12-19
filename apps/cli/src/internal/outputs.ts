@@ -29,7 +29,7 @@ const separator = /[\\/]/
 const windowsDrive = /^[A-Za-z]:/
 
 const isName = (part: string): boolean =>
-  part !== "" && part !== "." && part !== ".." && !String.includes("\0")(part) && !windowsDrive.test(part)
+  part !== "" && part !== "." && part !== ".." && !String.includes(part, "\0") && !windowsDrive.test(part)
 
 // The path a file has under ComfyUI's output folder, part by part, or none
 // when a part would climb out of the directory it is saved in, name an
@@ -45,7 +45,7 @@ const pathParts = (file: ComfySchema.ImageRef): Option.Option<ReadonlyArray<stri
 const isContained = (path: Path.Path, root: string, target: string): boolean => {
   const relative = path.relative(root, path.resolve(target))
   return (
-    relative !== "" && relative !== ".." && !String.startsWith(`..${path.sep}`)(relative) && !path.isAbsolute(relative)
+    relative !== "" && relative !== ".." && !String.startsWith(relative, `..${path.sep}`) && !path.isAbsolute(relative)
   )
 }
 

@@ -218,9 +218,9 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       assert.include(body, 'backend="gpu-0"')
       assert.include(body, 'backend="gpu-1"')
       // Never leak internal backend URLs, hostnames, ports, or tokens into Prometheus labels!
-      assert.isFalse(String.includes(a.connection.baseUrl.host)(body))
-      assert.isFalse(String.includes(b.connection.baseUrl.host)(body))
-      assert.isFalse(String.includes(Redacted.value(FakeComfy.token))(body))
+      assert.isFalse(String.includes(body, a.connection.baseUrl.host))
+      assert.isFalse(String.includes(body, b.connection.baseUrl.host))
+      assert.isFalse(String.includes(body, Redacted.value(FakeComfy.token)))
     }).pipe(Effect.scoped)
   )
 
@@ -282,7 +282,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
         const switchableHttp = Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
-            MutableRef.get(failA) && String.startsWith(a.connection.baseUrl.origin)(request.url)
+            MutableRef.get(failA) && String.startsWith(request.url, a.connection.baseUrl.origin)
               ? Effect.fail(
                   new HttpClientError.HttpClientError({
                     reason: new HttpClientError.TransportError({ request, description: "simulated outage" })
@@ -372,12 +372,12 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       yield* Effect.yieldNow
       const afterText = yield* Effect.flatMap(http.get(`${baseUrl.origin}/metrics`), (res) => res.text)
       assert.include(afterText, 'backend="gpu-0"')
-      assert.isFalse(String.includes('backend="gpu-1"')(afterText))
+      assert.isFalse(String.includes(afterText, 'backend="gpu-1"'))
 
       // Closing the host scope removes all remaining backend gauges cleanly too.
       yield* Scope.close(scope, Exit.void)
       const remaining = yield* Metric.snapshot
-      assert.isFalse(Array.some(remaining, (snap) => String.startsWith("comfy_backend_")(snap.id)))
+      assert.isFalse(Array.some(remaining, (snap) => String.startsWith(snap.id, "comfy_backend_")))
     }).pipe(Effect.scoped, Effect.provideService(Metric.MetricRegistry, new Map()))
   )
 
@@ -432,7 +432,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       const failObjectInfoHttp = Layer.succeed(
         HttpClient.HttpClient,
         HttpClient.make((request) =>
-          String.includes("/object_info")(request.url)
+          String.includes(request.url, "/object_info")
             ? Effect.fail(
                 new HttpClientError.HttpClientError({
                   reason: new HttpClientError.TransportError({ request, description: "object_info timeout" })

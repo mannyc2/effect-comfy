@@ -230,7 +230,7 @@ describe("sourceModuleOf", () => {
 })
 
 // The file an import path names among modules in memory, which all sit in one folder.
-const pathInMemoryOf = (from: string) => (String.startsWith("./")(from) ? Option.some(from) : Option.none())
+const pathInMemoryOf = (from: string) => (String.startsWith(from, "./") ? Option.some(from) : Option.none())
 
 describe("exportedDeclarationOf", () => {
   // Modules in memory, each under the path that imports it from another.

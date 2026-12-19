@@ -40,7 +40,7 @@ import {
 import { type Rpc, type RpcGroup, RpcSchema, RpcSerialization, RpcServer } from "effect/rpc"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import { ComfyRequestError } from "../ComfyError.ts"
-import { FolderType, ImageChannel, ImageResolution, PromptId } from "../ComfySchema.ts"
+import { FolderType, ImageChannel, PromptId } from "../ComfySchema.ts"
 import type { ImageRequest } from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import { mimeTypeOf } from "./media.ts"
@@ -106,7 +106,6 @@ export const PreviewPathParams = Schema.Struct({ promptId: PromptId.check(Schema
 
 const decodeFolderType = Schema.decodeUnknownOption(FolderType)
 const decodeImageChannel = Schema.decodeUnknownOption(ImageChannel)
-const decodeImageResolution = Schema.decodeUnknownOption(Schema.FiniteFromString.pipe(Schema.decodeTo(ImageResolution)))
 
 /** Reads the first value of query parameter `name` from `request`. */
 export const queryParam = (request: HttpServerRequest.HttpServerRequest, name: string): Option.Option<string> =>
@@ -475,7 +474,7 @@ export const bearerTokenLayer = (
     )
   )
 
-/** Parses query parameters (`subfolder`, `type`, `res`, `channel`) and `filename` into an `ImageRequest`. */
+/** Parses query parameters (`subfolder`, `type`, `channel`) and `filename` into an `ImageRequest`. */
 export const parseImageRef = (
   request: HttpServerRequest.HttpServerRequest,
   filename: string
@@ -484,15 +483,6 @@ export const parseImageRef = (
   const folderType = decodeFolderType(Option.getOrElse(queryParam(request, "type"), () => "output"))
   if (Option.isNone(folderType)) {
     return Result.fail(textError("Invalid folder type", "BadRequest"))
-  }
-  const rawRes = queryParam(request, "res")
-  let res: ImageResolution | undefined
-  if (Option.isSome(rawRes)) {
-    const parsedRes = decodeImageResolution(rawRes.value)
-    if (Option.isNone(parsedRes)) {
-      return Result.fail(textError("Invalid resolution", "BadRequest"))
-    }
-    res = parsedRes.value
   }
   const rawChannel = queryParam(request, "channel")
   let channel: ImageChannel | undefined
@@ -507,7 +497,6 @@ export const parseImageRef = (
     filename,
     subfolder,
     type: folderType.value,
-    ...(res === undefined ? {} : { res }),
     ...(channel === undefined ? {} : { channel })
   })
 }
