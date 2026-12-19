@@ -464,8 +464,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
-  // ComfyUI opens a mask's original and the mask with Pillow, so both are
-  // real PNGs of one size here: `photo` is no image, and would make a 500.
+  // ComfyUI opens the original and the mask with Pillow, so both must be real images of the same size.
   it.effect("uploads a mask where its original is, asking the backends when the pool has no record", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
@@ -536,7 +535,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
-  // Real PNGs, which ComfyUI opens, as in the mask test above.
+  // ComfyUI opens the original and the mask with Pillow, so both must be real images of the same size.
   it.effect("stops asking the backends for a mask's original once one has it", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
