@@ -569,14 +569,21 @@ tester.run("data-first", plugin.rules["data-first"], {
       })
     ),
     // One side does something, and the other could give something else after
-    // it: a `let`, a parameter assigned again, a member, a name declared nowhere.
+    // it: a `let`, a parameter assigned again, a member, a name declared
+    // nowhere, or a name turned into a string or a number, which calls its
+    // `toString` or `valueOf`.
     ...Array.map(
       [
         "let n = 1\nString.slice(0, n)(f())",
         "function cut(n) { n++; return String.slice(0, n)(f()) }",
         "String.slice(0, options.n)(f())",
         "String.includes(f())(name)",
-        "String.includes(`${f()}`)(`a${name}`)"
+        "String.includes(`${f()}`)(`a${name}`)",
+        "const n = 1\nString.slice(0, -n)(f())",
+        "const n = 1\nString.slice(0, +n)(f())",
+        "const name = 1\nString.includes(`x${name}`)(f())",
+        'let k = "a"\nRecord.get(f())({ [k]: 1 })',
+        'const k = "a"\nRecord.get(f())({ [k]: 1 })'
       ],
       (code) => ({
         code: strings + code,
@@ -584,9 +591,37 @@ tester.run("data-first", plugin.rules["data-first"], {
         errors: [{ message: /with its data first/ }]
       })
     ),
+    // Reading a member can run a getter, which could change what the other
+    // side reads: so a member read is something done, like a call.
+    ...Array.map(
+      ["String.slice(o.i)(o.next)", "String.slice(o.i)(f())", "let n = 1\nString.slice(n)(o.next)"],
+      (code) => ({
+        code: strings + code,
+        output: null,
+        errors: [{ message: /with its data first/ }]
+      })
+    ),
+    // A named import reads the export live, so it is stable only when the
+    // export is a `const` or a function the plugin can see; anything else, a
+    // `let`, a name Effect does not export or a file that is not there, could
+    // change.
+    ...Array.map(
+      [
+        'import { bump, counter } from "./live.ts"\nString.slice(counter)(bump())',
+        'import { Nothing } from "effect"\nString.slice(Nothing)(f())',
+        'import { n } from "./missing.ts"\nString.slice(n)(f())',
+        'import { n } from "elsewhere"\nString.slice(n)(f())'
+      ],
+      (code) => ({
+        filename: fixture,
+        code: strings + code,
+        output: null,
+        errors: [{ message: /with its data first/ }]
+      })
+    ),
     // Only one side does something, and nothing it does can change the other:
-    // literals, a template or an array of them, a function, whose body runs
-    // later, a `const`, an import, or a parameter never assigned.
+    // literals, a template, a sign or an array of them, a function, whose body
+    // runs later, a `const`, or a parameter never assigned.
     {
       code: strings + 'function* run() { String.replace(/^ws/, "http")(yield* url) }',
       output: strings + 'function* run() { String.replace(yield* url, /^ws/, "http") }',
@@ -598,14 +633,34 @@ tester.run("data-first", plugin.rules["data-first"], {
       errors: [{ message: calledDataLast("Array.map") }]
     },
     {
-      code: strings + "const n = 1\nString.slice(0, -n)(f())",
-      output: strings + "const n = 1\nString.slice(f(), 0, -n)",
-      errors: [{ message: calledDataLast("String.slice") }]
+      code: strings + "const n = 1\nString.slice(0, -1)(f())\nString.slice(n, ~1)(f())",
+      output: strings + "const n = 1\nString.slice(f(), 0, -1)\nString.slice(f(), n, ~1)",
+      errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("String.slice") }]
     },
+    // `!`, `typeof` and `void` call nothing of what they are given.
     {
-      code: strings + 'import { n } from "./n.ts"\nfunction cut(m) { return String.slice(n, m)(f()) }',
-      output: strings + 'import { n } from "./n.ts"\nfunction cut(m) { return String.slice(f(), n, m) }',
-      errors: [{ message: calledDataLast("String.slice") }]
+      code: strings + "const n = 1\nArray.append(f())([!n, typeof n, void n])",
+      output: strings + "const n = 1\nArray.append([!n, typeof n, void n], f())",
+      errors: [{ message: calledDataLast("Array.append") }]
+    },
+    // A const, a function declaration, a namespace, of this repo or of a
+    // package the plugin cannot read, or one of Effect's own, imported, and a
+    // parameter never assigned.
+    {
+      filename: fixture,
+      code:
+        strings +
+        'import { declared, limit } from "./functions.ts"\nimport * as Live from "./live.ts"\nimport * as Other from "elsewhere"\nfunction cut(m) { return String.slice(limit, m)(f()) }\nArray.append(f())([declared, Live, Other, pipe])',
+      output:
+        strings +
+        'import { declared, limit } from "./functions.ts"\nimport * as Live from "./live.ts"\nimport * as Other from "elsewhere"\nfunction cut(m) { return String.slice(f(), limit, m) }\nArray.append([declared, Live, Other, pipe], f())',
+      errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("Array.append") }]
+    },
+    // A member on one side, and a stable other side.
+    {
+      code: strings + 'String.slice(0, 1)(o.text)\nString.includes(o.needle)(`a${"b"}`)',
+      output: strings + 'String.slice(o.text, 0, 1)\nString.includes(`a${"b"}`, o.needle)',
+      errors: [{ message: calledDataLast("String.slice") }, { message: calledDataLast("String.includes") }]
     },
     {
       code: strings + "const name = `a${1}`\nString.includes(f())(name)",
@@ -613,8 +668,8 @@ tester.run("data-first", plugin.rules["data-first"], {
       errors: [{ message: calledDataLast("String.includes") }]
     },
     {
-      code: strings + 'const first = "a"\nArray.append(f())([first, "b"])\nRecord.get(f())({ a: first, [first]: 1 })',
-      output: strings + 'const first = "a"\nArray.append([first, "b"], f())\nRecord.get({ a: first, [first]: 1 }, f())',
+      code: strings + 'const first = "a"\nArray.append(f())([first, "b"])\nRecord.get(f())({ a: first, ["b"]: 1 })',
+      output: strings + 'const first = "a"\nArray.append([first, "b"], f())\nRecord.get({ a: first, ["b"]: 1 }, f())',
       errors: [{ message: calledDataLast("Array.append") }, { message: calledDataLast("Record.get") }]
     },
     {

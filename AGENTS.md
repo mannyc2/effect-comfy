@@ -226,9 +226,13 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   are `Layer.effect(tag)(effect)`, whose other form takes the tag first too, and
   `Semaphore.withPermit(lock)(effect)`, whose two forms both take the semaphore first. Moving the
   data first evaluates it before the other arguments, so the fix is left to you when one side does
-  something as it is evaluated (a call, `yield*`, an assignment) and the other is not stable:
-  stable means literals, functions, a `const`, an import, or a parameter never assigned, and not
-  a `let` or a member (`options.limit`), which a call could change.
+  something as it is evaluated (a call, `yield*`, an assignment, or reading a member, which can run
+  a getter) and the other is not stable. Stable means literals, functions, a `const`, a parameter
+  never assigned, a namespace import, and an import whose export the plugin sees is a `const` or a
+  function (in effect's `.d.ts` or a file of this repo); a template, a sign (`-n`) or a computed
+  key counts only when it holds literals alone, since turning a name into a string or a number
+  calls its `toString` or `valueOf`. A `let`, a member (`options.limit`) and any other import,
+  which its module can assign, are not.
   `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
   `record[key]`, with a key from data, is followed by `??`, `||` or `?.`, and for a `Record.has`
   check before it is assigned with `??=` or `||=`: on a plain object it also finds

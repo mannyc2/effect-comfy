@@ -22,9 +22,13 @@
  *   too, and `Semaphore.withPermit(lock)(effect)` or `FiberSet.run(set)(effect)`,
  *   which take their data first in both forms. `oxlint --fix` moves the data
  *   in front when that cannot change what either gives: when neither does
- *   anything as it is evaluated (a call, `yield`, an assignment), or when the
- *   other is stable (literals, functions, a `const`, an import, a parameter
- *   never assigned). Otherwise it reports and leaves the order to you.
+ *   anything as it is evaluated (a call, `yield`, an assignment, or reading a
+ *   member, which can run a getter), or when the other is stable. Stable is a
+ *   literal, a function, a `const`, a parameter never assigned, an import of a
+ *   namespace or of an export the plugin sees is a `const` or a function, and
+ *   an array or object of these; a template, a sign (`-n`) or a computed key
+ *   only of literals, since turning a name into a string or a number calls its
+ *   `toString` or `valueOf`. Otherwise it reports and leaves the order to you.
  *
  * - `effect-comfy/record-get`: read a record by a key the code does not spell
  *   out with `Record.get`, never `record[key]` followed by `??`, `||` or `?.`,
@@ -93,7 +97,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { NodePath } from "@effect/platform-node"
 import { Array, Effect, Match, Option, Path, Predicate, Record, Result, Schema, String } from "effect"
 import { invisible } from "../../packages/effect-comfy/src/internal/invisible.ts"
-import { type Module, type Signature, givesFunction, moduleOf, signaturesOfType } from "./declarations.ts"
+import {
+  type Declaration,
+  type Module,
+  type Signature,
+  givesFunction,
+  moduleOf,
+  signaturesOfType
+} from "./declarations.ts"
 import {
   type SourceDeclaration,
   type SourceImports,
@@ -261,35 +272,45 @@ const moduleAt = (file: string): Module => {
 }
 
 /**
- * The signatures of what `path` names in the module of `file`: `["String",
- * "split"]` in effect's `index.d.ts` is `split` in `String.d.ts`. Namespaces
- * and aliases are followed to the file that declares the function, visiting
- * each file and path at most once and a few files deep at most.
+ * What `path` names in the module of `file`: `["String", "split"]` in
+ * effect's `index.d.ts` is the function `split` in `String.d.ts`, and
+ * `["String"]` the namespace. Namespaces and aliases are followed to the file
+ * that declares it, visiting each file and path at most once and a few files
+ * deep at most. A `const` or a function is found; a `let`, a `var` or a
+ * class, which the reader does not read, is not.
  */
-const signaturesAt = (file: string, path: ReadonlyArray<string>): ReadonlyArray<Signature> => {
+const declarationAt = (file: string, path: ReadonlyArray<string>): Option.Option<Declaration> => {
   const visited = new Set<string>()
-  const walk = (at: string, current: ReadonlyArray<string>, hops: number): ReadonlyArray<Signature> => {
+  const walk = (at: string, current: ReadonlyArray<string>, hops: number): Option.Option<Declaration> => {
     const [name, ...rest] = current
     const key = `${at}\0${Array.join(current, "\0")}`
     if (name === undefined || hops > 8 || visited.has(key)) {
-      return []
+      return Option.none()
     }
     visited.add(key)
     const module = moduleAt(at)
     // The file's imports spell the `.d.ts` file of a module as its source, `./Parser.ts`.
     const fileOf = (from: string) => (from === "" ? at : resolve(dirname(at), String.replace(from, /\.ts$/u, ".d.ts")))
     return Option.match(Option.fromUndefinedOr(module.declarations.get(name)), {
-      onNone: () => Array.flatMap(module.reexports, (from) => walk(fileOf(from), current, hops + 1)),
+      onNone: () => Option.firstSomeOf(Array.map(module.reexports, (from) => walk(fileOf(from), current, hops + 1))),
       onSome: (declaration) =>
         Match.valueTags(declaration, {
-          Function: ({ signatures }) => (Array.isReadonlyArrayEmpty(rest) ? signatures : []),
-          Namespace: ({ from }) => walk(fileOf(from), rest, hops + 1),
+          Function: () => (Array.isReadonlyArrayEmpty(rest) ? Option.some(declaration) : Option.none()),
+          Namespace: ({ from }) =>
+            Array.isReadonlyArrayEmpty(rest) ? Option.some(declaration) : walk(fileOf(from), rest, hops + 1),
           Alias: (alias) => walk(fileOf(alias.from), [...alias.path, ...rest], hops + 1)
         })
     })
   }
   return walk(file, path, 0)
 }
+
+/** The signatures of the function `path` names in the module of `file`. */
+const signaturesAt = (file: string, path: ReadonlyArray<string>): ReadonlyArray<Signature> =>
+  Option.match(declarationAt(file, path), {
+    onNone: () => [],
+    onSome: (declaration) => (Predicate.isTagged(declaration, "Function") ? declaration.signatures : [])
+  })
 
 const signature = (
   minArguments: number,
@@ -575,18 +596,6 @@ const bindingsIn = (context: Context) => {
   const definitionOf = (id: Node): Option.Option<Definition> =>
     Option.flatMap(variableOf(id), (variable) => valueDefinitionOf(variable))
 
-  /** Whether `id` names what no code can change: a `const`, an import, or a parameter never assigned. */
-  const isUnchanging = (id: Node): boolean =>
-    Option.exists(variableOf(id), (variable) =>
-      Option.exists(
-        valueDefinitionOf(variable),
-        (definition) =>
-          definition.type === "ImportBinding" ||
-          (definition.type === "Variable" && read(definition.parent)?.kind === "const") ||
-          (definition.type === "Parameter" && !Array.some(variable.references, (reference) => reference.isWrite()))
-      )
-    )
-
   const importOf = (id: Node): Option.Option<Import> =>
     Option.flatMap(definitionOf(id), (definition) => {
       const from = property(read(definition.parent)?.source, "value")
@@ -601,6 +610,22 @@ const bindingsIn = (context: Context) => {
             : (read(definition.node)?.imported?.name ?? "default")
       })
     })
+
+  /**
+   * Whether `id` names what no code can change: a `const`, a parameter never
+   * assigned, or an import that `isConstant` says its module cannot change.
+   * An import is a live binding of the export, which its module may assign.
+   */
+  const isUnchanging = (id: Node, isConstant: (imported: Import) => boolean): boolean =>
+    Option.exists(variableOf(id), (variable) =>
+      Option.exists(
+        valueDefinitionOf(variable),
+        (definition) =>
+          (definition.type === "ImportBinding" && Option.exists(importOf(id), (imported) => isConstant(imported))) ||
+          (definition.type === "Variable" && read(definition.parent)?.kind === "const") ||
+          (definition.type === "Parameter" && !Array.some(variable.references, (reference) => reference.isWrite()))
+      )
+    )
 
   /**
    * What `node`, a name or a chain of members, reads from effect: the module
@@ -689,7 +714,25 @@ const calleesIn = (context: Context) => {
     return imported.name === "*" ? Option.some(file) : Option.fromUndefinedOr(namespacesAt(file).get(imported.name))
   }
 
-  const { definitionOf, importOf, effectNameOf, isUnchanging } = bindingsIn(context)
+  const { definitionOf, importOf, effectNameOf, isUnchanging: isUnchangingWith } = bindingsIn(context)
+
+  /**
+   * Whether the module an import names cannot change what it imports: a
+   * namespace, which is always the same object, or a `const` or a function,
+   * as effect's `.d.ts` or one of this repo's files declares it (TypeScript
+   * and `no-func-assign` keep a function declaration from being assigned).
+   * Anything else, a `let` or what a file the plugin cannot read exports, its
+   * module may assign after it is imported.
+   */
+  const isConstantImport = (imported: Import): boolean =>
+    imported.name === "*" ||
+    Option.isSome(namespaceFileOf(imported)) ||
+    (isEffect(imported.from)
+      ? Option.exists(effectFileOf(imported.from), (file) => Option.isSome(declarationAt(file, [imported.name])))
+      : isRepoFile(imported.from) &&
+        Option.isSome(exportedAt(resolve(dirname(context.filename), imported.from), imported.name)))
+
+  const isUnchanging = (id: Node): boolean => isUnchangingWith(id, (imported) => isConstantImport(imported))
 
   /** Whether `callee` is one of the Effect functions in `table`: `Effect.fn`, or `fn` imported from `effect/Effect`. */
   const isListed = (table: Readonly<Record<string, RegExp>>, callee: Node | undefined): boolean =>
@@ -981,9 +1024,11 @@ const noPointFree = {
 }
 
 // What evaluating an expression can do that another one evaluated before or
-// after it could see: call or build something, wait, or write. A function's
-// body runs later, so what it holds does none of these then.
+// after it could see: call or build something, wait, or write. Reading a
+// member can too, since a getter may run. A function's body runs later, so
+// what it holds does none of these then.
 const effectful = [
+  "MemberExpression",
   "CallExpression",
   "NewExpression",
   "YieldExpression",
@@ -1028,9 +1073,10 @@ const dataFirst = {
 
     /**
      * Whether nothing evaluated before or after `node` can change what it
-     * gives: a literal; a function, whose body runs later; a template, an
-     * array or an object, or a negation, of such, in a cast or not; or a name no
-     * code can change. A member (`options.limit`) is not: a call can change it.
+     * gives: a literal; a function, whose body runs later; an array or an
+     * object of such, or `!`, `typeof` or `void` of one, in a cast or not; a
+     * template, a sign (`-1`) or a computed key of literals only; or a name
+     * no code can change. A member (`options.limit`) is not: a call can change it.
      */
     const isStable = (node: Node): boolean =>
       Match.value(unwrapped(node) ?? node).pipe(
@@ -1039,8 +1085,11 @@ const dataFirst = {
         Match.when({ type: "ArrowFunctionExpression" }, () => true),
         Match.when({ type: "FunctionExpression" }, () => true),
         Match.when({ type: "Identifier" }, (id) => isUnchanging(id)),
+        // A template, a sign or a computed key turns what it holds into a
+        // string or a number, which runs its `toString` or `valueOf` unless
+        // it is a literal.
         Match.when({ type: "TemplateLiteral" }, (template) =>
-          Array.every(template.expressions ?? [], (part) => isStable(part))
+          Array.every(template.expressions ?? [], (part) => part.type === "Literal")
         ),
         Match.when({ type: "ArrayExpression" }, (array) =>
           Array.every(
@@ -1053,14 +1102,15 @@ const dataFirst = {
             object.properties ?? [],
             (entry) =>
               entry.type === "Property" &&
-              (entry.computed !== true || (entry.key !== undefined && isStable(entry.key))) &&
+              (entry.computed !== true || entry.key?.type === "Literal") &&
               isNode(entry.value) &&
               isStable(entry.value)
           )
         ),
-        Match.when(
-          { type: "UnaryExpression" },
-          (unary) => unary.operator !== "delete" && isNode(unary.argument) && isStable(unary.argument)
+        Match.when({ type: "UnaryExpression" }, (unary) =>
+          Array.contains(["!", "typeof", "void"], unary.operator ?? "")
+            ? isNode(unary.argument) && isStable(unary.argument)
+            : unary.argument?.type === "Literal"
         ),
         Match.orElse(() => false)
       )
