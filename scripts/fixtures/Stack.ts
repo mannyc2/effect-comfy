@@ -67,12 +67,11 @@ const run = Effect.fnUntraced(function* (step: string, command: ChildProcess.Com
   return code
 })
 
-// Compose stops its containers when it gets SIGTERM, so it gets longer to exit.
 const compose = (file: string, args: ReadonlyArray<string>) =>
   ChildProcess.make("docker", ["compose", "--file", file, ...args], {
     stdout: "inherit",
     stderr: "inherit",
-    forceKillAfter: "15 seconds"
+    forceKillAfter: "5 seconds"
   })
 
 // Prints `openapi.yaml` as JSON, in the document's own order: its response

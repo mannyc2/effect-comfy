@@ -7,7 +7,7 @@ import { Headers, HttpClient, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
-import { type CallOptions, erase } from "./erasedRpc.ts"
+import { type CallError, type CallOptions, erase } from "./erasedRpc.ts"
 import { unreachable } from "./http.ts"
 
 /** WebSocket transport options shared by remote RPC client layers. */
@@ -66,37 +66,48 @@ export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.
   Predicate.isTagged(error.reason, "RpcClientDefect") ? Effect.die(error) : Effect.fail(unreachable())
 
 // Whether a call made with `Out`'s payload can be sent to `In` and `In`'s result
-// read as `Out`'s: both unary or both streams, and the success fits. The
-// results are `true` or `false`, never `never`: a `never` would vanish from the
-// union below and let a mismatch through.
-type Forwards<In, Out> = [Rpc.PayloadConstructor<Out>] extends [Rpc.PayloadConstructor<In>]
-  ? [Rpc.SuccessSchema<In>] extends [RpcSchema.Stream<infer AIn, infer _EIn>]
-    ? [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer AOut, infer _EOut>]
-      ? [AIn["Type"]] extends [AOut["Type"]]
-        ? true
+// read as `Out`'s: both unary or both streams, the success fits, and `Out`
+// declares every service `In`'s schemas need, since a call's type asks for the
+// services of the target's. The results are `true` or `false`, never `never`:
+// a `never` would vanish from the union below and let a mismatch through.
+type Forwards<In, Out> = [Rpc.ServicesClient<In>] extends [Rpc.ServicesClient<Out>]
+  ? [Rpc.PayloadConstructor<Out>] extends [Rpc.PayloadConstructor<In>]
+    ? [Rpc.SuccessSchema<In>] extends [RpcSchema.Stream<infer AIn, infer _EIn>]
+      ? [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer AOut, infer _EOut>]
+        ? [AIn["Type"]] extends [AOut["Type"]]
+          ? true
+          : false
         : false
-      : false
-    : [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer _AOut, infer _EOut>]
-      ? false
-      : [Rpc.Success<In>] extends [Rpc.Success<Out>]
-        ? true
-        : false
+      : [Rpc.SuccessSchema<Out>] extends [RpcSchema.Stream<infer _AOut, infer _EOut>]
+        ? false
+        : [Rpc.Success<In>] extends [Rpc.Success<Out>]
+          ? true
+          : false
+    : false
   : false
 
 /**
- * `TargetRpcs` when every target procedure exists in `Rpcs` and forwards to it,
- * otherwise `never`, which makes the wrapped client unusable where a client of
- * `TargetRpcs` is expected.
+ * The tags of the procedures of `TargetRpcs` that do not forward to `Rpcs`:
+ * missing from it, or taking a payload or giving a result that does not fit.
  */
-export type CompatibleProcedures<Rpcs extends Rpc.Any, TargetRpcs extends Rpc.Any> = [TargetRpcs["_tag"]] extends [
-  Rpcs["_tag"]
-]
-  ? false extends {
-      readonly [Tag in TargetRpcs["_tag"]]: Forwards<Rpc.ExtractTag<Rpcs, Tag>, Rpc.ExtractTag<TargetRpcs, Tag>>
-    }[TargetRpcs["_tag"]]
-    ? never
-    : TargetRpcs
-  : never
+export type IncompatibleProcedures<Rpcs extends Rpc.Any, TargetRpcs extends Rpc.Any> = {
+  readonly [Tag in TargetRpcs["_tag"]]: Tag extends Rpcs["_tag"]
+    ? Forwards<Rpc.ExtractTag<Rpcs, Tag>, Rpc.ExtractTag<TargetRpcs, Tag>> extends true
+      ? never
+      : Tag
+    : Tag
+}[TargetRpcs["_tag"]]
+
+/**
+ * Nothing more when every target procedure forwards to `Rpcs`; otherwise a
+ * property no mapper has, named so the call fails to compile saying which
+ * procedures do not forward.
+ */
+export type ForwardsAll<Rpcs extends Rpc.Any, TargetRpcs extends Rpc.Any> = [
+  IncompatibleProcedures<Rpcs, TargetRpcs>
+] extends [never]
+  ? unknown
+  : { readonly "target procedures that do not forward to the client": IncompatibleProcedures<Rpcs, TargetRpcs> }
 
 /**
  * Wraps a flat `RpcClient` so every unary effect, stream, and queue-backed
@@ -104,24 +115,31 @@ export type CompatibleProcedures<Rpcs extends Rpc.Any, TargetRpcs extends Rpc.An
  */
 export const mapFlatClientErrors = <Rpcs extends Rpc.Any, EIn, TargetRpcs extends Rpc.Any, EOut = never>(
   client: RpcClient.RpcClient.Flat<Rpcs, EIn>,
-  mapError: (
-    error: Rpc.ErrorExit<Rpcs> | EIn
-  ) => Effect.Effect<never, Rpc.ErrorExit<CompatibleProcedures<Rpcs, TargetRpcs>> | EOut>
-): RpcClient.RpcClient.Flat<CompatibleProcedures<Rpcs, TargetRpcs>, EOut> => {
+  mapError: ((error: CallError<Rpcs> | EIn) => Effect.Effect<never, CallError<TargetRpcs> | EOut>) &
+    ForwardsAll<Rpcs, TargetRpcs>
+): RpcClient.RpcClient.Flat<TargetRpcs, EOut> => {
   const call = erase(client)
   const mapStream = (
-    stream: Stream.Stream<unknown, Rpc.ErrorExit<Rpcs> | EIn>
-  ): Stream.Stream<unknown, Rpc.ErrorExit<CompatibleProcedures<Rpcs, TargetRpcs>> | EOut> =>
+    stream: Stream.Stream<unknown, CallError<Rpcs> | EIn>
+  ): Stream.Stream<unknown, CallError<TargetRpcs> | EOut> =>
     stream.pipe(Stream.catch((error) => Stream.fromEffect(mapError(error))))
   const wrapped = (tag: string, payload: unknown, options?: CallOptions) => {
-    const result = call(tag, payload, options?.asQueue === true ? { ...options, asQueue: false } : options)
+    // For a queue the caller reads the one built below, so the stream feeding
+    // it buffers one element: a second buffer of `streamBufferSize` would pull
+    // about twice what a direct client pulls.
+    const result = call(
+      tag,
+      payload,
+      options?.asQueue === true ? { ...options, asQueue: false, streamBufferSize: 1 } : options
+    )
     if (!Stream.isStream(result)) {
       return result.pipe(Effect.catch((error) => mapError(error)))
     }
     const stream = mapStream(result)
-    // 16 is RpcClient's own default buffer for a stream.
+    // 16 is RpcClient's own default buffer for a stream. The queue's capacity
+    // also caps how many elements one `Queue.takeN` gives.
     return options?.asQueue === true ? Stream.toQueue(stream, { capacity: options.streamBufferSize ?? 16 }) : stream
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares the target error channel; the rest of the result is the underlying client's own
-  return wrapped as unknown as RpcClient.RpcClient.Flat<CompatibleProcedures<Rpcs, TargetRpcs>, EOut>
+  return wrapped as unknown as RpcClient.RpcClient.Flat<TargetRpcs, EOut>
 }

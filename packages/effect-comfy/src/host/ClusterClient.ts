@@ -21,7 +21,7 @@
  */
 import { Context, Effect, Layer, Match, Schema } from "effect"
 import type { HttpClient } from "effect/http"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
+import { RpcClient, RpcClientError, type RpcGroup } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyClient from "../ComfyClient.ts"
 import type { ComfyRpcs } from "../ComfyRpcs.ts"
@@ -39,6 +39,7 @@ import { toComfyRequestError } from "../pool/PoolError.ts"
 import { AllClusterRpcs, HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
+import type { CallError } from "../internal/erasedRpc.ts"
 
 /**
  * Flat RPC client for `MultiHostRpcs` exposing the full typed pool and guard
@@ -70,9 +71,9 @@ export class ClusterControl extends Context.Service<
   RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>
 >()("effect-comfy/host/ClusterControl") {}
 
-type MultiHostDeclared = Rpc.Error<RpcGroup.Rpcs<typeof MultiHostRpcs>>
+type MultiHostDeclared = CallError<RpcGroup.Rpcs<typeof MultiHostRpcs>>
 type RawMultiHostError = MultiHostDeclared | RpcClientError.RpcClientError
-type ComfyDeclared = Rpc.Error<RpcGroup.Rpcs<typeof ComfyRpcs>>
+type ComfyDeclared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
 
 const isRpcClientError = Schema.is(RpcClientError.RpcClientError)
 
