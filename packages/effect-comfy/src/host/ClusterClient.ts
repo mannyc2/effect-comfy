@@ -61,7 +61,12 @@ export class ClusterClient extends Context.Service<
  * A remote one fails with `RpcClientError` when the host cannot be reached or
  * its answer read, kept apart from the `ComfyRequestError` a procedure
  * declares for a backend's ComfyUI: `comfy backends` reports the host, not
- * ComfyUI, as unreachable.
+ * ComfyUI, as unreachable. A bare status the host answered (401 for a refused
+ * token, 403 for a refused `Origin`, 413 for a body past `maxBodySize`) is
+ * kept on that error as `reason.cause`, an `HttpClientError.StatusCodeError`:
+ * read it from `reason.cause.response.status`. Over the WebSocket the host
+ * refuses before the upgrade, and the status is there only when an
+ * `HttpClient` is provided as well (see `ComfyClient.layerRemote`).
  *
  * @since 0.0.3
  * @category services
@@ -117,9 +122,10 @@ const makeControlLayer = <R>(
  * `BackendRequired`, `RateLimited`, `Unauthorized`) directly for
  * `Effect.catchTag`. Transport failures become `ComfyUnreachable`; protocol
  * defects remain defects. The host refuses the WebSocket of a caller without
- * the token before any call: with an `HttpClient` provided as well, that
- * fails calls with `ErrorStatus` 401, as `ComfyClient.layerRemote` explains,
- * and with none, with `ComfyUnreachable`.
+ * the token before any call: provide an `HttpClient` as well to tell a refused
+ * token (`ErrorStatus` 401) from an unreachable host (`ComfyUnreachable`), as
+ * `ComfyClient.layerRemote` explains. Without one, both are
+ * `ComfyUnreachable`.
  *
  * @since 0.0.3
  * @category layers
@@ -191,7 +197,9 @@ export const layerComfyClientHttp = (
  * cluster observability (`ListBackends`, `WatchBackends`, `GetClusterQueue`,
  * `LocatePrompt`, `GetClusterSystemStats`, `ClusterEvents`) and admin
  * operations (`DrainBackend`, `UndrainBackend`, `ResetCircuit`). A host that
- * cannot be reached fails a call with `RpcClientError`.
+ * cannot be reached fails a call with `RpcClientError`. Provide an
+ * `HttpClient` as well to tell a refused token from an unreachable host (see
+ * `ClusterControl`).
  *
  * Pass the admin token in `options.token` when calling admin procedures against
  * a host configured with a separate `cluster.adminToken`.

@@ -2,7 +2,19 @@
  * Shared transport and error-mapping helpers for flat RPC clients
  * (`ComfyClient.layerRemote` and `effect-comfy/host`'s `ClusterClient`).
  */
-import { Duration, Effect, Layer, Option, Predicate, Record, Redacted, Stream, String } from "effect"
+import {
+  Clock,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Record,
+  Redacted,
+  Stream,
+  String,
+  SynchronizedRef
+} from "effect"
 import { Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
@@ -35,17 +47,43 @@ const mergedHeaders = (headers: Headers.Input | undefined, token: Redacted.Redac
 // host may take.
 const refusalCheckTimeout = Duration.seconds(2)
 
-// A host answers the upgrade of a WebSocket whose token it refuses with 401,
-// which no WebSocket reports: the socket just fails to open, as it does when
-// the host is down. So, after such a failure, the same request is made once
-// over HTTP, and a 401 or 403 there is kept as the open failure's cause.
-const tellingRefusals = (
+// How long its answer stands. The client keeps reopening a socket that failed
+// to open, and during an outage each try would ask the host again.
+const refusalAnswerTtl = Duration.seconds(5)
+
+interface RefusalAnswer {
+  readonly at: Duration.Duration
+  readonly refused: Option.Option<HttpClientError.StatusCodeError>
+}
+
+const now = Effect.map(Clock.monotonicTimeNanos, (nanos) => Duration.nanos(nanos))
+
+// The last answer while it stands, or a new one.
+const freshAnswer = Effect.fnUntraced(function* (
+  ask: Effect.Effect<Option.Option<HttpClientError.StatusCodeError>>,
+  last: Option.Option<RefusalAnswer>
+) {
+  const started = yield* now
+  if (Option.isSome(last) && Duration.isLessThan(Duration.subtract(started, last.value.at), refusalAnswerTtl)) {
+    return [last.value.refused, last] as const
+  }
+  const refused = yield* ask
+  return [refused, Option.some({ at: yield* now, refused })] as const
+})
+
+// A host answers the upgrade of a WebSocket whose token it refuses with 401
+// (403 for an `Origin` it refuses), which no WebSocket reports: the socket just
+// fails to open, as it does when the host is down. So, after such a failure,
+// the same request is made over HTTP, and a 401 or 403 there is kept as the
+// failure's cause. One request runs at a time, and its answer stands for
+// `refusalAnswerTtl`.
+const tellingRefusals = Effect.fnUntraced(function* (
   socket: Socket.Socket,
   http: HttpClient.HttpClient,
   url: string,
   headers: Headers.Headers
-): Socket.Socket => {
-  const refusal = HttpClient.filterStatusOk(http)
+) {
+  const ask = HttpClient.filterStatusOk(http)
     .execute(HttpClientRequest.setHeaders(HttpClientRequest.get(String.replace(url, /^ws/, "http")), headers))
     .pipe(
       Effect.as(Option.none<HttpClientError.StatusCodeError>()),
@@ -59,28 +97,29 @@ const tellingRefusals = (
       ),
       Effect.timeoutOrElse({ duration: refusalCheckTimeout, orElse: () => Effect.succeedNone })
     )
-  return Socket.make({
-    reader: Effect.catchTag(socket.reader, "SocketError", (error) =>
-      Predicate.isTagged(error.reason, "SocketOpenError")
-        ? Effect.flatMap(refusal, (refused) =>
-            Effect.fail(
-              Option.match(refused, {
-                onNone: () => error,
-                onSome: (cause) =>
-                  new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
-              })
-            )
-          )
-        : Effect.fail(error)
-    ),
-    writer: socket.writer
-  })
-}
+  const last = yield* SynchronizedRef.make(Option.none<RefusalAnswer>())
+  const refusal = SynchronizedRef.modifyEffect(last, (previous) => freshAnswer(ask, previous))
+  // Acquiring the reader opens the socket, and fails only when it cannot.
+  const reader: Socket.Socket["reader"] = socket.reader.pipe(
+    Effect.catchTag("SocketError", (error) =>
+      Effect.flatMap(refusal, (refused) =>
+        Effect.fail(
+          Option.match(refused, {
+            onNone: () => error,
+            onSome: (cause) =>
+              new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
+          })
+        )
+      )
+    )
+  )
+  return Socket.make({ reader, writer: socket.writer })
+})
 
 /**
  * Builds an `RpcClient.Protocol` layer over an authenticated WebSocket. When
- * an `HttpClient` is provided too, a socket the host refused for its token
- * fails as an HTTP call refused with that status does (see `tellingRefusals`).
+ * an `HttpClient` is provided too, a socket the host refused fails as an HTTP
+ * call refused with that status does (see `tellingRefusals`).
  */
 export const socketProtocolLayer = (
   options: SocketProtocolOptions
@@ -93,10 +132,8 @@ export const socketProtocolLayer = (
         options.url,
         Record.isEmptyReadonlyRecord(headers) ? undefined : { headers }
       )
-      return Option.match(yield* Effect.serviceOption(HttpClient.HttpClient), {
-        onNone: () => opened,
-        onSome: (http) => tellingRefusals(opened, http, options.url, headers)
-      })
+      const http = yield* Effect.serviceOption(HttpClient.HttpClient)
+      return Option.isSome(http) ? yield* tellingRefusals(opened, http.value, options.url, headers) : opened
     })
   )
   return RpcClient.layerProtocolSocket().pipe(
@@ -126,14 +163,17 @@ export const httpProtocolLayer = (
 }
 
 // A host answers some HTTP calls with a bare status: 401 for a token it
-// refused before reading a large body, 413 for a body past `maxBodySize`, and
-// a proxy in front of it may answer 502.
+// refused (before reading a large body, or a WebSocket's upgrade), 403 for a
+// browser `Origin` it does not allow, 413 for a body past `maxBodySize`, and a
+// proxy in front of it may answer 502.
 const statusMessage = (status: number): string =>
-  status === 401 || status === 403
+  status === 401
     ? "The ComfyUI host refused the token"
-    : status === 413
-      ? "The request is larger than the ComfyUI host accepts"
-      : `The ComfyUI host answered ${status}`
+    : status === 403
+      ? "The ComfyUI host refused the request's origin"
+      : status === 413
+        ? "The request is larger than the ComfyUI host accepts"
+        : `The ComfyUI host answered ${status}`
 
 // The status of an HTTP call the host answered with a bare status, or of a
 // WebSocket it refused (`tellingRefusals`).

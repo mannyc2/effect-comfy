@@ -17,7 +17,6 @@ import {
   Redacted,
   Ref,
   Schedule,
-  type Scope,
   Stream,
   String
 } from "effect"
@@ -88,9 +87,15 @@ const refusedSocket: Socket.WebSocketLike = {
 const kib = (n: number) => String.repeat("a", n * 1024)
 
 // Sends `head`, a request line and its headers, to `url`'s host over a raw TCP
-// connection, then `body` without waiting for it to be written, and gives the
-// response's status.
-const rawStatus = (url: URL, head: ReadonlyArray<string>, body: string) =>
+// connection, then `body` without waiting for it to be written, and gives what
+// the server sends until `enough` holds of it or the server closes the
+// connection.
+const rawExchange = (
+  url: URL,
+  head: ReadonlyArray<string>,
+  body: string | Uint8Array,
+  enough: (response: string) => boolean
+) =>
   Effect.gen(function* () {
     const socket = yield* NodeSocket.makeNet({ host: url.hostname, port: Number(url.port) })
     const writer = yield* socket.writer
@@ -100,13 +105,25 @@ const rawStatus = (url: URL, head: ReadonlyArray<string>, body: string) =>
     yield* Effect.forkScoped(Effect.option(writer.write(body)))
     const decoder = new TextDecoder()
     let response = ""
-    while (!String.includes("\r\n")(response)) {
-      for (const chunk of yield* pull) {
+    let open = true
+    while (open && !enough(response)) {
+      const chunks = yield* Effect.option(pull)
+      open = Option.isSome(chunks)
+      for (const chunk of Option.getOrElse(chunks, () => [])) {
         response += decoder.decode(chunk, { stream: true })
       }
     }
-    return Number(String.split(response, " ")[1])
+    return response
   }).pipe(Effect.scoped)
+
+// The status of a response's first line.
+const statusOf = (response: string) => Number(String.split(response, " ")[1])
+
+const rawStatus = (url: URL, head: ReadonlyArray<string>, body: string) =>
+  Effect.map(
+    rawExchange(url, head, body, (response) => String.includes("\r\n")(response)),
+    (response) => statusOf(response)
+  )
 
 // POSTs to `path` at `url`'s host over a raw TCP connection, sending `sent`
 // of a body declared ten times as long, and gives the response's status. The
@@ -124,22 +141,30 @@ const statusBeforeUploadEnds = (
   return rawStatus(url, [`POST ${path} HTTP/1.1`, `Host: ${url.host}`, framing, ...headers], body)
 }
 
+// A request for `url` as a WebSocket, with `headers`.
+const upgradeHead = (url: URL, headers: ReadonlyArray<string>) => [
+  `GET ${url.pathname} HTTP/1.1`,
+  `Host: ${url.host}`,
+  "Connection: Upgrade",
+  "Upgrade: websocket",
+  "Sec-WebSocket-Version: 13",
+  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+  ...headers
+]
+
 // Asks for `url` as a WebSocket over a raw TCP connection, with `headers`, and
 // gives the response's status: 101 when the host upgrades the connection.
-const upgradeStatus = (url: URL, headers: ReadonlyArray<string>) =>
-  rawStatus(
-    url,
-    [
-      `GET ${url.pathname} HTTP/1.1`,
-      `Host: ${url.host}`,
-      "Connection: Upgrade",
-      "Upgrade: websocket",
-      "Sec-WebSocket-Version: 13",
-      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
-      ...headers
-    ],
-    ""
-  )
+const upgradeStatus = (url: URL, headers: ReadonlyArray<string>) => rawStatus(url, upgradeHead(url, headers), "")
+
+// Whether a response carries an RPC call's answer.
+const answered = (response: string) => String.includes('"_tag":"Exit"')(response)
+
+// A client's WebSocket text frame holding `text`, shorter than 126 bytes,
+// masked with a key of zeros, as RFC 6455 has a client send one.
+const clientFrame = (text: string) => {
+  const payload = new TextEncoder().encode(text)
+  return new Uint8Array([0x81, 128 + payload.length, 0, 0, 0, 0, ...payload])
+}
 
 layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serialization", (it) => {
   it.effect("serves /images/:filename behind bearer token or cookie auth", () =>
@@ -425,27 +450,28 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.strictEqual(yield* upgradeStatus(cookieUrl, [`Origin: ${cookieUrl.origin}`]), 401)
       assert.strictEqual(yield* upgradeStatus(bearerUrl, [`Cookie: ${cookie}`, `Origin: ${bearerUrl.origin}`]), 401)
 
-      // The refused socket only fails to open, as when no host answers. With an
-      // HttpClient, the client asks the host why and fails with its 401;
-      // without one, it cannot tell.
-      const tokenless = ComfyClient.layerRemote({ url: bearerWs }).pipe(
-        Layer.provide(NodeSocket.layerWebSocketConstructor)
+      // An RPC call sent right behind the upgrade request is never read when
+      // the upgrade is refused: no answer comes, and the server closes the
+      // connection. Behind an upgrade the host accepts, it runs.
+      const interrupt = clientFrame('{"_tag":"Request","id":"1","tag":"Interrupt","payload":{},"headers":[]}')
+      const refused = yield* rawExchange(bearerUrl, upgradeHead(bearerUrl, []), interrupt, (response) =>
+        answered(response)
       )
-      const stats = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined))
-      const told = yield* stats.pipe(Effect.provide(yield* Layer.build(tokenless)), Effect.flip)
-      assert.instanceOf(told.reason, ComfyError.ErrorStatus)
-      assert.strictEqual(told.status, 401)
-      const untold = yield* stats.pipe(
-        Effect.provide(
-          yield* Layer.build(tokenless).pipe(
-            Effect.updateContext((context: Context.Context<HttpClient.HttpClient | Scope.Scope>) =>
-              Context.omit(HttpClient.HttpClient)(context)
-            )
-          )
-        ),
-        Effect.flip
+      assert.strictEqual(statusOf(refused), 401)
+      assert.isFalse(answered(refused))
+      const upgraded = yield* rawExchange(
+        bearerUrl,
+        upgradeHead(bearerUrl, [`Authorization: Bearer ${Redacted.value(secret)}`]),
+        interrupt,
+        (response) => answered(response)
       )
-      assert.instanceOf(untold.reason, ComfyError.ComfyUnreachable)
+      assert.strictEqual(statusOf(upgraded), 101)
+      assert.isTrue(answered(upgraded))
+      const { posts } = yield* FakeComfy.Fake
+      assert.lengthOf(
+        Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
+        1
+      )
     }).pipe(Effect.scoped)
   )
 

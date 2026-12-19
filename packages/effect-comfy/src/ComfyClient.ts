@@ -254,9 +254,11 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  *
  * A host refuses a WebSocket without its token by answering the upgrade with
  * 401, which no `WebSocket` reports: the socket only fails to open, as it does
- * when the host is down. Provide an `HttpClient` too, and after such a failure
- * the client asks the host once over HTTP, so calls fail with `ErrorStatus`
- * 401 rather than `ComfyUnreachable`.
+ * when the host is down. Provide an `HttpClient` too, to tell a refused token
+ * from an unreachable host: after such a failure the client asks the host over
+ * HTTP (at most once every five seconds), and calls fail with `ErrorStatus`
+ * 401 (403 for a refused `Origin`). Without one, a refused token is
+ * `ComfyUnreachable`.
  *
  * @since 0.0.0
  * @category layers
@@ -270,7 +272,8 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
  * runtimes where WebSockets are unavailable or cookie/Bearer `fetch` is
  * preferred. A call the host answers with a bare status fails with
  * `ErrorStatus` and that status: 401 for a token refused before a large body
- * was read, 413 for a body past the host's `maxBodySize`.
+ * was read, 403 for a browser `Origin` the host does not allow, 413 for a body
+ * past the host's `maxBodySize`.
  *
  * @since 0.0.3
  * @category layers

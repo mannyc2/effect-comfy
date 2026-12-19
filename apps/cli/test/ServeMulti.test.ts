@@ -142,6 +142,17 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       const statsLine = Option.getOrElse(Array.get(yield* stdoutLines, logStart), () => "")
       assert.include(statsLine, "RTX 4090")
 
+      // A wrong or missing COMFY_HOST_TOKEN is refused before the WebSocket
+      // opens, and the CLI still says the host refused the token.
+      for (const config of [{ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "wrong-tok" }, { COMFY_HOST_URL: rpcUrl }]) {
+        const refusedStart = (yield* stderrLines).length
+        const refused = yield* Effect.flip(configured(["get-system-stats"]).pipe(withConfig(config)))
+        assert.instanceOf(refused, RpcCli.ProcedureFailed)
+        const refusal = Array.join(Array.drop(yield* stderrLines, refusedStart), "\n")
+        assert.include(refusal, "The ComfyUI host refused the token")
+        assert.include(refusal, '"status": 401')
+      }
+
       // COMFY_BACKEND env var also targets a backend when --backend flag is omitted.
       const envStart = (yield* stdoutLines).length
       yield* configured(["get-system-stats"]).pipe(
