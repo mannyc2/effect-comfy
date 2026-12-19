@@ -168,6 +168,12 @@ const serveBackendImage = (
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
+ * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
+ * queues a prompt id through the pool's own gate, so every client of one
+ * pool (`ComfyPool.layerClient`, `ComfyPool.layerComfyClient`,
+ * `MultiHost.layer`, `ClusterClient.layerControl`) sends a prompt id to one
+ * backend, once, whichever of them sends it.
+ *
  * Uses only the `CircuitBreaker` attached when `ComfyBackends` was built
  * (`ComfyBackends.layerCircuitBreaker()`); one provided to this layer alone,
  * such as an app's own for its other calls, is ignored. Dies with
@@ -191,7 +197,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
 
-      const handlers = yield* makeHandlers(backends, directory, reactivity, {
+      const handlers = makeHandlers(backends, directory, reactivity, {
         storage,
         userdataBackend,
         router,

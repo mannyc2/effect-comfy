@@ -99,6 +99,8 @@ export interface ConsistentHashOptions {
   /**
    * Custom affinity key extractor. Defaults to `request.affinityKey`, falling
    * back to checkpoint/model loader inputs extracted from `request.workflow`.
+   * A `RunTemplate`'s request has no `workflow`: its `affinityKey` is the key
+   * its model loaders make, as the default gives `Run`.
    */
   readonly extractKey?: (request: RoutingRequest) => Option.Option<string>
 }
@@ -142,6 +144,15 @@ export class ComfyRouter extends Context.Service<
       request: RoutingRequest,
       candidates: ReadonlyArray<BackendSnapshot>
     ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
+    /**
+     * Whether `route` ranks by `request.affinityKey`. When it does, a pooled
+     * `RunTemplate` that carries no `x-comfy-affinity` first describes its
+     * template on one backend, to give the key its model loaders make, as
+     * `Run` gets from its workflow, unless the pool already placed its prompt
+     * id. Default: `false`, so a router that ignores the key costs no extra
+     * call.
+     */
+    readonly usesAffinity?: boolean | undefined
   }
 >()("effect-comfy/pool/ComfyRouter") {}
 
@@ -287,7 +298,10 @@ export const layerLeastLoaded = (options?: LeastLoadedOptions): Layer.Layer<Comf
 
 /**
  * Smooth weighted round-robin strategy (NGINX algorithm) over eligible
- * backends.
+ * backends. A backend a call leaves out (draining, refused by tags, filtered
+ * by `layerCapabilityFilter`) keeps its place in the rotation until it is
+ * offered again. The rotation holds one number for every backend id it has
+ * seen.
  *
  * Uses `TxRef` so weight adjustments compose atomically inside `Effect.tx` and
  * automatically roll back on transaction retry.
@@ -317,8 +331,11 @@ export const layerRoundRobin: Layer.Layer<ComfyRouter> = Layer.effect(
                 return [eligible[0].id]
               }
               const winner = ordered[0]
-              // Drop absent/deregistered backends so active weights stay balanced and bounded.
-              let nextMap = HashMap.empty<BackendId, number>()
+              // A backend left out of this call (not eligible now, or not
+              // offered, as when the pool asks about the one backend holding
+              // a write's files) keeps its weight, as NGINX keeps a down
+              // peer's, so a call that offers a few backends resets no other.
+              let nextMap = current
               for (const entry of ordered) {
                 const nextWeight =
                   entry.snapshot.id === winner.snapshot.id ? entry.effectiveWeight - totalWeight : entry.effectiveWeight
@@ -549,6 +566,7 @@ export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Laye
         )
 
       return ComfyRouter.of({
+        usesAffinity: true,
         route: (request, candidates) =>
           Effect.flatMap(filterEligible(request, candidates), (eligible) => {
             const key = resolveAffinityKey(request, extractKey)
@@ -586,6 +604,7 @@ export const layerCapabilityFilter = <E = never, R = never>(
       const backends = yield* ComfyBackends
       const inner = yield* ComfyRouter
       return ComfyRouter.of({
+        usesAffinity: inner.usesAffinity,
         route: (request, candidates) =>
           Effect.gen(function* () {
             const required =

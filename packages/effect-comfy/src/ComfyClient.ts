@@ -15,6 +15,9 @@
  * - `layerRemote` talks to a `ComfyHost` over a WebSocket.
  * - `layerRemoteHttp` talks to a `ComfyHost` over HTTP (NDJSON streaming).
  *
+ * A `MultiHost` (`effect-comfy/host`) needs `ClusterClient.layerComfyClient`
+ * instead, which turns the pool's errors into `ComfyRequestError`s too.
+ *
  * Either way the client is the same function, failing only with each
  * procedure's declared errors, so code written against it does not change
  * when ComfyUI moves behind a host (or a pool layer). What only a host adds is
@@ -260,6 +263,12 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * 401 (403 for a refused `Origin`). Without one, a refused token is
  * `ComfyUnreachable`.
  *
+ * For a `MultiHost`, use `ClusterClient.layerComfyClient` (or
+ * `ClusterClient.layerRemote`, for the pool's typed errors) from
+ * `effect-comfy/host`: this client decodes only a `ComfyHost`'s errors, so
+ * the pool's (`UnknownBackend`, `BackendRequired`, `NoAvailableBackend`)
+ * reach it as defects.
+ *
  * @since 0.0.0
  * @category layers
  */
@@ -274,6 +283,10 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
  * `ErrorStatus` and that status: 401 for a token refused before a large body
  * was read, 403 for a browser `Origin` the host does not allow, 413 for a body
  * past the host's `maxBodySize`.
+ *
+ * For a `MultiHost`, use `ClusterClient.layerComfyClientHttp` (or
+ * `ClusterClient.layerRemoteHttp`) from `effect-comfy/host`, as with
+ * `layerRemote`.
  *
  * @since 0.0.3
  * @category layers
