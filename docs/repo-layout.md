@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into six
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into eight
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -200,7 +200,7 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has seven entry points, chosen by what each one needs:
+anything. The library now has eight entry points, chosen by what each one needs:
 
 | Entry point             | Modules                                                                                                                                                           | Needs                                       |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
@@ -278,8 +278,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
-  `apps/cli/src/internal/config.ts`. Root `effect-comfy` stays untouched with zero references to
-  `pool` or `host`.
+  `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
+  its docs mention them (the barrel's overview and notes in `ComfyClient`, `ComfySchema` and
+  `RpcGuards`), and those lines go too.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

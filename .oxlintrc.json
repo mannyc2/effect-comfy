@@ -278,6 +278,15 @@
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/pool sits above the client and workflow, with no HTTP/WS hosting, observability routes, or platform imports."
+              },
+              {
+                "group": [
+                  "effect/http/HttpRouter",
+                  "effect/http/HttpServer",
+                  "effect/http/HttpServerRequest",
+                  "effect/http/HttpServerResponse"
+                ],
+                "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
               }
             ]
           }
