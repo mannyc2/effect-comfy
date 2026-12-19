@@ -223,13 +223,26 @@ export type ImageChannel = typeof ImageChannel.Type
 
 /**
  * What a node shows in the UI after it runs, as ComfyUI reports it: each key
- * (`images`, `text`, `audio`, ...) maps to a list. An image entry is an
- * `ImageRef`.
+ * (`images`, `text`, `audio`, ...) maps to a list, and a file entry in one is
+ * an `ImageRef`. ComfyUI makes a list of each value a node returns, but a
+ * custom node can send its own `executed` message, and ComfyUI's `/api/jobs`
+ * passes on what it holds, so a value may be anything JSON holds: read one
+ * with `Array.isArray` first. `imagesOf` and `filesOf` read only lists.
  *
  * @since 0.0.0
  * @category models
  */
-export const NodeOutput = Schema.Record(Schema.String, Schema.Array(Schema.Unknown))
+export const NodeOutput = Schema.Record(
+  Schema.String,
+  Schema.Union([
+    Schema.Array(Schema.Unknown),
+    Schema.String,
+    Schema.Finite,
+    Schema.Boolean,
+    Schema.Null,
+    Schema.Record(Schema.String, Schema.Unknown)
+  ])
+)
 
 /**
  * @since 0.0.0
@@ -253,6 +266,10 @@ export type Outputs = typeof Outputs.Type
 
 const decodeImage = Schema.decodeUnknownOption(ImageRef)
 
+// The `ImageRef`s in one value of a node's output, when it is a list.
+const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> =>
+  Array.isArray(value) ? Array.getSomes(Array.map(value, (entry) => decodeImage(entry))) : []
+
 /**
  * Every image in a prompt's outputs, in node order: the `images` entries
  * that are `ImageRef`s. Fetch one with `GetImage`.
@@ -274,9 +291,7 @@ const decodeImage = Schema.decodeUnknownOption(ImageRef)
  * @category utils
  */
 export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) =>
-    Array.getSomes(Array.map(output["images"] ?? [], (image) => decodeImage(image)))
-  )
+  Array.flatMap(Record.values(outputs), (output) => refsIn(output["images"]))
 
 /**
  * Every file in a prompt's outputs, in node order: the entries of any kind
@@ -304,9 +319,7 @@ export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
  * @category utils
  */
 export const filesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) =>
-    Array.flatMap(Record.values(output), (entries) => Array.getSomes(Array.map(entries, (entry) => decodeImage(entry))))
-  )
+  Array.flatMap(Record.values(outputs), (output) => Array.flatMap(Record.values(output), (value) => refsIn(value)))
 
 /**
  * One prompt in the queue: its id, and the number that orders it.
