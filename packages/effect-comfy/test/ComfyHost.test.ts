@@ -322,7 +322,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       }).pipe(Effect.scoped)
   )
 
-  it.effect("scrubs Python tracebacks from GetJob and GetHistoryV2 across ComfyHost", () =>
+  it.effect("scrubs Python tracebacks from GetJob and ListJobs across ComfyHost", () =>
     Effect.gen(function* () {
       const hostUrl = yield* FakeComfy.hostUrl
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url: hostUrl, token: FakeComfy.token }))
@@ -339,9 +339,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.isUndefined(job.executionError?.traceback)
       assert.notInclude(Formatter.formatJson(job), "File ...")
 
-      const h2 = yield* comfy("GetHistoryV2", { promptId: failId })
-      assert.strictEqual(h2.length, 1)
-      assert.notInclude(Formatter.formatJson(h2), "File ...")
+      const failed = yield* comfy("ListJobs", { status: ["failed"] })
+      assert.strictEqual(failed.jobs.length, 1)
+      assert.notInclude(Formatter.formatJson(failed), "File ...")
     }).pipe(Effect.scoped)
   )
 

@@ -19,12 +19,10 @@ import {
   FolderType,
   GalleryEntry,
   HistoryEntry,
-  HistoryV2Entry,
   ImageChannel,
   ImageRef,
   ImageResolution,
   JobDetail,
-  JobOutputType,
   JobSortBy,
   JobsPage,
   JobStatus,
@@ -302,35 +300,8 @@ export const GetHistory = Rpc.make("GetHistory", {
   .annotate(Tool.Readonly, true)
 
 /**
- * `GET /api/history_v2`, or `/api/history_v2/{promptId}` for one prompt.
- *
- * @since 0.0.3
- * @category rpcs
- */
-export const GetHistoryV2 = Rpc.make("GetHistoryV2", {
-  payload: {
-    promptId: Schema.optional(PromptId).annotate({
-      description: "Fetch detailed history (including full workflow prompt) for a single prompt id"
-    }),
-    maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
-      description: "Maximum number of history entries to return"
-    }),
-    offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
-      description: "Zero-based starting offset for pagination"
-    })
-  },
-  success: Schema.Array(HistoryV2Entry),
-  error: ComfyRequestError
-})
-  .annotate(
-    OpenRpc.Description,
-    "Read ComfyUI's v2 execution history (newest first, with timestamps, metadata, and pagination)."
-  )
-  .annotate(Tool.Readonly, true)
-
-/**
- * `GET /api/jobs` — paginated, filterable job listing across pending, running,
- * and finished jobs.
+ * `GET /api/jobs`: the jobs ComfyUI knows (queued, running, and those in its
+ * history), filtered, sorted, then paged by `offset` and `limit`.
  *
  * @since 0.0.3
  * @category rpcs
@@ -338,28 +309,22 @@ export const GetHistoryV2 = Rpc.make("GetHistoryV2", {
 export const ListJobs = Rpc.make("ListJobs", {
   payload: {
     status: Schema.optional(Schema.Array(JobStatus)).annotate({
-      description: "Filter by one or more job statuses (pending, in_progress, completed, failed, cancelled)"
+      description: "Only jobs with one of these statuses (pending, in_progress, completed, failed, cancelled)"
     }),
     workflowId: Schema.optional(Schema.String).annotate({
-      description: "Filter by exact workflow id"
-    }),
-    outputType: Schema.optional(JobOutputType).annotate({
-      description: "Filter completed jobs by output media type (image, video, audio, 3d)"
+      description: "Only jobs queued with this editor workflow id (extra_pnginfo.workflow.id)"
     }),
     sortBy: Schema.optional(JobSortBy).annotate({
-      description: "Sort field: create_time (default) or execution_time"
+      description: "Sort by created_at (the default) or execution_duration"
     }),
     sortOrder: Schema.optional(SortOrder).annotate({
-      description: "Sort direction: desc (default) or asc"
-    }),
-    after: Schema.optional(Schema.String).annotate({
-      description: "Opaque cursor from a previous page's pagination.nextCursor"
+      description: "Sort direction: desc (the default) or asc"
     }),
     offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).annotate({
-      description: "Zero-based pagination offset (prefer after cursor when sorting by create_time)"
+      description: "How many of the sorted jobs to skip (0 by default)"
     }),
-    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
-      description: "Maximum jobs per page (1 to 1000, default 100)"
+    limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
+      description: "The most jobs to return; every job after offset when left out"
     })
   },
   success: JobsPage,
@@ -367,7 +332,7 @@ export const ListJobs = Rpc.make("ListJobs", {
 })
   .annotate(
     OpenRpc.Description,
-    "List ComfyUI jobs (pending, running, completed, failed, cancelled) with cursor pagination, filtering, and timing."
+    "List ComfyUI's jobs (pending, in_progress, completed, failed, cancelled), newest first, with offset paging, filters, and timing."
   )
   .annotate(Tool.Readonly, true)
 
@@ -813,7 +778,6 @@ export class ComfyRpcs extends RpcGroup.make(
   Interrupt,
   FreeMemory,
   GetHistory,
-  GetHistoryV2,
   ListJobs,
   GetJob,
   DeleteHistory,

@@ -804,7 +804,6 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "ListEmbeddings",
           "GetQueue",
           "GetHistory",
-          "GetHistoryV2",
           "ListJobs",
           "GetJob",
           "GetImage",
@@ -891,7 +890,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("runs search-nodes, list-jobs, get-job and get-history-v2 derived subcommands", () =>
+  it.effect("runs search-nodes, list-jobs and get-job derived subcommands", () =>
     Effect.gen(function* () {
       const { file } = yield* workflowFile("KSampler")
       yield* comfy(["run", file])
@@ -910,10 +909,6 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* comfy(["get-job", "--job-id", promptId])
       const jobLine = (yield* stdoutLines).at(-1) ?? ""
       assert.include(jobLine, '"status": "completed"')
-
-      yield* comfy(["get-history-v-2", "--prompt-id", promptId])
-      const h2Line = (yield* stdoutLines).at(-1) ?? ""
-      assert.include(h2Line, promptId)
     }).pipe(Effect.scoped)
   )
 })

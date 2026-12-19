@@ -1312,7 +1312,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
   )
 
   it.effect(
-    "routes UploadMask by artifact affinity, merges SearchNodes/GetHistoryV2/ListJobs, and requires x-comfy-backend for cross-backend job pagination",
+    "routes UploadMask by artifact affinity, merges SearchNodes/ListJobs, and requires x-comfy-backend for cross-backend job pagination",
     () =>
       Effect.gen(function* () {
         const b0 = yield* makeFakeBackend
@@ -1356,24 +1356,21 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(job1.id, id1)
         assert.strictEqual(job0.status, "completed")
 
-        // GetHistoryV2 merges across backends and supports single promptId lookup
-        const h2All = yield* cluster("GetHistoryV2", {})
-        assert.strictEqual(h2All.length, 2)
-        const h2Single = yield* cluster("GetHistoryV2", { promptId: id1 })
-        assert.strictEqual(h2Single.length, 1)
-        assert.strictEqual(h2Single[0]?.promptId, id1)
-
-        // ListJobs merges across backends, but rejects cursor / offset > 0 across >1 backends without x-comfy-backend
+        // ListJobs merges across backends, newest first, but rejects offset > 0 across >1 backends without x-comfy-backend
         const mergedJobs = yield* cluster("ListJobs", {})
-        assert.strictEqual(mergedJobs.jobs.length, 2)
-        assert.strictEqual(mergedJobs.pagination.total, 2)
+        assert.sameMembers(
+          Array.map(mergedJobs.jobs, (job) => job.id),
+          [id0, id1]
+        )
+        assert.deepStrictEqual(mergedJobs.pagination, { offset: 0, total: 2, hasMore: false })
+        const firstJob = yield* cluster("ListJobs", { limit: 1 })
+        assert.strictEqual(firstJob.jobs.length, 1)
+        assert.deepStrictEqual(firstJob.pagination, { offset: 0, limit: 1, total: 2, hasMore: true })
 
-        const cursorErr = yield* Effect.flip(cluster("ListJobs", { after: "opaque" }))
-        assert.instanceOf(cursorErr, PoolError.BackendRequired)
         const offsetErr = yield* Effect.flip(cluster("ListJobs", { offset: 1 }))
         assert.instanceOf(offsetErr, PoolError.BackendRequired)
 
-        // Targeting a specific backend allows offset/cursor pagination cleanly
+        // Targeting a specific backend allows offset pagination
         const pinnedJobs = yield* cluster("ListJobs", { offset: 0, limit: 1 }).pipe(PoolRouting.withBackend("gpu-0"))
         assert.strictEqual(pinnedJobs.jobs.length, 1)
         assert.strictEqual(pinnedJobs.jobs[0]?.id, id0)

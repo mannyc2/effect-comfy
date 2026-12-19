@@ -7,7 +7,6 @@ import {
   GalleryEntry,
   type GalleryName,
   HistoryEntry,
-  type HistoryV2Entry,
   ImageRef,
   type JobDetail,
   type JobEntry,
@@ -210,9 +209,10 @@ export const historyEntry = (history: typeof RawHistory.Type, promptId: string):
   Option.map(Record.get(history, promptId), (entry) => toHistoryEntry(entry))
 
 // -----------------------------------------------------------------------------
-// Jobs & History v2
+// Jobs
 // -----------------------------------------------------------------------------
 
+// The `execution_error` message ComfyUI keeps in a failed prompt's history.
 const RawJobError = Schema.Struct({
   node_id: Schema.String,
   node_type: Schema.String,
@@ -221,10 +221,12 @@ const RawJobError = Schema.Struct({
   traceback: NullAsMissing(Schema.Array(Schema.String))
 })
 
+// ComfyUI drops every key whose value is `None` (`prune_dict`).
 const rawJobFields = {
   id: PromptId,
   status: JobStatus,
-  create_time: Schema.Finite,
+  priority: NullAsMissing(Schema.Finite),
+  create_time: NullAsMissing(Schema.Finite),
   execution_start_time: NullAsMissing(Schema.Finite),
   execution_end_time: NullAsMissing(Schema.Finite),
   workflow_id: NullAsMissing(Schema.String),
@@ -236,12 +238,12 @@ const rawJobFields = {
 
 const RawJobEntry = Schema.Struct(rawJobFields)
 
+// `limit` is `null` when the request set none.
 const RawPagination = Schema.Struct({
   offset: Schema.Int,
-  limit: Schema.Int,
+  limit: NullAsMissing(Schema.Int),
   total: Schema.Int,
-  has_more: Schema.Boolean,
-  next_cursor: NullAsMissing(Schema.String)
+  has_more: Schema.Boolean
 })
 
 /** `GET /api/jobs`. */
@@ -253,14 +255,10 @@ export const RawJobsListResponse = Schema.Struct({
 /** `GET /api/jobs/{job_id}`. */
 export const RawJobDetailResponse = Schema.Struct({
   ...rawJobFields,
-  update_time: NullAsMissing(Schema.Finite),
   outputs: NullAsMissing(Schema.Record(Schema.String, NodeOutput)),
   execution_meta: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
   execution_status: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
-  workflow: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
-  workflow_version_id: NullAsMissing(Schema.String),
-  user_id: NullAsMissing(Schema.String),
-  workspace_id: NullAsMissing(Schema.String)
+  workflow: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown))
 })
 
 const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobError => ({
@@ -274,7 +272,8 @@ const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobE
 const toJobEntry = (raw: typeof RawJobEntry.Type, keepTracebacks: boolean): JobEntry => ({
   id: raw.id,
   status: raw.status,
-  createTime: raw.create_time,
+  ...(raw.priority === undefined ? {} : { priority: raw.priority }),
+  ...(raw.create_time === undefined ? {} : { createTime: raw.create_time }),
   ...(raw.execution_start_time === undefined ? {} : { executionStartTime: raw.execution_start_time }),
   ...(raw.execution_end_time === undefined ? {} : { executionEndTime: raw.execution_end_time }),
   ...(raw.workflow_id === undefined ? {} : { workflowId: raw.workflow_id }),
@@ -289,103 +288,26 @@ export const toJobsPage = (raw: typeof RawJobsListResponse.Type, keepTracebacks:
   jobs: Array.map(raw.jobs, (entry) => toJobEntry(entry, keepTracebacks)),
   pagination: {
     offset: raw.pagination.offset,
-    limit: raw.pagination.limit,
+    ...(raw.pagination.limit === undefined ? {} : { limit: raw.pagination.limit }),
     total: raw.pagination.total,
-    hasMore: raw.pagination.has_more,
-    ...(raw.pagination.next_cursor === undefined || raw.pagination.next_cursor === ""
-      ? {}
-      : { nextCursor: raw.pagination.next_cursor })
+    hasMore: raw.pagination.has_more
   }
 })
 
-/** Decodes a `GET /api/jobs/{job_id}` response, stripping tracebacks when `keepTracebacks` is false. */
+/**
+ * Decodes a `GET /api/jobs/{job_id}` response, stripping tracebacks when
+ * `keepTracebacks` is false: from the error, and from the history's status
+ * messages.
+ */
 export const toJobDetail = (raw: typeof RawJobDetailResponse.Type, keepTracebacks: boolean): JobDetail => ({
   ...toJobEntry(raw, keepTracebacks),
-  ...(raw.update_time === undefined ? {} : { updateTime: raw.update_time }),
   ...(raw.outputs === undefined ? {} : { outputs: raw.outputs }),
   ...(raw.execution_meta === undefined ? {} : { executionMeta: raw.execution_meta }),
   ...(raw.execution_status === undefined
     ? {}
     : { executionStatus: keepTracebacks ? raw.execution_status : withoutTracebacks(raw.execution_status) }),
-  ...(raw.workflow === undefined ? {} : { workflow: raw.workflow }),
-  ...(raw.workflow_version_id === undefined ? {} : { workflowVersionId: raw.workflow_version_id }),
-  ...(raw.user_id === undefined ? {} : { userId: raw.user_id }),
-  ...(raw.workspace_id === undefined ? {} : { workspaceId: raw.workspace_id })
+  ...(raw.workflow === undefined ? {} : { workflow: raw.workflow })
 })
-
-const RawHistoryV2Prompt = Schema.Struct({
-  prompt_id: NullAsMissing(PromptId),
-  priority: NullAsMissing(Schema.Finite),
-  extra_data: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
-  prompt: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
-  outputs_to_execute: NullAsMissing(Schema.Array(Schema.String))
-})
-
-const RawHistoryV2Item = Schema.Struct({
-  prompt_id: NullAsMissing(PromptId),
-  create_time: NullAsMissing(Schema.Finite),
-  workflow_id: NullAsMissing(Schema.String),
-  outputs: Schema.Record(Schema.String, NodeOutput).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-  status: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
-  meta: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
-  prompt: NullAsMissing(RawHistoryV2Prompt)
-})
-
-/** `GET /api/history_v2`. */
-export const RawHistoryV2ListResponse = Schema.Struct({
-  history: Schema.Array(RawHistoryV2Item)
-})
-
-/** `GET /api/history_v2/{prompt_id}`. */
-export const RawHistoryV2DetailResponse = Schema.Record(Schema.String, RawHistoryV2Item)
-
-const toHistoryV2Entry = (
-  raw: typeof RawHistoryV2Item.Type,
-  fallbackId: PromptId | undefined,
-  keepTracebacks: boolean
-): Option.Option<HistoryV2Entry> => {
-  const promptId = raw.prompt_id ?? raw.prompt?.prompt_id ?? fallbackId
-  if (promptId === undefined) {
-    return Option.none()
-  }
-  const priority = raw.prompt?.priority
-  const extraData = raw.prompt?.extra_data
-  const prompt = raw.prompt?.prompt
-  const outputsToExecute = raw.prompt?.outputs_to_execute
-  return Option.some({
-    promptId,
-    ...(priority === undefined ? {} : { priority }),
-    ...(raw.create_time === undefined ? {} : { createTime: raw.create_time }),
-    ...(raw.workflow_id === undefined ? {} : { workflowId: raw.workflow_id }),
-    outputs: raw.outputs,
-    ...(raw.status === undefined ? {} : { status: keepTracebacks ? raw.status : withoutTracebacks(raw.status) }),
-    ...(raw.meta === undefined ? {} : { meta: raw.meta }),
-    ...(extraData === undefined ? {} : { extraData }),
-    ...(prompt === undefined ? {} : { prompt }),
-    ...(outputsToExecute === undefined ? {} : { outputsToExecute })
-  })
-}
-
-/** Decodes `GET /api/history_v2`. */
-export const toHistoryV2List = (
-  raw: typeof RawHistoryV2ListResponse.Type,
-  keepTracebacks: boolean
-): ReadonlyArray<HistoryV2Entry> =>
-  Array.getSomes(Array.map(raw.history, (item) => toHistoryV2Entry(item, undefined, keepTracebacks)))
-
-/** Decodes `GET /api/history_v2/{prompt_id}`. */
-export const toHistoryV2Detail = (
-  raw: typeof RawHistoryV2DetailResponse.Type,
-  promptId: PromptId,
-  keepTracebacks: boolean
-): ReadonlyArray<HistoryV2Entry> =>
-  Option.match(
-    Option.flatMap(Record.get(raw, promptId), (item) => toHistoryV2Entry(item, promptId, keepTracebacks)),
-    {
-      onNone: () => [],
-      onSome: (entry) => [entry]
-    }
-  )
 
 // -----------------------------------------------------------------------------
 // Node search

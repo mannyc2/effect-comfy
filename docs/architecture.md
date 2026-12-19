@@ -421,8 +421,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 33 procedures (the table above, without `GetQueueRemaining`, plus
-  `SearchNodes`, `ListModelFolders`, `GetHistoryV2`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
+- `src/ComfyRpcs.ts`: 32 procedures (the table above, without `GetQueueRemaining`, plus
+  `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),

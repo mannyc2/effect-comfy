@@ -39,7 +39,6 @@ import type { PromptDirectory } from "../PromptDirectory.ts"
 import { guardStreamOpenMapped } from "./circuit.ts"
 import { makeIndexer } from "./dispatchIndex.ts"
 import {
-  byHistoryV2Newest,
   byNodeSummaryName,
   dedupeByKey,
   dedupeGallery,
@@ -159,7 +158,7 @@ export const makeHandlers = Effect.fnUntraced(function* (
   const { breaker, hooks, router } = options
   const { invalidate, mutates } = makeReactivity(reactivity)
   const acquireQueueGate = yield* makeQueueGate(directory)
-  const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, indexV2Entries, recordRunEvent } = makeIndexer(
+  const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, recordRunEvent } = makeIndexer(
     backends,
     directory,
     invalidate
@@ -874,60 +873,6 @@ export const makeHandlers = Effect.fnUntraced(function* (
       )
     }),
 
-    GetHistoryV2: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.GetHistoryV2>) {
-      const ctx = yield* RoutingContext
-      if (Option.isSome(ctx.backendId)) {
-        return yield* runOnSingleAndIndex(
-          ctx.backendId.value,
-          (handle) => handle.procedures.GetHistoryV2(payload),
-          (id, entries) => indexV2Entries(id, entries)
-        )
-      }
-      if (payload.promptId !== undefined) {
-        const owner = yield* locatePrompt(backends, directory, payload.promptId, breaker)
-        if (Option.isSome(owner)) {
-          return yield* runOnSingleAndIndex(
-            owner.value,
-            (handle) => handle.procedures.GetHistoryV2(payload),
-            (id, entries) => indexV2Entries(id, entries)
-          )
-        }
-        const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistoryV2(payload), breaker)
-        const hit = Array.findFirst(all, (item) => Array.isReadonlyArrayNonEmpty(item.value))
-        if (Option.isSome(hit)) {
-          yield* indexV2Entries(hit.value.id, hit.value.value)
-          return hit.value.value
-        }
-        return []
-      }
-      const direct = yield* pinnedOrSole(ctx)
-      if (Option.isSome(direct)) {
-        return yield* runOnSingleAndIndex(
-          direct.value,
-          (handle) => handle.procedures.GetHistoryV2(payload),
-          (id, entries) => indexV2Entries(id, entries)
-        )
-      }
-      if (payload.offset !== undefined && payload.offset > 0) {
-        const id = yield* singleOrRequire("GetHistoryV2", ctx)
-        return yield* runOnSingleAndIndex(
-          id,
-          (handle) => handle.procedures.GetHistoryV2(payload),
-          (target, entries) => indexV2Entries(target, entries)
-        )
-      }
-      const all = yield* fanOutRead(backends, (handle) => handle.procedures.GetHistoryV2(payload), breaker)
-      yield* Effect.forEach(all, ({ id, value }) => indexV2Entries(id, value), { discard: true })
-      const merged = Array.sort(
-        dedupeByKey(
-          Array.flatMap(all, (item) => item.value),
-          (entry) => entry.promptId
-        ),
-        byHistoryV2Newest
-      )
-      return payload.maxItems === undefined ? merged : Array.take(merged, payload.maxItems)
-    }),
-
     ListJobs: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.ListJobs>) {
       const ctx = yield* RoutingContext
       const direct = yield* pinnedOrSole(ctx)
@@ -938,7 +883,9 @@ export const makeHandlers = Effect.fnUntraced(function* (
           (id, page) => indexJobPage(id, page)
         )
       }
-      if (payload.after !== undefined || (payload.offset !== undefined && payload.offset > 0)) {
+      // A page past the first depends on how every backend's jobs interleave,
+      // which one backend's offset cannot give.
+      if (payload.offset !== undefined && payload.offset > 0) {
         const id = yield* singleOrRequire("ListJobs", ctx)
         return yield* runOnSingleAndIndex(
           id,
@@ -948,7 +895,6 @@ export const makeHandlers = Effect.fnUntraced(function* (
       }
       const all = yield* fanOutRead(backends, (handle) => handle.procedures.ListJobs(payload), breaker)
       yield* Effect.forEach(all, ({ id, value }) => indexJobPage(id, value), { discard: true })
-      const limit = payload.limit ?? 100
       const merged = Array.sort(
         dedupeByKey(
           Array.flatMap(all, (item) => item.value.jobs),
@@ -956,12 +902,16 @@ export const makeHandlers = Effect.fnUntraced(function* (
         ),
         orderJobs(payload.sortBy, payload.sortOrder)
       )
-      const sliced = Array.take(merged, limit)
+      const jobs = payload.limit === undefined ? merged : Array.take(merged, payload.limit)
       const total = Array.reduce(all, 0, (sum, item) => sum + item.value.pagination.total)
-      const hasMore = merged.length > limit || Array.some(all, (item) => item.value.pagination.hasMore)
       return {
-        jobs: sliced,
-        pagination: { offset: 0, limit, total, hasMore }
+        jobs,
+        pagination: {
+          offset: 0,
+          ...(payload.limit === undefined ? {} : { limit: payload.limit }),
+          total,
+          hasMore: jobs.length < merged.length || Array.some(all, (item) => item.value.pagination.hasMore)
+        }
       }
     }),
 
