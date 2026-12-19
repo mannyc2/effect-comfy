@@ -1,8 +1,9 @@
 /**
  * What CPython does with the values ComfyUI reads, for the fake ComfyUI to
  * read them the same way: `int()`, `float()` and `bool()` of what a client
- * sends, `urllib.parse.unquote`, `os.path.abspath` with `commonpath`, the
- * order of `str` values, and `heapq`, which holds ComfyUI's queue.
+ * sends, `str()` and `repr()` of what JSON holds, `urllib.parse.unquote`,
+ * `os.path.abspath` with `commonpath`, the order of `str` values, and
+ * `heapq`, which holds ComfyUI's queue.
  */
 import { Array, Equivalence, Option, Order, Predicate, Record, Schema, SchemaGetter, String } from "effect"
 
@@ -117,6 +118,95 @@ export const truthy = (value: unknown): boolean =>
       : Predicate.isObject(value)
         ? Record.size(value) > 0
         : value === true
+
+// Python's `repr` of a float: the shortest digits that read back as it, as
+// JavaScript finds them, in exponent form below 1e-4 and from 1e16 on, with
+// two digits of exponent at least, and with `.0` on a whole number.
+const floatRepr = (value: number): string => {
+  if (Number.isNaN(value)) {
+    return "nan"
+  }
+  if (!Number.isFinite(value)) {
+    return value > 0 ? "inf" : "-inf"
+  }
+  const [mantissa, exponent = "0"] = String.split(value.toExponential(), "e")
+  const power = Number.parseInt(exponent, 10)
+  if (power < -4 || power >= 16) {
+    return `${mantissa}e${power < 0 ? "-" : "+"}${String.padStart(`${Math.abs(power)}`, 2, "0")}`
+  }
+  const fixed = Object.is(value, -0) ? "-0" : `${value}`
+  return String.includes(fixed, ".") ? fixed : `${fixed}.0`
+}
+
+// Unicode's general categories that Python does not print in a `repr`:
+// controls, formats, private use, unassigned, and separators other than a
+// space. Surrogates, the last, are found by their code points.
+const unprintable = /^[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]$/u
+
+const hex = (codePoint: number, length: number) => String.padStart(codePoint.toString(16), length, "0")
+
+// One character of a `repr` of a str written between `quote`s.
+const escaped = (char: string, quote: string): string => {
+  const codePoint = Option.getOrElse(String.codePointAt(char, 0), () => 0)
+  return char === quote || char === "\\"
+    ? `\\${char}`
+    : char === "\t"
+      ? "\\t"
+      : char === "\n"
+        ? "\\n"
+        : char === "\r"
+          ? "\\r"
+          : char !== " " && ((codePoint >= 0xd800 && codePoint <= 0xdfff) || unprintable.test(char))
+            ? codePoint <= 0xff
+              ? `\\x${hex(codePoint, 2)}`
+              : codePoint <= 0xffff
+                ? `\\u${hex(codePoint, 4)}`
+                : `\\U${hex(codePoint, 8)}`
+            : char
+}
+
+/**
+ * `repr(value)` of a value decoded from JSON, as Python writes it: `None`,
+ * `True`, an int or a float, a str in quotes, a list or a dict. A number
+ * JSON wrote without a fraction is an int to Python, so a whole number is,
+ * up to the largest safe integer; -0 is a float.
+ */
+export const repr = (value: unknown): string => {
+  if (value === null || value === undefined) {
+    return "None"
+  }
+  if (Predicate.isBoolean(value)) {
+    return value ? "True" : "False"
+  }
+  if (Predicate.isNumber(value)) {
+    return Number.isSafeInteger(value) && !Object.is(value, -0) ? `${value}` : floatRepr(value)
+  }
+  if (Predicate.isString(value)) {
+    // Single quotes, unless the text has one and no double quote.
+    const quote = String.includes(value, "'") && !String.includes(value, '"') ? '"' : "'"
+    return `${quote}${Array.join(
+      Array.map(Array.fromIterable(value), (char) => escaped(char, quote)),
+      ""
+    )}${quote}`
+  }
+  if (Array.isArray(value)) {
+    return `[${Array.join(
+      Array.map(value, (item) => repr(item)),
+      ", "
+    )}]`
+  }
+  if (Predicate.isObject(value)) {
+    return `{${Array.join(
+      Array.map(Record.toEntries(value), ([key, item]) => `${repr(key)}: ${repr(item)}`),
+      ", "
+    )}}`
+  }
+  // JSON holds nothing else; a bigint is an int.
+  return Predicate.isBigInt(value) ? `${value}` : "None"
+}
+
+/** `str(value)` of a value decoded from JSON: a str as it is, anything else as `repr` writes it. */
+export const str = (value: unknown): string => (Predicate.isString(value) ? value : repr(value))
 
 // `urllib.parse.unquote` decodes each run of ASCII on its own: its escapes as
 // UTF-8 bytes (split on them, an escape is every other piece), a bad sequence

@@ -87,14 +87,19 @@
  * `GET /view?channel=rgb` and `channel=a` answer a new PNG of the image's
  * colors or of its alpha, and `POST /upload/mask` stores the original image
  * with the mask's alpha, as ComfyUI does with Pillow. The fake reads only
- * 8-bit PNGs without a palette or interlacing, writes a mask only under a
- * `.png` name, and makes no `preview=` re-encodings: for other images it
- * answers as ComfyUI answers a file Pillow cannot read, with a 500, and it
- * serves the file itself whatever `preview` asks.
+ * 8-bit PNGs without a palette or interlacing, and writes a mask only under a
+ * `.png` name: for other images it answers as ComfyUI answers a file Pillow
+ * cannot read, with a 500. It makes no `preview=` re-encodings either: where
+ * ComfyUI answers a WebP or JPEG of the image, the fake answers what it would
+ * without `preview`, the file itself, or the PNG that `channel` asks for.
  *
  * `GET /api/jobs` and `/api/jobs/{id}` list and describe the queued, running
  * and finished prompts as ComfyUI's `comfy_execution/jobs.py` does, from the
- * same history, with the same filters, sorting, paging and 400s.
+ * same history, with the same filters, sorting, paging and 400s. Each prompt
+ * keeps the `extra_data` ComfyUI's `POST /prompt` makes of the body's (with
+ * the client id, the workflow metadata, the `Comfy-Usage-Source` header and
+ * the time it was queued, and without the API keys ComfyUI keeps apart), and
+ * `/queue`, `/history` and `/api/jobs/{id}` give that back.
  *
  * The same server also serves `ComfyHost` at `/rpc`, with the token `token`,
  * backed by a `ComfyConnection` to the fake itself.
@@ -146,6 +151,7 @@ import { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
+import * as Jobs from "./internal/jobs.ts"
 import * as Png from "./internal/png.ts"
 import * as Python from "./internal/python.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
@@ -335,7 +341,8 @@ interface Job {
   readonly scenarios: HashSet.HashSet<Scenario>
   /** What ComfyUI adds to the data of each of the prompt's messages. */
   readonly workflow: Readonly<Record<string, unknown>>
-  readonly extraData: Readonly<Record<string, unknown>> | undefined
+  /** What ComfyUI keeps with the prompt, made by `promptExtraData`. */
+  readonly extraData: Readonly<Record<string, unknown>>
   readonly outputsToExecute: ReadonlyArray<string> | undefined
   readonly createTime: number
 }
@@ -444,15 +451,44 @@ const decodeWorkflowId = Schema.decodeUnknownOption(
 
 // As ComfyUI's `server.py` does: the body's `workflow_metadata`, when it is
 // an object of at most 256 characters of JSON, or else the id of the editor
-// workflow the prompt carries.
-const workflowMetadata = (body: typeof PromptBody.Type): Readonly<Record<string, unknown>> =>
-  Option.getOrElse(
-    Option.orElse(
-      Option.filter(decodeObject(body.workflow_metadata), (metadata) => toJson(metadata).length <= 256),
-      () => Option.map(decodeWorkflowId(body.extra_data), (extra) => ({ workflow_id: extra.extra_pnginfo.workflow.id }))
-    ),
-    () => ({})
+// workflow the prompt carries, or none.
+const workflowMetadata = (body: typeof PromptBody.Type): Option.Option<Readonly<Record<string, unknown>>> =>
+  Option.orElse(
+    Option.filter(decodeObject(body.workflow_metadata), (metadata) => toJson(metadata).length <= 256),
+    () => Option.map(decodeWorkflowId(body.extra_data), (extra) => ({ workflow_id: extra.extra_pnginfo.workflow.id }))
   )
+
+// The keys ComfyUI takes out of `extra_data` and keeps apart, so that no
+// queue, history or job lists them: `execution.SENSITIVE_EXTRA_DATA_KEYS`.
+const sensitiveKeys = ["auth_token_comfy_org", "api_key_comfy_org"]
+
+// The `extra_data` ComfyUI's `POST /prompt` keeps with a prompt, which `/queue`,
+// `/history` and `/api/jobs/{id}` all give back: the body's, without its own
+// `workflow_metadata` or a sensitive key, then the client id, the workflow
+// metadata, the `Comfy-Usage-Source` header unless the body had one, and the
+// time it was queued. As in a Python dict, a key set again keeps its place.
+const promptExtraData = (
+  body: typeof PromptBody.Type,
+  usageSource: Option.Option<string>,
+  createTime: number
+): Readonly<Record<string, unknown>> => {
+  const sent = Record.filter(
+    Option.getOrElse(decodeObject(body.extra_data), () => ({})),
+    (_, key) => key !== "workflow_metadata" && !Array.contains(sensitiveKeys, key)
+  )
+  return {
+    ...sent,
+    ...(body.client_id === undefined ? {} : { client_id: body.client_id }),
+    ...Option.match(workflowMetadata(body), {
+      onNone: () => ({}),
+      onSome: (metadata) => ({ workflow_metadata: metadata })
+    }),
+    ...(Record.has(sent, "comfy_usage_source")
+      ? {}
+      : Option.match(usageSource, { onNone: () => ({}), onSome: (source) => ({ comfy_usage_source: source }) })),
+    create_time: createTime
+  }
+}
 
 /**
  * The fake's state, for tests to inspect and drive.
@@ -555,7 +591,7 @@ interface State {
 
 class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testing/FakeComfy/FakeState") {}
 
-const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, { client_id: job.clientId }, ["9"]]
+const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, job.extraData, ["9"]]
 
 // Sends a message to the socket of one client, or to every client's.
 const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | undefined, message: string | Uint8Array) {
@@ -873,14 +909,6 @@ const toLegacyHistory = (record: HistoryRecord) => ({
 const historyJson = (entries: History) =>
   json(Record.fromEntries(Array.map(entries, ([id, record]) => [id, toLegacyHistory(record)] as const)))
 
-// The `extra_data` ComfyUI keeps with a prompt: what the client sent, its
-// client id, and the time it was queued, which `POST /prompt` adds.
-const extraDataOf = (job: Job): Readonly<Record<string, unknown>> => ({
-  ...job.extraData,
-  ...(job.clientId === undefined ? {} : { client_id: job.clientId }),
-  create_time: job.createTime
-})
-
 const ExtraPngInfo = Schema.Struct({
   extra_pnginfo: Schema.Struct({ workflow: Schema.Struct({ id: Schema.optional(Schema.Unknown) }) })
 })
@@ -908,104 +936,6 @@ const queuedJob = (job: Job, status: "pending" | "in_progress") =>
     workflow_id: jobWorkflowId(job)
   })
 
-const previewableMediaTypes = HashSet.make("images", "video", "audio", "3d", "text")
-const threeDExtensions = [".obj", ".fbx", ".gltf", ".glb", ".usdz"]
-const textExtensions = [".txt", ".md", ".json"]
-const endsWithAny = (name: string, extensions: ReadonlyArray<string>) =>
-  Array.some(extensions, (extension) => String.endsWith(extension)(String.toLowerCase(name)))
-const stringAt = (item: Readonly<Record<string, unknown>>, key: string): string =>
-  Option.getOrElse(
-    Option.filter(Record.get(item, key), (value) => Predicate.isString(value)),
-    () => ""
-  )
-
-// `normalize_output_item`: a 3D file named by a string becomes a file; any
-// other string, and `None`, is no item.
-const outputItem = (item: unknown): Option.Option<Readonly<Record<string, unknown>>> =>
-  Predicate.isString(item)
-    ? endsWithAny(item, threeDExtensions)
-      ? Option.some({ filename: item, type: "output", subfolder: "", mediaType: "3d" })
-      : Option.none()
-    : decodeObject(item)
-
-// `is_previewable` and `is_text_preview`.
-const isPreviewable = (mediaType: string, item: Readonly<Record<string, unknown>>) => {
-  const format = stringAt(item, "format")
-  const filename = stringAt(item, "filename")
-  return (
-    HashSet.has(previewableMediaTypes, mediaType) ||
-    String.startsWith("video/")(format) ||
-    String.startsWith("audio/")(format) ||
-    endsWithAny(filename, threeDExtensions) ||
-    endsWithAny(filename, textExtensions)
-  )
-}
-const isTextPreview = (mediaType: string, item: Readonly<Record<string, unknown>>) =>
-  mediaType === "text" || endsWithAny(stringAt(item, "filename"), textExtensions)
-
-// Each node's lists of output items, leaving out `animated`, a flag.
-const outputLists = (outputs: Readonly<Record<string, unknown>>) =>
-  Array.flatMap(Record.toEntries(outputs), ([nodeId, nodeOutputs]) =>
-    Option.match(decodeObject(nodeOutputs), {
-      onNone: () => [],
-      onSome: (lists) =>
-        Array.filterMap(Record.toEntries(lists), ([mediaType, items]) =>
-          mediaType !== "animated" && Array.isArray(items)
-            ? Result.succeed({ nodeId, mediaType, items })
-            : Result.failVoid
-        )
-    })
-  )
-
-// `get_outputs_summary` and `count_previewable_outputs`: how many output
-// items there are, how many the editor can show, and the one it shows: a
-// saved visual output first, then any visual one, then a saved text file,
-// then text.
-const outputsSummary = (outputs: Readonly<Record<string, unknown>>) => {
-  let count = 0
-  let previewable = 0
-  let output: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  let visual: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  let textFile: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  let text: Option.Option<Readonly<Record<string, unknown>>> = Option.none()
-  for (const { items, mediaType, nodeId } of outputLists(outputs)) {
-    for (const raw of items) {
-      const item = outputItem(raw)
-      if (Option.isNone(item)) {
-        // Text is the preview of last resort, cut to 1024 characters.
-        if (mediaType === "text" && Option.isNone(output) && Option.isNone(text) && Predicate.isString(raw)) {
-          const characters = Array.fromIterable(raw)
-          text = Option.some({
-            content: Array.join(Array.take(characters, 1024), ""),
-            ...(characters.length > 1024 ? { truncated: true } : {}),
-            nodeId,
-            mediaType
-          })
-        }
-        continue
-      }
-      count += 1
-      if (!isPreviewable(mediaType, item.value)) {
-        continue
-      }
-      previewable += 1
-      if (Option.isSome(output)) {
-        continue
-      }
-      const enriched = { ...item.value, nodeId, ...(Record.has(item.value, "mediaType") ? {} : { mediaType }) }
-      if (isTextPreview(mediaType, item.value)) {
-        textFile = Option.orElse(textFile, () => Option.some(enriched))
-      } else if (Option.exists(Record.get(item.value, "type"), (type) => type === "output")) {
-        output = Option.some(enriched)
-      } else {
-        visual = Option.orElse(visual, () => Option.some(enriched))
-      }
-    }
-  }
-  const preview = Option.firstSomeOf([output, visual, textFile, text])
-  return { count, previewable, preview: Option.getOrUndefined(preview) }
-}
-
 // The data of the first history message of one of `types`, which the
 // history keeps as `[type, data]`.
 const messageData = (record: HistoryRecord, types: ReadonlyArray<string>) =>
@@ -1023,7 +953,7 @@ const historyJob = (record: HistoryRecord) => {
   const error = messageData(record, ["execution_error"])
   const interrupted = Option.isSome(messageData(record, ["execution_interrupted"]))
   const status = record.status.status_str === "error" ? (interrupted ? "cancelled" : "failed") : "completed"
-  const summary = outputsSummary(record.outputs)
+  const summary = Jobs.outputsSummary(record.outputs)
   return pruned({
     id: record.job.promptId,
     status,
@@ -1054,7 +984,7 @@ const historyJobDetail = (record: HistoryRecord) => ({
                 item === null || item === undefined
                   ? Result.failVoid
                   : Result.succeed(
-                      Option.getOrElse(Predicate.isString(item) ? outputItem(item) : Option.none(), () => item)
+                      Option.getOrElse(Predicate.isString(item) ? Jobs.outputItem(item) : Option.none(), () => item)
                     )
               )
         )
@@ -1062,7 +992,7 @@ const historyJobDetail = (record: HistoryRecord) => ({
   ),
   execution_status: record.status,
   execution_meta: record.meta,
-  workflow: { prompt: record.job.prompt, extra_data: extraDataOf(record.job) }
+  workflow: { prompt: record.job.prompt, extra_data: record.job.extraData }
 })
 
 // `apply_sorting`: Python's stable sort, by creation time or by how long a
@@ -1314,26 +1244,22 @@ const OriginalRef = Schema.fromJsonString(
 const decodeOriginalRef = Schema.decodeUnknownOption(OriginalRef)
 
 /**
- * What ComfyUI's `/upload/mask` writes as the mask `name`: the original that
- * `original_ref` names, in RGBA, with the alpha of `mask`. A missing or
- * unreadable `original_ref`, or an image Pillow cannot read, makes a 500.
- * An original whose name is empty or climbs out of its folder, of a type
- * ComfyUI does not have, in a subfolder outside it, or not there at all,
- * makes nothing to write, and the upload still answers 200: ComfyUI ignores
- * what the function that writes a mask returns.
+ * Where the original that ComfyUI's `/upload/mask` reads lives, as `original_ref`
+ * names it. A missing or unreadable `original_ref` makes a 500. An original
+ * whose name is empty or climbs out of its folder, of a type ComfyUI does not
+ * have, or in a subfolder outside it, has no path: the upload writes nothing
+ * and still answers 200, since ComfyUI ignores what the function that writes a
+ * mask returns.
  */
-const maskedOriginal = Effect.fnUntraced(function* (
-  originalRef: Option.Option<string>,
-  stored: Readonly<Record<string, Uint8Array>>,
-  mask: Uint8Array,
-  name: string
-): Effect.fn.Return<Result.Result<Option.Option<Uint8Array>, HttpServerResponse.HttpServerResponse>> {
+const originalPath = (
+  originalRef: Option.Option<string>
+): Result.Result<Option.Option<string>, HttpServerResponse.HttpServerResponse> => {
   const ref = Option.flatMap(originalRef, (text) => decodeOriginalRef(text))
   if (Option.isNone(ref)) {
     return Result.fail(serverError)
   }
   const [filename, annotated] = annotatedFilepath(ref.value.filename)
-  if (filename === "" || String.startsWith("/")(filename) || String.includes("..")(filename)) {
+  if (filename === "" || String.startsWith(filename, "/") || String.includes(filename, "..")) {
     return Result.succeed(Option.none())
   }
   // A `type` sent as null is not left out: Python looks up `None`, and finds no folder.
@@ -1347,27 +1273,27 @@ const maskedOriginal = Effect.fnUntraced(function* (
   const subfolder = ref.value.subfolder ?? ""
   const parts = Python.resolve(folder.value, subfolder)
   const directory = subfolder === "" ? Option.some(folder.value) : Option.as(Python.within(folder.value, parts), parts)
-  if (Option.isNone(directory)) {
-    return Result.succeed(Option.none())
-  }
   // Unlike `/view`, ComfyUI keeps the whole name here, `/`s and all.
-  const original = Record.get(stored, pathOf(Python.resolve(directory.value, filename)))
-  if (Option.isNone(original)) {
-    return Result.succeed(Option.none())
-  }
-  // Pillow writes the format the mask's name ends in; the fake writes only PNG.
-  if (!String.endsWith(".png")(String.toLowerCase(name))) {
-    return Result.fail(serverError)
-  }
-  const originalImage = yield* Png.decode(original.value)
+  return Result.succeed(Option.map(directory, (inside) => pathOf(Python.resolve(inside, filename))))
+}
+
+/**
+ * What ComfyUI's `/upload/mask` writes: `original` in RGBA, with the alpha of
+ * `mask`, as a PNG. None when Pillow cannot read either image, which makes a 500.
+ */
+const withMaskAlpha = Effect.fnUntraced(function* (
+  original: Uint8Array,
+  mask: Uint8Array
+): Effect.fn.Return<Option.Option<Uint8Array>> {
+  const originalImage = yield* Png.decode(original)
   const maskImage = yield* Png.decode(mask)
   const masked = Option.flatMap(Option.all([originalImage, maskImage]), ([image, alpha]) =>
     Png.withAlphaOf(image, alpha)
   )
   if (Option.isNone(masked)) {
-    return Result.fail(serverError)
+    return Option.none()
   }
-  return Result.succeed(Option.some(yield* Png.encode(masked.value)))
+  return Option.some(yield* Png.encode(masked.value))
 })
 
 // Python's `os.path.splitext` of a file name: the part before its last `.`,
@@ -1750,16 +1676,21 @@ const Routes = Layer.mergeAll(
         )
       }
       const createdSeq = yield* Ref.get(state.counter)
+      const createTime = 1_700_000_000_000 + createdSeq * 1000
       const job: Job = {
         number: number.value,
         promptId: isJobId(body.prompt_id) ? body.prompt_id : yield* randomUuid,
         clientId: body.client_id,
         prompt: body.prompt,
         scenarios: picked,
-        workflow: workflowMetadata(body),
-        extraData: Option.getOrUndefined(decodeObject(body.extra_data)),
+        workflow: Option.getOrElse(workflowMetadata(body), () => ({})),
+        extraData: promptExtraData(
+          body,
+          Option.filter(Option.fromNullishOr(request.headers["comfy-usage-source"]), (source) => source !== ""),
+          createTime
+        ),
         outputsToExecute: body.partial_execution_targets,
-        createTime: 1_700_000_000_000 + createdSeq * 1000
+        createTime
       }
       const remaining = remainingIn(
         yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
@@ -2139,24 +2070,58 @@ const Routes = Layer.mergeAll(
         return empty(400)
       }
       const overwrite = Option.exists(field("overwrite"), (value) => value === "true" || value === "1")
-      const stored = yield* Ref.get(state.images)
-      const name = overwrite ? filename : uploadName(stored, folder, filename, content)
-      const target = pathOf(Python.resolve(folder, name))
-      // A file with the same bytes as the mask is taken as the mask already
-      // uploaded, and nothing is written.
-      const duplicate =
-        !overwrite && Option.exists(Record.get(stored, target), (bytes) => Bytes.Equivalence(bytes, content))
-      if (!duplicate) {
-        const written = yield* maskedOriginal(field("original_ref"), stored, content, name)
-        if (Result.isFailure(written)) {
-          return written.failure
-        }
-        if (Option.isSome(written.success)) {
-          const bytes = written.success.value
-          yield* Ref.update(state.images, (images) => Record.set(images, target, bytes))
-        }
+      const original = originalPath(field("original_ref"))
+      const originalFile = Option.flatten(Result.getSuccess(original))
+      // ComfyUI names and writes a mask in one step, as an image. Pillow's work
+      // takes effects here, so it runs first, on the original the fake holds,
+      // and the step that names and writes starts over if that original
+      // changed meanwhile.
+      const store: () => Effect.Effect<Result.Result<string, HttpServerResponse.HttpServerResponse>> =
+        Effect.fnUntraced(function* () {
+          const before = yield* Ref.get(state.images)
+          const read = Option.flatMap(originalFile, (file) => Record.get(before, file))
+          const masked = yield* Effect.transposeOption(Option.map(read, (bytes) => withMaskAlpha(bytes, content)))
+          const stored = yield* Ref.modify(
+            state.images,
+            (
+              images
+            ): readonly [
+              Option.Option<Result.Result<string, HttpServerResponse.HttpServerResponse>>,
+              Readonly<Record<string, Uint8Array>>
+            ] => {
+              const current = Option.flatMap(originalFile, (file) => Record.get(images, file))
+              if (Option.getOrUndefined(current) !== Option.getOrUndefined(read)) {
+                return [Option.none(), images]
+              }
+              const name = overwrite ? filename : uploadName(images, folder, filename, content)
+              const target = pathOf(Python.resolve(folder, name))
+              // A file with the same bytes as the mask is taken as the mask
+              // already uploaded: ComfyUI writes nothing, and reads nothing else.
+              const duplicate =
+                !overwrite && Option.exists(Record.get(images, target), (bytes) => Bytes.Equivalence(bytes, content))
+              if (duplicate) {
+                return [Option.some(Result.succeed(name)), images]
+              }
+              if (Result.isFailure(original)) {
+                return [Option.some(Result.fail(original.failure)), images]
+              }
+              if (Option.isNone(masked)) {
+                return [Option.some(Result.succeed(name)), images]
+              }
+              // Pillow writes the format the mask's name ends in; the fake writes only PNG.
+              if (Option.isNone(masked.value) || !String.endsWith(String.toLowerCase(name), ".png")) {
+                return [Option.some(Result.fail(serverError)), images]
+              }
+              return [Option.some(Result.succeed(name)), Record.set(images, target, masked.value.value)]
+            }
+          )
+          return Option.isSome(stored) ? stored.value : yield* store()
+        })
+      const name = yield* store()
+      if (Result.isFailure(name)) {
+        return name.failure
       }
-      return json({ name, subfolder, type })
+      return json({ name: name.success, subfolder, type })
     })
   ),
   HttpRouter.add(

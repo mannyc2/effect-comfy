@@ -119,6 +119,47 @@ const Queued = Schema.Struct({ queue_running: QueueItems, queue_pending: QueueIt
 
 const jsonAt = (url: string) => Effect.flatMap(get(url), (response) => response.json)
 
+// The extra_data of each prompt `GET /queue` lists as pending, after its number, id and workflow.
+const QueuedExtraData = Schema.Struct({
+  queue_pending: Schema.Array(
+    Schema.Tuple([
+      Schema.Unknown,
+      Schema.String,
+      Schema.Unknown,
+      Schema.Record(Schema.String, Schema.Unknown),
+      Schema.Unknown
+    ])
+  )
+})
+
+// A history entry's queue item: number, prompt id, workflow, extra_data, outputs to run.
+const HistoryExtraData = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    prompt: Schema.Tuple([
+      Schema.Unknown,
+      Schema.Unknown,
+      Schema.Unknown,
+      Schema.Record(Schema.String, Schema.Unknown),
+      Schema.Unknown
+    ])
+  })
+)
+
+const JobExtraData = Schema.Struct({
+  create_time: Schema.Finite,
+  workflow: Schema.Struct({ extra_data: Schema.Record(Schema.String, Schema.Unknown) })
+})
+
+// Queues a prompt that waits for `release`, with the `Comfy-Usage-Source` header `tests`.
+const queueWaiting = (promptId: string, body: Readonly<Record<string, unknown>>) =>
+  execute(
+    HttpClientRequest.post("/prompt").pipe(
+      HttpClientRequest.setHeader("Comfy-Usage-Source", "tests"),
+      HttpClientRequest.bodyJsonUnsafe({ ...body, prompt: scenario("Waits"), prompt_id: promptId })
+    )
+  )
+
 const Listing = Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.String, type: Schema.String }))
 
 const view = (query: string) => statusAt(`/view?filename=${query}`)
@@ -1092,6 +1133,13 @@ layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4
         assert.strictEqual(status, 200, channel)
         assert.isTrue(Bytes.Equivalence(bytes, FakeComfy.imageBytes), channel)
       }
+      // The fake makes no preview: it answers as it would without one.
+      assert.deepStrictEqual(yield* samplesAt(`/view?filename=${name}&channel=rgb&preview=webp;50`), [
+        200,
+        ["RGB", [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]]
+      ])
+      const [, previewed] = yield* bytesAt(`/view?filename=${name}&preview=jpeg;50`)
+      assert.isTrue(Bytes.Equivalence(previewed, FakeComfy.imageBytes))
       // Only RGBA has alpha to ComfyUI: gray with alpha comes out opaque.
       const grayAlpha = yield* Png.encode({
         width: 1,
@@ -1183,6 +1231,105 @@ layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4
           )
         )
         assert.strictEqual(failed.status, 500)
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a prompt's extra_data as ComfyUI's POST /prompt does, and gives the same back everywhere", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      // The workflow's id is the metadata; the body's own metadata in
+      // extra_data, and the keys ComfyUI keeps apart, are dropped.
+      const first = yield* ComfySchema.randomPromptId
+      yield* queueWaiting(first, {
+        client_id: "x",
+        extra_data: {
+          extra_pnginfo: { workflow: { id: "w-1" } },
+          workflow_metadata: { stale: true },
+          api_key_comfy_org: "secret",
+          auth_token_comfy_org: "secret"
+        }
+      })
+      // The body's metadata wins over the workflow's id, and a usage source
+      // the body sends over the header, in the body's place.
+      const second = yield* ComfySchema.randomPromptId
+      yield* queueWaiting(second, {
+        workflow_metadata: { name: "txt2img" },
+        extra_data: { comfy_usage_source: "editor", extra_pnginfo: { workflow: { id: "w-1" } } }
+      })
+      const queued = yield* Schema.decodeUnknownEffect(QueuedExtraData)(yield* jsonAt("/queue"))
+      yield* fake.release
+      yield* finished(second)
+      // What /queue, /history and /api/jobs/{id} give back, and its keys in order.
+      const kept = Effect.fnUntraced(function* (promptId: string) {
+        const history = yield* Schema.decodeUnknownEffect(HistoryExtraData)(yield* jsonAt(`/history/${promptId}`))
+        const job = yield* Schema.decodeUnknownEffect(JobExtraData)(yield* jsonAt(`/api/jobs/${promptId}`))
+        const all = [
+          Option.map(
+            Array.findFirst(queued.queue_pending, ([, id]) => id === promptId),
+            ([, , , extra]) => extra
+          ),
+          Option.map(Record.get(history, promptId), (entry) => entry.prompt[3]),
+          Option.some(job.workflow.extra_data)
+        ]
+        return {
+          createTime: job.create_time,
+          all,
+          keys: Array.map(all, (extra) => Option.map(extra, (fields) => Record.keys(fields)))
+        }
+      })
+      const [ofFirst, ofSecond] = [yield* kept(first), yield* kept(second)]
+      const expected: ReadonlyArray<Readonly<Record<string, unknown>>> = [
+        {
+          extra_pnginfo: { workflow: { id: "w-1" } },
+          client_id: "x",
+          workflow_metadata: { workflow_id: "w-1" },
+          comfy_usage_source: "tests",
+          create_time: ofFirst.createTime
+        },
+        {
+          comfy_usage_source: "editor",
+          extra_pnginfo: { workflow: { id: "w-1" } },
+          workflow_metadata: { name: "txt2img" },
+          create_time: ofSecond.createTime
+        }
+      ]
+      assert.deepStrictEqual(
+        [ofFirst.all, ofSecond.all],
+        Array.map(expected, (extra) => Array.makeBy(3, () => Option.some(extra)))
+      )
+      assert.deepStrictEqual(
+        [ofFirst.keys, ofSecond.keys],
+        Array.map(expected, (extra) => Array.makeBy(3, () => Option.some(Record.keys(extra))))
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("names two masks uploaded at once under one name apart, as ComfyUI does one after the other", () =>
+    Effect.gen(function* () {
+      const mask = yield* Png.encode({
+        width: 2,
+        height: 2,
+        mode: "LA",
+        samples: new Uint8Array([0, 10, 0, 20, 0, 30, 0, 40]),
+        text: []
+      })
+      const original = ref(`{"filename":"${FakeComfy.outputImage.filename}","type":"output"}`)
+      const answers = yield* Effect.all(
+        [upload("mask", original, mask, "m.png"), upload("mask", original, mask, "m.png")],
+        {
+          concurrency: 2
+        }
+      )
+      assert.sameDeepMembers(answers, [
+        { status: 200, body: { name: "m.png", subfolder: "", type: "input" } },
+        { status: 200, body: { name: "m (1).png", subfolder: "", type: "input" } }
+      ])
+      for (const name of ["m.png", "m (1).png"]) {
+        assert.deepStrictEqual(yield* samplesAt(`/view?filename=${encodeURIComponent(name)}&type=input`), [
+          200,
+          ["RGBA", [255, 0, 0, 10, 0, 255, 0, 20, 0, 0, 255, 30, 255, 255, 255, 40]]
+        ])
       }
     }).pipe(Effect.scoped)
   )
