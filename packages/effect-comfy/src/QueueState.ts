@@ -2,7 +2,7 @@
  * A snapshot of ComfyUI's prompt queue, with pure updates for UIs and
  * optimistic mutations.
  *
- * @since 0.0.3
+ * @since 0.0.2
  */
 import { Array, Schema, Stream } from "effect"
 import { type PromptId, type Queue, QueueEntry } from "./ComfySchema.ts"
@@ -11,7 +11,7 @@ import { type PromptId, type Queue, QueueEntry } from "./ComfySchema.ts"
  * The queue snapshot a UI displays: running prompts, pending prompts in
  * execution order, and the total remaining count.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export const QueueState = Schema.Struct({
@@ -21,7 +21,7 @@ export const QueueState = Schema.Struct({
 })
 
 /**
- * @since 0.0.3
+ * @since 0.0.2
  * @category models
  */
 export type QueueState = typeof QueueState.Type
@@ -29,7 +29,7 @@ export type QueueState = typeof QueueState.Type
 /**
  * An empty queue snapshot.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constants
  */
 export const initial: QueueState = {
@@ -55,7 +55,7 @@ export const initial: QueueState = {
  * state.remaining // => 2
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constructors
  */
 export const fromQueue = (queue: Queue): QueueState => ({
@@ -86,7 +86,7 @@ export const fromQueue = (queue: Queue): QueueState => ({
  * after.remaining // => 1
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category reducers
  */
 export const withoutQueued = (state: QueueState, promptIds: ReadonlyArray<PromptId>): QueueState => {
@@ -117,7 +117,7 @@ export const withoutQueued = (state: QueueState, promptIds: ReadonlyArray<Prompt
  * after.remaining // => 1
  * ```
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category reducers
  */
 export const clearPending = (state: QueueState): QueueState => ({
@@ -129,7 +129,7 @@ export const clearPending = (state: QueueState): QueueState => ({
 /**
  * Maps a `QueueStatus` stream of `Queue` values into `QueueState` snapshots.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category streams
  */
 export const fromStream = <E, R>(queues: Stream.Stream<Queue, E, R>): Stream.Stream<QueueState, E, R> =>

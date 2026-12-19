@@ -765,7 +765,7 @@ export const QueueStatus = Rpc.make("QueueStatus", {
 /**
  * Every decoded WebSocket event ComfyUI sends to this connection.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category rpcs
  */
 export const Events = Rpc.make("Events", {
@@ -784,7 +784,7 @@ export const Events = Rpc.make("Events", {
  * succeed. Frontends (`AtomRpc`, Effect UI queries) can subscribe to these keys
  * to refresh automatically after mutations.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constants
  */
 export const ReactivityKeys = {

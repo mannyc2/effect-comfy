@@ -73,7 +73,7 @@ export class HostRpcs extends ComfyRpcs.middleware(RpcGuards.RateLimit)
 /**
  * Default cookie name accepted on the host's `/images` and `/previews` routes.
  *
- * @since 0.0.3
+ * @since 0.0.2
  * @category constants
  */
 export const defaultCookieName: string = HostCommon.defaultCookieName
