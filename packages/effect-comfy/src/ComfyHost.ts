@@ -17,7 +17,8 @@
  * by `cookieName`, default `comfy_host_token`, so browser `<img>` tags can
  * load outputs without putting tokens in URLs):
  *
- * - `GET /images/:filename?subfolder=&type=` proxies ComfyUI's `/view`.
+ * - `GET /images/:filename?subfolder=&type=&channel=` proxies ComfyUI's
+ *   `/view` (`channel`: `rgb` or `a`, the alpha channel alone).
  * - `GET /previews/:promptId` serves the latest live preview image seen for a
  *   prompt running through this host.
  *
