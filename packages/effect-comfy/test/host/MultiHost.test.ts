@@ -83,6 +83,10 @@ const startMultiHost = (
     return { baseUrl, rpcUrl, pinnedRpcUrl, backends }
   })
 
+// The id of a test's prompt `n`.
+const idOf = (n: number) => ComfySchema.NewPromptId.make(`00000000-0000-4000-8000-00000000000${n}`)
+const idsOf = (...numbers: ReadonlyArray<number>) => Array.map(numbers, (n) => idOf(n))
+
 const makeClusterClient = (url: string, options?: Partial<ComfyClient.RemoteOptions>) =>
   Layer.build(ClusterClient.layerRemote({ url, token: FakeComfy.token, ...options })).pipe(
     Effect.map((ctx) => Context.get(ctx, ClusterClient.ClusterClient))
@@ -1384,5 +1388,54 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.isTrue(search.total >= 1)
         assert.isTrue(Array.some(search.nodes, (node) => node.name === "SaveImage"))
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("orders the jobs of every backend as ComfyUI orders one backend's", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const host = yield* startMultiHost({
+        "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+        "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+      })
+      const cluster = yield* makeClusterClient(host.rpcUrl)
+      // Each fake dates its prompts a second apart from the same start, so
+      // the third prompt on gpu-1 is the newest. The ids run against the
+      // order the prompts are queued in, so the order by id, which breaks
+      // ties, is never the order by time.
+      const queued: ReadonlyArray<readonly [backend: string, id: number]> = [
+        ["gpu-0", 5],
+        ["gpu-1", 4],
+        ["gpu-0", 3],
+        ["gpu-1", 2],
+        ["gpu-1", 1]
+      ]
+      yield* Effect.forEach(
+        queued,
+        ([backend, n]) =>
+          ComfySchema.outputsOf(
+            cluster("Run", { workflow: workflow("KSampler"), promptId: idOf(n) }).pipe(PoolRouting.withBackend(backend))
+          ),
+        { discard: true }
+      )
+      const listed = (payload: {
+        readonly sortBy?: ComfySchema.JobSortBy
+        readonly sortOrder?: ComfySchema.SortOrder
+        readonly limit?: number
+      }) => Effect.map(cluster("ListJobs", payload), (page) => Array.map(page.jobs, (job) => job.id))
+
+      // Newest first: gpu-1's last prompt, then each second's two, the
+      // higher id first.
+      assert.deepStrictEqual(yield* listed({}), idsOf(1, 3, 2, 5, 4))
+      assert.deepStrictEqual(yield* listed({ limit: 1 }), idsOf(1))
+      assert.deepStrictEqual(yield* listed({ sortOrder: "asc" }), idsOf(4, 5, 2, 3, 1))
+      assert.deepStrictEqual(yield* listed({ sortOrder: "asc", limit: 2 }), idsOf(4, 5))
+      // The fake's prompts all take no time, so by duration only the ids decide.
+      assert.deepStrictEqual(yield* listed({ sortBy: "execution_duration" }), idsOf(5, 4, 3, 2, 1))
+      assert.deepStrictEqual(
+        yield* listed({ sortBy: "execution_duration", sortOrder: "asc", limit: 3 }),
+        idsOf(1, 2, 3)
+      )
+    }).pipe(Effect.scoped)
   )
 })

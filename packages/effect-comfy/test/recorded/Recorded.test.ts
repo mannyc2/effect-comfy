@@ -406,6 +406,18 @@ for (const version of Recording.recorded) {
           ])
           const all = yield* jobsPage(recording.http, "jobs")
           assert.deepStrictEqual(all.pagination, { offset: 0, total: 4, hasMore: false })
+          // Each job's number in the queue, and when it was queued, as the
+          // recorder fixes every time (`scripts/fixtures/Session.ts`).
+          const queued = 1_764_000_000_000
+          assert.deepStrictEqual(
+            Array.map(all.jobs, (job) => [job.priority, job.createTime]),
+            [
+              [3, queued],
+              [2, queued],
+              [1, queued],
+              [0, queued]
+            ]
+          )
           const second = yield* jobsPage(recording.http, "jobs, two after the first")
           assert.deepStrictEqual(
             Array.map(second.jobs, (job) => job.id),
@@ -448,8 +460,11 @@ for (const version of Recording.recorded) {
           const { exchanges } = yield* recording.transcript("interrupt")
           const running = yield* jobsPage(exchanges, "jobs while running")
           assert.deepStrictEqual(
-            Array.map(Array.take(running.jobs, 2), (job) => `${job.id} ${job.status}`),
-            [`${promptId(5)} pending`, `${cancelled} in_progress`]
+            Array.map(Array.take(running.jobs, 2), (job) => [`${job.id} ${job.status}`, job.priority, job.createTime]),
+            [
+              [`${promptId(5)} pending`, 4, queued],
+              [`${cancelled} in_progress`, 3, queued]
+            ]
           )
           for (const [name, status] of [
             ["the running job", "in_progress"],

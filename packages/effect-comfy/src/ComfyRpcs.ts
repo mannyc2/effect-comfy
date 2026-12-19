@@ -325,7 +325,8 @@ export const ListJobs = Rpc.make("ListJobs", {
       description: "How many of the sorted jobs to skip (0 by default)"
     }),
     limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
-      description: "The most jobs to return; every job after offset when left out"
+      description:
+        "The most jobs to return. Left out, every job after offset comes back: ComfyUI keeps up to 10,000 in its history, and a pool returns those of every backend, so pass a limit"
     })
   },
   success: JobsPage,
@@ -333,7 +334,7 @@ export const ListJobs = Rpc.make("ListJobs", {
 })
   .annotate(
     OpenRpc.Description,
-    "List ComfyUI's jobs (pending, in_progress, completed, failed, cancelled), newest first, with offset paging, filters, and timing."
+    "List ComfyUI's jobs (pending, in_progress, completed, failed, cancelled), newest first, with offset paging, filters, and timing. Without limit it returns every job ComfyUI has (it keeps up to 10,000), across every backend in a pool, so pass limit."
   )
   .annotate(Tool.Readonly, true)
 
@@ -429,7 +430,10 @@ export const UploadImage = Rpc.make("UploadImage", {
   .annotate(Tool.Destructive, true)
 
 /**
- * `POST /upload/mask`.
+ * `POST /upload/mask`: ComfyUI stores the original image that `originalRef`
+ * names, with the mask's alpha. When that original is missing, or of a folder
+ * type ComfyUI does not have, it writes nothing and still answers with the
+ * reference.
  *
  * @since 0.0.3
  * @category rpcs
@@ -450,7 +454,7 @@ export const UploadMask = Rpc.make("UploadMask", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload a mask image applied to an existing image on ComfyUI (POST /upload/mask), returning the stored file reference. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
+    "Upload a mask for an image already on ComfyUI (POST /upload/mask). ComfyUI stores the original image with the mask's alpha, not the mask itself, and returns the stored file reference. When the original is missing or of a folder type ComfyUI does not have, it writes nothing but still answers with the reference, so the reference does not prove the file exists. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
   .annotate(Tool.Destructive, true)
 

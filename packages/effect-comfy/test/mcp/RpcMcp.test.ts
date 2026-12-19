@@ -317,6 +317,24 @@ layer(CountHandlers)("streaming procedures", (it) => {
 })
 
 layer(Env, { buildPerTest: true })("SearchNodes, UploadImage and UploadMask MCP tools", (it) => {
+  // An upload under a name ComfyUI already has, with overwrite, replaces that file.
+  it.effect("tells an agent the uploads can destroy data", () =>
+    Effect.gen(function* () {
+      const session = yield* McpTest.makeClient(
+        RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["UploadImage", "UploadMask"] }),
+        { protocols: [McpProtocol.v2025_11_25] }
+      )
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(
+        Array.map(tools, (tool) => [tool.name, tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint]),
+        [
+          ["UploadImage", false, true],
+          ["UploadMask", false, true]
+        ]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("exposes SearchNodes and base64 UploadImage/UploadMask round-trip over MCP", () =>
     Effect.gen(function* () {
       const session = yield* McpTest.makeClient(
