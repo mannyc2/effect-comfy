@@ -258,10 +258,12 @@ const makeRemoteLayer = <R>(protocol: Layer.Layer<RpcClient.Protocol, never, R>)
  * A host refuses a WebSocket without its token by answering the upgrade with
  * 401, which no `WebSocket` reports: the socket only fails to open, as it does
  * when the host is down. Provide an `HttpClient` too, to tell a refused token
- * from an unreachable host: after such a failure the client asks the host over
- * HTTP (at most once every five seconds), and calls fail with `ErrorStatus`
- * 401 (403 for a refused `Origin`). Without one, a refused token is
- * `ComfyUnreachable`.
+ * from an unreachable host: after such a failure the client sends the socket's
+ * URL and headers to the host as a plain GET through that client, transforms
+ * included (at most once every five seconds, following no redirect), and calls
+ * fail with `ErrorStatus` 401, or 403 for an `origin` header the host refuses.
+ * A browser page whose origin the host refuses cannot read that answer, and
+ * sees `ComfyUnreachable`, as every caller does without an `HttpClient`.
  *
  * For a `MultiHost`, use `ClusterClient.layerComfyClient` (or
  * `ClusterClient.layerRemote`, for the pool's typed errors) from
@@ -281,8 +283,9 @@ export const layerRemote = (options: RemoteOptions): Layer.Layer<ComfyClient, ne
  * runtimes where WebSockets are unavailable or cookie/Bearer `fetch` is
  * preferred. A call the host answers with a bare status fails with
  * `ErrorStatus` and that status: 401 for a token refused before a large body
- * was read, 403 for a browser `Origin` the host does not allow, 413 for a body
- * past the host's `maxBodySize`.
+ * was read, 403 for a browser `Origin` the host does not allow (or a proxy in
+ * front of it refusing the request), 413 for a body past the host's
+ * `maxBodySize`.
  *
  * For a `MultiHost`, use `ClusterClient.layerComfyClientHttp` (or
  * `ClusterClient.layerRemoteHttp`) from `effect-comfy/host`, as with

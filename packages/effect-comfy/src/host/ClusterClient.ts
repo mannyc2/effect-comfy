@@ -62,7 +62,8 @@ export class ClusterClient extends Context.Service<
  * its answer read, kept apart from the `ComfyRequestError` a procedure
  * declares for a backend's ComfyUI: `comfy backends` reports the host, not
  * ComfyUI, as unreachable. A bare status the host answered (401 for a refused
- * token, 403 for a refused `Origin`, 413 for a body past `maxBodySize`) is
+ * token, 403 for a refused `Origin` or a proxy's refusal, 413 for a body past
+ * `maxBodySize`) is
  * kept on that error as `reason.cause`, an `HttpClientError.StatusCodeError`:
  * read it from `reason.cause.response.status`. Over the WebSocket the host
  * refuses before the upgrade, and the status is there only when an

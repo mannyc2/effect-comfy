@@ -15,7 +15,7 @@ import {
   String,
   SynchronizedRef
 } from "effect"
-import { Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
+import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
@@ -71,6 +71,30 @@ const freshAnswer = Effect.fnUntraced(function* (
   return [refused, Option.some({ at: yield* now, refused })] as const
 })
 
+// A WebSocket never follows a redirect, so neither does the request that asks
+// why one failed: `fetch` would otherwise send the token wherever a `Location`
+// points, and report that place's 401 as the host's. A redirect `fetch`
+// returns (status 3xx, or 0 in a browser) is no refusal.
+const withoutRedirects = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.flatMap(Effect.serviceOption(FetchHttpClient.RequestInit), (init) =>
+    Effect.provideService(effect, FetchHttpClient.RequestInit, {
+      ...Option.getOrUndefined(init),
+      redirect: "manual"
+    })
+  )
+
+// A 401 or 403 answered at the socket's own URL; an app's client that follows
+// redirects itself (`HttpClient.followRedirects`) may have reached another.
+const refusedAt = (
+  url: string,
+  error: HttpClientError.HttpClientError
+): Option.Option<HttpClientError.StatusCodeError> =>
+  Predicate.isTagged(error.reason, "StatusCodeError") &&
+  (error.reason.response.status === 401 || error.reason.response.status === 403) &&
+  error.reason.response.url === url
+    ? Option.some(error.reason)
+    : Option.none()
+
 // A host answers the upgrade of a WebSocket whose token it refuses with 401
 // (403 for an `Origin` it refuses), which no WebSocket reports: the socket just
 // fails to open, as it does when the host is down. So, after such a failure,
@@ -83,18 +107,14 @@ const tellingRefusals = Effect.fnUntraced(function* (
   url: string,
   headers: Headers.Headers
 ) {
+  const request = HttpClientRequest.setHeaders(HttpClientRequest.get(String.replace(url, /^ws/i, "http")), headers)
+  const probeUrl = Option.match(HttpClientRequest.toUrl(request), { onNone: () => "", onSome: (parsed) => parsed.href })
   const ask = HttpClient.filterStatusOk(http)
-    .execute(HttpClientRequest.setHeaders(HttpClientRequest.get(String.replace(url, /^ws/, "http")), headers))
+    .execute(request)
     .pipe(
+      withoutRedirects,
       Effect.as(Option.none<HttpClientError.StatusCodeError>()),
-      Effect.catchTag("HttpClientError", (error) =>
-        Effect.succeed(
-          Predicate.isTagged(error.reason, "StatusCodeError") &&
-            (error.reason.response.status === 401 || error.reason.response.status === 403)
-            ? Option.some(error.reason)
-            : Option.none()
-        )
-      ),
+      Effect.catchTag("HttpClientError", (error) => Effect.succeed(refusedAt(probeUrl, error))),
       Effect.timeoutOrElse({ duration: refusalCheckTimeout, orElse: () => Effect.succeedNone })
     )
   const last = yield* SynchronizedRef.make(Option.none<RefusalAnswer>())
@@ -164,13 +184,13 @@ export const httpProtocolLayer = (
 
 // A host answers some HTTP calls with a bare status: 401 for a token it
 // refused (before reading a large body, or a WebSocket's upgrade), 403 for a
-// browser `Origin` it does not allow, 413 for a body past `maxBodySize`, and a
-// proxy in front of it may answer 502.
+// browser `Origin` it does not allow, 413 for a body past `maxBodySize`. A
+// proxy in front of it may answer any of them too, a 403 most often, and 502.
 const statusMessage = (status: number): string =>
   status === 401
     ? "The ComfyUI host refused the token"
     : status === 403
-      ? "The ComfyUI host refused the request's origin"
+      ? "The ComfyUI host refused the request's Origin, or a proxy in front of it refused the request"
       : status === 413
         ? "The request is larger than the ComfyUI host accepts"
         : `The ComfyUI host answered ${status}`

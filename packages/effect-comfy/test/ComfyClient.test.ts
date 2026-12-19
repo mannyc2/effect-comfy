@@ -30,6 +30,7 @@ import {
   String
 } from "effect"
 import {
+  FetchHttpClient,
   Headers,
   HttpBody,
   HttpClient,
@@ -1667,12 +1668,57 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("asks why a socket failed at the socket's own URL, following no redirect", () =>
+    Effect.gen(function* () {
+      const asked: Array<{ readonly url: string; readonly init: globalThis.RequestInit | undefined }> = []
+      // The app's client follows redirects itself, and its `/rpc` sends it to
+      // a path that answers 401: that is not the host refusing the socket.
+      const redirecting = HttpClient.make((request, url, _signal, fiber) =>
+        Effect.sync(() => {
+          asked.push({ url: url.href, init: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit) })
+          return HttpClientResponse.fromWeb(
+            request,
+            url.pathname === "/rpc"
+              ? new Response(null, { status: 302, headers: { location: "/elsewhere" } })
+              : new Response(null, { status: 401 })
+          )
+        })
+      )
+      const context = yield* Layer.build(
+        ComfyClient.layerRemote({ url: "WS://host.invalid/rpc" }).pipe(
+          Layer.provide([
+            Layer.succeed(Socket.WebSocketConstructor, () => refusedSocket),
+            Layer.succeed(HttpClient.HttpClient, HttpClient.followRedirects(redirecting)),
+            Layer.succeed(FetchHttpClient.RequestInit, { credentials: "include" })
+          ])
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      // The client opens its socket as it starts.
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(
+        yield* Effect.flip(comfy("GetSystemStats", undefined)),
+        new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+      )
+      // An upper-case scheme is still a WebSocket's, asked over HTTP.
+      assert.deepStrictEqual(Array.map(asked, (entry) => entry.url).slice(0, 2), [
+        "http://host.invalid/rpc",
+        "http://host.invalid/elsewhere"
+      ])
+      // `fetch` is told not to follow one, keeping the app's own options.
+      assert.deepStrictEqual(asked[0]?.init, { credentials: "include", redirect: "manual" })
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("tells a refused Origin from a refused token, over HTTP and over the WebSocket", () =>
     Effect.gen(function* () {
       const connection = yield* ComfyConnection.ComfyConnection
       const origin = { origin: "https://elsewhere.example" }
       const refused = new ComfyError.ComfyRequestError({
-        reason: new ComfyError.ErrorStatus({ status: 403, message: "The ComfyUI host refused the request's origin" })
+        reason: new ComfyError.ErrorStatus({
+          status: 403,
+          message: "The ComfyUI host refused the request's Origin, or a proxy in front of it refused the request"
+        })
       })
       const httpHost = yield* Layer.build(
         hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { protocol: "http" })
