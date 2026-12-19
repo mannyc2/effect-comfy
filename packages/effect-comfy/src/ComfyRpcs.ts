@@ -172,7 +172,7 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
 // Optional `POST /prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
 const promptOptions = {
   number: Schema.optional(Schema.Finite).annotate({
-    description: "Explicit queue priority number (lower numbers run sooner)"
+    description: "Explicit queue priority number (lower numbers run sooner). ComfyUI ignores front when number is given"
   }),
   extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
     description:
@@ -193,7 +193,9 @@ const promptOptions = {
 export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
     workflow: ApiWorkflow,
-    front: Schema.optional(Schema.Boolean),
+    front: Schema.optional(Schema.Boolean).annotate({
+      description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when number is given"
+    }),
     promptId: Schema.optional(NewPromptId).annotate({
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
     }),
@@ -425,9 +427,9 @@ export const UploadImage = Rpc.make("UploadImage", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name."
+    "Upload an image for workflows to load. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Destructive, true)
 
 /**
  * `POST /upload/mask`.
@@ -451,13 +453,15 @@ export const UploadMask = Rpc.make("UploadMask", {
 })
   .annotate(
     OpenRpc.Description,
-    "Upload a mask image applied to an existing image on ComfyUI (POST /upload/mask), returning the stored file reference."
+    "Upload a mask image applied to an existing image on ComfyUI (POST /upload/mask), returning the stored file reference. Without overwrite, a different file with the same name is stored under a new name; with overwrite, it replaces that file."
   )
-  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Destructive, true)
 
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
-  front: Schema.optional(Schema.Boolean),
+  front: Schema.optional(Schema.Boolean).annotate({
+    description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when number is given"
+  }),
   promptId: Schema.optional(NewPromptId).annotate({
     description:
       "A lowercase UUID to run the workflow under; one is generated when it is left out. When ComfyUI already has a prompt with this id, as on a retry, that prompt is followed instead of queued again: a queued or running one to its end, a finished one to how it ended. One that was interrupted is queued again under this id; one that failed fails again, so run it again with a new id"
