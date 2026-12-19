@@ -632,8 +632,9 @@ export const NodeExecutionState = Schema.Literals(["pending", "running", "finish
 export type NodeExecutionState = typeof NodeExecutionState.Type
 
 /**
- * Per-node progress reported in a `progress_state` WebSocket message, including
- * optional subgraph parent/display/real node ids.
+ * One node's progress in a `progress_state` WebSocket message, with its
+ * subgraph parent, display and real node ids when ComfyUI has them. A message
+ * lists every node of the prompt that has started, finished ones included.
  *
  * @since 0.0.3
  * @category models
@@ -665,8 +666,9 @@ export type NodeProgress = typeof NodeProgress.Type
  * - `Cached`: these nodes' results came from the cache.
  * - `Executing`: this node is running.
  * - `Progress`: a node's progress bar, `value` of `max`.
- * - `ProgressState`: structured per-node execution state and progress across
- *   all active/finished nodes (including subgraph node relationships).
+ * - `ProgressState`: the state and progress of every node that has started
+ *   (running, finished or failed; ComfyUI leaves out those still pending),
+ *   with their subgraph relationships.
  * - `Preview`: a live preview image (only when asked for).
  * - `Executed`: this node produced UI output.
  * - `Succeeded`: the prompt finished; `outputs` is every node's UI output.
