@@ -300,7 +300,8 @@ export const layerLeastLoaded = (options?: LeastLoadedOptions): Layer.Layer<Comf
  * Smooth weighted round-robin strategy (NGINX algorithm) over eligible
  * backends. A backend a call leaves out (draining, refused by tags, filtered
  * by `layerCapabilityFilter`) keeps its place in the rotation until it is
- * offered again.
+ * offered again. The rotation holds one number for every backend id it has
+ * seen.
  *
  * Uses `TxRef` so weight adjustments compose atomically inside `Effect.tx` and
  * automatically roll back on transaction retry.

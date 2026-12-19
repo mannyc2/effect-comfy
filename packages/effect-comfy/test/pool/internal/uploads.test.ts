@@ -90,12 +90,12 @@ describe("filesNamedBy", () => {
     assert.isTrue(Option.isNone(filesNamedBy({ params: { deep: [[[huge]]] } })))
     assert.isTrue(Option.isSome(filesNamedBy({ params: { few: Array.take(huge, 100) } })))
 
-    // Too many nodes are refused before any is decoded.
-    const nodes = Array.makeBy(10_001, (i) => ({ class_type: "LoadImage", inputs: { image: `${i}.png` } }))
-    assert.isTrue(
-      Option.isNone(filesNamedBy({ workflow: Record.fromEntries(Array.map(nodes, (node, i) => [`${i}`, node])) }))
-    )
-    const editorNodes = Array.makeBy(10_001, (id) => ({ id, type: "LoadImage", widgets_values: [] }))
-    assert.isTrue(Option.isNone(filesNamedBy({ workflow: { nodes: editorNodes, links: [] } })))
+    // Too many nodes are refused before any is decoded, though these give
+    // no value to read.
+    const apiNodes = Array.makeBy(10_001, (i) => [`${i}`, { class_type: "LoadImage", inputs: {} }] as const)
+    assert.isTrue(Option.isNone(filesNamedBy({ workflow: Record.fromEntries(apiNodes) })))
+    assert.isTrue(Option.isSome(filesNamedBy({ workflow: Record.fromEntries(Array.take(apiNodes, 100)) })))
+    const badEditorNodes = Array.makeBy(10_001, () => ({ widgets_values: ["cat.png"] }))
+    assert.isTrue(Option.isNone(filesNamedBy({ workflow: { nodes: badEditorNodes, links: [] } })))
   })
 })
