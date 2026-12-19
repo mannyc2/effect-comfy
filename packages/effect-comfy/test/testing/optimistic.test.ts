@@ -55,6 +55,52 @@ describe("modifyAfter", () => {
     })
   )
 
+  it.effect("finds a value that `watched` builds anew on each read unchanged, as Effect's Equal compares it", () =>
+    Effect.gen(function* () {
+      const files = yield* Ref.make<Files>({ original: "a", mask: "" })
+      const read: Array<string> = []
+      const mask = yield* Optimistic.modifyAfter(
+        files,
+        (state) => ({ original: state.original }),
+        ({ original }) =>
+          Effect.gen(function* () {
+            read.push(original)
+            // Compared by reference, every read would differ, and it would never stop.
+            if (read.length > 2) {
+              return yield* Effect.die(new Error("started over for a value that did not change"))
+            }
+            return String.toUpperCase(original)
+          }),
+        (state, made) => writeMask(state, made)
+      )
+      assert.strictEqual(mask, "A")
+      assert.deepStrictEqual(read, ["a"])
+    })
+  )
+
+  it.effect("takes the equivalence it is given, on every pass", () =>
+    Effect.gen(function* () {
+      const files = yield* Ref.make<Files>({ original: "a", mask: "" })
+      const read: Array<string> = []
+      const mask = yield* Optimistic.modifyAfter(
+        files,
+        (state) => state.original,
+        (original) =>
+          Effect.gen(function* () {
+            read.push(original)
+            // A new original, then the same one in capitals, which this equivalence takes for it.
+            const next = read.length === 1 ? "b" : String.toUpperCase(original)
+            yield* Ref.update(files, (state) => ({ ...state, original: next }))
+            return String.toUpperCase(original)
+          }),
+        (state, made) => writeMask(state, made),
+        (self, that) => String.toLowerCase(self) === String.toLowerCase(that)
+      )
+      assert.strictEqual(mask, "B")
+      assert.deepStrictEqual(read, ["a", "b"])
+    })
+  )
+
   it.effect("does not start over for a change to what it does not watch", () =>
     Effect.gen(function* () {
       const files = yield* Ref.make<Files>({ original: "a", mask: "" })

@@ -2087,9 +2087,8 @@ const Routes = Layer.mergeAll(
       // changed meanwhile.
       const name = yield* Optimistic.modifyAfter(
         state.images,
-        (images) => Option.getOrUndefined(Option.flatMap(originalFile, (file) => Record.get(images, file))),
-        (read) =>
-          Effect.transposeOption(Option.map(Option.fromUndefinedOr(read), (bytes) => withMaskAlpha(bytes, content))),
+        (images) => Option.flatMap(originalFile, (file) => Record.get(images, file)),
+        (read) => Effect.transposeOption(Option.map(read, (bytes) => withMaskAlpha(bytes, content))),
         (
           images,
           masked

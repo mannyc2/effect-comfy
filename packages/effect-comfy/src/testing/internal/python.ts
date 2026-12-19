@@ -237,9 +237,11 @@ const jsonCharacter = (char: string): string => {
 /**
  * `json.dumps(value)` of a value decoded from JSON, with its defaults: `", "`
  * and `": "` between items, every character outside printable ASCII escaped,
- * and a number as `repr` writes it. A float JSON wrote without a fraction
- * (`1.0`) reaches JavaScript as a whole number, so this writes it as an int
- * (`1`), shorter than Python would.
+ * and a number as `repr` writes it. JSON's text is gone by then, and with it
+ * what Python reads in some numbers: a float written without a fraction
+ * (`1.0`) is written as an int (`1`); the int `-0`, which Python writes `0`,
+ * as the float `-0.0`; and an int past 2^53, whose digits Python keeps, as
+ * a float (`1e+16` for `10000000000000000`).
  */
 export const jsonDumps = (value: unknown): string => {
   if (Predicate.isNumber(value) && !Number.isFinite(value)) {

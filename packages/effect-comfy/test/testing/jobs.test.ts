@@ -64,4 +64,34 @@ describe("jobs", () => {
       preview: { ...video, nodeId: "2", mediaType: "gifs" }
     })
   })
+
+  it("shows an item ComfyUI knows only by its audio format, or its 3D or text extension in any case", () => {
+    // Under media types ComfyUI does not know, as custom nodes name them.
+    const latent = { filename: "ComfyUI_00001_.latent", subfolder: "", type: "output" }
+    const audio = { filename: "take.flac", subfolder: "", type: "output", format: "audio/flac" }
+    const mesh = { filename: "MESH.GLB", subfolder: "", type: "temp" }
+    const notes = { filename: "Notes.MD", subfolder: "", type: "output" }
+    const outputs = {
+      "1": { latents: [latent] },
+      "2": { clips: [audio] },
+      "3": { meshes: [mesh] },
+      "4": { files: [notes] }
+    }
+    assert.deepStrictEqual(Jobs.outputsSummary(outputs), {
+      count: 4,
+      previewable: 3,
+      preview: { ...audio, nodeId: "2", mediaType: "clips" }
+    })
+    // Without the saved audio, the 3D file shows before the text file.
+    assert.deepStrictEqual(Jobs.outputsSummary({ "3": outputs["3"], "4": outputs["4"] }).preview, {
+      ...mesh,
+      nodeId: "3",
+      mediaType: "meshes"
+    })
+    assert.deepStrictEqual(Jobs.outputsSummary({ "4": outputs["4"] }).preview, {
+      ...notes,
+      nodeId: "4",
+      mediaType: "files"
+    })
+  })
 })
