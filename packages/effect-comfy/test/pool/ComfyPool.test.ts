@@ -122,6 +122,41 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
       assert.isTrue(Option.exists(secondOwner, (entry) => entry.backendId === gpu1))
     }).pipe(Effect.scoped)
   )
+
+  it.effect("queues a prompt id once when both clients send it and no PromptDirectory is provided", () =>
+    Effect.gen(function* () {
+      const a = yield* makeFakeBackend
+      const b = yield* makeFakeBackend
+      const backends = ComfyBackends.layer(
+        {
+          "gpu-0": { connection: { baseUrl: a.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: b.connection.baseUrl } }
+        },
+        { healthCheckInterval: false }
+      )
+      // The router prefers gpu-1: asked about the second call, it would queue
+      // the prompt there too.
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const ctx = yield* Layer.build(
+        Layer.mergeAll(ComfyPool.layerClient(), ComfyPool.layerComfyClient()).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              backends,
+              orderedRouter(() => [gpu1, gpu0], seen)
+            )
+          )
+        )
+      )
+      const pool = Context.get(ctx, ComfyPool.PoolClient)
+      const comfy = Context.get(ctx, ComfyClient.ComfyClient)
+      const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000001")
+
+      yield* pool("QueuePrompt", { workflow, promptId }).pipe(PoolRouting.withBackend("gpu-0"))
+      const again = yield* comfy("QueuePrompt", { workflow, promptId })
+      assert.strictEqual(again.promptId, promptId)
+      assert.lengthOf(routed(seen, "QueuePrompt"), 0)
+    }).pipe(Effect.scoped)
+  )
 })
 
 // Ranks the backends in `order(procedure)`'s order and records every request.

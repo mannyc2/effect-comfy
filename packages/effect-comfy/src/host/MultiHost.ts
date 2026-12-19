@@ -38,7 +38,7 @@ import { PooledRpcs } from "../pool/ComfyPool.ts"
 import { makeHandlers } from "../pool/internal/dispatch.ts"
 import { isReadyBackend } from "../pool/internal/eligibility.ts"
 import { canFailoverRead, runEffectWithFailover } from "../pool/internal/failover.ts"
-import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
+import { layerShared, type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
 import { locateImage, withBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
 import { runHook } from "../pool/PoolHooks.ts"
 import * as PoolRouting from "../pool/PoolRouting.ts"
@@ -169,6 +169,12 @@ const serveBackendImage = (
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
+ * The default `PromptDirectory` and `ComfyRouter` are made once per layer
+ * graph and shared by every pool consumer built in it (`layerClient`,
+ * `layerComfyClient`, `MultiHost.layer`, `ClusterClient.layerControl`), so a
+ * prompt id reaches one backend whichever of them sends it. Two pools in one
+ * graph need a `PromptDirectory` each.
+ *
  * Uses the `CircuitBreaker` attached when `ComfyBackends` was built. Dies with
  * `ComfyConnection.InvalidOption` when `userdataBackend` names an unregistered
  * backend id, or with `IllegalArgumentError` when `token` (or
@@ -182,14 +188,16 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
     Effect.gen(function* () {
       const setup = yield* HostCommon.prepareHostSetup(options)
       const runtime = yield* resolvePoolRuntime(options)
-      const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
+      const { backends, breaker, directory, hooks, pendingQueue, reactivity, router, storage, userdataBackend } =
+        runtime
 
-      const handlers = yield* makeHandlers(backends, directory, reactivity, {
+      const handlers = makeHandlers(backends, directory, reactivity, {
         storage,
         userdataBackend,
         router,
         breaker,
-        hooks
+        hooks,
+        pendingQueue
       })
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(
         Layer.provide(HostCommon.handlerSafetyLayers)
@@ -369,4 +377,4 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
 
       return Layer.mergeAll(rpc, images, livePreviews, health, session, pinnedRpc, pinnedImages)
     })
-  ).pipe(Layer.provide(Digest.layerWebCrypto))
+  ).pipe(Layer.provide([Digest.layerWebCrypto, layerShared]))

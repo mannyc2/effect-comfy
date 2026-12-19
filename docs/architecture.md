@@ -279,8 +279,10 @@ and opt-in `healthEndpoints` on `ComfyHost`):
   - `PromptDirectory` tracks `PromptId -> BackendId` and artifact affinity in bounded TTL STM maps (`TxHashMap`
     - `TxQueue`, or durable `layerKeyValueStore`), composing inside `Effect.tx` with
       `ComfyBackends.reserveWithPlan` and a per-`promptId` queueing gate so retries and concurrent duplicates
-      execute at most once across the fleet. Under `storage: "local"`, a prompt that loads files uploaded through
-      the pool goes to the backend holding them.
+      execute at most once across the fleet. The default directory, router and gate are built once per layer
+      graph, so `ComfyPool`'s clients, `MultiHost` and `ClusterClient.layerControl` built together share them.
+      Under `storage: "local"`, a prompt that loads files uploaded through the pool goes to the backend holding
+      them.
   - A `RunTemplate` without `x-comfy-affinity`, under a router that ranks by affinity (`ComfyRouter.usesAffinity`,
     set by `layerConsistentHash`), is described on one backend before it is routed, so its model loaders give it
     the key a `Run` of the same workflow gets.

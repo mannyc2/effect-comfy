@@ -74,6 +74,8 @@ export interface DispatchOptions {
   readonly router: ComfyRouter["Service"]
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly hooks: Option.Option<PoolHooks["Service"]>
+  /** The prompts whose first `POST /prompt` is in flight, shared by every consumer of the pool. */
+  readonly pendingQueue: Ref.Ref<HashMap.HashMap<PromptId, Latch.Latch>>
 }
 
 interface WritePlan {
@@ -97,9 +99,10 @@ interface WriteHints {
 }
 
 /** Singleflight gate per `promptId` while its initial `POST /prompt` is in flight. */
-const makeQueueGate = Effect.fnUntraced(function* (directory: PromptDirectory["Service"]) {
-  const pendingQueue = yield* Ref.make(HashMap.empty<PromptId, Latch.Latch>())
-
+const makeQueueGate = (
+  directory: PromptDirectory["Service"],
+  pendingQueue: Ref.Ref<HashMap.HashMap<PromptId, Latch.Latch>>
+) => {
   const enterQueue = (promptId: PromptId): Effect.Effect<{ readonly leader: boolean; readonly latch: Latch.Latch }> =>
     Ref.modify(
       pendingQueue,
@@ -157,22 +160,22 @@ const makeQueueGate = Effect.fnUntraced(function* (directory: PromptDirectory["S
       (gate) => release(gate)
     )
   }
-})
+}
 
 /**
  * Builds the 33 `PooledRpcs` handler functions routing every `ComfyRpcs`
  * procedure across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`,
  * and `ExecutionPlan`.
  */
-export const makeHandlers = Effect.fnUntraced(function* (
+export const makeHandlers = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory["Service"],
   reactivity: Option.Option<Reactivity.Reactivity>,
   options: DispatchOptions
-) {
+) => {
   const { breaker, hooks, router } = options
   const { invalidate, mutates } = makeReactivity(reactivity)
-  const acquireQueueGate = yield* makeQueueGate(directory)
+  const acquireQueueGate = makeQueueGate(directory, options.pendingQueue)
   const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, indexV2Entries, recordRunEvent } = makeIndexer(
     backends,
     directory,
@@ -1198,4 +1201,4 @@ export const makeHandlers = Effect.fnUntraced(function* (
         runUserdataWrite("DeleteWorkflow", ctx, (handle) => handle.procedures.DeleteWorkflow(payload))
       ).pipe(mutates([ReactivityKeys.workflows]))
   }
-})
+}

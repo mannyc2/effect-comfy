@@ -1,12 +1,15 @@
 /**
- * Resolves the shared optional pool collaborators (`PromptDirectory`,
- * `ComfyRouter`, `PoolHooks`, `CircuitBreaker`, `Reactivity`) and validates
- * `userdataBackend` once so in-process `ComfyPool` and network `MultiHost`
- * always share one `PromptDirectory` and `ComfyRouter` instance.
+ * Resolves the optional pool collaborators (`PromptDirectory`, `ComfyRouter`,
+ * `PoolHooks`, `CircuitBreaker`, `Reactivity`) and validates
+ * `userdataBackend`. The defaults a pool falls back to, and its per-prompt
+ * queue gate, come from `layerShared`, built once per layer graph, so every
+ * consumer of a pool built together (`ComfyPool`'s clients, `MultiHost`,
+ * `ClusterClient.layerControl`) shares them.
  */
-import { Context, Effect, Formatter, Layer, Option } from "effect"
+import { Context, Effect, Formatter, HashMap, type Latch, Layer, Option, Ref } from "effect"
 import { Reactivity } from "effect/reactivity"
 import * as ComfyConnection from "../../ComfyConnection.ts"
+import type { PromptId } from "../../ComfySchema.ts"
 import { ComfyBackends } from "../ComfyBackends.ts"
 import * as ComfyRouter from "../ComfyRouter.ts"
 import { PoolHooks } from "../PoolHooks.ts"
@@ -32,17 +35,48 @@ export interface PoolDispatchConfig {
   readonly userdataBackend?: BackendId | "shared" | undefined
 }
 
-/** Resolves pool collaborators from context, building defaults in the enclosing scope. */
+/**
+ * What every consumer of a pool must share: the `PromptDirectory` and
+ * `ComfyRouter` used when none is provided, and the prompts whose first
+ * `POST /prompt` is in flight, which the queue gate makes duplicates wait for.
+ * Separate directories or gates would let one prompt id be queued on two
+ * backends.
+ */
+export class PoolShared extends Context.Service<
+  PoolShared,
+  {
+    readonly directory: PromptDirectory.PromptDirectory["Service"]
+    readonly router: ComfyRouter.ComfyRouter["Service"]
+    readonly pendingQueue: Ref.Ref<HashMap.HashMap<PromptId, Latch.Latch>>
+  }
+>()("effect-comfy/pool/internal/PoolShared") {}
+
+/**
+ * Built once per layer graph: a module-level layer is memoized by reference,
+ * so the consumers that provide it share one instance. Several pools built in
+ * one graph share it too; give each its own `PromptDirectory` then, since
+ * uploads are found by file name.
+ */
+export const layerShared: Layer.Layer<PoolShared> = Layer.effect(
+  PoolShared,
+  Effect.gen(function* () {
+    return PoolShared.of({
+      directory: yield* PromptDirectory.PromptDirectory,
+      router: yield* ComfyRouter.ComfyRouter,
+      pendingQueue: yield* Ref.make(HashMap.empty<PromptId, Latch.Latch>())
+    })
+  })
+).pipe(Layer.provide(Layer.mergeAll(PromptDirectory.layerMemory(), ComfyRouter.layerLeastLoaded())))
+
+/** Resolves pool collaborators from context, falling back to the shared defaults. */
 export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDispatchConfig) {
   const backends = yield* ComfyBackends
-  const existingDirectory = yield* Effect.serviceOption(PromptDirectory.PromptDirectory)
-  const directory = Option.isSome(existingDirectory)
-    ? existingDirectory.value
-    : Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
-  const existingRouter = yield* Effect.serviceOption(ComfyRouter.ComfyRouter)
-  const router = Option.isSome(existingRouter)
-    ? existingRouter.value
-    : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
+  const shared = yield* PoolShared
+  const directory = Option.getOrElse(
+    yield* Effect.serviceOption(PromptDirectory.PromptDirectory),
+    () => shared.directory
+  )
+  const router = Option.getOrElse(yield* Effect.serviceOption(ComfyRouter.ComfyRouter), () => shared.router)
   const hooks = yield* Effect.serviceOption(PoolHooks)
   const breaker = yield* backends.circuitBreaker
   const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
@@ -59,5 +93,15 @@ export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDis
     )
   }
 
-  return { backends, directory, router, hooks, breaker, reactivity, storage, userdataBackend }
+  return {
+    backends,
+    directory,
+    router,
+    hooks,
+    breaker,
+    reactivity,
+    storage,
+    userdataBackend,
+    pendingQueue: shared.pendingQueue
+  }
 })

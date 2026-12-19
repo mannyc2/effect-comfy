@@ -21,7 +21,7 @@ import * as InProcess from "../internal/inProcess.ts"
 import { mapFlatClientErrors } from "../internal/remoteClient.ts"
 import { ComfyBackends } from "./ComfyBackends.ts"
 import { makeHandlers } from "./internal/dispatch.ts"
-import { type PoolDispatchConfig, resolvePoolRuntime } from "./internal/runtime.ts"
+import { layerShared, type PoolDispatchConfig, resolvePoolRuntime } from "./internal/runtime.ts"
 import { toComfyRequestError } from "./PoolError.ts"
 import * as PoolRouting from "./PoolRouting.ts"
 
@@ -79,6 +79,12 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * - `PoolHooks` (opt-in observability callbacks)
  * - `Reactivity` (opt-in cache invalidation)
  *
+ * The default `PromptDirectory` and `ComfyRouter` are made once per layer
+ * graph and shared by every pool consumer built in it (`layerClient`,
+ * `layerComfyClient`, `MultiHost.layer`, `ClusterClient.layerControl`), so a
+ * prompt id reaches one backend whichever of them sends it. Two pools in one
+ * graph need a `PromptDirectory` each.
+ *
  * Also reads the `CircuitBreaker` configured on `ComfyBackends` when present.
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id.
@@ -101,16 +107,17 @@ export const layerHandlers = (
   Layer.unwrap(
     Effect.gen(function* () {
       const runtime = yield* resolvePoolRuntime(options)
-      const handlers = yield* makeHandlers(runtime.backends, runtime.directory, runtime.reactivity, {
+      const handlers = makeHandlers(runtime.backends, runtime.directory, runtime.reactivity, {
         storage: runtime.storage,
         userdataBackend: runtime.userdataBackend,
         router: runtime.router,
         breaker: runtime.breaker,
-        hooks: runtime.hooks
+        hooks: runtime.hooks,
+        pendingQueue: runtime.pendingQueue
       })
       return PooledRpcs.toLayer(PooledRpcs.of(handlers))
     })
-  )
+  ).pipe(Layer.provide(layerShared))
 
 /**
  * Provides an in-process `PoolClient` wired straight to `layerHandlers` and
