@@ -976,8 +976,8 @@ describe("Template.describeProblem", () => {
   it("escapes the value it repeats, and cuts a long one", () => {
     const choices = Template.Choices.cases.All.make({ choices: [] })
     assert.include(unknownChoice('say "hi"\n\\\u0001', choices), `is "say \\"hi\\"\\n\\\\\\u0001", which`)
-    const long = String.repeat(500)("a")
-    assert.include(unknownChoice(long, choices), `is "${String.repeat(200)("a")}..." (500 characters), which`)
+    const long = String.repeat("a", 500)
+    assert.include(unknownChoice(long, choices), `is "${String.repeat("a", 200)}..." (500 characters), which`)
     assert.include(unknownChoice(7, choices), "is 7, which")
   })
 

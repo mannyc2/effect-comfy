@@ -96,8 +96,8 @@ const serve = (model: Model, request: HttpClientRequest.HttpClientRequest) =>
       const items = Array.map(model.queue, ({ number, promptId }) => [number, promptId, {}, {}, []])
       return [model, answer(request, 200, { queue_running: [], queue_pending: items })] as const
     }
-    if (request.method === "GET" && String.startsWith("/history/")(path)) {
-      const promptId = decodeURIComponent(String.slice("/history/".length)(path))
+    if (request.method === "GET" && String.startsWith(path, "/history/")) {
+      const promptId = decodeURIComponent(String.slice(path, "/history/".length))
       const entry = Option.map(Record.get(model.history, promptId), (number) => ({
         [promptId]: { prompt: [number, promptId, {}, {}, []], outputs: {}, status: { status_str: "success" } }
       }))
@@ -234,7 +234,7 @@ const unreadableHistory = handMade((request, path) =>
     if (request.method === "GET" && path === "/queue") {
       return answer(request, 200, { queue_running: [], queue_pending: [] })
     }
-    if (request.method === "GET" && String.startsWith("/history/")(path)) {
+    if (request.method === "GET" && String.startsWith(path, "/history/")) {
       return HttpClientResponse.fromWeb(
         request,
         new Response("<html>not json", { headers: { "content-type": "application/json" } })
@@ -307,8 +307,8 @@ describe("Prompts.run", () => {
           if (request.method === "GET" && path === "/queue") {
             return answer(request, 200, { queue_running: [], queue_pending: [] })
           }
-          if (request.method === "GET" && String.startsWith("/history/")(path)) {
-            const promptId = decodeURIComponent(String.slice("/history/".length)(path))
+          if (request.method === "GET" && String.startsWith(path, "/history/")) {
+            const promptId = decodeURIComponent(String.slice(path, "/history/".length))
             yield* Ref.update(historyCalls, (count) => count + 1)
             return answer(request, 200, {
               [promptId]: { prompt: [1, promptId, {}, {}, []], outputs: {}, status: { status_str: "success" } }

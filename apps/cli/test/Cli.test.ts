@@ -235,7 +235,7 @@ const mcpReply = Effect.fnUntraced(function* (
   const fiber = yield* Effect.forkScoped(comfy(args).pipe(Effect.provideService(Stdio.Stdio, stdio)))
   const answer = yield* Stream.fromQueue(output).pipe(
     Stream.splitLines,
-    Stream.filter((line) => String.includes(`"id":${id}`)(line)),
+    Stream.filter((line) => String.includes(line, `"id":${id}`)),
     Stream.runHead,
     TestClock.withLive
   )
@@ -330,7 +330,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         assert.strictEqual(error[Runtime.errorReported], false)
       }
       assert.strictEqual(
-        Array.length(Array.filter(yield* stderrLines, (line) => String.includes(missingToken)(line))),
+        Array.length(Array.filter(yield* stderrLines, (line) => String.includes(line, missingToken))),
         2
       )
     }).pipe(Effect.scoped)
@@ -376,7 +376,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           yield* stderrLines.pipe(
             Effect.flatMap((lines) =>
               Effect.fromOption(
-                Array.findFirst(Array.drop(lines, before), (line) => String.startsWith("comfy serve: RPC at")(line))
+                Array.findFirst(Array.drop(lines, before), (line) => String.startsWith(line, "comfy serve: RPC at"))
               )
             ),
             Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
@@ -408,7 +408,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         comfy(["serve", "--max-payload", "1024"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
       )
       const line = yield* awaitStderr(/^comfy serve: RPC at/)
-      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const url = String.replace(line, "comfy serve: RPC at ", "")
       const first = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const firstClient = Context.get(first, ComfyClient.ComfyClient)
       const stats = yield* firstClient("GetSystemStats", undefined)
@@ -430,16 +430,16 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     Effect.gen(function* () {
       const fiber = yield* Effect.forkScoped(comfy(["serve"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" })))
       const line = yield* awaitStderr(/^comfy serve: RPC at/)
-      assert.isFalse(String.includes("chosen")(line))
+      assert.isFalse(String.includes(line, "chosen"))
       // Listening on loopback, it has nothing to warn of.
       assert.deepStrictEqual(yield* stderrLines, [line])
-      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const url = String.replace(line, "comfy serve: RPC at ", "")
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
       assert.strictEqual(stats.system.os, "posix")
       // Any answer means the port is open; a refused connection, that it is closed.
       const http = Context.get(yield* Layer.build(FetchHttpClient.layer), HttpClient.HttpClient)
-      const listening = http.get(String.replace(/^ws/, "http")(url)).pipe(
+      const listening = http.get(String.replace(url, /^ws/, "http")).pipe(
         Effect.as(true),
         Effect.catchTag("HttpClientError", () => Effect.succeed(false))
       )
@@ -576,7 +576,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.notInclude(source, "ExampleDynamic")
       yield* comfy(["codegen", "--out", out, "--module", "nodes", "--check"])
 
-      yield* fs.writeFileString(out, String.replace(/KSampler: "[0-9a-f]{8}"/, 'KSampler: "00000000"')(source))
+      yield* fs.writeFileString(out, String.replace(source, /KSampler: "[0-9a-f]{8}"/, 'KSampler: "00000000"'))
       const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--check"]))
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
@@ -601,12 +601,12 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
 
       // A formatter that writes single quotes leaves a file --check still reads.
       yield* comfy(["codegen", "--out", out])
-      const singleQuoted = String.replaceAll('"', "'")(yield* fs.readFileString(out))
+      const singleQuoted = String.replaceAll(yield* fs.readFileString(out), '"', "'")
       yield* fs.writeFileString(out, singleQuoted)
       yield* comfy(["codegen", "--out", out, "--check"])
 
       // A line added to the hashes by hand leaves none it can read.
-      yield* fs.writeFileString(out, String.replace("hashes: {\n", "hashes: {\n    // regenerated\n")(singleQuoted))
+      yield* fs.writeFileString(out, String.replace(singleQuoted, "hashes: {\n", "hashes: {\n    // regenerated\n"))
       assert.instanceOf(yield* Effect.flip(comfy(["codegen", "--out", out, "--check"])), RpcCli.ProcedureFailed)
       assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), unreadable)
     }).pipe(Effect.scoped)
@@ -934,7 +934,7 @@ layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsol
       )
       assert.instanceOf(error, ReadonlyTemplates)
       assert.strictEqual(error[Runtime.errorReported], false)
-      assert.isTrue(Array.some(yield* stderrLines, (line) => String.includes(readonlyTemplates)(line)))
+      assert.isTrue(Array.some(yield* stderrLines, (line) => String.includes(line, readonlyTemplates)))
     }).pipe(Effect.scoped)
   )
   it.effect("calls ComfyUI at COMFYUI_URL", () =>
@@ -985,7 +985,7 @@ layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsol
       const config = withConfig({ COMFYUI_URL: baseUrl.href, COMFY_HOST_TOKEN: "chosen", COMFY_HOST_URL: "not a url" })
       yield* Effect.forkScoped(configured(["serve"]).pipe(config))
       const line = yield* awaitStderr(/^comfy serve: RPC at/)
-      const url = String.replace("comfy serve: RPC at ", "")(line)
+      const url = String.replace(line, "comfy serve: RPC at ", "")
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
       assert.strictEqual(stats.system.comfyui_version, FakeComfy.systemStats.system.comfyui_version)

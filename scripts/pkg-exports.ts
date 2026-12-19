@@ -77,15 +77,15 @@ interface PackageReport {
 }
 
 const cleanJsDoc = (block: string) => {
-  const lines = Array.map(String.split(block, "\n"), (line) => String.trim(String.replace(/^\s*\*\s?/, "")(line)))
+  const lines = Array.map(String.split(block, "\n"), (line) => String.trim(String.replace(line, /^\s*\*\s?/, "")))
   const tag = (prefix: string) =>
     Option.match(
-      Array.findFirst(lines, (line) => String.startsWith(prefix)(line)),
-      { onNone: () => "", onSome: (line) => String.trim(String.slice(prefix.length)(line)) }
+      Array.findFirst(lines, (line) => String.startsWith(line, prefix)),
+      { onNone: () => "", onSome: (line) => String.trim(String.slice(line, prefix.length)) }
     )
   const prose: Array<string> = []
   for (const line of lines) {
-    if (String.startsWith("@")(line) || (line === "" && prose.length > 0)) {
+    if (String.startsWith(line, "@") || (line === "" && prose.length > 0)) {
       break
     }
     if (line !== "") {
@@ -116,8 +116,8 @@ const parseSymbols = (source: string): ReadonlyArray<string> =>
     ...Array.flatMap(
       Array.fromIterable(String.matchAll(source, /^export\s+(?:type\s+)?\{([^}]*)\}(?:\s*from\s*["'][^"']+["'])?/gm)),
       (match) =>
-        Array.filterMap(String.split(String.replace(/\/\*[\s\S]*?\*\//g, "")(match[1] ?? ""), ","), (part) => {
-          const clean = String.trim(String.replace(/^type\s+/, "")(String.trim(part)))
+        Array.filterMap(String.split(String.replace(match[1] ?? "", /\/\*[\s\S]*?\*\//g, ""), ","), (part) => {
+          const clean = String.trim(String.replace(String.trim(part), /^type\s+/, ""))
           const exported = Array.last(String.split(clean, /\s+as\s+/))
           return Option.isSome(exported) && /^[A-Za-z_]\w*$/.test(exported.value)
             ? Result.succeed(exported.value)
@@ -132,11 +132,11 @@ const resolveSourceTarget = (value: unknown): Option.Option<string> =>
     if (!Predicate.isString(raw)) {
       return Option.none()
     }
-    if (String.endsWith(".ts")(raw)) {
+    if (String.endsWith(raw, ".ts")) {
       return Option.some(raw)
     }
-    return String.endsWith(".js")(raw)
-      ? Option.some(String.replace(/^\.\/(?:dist|lib)\//, "./src/")(String.replace(/\.js$/, ".ts")(raw)))
+    return String.endsWith(raw, ".js")
+      ? Option.some(String.replace(String.replace(raw, /\.js$/, ".ts"), /^\.\/(?:dist|lib)\//, "./src/"))
       : Option.none()
   })
 
@@ -151,7 +151,7 @@ const parseBarrel = (source: string) => {
       const rel = match[2]
       return rel === undefined
         ? []
-        : Array.filterMap(String.split(String.replace(/\/\*[\s\S]*?\*\//g, "")(match[1] ?? ""), ","), (part) => {
+        : Array.filterMap(String.split(String.replace(match[1] ?? "", /\/\*[\s\S]*?\*\//g, ""), ","), (part) => {
             const exported = Array.last(String.split(String.trim(part), /\s+as\s+/))
             return Option.isSome(exported) && /^[A-Za-z_]\w*$/.test(exported.value)
               ? Result.succeed({ name: exported.value, rel })
@@ -195,7 +195,7 @@ const collectPackage = Effect.fnUntraced(function* (pkgDir: string) {
   })
 
   for (const [key, value] of Record.toEntries(manifest.exports)) {
-    if (String.includes("*")(key)) {
+    if (String.includes(key, "*")) {
       continue
     }
     const resolved = resolveSourceTarget(value)
@@ -206,8 +206,8 @@ const collectPackage = Effect.fnUntraced(function* (pkgDir: string) {
     if (!(yield* fs.exists(targetFile))) {
       continue
     }
-    const subpath = key === "." ? manifest.name : `${manifest.name}/${String.slice(2)(key)}`
-    if (String.endsWith("/index.ts")(targetFile)) {
+    const subpath = key === "." ? manifest.name : `${manifest.name}/${String.slice(key, 2)}`
+    if (String.endsWith(targetFile, "/index.ts")) {
       seenFiles.add(targetFile)
       const barrel = parseBarrel(yield* fs.readFileString(targetFile))
       const dir = path.dirname(targetFile)
@@ -238,7 +238,7 @@ const collectPackage = Effect.fnUntraced(function* (pkgDir: string) {
     for (const rel of files) {
       const abs = path.resolve(srcDir, rel)
       if (!seenFiles.has(abs)) {
-        const withoutExt = String.replace(/\.ts$/, "")(rel)
+        const withoutExt = String.replace(rel, /\.ts$/, "")
         yield* readEntry(`${manifest.name}/${withoutExt}`, path.basename(withoutExt), "direct", abs)
       }
     }
@@ -266,7 +266,7 @@ const renderMarkdown = (reports: ReadonlyArray<PackageReport>): string =>
       ...Array.map(
         report.entries,
         (entry) =>
-          `| \`${entry.subpath}\` | \`${entry.name}\` | ${entry.kind} | ${entry.stability} | ${String.replace(/\|/g, "\\|")(entry.summary)} |`
+          `| \`${entry.subpath}\` | \`${entry.name}\` | ${entry.kind} | ${entry.stability} | ${String.replace(entry.summary, /\|/g, "\\|")} |`
       ),
       ""
     ]),
@@ -299,8 +299,8 @@ const cli = Command.make(
       const all = Array.flatten(Array.map(reports, (report) => report.entries))
       const missing = Array.filter(all, (entry) =>
         strictRows
-          ? !String.includes(`| \`${entry.name}\` |`)(content) && !String.includes(`| \`${entry.spec}\` |`)(content)
-          : !String.includes(`\`${entry.name}\``)(content) && !String.includes(`\`${entry.spec}\``)(content)
+          ? !String.includes(content, `| \`${entry.name}\` |`) && !String.includes(content, `| \`${entry.spec}\` |`)
+          : !String.includes(content, `\`${entry.name}\``) && !String.includes(content, `\`${entry.spec}\``)
       )
       if (Array.isReadonlyArrayNonEmpty(missing)) {
         const list = Array.join(

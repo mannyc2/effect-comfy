@@ -73,7 +73,7 @@ export const randomPromptId: Effect.Effect<PromptId> = Effect.flatMap(secureRand
 // makes the mistake ours and typed.
 const isRelativePath = Schema.makeFilter<string>(
   (path) =>
-    (!String.includes("\\")(path) &&
+    (!String.includes(path, "\\") &&
       Array.every(String.split(path, "/"), (part) => part !== "" && part !== "." && part !== "..")) ||
     "a relative path such as portraits/fox.json, without empty, . or .. parts"
 )
@@ -82,7 +82,7 @@ const isRelativePath = Schema.makeFilter<string>(
 // own files, such as its bookmarks in `.index.json`, hidden in the same folder.
 const isWorkflowFile = Schema.makeFilter<string>(
   (path) =>
-    (String.endsWith(".json")(path) && !Array.some(String.split(path, "/"), (part) => String.startsWith(".")(part))) ||
+    (String.endsWith(path, ".json") && !Array.some(String.split(path, "/"), (part) => String.startsWith(part, "."))) ||
     "a .json file, with no part starting with ."
 )
 

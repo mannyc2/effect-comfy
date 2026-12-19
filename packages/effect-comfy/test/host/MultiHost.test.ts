@@ -593,8 +593,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
       const rpcErr = yield* Effect.flip(cluster("GetSystemStats", undefined))
       for (const text of [rpcErr.message, Formatter.format(rpcErr), Cause.pretty(Cause.fail(rpcErr))]) {
-        assert.isFalse(String.includes(refusedAddress)(text), text)
-        assert.isFalse(String.includes(Redacted.value(FakeComfy.token))(text), text)
+        assert.isFalse(String.includes(text, refusedAddress), text)
+        assert.isFalse(String.includes(text, Redacted.value(FakeComfy.token)), text)
       }
 
       const http = yield* HttpClient.HttpClient
@@ -605,8 +605,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       )
       assert.strictEqual(imgRes.status, 502)
       const body = yield* imgRes.text
-      assert.isFalse(String.includes(refusedAddress)(body), body)
-      assert.isFalse(String.includes(Redacted.value(FakeComfy.token))(body), body)
+      assert.isFalse(String.includes(body, refusedAddress), body)
+      assert.isFalse(String.includes(body, Redacted.value(FakeComfy.token)), body)
     }).pipe(Effect.scoped)
   )
 
@@ -852,7 +852,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const switchableHttp = Layer.succeed(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
-            MutableRef.get(cutGpu0) && String.includes(b0.connection.baseUrl.host)(request.url)
+            MutableRef.get(cutGpu0) && String.includes(request.url, b0.connection.baseUrl.host)
               ? Effect.fail(
                   new HttpClientError.HttpClientError({
                     reason: new HttpClientError.TransportError({ request, description: "gpu-0 offline" })
@@ -996,8 +996,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           HttpClient.HttpClient,
           HttpClient.make((request) =>
             Effect.gen(function* () {
-              const isGpu0 = String.includes(b0.connection.baseUrl.host)(request.url)
-              const isGpu0Prompt = isGpu0 && String.includes("/prompt")(request.url)
+              const isGpu0 = String.includes(request.url, b0.connection.baseUrl.host)
+              const isGpu0Prompt = isGpu0 && String.includes(request.url, "/prompt")
               if (MutableRef.get(cutGpu0) && isGpu0) {
                 return yield* new HttpClientError.HttpClientError({
                   reason: new HttpClientError.TransportError({ request, description: "gpu-0 disconnected" })

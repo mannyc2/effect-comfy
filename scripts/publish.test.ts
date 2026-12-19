@@ -93,7 +93,7 @@ const publish = Effect.fnUntraced(function* (
     })
   )
   const called = Array.filter(
-    String.split(String.replaceAll(dir, "<dir>")(yield* fs.readFileString(calls)), "\n"),
+    String.split(String.replaceAll(yield* fs.readFileString(calls), dir, "<dir>"), "\n"),
     (line) => line !== ""
   )
   return { outcome, called }

@@ -11,7 +11,7 @@ const Env = ComfyClient.layerFromConnection.pipe(Layer.provideMerge(FakeComfyLiv
 const waiting = { "1": { class_type: "Waits", inputs: {} } }
 const busy = { "1": { class_type: "Busy", inputs: {} } }
 
-const isLast = (line: string) => String.endsWith("done")(line) || String.endsWith("interrupted")(line)
+const isLast = (line: string) => String.endsWith(line, "done") || String.endsWith(line, "interrupted")
 
 layer(Env, { buildPerTest: true })("06-watch-the-queue", (it) => {
   it.effect("shows the queue as it changes, and follows each prompt to its end", () =>
@@ -26,7 +26,7 @@ layer(Env, { buildPerTest: true })("06-watch-the-queue", (it) => {
       )
       yield* comfy("QueuePrompt", { workflow: waiting })
       // Let the prompt run once the watcher follows it.
-      yield* Effect.repeat(Queue.take(lines), { until: (line) => String.endsWith("queued")(line) })
+      yield* Effect.repeat(Queue.take(lines), { until: (line) => String.endsWith(line, "queued") })
       yield* fake.release
       yield* Fiber.join(watching)
       const seen = yield* Queue.takeAll(lines)

@@ -1,4 +1,4 @@
-import { Array } from "effect"
+import { Array, String } from "effect"
 import { RuleTester } from "oxlint/plugins-dev"
 import { describe, it } from "vitest"
 import { NodeCodegen } from "../../packages/effect-comfy/src/graph/index.ts"
@@ -34,7 +34,8 @@ const generated = NodeCodegen.generate({
 
 const imports = `import { Array, Effect, Match, Option, Predicate, pipe } from "effect"\n`
 
-// String functions that take their data last only.
+// String functions that, given these first arguments, give back a function:
+// duals called data-last, and the curried `normalize` and `toLocale...`.
 const curriedStrings: ReadonlyArray<readonly [name: string, firstArguments: string]> = [
   ["substring", "1"],
   ["indexOf", '"."'],
@@ -368,6 +369,91 @@ tester.run("no-point-free", plugin.rules["no-point-free"], {
 
 // A file of TypeScript, which can wrap a lookup in a cast or an assertion.
 const typescript = "lookup.ts"
+
+const strings = 'import { Array, Context, Effect, Layer, Schema, String, pipe } from "effect"\n'
+
+// The message of `data-first` for a dual called by `name`.
+const calledDataLast = (name: string) => {
+  const escaped = String.replace(name, /[$.]/gu, "\\$&")
+  return new RegExp(`Call ${escaped} with its data first, ${escaped}\\(data, \\.\\.\\.\\)`)
+}
+
+tester.run("data-first", plugin.rules["data-first"], {
+  valid: [
+    strings + 'String.endsWith(name, ".png")',
+    // In a pipe, or kept to call later, the data-last form is what is wanted.
+    strings + 'pipe(name, String.endsWith(".png"))',
+    strings + 'const isPng = String.endsWith(".png")',
+    // Curried, with no form that takes the data first.
+    strings + 'String.normalize("NFC")(name)',
+    strings + 'String.toLocaleLowerCase("tr")(name)',
+    strings + "Schema.decodeUnknownSync(schema)(input)",
+    // Both forms take the tag first: no dual.
+    strings + "Layer.effect(Tag)(effect)",
+    strings + "Layer.succeed(Tag)(service)",
+    // `Effect.fn` gives back a function its types do not show, and a class maker takes no argument.
+    strings + 'Effect.fn("name")(function* () {})',
+    strings + 'Context.Service()("Tag")',
+    // Arguments spread, or more than the data, cannot be moved.
+    strings + "String.endsWith(...suffixes)(name)",
+    strings + 'String.endsWith(".png")(...names)',
+    strings + 'String.endsWith(".png")(name, other)',
+    strings + 'String.endsWith(".png")?.(name)',
+    strings + 'String.endsWith?.(".png")(name)',
+    // Not Effect's.
+    'const String = { endsWith: (suffix) => (name) => true }\nString.endsWith(".png")(name)',
+    'import { endsWith } from "./mine.ts"\nendsWith(".png")(name)'
+  ],
+  invalid: [
+    {
+      code: strings + 'String.endsWith(".png")(name)',
+      output: strings + 'String.endsWith(name, ".png")',
+      errors: [{ message: calledDataLast("String.endsWith") }]
+    },
+    {
+      code: strings + "String.slice(0, -1)(name)",
+      output: strings + "String.slice(name, 0, -1)",
+      errors: [{ message: calledDataLast("String.slice") }]
+    },
+    // One argument is a whole call too, `String.slice(name)`, but a call of
+    // what it gives back is the data-last one.
+    {
+      code: strings + "String.slice(1)(name)",
+      output: strings + "String.slice(name, 1)",
+      errors: [{ message: calledDataLast("String.slice") }]
+    },
+    {
+      code: strings + 'String.replace("a", /* with */ "b")(names[0])',
+      output: strings + 'String.replace(names[0], "a", /* with */ "b")',
+      errors: [{ message: calledDataLast("String.replace") }]
+    },
+    {
+      code: strings + "Array.map((n) => n + 1)(numbers)",
+      output: strings + "Array.map(numbers, (n) => n + 1)",
+      errors: [{ message: calledDataLast("Array.map") }]
+    },
+    {
+      code: strings + 'String.endsWith(".png")((first, second))',
+      output: strings + 'String.endsWith((first, second), ".png")',
+      errors: [{ message: calledDataLast("String.endsWith") }]
+    },
+    {
+      code: 'import { endsWith as ends } from "effect/String"\nends(".png")(name)',
+      output: 'import { endsWith as ends } from "effect/String"\nends(name, ".png")',
+      errors: [{ message: calledDataLast("ends") }]
+    },
+    {
+      code: tagged + "Shape.match({ Circle: () => 1, Square: () => 2 })(shapes[0])",
+      output: tagged + "Shape.match(shapes[0], { Circle: () => 1, Square: () => 2 })",
+      errors: [{ message: calledDataLast("Shape.match") }]
+    },
+    {
+      code: tagged + 'Step.$match({ Done: () => "done" })(step)',
+      output: tagged + 'Step.$match(step, { Done: () => "done" })',
+      errors: [{ message: calledDataLast("Step.$match") }]
+    }
+  ]
+})
 
 tester.run("record-get", plugin.rules["record-get"], {
   valid: [

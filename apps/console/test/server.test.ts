@@ -72,7 +72,7 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
       assert.strictEqual(stats.system.os, "posix")
 
       // 6. Browser-style cookie-authenticated /rpc WebSocket (same-origin allowed, cross-origin rejected with 403)
-      const httpOrigin = new URL(String.replace(/^ws/, "http")(hostUrl)).origin
+      const httpOrigin = new URL(String.replace(hostUrl, /^ws/, "http")).origin
       const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(FakeComfy.token)}`
       const browserClient = yield* Layer.build(
         ComfyClient.layerRemote({

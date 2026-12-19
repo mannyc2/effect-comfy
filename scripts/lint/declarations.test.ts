@@ -106,17 +106,17 @@ describe("signaturesOfType", () => {
       "{\n  <A, B>(f: (a: A) => B): (self: Box<A>) => Box<B>\n  <A, B>(self: Box<A>, f: (a: A) => B): Box<B>\n}"
     )
     assert.deepStrictEqual(dual, [
-      { minArguments: 1, maxArguments: 1, returnsFunction: true },
-      { minArguments: 2, maxArguments: 2, returnsFunction: false }
+      { minArguments: 1, maxArguments: 1, returnsFunction: true, selfFirst: false },
+      { minArguments: 2, maxArguments: 2, returnsFunction: false, selfFirst: true }
     ])
     const tagged = signaturesOfType('{\n  readonly tag: "fn"\n  (x: string): number\n}')
-    assert.deepStrictEqual(tagged, [{ minArguments: 1, maxArguments: 1, returnsFunction: false }])
+    assert.deepStrictEqual(tagged, [{ minArguments: 1, maxArguments: 1, returnsFunction: false, selfFirst: false }])
     const wrapped = signaturesOfType(
       "{\n  <A>(f: (a: A) => A):\n    (self: Box<A>) => Box<A>\n  <A>(self: Box<A>, f: (a: A) => A): Box<A>\n}"
     )
     assert.deepStrictEqual(wrapped, [
-      { minArguments: 1, maxArguments: 1, returnsFunction: true },
-      { minArguments: 2, maxArguments: 2, returnsFunction: false }
+      { minArguments: 1, maxArguments: 1, returnsFunction: true, selfFirst: false },
+      { minArguments: 2, maxArguments: 2, returnsFunction: false, selfFirst: true }
     ])
   })
 })

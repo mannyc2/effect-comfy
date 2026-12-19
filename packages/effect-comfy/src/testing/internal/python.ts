@@ -60,7 +60,7 @@ const decodeInt = Schema.decodeUnknownOption(
         const magnitude = Array.reduce(digitsOf(text), 0, (total, digit) =>
           Math.min(total * 10 + digit, Number.MAX_SAFE_INTEGER)
         )
-        return String.includes("-")(text) ? -magnitude : magnitude
+        return String.includes(text, "-") ? -magnitude : magnitude
       }),
       encode: SchemaGetter.forbidden(() => "only text a client sent is read as Python's int()")
     })
@@ -216,7 +216,7 @@ const unquoteAscii = (run: string): string =>
     new Uint8Array(
       Array.flatMap(String.split(run, /(%[0-9A-Fa-f]{2})/u), (piece, i) =>
         i % 2 === 1
-          ? [Number.parseInt(String.slice(1)(piece), 16)]
+          ? [Number.parseInt(String.slice(piece, 1), 16)]
           : Array.getSomes(Array.map(Array.fromIterable(piece), (char) => String.codePointAt(char, 0)))
       )
     )
@@ -240,7 +240,7 @@ export const unquote = (text: string): string =>
  * root.
  */
 export const resolve = (base: ReadonlyArray<string>, path: string): ReadonlyArray<string> =>
-  Array.reduce(String.split(path, "/"), String.startsWith("/")(path) ? [] : base, (parts, part) =>
+  Array.reduce(String.split(path, "/"), String.startsWith(path, "/") ? [] : base, (parts, part) =>
     part === "" || part === "." ? parts : part === ".." ? Array.dropRight(parts, 1) : Array.append(parts, part)
   )
 

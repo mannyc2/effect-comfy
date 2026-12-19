@@ -82,7 +82,7 @@ const fileChange = Effect.fnUntraced(function* (
   if (Option.isNone(after)) {
     return Option.some(`${name}: no longer recorded`)
   }
-  if (!String.startsWith("transcripts/")(name)) {
+  if (!String.startsWith(name, "transcripts/")) {
     return Bytes.Equivalence(before.value, after.value) ? Option.none() : Option.some(`${name}: other bytes`)
   }
   const text = new TextDecoder()

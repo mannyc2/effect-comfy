@@ -118,7 +118,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       // The preview's notification has no message, and no message is a preview.
       const messages = Array.map(progress, ({ payload }) => payload.message)
       assert.isTrue(Array.some(messages, (message) => message === undefined))
-      assert.isFalse(Array.some(messages, (message) => message !== undefined && String.includes('"Preview"')(message)))
+      assert.isFalse(Array.some(messages, (message) => message !== undefined && String.includes(message, '"Preview"')))
     }).pipe(Effect.scoped)
   )
 
@@ -171,7 +171,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
 })
 
 // Tool names and output shapes MCP requires.
-const longTag = String.repeat(65)("x")
+const longTag = String.repeat("x", 65)
 
 class ModelRpcs extends RpcGroup.make(
   Rpc.make("models.list", { success: Schema.Array(Schema.String) }),

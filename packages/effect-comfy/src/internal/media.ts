@@ -28,7 +28,7 @@ const sniffBytes = (bytes: Uint8Array): Option.Option<string> =>
 
 const fromFilename = (filename: string): Option.Option<string> =>
   Option.orElse(Mime.getType(filename), () =>
-    String.endsWith(".flac")(String.toLowerCase(filename)) ? Option.some("audio/flac") : Option.none()
+    String.endsWith(String.toLowerCase(filename), ".flac") ? Option.some("audio/flac") : Option.none()
   )
 
 /** Best-effort MIME type for bytes ComfyUI served, defaulting to `application/octet-stream`. */
@@ -39,4 +39,4 @@ export const mimeTypeOf = (bytes: Uint8Array, filename?: string): string =>
   )
 
 /** Whether a MIME type is an image that MCP image content blocks can carry. */
-export const isImageMimeType = (mimeType: string): boolean => String.startsWith("image/")(mimeType)
+export const isImageMimeType = (mimeType: string): boolean => String.startsWith(mimeType, "image/")

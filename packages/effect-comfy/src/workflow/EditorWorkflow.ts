@@ -1642,7 +1642,7 @@ const positional = (
 // A class ComfyUI ships, whose widgets the editor draws itself: those of a
 // custom node's class can come from the custom node's own script.
 const shipsWithComfyUI = (spec: NodeSpec.NodeSpec) =>
-  spec.module === "nodes" || String.startsWith("comfy_")(spec.module)
+  spec.module === "nodes" || String.startsWith(spec.module, "comfy_")
 
 // The editor assigns saved values to widgets by position, so a widget the
 // save has no value for, such as an input the class gained since, starts at
@@ -1753,7 +1753,7 @@ const expandPrompt = (text: string): Option.Option<string> => {
 // options of a `{a|b}` give different texts, as the editor picks one of them
 // at random.
 const dynamicPrompt = (input: string): Option.Option<string> =>
-  Option.map(expandPrompt(String.replace(comments, "")(input)), (text) => String.replace(escapes, "$1")(text))
+  Option.map(expandPrompt(String.replace(input, comments, "")), (text) => String.replace(text, escapes, "$1"))
 
 // The classes whose `filename_prefix` the editor fills patterns in when it
 // queues (`saveImageExtraOutput.ts`).
@@ -1789,8 +1789,8 @@ const patterns = /%([^%]+)%/g
 // Whether a node goes by the name is not checked, since the editor gives
 // nodes titles that the workflow does not save.
 const prefixPattern = (prefix: string): Option.Option<string> =>
-  Array.findFirst(Array.fromIterable(String.matchAll(patterns)(prefix)), ([, text = ""]) => {
-    if (String.startsWith("date:")(text)) {
+  Array.findFirst(Array.fromIterable(String.matchAll(prefix, patterns)), ([, text = ""]) => {
+    if (String.startsWith(text, "date:")) {
       return Option.some("%date:…%")
     }
     return String.split(text, ".").length === 2 ? Option.some("%Node.widget%") : Option.none()
@@ -2022,7 +2022,7 @@ const convertGraph = (
 
 const decodeGroups = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
-const isGroupNodeType = (type: string) => String.startsWith("workflow>")(type) || String.startsWith("workflow/")(type)
+const isGroupNodeType = (type: string) => String.startsWith(type, "workflow>") || String.startsWith(type, "workflow/")
 
 const usesGroupNodes = (editor: EditorWorkflow): boolean =>
   Option.exists(decodeGroups(editor.extra?.["groupNodes"]), (groups) => !Record.isEmptyReadonlyRecord(groups)) ||

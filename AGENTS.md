@@ -211,6 +211,13 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   function. An Effect module imported by its own path (`effect/http/HttpServerRequest`) is read as
   one imported from its entry point is. Without types the rule still cannot see every function
   (what another library's call returns, say), so write lambdas whether or not it complains.
+  `effect-comfy/data-first` asks for a dual of Effect's called data-last and applied at once,
+  `String.endsWith(".png")(name)`, to be called data-first, `String.endsWith(name, ".png")`, which
+  `bun run fix` writes. It knows a dual by the same overloads: one that takes the arguments given
+  gives back a function, and one that takes one more, the first named `self`, gives back the
+  result. A curried function with no data-first form (`String.normalize("NFC")(s)`,
+  `Schema.decodeUnknownSync(schema)(input)`) is left alone, and so is `Layer.effect(tag)(effect)`,
+  whose other form takes the tag first too.
   `effect-comfy/record-get` (in the `src/` of packages and apps) asks for `Record.get` where
   `record[key]`, with a key from data, is followed by `??`, `||` or `?.`, and for a `Record.has`
   check before it is assigned with `??=` or `||=`: on a plain object it also finds
@@ -233,7 +240,8 @@ secondhand notes on the talk, not its transcript; check the talk before treating
   give a repeated parameter as an array, which a read expecting a string takes for absent, where
   aiohttp's `query.get` reads the first value.
 - Call a dual API data-first for one operation, `Effect.map(effect, f)`, and data-last inside
-  `pipe`. Most `effect` `String` functions are dual; the curried-only ones (`normalize`,
+  `pipe` (`effect-comfy/data-first` reports one called data-last and applied at once). Most
+  `effect` `String` functions are dual; the curried-only ones (`normalize`,
   `toLocaleLowerCase`, `toLocaleUpperCase`) are always data-last.
   The tsconfig plugin has
   `"diagnostics": false` so the same findings are not reported twice; the editor shows them through

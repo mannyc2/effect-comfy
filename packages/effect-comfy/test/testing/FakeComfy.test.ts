@@ -381,7 +381,7 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
       }
       const id = yield* ComfySchema.randomPromptId
       const refused = yield* Effect.forEach(
-        ["2", "fake-success", String.toUpperCase(id), `{${id}}`, String.replaceAll("-", "")(id), 7],
+        ["2", "fake-success", String.toUpperCase(id), `{${id}}`, String.replaceAll(id, "-", ""), 7],
         (promptId) => answer(postJson("/prompt", { prompt: plain("bad id"), prompt_id: promptId }))
       )
       assert.deepStrictEqual(
@@ -497,7 +497,7 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
       )
       assert.deepStrictEqual(
         Array.map(Array.zip(written, ["NaN", "-Infinity", "Infinity"]), ([text, token]) =>
-          String.includes(`"number":${token},`)(text)
+          String.includes(text, `"number":${token},`)
         ),
         [true, true, true]
       )
@@ -660,7 +660,7 @@ layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
       const promptId = yield* ComfySchema.randomPromptId
       yield* postJson("/prompt", { prompt: plain("x"), prompt_id: promptId, client_id: "x" })
       const message = yield* Stream.runHead(
-        Stream.filter(textMessages(reader), (text) => String.includes(promptId)(text))
+        Stream.filter(textMessages(reader), (text) => String.includes(text, promptId))
       )
       assert.isTrue(Option.isSome(message))
     }).pipe(Effect.scoped)

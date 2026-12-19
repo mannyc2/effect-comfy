@@ -30,7 +30,7 @@ import * as Recording from "./Recording.ts"
 const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
 
 /** The id of the recorder's prompt `n` (`scripts/fixtures/Scenarios.ts`). */
-const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(12, "0")(`${n}`)}`
+const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 
 /** The image the success scenario saved first. */
 const savedImage = "fixture_00001_.png"
@@ -148,7 +148,7 @@ const readers: ReadonlyArray<Reader> = [
 ]
 
 const readerOf = (request: string, status: number): Option.Option<Reader> =>
-  Array.findFirst(readers, (reader) => reader.status === status && String.startsWith(reader.request)(request))
+  Array.findFirst(readers, (reader) => reader.status === status && String.startsWith(request, reader.request))
 
 // A key a schema leaves unread, told apart from every other issue.
 const unreadKey = "unread key"
@@ -201,7 +201,7 @@ for (const version of Recording.recorded) {
             (e) =>
               Recording.Body.guards.Json(e.response.body)
                 ? Result.succeed([
-                    `${e.request.method} ${Array.headNonEmpty(String.split("?")(e.request.url))}`,
+                    `${e.request.method} ${Array.headNonEmpty(String.split(e.request.url, "?"))}`,
                     e.response.status,
                     e.response.body.value
                   ] as const)
@@ -335,7 +335,7 @@ for (const version of Recording.recorded) {
     it.effect("every rejected prompt decodes as a rejection", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
-        const rejections = Array.filter(recording.http, (e) => String.startsWith("reject ")(e.name))
+        const rejections = Array.filter(recording.http, (e) => String.startsWith(e.name, "reject "))
         assert.isAbove(rejections.length, 0)
         for (const rejection of rejections) {
           assert.strictEqual(rejection.response.status, 400, rejection.name)

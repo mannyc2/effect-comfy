@@ -1125,11 +1125,11 @@ const globbed = (data: UserData, folder: string, recurse: boolean): ReadonlyArra
   const prefix = folder === "" ? "" : `${folder}/`
   return Array.filter(
     Array.filterMap(Record.keys(data.files), (file) =>
-      String.startsWith(prefix)(file) ? Result.succeed(String.slice(prefix.length)(file)) : Result.failVoid
+      String.startsWith(file, prefix) ? Result.succeed(String.slice(file, prefix.length)) : Result.failVoid
     ),
     (path) => {
       const parts = String.split(path, "/")
-      return (recurse || parts.length === 1) && !Array.some(parts, (part) => String.startsWith(".")(part))
+      return (recurse || parts.length === 1) && !Array.some(parts, (part) => String.startsWith(part, "."))
     }
   )
 }
@@ -1227,8 +1227,8 @@ const conflict = HttpServerResponse.text("File already exists", { status: 409 })
 const annotatedFilepath = (name: string): readonly [name: string, folder: Option.Option<ReadonlyArray<string>>] =>
   Option.getOrElse(
     Array.findFirst(Record.toEntries(comfyFolders), ([type, folder]) =>
-      String.endsWith(`[${type}]`)(name)
-        ? Option.some([String.slice(0, -type.length - 3)(name), Option.some(folder)] as const)
+      String.endsWith(name, `[${type}]`)
+        ? Option.some([String.slice(name, 0, -type.length - 3), Option.some(folder)] as const)
         : Option.none()
     ),
     () => [name, Option.none()] as const
@@ -1301,12 +1301,12 @@ const withMaskAlpha = Effect.fnUntraced(function* (
 const splitext = (name: string): readonly [root: string, extension: string] =>
   Option.match(
     Option.filter(
-      String.lastIndexOf(".")(name),
-      (dot) => !String.includes("/")(String.slice(dot)(name)) && !/^\.*$/u.test(nameOf(String.slice(0, dot)(name)))
+      String.lastIndexOf(name, "."),
+      (dot) => !String.includes(String.slice(name, dot), "/") && !/^\.*$/u.test(nameOf(String.slice(name, 0, dot)))
     ),
     {
       onNone: () => [name, ""] as const,
-      onSome: (dot) => [String.slice(0, dot)(name), String.slice(dot)(name)] as const
+      onSome: (dot) => [String.slice(name, 0, dot), String.slice(name, dot)] as const
     }
   )
 
@@ -1350,11 +1350,11 @@ const imageExtensions = HashSet.fromIterable(
 const inputImages = (stored: Readonly<Record<string, Uint8Array>>): ReadonlyArray<string> => {
   const folder = `${pathOf(inputFolder)}/`
   const names = Array.filterMap(Record.keys(stored), (path) => {
-    const name = String.slice(folder.length)(path)
+    const name = String.slice(path, folder.length)
     const extension = String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => ""))
-    return String.startsWith(folder)(path) &&
-      !String.includes("/")(name) &&
-      String.includes(".")(name) &&
+    return String.startsWith(path, folder) &&
+      !String.includes(name, "/") &&
+      String.includes(name, ".") &&
       HashSet.has(imageExtensions, extension)
       ? Result.succeed(name)
       : Result.failVoid
@@ -1939,13 +1939,13 @@ const Routes = Layer.mergeAll(
       }
       // A name that is a hash: the fake has no assets, as ComfyUI without
       // `--enable-assets`, which then finds no file by its hash.
-      if (String.startsWith("blake3:")(requested.value)) {
+      if (String.startsWith(requested.value, "blake3:")) {
         return empty(404)
       }
       const [filename, annotated] = annotatedFilepath(requested.value)
       // As ComfyUI does: an empty name, or one that could climb out of its
       // folder, or a folder type it does not have, is a bad request.
-      if (filename === "" || String.startsWith("/")(filename) || String.includes("..")(filename)) {
+      if (filename === "" || String.startsWith(filename, "/") || String.includes(filename, "..")) {
         return empty(400)
       }
       const folder = Option.isSome(annotated)
@@ -2135,7 +2135,7 @@ const Routes = Layer.mergeAll(
       const clientId = yield* Option.match(
         Option.filter(yield* queryParam("clientId"), (id) => id !== ""),
         {
-          onNone: () => Effect.map(randomUuid, (id) => String.replaceAll("-", "")(id)),
+          onNone: () => Effect.map(randomUuid, (id) => String.replaceAll(id, "-", "")),
           onSome: (id) => Effect.succeed(id)
         }
       )
@@ -2182,7 +2182,7 @@ const parseUrl = Option.liftThrowable((url: string) => new URL(url, "http://127.
 
 // Whether a request queues a prompt: a POST to ComfyUI's `/prompt`.
 const queuesPrompt = (request: HttpClientRequest.HttpClientRequest) =>
-  request.method === "POST" && Option.exists(parseUrl(request.url), (url) => String.endsWith("/prompt")(url.pathname))
+  request.method === "POST" && Option.exists(parseUrl(request.url), (url) => String.endsWith(url.pathname, "/prompt"))
 
 // Fails the way a dropped connection does, for a request that queues a prompt
 // with a `DropsRequest` node before it reaches the server (the first time for

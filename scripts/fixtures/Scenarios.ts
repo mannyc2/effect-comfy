@@ -14,7 +14,7 @@ import type { Transcript } from "../../packages/effect-comfy/test/recorded/Recor
 import { ends, type Exchanging, isAbout, type Messages, type Request, Session, type SessionError } from "./Session.ts"
 
 /** The prompt id of scenario prompt `n`, fixed so recordings compare. */
-export const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(12, "0")(`${n}`)}`
+export const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 
 /** Frames of `size` pixels, color-matched one by one to a reference, then saved. */
 export const colorPrompt = (options: {

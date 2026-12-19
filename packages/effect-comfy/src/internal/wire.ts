@@ -351,14 +351,14 @@ export const searchNodes = (
       return Result.failVoid
     }
     const cat = def.category ?? ""
-    if (category !== "" && !String.startsWith(category)(String.toLowerCase(cat))) {
+    if (category !== "" && !String.startsWith(String.toLowerCase(cat), category)) {
       return Result.failVoid
     }
     const displayName = def.display_name ?? name
     const description = def.description ?? undefined
     if (query !== "") {
       const haystack = String.toLowerCase(`${name}\0${displayName}\0${cat}\0${description ?? ""}`)
-      if (!String.includes(query)(haystack)) {
+      if (!String.includes(haystack, query)) {
         return Result.failVoid
       }
     }
@@ -406,7 +406,7 @@ const WORKFLOWS = "workflows/"
  * decodes a path that still holds a `%` a second time (`user_manager.py`), so
  * a `%` is encoded twice, or `a%41.json` would be stored as `aA.json`.
  */
-const userDataSegment = (path: WorkflowPath): string => pathPart(String.replaceAll("%", "%25")(`${WORKFLOWS}${path}`))
+const userDataSegment = (path: WorkflowPath): string => pathPart(String.replaceAll(`${WORKFLOWS}${path}`, "%", "%25"))
 
 /** The address of a saved workflow. */
 export const workflowUrl = (path: WorkflowPath): string => `/userdata/${userDataSegment(path)}`
@@ -438,8 +438,8 @@ const decodeWorkflowPath = Schema.decodeUnknownResult(WorkflowPath)
  * hidden files, or other files.
  */
 export const toWorkflowEntry = (file: typeof RawUserFile.Type): Result.Result<WorkflowEntry, unknown> =>
-  file.type === "file" && String.startsWith(WORKFLOWS)(file.path)
-    ? Result.map(decodeWorkflowPath(String.slice(WORKFLOWS.length)(file.path)), (path) => ({
+  file.type === "file" && String.startsWith(file.path, WORKFLOWS)
+    ? Result.map(decodeWorkflowPath(String.slice(file.path, WORKFLOWS.length)), (path) => ({
         path,
         size: file.size,
         modified: file.modified === undefined ? undefined : DateTime.fromEpochSeconds(file.modified)

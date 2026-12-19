@@ -335,8 +335,8 @@ const unquote = Option.liftThrowable((text: string) => decodeURIComponent(text))
 // As ComfyUI reads a user data path: its router decodes the segment after
 // `/userdata/`, and `user_manager.py` decodes a path with a `%` in it once more.
 const comfyUserPath = (url: string): Option.Option<string> =>
-  Option.flatMap(unquote(String.slice("/userdata/".length)(url)), (once) =>
-    String.includes("%")(once) ? unquote(once) : Option.some(once)
+  Option.flatMap(unquote(String.slice(url, "/userdata/".length)), (once) =>
+    String.includes(once, "%") ? unquote(once) : Option.some(once)
   )
 
 describe("closest", () => {
@@ -373,12 +373,12 @@ describe("WorkflowPath", () => {
     ({ parts }) => {
       const path = Array.join(parts, "/")
       const expected =
-        !String.includes("\\")(path) &&
+        !String.includes(path, "\\") &&
         Array.every(
           String.split(path, "/"),
-          (part) => part !== "" && part !== "." && part !== ".." && !String.startsWith(".")(part)
+          (part) => part !== "" && part !== "." && part !== ".." && !String.startsWith(part, ".")
         ) &&
-        String.endsWith(".json")(path)
+        String.endsWith(path, ".json")
       return Option.isSome(ComfySchema.WorkflowPath.makeOption(path)) === expected
     },
     { arbitrary: { runs: 500 } }

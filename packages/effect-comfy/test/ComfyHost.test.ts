@@ -177,7 +177,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         })
       )
       const wsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
-      const httpOrigin = new URL(String.replace(/^ws/, "http")(wsUrl)).origin
+      const httpOrigin = new URL(String.replace(wsUrl, /^ws/, "http")).origin
       const cookie = `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`
 
       // Same-origin browser WebSocket authenticates with the session cookie alone.
@@ -205,7 +205,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       assert.strictEqual(statsAllowed.system.os, "posix")
 
       // Disallowed cross-origin request is rejected with HTTP 403 before WebSocket upgrade.
-      const rpcHttpUrl = new URL(String.replace(/^ws/, "http")(wsUrl))
+      const rpcHttpUrl = new URL(String.replace(wsUrl, /^ws/, "http"))
       const evil = yield* http.execute(
         HttpClientRequest.get(rpcHttpUrl).pipe(
           HttpClientRequest.setHeader("origin", "https://evil.example"),
@@ -222,7 +222,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         })
       )
       const noCookieUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(noCookieCtx))
-      const noCookieOrigin = new URL(String.replace(/^ws/, "http")(noCookieUrl)).origin
+      const noCookieOrigin = new URL(String.replace(noCookieUrl, /^ws/, "http")).origin
       const cookieClient = yield* Layer.build(
         ComfyClient.layerRemote({
           url: noCookieUrl,
@@ -252,7 +252,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           })
         )
         const wsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
-        const rpcHttpUrl = String.replace(/^ws/, "http")(wsUrl)
+        const rpcHttpUrl = String.replace(wsUrl, /^ws/, "http")
         const baseOrigin = new URL(rpcHttpUrl).origin
         const sessionUrl = new URL("/session", baseOrigin)
 
@@ -367,7 +367,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         })
       )
       const wsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
-      const httpBase = new URL(String.replace(/^ws/, "http")(wsUrl)).origin
+      const httpBase = new URL(String.replace(wsUrl, /^ws/, "http")).origin
 
       const health = yield* http.get(`${httpBase}/healthz`)
       assert.strictEqual(health.status, 200)
@@ -389,7 +389,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         })
       )
       const unreadyWsUrl = yield* FakeComfy.hostUrl.pipe(Effect.provide(unreadyCtx))
-      const unreadyBase = new URL(String.replace(/^ws/, "http")(unreadyWsUrl)).origin
+      const unreadyBase = new URL(String.replace(unreadyWsUrl, /^ws/, "http")).origin
       const unready = yield* http.get(`${unreadyBase}/readyz`)
       assert.strictEqual(unready.status, 503)
     }).pipe(Effect.scoped)

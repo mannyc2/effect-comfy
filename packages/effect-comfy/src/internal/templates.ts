@@ -84,7 +84,7 @@ const decodeNodeClass = Schema.decodeUnknownOption(Schema.Struct({ class_type: S
 // The class types of every node whose id can prefix `address` (`<nodeId>.<input>`).
 const classTypesAt = (workflow: ApiWorkflow, address: string): ReadonlyArray<string> =>
   Array.filterMap(Record.toEntries(workflow), ([nodeId, node]) =>
-    String.startsWith(`${nodeId}.`)(address)
+    String.startsWith(address, `${nodeId}.`)
       ? Option.match(decodeNodeClass(node), {
           onNone: () => Result.failVoid,
           onSome: (decoded) => Result.succeed(decoded.class_type)

@@ -201,7 +201,7 @@ const kindsOf = (text: string): Array<Kind> => {
         while (i < text.length && namePart.test(text[i] ?? "")) {
           take(kind)
         }
-        const word = String.slice(start, i)(text)
+        const word = String.slice(text, start, i)
         previous = previous === "." ? "a" : previous === "for" && word === "await" ? "for" : word
       } else {
         take(kind)
@@ -250,7 +250,7 @@ const partsOf = (code: string, separator: string): Array<string> => {
     code.length
   ]
   return Array.filter(
-    Array.map(ends, (end, n) => String.trim(String.slice(n === 0 ? 0 : (ends[n - 1] ?? 0) + 1, end)(code))),
+    Array.map(ends, (end, n) => String.trim(String.slice(code, n === 0 ? 0 : (ends[n - 1] ?? 0) + 1, end))),
     (part) => part !== ""
   )
 }
@@ -280,9 +280,9 @@ const assignmentIn = (text: string): Option.Option<number> => {
 
 /** One declarator of a `const`: `name`, `name = init` or `name: Type = init`. */
 const declaratorOf = (text: string): Option.Option<SourceDeclaration> =>
-  Option.map(String.match(/^([$_\p{ID_Start}][$\p{ID_Continue}]*)\s*/u)(text), ([whole, name = ""]) => {
-    const rest = String.slice(whole.length)(text)
-    const split = String.startsWith(":")(rest) ? assignmentIn(rest) : Option.some(String.startsWith("=")(rest) ? 0 : -1)
+  Option.map(String.match(text, /^([$_\p{ID_Start}][$\p{ID_Continue}]*)\s*/u), ([whole, name = ""]) => {
+    const rest = String.slice(text, whole.length)
+    const split = String.startsWith(rest, ":") ? assignmentIn(rest) : Option.some(String.startsWith(rest, "=") ? 0 : -1)
     return Option.match(
       Option.filter(split, (at) => at >= 0),
       {
@@ -290,8 +290,8 @@ const declaratorOf = (text: string): Option.Option<SourceDeclaration> =>
         onSome: (at) => ({
           name,
           isFunctionDeclaration: false,
-          type: String.trim(String.slice(1, Math.max(at, 1))(rest)),
-          init: String.trim(String.slice(at + 1)(rest))
+          type: String.trim(String.slice(rest, 1, Math.max(at, 1))),
+          init: String.trim(String.slice(rest, at + 1))
         })
       }
     )
@@ -307,13 +307,13 @@ const statementsOf = (text: string): Array<string> => {
   let i = 0
   while (i < lines.length) {
     const line = lines[i] ?? ""
-    if (String.startsWith("/*")(line)) {
+    if (String.startsWith(line, "/*")) {
       // The comment ends on the first line with `*/` after its `/*`; code after it there starts a statement.
       let end = i
       let rest = Option.none<string>()
       while (end < lines.length && Option.isNone(rest)) {
-        const comment = end === i ? String.slice(2)(line) : (lines[end] ?? "")
-        rest = Option.map(String.indexOf("*/")(comment), (at) => String.trim(String.slice(at + 2)(comment)))
+        const comment = end === i ? String.slice(line, 2) : (lines[end] ?? "")
+        rest = Option.map(String.indexOf(comment, "*/"), (at) => String.trim(String.slice(comment, at + 2)))
         end += Option.isNone(rest) ? 1 : 0
       }
       const after = Option.getOrElse(rest, () => "")
@@ -349,17 +349,20 @@ export const sourceModuleOf = (text: string): SourceModule => {
   }
   for (const statement of statementsOf(text)) {
     const namespace = String.match(
+      statement,
       /^import\s+\*\s+as\s+([$_\p{ID_Start}][$\p{ID_Continue}]*)\s+from\s*(["'])([^"']+)\2/u
-    )(statement)
-    const named = String.match(
-      /^import(?:\s+[$_\p{ID_Start}][$\p{ID_Continue}]*\s*,)?\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2/u
-    )(statement)
-    const list = String.match(/^export\s*\{([^}]*)\}(?:\s*from\s*(["'])([^"']+)\2)?\s*;?$/u)(statement)
-    const all = String.match(/^export\s*\*\s*from\s*(["'])([^"']+)\1/u)(statement)
-    const fn = String.match(/^(export\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([$_\p{ID_Start}][$\p{ID_Continue}]*)/u)(
-      statement
     )
-    const constant = String.match(/^(export\s+)?const\s+/u)(statement)
+    const named = String.match(
+      statement,
+      /^import(?:\s+[$_\p{ID_Start}][$\p{ID_Continue}]*\s*,)?\s*\{([^}]*)\}\s*from\s*(["'])([^"']+)\2/u
+    )
+    const list = String.match(statement, /^export\s*\{([^}]*)\}(?:\s*from\s*(["'])([^"']+)\2)?\s*;?$/u)
+    const all = String.match(statement, /^export\s*\*\s*from\s*(["'])([^"']+)\1/u)
+    const fn = String.match(
+      statement,
+      /^(export\s+)?(?:async\s+)?function(?:\s*\*\s*|\s+)([$_\p{ID_Start}][$\p{ID_Continue}]*)/u
+    )
+    const constant = String.match(statement, /^(export\s+)?const\s+/u)
     if (Option.isSome(namespace)) {
       const [, local = "", , from = ""] = namespace.value
       imports.push([local, [from, "*"]])
@@ -380,7 +383,7 @@ export const sourceModuleOf = (text: string): SourceModule => {
       declare({ name, isFunctionDeclaration: true, type: "", init: "" }, exported !== undefined)
     } else if (Option.isSome(constant)) {
       const [whole, exported] = constant.value
-      for (const part of partsOf(String.slice(whole.length)(statement), ",")) {
+      for (const part of partsOf(String.slice(statement, whole.length), ",")) {
         for (const declaration of Option.toArray(declaratorOf(part))) {
           declare(declaration, exported !== undefined)
         }
@@ -453,17 +456,17 @@ export const isFunctionExpression = (init: string): boolean => {
   if (/^(?:async[ \t]+)?[$_\p{ID_Start}][$\p{ID_Continue}]*[ \t]*=>/u.test(trimmed)) {
     return true
   }
-  const body = String.replace(/^async[ \t]*(?=[<(])/u, "")(trimmed)
+  const body = String.replace(trimmed, /^async[ \t]*(?=[<(])/u, "")
   const shape = shapeOf(body)
-  const typeParameters = String.startsWith("<")(shape) ? closing(shape, 0) + 1 : 0
-  const rest = String.slice(typeParameters)(shape)
+  const typeParameters = String.startsWith(shape, "<") ? closing(shape, 0) + 1 : 0
+  const rest = String.slice(shape, typeParameters)
   const parameters = typeParameters + rest.length - String.trimStart(rest).length
-  if (!String.startsWith("(")(String.trimStart(rest))) {
+  if (!String.startsWith(String.trimStart(rest), "(")) {
     return false
   }
   // After the parameters, an arrow or the arrow's return type: `(a) => a`, `(a): A => a`.
-  const after = String.trimStart(String.slice(closing(shape, parameters) + 1)(shape))
-  return String.startsWith("=>")(after) || String.startsWith(":")(after)
+  const after = String.trimStart(String.slice(shape, closing(shape, parameters) + 1))
+  return String.startsWith(after, "=>") || String.startsWith(after, ":")
 }
 
 const skipSpaces = (text: string, from: number): number => {
@@ -482,9 +485,9 @@ const skipSpaces = (text: string, from: number): number => {
 export const callOf = (
   init: string
 ): Option.Option<readonly [callee: ReadonlyArray<string>, argumentCount: number]> => {
-  const trimmed = String.replace(/\s*;?$/u, "")(String.trim(init))
+  const trimmed = String.replace(String.trim(init), /\s*;?$/u, "")
   return Option.flatMap(
-    String.match(/^([$_\p{ID_Start}][$\p{ID_Continue}]*(?:\.[$_\p{ID_Start}][$\p{ID_Continue}]*)*)/u)(trimmed),
+    String.match(trimmed, /^([$_\p{ID_Start}][$\p{ID_Continue}]*(?:\.[$_\p{ID_Start}][$\p{ID_Continue}]*)*)/u),
     ([whole, callee = ""]) => {
       const shape = shapeOf(trimmed)
       const afterCallee = skipSpaces(trimmed, whole.length)
@@ -496,9 +499,9 @@ export const callOf = (
       if (close >= trimmed.length) {
         return Option.none()
       }
-      const passed = partsOf(String.slice(open + 1, close)(trimmed), ",")
-      return String.trim(String.slice(close + 1)(trimmed)) === "" &&
-        !Array.some(passed, (argument) => String.startsWith("...")(argument))
+      const passed = partsOf(String.slice(trimmed, open + 1, close), ",")
+      return String.trim(String.slice(trimmed, close + 1)) === "" &&
+        !Array.some(passed, (argument) => String.startsWith(argument, "..."))
         ? Option.some([String.split(callee, "."), passed.length] as const)
         : Option.none()
     }
@@ -525,10 +528,10 @@ export const makesTagged: Readonly<Record<string, Tagged>> = {
  * oxfmt writes a long pipe, on a line of its own.
  */
 export const taggedOfInit = (init: string): Option.Option<Tagged> => {
-  const trimmed = String.replace(/\s*;?$/u, "")(String.trim(init))
+  const trimmed = String.replace(String.trim(init), /\s*;?$/u, "")
   return /(?:^|\.)pipe\((?:[\s\S]*,)?\s*Schema\.toTaggedUnion\([^()]*\)\s*\)$/u.test(trimmed)
     ? Option.some("TaggedUnion")
-    : Option.flatMap(String.match(/^(Schema\.TaggedUnion|Data\.taggedEnum)\b/u)(trimmed), ([, maker = ""]) =>
+    : Option.flatMap(String.match(trimmed, /^(Schema\.TaggedUnion|Data\.taggedEnum)\b/u), ([, maker = ""]) =>
         Record.get(makesTagged, maker)
       )
 }

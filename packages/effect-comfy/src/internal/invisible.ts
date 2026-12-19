@@ -17,14 +17,14 @@ import { Array, Option, String } from "effect"
 export const invisible = /\p{Default_Ignorable_Code_Point}/gu
 
 /** Whether `text` holds an invisible character. */
-export const hasInvisible = (text: string): boolean => Option.isSome(String.search(invisible)(text))
+export const hasInvisible = (text: string): boolean => Option.isSome(String.search(text, invisible))
 
 // Each UTF-16 unit of `character` as a `\u` escape.
 const unitEscapes = (character: string): string =>
   Array.join(
     Array.map(
       Array.getSomes(Array.makeBy(character.length, (i) => String.charCodeAt(character, i))),
-      (unit) => `\\u${String.padStart(4, "0")(String.toUpperCase(unit.toString(16)))}`
+      (unit) => `\\u${String.padStart(String.toUpperCase(unit.toString(16)), 4, "0")}`
     ),
     ""
   )

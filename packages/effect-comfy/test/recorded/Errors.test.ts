@@ -32,7 +32,7 @@ const responseOf = (exchange: Recording.Exchange): Response => {
   return new Response(text, { status, headers: contentType === undefined ? {} : { "content-type": contentType } })
 }
 
-const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split("?")(url))}`
+const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split(url, "?"))}`
 
 // ComfyUI as it answered `exchange`, to a client that asks the same route.
 const answering = (exchange: Recording.Exchange) =>
@@ -73,7 +73,7 @@ const against = <A, E>(name: string, call: (comfy: ComfyClient.ComfyClient["Serv
 const path = (text: string) => WorkflowPath.make(text)
 
 /** The id of the recorder's prompt `n` (`scripts/fixtures/Scenarios.ts`). */
-const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(12, "0")(`${n}`)}`
+const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 
 // A rejection as ComfyUI writes it. It is read here, and the error compared
 // in its encoded form, rather than through the client's own schemas, so that
@@ -89,7 +89,7 @@ for (const version of Recording.recorded) {
     it.effect("a prompt ComfyUI rejects is a PromptValidationError with ComfyUI's reason", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
-        const rejections = Array.filter(recording.http, (e) => String.startsWith("reject ")(e.name))
+        const rejections = Array.filter(recording.http, (e) => String.startsWith(e.name, "reject "))
         assert.isAbove(rejections.length, 0)
         for (const rejection of rejections) {
           assert.isTrue(Recording.Body.guards.Json(rejection.response.body), rejection.name)

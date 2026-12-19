@@ -1196,7 +1196,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const seen = yield* network.connection.events
       // A proxy passes the socket, but answers every read of the history with 502.
       yield* network.reach({
-        http: ({ path }) => (String.startsWith("/history/")(path) ? { status: 502 } : "passes"),
+        http: ({ path }) => (String.startsWith(path, "/history/") ? { status: 502 } : "passes"),
         sockets: true
       })
       // Another client queues a prompt every 4 seconds, and each queue change reaches the socket.
@@ -1236,7 +1236,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const finished = yield* Deferred.make<void>()
       yield* network.reach({
         http: ({ path }) =>
-          String.startsWith("/history/")(path) ? { passesAfter: Deferred.await(finished) } : "passes",
+          String.startsWith(path, "/history/") ? { passesAfter: Deferred.await(finished) } : "passes",
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")
@@ -1293,7 +1293,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       // A check fails for good, so the stream fails; the stream's finalizer
       // has run by the time the failure arrives.
       yield* network.reach({
-        http: ({ path }) => (String.startsWith("/history/")(path) ? { status: 404 } : "passes"),
+        http: ({ path }) => (String.startsWith(path, "/history/") ? { status: 404 } : "passes"),
         sockets: true
       })
       yield* TestClock.adjust("5 seconds")
@@ -1582,7 +1582,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const error = yield* Effect.flip(comfy("GetSystemStats", undefined))
       assert.instanceOf(error.reason, ComfyError.ErrorStatus)
       for (const text of [error.message, Formatter.format(error), Cause.pretty(Cause.fail(error))]) {
-        assert.isFalse(String.includes(wrong)(text), text)
+        assert.isFalse(String.includes(text, wrong), text)
       }
     }).pipe(Effect.scoped)
   )
@@ -1657,7 +1657,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
             return yield* http.execute(request)
           }
           const body = request.body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(request.body.body) : ""
-          if (String.includes("TracedReject")(body)) {
+          if (String.includes(body, "TracedReject")) {
             return HttpClientResponse.fromWeb(
               request,
               Response.json(
@@ -2129,8 +2129,8 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       const wrapped = listing(images, asked, yield* HttpClient.HttpClient)
       const spy = HttpClient.make((request) => {
         const path = new URL(request.url).pathname
-        if (String.startsWith("/object_info/")(path)) {
-          MutableRef.update(fetched, (all) => [...all, String.slice("/object_info/".length)(path)])
+        if (String.startsWith(path, "/object_info/")) {
+          MutableRef.update(fetched, (all) => [...all, String.slice(path, "/object_info/".length)])
         }
         return wrapped.execute(request)
       })
@@ -2168,8 +2168,8 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       const fetched = MutableRef.make<ReadonlyArray<string>>([])
       const customInfo = HttpClient.make((request) => {
         const path = new URL(request.url).pathname
-        if (String.startsWith("/object_info/")(path)) {
-          MutableRef.update(fetched, (all) => [...all, String.slice("/object_info/".length)(path)])
+        if (String.startsWith(path, "/object_info/")) {
+          MutableRef.update(fetched, (all) => [...all, String.slice(path, "/object_info/".length)])
         }
         if (path !== "/object_info/AddedNode") {
           return http.execute(request)

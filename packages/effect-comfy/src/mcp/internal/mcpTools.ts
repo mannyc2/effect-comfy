@@ -21,7 +21,7 @@ export const parametersOf = <Fields extends Schema.Struct.Fields>(fields: Fields
  * than an ASCII letter or digit, `_` or `-` becomes one `_`. The `u` flag makes
  * a character outside the BMP (an emoji) one character, not two halves.
  */
-export const toolName = (name: string): string => String.replace(/[^A-Za-z0-9_-]/gu, "_")(name)
+export const toolName = (name: string): string => String.replace(name, /[^A-Za-z0-9_-]/gu, "_")
 
 /** The longest tool name MCP clients and model providers accept. */
 export const MAX_TOOL_NAME = 64

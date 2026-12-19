@@ -166,27 +166,27 @@ const contentProblems = Effect.fnUntraced(function* (manifest: Manifest, target:
     ] as const,
     ([section, deps]) =>
       Array.filterMap(Record.toEntries(deps ?? {}), ([name, spec]) =>
-        String.includes("workspace:")(spec) ? Result.succeed(`${section}.${name} (${spec})`) : Result.failVoid
+        String.includes(spec, "workspace:") ? Result.succeed(`${section}.${name} (${spec})`) : Result.failVoid
       )
   )
   const badBins = yield* Effect.forEach(Record.toEntries(unpacked.bin ?? {}), ([bin, file]) =>
     Effect.map(Effect.option(fs.readFileString(path.join(target, file))), (text) =>
-      Option.exists(text, (content) => String.startsWith("#!/usr/bin/env node\n")(content))
+      Option.exists(text, (content) => String.startsWith(content, "#!/usr/bin/env node\n"))
         ? Option.none()
         : Option.some(`bin ${bin} (${file}) does not start with #!/usr/bin/env node`)
     )
   )
   const lacking = (paths: ReadonlyArray<string>) => Array.dedupe(Array.filter(paths, (p) => !Array.contains(files, p)))
-  const compiled = Array.filter(files, (file) => String.endsWith(".js")(file) || String.endsWith(".d.ts")(file))
+  const compiled = Array.filter(files, (file) => String.endsWith(file, ".js") || String.endsWith(file, ".d.ts"))
   const named = yield* Effect.forEach(compiled, (file) =>
     Effect.map(fs.readFileString(path.join(target, file)), (text) =>
       Option.map(
-        Option.flatMap(String.match(sourceMappingUrl)(text), (match) => Option.fromNullishOr(match[1])),
+        Option.flatMap(String.match(text, sourceMappingUrl), (match) => Option.fromNullishOr(match[1])),
         (url) => path.relative(target, path.resolve(target, path.dirname(file), url))
       )
     )
   )
-  const maps = Array.filter(files, (file) => String.endsWith(".map")(file))
+  const maps = Array.filter(files, (file) => String.endsWith(file, ".map"))
   const sources = yield* Effect.forEach(maps, (map) =>
     Effect.map(
       Effect.flatMap(fs.readFileString(path.join(target, map)), (text) => Schema.decodeEffect(SourceMap)(text)),
@@ -198,7 +198,7 @@ const contentProblems = Effect.fnUntraced(function* (manifest: Manifest, target:
   )
   const unnamed = lacking(Array.getSomes(named))
   const unmapped = lacking(Array.flatten(sources))
-  const declarations = Array.filter(files, (file) => String.endsWith(".d.ts")(file))
+  const declarations = Array.filter(files, (file) => String.endsWith(file, ".d.ts"))
   return [
     ...Array.getSomes([
       Array.contains(files, "LICENSE") ? Option.none() : Option.some("no LICENSE"),
@@ -256,9 +256,9 @@ const link = Effect.fnUntraced(function* (
 // The specifiers of a package's entry points, from its `exports`.
 const entryPoints = (manifest: Manifest): ReadonlyArray<string> =>
   Array.filterMap(Record.keys(manifest.exports ?? {}), (key) =>
-    key === "./package.json" || String.includes("*")(key)
+    key === "./package.json" || String.includes(key, "*")
       ? Result.failVoid
-      : Result.succeed(key === "." ? manifest.name : `${manifest.name}${String.slice(1)(key)}`)
+      : Result.succeed(key === "." ? manifest.name : `${manifest.name}${String.slice(key, 1)}`)
   )
 
 // A module that imports every entry point and exports each value they export,

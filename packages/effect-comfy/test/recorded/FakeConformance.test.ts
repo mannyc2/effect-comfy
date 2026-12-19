@@ -50,7 +50,7 @@ const requestOf = Effect.fnUntraced(function* (exchange: Recording.Exchange, bas
   if (body === undefined || !Recording.Body.guards.Json(body)) {
     return plain
   }
-  if (!String.startsWith("/upload/")(exchange.request.url)) {
+  if (!String.startsWith(exchange.request.url, "/upload/")) {
     return HttpClientRequest.bodyJsonUnsafe(plain, body.value)
   }
   const form = yield* Effect.orDie(decodeForm(body.value))
@@ -72,13 +72,13 @@ const bodyOf = Effect.fnUntraced(function* (response: HttpClientResponse.HttpCli
     return Recording.Body.cases.Empty.make({})
   }
   const text = new TextDecoder().decode(bytes)
-  if (String.startsWith("application/json")(contentType)) {
+  if (String.startsWith(contentType, "application/json")) {
     return Option.match(decodeJson(text), {
       onNone: () => Recording.Body.cases.Text.make({ value: text }),
       onSome: (value) => Recording.Body.cases.Json.make({ value })
     })
   }
-  return String.startsWith("text/")(contentType)
+  return String.startsWith(contentType, "text/")
     ? Recording.Body.cases.Text.make({ value: text })
     : Recording.Body.cases.Bytes.make({ size: bytes.length })
 })
@@ -350,7 +350,7 @@ for (const version of Recording.recorded) {
             const answers = Array.filter(
               recording.http,
               (exchange) =>
-                String.startsWith("/api/jobs")(exchange.request.url) &&
+                String.startsWith(exchange.request.url, "/api/jobs") &&
                 (exchange.response.status !== 200 || exchange.name === "jobs of an unknown workflow")
             )
             assert.isAbove(answers.length, 0)
