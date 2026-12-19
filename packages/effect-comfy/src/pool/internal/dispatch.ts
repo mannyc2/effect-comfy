@@ -184,24 +184,31 @@ export const makeHandlers = (
       yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch), breaker)
     })
 
+  // `observed: false` keeps a read the pool makes for itself out of
+  // `PoolHooks`, which report the caller's calls.
   const runPooledRead = Effect.fnUntraced(function* <A, E>(
     procedure: string,
     ctx: RoutingMetadata,
-    run: (handle: BackendHandle) => Effect.Effect<A, E>
+    run: (handle: BackendHandle) => Effect.Effect<A, E>,
+    observed = true
   ): Effect.fn.Return<A, E | UnknownBackend | NoAvailableBackend> {
     if (Option.isSome(ctx.backendId)) {
       const id = ctx.backendId.value
-      yield* notifyRoute(procedure, id, [id], true)
+      if (observed) {
+        yield* notifyRoute(procedure, id, [id], true)
+      }
       return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     }
     const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
-    yield* notifyRoute(procedure, candidates[0], candidates, false)
+    if (observed) {
+      yield* notifyRoute(procedure, candidates[0], candidates, false)
+    }
     return yield* runEffectWithFailover(
       candidates,
       breaker,
       (id) => backends.circuitKeyFor(id),
       (error) => canFailoverRead(error),
-      hooks,
+      observed ? hooks : Option.none(),
       (id) => withBackend(backends, id, (handle) => run(handle))
     )
   })
@@ -360,12 +367,16 @@ export const makeHandlers = (
       if (ids.length < 2) {
         return Option.none<string>()
       }
-      const description = yield* runPooledRead("DescribeTemplate", ctx, (handle) =>
-        handle.procedures.DescribeTemplate({
-          source: payload.source,
-          settings: payload.settings,
-          uploading: Record.keys(payload.uploads ?? {})
-        })
+      const description = yield* runPooledRead(
+        "DescribeTemplate",
+        ctx,
+        (handle) =>
+          handle.procedures.DescribeTemplate({
+            source: payload.source,
+            settings: payload.settings,
+            uploading: Record.keys(payload.uploads ?? {})
+          }),
+        false
       )
       return extractTemplateAffinity(description, payload.params ?? {})
     }).pipe(
@@ -441,8 +452,11 @@ export const makeHandlers = (
       return yield* claimTargetedPlan(target.value, promptId, false, primaryScope)
     }
 
+    // A prompt id the pool already placed goes back to its backend, so it
+    // needs no key.
+    const placed = promptId === undefined ? false : Option.isSome(yield* directory.get(promptId))
     const derived =
-      Option.isNone(ctx.affinityKey) && router.usesAffinity === true && hints.affinity !== undefined
+      !placed && Option.isNone(ctx.affinityKey) && router.usesAffinity === true && hints.affinity !== undefined
         ? yield* hints.affinity
         : Option.none<string>()
     const req = routingRequestOf(procedure, "write", ctx, hints.workflow, Option.getOrUndefined(derived))

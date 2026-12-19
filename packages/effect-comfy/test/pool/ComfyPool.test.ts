@@ -8,6 +8,7 @@ import {
   ComfyPool,
   ComfyRouter,
   PoolError,
+  PoolHooks,
   PoolRouting,
   PoolSchema,
   PromptDirectory
@@ -226,7 +227,11 @@ const orderedRouter = (
     })
   )
 
-const twoBackendPool = (router: Layer.Layer<ComfyRouter.ComfyRouter>, options?: ComfyPool.Options) =>
+const twoBackendPool = (
+  router: Layer.Layer<ComfyRouter.ComfyRouter>,
+  options?: ComfyPool.Options,
+  hooks: Layer.Layer<never> | Layer.Layer<PoolHooks.PoolHooks> = Layer.empty
+) =>
   Effect.gen(function* () {
     const a = yield* makeFakeBackend
     const b = yield* makeFakeBackend
@@ -239,7 +244,7 @@ const twoBackendPool = (router: Layer.Layer<ComfyRouter.ComfyRouter>, options?: 
     )
     const ctx = yield* Layer.build(
       ComfyPool.layerClient(options).pipe(
-        Layer.provideMerge(Layer.mergeAll(backends, PromptDirectory.layerMemory(), router))
+        Layer.provideMerge(Layer.mergeAll(backends, PromptDirectory.layerMemory(), router, hooks))
       )
     )
     return {
@@ -401,14 +406,34 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       }
 
       const seen: Array<ComfyRouter.RoutingRequest> = []
-      const { pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], seen, true))
-      const events = yield* Stream.runCollect(pool("RunTemplate", run))
+      const decided: Array<string> = []
+      const { pool } = yield* twoBackendPool(
+        orderedRouter(() => [gpu0, gpu1], seen, true),
+        undefined,
+        Layer.succeed(
+          PoolHooks.PoolHooks,
+          PoolHooks.PoolHooks.of({
+            onRouteDecision: ({ procedure }) =>
+              Effect.sync(() => {
+                decided.push(procedure)
+              })
+          })
+        )
+      )
+      const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000003")
+      const events = yield* Stream.runCollect(pool("RunTemplate", { ...run, promptId }))
       assert.isTrue(Array.some(events, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
       assert.lengthOf(routed(seen, "DescribeTemplate"), 1)
       assert.deepStrictEqual(
         Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
         [`CheckpointLoaderSimple:ckpt_name=${sdxl}`]
       )
+      // The description is the pool's own call, not the caller's.
+      assert.deepStrictEqual(decided, ["RunTemplate"])
+
+      // A prompt id the pool already placed is not described again.
+      yield* Stream.runDrain(pool("RunTemplate", { ...run, promptId }))
+      assert.lengthOf(routed(seen, "DescribeTemplate"), 1)
 
       // A caller's own key wins, and saves the description.
       seen.length = 0

@@ -99,6 +99,8 @@ export interface ConsistentHashOptions {
   /**
    * Custom affinity key extractor. Defaults to `request.affinityKey`, falling
    * back to checkpoint/model loader inputs extracted from `request.workflow`.
+   * A `RunTemplate`'s request has no `workflow`: its `affinityKey` is the key
+   * its model loaders make, as the default gives `Run`.
    */
   readonly extractKey?: (request: RoutingRequest) => Option.Option<string>
 }
@@ -146,8 +148,9 @@ export class ComfyRouter extends Context.Service<
      * Whether `route` ranks by `request.affinityKey`. When it does, a pooled
      * `RunTemplate` that carries no `x-comfy-affinity` first describes its
      * template on one backend, to give the key its model loaders make, as
-     * `Run` gets from its workflow. Default: `false`, so a router that ignores
-     * the key costs no extra call.
+     * `Run` gets from its workflow, unless the pool already placed its prompt
+     * id. Default: `false`, so a router that ignores the key costs no extra
+     * call.
      */
     readonly usesAffinity?: boolean | undefined
   }
