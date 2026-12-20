@@ -95,7 +95,15 @@ const line = Effect.fnUntraced(function* (
           QueueTimeValue: ({ input }) => `QueueTimeValue ${input}`,
           Unresolved: ({ input }) => `Unresolved ${input}`,
           GroupNodes: () => "GroupNodes",
-          Malformed: () => "Malformed"
+          Malformed: () => "Malformed",
+          // What only `fromApi` reports.
+          EditorOnlyClass: ({ classType }) => `EditorOnlyClass ${classType}`,
+          MalformedLink: ({ input }) => `MalformedLink ${input}`,
+          MissingSource: ({ input }) => `MissingSource ${input}`,
+          MissingOutput: ({ input }) => `MissingOutput ${input}`,
+          Loop: () => "Loop",
+          UnknownInput: ({ classType, input }) => `UnknownInput ${classType}.${input}`,
+          Unplaceable: ({ input }) => `Unplaceable ${input}`
         })
       )
     )

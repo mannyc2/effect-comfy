@@ -1326,6 +1326,45 @@ describe("EditorWorkflow.describeProblem", () => {
         reason: 'no SetNode is named "missing"'
       }),
       'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+    ],
+    EditorOnlyClass: [
+      EditorWorkflow.Problem.cases.EditorOnlyClass.make({ node: "3", classType: "Reroute" }),
+      "Node 3 is a Reroute, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it."
+    ],
+    MalformedLink: [
+      EditorWorkflow.Problem.cases.MalformedLink.make({ node: "2", input: "image" }),
+      'Node 2\'s image holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+    ],
+    MissingSource: [
+      EditorWorkflow.Problem.cases.MissingSource.make({ node: "2", input: "image", source: "7" }),
+      "Node 2's image is linked to node 7, which this workflow does not have. Link it to a node that is there."
+    ],
+    MissingOutput: [
+      EditorWorkflow.Problem.cases.MissingOutput.make({
+        node: "2",
+        input: "image",
+        source: "1",
+        classType: "LoadImage",
+        slot: 4,
+        outputs: 2
+      }),
+      "Node 2's image is linked to output 4 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
+    ],
+    Loop: [
+      EditorWorkflow.Problem.cases.Loop.make({ nodes: ["1", "2"] }),
+      "Nodes 1, 2 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
+    ],
+    UnknownInput: [
+      EditorWorkflow.Problem.cases.UnknownInput.make({ node: "3", classType: "KSampler", input: "seeds" }),
+      'Node 3 sets "seeds", which KSampler does not have in the editor, so the editor would not send it. Remove it, or update the node to the version that has it.'
+    ],
+    Unplaceable: [
+      EditorWorkflow.Problem.cases.Unplaceable.make({
+        node: "2",
+        input: "mask",
+        reason: "it is a socket in the editor, which takes a link, not a value"
+      }),
+      "Node 2's mask: it is a socket in the editor, which takes a link, not a value."
     ]
   }
 
