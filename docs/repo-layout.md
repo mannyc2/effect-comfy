@@ -231,9 +231,10 @@ anything. The library now has eight entry points, chosen by what each one needs:
   Effect. Its in-memory sockets live in `src/testing/internal/`.
 - **Apps import entry points only.** A lint rule stops `apps/**` from reaching into
   `packages/**` by path.
-- **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converter in
-  one module: the converter needs the schema's private classes as values, so splitting it would
-  need a re-export layer that hides the docs.
+- **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converters,
+  both ways, in one module: they need the schema's private classes as values, and `fromApi` writes
+  widgets from the same tables `toApi` reads them with, so splitting it would need a re-export layer
+  that hides the docs.
 
 ## Removing an optional part
 
