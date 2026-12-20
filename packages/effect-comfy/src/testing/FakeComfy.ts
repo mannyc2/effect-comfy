@@ -47,11 +47,12 @@
  * - `Busy`: the prompt starts, then runs until the test calls `release`
  *   (and succeeds) or ComfyUI is asked to interrupt it, at any time after it
  *   started.
- * - `BadNode`: `POST /prompt` rejects the workflow with a 400. The fake
- *   checks nothing else about a workflow; of the rest of the body, it checks
- *   what ComfyUI does before it validates the workflow: that `float()` takes
- *   its `number`, when it sends one, that there is a workflow, and that a
- *   `prompt_id`, when sent, is a UUID in lowercase.
+ * - `BadNode`: `POST /prompt` rejects the workflow with a 400. Of the rest
+ *   of the workflow the fake checks only the files its image loaders name
+ *   (below); of the rest of the body, it checks what ComfyUI does before it
+ *   validates the workflow: that `float()` takes its `number`, when it sends
+ *   one, that there is a workflow, and that a `prompt_id`, when sent, is a
+ *   UUID in lowercase.
  * - `DropsRequest`: the `ComfyConnection` the fake provides loses the
  *   `POST /prompt` request, as a dropped connection does, the first time it
  *   sends each prompt: once per `prompt_id`, or per body when the request
@@ -62,6 +63,19 @@
  *
  * Only a node's `class_type` counts: the same words in an input, a title or a
  * file name change nothing.
+ *
+ * Unless it has rejected the prompt already (`BadNode`, or a `Reject` from
+ * `Options.onPrompt`), `POST /prompt` checks the file each `LoadImage`,
+ * `LoadImageMask` and `LoadImageOutput` names, as ComfyUI 0.46.4's
+ * `VALIDATE_INPUTS` and `validate_prompt` do, in the nodes the output nodes
+ * run (those `partial_execution_targets` names, when sent): a file that is
+ * not in its annotation's folder (`[output]`), or else the input folder, is a
+ * `custom_validation_failed` error of that node, `image - Invalid image file:
+ * <name>`. When no output node is left valid, the answer is ComfyUI's 400
+ * (`prompt_outputs_failed_validation`, with every failed node in
+ * `node_errors`); otherwise the prompt is queued, with those reports in the
+ * answer's `node_errors`. So a workflow loads a file only once it is uploaded
+ * (`clearUploads` takes it away again), or one the fake starts with.
  *
  * `POST /interrupt` interrupts the running prompt (only the one it names,
  * when its `prompt_id` is one Python takes as true, as ComfyUI does), and
@@ -1669,6 +1683,154 @@ const annotatedFilepath = (name: string): readonly [name: string, folder: Option
     () => [name, Option.none()] as const
   )
 
+// ComfyUI's `folder_paths.exists_annotated_filepath`: whether a value names a
+// file or folder the fake holds, in the folder its annotation names or else
+// in the input folder. A path that climbs out of that folder names none.
+const existsAnnotated = (images: Readonly<Record<string, Uint8Array>>, name: string): boolean => {
+  const [filename, annotated] = annotatedFilepath(name)
+  const folder = Option.getOrElse(annotated, () => inputFolder)
+  const parts = Python.resolve(folder, filename)
+  const inside = Python.within(folder, parts)
+  if (Option.isNone(inside)) {
+    return false
+  }
+  // The folder itself, which ComfyUI always has.
+  if (Array.isReadonlyArrayEmpty(inside.value)) {
+    return true
+  }
+  const path = pathOf(parts)
+  return Record.has(images, path) || Array.some(Record.keys(images), (stored) => String.startsWith(stored, `${path}/`))
+}
+
+// One issue of a node in ComfyUI's validation report, as it sends it.
+interface Issue {
+  readonly type: string
+  readonly message: string
+  readonly details: string
+  readonly extra_info: Readonly<Record<string, unknown>>
+}
+
+// A node's entry in the report's `node_errors`.
+interface NodeReport {
+  readonly errors: ReadonlyArray<Issue>
+  readonly dependent_outputs: ReadonlyArray<string>
+  readonly class_type: string
+}
+
+// What the fake's check of a prompt's files found, as ComfyUI's
+// `validate_prompt` reports it: whether every output failed, so that
+// `POST /prompt` refuses the prompt, the `details` of that refusal, and the
+// report on each node that failed.
+interface FileCheck {
+  readonly refused: boolean
+  readonly details: string
+  readonly nodeErrors: Readonly<Record<string, NodeReport>>
+}
+
+// The classes whose own check, ComfyUI's `LoadImage.VALIDATE_INPUTS` (which
+// `LoadImageMask` and `LoadImageOutput` inherit, in `nodes.py`), fails for an
+// `image` that names no file on the server.
+const imageLoaders: ReadonlyArray<string> = ["LoadImage", "LoadImageMask", "LoadImageOutput"]
+
+const decodeImageInput = Schema.decodeUnknownOption(Schema.Struct({ image: Schema.String }))
+const decodeOutputNode = Schema.decodeUnknownOption(Schema.Struct({ output_node: Schema.Literal(true) }))
+
+// What `validate_inputs` reports when `LoadImage.VALIDATE_INPUTS` returns its reason.
+const invalidImage = (image: string): Issue => ({
+  type: "custom_validation_failed",
+  message: "Custom validation failed for node",
+  details: `image - Invalid image file: ${image}`,
+  extra_info: { input_name: "image" }
+})
+
+// The issues of a node's own check: an image loader's whose file is not there.
+const ownIssues = (
+  images: Readonly<Record<string, Uint8Array>>,
+  workflow: ApiWorkflow.ApiWorkflow,
+  node: string
+): ReadonlyArray<Issue> =>
+  Array.contains(imageLoaders, classTypeOf(workflow, node))
+    ? Option.match(decodeImageInput(inputsOf(workflow, node)), {
+        onNone: () => [],
+        onSome: ({ image }) => (existsAnnotated(images, image) ? [] : [invalidImage(image)])
+      })
+    : []
+
+/**
+ * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: an
+ * image loader's file. It checks each output node (each whose class the node
+ * classes call one, among `targets` when the body names them), and every node
+ * it links to before it; a node fails when its own check does or a node it
+ * links to fails. As in ComfyUI, an output that fails adds itself to the
+ * `dependent_outputs` of every node checked so far whose own check failed,
+ * and the refusal's `details` give the issues of the outputs themselves. A
+ * prompt with no output node is not refused here: the fake queues it, where
+ * ComfyUI answers `prompt_no_outputs`.
+ */
+const checkFiles = (
+  classes: Readonly<Record<string, unknown>>,
+  images: Readonly<Record<string, Uint8Array>>,
+  workflow: ApiWorkflow.ApiWorkflow,
+  targets: ReadonlyArray<string> | undefined
+): FileCheck => {
+  const isOutput = (node: string) =>
+    Option.exists(Record.get(classes, classTypeOf(workflow, node)), (definition) =>
+      Option.isSome(decodeOutputNode(definition))
+    ) &&
+    (targets === undefined || Array.contains(targets, node))
+  const outputs = Array.filter(Record.keys(workflow), (node) => isOutput(node))
+  // Each node checked, in the order its check ended, as ComfyUI's `validated` dict.
+  const validated = new Map<string, { readonly valid: boolean; readonly issues: ReadonlyArray<Issue> }>()
+  const validate = (node: string, visiting: ReadonlyArray<string>): boolean => {
+    const done = validated.get(node)
+    if (done !== undefined) {
+      return done.valid
+    }
+    // A cycle, which ComfyUI refuses and the fake does not check for.
+    if (Array.contains(visiting, node)) {
+      return true
+    }
+    const upstream = Array.filter(
+      Array.getSomes(Array.map(Record.values(inputsOf(workflow, node)), (value) => decodeLink(value))),
+      ([id]) => Record.has(workflow, id)
+    )
+    // Every link is checked, as ComfyUI checks every input, before the node's own check.
+    const linked = Array.map(upstream, ([id]) => validate(id, [...visiting, node]))
+    const issues = ownIssues(images, workflow, node)
+    const valid = Array.every(linked, (passed) => passed) && Array.isReadonlyArrayEmpty(issues)
+    validated.set(node, { valid, issues })
+    return valid
+  }
+  const reports = new Map<string, NodeReport>()
+  const refusedFor: Array<Issue> = []
+  let good = 0
+  for (const output of outputs) {
+    if (validate(output, [])) {
+      good += 1
+      continue
+    }
+    refusedFor.push(...(validated.get(output)?.issues ?? []))
+    for (const [node, result] of validated) {
+      if (!result.valid && Array.isReadonlyArrayNonEmpty(result.issues)) {
+        const report = reports.get(node)
+        reports.set(node, {
+          errors: result.issues,
+          dependent_outputs: [...(report?.dependent_outputs ?? []), output],
+          class_type: classTypeOf(workflow, node)
+        })
+      }
+    }
+  }
+  return {
+    refused: Array.isReadonlyArrayNonEmpty(outputs) && good === 0,
+    details: Array.join(
+      Array.map(refusedFor, (issue) => `${issue.message}: ${issue.details}`),
+      "\n"
+    ),
+    nodeErrors: Record.fromEntries(reports)
+  }
+}
+
 const OriginalRef = Schema.fromJsonString(
   Schema.Struct({
     filename: Schema.String,
@@ -2220,6 +2382,23 @@ const Routes = Layer.mergeAll(
           400
         )
       }
+      const files = Option.isSome(workflow)
+        ? checkFiles(yield* nodeClasses, yield* Ref.get(state.images), workflow.value, body.partial_execution_targets)
+        : undefined
+      if (files?.refused === true) {
+        return json(
+          {
+            error: {
+              type: "prompt_outputs_failed_validation",
+              message: "Prompt outputs failed validation",
+              details: files.details,
+              extra_info: {}
+            },
+            node_errors: files.nodeErrors
+          },
+          400
+        )
+      }
       const job: Job = {
         number: number.value,
         promptId,
@@ -2242,7 +2421,8 @@ const Routes = Layer.mergeAll(
         }))
       )
       yield* sendTo(state, undefined, statusFrame(remaining))
-      return json({ prompt_id: job.promptId, number: job.number, node_errors: {} })
+      // A prompt some of whose outputs failed is queued with the report on them.
+      return json({ prompt_id: job.promptId, number: job.number, node_errors: files?.nodeErrors ?? {} })
     })
   ),
   HttpRouter.add(

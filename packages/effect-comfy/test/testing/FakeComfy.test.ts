@@ -363,6 +363,135 @@ layer(Env, { buildPerTest: true })("FakeComfy scenarios", (it) => {
   )
 })
 
+// ComfyUI's issue for an image loader whose file is not there: what
+// `LoadImage.VALIDATE_INPUTS` returns, as `validate_inputs` reports it.
+const invalidImage = (image: string) => ({
+  type: "custom_validation_failed",
+  message: "Custom validation failed for node",
+  details: `image - Invalid image file: ${image}`,
+  extra_info: { input_name: "image" }
+})
+
+const refusedForFiles = (nodeErrors: Readonly<Record<string, unknown>>) => ({
+  status: 400,
+  body: {
+    error: {
+      type: "prompt_outputs_failed_validation",
+      message: "Prompt outputs failed validation",
+      // The issues of the outputs themselves, and a `SaveImage` has none.
+      details: "",
+      extra_info: {}
+    },
+    node_errors: nodeErrors
+  }
+})
+
+// Two images loaded and saved apart, as two edits in one prompt.
+const twoLoads = (first: string, second: string) => ({
+  "1": { class_type: "LoadImage", inputs: { image: first } },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "first" } },
+  "5": { class_type: "LoadImage", inputs: { image: second } },
+  "6": { class_type: "SaveImage", inputs: { images: ["5", 0], filename_prefix: "second" } }
+})
+
+const nodeErrorsOf = (body: unknown) =>
+  Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schema.Struct({ node_errors: Schema.Record(Schema.String, Schema.Unknown) }))(body)
+  )?.node_errors
+
+layer(Env, { buildPerTest: true })("FakeComfy file checks, as ComfyUI 0.46.4's LoadImage", (it) => {
+  it.effect("refuses a prompt whose every output loads a file the server lacks, with ComfyUI's report", () =>
+    Effect.gen(function* () {
+      const refused = yield* answer(
+        postPrompt({
+          "1": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+          "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "a" } },
+          "3": { class_type: "LoadImageMask", inputs: { image: "mask.png", channel: "alpha" } },
+          "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "b" } }
+        })
+      )
+      // As in ComfyUI, an output that fails is added to every node checked
+      // so far that failed, not only to those it loads.
+      assert.deepStrictEqual(
+        refused,
+        refusedForFiles({
+          "1": { errors: [invalidImage("gone.png")], dependent_outputs: ["2", "4"], class_type: "LoadImage" },
+          "3": { errors: [invalidImage("mask.png")], dependent_outputs: ["4"], class_type: "LoadImageMask" }
+        })
+      )
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).submittedWorkflows, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("queues a prompt one of whose outputs passes, with the report on those that failed", () =>
+    Effect.gen(function* () {
+      const queued = yield* answer(postPrompt(twoLoads("gone.png", "cat.png")))
+      assert.strictEqual(queued.status, 200)
+      assert.deepStrictEqual(nodeErrorsOf(queued.body), {
+        "1": { errors: [invalidImage("gone.png")], dependent_outputs: ["2"], class_type: "LoadImage" }
+      })
+      const comfy = yield* ComfyClient.ComfyClient
+      const accepted = yield* comfy("QueuePrompt", { workflow: twoLoads("gone.png", "cat.png") })
+      assert.deepStrictEqual(Record.keys(accepted.nodeErrors ?? {}), ["1"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("finds a file as exists_annotated_filepath does: in its annotation's folder, never outside it", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [image: string, status: number]> = [
+        ["cat.png", 200],
+        ["pets/../cat.png", 200],
+        // Out of the input folder and back in.
+        ["../input/cat.png", 200],
+        [`${FakeComfy.outputImage.filename} [output]`, 200],
+        ["cat.png [output]", 400],
+        ["../input/cat.png [output]", 400],
+        ["/ComfyUI/input/cat.png [output]", 400],
+        // The input folder itself, which exists.
+        ["", 200]
+      ]
+      const statuses = yield* Effect.forEach(cases, ([image]) =>
+        Effect.map(postPrompt(twoLoads(image, image)), (response) => response.status)
+      )
+      assert.deepStrictEqual(
+        statuses,
+        Array.map(cases, ([, status]) => status)
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks only the loaders an output depends on, among the outputs the body names", () =>
+    Effect.gen(function* () {
+      const statuses = yield* Effect.forEach(
+        [
+          // No output node, which ComfyUI refuses for that and the fake queues.
+          { prompt: { "1": { class_type: "LoadImage", inputs: { image: "gone.png" } } } },
+          // A loader no output depends on.
+          {
+            prompt: {
+              "1": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+              "2": { class_type: "SaveImage", inputs: { filename_prefix: "alone" } }
+            }
+          },
+          // An output left out of the targets is not checked.
+          { prompt: twoLoads("gone.png", "cat.png"), partial_execution_targets: ["6"] },
+          { prompt: twoLoads("gone.png", "cat.png"), partial_execution_targets: ["2"] }
+        ],
+        (body) => answer(postJson("/prompt", body))
+      )
+      assert.deepStrictEqual(
+        Array.map(statuses, (response) => [response.status, nodeErrorsOf(response.body)]),
+        [
+          [200, {}],
+          [200, {}],
+          [200, {}],
+          [400, { "1": { errors: [invalidImage("gone.png")], dependent_outputs: ["2"], class_type: "LoadImage" } }]
+        ]
+      )
+    }).pipe(Effect.scoped)
+  )
+})
+
 layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
   it.effect("gives each prompt sent without an id its own, as ComfyUI does, and runs them all", () =>
     Effect.gen(function* () {
@@ -1804,48 +1933,6 @@ const loading = (image: string) => ({
   "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "loaded" } }
 })
 
-// ComfyUI's answer to a `LoadImage` whose file is gone, as its
-// `VALIDATE_INPUTS` reports it.
-const imageGone = (image: string) =>
-  cases.Reject.make({
-    errorType: "prompt_outputs_failed_validation",
-    message: "Prompt outputs failed validation",
-    nodeErrors: {
-      "1": {
-        errors: [
-          {
-            type: "custom_validation_failed",
-            message: "Custom validation failed for node",
-            details: `image - Invalid image file: ${image}`,
-            extra_info: {}
-          }
-        ],
-        dependent_outputs: ["2"],
-        class_type: "LoadImage"
-      }
-    }
-  })
-
-// What a stale-upload check in `onPrompt` does: it refuses a `LoadImage` that
-// names an input image no upload is there for.
-const refusingGoneUploads: FakeComfy.Options = {
-  onPrompt: (prompt) =>
-    Effect.gen(function* () {
-      const fake = yield* FakeComfy.Fake
-      const uploaded = Array.map(yield* fake.uploads, (stored) => stored.file.filename)
-      const image = Option.flatMap(Record.get(prompt.workflow, "1"), (node) =>
-        Option.map(
-          Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.Struct({ image: Schema.String }) }))(node),
-          (decoded) => decoded.inputs.image
-        )
-      )
-      return Option.match(
-        Option.filter(image, (name) => !Array.contains(uploaded, name)),
-        { onNone: () => cases.Default.make({}), onSome: (name) => imageGone(name) }
-      )
-    })
-}
-
 for (const [transport, env] of transports) {
   layer(Layer.empty)(`FakeComfy options, ${transport}`, (it) => {
     it.effect("serves the node classes, model folders, system stats and feature flags it is given", () =>
@@ -1982,24 +2069,29 @@ for (const [transport, env] of transports) {
       )
     )
 
-    it.effect("lets onPrompt refuse a workflow whose upload is gone, until the client uploads it again", () =>
-      withFake(
-        env(refusingGoneUploads),
-        Effect.gen(function* () {
-          const fake = yield* FakeComfy.Fake
-          const comfy = yield* ComfyClient.ComfyClient
-          const run = Effect.flatMap(uploadImage("photo.png", FakeComfy.imageBytes), (stored) =>
-            ComfySchema.outputsOf(comfy("Run", { workflow: loading(stored.filename) }))
-          )
-          yield* run
-          yield* fake.clearUploads
-          const stale = yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: loading("photo.png") })))
-          assert.instanceOf(stale, ComfyError.PromptValidationError)
-          // Uploaded again, the same workflow runs.
-          yield* run
-          assert.deepStrictEqual(yield* fake.submittedWorkflows, [loading("photo.png"), loading("photo.png")])
-        })
-      )
+    it.effect(
+      "refuses a workflow whose upload is gone, as ComfyUI's LoadImage check does, until it is uploaded again",
+      () =>
+        withFake(
+          env({}),
+          Effect.gen(function* () {
+            const fake = yield* FakeComfy.Fake
+            const comfy = yield* ComfyClient.ComfyClient
+            const run = Effect.flatMap(uploadImage("photo.png", FakeComfy.imageBytes), (stored) =>
+              ComfySchema.outputsOf(comfy("Run", { workflow: loading(stored.filename) }))
+            )
+            yield* run
+            yield* fake.clearUploads
+            const stale = yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: loading("photo.png") })))
+            assert.instanceOf(stale, ComfyError.PromptValidationError)
+            assert.deepStrictEqual(ComfyError.missingInputFiles(stale), [
+              { nodeId: "1", classType: "LoadImage", inputName: "image", file: "photo.png" }
+            ])
+            // Uploaded again, the same workflow runs.
+            yield* run
+            assert.deepStrictEqual(yield* fake.submittedWorkflows, [loading("photo.png"), loading("photo.png")])
+          })
+        )
     )
   })
 }
