@@ -339,10 +339,122 @@ export const QueueEntry = Schema.Struct({
 export type QueueEntry = typeof QueueEntry.Type
 
 /**
+ * What ComfyUI adds to a validation issue, or to the rejection of a whole
+ * workflow: its `extra_info`. The keys it is known to send are read under
+ * camelCase names:
+ *
+ * - `inputName`: the input the issue is about.
+ * - `inputConfig`: that input's definition, as `GET /object_info` gives it
+ *   (`["INT", { "min": 1 }]`), which `NodeSpec.inputSlot` reads. ComfyUI
+ *   sends `null` for a choice list of over 20 entries, to keep long lists of
+ *   model files out of its answer.
+ * - `receivedValue`: the value the workflow gave the input.
+ * - `exceptionType`, `exceptionMessage`, `traceback`: the Python exception a
+ *   check raised. A `ComfyHost` drops `traceback`, which names server paths.
+ * - `nodeId`, `classType`, `nodeTitle`: the node a rejection is about, such
+ *   as the one whose class ComfyUI lacks (`missing_node_type`).
+ *
+ * Every other key is kept under the name ComfyUI or a custom node sent it
+ * with, such as `linked_node` or `cycle_nodes`. A known key sent as `null`,
+ * or with a value of another type, is left out (`inputConfig` and
+ * `receivedValue` take any value).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ExtraInfo = Schema.StructWithRest(
+  Schema.Struct({
+    inputName: Schema.optional(Schema.String),
+    inputConfig: Schema.optional(Schema.Unknown),
+    receivedValue: Schema.optional(Schema.Unknown),
+    exceptionType: Schema.optional(Schema.String),
+    exceptionMessage: Schema.optional(Schema.String),
+    traceback: Schema.optional(Schema.Array(Schema.String)),
+    nodeId: Schema.optional(Schema.String),
+    classType: Schema.optional(Schema.String),
+    nodeTitle: Schema.optional(Schema.String)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ExtraInfo = typeof ExtraInfo.Type
+
+/**
+ * One problem ComfyUI found when it validated a node. `type` is ComfyUI's
+ * code for it (`required_input_missing`, `value_not_in_list`,
+ * `value_smaller_than_min`, `custom_validation_failed`,
+ * `exception_during_validation`, ...), `message` says what it is, and
+ * `details` adds what ComfyUI knows, such as the input's name, the choices,
+ * or the reason a node's own check gave, or is "".
+ *
+ * ComfyUI writes these itself, but a custom node or another server may send
+ * something else: a field that is missing or of another type is read as "",
+ * and `extraInfo` as `{}`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ValidationIssue = Schema.Struct({
+  type: Schema.String,
+  message: Schema.String,
+  details: Schema.String,
+  extraInfo: ExtraInfo
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ValidationIssue = typeof ValidationIssue.Type
+
+/**
+ * ComfyUI's report on one node that failed validation: its class, the output
+ * nodes it kept from running (`dependentOutputs`), and its issues. ComfyUI
+ * lists only the nodes with issues of their own, not those that merely
+ * depend on one. Read leniently, as `ValidationIssue` is: a class that is
+ * missing is "", and an entry of a list that cannot be read is left out.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeError = Schema.Struct({
+  classType: Schema.String,
+  dependentOutputs: Schema.Array(Schema.String),
+  errors: Schema.Array(ValidationIssue)
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeError = typeof NodeError.Type
+
+/**
+ * ComfyUI's validation report on a workflow: each node that failed, by node
+ * id. `PromptValidationError` carries it, and `Queued` when ComfyUI left
+ * outputs out. `ComfyError` reads it: `validationIssues`,
+ * `missingInputFiles`, `invalidChoices`, `formatValidationError`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeErrors = Schema.Record(Schema.String, NodeError)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeErrors = typeof NodeErrors.Type
+
+/**
  * A workflow ComfyUI queued: its place in the queue, and what ComfyUI left
  * out. ComfyUI queues a workflow while any of its output nodes passes
  * validation, and runs only those; `nodeErrors`, there only when it left
- * some out, is its report on the nodes that failed, keyed by node id, as
+ * some out, is its report on the nodes that failed, as
  * `PromptValidationError` has it.
  *
  * @since 0.0.2
@@ -350,7 +462,7 @@ export type QueueEntry = typeof QueueEntry.Type
  */
 export const Queued = Schema.Struct({
   ...QueueEntry.fields,
-  nodeErrors: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+  nodeErrors: Schema.optional(NodeErrors)
 })
 
 /**

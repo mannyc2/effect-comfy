@@ -1,12 +1,16 @@
 /**
  * The errors ComfyUI operations fail with, each carrying what a caller needs
  * to act on it: why a request failed, ComfyUI's per-node report, the prompt
- * id or the workflow path.
+ * id or the workflow path. The functions with them read that report: what a
+ * rejected workflow lacks (`missingInputFiles`, `missingNodeClasses`,
+ * `invalidChoices`), whether a node ran out of memory (`isOutOfMemory`), and
+ * the report as text (`formatValidationError`).
  *
  * @since 0.0.0
  */
-import { Array, Match, Predicate, Schema } from "effect"
-import { NodeFailure, PromptId, WorkflowPath } from "./ComfySchema.ts"
+import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { ExtraInfo, NodeErrors, NodeFailure, PromptId, type ValidationIssue, WorkflowPath } from "./ComfySchema.ts"
+import { type Choice, InputSpec, inputSlot } from "./workflow/NodeSpec.ts"
 
 /**
  * Nothing answered at ComfyUI's address, or the connection dropped before the
@@ -150,10 +154,15 @@ export const isTransient = (error: ComfyRequestError): boolean =>
 /**
  * ComfyUI rejected a workflow (HTTP 400 from `POST /prompt`). `errorType` is
  * ComfyUI's code (`prompt_outputs_failed_validation`, `missing_node_type`,
- * `invalid_prompt_id`, ...), `details` what ComfyUI adds to `message` when it
- * adds anything (the id of the node whose class is missing, the problems of
- * the output nodes themselves), and `nodeErrors` its per-node report, keyed
- * by node id.
+ * `prompt_no_outputs`, `invalid_prompt_id`, ...), `details` what ComfyUI adds
+ * to `message` when it adds anything (the id of the node whose class is
+ * missing, the problems of the output nodes themselves), `extraInfo` what it
+ * adds about the rejection when it adds anything (the node and class of a
+ * `missing_node_type`), and `nodeErrors` its report on each node that failed.
+ *
+ * `formatValidationError` writes the error out to read; `missingInputFiles`,
+ * `missingNodeClasses` and `invalidChoices` pick out the problems a caller
+ * can act on.
  *
  * @since 0.0.0
  * @category errors
@@ -165,8 +174,413 @@ export class PromptValidationError extends Schema.TaggedError<
   message: Schema.String,
   errorType: Schema.String,
   details: Schema.optional(Schema.String),
-  nodeErrors: Schema.Record(Schema.String, Schema.Unknown)
+  extraInfo: Schema.optional(ExtraInfo),
+  nodeErrors: NodeErrors
 }) {}
+
+/**
+ * Where a validation report is: a `PromptValidationError`, or a `Queued`
+ * (also the `Queued` event, or a `PromptState`) whose workflow ComfyUI queued
+ * without the outputs that failed.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface ValidationReport {
+  readonly nodeErrors?: NodeErrors | undefined
+}
+
+/**
+ * A validation issue with the node it is about.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface NodeIssue extends ValidationIssue {
+  readonly nodeId: string
+  readonly classType: string
+}
+
+/**
+ * Every issue in a validation report, node by node, each with its node's id
+ * and class.
+ *
+ * **Example** (Listing the issues of a rejected workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError } from "effect-comfy"
+ *
+ * const error = new ComfyError.PromptValidationError({
+ *   message: "Prompt outputs failed validation",
+ *   errorType: "prompt_outputs_failed_validation",
+ *   nodeErrors: {
+ *     "5": {
+ *       classType: "EmptyLatentImage",
+ *       dependentOutputs: ["9"],
+ *       errors: [
+ *         {
+ *           type: "value_smaller_than_min",
+ *           message: "Value 0 smaller than min of 16",
+ *           details: "width",
+ *           extraInfo: { inputName: "width", receivedValue: 0 }
+ *         }
+ *       ]
+ *     }
+ *   }
+ * })
+ *
+ * ComfyError.validationIssues(error).map((issue) => `${issue.nodeId} ${issue.classType}`) // => ["5 EmptyLatentImage"]
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const validationIssues = (report: ValidationReport): ReadonlyArray<NodeIssue> =>
+  Array.flatMap(Record.toEntries(report.nodeErrors ?? {}), ([nodeId, node]) =>
+    Array.map(node.errors, (issue) => ({ ...issue, nodeId, classType: node.classType }))
+  )
+
+/**
+ * A file a workflow names that ComfyUI could not find, such as an image a
+ * `LoadImage` node loads that was never uploaded to this server, or was
+ * removed. `file` is the name as the workflow gave it, with its folder
+ * annotation (`" [output]"`) when it has one. `inputName` is the input that
+ * names it, left out when ComfyUI cannot tell: a class that checks all its
+ * inputs at once, such as ComfyUI's `Load3D`, reports the file under each.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface MissingInputFile {
+  readonly nodeId: string
+  readonly classType: string
+  readonly inputName?: string
+  readonly file: string
+}
+
+// What a file-loading node's own check says of a file it cannot find:
+// "Invalid image file: cat.png", or "Invalid video file", "Invalid audio
+// file", "Invalid 3D model file", "Invalid latent file" (ComfyUI's
+// `LoadImage`, `LoadVideo`, `LoadAudio`, `Load3D`, `LoadLatent`).
+const invalidFile = /^Invalid .+? file: (.+)$/su
+
+// What an issue's `details` say beyond the name of its input, which they
+// often are, or start with: "width", "method: 'x' not in [...]", "seed, x,
+// invalid literal", and for a node's own check "image - " and its reason.
+const detailsOf = (issue: ValidationIssue): string => {
+  const { details, extraInfo } = issue
+  const { inputName } = extraInfo
+  if (inputName === undefined) {
+    return details
+  }
+  if (details === inputName) {
+    return ""
+  }
+  return Option.getOrElse(
+    Array.findFirst([`${inputName} - `, `${inputName}: `, `${inputName}, `], (prefix) =>
+      String.startsWith(details, prefix) ? Option.some(String.slice(details, prefix.length)) : Option.none()
+    ),
+    () => details
+  )
+}
+
+const decodeString = Schema.decodeUnknownOption(Schema.String)
+
+// The choices of the input an issue is about, when ComfyUI sent its
+// definition and the input takes one of a list.
+const choicesOf = (issue: ValidationIssue): Option.Option<typeof InputSpec.cases.Combo.Type> => {
+  const { inputConfig, inputName } = issue.extraInfo
+  if (inputName === undefined || Predicate.isNullish(inputConfig)) {
+    return Option.none()
+  }
+  const { spec } = inputSlot(inputName, inputConfig, true)
+  return InputSpec.guards.Combo(spec) ? Option.some(spec) : Option.none()
+}
+
+// The file an issue says is missing: the reason a node's own check gave, or a
+// value not among the choices of an input that uploads files.
+const missingFileOf = (issue: ValidationIssue): Option.Option<string> => {
+  if (issue.type === "custom_validation_failed") {
+    return Option.flatMap(String.match(detailsOf(issue), invalidFile), (match) => Array.get(match, 1))
+  }
+  if (issue.type === "value_not_in_list" && Option.exists(choicesOf(issue), (combo) => combo.upload !== undefined)) {
+    return decodeString(issue.extraInfo.receivedValue)
+  }
+  return Option.none()
+}
+
+/**
+ * The files a workflow names that ComfyUI could not find, once per node and
+ * file, from two kinds of issue: the check of a node that loads a file
+ * failing with "Invalid ... file: name" (ComfyUI's `LoadImage`,
+ * `LoadImageMask`, `LoadImageOutput`, `LoadVideo`, `LoadAudio`, `Load3D`,
+ * `LoadLatent`, and custom nodes that say it the same way), and a
+ * `value_not_in_list` on an input that uploads files. ComfyUI leaves out the
+ * choices of a list of over 20, and with them whether the input uploads, so a
+ * node without a check of its own and such a list is not found here.
+ *
+ * Upload the file again, or change the workflow to name one the server has.
+ *
+ * **Example** (Finding the image a workflow names that the server lacks)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError } from "effect-comfy"
+ *
+ * const error = new ComfyError.PromptValidationError({
+ *   message: "Prompt outputs failed validation",
+ *   errorType: "prompt_outputs_failed_validation",
+ *   nodeErrors: {
+ *     "10": {
+ *       classType: "LoadImage",
+ *       dependentOutputs: ["9"],
+ *       errors: [
+ *         {
+ *           type: "custom_validation_failed",
+ *           message: "Custom validation failed for node",
+ *           details: "image - Invalid image file: cat.png",
+ *           extraInfo: { inputName: "image" }
+ *         }
+ *       ]
+ *     }
+ *   }
+ * })
+ *
+ * ComfyError.missingInputFiles(error) // => [{ nodeId: "10", classType: "LoadImage", inputName: "image", file: "cat.png" }]
+ * ComfyError.isMissingInputFile(error) // => true
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const missingInputFiles = (report: ValidationReport): ReadonlyArray<MissingInputFile> =>
+  Array.flatMap(Record.toEntries(report.nodeErrors ?? {}), ([nodeId, node]) => {
+    const found = Array.getSomes(
+      Array.map(node.errors, (issue) =>
+        Option.map(missingFileOf(issue), (file) => ({ file, inputName: issue.extraInfo.inputName }))
+      )
+    )
+    return Array.map(Array.dedupe(Array.map(found, (entry) => entry.file)), (file): MissingInputFile => {
+      const inputs = Array.dedupe(
+        Array.filterMap(found, (entry) =>
+          entry.file === file && entry.inputName !== undefined ? Result.succeed(entry.inputName) : Result.failVoid
+        )
+      )
+      const [inputName, ...others] = inputs
+      return inputName !== undefined && Array.isReadonlyArrayEmpty(others)
+        ? { nodeId, classType: node.classType, inputName, file }
+        : { nodeId, classType: node.classType, file }
+    })
+  })
+
+/**
+ * Whether a validation report names a file ComfyUI could not find (see
+ * `missingInputFiles`).
+ *
+ * @since 0.0.4
+ * @category predicates
+ */
+export const isMissingInputFile = (report: ValidationReport): boolean =>
+  Array.isReadonlyArrayNonEmpty(missingInputFiles(report))
+
+/**
+ * A node of a workflow whose class ComfyUI does not have, such as one a
+ * custom node that is not installed provides. `nodeTitle` is the node's
+ * title, the class when the workflow gave none.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface MissingNodeClass {
+  readonly nodeId: string
+  readonly classType: string
+  readonly nodeTitle?: string
+}
+
+/**
+ * The node classes ComfyUI rejected a workflow for not having
+ * (`missing_node_type`). ComfyUI stops at the first node whose class it
+ * lacks, so this holds one at most; it holds none for a node that names no
+ * class, which ComfyUI rejects the same way.
+ *
+ * **Example** (Finding the class a workflow needs)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError } from "effect-comfy"
+ *
+ * const error = new ComfyError.PromptValidationError({
+ *   message: "Node 'Upscaler' not found. The custom node may not be installed.",
+ *   errorType: "missing_node_type",
+ *   details: "Node ID '#7'",
+ *   extraInfo: { nodeId: "7", classType: "UltimateSDUpscale", nodeTitle: "Upscaler" },
+ *   nodeErrors: {}
+ * })
+ *
+ * ComfyError.missingNodeClasses(error) // => [{ nodeId: "7", classType: "UltimateSDUpscale", nodeTitle: "Upscaler" }]
+ * ComfyError.isMissingNodeClass(error) // => true
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const missingNodeClasses = (error: PromptValidationError): ReadonlyArray<MissingNodeClass> => {
+  const { classType, nodeId, nodeTitle } = error.extraInfo ?? {}
+  return error.errorType === "missing_node_type" && nodeId !== undefined && classType !== undefined
+    ? [{ nodeId, classType, ...(nodeTitle === undefined ? {} : { nodeTitle }) }]
+    : []
+}
+
+/**
+ * Whether ComfyUI rejected a workflow for a node whose class it does not
+ * have, or that names none (`missing_node_type`). Another server, with the
+ * custom node installed, may take the workflow.
+ *
+ * @since 0.0.4
+ * @category predicates
+ */
+export const isMissingNodeClass = (error: PromptValidationError): boolean => error.errorType === "missing_node_type"
+
+/**
+ * A value a workflow gave an input that is not among the input's choices
+ * (`value_not_in_list`). `value` is the value as the workflow gave it (a
+ * list, for an input that takes several); `choices` are the input's choices,
+ * left out when ComfyUI left them out, for a list of over 20.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface InvalidChoice {
+  readonly nodeId: string
+  readonly classType: string
+  readonly inputName: string
+  readonly value: unknown
+  readonly choices?: ReadonlyArray<Choice>
+}
+
+/**
+ * The values in a validation report that are not among their input's
+ * choices, such as a model file the server does not have. A value of an
+ * input that uploads files is also a missing file (`missingInputFiles`).
+ *
+ * **Example** (Reading a value that is not one of the choices)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError } from "effect-comfy"
+ *
+ * const error = new ComfyError.PromptValidationError({
+ *   message: "Prompt outputs failed validation",
+ *   errorType: "prompt_outputs_failed_validation",
+ *   nodeErrors: {
+ *     "3": {
+ *       classType: "KSampler",
+ *       dependentOutputs: ["9"],
+ *       errors: [
+ *         {
+ *           type: "value_not_in_list",
+ *           message: "Value not in list",
+ *           details: "scheduler: 'karas' not in ['normal', 'karras']",
+ *           extraInfo: {
+ *             inputName: "scheduler",
+ *             inputConfig: [["normal", "karras"], {}],
+ *             receivedValue: "karas"
+ *           }
+ *         }
+ *       ]
+ *     }
+ *   }
+ * })
+ *
+ * const [choice] = ComfyError.invalidChoices(error)
+ * choice?.inputName // => "scheduler"
+ * choice?.value // => "karas"
+ * choice?.choices // => ["normal", "karras"]
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const invalidChoices = (report: ValidationReport): ReadonlyArray<InvalidChoice> =>
+  Array.filterMap(validationIssues(report), (issue) => {
+    const { inputName, receivedValue } = issue.extraInfo
+    if (issue.type !== "value_not_in_list" || inputName === undefined) {
+      return Result.failVoid
+    }
+    const { classType, nodeId } = issue
+    return Result.succeed(
+      Option.match(choicesOf(issue), {
+        onNone: (): InvalidChoice => ({ nodeId, classType, inputName, value: receivedValue }),
+        onSome: (combo): InvalidChoice => ({
+          nodeId,
+          classType,
+          inputName,
+          value: receivedValue,
+          choices: combo.options
+        })
+      })
+    )
+  })
+
+const nodeName = (nodeId: string, classType: string): string =>
+  classType === "" ? `Node ${nodeId}` : `Node ${nodeId} (${classType})`
+
+const issueLine = (issue: NodeIssue): string => {
+  const node = nodeName(issue.nodeId, issue.classType)
+  const subject = issue.extraInfo.inputName === undefined ? node : `${node}'s ${issue.extraInfo.inputName}`
+  const details = detailsOf(issue)
+  return details === "" ? `${subject}: ${issue.message}` : `${subject}: ${issue.message}: ${details}`
+}
+
+/**
+ * A rejected workflow as text to read: ComfyUI's message, then a line for
+ * each issue, naming its node, the node's class and the input, as ComfyUI
+ * gives them. ComfyUI's `details` follow the message only when it reports no
+ * node, since they repeat the nodes' issues otherwise.
+ *
+ * **Example** (Writing out why ComfyUI rejected a workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError } from "effect-comfy"
+ *
+ * const error = new ComfyError.PromptValidationError({
+ *   message: "Prompt outputs failed validation",
+ *   errorType: "prompt_outputs_failed_validation",
+ *   details: "Value 0 smaller than min of 16: width",
+ *   nodeErrors: {
+ *     "5": {
+ *       classType: "EmptyLatentImage",
+ *       dependentOutputs: ["9"],
+ *       errors: [
+ *         {
+ *           type: "value_smaller_than_min",
+ *           message: "Value 0 smaller than min of 16",
+ *           details: "width",
+ *           extraInfo: { inputName: "width", receivedValue: 0 }
+ *         }
+ *       ]
+ *     }
+ *   }
+ * })
+ *
+ * const [head, line] = ComfyError.formatValidationError(error).split("\n")
+ * head // => "Prompt outputs failed validation"
+ * line // => "  Node 5 (EmptyLatentImage)'s width: Value 0 smaller than min of 16"
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const formatValidationError = (error: PromptValidationError): string => {
+  const nodes = Record.toEntries(error.nodeErrors)
+  const lines = Array.flatMap(nodes, ([nodeId, node]) =>
+    Array.isReadonlyArrayNonEmpty(node.errors)
+      ? Array.map(node.errors, (issue) => issueLine({ ...issue, nodeId, classType: node.classType }))
+      : [`${nodeName(nodeId, node.classType)}: failed validation`]
+  )
+  const head =
+    error.details === undefined || Array.isReadonlyArrayNonEmpty(nodes)
+      ? error.message
+      : `${error.message} (${error.details})`
+  return Array.join([head, ...Array.map(lines, (line) => `  ${line}`)], "\n")
+}
 
 /**
  * ComfyUI has no queued, running or finished prompt with this id.
@@ -196,6 +610,51 @@ export class RunFailed extends Schema.TaggedError<RunFailed, { readonly brand: u
   promptId: PromptId,
   ...NodeFailure.fields
 }) {}
+
+// The exceptions of a node that ran out of memory, as ComfyUI names them
+// (`full_type_name`): PyTorch's for a CUDA, MPS or XPU device
+// (`torch.cuda.OutOfMemoryError` in older PyTorch versions), and Python's
+// for the host's.
+const outOfMemoryTypes: ReadonlyArray<string> = ["torch.OutOfMemoryError", "torch.cuda.OutOfMemoryError", "MemoryError"]
+
+/**
+ * Whether a node failed for running out of memory, on its device or the
+ * host, from ComfyUI's report of it: a `RunFailed`, a failed `HistoryEntry`,
+ * a `PromptState`'s `failure`, or a job's `executionError`. PyTorch raises
+ * `torch.OutOfMemoryError` for CUDA, MPS and XPU devices, but some of its
+ * versions and backends raise a `RuntimeError` or `torch.AcceleratorError`
+ * that says "out of memory", which ComfyUI's own check (`is_oom`) reads the
+ * same way; so does this, and ComfyUI adds "This error means you ran out of
+ * memory on your GPU" to the message of every error it counts.
+ *
+ * A smaller batch or image may run, or a server with more memory.
+ *
+ * **Example** (Telling a run that ran out of memory from one that failed)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyError, ComfySchema } from "effect-comfy"
+ *
+ * const promptId = ComfySchema.PromptId.make("p1")
+ * const oom = new ComfyError.RunFailed({
+ *   promptId,
+ *   nodeId: "3",
+ *   exceptionType: "torch.OutOfMemoryError",
+ *   message: "CUDA out of memory. Tried to allocate 2.00 GiB"
+ * })
+ * const mps = new ComfyError.RunFailed({ promptId, exceptionType: "RuntimeError", message: "MPS backend out of memory" })
+ * const other = new ComfyError.RunFailed({ promptId, exceptionType: "ValueError", message: "bad value" })
+ *
+ * ComfyError.isOutOfMemory(oom) // => true
+ * ComfyError.isOutOfMemory(mps) // => true
+ * ComfyError.isOutOfMemory(other) // => false
+ * ```
+ *
+ * @since 0.0.4
+ * @category predicates
+ */
+export const isOutOfMemory = (failure: NodeFailure): boolean =>
+  (failure.exceptionType !== undefined && Array.contains(outOfMemoryTypes, failure.exceptionType)) ||
+  String.includes(String.toLowerCase(failure.message), "out of memory")
 
 /**
  * The prompt was interrupted before it finished.

@@ -851,7 +851,16 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       const error = yield* comfy("QueuePrompt", { workflow: workflow("BadNode") }).pipe(Effect.flip)
       const failed = expectError(ComfyError.PromptValidationError, error)
       assert.strictEqual(failed.errorType, "prompt_outputs_failed_validation")
-      assert.deepStrictEqual(Record.keys(failed.nodeErrors), ["9"])
+      // The fake leaves out the issue's `extra_info`, which is read as `{}`.
+      assert.deepStrictEqual(failed.nodeErrors, {
+        "9": {
+          classType: "BadNode",
+          dependentOutputs: ["9"],
+          errors: [
+            { type: "required_input_missing", message: "Required input is missing", details: "images", extraInfo: {} }
+          ]
+        }
+      })
     }).pipe(Effect.scoped)
   )
 
@@ -926,8 +935,11 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       assert.strictEqual(failed.nodeType, "KSampler")
       assert.strictEqual(failed.exceptionType, "torch.OutOfMemoryError")
       assert.strictEqual(failed.message, "CUDA out of memory")
+      assert.isTrue(ComfyError.isOutOfMemory(failed))
       const [entry] = yield* comfy("GetHistory", { promptId: failed.promptId })
-      assert.strictEqual(expectError(ComfySchema.HistoryEntry.cases.Failed, entry).message, "CUDA out of memory")
+      const recorded = expectError(ComfySchema.HistoryEntry.cases.Failed, entry)
+      assert.strictEqual(recorded.message, "CUDA out of memory")
+      assert.isTrue(ComfyError.isOutOfMemory(recorded))
     }).pipe(Effect.scoped)
   )
 
@@ -1770,17 +1782,22 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
       const http = yield* HttpClient.HttpClient
+      const traceback = ['  File "/srv/comfyui/nodes.py", line 42, in validate\n']
+      // As ComfyUI sends it, with a traceback where ComfyUI puts one, and one
+      // a custom node might put under a key of its own.
       const tracedErrors = {
         "4": {
           errors: [
             {
-              type: "custom_validation_failed",
-              message: "Custom validation failed",
+              type: "exception_during_inner_validation",
+              message: "Exception when validating inner node",
               details: "ckpt_name: invalid",
               extra_info: {
                 input_name: "ckpt_name",
                 exception_type: "ValueError",
-                traceback: ['  File "/srv/comfyui/nodes.py", line 42, in validate\n']
+                traceback,
+                linked_node: ["2", 0],
+                cause: { kind: "lookup", traceback }
               }
             }
           ],
@@ -1788,21 +1805,43 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
           class_type: "CheckpointLoaderSimple"
         }
       }
-      const strippedErrors = {
+      const tracedReport: ComfySchema.NodeErrors = {
         "4": {
+          classType: "CheckpointLoaderSimple",
+          dependentOutputs: ["9"],
           errors: [
             {
-              type: "custom_validation_failed",
-              message: "Custom validation failed",
+              type: "exception_during_inner_validation",
+              message: "Exception when validating inner node",
               details: "ckpt_name: invalid",
-              extra_info: {
-                input_name: "ckpt_name",
-                exception_type: "ValueError"
+              extraInfo: {
+                inputName: "ckpt_name",
+                exceptionType: "ValueError",
+                traceback,
+                linked_node: ["2", 0],
+                cause: { kind: "lookup", traceback }
               }
             }
-          ],
-          dependent_outputs: ["9"],
-          class_type: "CheckpointLoaderSimple"
+          ]
+        }
+      }
+      const strippedReport: ComfySchema.NodeErrors = {
+        "4": {
+          classType: "CheckpointLoaderSimple",
+          dependentOutputs: ["9"],
+          errors: [
+            {
+              type: "exception_during_inner_validation",
+              message: "Exception when validating inner node",
+              details: "ckpt_name: invalid",
+              extraInfo: {
+                inputName: "ckpt_name",
+                exceptionType: "ValueError",
+                linked_node: ["2", 0],
+                cause: { kind: "lookup" }
+              }
+            }
+          ]
         }
       }
       const Accepted = Schema.Struct({ prompt_id: Schema.String, number: Schema.Finite })
@@ -1821,7 +1860,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
                     type: "prompt_outputs_failed_validation",
                     message: "Prompt outputs failed validation",
                     details: null,
-                    extra_info: {}
+                    extra_info: { exception_type: "ValueError", traceback }
                   },
                   node_errors: tracedErrors
                 },
@@ -1853,30 +1892,32 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
         yield* Effect.flip(direct("QueuePrompt", { workflow: workflow("TracedReject") }))
       )
       assert.isUndefined(localRejected.details)
-      assert.deepStrictEqual(localRejected.nodeErrors, tracedErrors)
+      assert.deepStrictEqual(localRejected.extraInfo, { exceptionType: "ValueError", traceback })
+      assert.deepStrictEqual(localRejected.nodeErrors, tracedReport)
       const hostedRejected = expectError(
         ComfyError.PromptValidationError,
         yield* Effect.flip(hosted("QueuePrompt", { workflow: workflow("TracedReject") }))
       )
       assert.isUndefined(hostedRejected.details)
-      assert.deepStrictEqual(hostedRejected.nodeErrors, strippedErrors)
+      assert.deepStrictEqual(hostedRejected.extraInfo, { exceptionType: "ValueError" })
+      assert.deepStrictEqual(hostedRejected.nodeErrors, strippedReport)
 
       // 200 partial-output Queued from QueuePrompt.
       const localQueued = yield* direct("QueuePrompt", { workflow: workflow("Waits") })
-      assert.deepStrictEqual(localQueued.nodeErrors, tracedErrors)
+      assert.deepStrictEqual(localQueued.nodeErrors, tracedReport)
       const hostedQueued = yield* hosted("QueuePrompt", { workflow: workflow("Waits") })
-      assert.deepStrictEqual(hostedQueued.nodeErrors, strippedErrors)
+      assert.deepStrictEqual(hostedQueued.nodeErrors, strippedReport)
 
       // 200 partial-output RunEvent.Queued from Run.
       const [localFirst] = yield* Stream.runCollect(Stream.take(direct("Run", { workflow: workflow("KSampler") }), 1))
       assert.deepStrictEqual(
         ComfySchema.RunEvent.guards.Queued(localFirst) ? localFirst.nodeErrors : undefined,
-        tracedErrors
+        tracedReport
       )
       const [hostedFirst] = yield* Stream.runCollect(Stream.take(hosted("Run", { workflow: workflow("KSampler") }), 1))
       assert.deepStrictEqual(
         ComfySchema.RunEvent.guards.Queued(hostedFirst) ? hostedFirst.nodeErrors : undefined,
-        strippedErrors
+        strippedReport
       )
     }).pipe(Effect.scoped)
   )

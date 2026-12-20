@@ -350,6 +350,22 @@ const leftOut = {
   }
 }
 
+// How the client reads `leftOut`.
+const leftOutReport: ComfySchema.NodeErrors = {
+  "4": {
+    classType: "CheckpointLoaderSimple",
+    dependentOutputs: ["9"],
+    errors: [
+      {
+        type: "value_not_in_list",
+        message: "Value not in list",
+        details: "ckpt_name: 'gone.safetensors' not in []",
+        extraInfo: { inputName: "ckpt_name" }
+      }
+    ]
+  }
+}
+
 const PostedWorkflow = Schema.fromJsonString(
   Schema.Struct({ prompt_id: Schema.String, prompt: Schema.Record(Schema.String, Schema.Unknown) })
 )
@@ -376,7 +392,7 @@ describe("A workflow ComfyUI queues without some of its outputs", () => {
       const comfy = yield* leavesOut
       const workflow = { "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "gone.safetensors" } } }
       const queued = yield* comfy.prompts.queuePrompt({ workflow })
-      assert.deepStrictEqual(queued, { promptId: queued.promptId, number: 1, nodeErrors: leftOut })
+      assert.deepStrictEqual(queued, { promptId: queued.promptId, number: 1, nodeErrors: leftOutReport })
       // A workflow queued whole has no report.
       const whole = yield* comfy.prompts.queuePrompt({ workflow: {} })
       assert.deepStrictEqual(whole, { promptId: whole.promptId, number: 1 })
@@ -385,7 +401,89 @@ describe("A workflow ComfyUI queues without some of its outputs", () => {
         capacity: "unbounded"
       })
       const first = yield* Queue.take(events)
-      assert.deepStrictEqual(ComfySchema.RunEvent.guards.Queued(first) ? first.nodeErrors : undefined, leftOut)
+      assert.deepStrictEqual(ComfySchema.RunEvent.guards.Queued(first) ? first.nodeErrors : undefined, leftOutReport)
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A report a custom node, or a server that is not ComfyUI, might send: an
+// entry that is not an object, fields of the wrong type, a known key under
+// the client's own name, and a key of its own.
+const oddReport = {
+  "4": "not an object",
+  "5": {
+    errors: [
+      "a bare string",
+      { type: 7, message: null, extra_info: [1, 2] },
+      {
+        type: "custom_validation_failed",
+        message: "Custom validation failed for node",
+        details: "image - Invalid image file: cat.png",
+        extra_info: { input_name: "image", inputName: 3, input_config: null, traceback: "not a list", hint: "x" }
+      }
+    ],
+    dependent_outputs: ["9", 9, null],
+    class_type: ["LoadImage"]
+  },
+  "6": { errors: "none", dependent_outputs: "9", class_type: "SaveImage" }
+}
+
+// What the client keeps of `oddReport`.
+const oddReportRead: ComfySchema.NodeErrors = {
+  "4": { classType: "", dependentOutputs: [], errors: [] },
+  "5": {
+    classType: "",
+    dependentOutputs: ["9"],
+    errors: [
+      { type: "", message: "", details: "", extraInfo: {} },
+      {
+        type: "custom_validation_failed",
+        message: "Custom validation failed for node",
+        details: "image - Invalid image file: cat.png",
+        extraInfo: { inputName: "image", inputConfig: null, hint: "x" }
+      }
+    ]
+  },
+  "6": { classType: "SaveImage", dependentOutputs: [], errors: [] }
+}
+
+// Rejects a workflow with a node "4", and queues any other with `oddReport`
+// for the outputs it left out.
+const answersOddly = handMade((request, path) =>
+  Effect.gen(function* () {
+    if (request.method === "POST" && path === "/prompt") {
+      const { prompt, prompt_id } = yield* Schema.decodeEffect(PostedWorkflow)(postedBody(request)).pipe(Effect.orDie)
+      return Record.has(prompt, "4")
+        ? answer(request, 400, {
+            error: {
+              type: "prompt_outputs_failed_validation",
+              message: "Prompt outputs failed validation",
+              details: "",
+              extra_info: { node_id: 5, class_type: null }
+            },
+            node_errors: oddReport
+          })
+        : answer(request, 200, { prompt_id, number: 1, node_errors: oddReport })
+    }
+    return yield* Effect.die(`no ${request.method} ${path}`)
+  })
+)
+
+describe("A validation report a custom node or another server wrote", () => {
+  it.effect("keeps what it can read, so neither the rejection nor the queued prompt is lost", () =>
+    Effect.gen(function* () {
+      const comfy = yield* answersOddly
+      const rejected = yield* Effect.flip(comfy.prompts.queuePrompt({ workflow: { "4": {} } }))
+      assert.instanceOf(rejected, ComfyError.PromptValidationError)
+      assert.isUndefined(rejected.details)
+      // Neither `node_id` nor `class_type` is a string, which leaves nothing.
+      assert.isUndefined(rejected.extraInfo)
+      assert.deepStrictEqual(rejected.nodeErrors, oddReportRead)
+      assert.deepStrictEqual(ComfyError.missingInputFiles(rejected), [
+        { nodeId: "5", classType: "", inputName: "image", file: "cat.png" }
+      ])
+      const queued = yield* comfy.prompts.queuePrompt({ workflow: {} })
+      assert.deepStrictEqual(queued, { promptId: queued.promptId, number: 1, nodeErrors: oddReportRead })
     }).pipe(Effect.scoped)
   )
 })
