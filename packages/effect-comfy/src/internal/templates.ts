@@ -30,7 +30,7 @@ import {
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type * as ComfyRpcs from "../ComfyRpcs.ts"
-import { TemplateSource } from "../ComfySchema.ts"
+import { filePath, TemplateSource } from "../ComfySchema.ts"
 import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
 import { ObjectInfo } from "../workflow/NodeSpec.ts"
@@ -279,7 +279,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
                 const uploaded = yield* Effect.all(
                   Record.map(uploads, (upload) =>
                     Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
-                      Wire.uploadedName(answer)
+                      filePath(answer)
                     )
                   ),
                   { concurrency: CONCURRENCY }

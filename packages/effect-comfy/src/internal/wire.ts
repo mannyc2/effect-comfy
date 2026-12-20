@@ -389,10 +389,6 @@ export const searchNodes = (
 /** `POST /upload/image`: where the file was stored, under the name ComfyUI chose. */
 export const Uploaded = ImageRef.pipe(Schema.encodeKeys({ filename: "name" }))
 
-/** The value an input takes for an uploaded file: its path in the input folder. */
-export const uploadedName = (ref: ImageRef): string =>
-  ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
-
 // -----------------------------------------------------------------------------
 // Saved workflows
 // -----------------------------------------------------------------------------

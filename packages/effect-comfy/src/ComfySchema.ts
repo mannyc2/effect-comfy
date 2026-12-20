@@ -200,6 +200,30 @@ export const ImageRef = Schema.Struct({
 export type ImageRef = typeof ImageRef.Type
 
 /**
+ * The value a file input, such as LoadImage's `image`, takes for a file on
+ * the server: its path in its folder (`masks/cat.png`), followed by the
+ * folder when that is not `input` (`ComfyUI_00001_.png [output]`), as
+ * ComfyUI's `annotated_filepath` reads it. So a run's output can be the input
+ * of the next run without being uploaded again.
+ *
+ * **Example** (Loading an uploaded file and a run's output)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * ComfySchema.filePath({ filename: "cat.png", subfolder: "masks", type: "input" }) // => "masks/cat.png"
+ * ComfySchema.filePath({ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }) // => "ComfyUI_00001_.png [output]"
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const filePath = (ref: ImageRef): string => {
+  const path = ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
+  return ref.type === "input" ? path : `${path} [${ref.type}]`
+}
+
+/**
  * What ComfyUI's `GET /view?channel=` makes of an image, which it writes anew
  * as a PNG:
  *
@@ -271,8 +295,29 @@ const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> 
   Array.isArray(value) ? Array.getSomes(Array.map(value, (entry) => decodeImage(entry))) : []
 
 /**
+ * Which files `imagesOf` and `filesOf` give: those of one node (by id, such
+ * as `Graph.nodeId` reads), and those in one folder (`output` for the files a
+ * node saved, `temp` for previews). Left out, either gives all.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface FileFilter {
+  readonly nodeId?: string | undefined
+  readonly type?: FolderType | undefined
+}
+
+// The outputs the filter's node gave, or every node's.
+const outputsFor = (outputs: Outputs, filter: FileFilter | undefined): ReadonlyArray<NodeOutput> =>
+  filter?.nodeId === undefined ? Record.values(outputs) : Option.toArray(Record.get(outputs, filter.nodeId))
+
+const ofFolder = (refs: ReadonlyArray<ImageRef>, filter: FileFilter | undefined): ReadonlyArray<ImageRef> =>
+  filter?.type === undefined ? refs : Array.filter(refs, (ref) => ref.type === filter.type)
+
+/**
  * Every image in a prompt's outputs, in node order: the `images` entries
- * that are `ImageRef`s. Fetch one with `GetImage`.
+ * that are `ImageRef`s, of one node or folder when `filter` says so. Fetch
+ * one with `GetImage`.
  *
  * **Example** (Finding the images among a prompt's outputs)
  *
@@ -285,21 +330,26 @@ const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> 
  * }
  *
  * ComfySchema.imagesOf(outputs) // => [{ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }]
+ * ComfySchema.imagesOf(outputs, { nodeId: "12" }) // => []
+ * ComfySchema.imagesOf(outputs, { type: "temp" }) // => []
  * ```
  *
  * @since 0.0.0
  * @category utils
  */
-export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) => refsIn(output["images"]))
+export const imagesOf = (outputs: Outputs, filter?: FileFilter): ReadonlyArray<ImageRef> =>
+  ofFolder(
+    Array.flatMap(outputsFor(outputs, filter), (output) => refsIn(output["images"])),
+    filter
+  )
 
 /**
  * Every file in a prompt's outputs, in node order: the entries of any kind
  * that are `ImageRef`s. ComfyUI lists a video under `images` (with
  * `animated`), a sound under `audio` and a 3D model under `3d`;
  * VideoHelperSuite lists its videos under `gifs`. A file a node saved is in
- * the `output` folder, a preview (`PreviewImage`'s) in `temp`. Fetch one with
- * `GetImage`.
+ * the `output` folder, a preview (`PreviewImage`'s) in `temp`; `filter` keeps
+ * those of one node or folder. Fetch one with `GetImage`.
  *
  * **Example** (Finding every file among a prompt's outputs)
  *
@@ -313,13 +363,19 @@ export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
  * }
  *
  * ComfySchema.filesOf(outputs).map((file) => file.filename) // => ["ComfyUI_00001_.png", "ComfyUI_00001_.flac"]
+ * ComfySchema.filesOf(outputs, { nodeId: "12" }).map((file) => file.filename) // => ["ComfyUI_00001_.flac"]
  * ```
  *
  * @since 0.0.2
  * @category utils
  */
-export const filesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) => Array.flatMap(Record.values(output), (value) => refsIn(value)))
+export const filesOf = (outputs: Outputs, filter?: FileFilter): ReadonlyArray<ImageRef> =>
+  ofFolder(
+    Array.flatMap(outputsFor(outputs, filter), (output) =>
+      Array.flatMap(Record.values(output), (value) => refsIn(value))
+    ),
+    filter
+  )
 
 /**
  * One prompt in the queue: its id, and the number that orders it.
