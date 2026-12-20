@@ -519,6 +519,15 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   up to a `maxBytes` the caller picks and sends it with `UploadImage` through any `ComfyClient`,
   failing with `UploadTooLarge` past it. ComfyUI refuses an upload over its `--max-upload-size`
   (100 MiB by default) either way.
+- `src/ImageInfo.ts`: an image's format, width and height read from its header, with no decoder and
+  no dependency: PNG (`IHDR`), JPEG (the frame header, read as Pillow scans the markers), WebP
+  (`VP8 `, `VP8L` and the `VP8X` canvas) and GIF (the logical screen). The size is the one ComfyUI's
+  `LoadImage` gives after `ImageOps.exif_transpose`, so an EXIF orientation of 5 to 8 (from a JPEG's
+  first `Exif` segment, a PNG's `eXIf` before `IDAT`, or a `VP8X` file's flagged `EXIF` chunk)
+  swaps them. `fromBytes` reads a buffer; `fromStream` reads the start of a stream, such as
+  `GetImageStream`'s, drops what it skips as it comes, and stops the stream at the header's end.
+  Bytes it cannot read fail with `UnreadableImage`, whose `reason` is `unknown-format`,
+  `truncated` or `malformed`.
 - `src/ComfyError.ts`: the errors the procedures declare, and readers of a validation report
   (`validationIssues`, `missingInputFiles`, `missingNodeClasses`, `invalidChoices`,
   `formatValidationError`) and of a node's failure (`isOutOfMemory`). The report itself is

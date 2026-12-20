@@ -54,6 +54,13 @@ export * as ComfyRpcs from "./ComfyRpcs.ts"
 export * as ComfySchema from "./ComfySchema.ts"
 
 /**
+ * An image's format and size, read from its header.
+ *
+ * @since 0.0.4
+ */
+export * as ImageInfo from "./ImageInfo.ts"
+
+/**
  * @since 0.0.3
  */
 export * as PromptState from "./PromptState.ts"

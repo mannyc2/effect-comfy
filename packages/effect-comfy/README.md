@@ -81,6 +81,20 @@ const uploadVideo = Effect.gen(function* () {
 })
 ```
 
+`ImageInfo` reads an image's format, width and height from its header, without decoding it: PNG,
+JPEG, WebP and GIF. The size is the one ComfyUI's `LoadImage` gives, turned upright as the
+image's EXIF orientation says. `ImageInfo.fromStream` reads a stream only as far as the header and
+then stops it, which closes a download's request:
+
+```ts
+const sizeOf = (image: ComfySchema.ImageRef) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    // { format: "png", width: 1024, height: 768, orientation: 1 }
+    return yield* ImageInfo.fromStream(comfy("GetImageStream", image))
+  })
+```
+
 `ListModels` lists the files of a model folder, and `GetModelMetadata` reads what a `.safetensors`
 file says of itself in its header (its base model, training tags, trigger words). When ComfyUI has
 none to give, it fails with `ModelMetadataNotFound`, whose `missing` says what is not there: the
