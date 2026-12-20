@@ -20,9 +20,10 @@
  * - inputs without a default must be given.
  *
  * Ranges and server files (models, images) are not in the types: they change
- * with the server. They are checked against the live server when the result
- * runs as a template (`DescribeTemplate`, `RunTemplate`), like any other
- * workflow.
+ * with the server. `validate` checks ranges and choices, and any API workflow
+ * (one not built here too), against the node classes, with no server;
+ * `ComfyPreflight` checks a workflow against a live server, its files
+ * included, before it is queued.
  *
  * ```ts
  * const workflow = Graph.build((graph) => {
@@ -37,6 +38,7 @@
 import { Array, Formatter, Match, Option, Predicate, Record, Result, String } from "effect"
 import type { Choice, Upload } from "../workflow/NodeSpec.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
 
 // -----------------------------------------------------------------------------
@@ -1197,4 +1199,216 @@ export const buildWith = <A>(
   }
   const result = define(builder([]))
   return { workflow: Record.fromEntries(nodes), result }
+}
+
+// -----------------------------------------------------------------------------
+// Validating
+// -----------------------------------------------------------------------------
+
+/**
+ * One thing wrong with a workflow that ComfyUI would refuse, or could not
+ * run, as `validate` finds it. Each names the node (its id and class) and
+ * the input, as the workflow names it (`images.image1`, `loras.0.strength`),
+ * and holds what it takes to fix it.
+ *
+ * - `UnknownClass`: the node classes have none of the node's class;
+ *   `closest` holds the class names nearest to it.
+ * - `MissingInput`: a required input is neither linked nor given a value.
+ * - `WrongKind`: a value of another kind than the input's `type` takes: not a
+ *   number for an `INT` or a `FLOAT`, not text for a `STRING`, not `true` or
+ *   `false` for a `BOOLEAN`, not a choice for a `COMBO`, or anything but one
+ *   of its keys (a link, say) for a DynamicCombo (`COMFY_DYNAMICCOMBO_V3`).
+ * - `NotInteger`: a number with a fraction for an `INT`.
+ * - `BelowMin`, `AboveMax`: a number past the input's `min` or `max`.
+ * - `NotInList`: a value that is not one of a combo's choices; `choices` holds
+ *   the nearest, or all of them when none is near and there are few.
+ * - `UnknownOption`: a DynamicCombo holds a key that none of its options has.
+ * - `MalformedLink`: a list that is no link (ComfyUI reads every list as one).
+ * - `MissingSource`, `MissingOutput`: a link to a node the workflow does not
+ *   have, or to an output its class does not have.
+ * - `TypeMismatch`: a link to an output of a type the input does not take.
+ * - `Loop`: `nodes` feed each other in a loop.
+ * - `TooFewCopies`: an Autogrow is given fewer than the `min` copies its
+ *   template requires; `missing` names those left out.
+ * - `TooFewRows`, `TooManyRows`: a DynamicGroup has fewer rows than its `min`,
+ *   or a row numbered `max` or more.
+ * - `UnknownRowInput`: a name under a DynamicGroup that is no
+ *   `<group>.<row>.<field>` of it.
+ *
+ * @since 0.0.4
+ * @category validating
+ */
+export const Problem = Validation.OfflineProblem
+
+/**
+ * @since 0.0.4
+ * @category validating
+ */
+export type Problem = typeof Problem.Type
+
+/**
+ * What is wrong, and what to do about it.
+ *
+ * **Example** (Explaining a value past an input's maximum)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const problem = Graph.Problem.cases.AboveMax.make({ node: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
+ *
+ * Graph.describeProblem(problem) // => "Node 3 (KSampler)'s denoise is 1.5, above its maximum of 1. Give it 1 or less."
+ * ```
+ *
+ * @since 0.0.4
+ * @category validating
+ */
+export const describeProblem: (problem: Problem) => string = Validation.describe({
+  lacks: "a class the node classes it was checked against do not have",
+  otherwise: (id) => `Generate the node classes again (comfy codegen) from a server that has it, or remove node ${id}.`
+})
+
+/**
+ * The node classes `validate` checks a workflow against: `Node`s by any
+ * name, such as the module `comfy codegen` writes
+ * (`import * as Nodes from "./nodes.ts"`), whose `generatedFrom`, no class,
+ * is skipped. A node's class is found by its `classType`.
+ *
+ * @since 0.0.4
+ * @category validating
+ */
+export type Classes = Readonly<Record<string, Node | { readonly hashes: Readonly<Record<string, string>> }>>
+
+// The names an Autogrow gives its copies, in order.
+const copyNames = (names: AutogrowNames): ReadonlyArray<string> =>
+  "prefix" in names ? (names.max > 0 ? Array.makeBy(names.max, (index) => `${names.prefix}${index}`) : []) : names
+
+const namedInputs = (inputs: Inputs): ReadonlyArray<Validation.Named> =>
+  Array.map(Record.toEntries(inputs), ([name, input]) => ({ name, required: input.required, field: fieldOf(input) }))
+
+// An input as `Validation` describes one. `opaque` and `link` make the same
+// input, so one that `NodeCodegen` could not read takes links of its type.
+const fieldOf = (input: Input): Validation.Field =>
+  isExpanding(input)
+    ? Match.value(input).pipe(
+        Match.discriminatorsExhaustive("dynamic")({
+          Autogrow: ({ min, names, template }) =>
+            Validation.Field.Autogrow({
+              template: fieldOf(template),
+              required: template.required,
+              names: copyNames(names),
+              min
+            }),
+          DynamicCombo: ({ branches }) =>
+            Validation.Field.DynamicCombo({
+              options: Array.map(Record.toEntries(branches), ([key, inputs]) => ({ key, inputs: namedInputs(inputs) }))
+            }),
+          DynamicGroup: ({ fields, max, min }) =>
+            Validation.Field.DynamicGroup({ fields: namedInputs(fields), min, max }),
+          Dynamic: () => Validation.Field.Dynamic()
+        })
+      )
+    : Match.value(input.type).pipe(
+        Match.withReturnType<Validation.Field>(),
+        Match.when("INT", () => Validation.Field.Int({ min: input.min, max: input.max, links: "INT" })),
+        Match.when("FLOAT", () => Validation.Field.Float({ min: input.min, max: input.max, links: "FLOAT" })),
+        Match.when("STRING", () => Validation.Field.String({ links: "STRING" })),
+        Match.when("BOOLEAN", () => Validation.Field.Boolean({ links: "BOOLEAN" })),
+        // A `file` input's choices are the server's, so not known here.
+        Match.when("COMBO", () =>
+          Validation.Field.Combo({
+            options: Option.fromUndefinedOr(input.options),
+            multiselect: undefined,
+            files: input.upload === undefined ? undefined : "upload",
+            links: "COMBO"
+          })
+        ),
+        Match.orElse((type) => Validation.Field.Link({ types: type }))
+      )
+
+const classOf = (nodeClass: Node): Validation.Class => ({
+  classType: nodeClass.classType,
+  inputs: namedInputs(nodeClass.inputs),
+  outputs: Array.map(nodeClass.outputs, ([, type]) => type),
+  outputNode: undefined
+})
+
+/**
+ * Checks a workflow against node classes, without a server, as ComfyUI
+ * checks one when it is queued (`validate_prompt` in its `execution.py`),
+ * and returns every problem it finds, node by node, or none. It finds what
+ * ComfyUI refuses: a class it lacks, a required input missing, a value of
+ * the wrong kind, a fraction for an integer, a number past its bounds, a
+ * value not among a combo's choices, a link to a node or output that is not
+ * there or of a type the input does not take, a loop, and the dynamic inputs
+ * ComfyUI refuses (an Autogrow short of the copies it requires, a
+ * DynamicGroup with too few rows or a row past its last).
+ *
+ * What the classes leave out is not checked: a `file()` input's choices are
+ * the server's, so any name passes (`ComfyPreflight` checks them against the
+ * server), and whether a class is an output node or a combo takes several
+ * choices is not in them, so a workflow with no output node passes, and so
+ * does a list of choices for any combo. It is stricter than ComfyUI in a few
+ * places: it checks every node, where ComfyUI checks the nodes its output
+ * nodes read from and queues a workflow when one of those passes; it takes
+ * only a value of an input's own kind, where ComfyUI converts one with
+ * Python's `int`, `float`, `str` or `bool` (and so cuts `2.5` to `2`); and it
+ * checks a DynamicCombo's key, which ComfyUI does not. An input
+ * `comfy codegen` wrote as one of its types (`FLOAT,INT` shown as `FLOAT`)
+ * takes links of that type only. Like ComfyUI, it does not check a value
+ * given to an input that takes links, nor a name the class does not declare.
+ *
+ * **Example** (Finding a value past its maximum and a missing link)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const EmptyLatentImage = Graph.node("EmptyLatentImage", {
+ *   inputs: { width: Graph.int({ default: 512, min: 16, max: 16384 }), height: Graph.int({ default: 512, min: 16, max: 16384 }) },
+ *   outputs: [["LATENT", "LATENT"]]
+ * })
+ * const VAEDecode = Graph.node("VAEDecode", {
+ *   inputs: { samples: Graph.link("LATENT"), vae: Graph.link("VAE") },
+ *   outputs: [["IMAGE", "IMAGE"]]
+ * })
+ * const workflow = {
+ *   "1": { class_type: "EmptyLatentImage", inputs: { width: 20000, height: 512 } },
+ *   "2": { class_type: "VAEDecode", inputs: { samples: ["1", 0] } }
+ * }
+ *
+ * const problems = Graph.validate(workflow, { EmptyLatentImage, VAEDecode })
+ * problems.map((problem) => Graph.describeProblem(problem)) // => ["Node 1 (EmptyLatentImage)'s width is 20000, above its maximum of 16384. Give it 16384 or less.", "Node 2 (VAEDecode) requires vae, which it neither links nor gives a value. Link it to another node's output or give it a value."]
+ * ```
+ *
+ * **Example** (Checking a workflow built with the same classes)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const LoadImage = Graph.node("LoadImage", { inputs: { image: Graph.file({ upload: "image" }) }, outputs: [["IMAGE", "IMAGE"], ["MASK", "MASK"]] })
+ * const SaveImage = Graph.node("SaveImage", { inputs: { images: Graph.link("IMAGE") }, outputs: [] })
+ * const Nodes = { LoadImage, SaveImage }
+ *
+ * const workflow = Graph.build((graph) => {
+ *   const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+ *   graph.add(Nodes.SaveImage, { images: photo.MASK })
+ * })
+ *
+ * Graph.validate(workflow, Nodes).map((problem) => problem._tag) // => ["TypeMismatch"]
+ * ```
+ *
+ * @since 0.0.4
+ * @category validating
+ */
+export const validate = (workflow: Readonly<Record<string, ApiNode>>, nodes: Classes): ReadonlyArray<Problem> => {
+  const given: ReadonlyArray<Node> = Array.filterMap(Record.values(nodes), (value) =>
+    "classType" in value ? Result.succeed(value) : Result.failVoid
+  )
+  const classes = Array.dedupeWith(given, (a, b) => a.classType === b.classType)
+  const byClass = Record.fromEntries(Array.map(classes, (nodeClass) => [nodeClass.classType, nodeClass] as const))
+  return Validation.check(
+    workflow,
+    (classType) => Option.map(Record.get(byClass, classType), (nodeClass) => classOf(nodeClass)),
+    Array.map(classes, (nodeClass) => ({ classType: nodeClass.classType, title: nodeClass.title })),
+    (miss) => Validation.notInList(miss)
+  )
 }
