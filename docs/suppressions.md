@@ -25,5 +25,7 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ComfyUI matches a link against no key, so it takes none, even one of any type
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "open" is not one of the options
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a growing input takes nothing under its own name
+- `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
+- `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `scripts/lint/fixtures/live.ts`, `oxlint-disable-next-line effect/noModuleLevelMutableState`: a binding that changes is what the test reads
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule reads the files a module imports from
