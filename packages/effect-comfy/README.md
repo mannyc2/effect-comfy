@@ -130,6 +130,44 @@ To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Con
 `ComfyConnection.ConnectionHooks` (`onConnect`, `onDisconnect`) to the connection's layer. A remote
 client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`.
 
+To test code that uses the client, give it `FakeComfy.layerClient` from `effect-comfy/testing`: a
+fake ComfyUI in memory, with no server or GPU, that sends ComfyUI's messages in ComfyUI's order.
+`FakeComfy.layerClientWith` decides what each prompt does, and `FakeComfy.Fake` tells the test what
+the code queued and uploaded:
+
+```ts
+import { assert, layer } from "@effect/vitest"
+import { Effect } from "effect"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
+import { FakeComfy, Samples } from "effect-comfy/testing"
+
+const OutOfMemory = FakeComfy.layerClientWith({
+  onPrompt: () =>
+    Effect.succeed(
+      FakeComfy.Outcome.cases.Fail.make({
+        nodeId: "3",
+        exceptionType: "torch.OutOfMemoryError",
+        message: "CUDA out of memory"
+      })
+    )
+})
+
+layer(OutOfMemory)("paint", (it) => {
+  it.effect("reports a prompt that runs out of memory", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const error = yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img })))
+      assert.instanceOf(error, ComfyError.RunFailed)
+      const fake = yield* FakeComfy.Fake
+      assert.deepStrictEqual(yield* fake.submittedWorkflows, [Samples.txt2img])
+    })
+  )
+})
+```
+
+`FakeComfy.layer` and `FakeComfy.layerWith` serve the same fake on your `HttpServer`, with a
+`ComfyHost` at `/rpc`, to test over a real network.
+
 ## Entry points
 
 | Import                  | What it holds                                                                                                   |
@@ -141,7 +179,7 @@ client observes its own socket to the host with Effect's `RpcClient.ConnectionHo
 | `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                     |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                            |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                       |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, and `Samples`, the data it serves                                  |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, and `Samples`, the data it serves     |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
@@ -166,6 +204,7 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A run with the id of a prompt ComfyUI has follows it, queueing nothing and uploading nothing again; an interrupted one is queued again                | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | `QueueStatus` keeps reading the queue while its socket is down, and fails once ComfyUI has not answered for `unreachableAfter`                        | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | A connection reports each state of its socket, and runs its hooks as it connects and drops, though a hook fails                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| `FakeComfy.layerClient` gives a client the events, outputs, errors and history it gets from `FakeComfy.layer` over TCP                                | [FakeComfy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/FakeComfy.test.ts)                                                                                                                                   |
 
 ## Examples
 

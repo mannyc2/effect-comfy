@@ -527,9 +527,22 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `ComfyRpcs.middleware(...)`. `ComfyHandlers.layer` serves the guarded group too, because
   handlers are keyed by tag, and the in-process client (`internal/inProcess.ts`) runs the
   middleware too, so the CLI and MCP don't go around it.
-- `src/testing/FakeComfy.ts` (`effect-comfy/testing`): a fake ComfyUI on the caller's HTTP server,
-  sending ComfyUI's WebSocket messages in ComfyUI's order and shapes, and serving the host at
-  `/rpc`. `src/testing/Samples.ts` holds what it serves and the workflows tests send.
+- `src/testing/FakeComfy.ts` (`effect-comfy/testing`): a fake ComfyUI, sending ComfyUI's
+  WebSocket messages in ComfyUI's order and shapes. `layer` serves it on the caller's HTTP server,
+  with the host at `/rpc`; `layerClient` gives a `ComfyClient` wired to it in memory, with no
+  server or socket: `FetchHttpClient` with a `Fetch` that calls the routes' web handler
+  (`HttpEffect.toWebHandlerWith`), and a `WebSocketConstructor` that makes a pair of in-memory
+  sockets (`internal/memorySocket.ts`), which deliver through the fiber's `Scheduler`, never inside
+  `send`, as a real socket's events never fire inside the call that caused them. `layerWith` and
+  `layerClientWith` take `Options`: the `/object_info`, `/models`, `/system_stats` and
+  `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
+  validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
+  `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
+  `/view` serves), and `Default` leaves it to the class types in the workflow. `Fake` lists the
+  workflows it queued (`submittedWorkflows`) and the files uploaded (`uploads`,
+  `clearUploads`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
+  checks the two hear the same events and keep the same history. `src/testing/Samples.ts` holds
+  what it serves and the workflows tests send.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
   previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was
   interrupted or failed, one that left the queue without running), the reconnect and the states
