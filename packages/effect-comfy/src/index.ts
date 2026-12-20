@@ -42,6 +42,13 @@ export * as ComfyHandlers from "./ComfyHandlers.ts"
 export * as ComfyHost from "./ComfyHost.ts"
 
 /**
+ * Checks workflows against a ComfyUI before they are queued.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyPreflight from "./ComfyPreflight.ts"
+
+/**
  * @since 0.0.0
  */
 export * as ComfyRpcs from "./ComfyRpcs.ts"
