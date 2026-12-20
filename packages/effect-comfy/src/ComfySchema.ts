@@ -167,6 +167,25 @@ export const SystemStats = Schema.Struct({
 export type SystemStats = typeof SystemStats.Type
 
 /**
+ * The metadata a `.safetensors` model file carries in its header, under
+ * `__metadata__`, as `GET /view_metadata/{folder}` sends it: the training
+ * tool's notes (kohya's `ss_*` keys, such as `ss_base_model_version` and
+ * `ss_tag_frequency`), a model spec's `modelspec.*` keys, trigger words, and
+ * whatever else its writer chose. The format holds strings only, so a nested
+ * value, such as a tag count, is JSON in a string.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ModelMetadata = Schema.Record(Schema.String, Schema.String)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ModelMetadata = typeof ModelMetadata.Type
+
+/**
  * One of ComfyUI's file folders: where uploads go (`input`), where outputs
  * go (`output`), or scratch space (`temp`).
  *

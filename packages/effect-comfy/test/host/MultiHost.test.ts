@@ -819,6 +819,20 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         "v1-5-pruned-emaonly.safetensors"
       ])
       assert.deepStrictEqual(yield* cluster("ListEmbeddings", undefined), ["easynegative"])
+      assert.deepStrictEqual(
+        yield* cluster("GetModelMetadata", { folder: "checkpoints", filename: "sd_xl_base_1.0.safetensors" }),
+        FakeComfy.modelMetadata["checkpoints"]?.["sd_xl_base_1.0.safetensors"]
+      )
+      assert.deepStrictEqual(
+        yield* Effect.flip(
+          cluster("GetModelMetadata", { folder: "checkpoints", filename: "v1-5-pruned-emaonly.safetensors" })
+        ),
+        new ComfyError.ModelMetadataNotFound({
+          folder: "checkpoints",
+          filename: "v1-5-pruned-emaonly.safetensors",
+          missing: "metadata"
+        })
+      )
       assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* cluster("ListTemplates", undefined)))
       const ksampler = yield* cluster("GetObjectInfo", { nodeClass: "KSampler" })
       assert.isDefined(ksampler["KSampler"])

@@ -1,5 +1,5 @@
 /**
- * Dispatches all 32 `ComfyRpcs` procedures across a `ComfyBackends` pool
+ * Dispatches every `ComfyRpcs` procedure across a `ComfyBackends` pool
  * according to `PoolRouting.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
  * `CircuitBreaker`, `ExecutionPlan`, `PoolHooks`, and `StorageMode`.
  */
@@ -49,6 +49,7 @@ import {
   fanOutRead,
   locateHistory,
   findImage,
+  findModelMetadata,
   locateImage,
   locatePrompt,
   SCATTER_CONCURRENCY,
@@ -120,7 +121,7 @@ interface WriteHints {
 }
 
 /**
- * Builds the 32 `PooledRpcs` handler functions routing every `ComfyRpcs`
+ * Builds the `PooledRpcs` handler functions routing every `ComfyRpcs`
  * procedure across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`,
  * and `ExecutionPlan`.
  */
@@ -795,6 +796,18 @@ export const makeHandlers = (
         (handle) => handle.procedures.ListModels({ folder }),
         (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
+
+    // A pinned call, or one in a pool of one, asks that backend; any other
+    // asks the backends for the first that has the file.
+    GetModelMetadata: Effect.fnUntraced(function* (model: Rpc.Payload<typeof ComfyRpcs.GetModelMetadata>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.GetModelMetadata(model)
+        )
+      }
+      return yield* findModelMetadata(backends, model, breaker)
+    }),
 
     ListEmbeddings: () =>
       fanOutMerged(

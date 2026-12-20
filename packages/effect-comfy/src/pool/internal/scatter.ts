@@ -2,10 +2,10 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, Effect, HashMap, HashSet, Option, Result, Schema, Stream } from "effect"
+import { Array, Effect, HashMap, HashSet, Number, Option, Order, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError } from "../../ComfyError.ts"
-import { filesOf, type HistoryEntry, type ImageRef, type PromptId } from "../../ComfySchema.ts"
+import { ComfyRequestError, type ModelMetadataNotFound } from "../../ComfyError.ts"
+import { filesOf, type HistoryEntry, type ImageRef, type ModelMetadata, type PromptId } from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
@@ -323,6 +323,62 @@ export const findImage = Effect.fnUntraced(function* (
   if (Array.isReadonlyArrayNonEmpty(allErrors)) {
     return yield* toScatterFailure(allErrors[0])
   }
+  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+})
+
+// How much a `ModelMetadataNotFound` found, most first: the file without
+// metadata, then the folder without the file.
+const foundRank: Readonly<Record<ModelMetadataNotFound["missing"], number>> = { metadata: 0, file: 1, folder: 2 }
+
+/**
+ * Reads a model file's metadata from a backend that has the file. Each
+ * backend keeps models of its own, whatever the pool's storage, so this asks
+ * them all, at most `SCATTER_CONCURRENCY` at a time, up to the first that
+ * answers with metadata. When none does, it fails with the request error or
+ * open circuit that kept a backend from answering, if any (as `findImage`
+ * does), and otherwise with the `ModelMetadataNotFound` that found the most.
+ */
+export const findModelMetadata = Effect.fnUntraced(function* (
+  backends: BackendsService,
+  model: { readonly folder: string; readonly filename: string },
+  breaker: MaybeBreaker
+): Effect.fn.Return<ModelMetadata, ModelMetadataNotFound | ComfyRequestError | NoAvailableBackend> {
+  const ids = yield* backends.ids
+  if (!Array.isReadonlyArrayNonEmpty(ids)) {
+    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  }
+  const probes = yield* Stream.fromIterable(ids).pipe(
+    Stream.mapEffect(
+      (id) =>
+        withCircuitBackend(backends, breaker, id, (handle) =>
+          handle.procedures.GetModelMetadata(model).pipe(
+            Effect.map((metadata) => Result.succeed(metadata)),
+            Effect.catchTag("ModelMetadataNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
+          )
+        ).pipe(Effect.result),
+      { concurrency: SCATTER_CONCURRENCY, unordered: true }
+    ),
+    Stream.takeUntil(
+      (probe) => Result.isSuccess(probe) && Option.exists(probe.success, (answer) => Result.isSuccess(answer))
+    ),
+    Stream.runCollect
+  )
+
+  const [answered, errors] = Array.separate(probes)
+  const [found, notFound] = Array.separate(Array.getSomes(answered))
+  if (Array.isReadonlyArrayNonEmpty(found)) {
+    return found[0]
+  }
+  if (Array.isReadonlyArrayNonEmpty(errors)) {
+    return yield* firstScatterFailure(errors)
+  }
+  if (Array.isReadonlyArrayNonEmpty(notFound)) {
+    return yield* Array.min(
+      notFound,
+      Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
+    )
+  }
+  // Every backend left the pool while it was asked.
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
 

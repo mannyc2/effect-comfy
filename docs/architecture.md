@@ -117,6 +117,7 @@ ComfyUI's API (also served under `/api/...`):
 | `GET /system_stats`                              | `GetSystemStats`                                                               |                                                                             |
 | `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                                | big; MCP should get a summarised variant                                    |
 | `GET /models`, `/models/{folder}`, `/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                 |                                                                             |
+| `GET /view_metadata/{folder}?filename`           | `GetModelMetadata({ folder, filename })` → `ModelMetadata`                     | 404 → `ModelMetadataNotFound`, which the folder's listing tells apart       |
 | `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                 | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
 | `GET /prompt`                                    | `GetQueueRemaining`                                                            |                                                                             |
 | `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                        |                                                                             |
@@ -485,13 +486,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 32 procedures (the table above, without `GetQueueRemaining`, plus
+- `src/ComfyRpcs.ts`: 33 procedures (the table above, without `GetQueueRemaining`, plus
   `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
   `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
   `GetImage` accepts an optional `channel` (`rgb` or `a`, which ComfyUI writes anew as a PNG).
+  `GetModelMetadata` reads a `.safetensors` file's `__metadata__` (`ComfySchema.ModelMetadata`, a
+  record of strings). ComfyUI answers 404 for every reason it has none, so on a 404 the handler lists
+  the folder (`/models/{folder}`, under the name ComfyUI's `map_legacy` gives `unet` and `clip`) to
+  fail with `ModelMetadataNotFound` saying which is missing: the folder, the file, or its metadata. A
+  pool asks its backends, eight at a time, up to the first that has the file, since each keeps models
+  of its own; when none does, it fails as a backend that could not answer did, or else with the
+  `ModelMetadataNotFound` that found the most.
 - `src/ComfyError.ts`: the errors the procedures declare, and readers of a validation report
   (`validationIssues`, `missingInputFiles`, `missingNodeClasses`, `invalidChoices`,
   `formatValidationError`) and of a node's failure (`isOutOfMemory`). The report itself is
@@ -600,8 +608,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   (`HttpEffect.toWebHandlerWith`), and a `WebSocketConstructor` that makes a pair of in-memory
   sockets (`internal/memorySocket.ts`), which deliver through the fiber's `Scheduler`, never inside
   `send`, as a real socket's events never fire inside the call that caused them. `layerWith` and
-  `layerClientWith` take `Options`: the `/object_info`, `/models`, `/system_stats` and
-  `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
+  `layerClientWith` take `Options`: the `/object_info`, `/models` (with `modelMetadata`, what
+  `/view_metadata` serves), `/system_stats` and `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
   `/view` serves), and `Default` leaves it to the class types in the workflow. `Fake` lists the

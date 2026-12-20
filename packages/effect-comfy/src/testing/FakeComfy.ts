@@ -73,7 +73,8 @@
  * Unless `Options` give others, its node classes are those of
  * `Samples.objectInfo`, and its model folders are `checkpoints`, which holds
  * the checkpoints `CheckpointLoaderSimple` offers, and `loras` and `vae`,
- * which are empty.
+ * which are empty. `GET /view_metadata/{folder}` serves `modelMetadata` for
+ * those files.
  *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
@@ -267,6 +268,27 @@ export const serverFeatures = {
 }
 
 /**
+ * The metadata `GET /view_metadata/{folder}` sends for the fake's own model
+ * files, by folder and file: sample `modelspec.*` keys for the checkpoint
+ * `sd_xl_base_1.0.safetensors`. The other checkpoint,
+ * `v1-5-pruned-emaonly.safetensors`, has none, as a file whose header holds
+ * no `__metadata__`.
+ *
+ * @since 0.0.4
+ * @category fixtures
+ */
+export const modelMetadata: Readonly<Record<string, Readonly<Record<string, ComfySchema.ModelMetadata>>>> = {
+  checkpoints: {
+    "sd_xl_base_1.0.safetensors": {
+      "modelspec.sai_model_spec": "1.0.0",
+      "modelspec.architecture": "stable-diffusion-xl-v1-base",
+      "modelspec.title": "SDXL 1.0 Base",
+      "modelspec.resolution": "1024x1024"
+    }
+  }
+}
+
+/**
  * The settings `txt2img.json` carries under `extra`.
  *
  * @since 0.0.0
@@ -441,6 +463,14 @@ export interface Options {
   readonly objectInfo?: Readonly<Record<string, unknown>> | undefined
   /** The model folders `GET /models` lists, and the files `GET /models/{folder}` lists in each. */
   readonly models?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  /**
+   * The metadata `GET /view_metadata/{folder}` sends, by folder and file, in
+   * place of `modelMetadata`. Only a file `models` (or the fake's own
+   * folders) lists has any; a listed file without an entry here has none.
+   */
+  readonly modelMetadata?:
+    | Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>>
+    | undefined
   /** What `GET /system_stats` answers, in place of `systemStats`. */
   readonly systemStats?: Readonly<Record<string, unknown>> | undefined
   /**
@@ -1855,6 +1885,12 @@ const modelFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
 
 const models = Effect.map(FakeState, (state) => state.options.models ?? modelFolders)
 
+const metadataByFolder = Effect.map(FakeState, (state) => state.options.modelMetadata ?? modelMetadata)
+
+// ComfyUI's `folder_paths.map_legacy`, which `/view_metadata` applies and
+// `/models/{folder}` does not.
+const legacyFolders: Readonly<Record<string, string>> = { unet: "diffusion_models", clip: "text_encoders" }
+
 const features = Effect.map(FakeState, (state) => state.options.features ?? serverFeatures)
 
 // ComfyUI makes a client id, `uuid.uuid4().hex`, for a socket that sends none.
@@ -1966,6 +2002,26 @@ const Routes = Layer.mergeAll(
         onNone: () => empty(404),
         onSome: (files) => json(files)
       })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/view_metadata/:folder",
+    Effect.gen(function* () {
+      const { folder = "" } = yield* HttpRouter.params
+      const filename = yield* queryParam("filename")
+      // ComfyUI answers an empty 404 for each reason it has no metadata: no
+      // file named, a file not named `.safetensors`, a folder or file it does
+      // not have, or a header without `__metadata__`.
+      if (Option.isNone(filename) || !String.endsWith(filename.value, ".safetensors")) {
+        return empty(404)
+      }
+      const named = Option.getOrElse(Record.get(legacyFolders, folder), () => folder)
+      const listed = Option.exists(Record.get(yield* models, named), (files) => Array.contains(files, filename.value))
+      const metadata = Option.flatMap(Record.get(yield* metadataByFolder, named), (files) =>
+        Record.get(files, filename.value)
+      )
+      return listed && Option.isSome(metadata) ? json(metadata.value) : empty(404)
     })
   ),
   HttpRouter.add("GET", "/embeddings", json(["easynegative"])),

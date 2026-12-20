@@ -895,6 +895,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "SearchNodes",
           "ListModelFolders",
           "ListModels",
+          "GetModelMetadata",
           "ListEmbeddings",
           "GetQueue",
           "GetHistory",

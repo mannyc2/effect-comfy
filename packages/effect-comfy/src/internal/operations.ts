@@ -103,6 +103,7 @@ export const makeProcedures = (
           })
         )
       ),
+    GetModelMetadata: (model) => files.modelMetadata(model),
     ListEmbeddings: () => getJson("/embeddings", Names),
     QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutates([ReactivityKeys.queue])),
     GetQueue: () => prompts.queue,

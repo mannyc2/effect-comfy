@@ -59,6 +59,11 @@ const saveImages = Effect.gen(function* () {
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 
+`ListModels` lists the files of a model folder, and `GetModelMetadata` reads what a `.safetensors`
+file says of itself in its header (its base model, training tags, trigger words). When ComfyUI has
+none to give, it fails with `ModelMetadataNotFound`, whose `missing` says what is not there: the
+folder, the file, or its metadata.
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:

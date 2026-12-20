@@ -25,6 +25,7 @@ import {
   JobSortBy,
   JobsPage,
   JobStatus,
+  ModelMetadata,
   NewPromptId,
   NodeSearchResult,
   PromptId,
@@ -40,6 +41,7 @@ import {
 } from "./ComfySchema.ts"
 import {
   ComfyRequestError,
+  ModelMetadataNotFound,
   PromptNotFound,
   PromptValidationError,
   RunFailed,
@@ -153,6 +155,30 @@ export const ListModels = Rpc.make("ListModels", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the model files in one folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /view_metadata/{folder}?filename=`: the `__metadata__` of a
+ * `.safetensors` model file's header. ComfyUI answers 404 for every reason it
+ * has none; `ModelMetadataNotFound` says which.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetModelMetadata = Rpc.make("GetModelMetadata", {
+  payload: {
+    folder: Schema.String.annotate({ description: "A folder from ListModelFolders, such as loras" }),
+    filename: Schema.String.annotate({
+      description: "A .safetensors file from ListModels for that folder, such as styles/ink.safetensors"
+    })
+  },
+  success: ModelMetadata,
+  error: Schema.Union([ModelMetadataNotFound, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Read the metadata a .safetensors model file carries in its header (__metadata__): its base model, training notes, tags and trigger words, as strings. Fails with ModelMetadataNotFound, saying whether the folder, the file or its metadata is missing."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -775,6 +801,7 @@ export class ComfyRpcs extends RpcGroup.make(
   SearchNodes,
   ListModelFolders,
   ListModels,
+  GetModelMetadata,
   ListEmbeddings,
   QueuePrompt,
   GetQueue,

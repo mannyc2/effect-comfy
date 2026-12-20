@@ -675,6 +675,45 @@ export class RunInterrupted extends Schema.TaggedError<RunInterrupted, { readonl
 }
 
 /**
+ * ComfyUI gave no metadata for a model file (`GET /view_metadata/{folder}`
+ * answered 404, as it does for every reason it has none). `missing` says
+ * which, from the folder's listing, which the client reads to tell:
+ *
+ * - `"folder"`: ComfyUI has no model folder named `folder`.
+ * - `"file"`: the folder holds no file named `filename`.
+ * - `"metadata"`: the file is there, but ComfyUI reads metadata only from a
+ *   `.safetensors` file whose header holds `__metadata__` and is at most
+ *   1 MiB, and this one is not such a file.
+ *
+ * @since 0.0.4
+ * @category errors
+ */
+export class ModelMetadataNotFound extends Schema.TaggedError<
+  ModelMetadataNotFound,
+  { readonly brand: unique symbol }
+>()("ModelMetadataNotFound", {
+  folder: Schema.String,
+  filename: Schema.String,
+  missing: Schema.Literals(["folder", "file", "metadata"])
+}) {
+  /**
+   * @since 0.0.4
+   */
+  override get message(): string {
+    if (this.missing === "folder") {
+      return `ComfyUI has no model folder named "${this.folder}"`
+    }
+    if (this.missing === "file") {
+      return `ComfyUI's model folder "${this.folder}" has no file named "${this.filename}"`
+    }
+    // ComfyUI's check is `filename.endswith(".safetensors")`, so case counts.
+    return String.endsWith(this.filename, ".safetensors")
+      ? `"${this.filename}" in ComfyUI's model folder "${this.folder}" has no metadata ComfyUI reads: its header holds no __metadata__, or is over 1 MiB`
+      : `"${this.filename}" in ComfyUI's model folder "${this.folder}" is not a .safetensors file, the only kind ComfyUI reads metadata from`
+  }
+}
+
+/**
  * No saved workflow has this path.
  *
  * @since 0.0.0
