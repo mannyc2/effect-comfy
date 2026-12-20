@@ -28,17 +28,25 @@
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
-import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
+import { Array, Codegen, Option, Order, Predicate, Record, Schema, String, Tuple } from "effect"
 import { hashOf } from "./internal/fingerprint.ts"
 import {
-  AutogrowNames,
-  type Choice,
-  InputSpec,
-  inputSlot,
-  type InputSlot,
-  type NodeSpec
-} from "../workflow/NodeSpec.ts"
+  commentText,
+  declareClasses,
+  exportsRealName,
+  fieldSlots,
+  isFileList,
+  literal,
+  metadataName,
+  nodeSlots,
+  outputNames,
+  ownRequirement,
+  propertyKey,
+  sentDefault,
+  templateSlot,
+  valueLiteral
+} from "./internal/nodeModule.ts"
+import { AutogrowNames, InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Writing
@@ -66,36 +74,7 @@ export interface Generated {
   readonly hashes: Readonly<Record<string, string>>
 }
 
-const metadataName = "generatedFrom"
-
-// Whether the module declares a class under its own name: an identifier that
-// Codegen does not reserve (`delete` is a keyword) and that is not the
-// metadata's. Codegen answers, in a module of its own, so the grammar and the
-// reserved words stay Effect's. A name with an invisible character in it (a
-// joiner, a Hangul filler, a variation selector) is an identifier to
-// JavaScript, but is not written bare here.
-const keepsName = (name: string): boolean =>
-  !hasInvisible(name) && new Codegen.Module([metadataName]).declare(name).name === name
-
-// The name Module.declare is asked for: it keeps an invisible character that
-// may stand in an identifier, so each becomes `_`, as other characters do.
-const declaredName = (name: string): string => String.replaceAll(name, invisible, "_")
-
-// A module can export any string name except one with a lone surrogate, which
-// Python's strings allow and JavaScript's export names do not.
-const isExportName = (name: string): boolean => String.isWellFormed(name)
-
 const { code, docComment, indent, join } = Codegen
-
-// Codegen.literal writes a string as JSON does, with invisible characters raw.
-// Their escapes keep its value, and keep it JSON, which `recordedHashes` reads
-// a quoted key as: a tag character is two `\u` escapes, not one `\u{...}`,
-// which JSON does not read.
-const literal = (value: string | number | boolean): string => escapeInvisible(Codegen.literal(value))
-
-// Codegen.propertyKey writes a name with an invisible character in it bare when
-// it is an identifier, and raw between quotes when it is not.
-const propertyKey = (name: string): string => (hasInvisible(name) ? literal(name) : Codegen.propertyKey(name))
 
 type Fragment = Codegen.Fragment
 
@@ -115,62 +94,10 @@ const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{
 
 const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
 
-// The whitespace that lint's core no-irregular-whitespace reports in a comment,
-// other than the invisible characters: the line and paragraph separators, and
-// spaces other than U+0020.
-const lineSeparator = /[\u2028\u2029]/gu
-const otherSpace = /[\f\v\u0085\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/gu
-
 // The server's text as a doc comment above `fragment`, or nothing when there is
-// none. `docComment` escapes `*/`, so no text can end the comment early. A lone
-// surrogate, which Python's strings allow and UTF-8 cannot hold, becomes U+FFFD.
-// A comment reads no escapes, so an invisible character is written as its
-// escape's text, `\u200B`; a line separator ends the line, and another space is
-// written as a plain one.
+// none. `docComment` escapes `*/`, so no text can end the comment early.
 const documented = (text: string | undefined, fragment: Fragment): Fragment =>
-  code`${docComment(
-    pipe(
-      text ?? "",
-      String.toWellFormed,
-      escapeInvisible,
-      String.replaceAll(lineSeparator, "\n"),
-      String.replaceAll(otherSpace, " ")
-    )
-  )}${fragment}`
-
-// A file name ends in an extension of two or more characters that starts
-// with a letter (`.pt`, `.safetensors`, `.png`), in a folder or not; sampler
-// and scheduler names do not, nor do versions (`v1.5`, `SD1.x`, `2.0`). A
-// slash alone says nothing: ComfyUI's own fixed lists hold choices such as
-// `hed/pidi/scribble/ted` and `pro mode / 5s duration / kling-v2-5-turbo`.
-const looksLikeFile = (choice: string | number): boolean =>
-  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{1,11}$/.test(choice)
-
-type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
-
-const isFileList = (combo: ComboSpec): boolean =>
-  combo.upload !== undefined ||
-  !Array.isReadonlyArrayNonEmpty(combo.options) ||
-  Array.some(combo.options, (choice) => looksLikeFile(choice))
-
-// The choice the editor starts a combo at: its default, unless that is empty
-// (`""` or `0`), which the editor skips for the first choice. A default that is
-// not one of the choices is none: the server refuses a value not in the list,
-// and `Graph.combo` would not compile with it, so `build` asks for a choice.
-const startingChoice = (combo: ComboSpec): Choice | undefined => {
-  const start = Predicate.isTruthy(combo.default) ? combo.default : combo.options[0]
-  return start !== undefined && Array.contains(combo.options, start) ? start : undefined
-}
-
-// A whole number past 2^53 is written as the exact value it holds. The
-// shortest text that reads back as it, which is what `literal` writes, has
-// digits it does not hold: the `max` of ComfyUI's largest seed, which
-// `NodeSpec` reads as 2^64 - 2048, is 18446744073709549568, which `literal`
-// writes as 18446744073709550000.
-const valueLiteral = (value: string | number | boolean): string =>
-  Predicate.isNumber(value) && Number.isInteger(value) && !Number.isSafeInteger(value)
-    ? BigInt(value).toString()
-    : literal(value)
+  code`${docComment(commentText(text ?? ""))}${fragment}`
 
 type Field = readonly [name: string, value: string | number | boolean | undefined]
 
@@ -202,32 +129,11 @@ const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: Num
     graph,
     name,
     optionsArgument([
-      // A value input shown as a socket has no widget, so the editor sends no default.
-      ["default", slot.forceInput ? undefined : spec.default],
+      ["default", sentDefault(slot)],
       ["min", spec.min],
       ["max", spec.max],
       ["control", spec.control || undefined]
     ])
-  )
-
-// Inputs that `Graph.optional` does not describe: a dynamic input `build`
-// cannot check (`Graph.dynamic`), which can already be left out, and an
-// Autogrow and a DynamicGroup, which ComfyUI asks for the copies or rows
-// their `min` says whether the input itself is optional or not.
-const ownRequirement = InputSpec.isAnyOf(["Dynamic", "Autogrow", "DynamicGroup"])
-
-// An option's or a row's inputs, the required ones then the optional ones,
-// each once, as a node's are written.
-const fieldSlots = (fields: {
-  readonly required: Readonly<Record<string, unknown>>
-  readonly optional: Readonly<Record<string, unknown>>
-}): ReadonlyArray<InputSlot> =>
-  Array.dedupeWith(
-    [
-      ...Array.map(Record.toEntries(fields.required), ([name, raw]) => inputSlot(name, raw, true)),
-      ...Array.map(Record.toEntries(fields.optional), ([name, raw]) => inputSlot(name, raw, false))
-    ],
-    (slot, other) => slot.name === other.name
   )
 
 // Inputs as an object of `Graph` constructor calls, each with its tooltip.
@@ -246,7 +152,6 @@ const autogrowNamesCode = (names: AutogrowNames): string =>
 
 // One input, as the `Graph` constructor call that describes it.
 const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
-  const fallback = <A>(value: A | undefined) => (slot.forceInput ? undefined : value)
   const value = InputSpec.match(slot.spec, {
     Link: ({ types }) =>
       call(
@@ -256,8 +161,8 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
       ),
     Int: (int) => numberCall(graph, "int", slot, int),
     Float: (float) => numberCall(graph, "float", slot, float),
-    String: (text) => call(graph, "string", optionsArgument([["default", fallback(text.default)]])),
-    Boolean: (flag) => call(graph, "boolean", optionsArgument([["default", fallback(flag.default)]])),
+    String: () => call(graph, "string", optionsArgument([["default", sentDefault(slot)]])),
+    Boolean: () => call(graph, "boolean", optionsArgument([["default", sentDefault(slot)]])),
     Combo: (combo) =>
       isFileList(combo)
         ? call(graph, "file", optionsArgument([["upload", combo.upload]]))
@@ -266,7 +171,7 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
               Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
-            ...optionsArgument([["default", fallback(startingChoice(combo))]])
+            ...optionsArgument([["default", sentDefault(slot)]])
           ]),
     DynamicCombo: ({ options }) =>
       call(graph, "dynamicCombo", [
@@ -278,38 +183,15 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
         `{ min: ${valueLiteral(group.min)}, max: ${valueLiteral(group.max)} }`
       ]),
     // The copies' own name is not sent: each is named under the Autogrow.
-    Autogrow: ({ min, names, required, template }) =>
+    Autogrow: (grow) =>
       call(graph, "autogrow", [
-        inputCode(graph, inputSlot("template", template, required)),
-        `{ names: ${autogrowNamesCode(names)}, min: ${valueLiteral(min)} }`
+        inputCode(graph, templateSlot(grow)),
+        `{ names: ${autogrowNamesCode(grow.names)}, min: ${valueLiteral(grow.min)} }`
       ]),
     Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
     Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
   })
   return slot.required || ownRequirement(slot.spec) ? value : call(graph, "optional", [value])
-}
-
-const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
-
-// `name` with `_<slot>` added until it is not taken.
-const freeName = (name: string, slot: number, taken: (name: string) => boolean): string =>
-  taken(name) ? freeName(`${name}_${slot}`, slot, taken) : name
-
-// Output names, all different, since `build` hands each output back under its
-// name: the first output with a name keeps it, and a later one gets its slot
-// added (`IMAGE_1`), more than once when another output is called that.
-const outputNames = (spec: NodeSpec): ReadonlyArray<string> => {
-  const own = Array.map(spec.outputs, (output) => outputName(output))
-  return Array.reduce(own, Array.empty<string>(), (given, name, slot) => [
-    ...given,
-    Array.contains(Array.take(own, slot), name)
-      ? freeName(
-          `${name}_${slot}`,
-          slot,
-          (candidate) => Array.contains(own, candidate) || Array.contains(given, candidate)
-        )
-      : name
-  ])
 }
 
 const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
@@ -318,19 +200,13 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
     spec.outputs,
     (name, output) => `[${literal(name)}, ${literal(output.type)}]`
   )
-  // An input in both the required and the optional group is written once, as
-  // the required one, which comes first and is the one ComfyUI reads: an
-  // object literal with a key twice does not compile.
-  const inputs = Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name)
   return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
-    property("inputs", inputsCode(graph, inputs)),
+    property("inputs", inputsCode(graph, nodeSlots(spec))),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
   ])})`
 }
-
-const byName = Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 
 const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
 
@@ -365,37 +241,29 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
  * @category writing
  */
 export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Options = {}): Generated => {
-  const module = new Codegen.Module()
+  const { classes, metadata, module } = declareClasses(specs)
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
-  const metadata = module.declare(metadataName, { exact: true })
-  // The classes that keep their names are declared first, each by name, so a
-  // name made up for another class (`delete1` for `delete`) is never one a
-  // class really has, which the module would export twice.
-  const [keeping, renaming] = Array.partition(Array.sort(Record.values(specs), byName), (spec) =>
-    keepsName(spec.classType) ? Result.succeed(spec) : Result.fail(spec)
-  )
-  const nodes = Array.map([...keeping, ...renaming], (spec) => {
-    const binding = module.declare(declaredName(spec.classType))
-    const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
-    module.define(binding, [declaration])
-    return { classType: spec.classType, binding, declaration }
+  const nodes = Array.map(classes, (declared) => {
+    const declaration = documented(
+      declared.spec.description,
+      code`export const ${declared.binding} = ${nodeCode(graph, declared.spec)}`
+    )
+    module.define(declared.binding, [declaration])
+    return { declared, declaration }
   })
   // The declarations as the module prints them, which is what each class's hash is of.
   const { roots } = module.finalize(Array.map(nodes, ({ declaration }) => declaration))
   const hashes = Record.fromEntries(
     Array.sort(
-      Array.zipWith(nodes, roots, ({ classType }, text) => [classType, hashOf(text)] as const),
+      Array.zipWith(nodes, roots, ({ declared }, text) => [declared.spec.classType, hashOf(text)] as const),
       byClassType
     )
   )
-  const renamed = Array.filter(
-    nodes,
-    ({ binding, classType }) => binding.name !== classType && classType !== metadataName && isExportName(classType)
-  )
+  const renamed = Array.filter(classes, (declared) => exportsRealName(declared))
   if (Array.isReadonlyArrayNonEmpty(renamed)) {
     module.add(
       code`// The classes exported above under another name, under their real names.\nexport ${block(
-        Array.map(renamed, ({ binding, classType }) => code`${binding} as ${literal(classType)}`)
+        Array.map(renamed, ({ binding, spec }) => code`${binding} as ${literal(spec.classType)}`)
       )}`
     )
   }
