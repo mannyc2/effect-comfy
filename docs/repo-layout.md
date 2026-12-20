@@ -206,16 +206,16 @@ folder with an `index.ts` barrel. One root barrel for a library with three audie
 code, workflow tooling, tests) made every user see every module, and let anything import
 anything. The library now has eight entry points, chosen by what each one needs:
 
-| Entry point             | Modules                                                                                                                                                           | Needs                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                                                      |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                                                           |
-| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                                              |
-| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                             | the client, `workflow`                                                  |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                      | the client, `pool`, `workflow`                                          |
-| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                                            |
-| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools`                             |
-| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
+| Entry point             | Modules                                                                                                                                                                           | Needs                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `ComfyUploads`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                                                      |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                            | `Schema` only                                                           |
+| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                                            | `workflow`                                                              |
+| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                             | the client, `workflow`                                                  |
+| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                      | the client, `pool`, `workflow`                                          |
+| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                          | `effect/cli`, any `RpcGroup`                                            |
+| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                         | `effect/ai`; the client for `TemplateTools`                             |
+| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                                            | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`), `graph` and the client only `workflow`, `pool` the client and
@@ -281,13 +281,14 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   In-process pooling (`effect-comfy/pool`) and single-backend `ComfyHost` stay untouched.
 - **In-process multi-backend pooling (`effect-comfy/pool`: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`).**
   Remove `effect-comfy/host` above first, then delete `packages/effect-comfy/src/pool/`,
-  `packages/effect-comfy/test/pool/` and `packages/effect-comfy/test/recorded/PoolAffinity.test.ts`, drop the `./pool` entry from
+  `packages/effect-comfy/test/pool/` and `packages/effect-comfy/test/recorded/PoolAffinity.test.ts`, and the pool case
+  at the end of `packages/effect-comfy/test/ComfyUploads.test.ts`, drop the `./pool` entry from
   `packages/effect-comfy/package.json`, the `pool/**` restriction and override from
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
   `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
-  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfySchema` and
-  `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
+  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfySchema`,
+  `ComfyUploads` and `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
   `internal/remoteClient.ts`), and those lines go too.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
