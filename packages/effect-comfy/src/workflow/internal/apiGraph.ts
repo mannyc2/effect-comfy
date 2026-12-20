@@ -10,7 +10,7 @@
  * only once it is queued. Reading the links as a graph finds these before
  * anything is sent.
  */
-import { Array, Graph, Option, Order, Record, Result, Schema } from "effect"
+import { Array, Equal, Graph, HashMap, Option, Order, Record, Result, Schema } from "effect"
 
 /** A link: which output of the source node feeds which input of the target. */
 export interface Wire {
@@ -105,6 +105,49 @@ export const loops = (graph: Graph.DirectedGraph<string, Wire>): ReadonlyArray<A
     }),
     Order.mapInput(Order.String, (ids: Array.NonEmptyReadonlyArray<string>) => ids[0])
   )
+
+/**
+ * The workflow's node ids in an order where each comes after the nodes it
+ * reads from, and the loop each is in: a number the nodes that feed each other
+ * share, and that every other node has alone. Nodes in one loop have no such
+ * order, so the links between them (and a node's link to itself) are the ones
+ * a node may come before.
+ */
+export interface Sorted {
+  readonly ids: ReadonlyArray<string>
+  readonly loopOf: Readonly<Record<string, number>>
+}
+
+/** Sorts a workflow's nodes so that each comes after the nodes it reads from. */
+export const sourcesFirst = (graph: Graph.DirectedGraph<string, Wire>): Sorted => {
+  const components = Graph.stronglyConnectedComponents(graph)
+  const componentOf = HashMap.fromIterable(
+    Array.flatMap(components, (component, loop) => Array.map(component, (index) => [index, loop] as const))
+  )
+  const withinLoops = Array.filterMap(Graph.entries(Graph.edges(graph)), ([index, edge]) =>
+    Equal.equals(HashMap.get(componentOf, edge.source), HashMap.get(componentOf, edge.target))
+      ? Result.succeed(index)
+      : Result.failVoid
+  )
+  // Without the links inside loops the graph has none, so `topo`, which
+  // throws on a loop, cannot throw.
+  const acyclic = Graph.mutate(graph, (mutable) => {
+    Graph.removeEdges(mutable, withinLoops)
+  })
+  return {
+    ids: Array.fromIterable(Graph.values(Graph.topo(acyclic))),
+    loopOf: Record.fromEntries(
+      Array.flatMap(components, (component, loop) =>
+        Array.filterMap(component, (index) =>
+          Result.fromOption(
+            Option.map(Graph.getNode(graph, index), (id) => [id, loop] as const),
+            () => undefined
+          )
+        )
+      )
+    )
+  }
+}
 
 /**
  * The nodes `ends` read from, through any number of links, and `ends`
