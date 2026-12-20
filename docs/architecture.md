@@ -173,6 +173,21 @@ How the handlers do it:
   `QueueStatus`, check on ComfyUI (below). The layer dies with `InvalidOption` when any of the
   three durations is not a finite duration longer than zero, or `checkAfter` is not shorter than
   `unreachableAfter`.
+  ComfyUI's socket has no heartbeat and sends nothing while its queue is still, so a socket a
+  tunnel, proxy or NAT dropped without closing would stay `Connected`. Once the socket has said
+  nothing for `probeAfter` (30 s; `false` turns it off), the connection reads `GET /prompt`, which
+  gives the queue as the `status` message does, and every `probeAfter` while the silence lasts. It
+  ends the socket, as Effect's `RpcClient` ends one whose pings go unanswered, and reconnects at
+  once when ComfyUI does not answer within `connectTimeout` (or answers 408, 429 or 5xx), or when
+  two probes in a row, with nothing heard between them, find the socket behind: the queue is not
+  the length of its last `status`, or a prompt ComfyUI took through this connection was sent after
+  the socket last spoke. ComfyUI tells every socket of each change of its queue, so a socket that
+  works cannot fall behind for two probes; a socket that speaks during a probe works, and an answer
+  the connection cannot read says nothing. A socket that misses only other clients' changes, while
+  the queue is back to the length it knows at each probe, goes unnoticed; a stream following a
+  prompt still ends through its checks. `FakeComfy`'s own connection does not probe: its sockets
+  cannot go half-open, and a test that moves a `TestClock` past `probeAfter` would pass the probe's
+  timeout too before the fake could answer.
   `ComfyConnection.state` streams the socket's state (`Idle`, `Connecting`, `Connected`,
   `Reconnecting`, `GaveUp` when the `reconnect` schedule ends), from a `SubscriptionRef`, and the
   layer runs the `ConnectionHooks` it finds with `Effect.serviceOption` (`onConnect`, and
@@ -533,12 +548,16 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
   previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was
   interrupted or failed, one that left the queue without running), the reconnect and the states
-  and hooks that report it, the options the connection refuses, runs over a network the test cuts
-  (a socket that drops while the prompt finishes, one that stays down, a ComfyUI that stops
-  answering, holds requests open, or fails them while its socket stays busy; which prompt a failed
-  run cancels or leaves), `QueueStatus` with its socket down, and the host: with and without the
-  token, with a remote client's connection hooks, and with a caller whose connection to it drops
-  (before and after the caller has the prompt's id) or who stops its stream.
+  and hooks that report it, the options the connection refuses, its probes of a silent socket
+  against a ComfyUI in process (one probe or two that find the socket behind, a prompt it missed,
+  a probe left unanswered or answered with a status that means later, answers that say nothing, a
+  socket that speaks meanwhile, probing turned off), runs over a network the test cuts (a socket
+  that drops while the prompt finishes, one that stays down, one a NAT forgot that the probes
+  replace, a ComfyUI that stops answering, holds requests open, or fails them while its socket
+  stays busy; which prompt a failed run cancels or leaves), `QueueStatus` with its socket down,
+  and the host: with and without the token, with a remote client's connection hooks, and with a
+  caller whose connection to it drops (before and after the caller has the prompt's id) or who
+  stops its stream.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
   `serve` without a token and with one, `mcp` over stdio, `Cli.layerClient` both ways, and the
   commands that read no configuration.
