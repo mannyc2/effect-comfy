@@ -833,6 +833,19 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           missing: "metadata"
         })
       )
+      // A file on one backend streams from it over the host, a chunk at a time.
+      const video = new Uint8Array(Array.makeBy(150 * 1024, (index) => index % 251))
+      const clip = yield* cluster("UploadImage", { image: video, filename: "clip.mp4" }).pipe(
+        PoolRouting.withBackend("gpu-1")
+      )
+      const chunks = yield* Stream.runCollect(cluster("GetImageStream", clip))
+      assert.isTrue(Array.every(chunks, (chunk) => chunk.length <= 64 * 1024))
+      assert.isTrue(Bytes.Equivalence(Bytes.concat(chunks), video))
+      const gone = yield* Effect.flip(
+        Stream.runCollect(cluster("GetImageStream", { filename: "gone.mp4", subfolder: "", type: "output" }))
+      )
+      assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(gone) && gone.status === 404)
+
       assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* cluster("ListTemplates", undefined)))
       const ksampler = yield* cluster("GetObjectInfo", { nodeClass: "KSampler" })
       assert.isDefined(ksampler["KSampler"])

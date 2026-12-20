@@ -714,6 +714,29 @@ export class ModelMetadataNotFound extends Schema.TaggedError<
 }
 
 /**
+ * A file `UploadStream.buffered` was to upload grew past `maxBytes`, the most
+ * it holds before sending the file as one `UploadImage` call. It read no
+ * further and sent nothing.
+ *
+ * @since 0.0.4
+ * @category errors
+ */
+export class UploadTooLarge extends Schema.TaggedError<UploadTooLarge, { readonly brand: unique symbol }>()(
+  "UploadTooLarge",
+  {
+    filename: Schema.String,
+    maxBytes: Schema.Int
+  }
+) {
+  /**
+   * @since 0.0.4
+   */
+  override get message(): string {
+    return `"${this.filename}" is larger than ${this.maxBytes} bytes, the most an upload sent as one call may hold; UploadStream.direct streams a file to ComfyUI without holding it`
+  }
+}
+
+/**
  * No saved workflow has this path.
  *
  * @since 0.0.0

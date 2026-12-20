@@ -95,8 +95,9 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
 /**
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
- * `RunTemplate` are behind the hand-written `run`; `GetImage`, `UploadImage`
- * and `UploadMask` are behind `get-image`, `upload-image` and `upload-mask`.
+ * `RunTemplate` are behind the hand-written `run`; `GetImageStream`,
+ * `UploadImage` and `UploadMask` are behind `get-image`, `upload-image` and
+ * `upload-mask`, which write and read local files rather than JSON.
  *
  * @since 0.0.0
  * @category constants
@@ -134,7 +135,8 @@ export const commands = [
 /**
  * The procedures an MCP client sees. `QueueStatus` and `Events` never end, so
  * they are not tools. `GetImage` returns an MCP image content block, and
- * `UploadImage` and `UploadMask` take base64-encoded image bytes.
+ * `UploadImage` and `UploadMask` take base64-encoded image bytes;
+ * `GetImageStream` is not one, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants

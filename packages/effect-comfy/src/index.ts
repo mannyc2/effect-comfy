@@ -67,3 +67,10 @@ export * as QueueState from "./QueueState.ts"
  * @since 0.0.0
  */
 export * as RpcGuards from "./RpcGuards.ts"
+
+/**
+ * Uploads whose bytes come as a `Stream`.
+ *
+ * @since 0.0.4
+ */
+export * as UploadStream from "./UploadStream.ts"

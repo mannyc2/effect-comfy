@@ -2,7 +2,7 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, Effect, HashMap, HashSet, Number, Option, Order, Result, Schema, Stream } from "effect"
+import { Array, Effect, HashMap, HashSet, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import { ComfyRequestError, type ModelMetadataNotFound } from "../../ComfyError.ts"
 import { filesOf, type HistoryEntry, type ImageRef, type ModelMetadata, type PromptId } from "../../ComfySchema.ts"
@@ -16,7 +16,8 @@ import {
   circuitErrorToNoAvailableBackend,
   executeWithCircuit,
   executeWithCircuitMapped,
-  isCircuitBreakerError
+  isCircuitBreakerError,
+  openStream
 } from "./circuit.ts"
 
 /** Maximum number of backends probed or fanned out to concurrently. */
@@ -249,32 +250,22 @@ export const locateHistory = (
     })
   )
 
-/**
- * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
- * it: tries the backends `PromptDirectory` records as holding it first, in
- * order, then a bounded scatter-probe across the remaining backends that
- * stops at the first one that has it, and records it. Fails with the 404 of
- * `/view` when no backend has it.
- */
-export const findImage = Effect.fnUntraced(function* (
+// The search `findImage` describes, with `probe` asking one backend for the
+// file and giving `None` when that backend left the pool.
+const findHolder = Effect.fnUntraced(function* <A>(
   backends: BackendsService,
   directory: DirectoryService,
   ref: ImageRequest,
-  breaker: MaybeBreaker
-): Effect.fn.Return<
-  { readonly backendId: BackendId; readonly bytes: Uint8Array },
-  ComfyRequestError | NoAvailableBackend
-> {
+  probe: (id: BackendId) => Effect.Effect<Option.Option<A>, ProbeError>
+): Effect.fn.Return<{ readonly backendId: BackendId; readonly value: A }, ComfyRequestError | NoAvailableBackend> {
   const artifact: ImageRef = { filename: ref.filename, subfolder: ref.subfolder, type: ref.type }
   const cached = yield* Effect.filter(yield* directory.locateArtifact(artifact), (id) => backends.has(id))
   const cachedErrors: Array<ProbeError> = []
 
   for (const id of cached) {
-    const attempt = yield* withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref)).pipe(
-      Effect.result
-    )
+    const attempt = yield* Effect.result(probe(id))
     if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
-      return { backendId: id, bytes: attempt.success.value }
+      return { backendId: id, value: attempt.success.value }
     }
     if (Result.isFailure(attempt)) {
       cachedErrors.push(attempt.failure)
@@ -293,13 +284,13 @@ export const findImage = Effect.fnUntraced(function* (
   // download it.
   const probes = yield* Stream.fromIterable(remaining).pipe(
     Stream.mapEffect(
-      (id) =>
-        withCircuitBackend(backends, breaker, id, (handle) =>
-          Effect.map(handle.procedures.GetImage(ref), (bytes) => ({ id, bytes }))
-        ).pipe(Effect.result),
-      { concurrency: SCATTER_CONCURRENCY, unordered: true }
+      (id) => Effect.result(Effect.map(probe(id), (found) => Option.map(found, (value) => ({ id, value })))),
+      {
+        concurrency: SCATTER_CONCURRENCY,
+        unordered: true
+      }
     ),
-    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.isSome(probe.success)),
+    Stream.takeUntil((attempt) => Result.isSuccess(attempt) && Option.isSome(attempt.success)),
     Stream.runCollect
   )
 
@@ -307,7 +298,7 @@ export const findImage = Effect.fnUntraced(function* (
   const hit = Array.findFirst(successes, (item) => item)
   if (Option.isSome(hit)) {
     yield* directory.recordArtifact(artifact, hit.value.id)
-    return { backendId: hit.value.id, bytes: hit.value.bytes }
+    return { backendId: hit.value.id, value: hit.value.value }
   }
 
   const allErrors = [...cachedErrors, ...errors]
@@ -325,6 +316,72 @@ export const findImage = Effect.fnUntraced(function* (
   }
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
+
+/**
+ * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
+ * it: tries the backends `PromptDirectory` records as holding it first, in
+ * order, then a bounded scatter-probe across the remaining backends that
+ * stops at the first one that has it, and records it. Fails with the 404 of
+ * `/view` when no backend has it.
+ */
+export const findImage = (
+  backends: BackendsService,
+  directory: DirectoryService,
+  ref: ImageRequest,
+  breaker: MaybeBreaker
+): Effect.Effect<
+  { readonly backendId: BackendId; readonly bytes: Uint8Array },
+  ComfyRequestError | NoAvailableBackend
+> =>
+  Effect.map(
+    findHolder(backends, directory, ref, (id) =>
+      withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref))
+    ),
+    ({ backendId, value }) => ({ backendId, bytes: value })
+  )
+
+/**
+ * Streams `ref` in `storage: "local"` mode from the backend that holds it,
+ * found as `findImage` finds it. Each backend asked is pulled up to its first
+ * chunk (`openStream`), so one without the file answers its 404 before a
+ * byte reaches the caller. The first to answer with the file is read; any
+ * other that answers with it too has its request closed at once rather than
+ * held while the winner is read.
+ */
+export const locateImageStream = (
+  backends: BackendsService,
+  directory: DirectoryService,
+  ref: ImageRequest,
+  breaker: MaybeBreaker
+): Stream.Stream<Uint8Array, ComfyRequestError | UnknownBackend | NoAvailableBackend> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope
+      const claimed = yield* Ref.make(false)
+      // Once a stream is open, nothing interrupts the probe before it is
+      // claimed or closed, so no request is left open with no one to read it.
+      const openAndClaim = (id: BackendId) =>
+        Effect.uninterruptibleMask((restore) =>
+          Effect.flatMap(
+            restore(
+              openStream(
+                scope,
+                Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
+              )
+            ),
+            (opened) =>
+              Effect.flatMap(Ref.getAndSet(claimed, true), (lost) =>
+                lost ? Effect.as(opened.close, Option.none()) : Effect.succeedSome(opened.stream)
+              )
+          )
+        )
+      const probe = (id: BackendId) =>
+        Effect.flatMap(backends.circuitKeyFor(id), (key) => executeWithCircuit(breaker, key, openAndClaim(id))).pipe(
+          Effect.catchTag("UnknownBackend", () => Effect.succeedNone)
+        )
+      return (yield* findHolder(backends, directory, ref, (id) => probe(id))).value
+    })
+  )
 
 // How much a `ModelMetadataNotFound` found, most first: the file without
 // metadata, then the folder without the file.

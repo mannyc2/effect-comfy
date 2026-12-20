@@ -986,6 +986,17 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("get-image leaves --out as it was when ComfyUI has no such file", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "kept.png": FakeComfy.imageBytes })
+      const error = yield* comfy(["get-image", "missing.png", "--out", file("kept.png")]).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.include((yield* stderrLines).at(-1) ?? "", "404")
+      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(file("kept.png")), FakeComfy.imageBytes))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("runs search-nodes, list-jobs and get-job derived subcommands", () =>
     Effect.gen(function* () {
       const { file } = yield* workflowFile("KSampler")

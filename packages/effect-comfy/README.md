@@ -59,6 +59,28 @@ const saveImages = Effect.gen(function* () {
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 
+A video is too large to hold whole. `GetImageStream` gives a file as it arrives, in chunks of at
+most 64 KiB, through a host or pool too; stopping the stream closes the request to ComfyUI.
+`UploadStream.direct` uploads a stream straight to ComfyUI over a `ComfyConnection`, holding a
+chunk at a time (in Node, Bun or Deno; a browser cannot stream a request to ComfyUI). Effect RPC
+sends a call as one message, so an upload through a host or pool is held whole:
+`UploadStream.buffered` collects a stream up to the `maxBytes` you give and sends it with
+`UploadImage`.
+
+```ts
+const saveVideo = (video: ComfySchema.ImageRef) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    const fs = yield* FileSystem.FileSystem
+    yield* comfy("GetImageStream", video).pipe(Stream.run(fs.sink("clip.mp4")))
+  })
+
+const uploadVideo = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  return yield* UploadStream.direct({ image: fs.stream("clip.mp4"), filename: "clip.mp4" })
+})
+```
+
 `ListModels` lists the files of a model folder, and `GetModelMetadata` reads what a `.safetensors`
 file says of itself in its header (its base model, training tags, trigger words). When ComfyUI has
 none to give, it fails with `ModelMetadataNotFound`, whose `missing` says what is not there: the

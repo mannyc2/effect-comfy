@@ -51,6 +51,7 @@ import {
   findImage,
   findModelMetadata,
   locateImage,
+  locateImageStream,
   locatePrompt,
   SCATTER_CONCURRENCY,
   scatterByPromptIds,
@@ -1105,6 +1106,41 @@ export const makeHandlers = (
       }
       return yield* locateImage(backends, directory, ref, breaker)
     }),
+
+    GetImageStream: (ref: Rpc.Payload<typeof ComfyRpcs.GetImageStream>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const ctx = yield* RoutingContext
+          if (Option.isSome(ctx.backendId)) {
+            const id = ctx.backendId.value
+            return guardStreamOpenMapped(
+              breaker,
+              yield* backends.circuitKeyFor(id),
+              Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
+            )
+          }
+          if (options.storage === "shared") {
+            const candidates = yield* router.route(
+              routingRequestOf("GetImageStream", "read", ctx),
+              yield* backends.snapshots
+            )
+            yield* notifyRoute("GetImageStream", candidates[0], candidates, false)
+            // A backend that fails before the first chunk hands the read to
+            // the next; one that breaks off later fails the stream, since its
+            // bytes have reached the caller.
+            return runStreamWithFailover(
+              candidates,
+              breaker,
+              (id) => backends.circuitKeyFor(id),
+              (error) => canFailoverRead(error),
+              hooks,
+              (id) => Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref))),
+              () => Effect.void
+            )
+          }
+          return locateImageStream(backends, directory, ref, breaker)
+        })
+      ),
 
     UploadImage: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadImage>) =>
       Effect.gen(function* () {

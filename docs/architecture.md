@@ -125,7 +125,8 @@ ComfyUI's API (also served under `/api/...`):
 | `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                   |                                                                             |
 | `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`        |                                                                             |
 | `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                            | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
-| `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side                                               |
+| `GET /view?filename&subfolder&type`              | `GetImageStream(ImageRef)` → stream of `Uint8Array`                            | chunks of at most 64 KiB; stopping the stream closes the request            |
+| `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side; `UploadStream` takes the bytes as a stream   |
 | `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                              |                                                                             |
 
 ### Streaming progress
@@ -486,7 +487,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 33 procedures (the table above, without `GetQueueRemaining`, plus
+- `src/ComfyRpcs.ts`: 34 procedures (the table above, without `GetQueueRemaining`, plus
   `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
@@ -500,6 +501,24 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   pool asks its backends, eight at a time, up to the first that has the file, since each keeps models
   of its own; when none does, it fails as a backend that could not answer did, or else with the
   `ModelMetadataNotFound` that found the most.
+  `GetImageStream` is `GetImage` as the bytes arrive, for a file too large to hold whole: the handler
+  cuts what the transport gives into chunks of at most 64 KiB, so through a host each is one small
+  message, and the host reads from ComfyUI only a few chunks ahead of the caller (a WebSocket client
+  acknowledges each chunk; over HTTP the host holds a bounded buffer of them). Stopping the stream aborts the
+  request to ComfyUI. A pool pinned to a backend opens it there; under shared storage it routes the
+  read and hands it to the next backend when one fails before its first chunk; under local storage it
+  finds the backend holding the file as `GetImage` does, pulling each backend it asks up to its first
+  chunk, and closes the request of any other that answered with the file too. `comfy get-image` writes
+  the stream to `--out` as it arrives.
+- `src/UploadStream.ts`: uploads whose bytes come as a `Stream`. Effect RPC sends a payload as one
+  message, so no call through a host or pool can stream one. `UploadStream.direct` streams the file
+  to `POST /upload/image` over a `ComfyConnection` as `multipart/form-data` (written by
+  `internal/multipart.ts` as `fetch` encodes a form, so a name gets the escapes it would get there),
+  holding one chunk at a time; it needs a runtime that streams request bodies (Node, Bun, Deno; not a
+  browser, since Chrome streams them only over HTTP/2). `UploadStream.buffered` collects the stream
+  up to a `maxBytes` the caller picks and sends it with `UploadImage` through any `ComfyClient`,
+  failing with `UploadTooLarge` past it. ComfyUI refuses an upload over its `--max-upload-size`
+  (100 MiB by default) either way.
 - `src/ComfyError.ts`: the errors the procedures declare, and readers of a validation report
   (`validationIssues`, `missingInputFiles`, `missingNodeClasses`, `invalidChoices`,
   `formatValidationError`) and of a node's failure (`isOutOfMemory`). The report itself is
@@ -547,7 +566,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
   backend is left. `test/pool/PoolAffinity.test.ts` and `test/pool/Replication.test.ts` test them over
   fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
-  classes of a clean ComfyUI 0.46.4.
+  classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
+  downloads over two fake backends, the file on one.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`

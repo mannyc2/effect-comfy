@@ -116,6 +116,16 @@ export const errorByStatus = <E>(
   return Effect.fail(make === undefined ? error : make())
 }
 
+/**
+ * `raw` as `ComfyHttp`'s `client`: it succeeds only with a 2xx answer, and
+ * fails with a `ComfyRequestError`.
+ */
+export const statusOkClient = (raw: HttpClient.HttpClient): HttpClient.HttpClient.With<ComfyRequestError> =>
+  raw.pipe(
+    HttpClient.filterStatusOk,
+    HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
+  )
+
 /** ComfyUI's REST API. */
 export class ComfyHttp extends Context.Service<
   ComfyHttp,
@@ -144,10 +154,7 @@ export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effec
   ComfyHttp,
   Effect.gen(function* () {
     const raw = (yield* ComfyConnection).http
-    const client = raw.pipe(
-      HttpClient.filterStatusOk,
-      HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
-    )
+    const client = statusOkClient(raw)
     // A body that breaks off after a 2xx changes nothing: ComfyUI has done
     // what was asked. Draining the stream frees the connection without
     // buffering the body in memory.

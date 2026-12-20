@@ -412,6 +412,15 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
   .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
   .annotate(Tool.Destructive, true)
 
+// What `GET /view` is asked for, the same whether it is read whole or as a stream.
+const viewing = {
+  ...ImageRef.fields,
+  channel: Schema.optional(ImageChannel).annotate({
+    description:
+      'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
+  })
+}
+
 /**
  * `GET /view`.
  *
@@ -419,17 +428,34 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
  * @category rpcs
  */
 export const GetImage = Rpc.make("GetImage", {
-  payload: {
-    ...ImageRef.fields,
-    channel: Schema.optional(ImageChannel).annotate({
-      description:
-        'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
-    })
-  },
+  payload: viewing,
   success: Schema.Uint8Array,
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Download an image (or other file) that ComfyUI stored.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /view`, as the bytes arrive, for a file too large to hold whole, such
+ * as a video. Each chunk holds at most 64 KiB, whatever the transport gave,
+ * so through a host each is one small message, and a host reads from ComfyUI
+ * only a few chunks ahead of the caller. Stopping the stream closes the
+ * request to ComfyUI. A failure before the first chunk is ComfyUI's answer, as
+ * `GetImage` gives it; one after it is a download cut short.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetImageStream = Rpc.make("GetImageStream", {
+  payload: viewing,
+  success: Schema.Uint8Array,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Download a file that ComfyUI stored as a stream of chunks of at most 64 KiB, for files too large to hold whole."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -815,6 +841,7 @@ export class ComfyRpcs extends RpcGroup.make(
   DeleteHistory,
   ClearHistory,
   GetImage,
+  GetImageStream,
   UploadImage,
   UploadMask,
   Run,

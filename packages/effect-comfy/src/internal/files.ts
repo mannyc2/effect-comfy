@@ -2,7 +2,7 @@
  * The files ComfyUI keeps: images in its input and output folders, the
  * workflows a user saved, and the template gallery.
  */
-import { Array, Context, Effect, Layer, Option, Record, Schema, String } from "effect"
+import { Array, Context, Effect, Layer, Option, Record, Schema, Stream, String } from "effect"
 import { HttpBody, HttpClientRequest } from "effect/http"
 import {
   type FolderType,
@@ -51,11 +51,25 @@ const legacyModelFolders: Readonly<Record<string, string>> = { unet: "diffusion_
 const sameModelPath = (listed: string, requested: string): boolean =>
   String.replaceAll(listed, "\\", "/") === String.replaceAll(requested, "\\", "/")
 
+/** The most bytes one chunk of `imageStream` holds. */
+export const maxChunkBytes = 64 * 1024
+
+// A transport may hand over a megabyte at once; cut, each piece is one small
+// message through a host, which it holds until the caller has taken it.
+const pieces = (bytes: Uint8Array): ReadonlyArray<Uint8Array> =>
+  bytes.length <= maxChunkBytes
+    ? [bytes]
+    : Array.makeBy(Math.ceil(bytes.length / maxChunkBytes), (index) =>
+        bytes.subarray(index * maxChunkBytes, (index + 1) * maxChunkBytes)
+      )
+
 /** ComfyUI's files. */
 export class Files extends Context.Service<
   Files,
   {
     readonly image: (ref: ImageRequest) => Effect.Effect<Uint8Array, ComfyRequestError>
+    /** Chunks of at most `maxChunkBytes`; stopping the stream aborts the request. */
+    readonly imageStream: (ref: ImageRequest) => Stream.Stream<Uint8Array, ComfyRequestError>
     readonly upload: (uploading: Uploading) => Effect.Effect<ImageRef, ComfyRequestError>
     readonly uploadMask: (uploading: UploadingMask) => Effect.Effect<ImageRef, ComfyRequestError>
     readonly listWorkflows: Effect.Effect<ReadonlyArray<WorkflowEntry>, ComfyRequestError>
@@ -92,20 +106,34 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
   Effect.gen(function* () {
     const { client, getJson, send } = yield* ComfyHttp
 
+    const view = (ref: ImageRequest) =>
+      client.get("/view", {
+        urlParams: {
+          filename: ref.filename,
+          subfolder: ref.subfolder,
+          type: ref.type,
+          ...(ref.channel === undefined ? {} : { channel: ref.channel })
+        }
+      })
+
     const image = (ref: ImageRequest) =>
-      client
-        .get("/view", {
-          urlParams: {
-            filename: ref.filename,
-            subfolder: ref.subfolder,
-            type: ref.type,
-            ...(ref.channel === undefined ? {} : { channel: ref.channel })
-          }
-        })
-        .pipe(
-          Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
-          Effect.map((buffer) => new Uint8Array(buffer))
+      view(ref).pipe(
+        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
+        Effect.map((buffer) => new Uint8Array(buffer))
+      )
+
+    // The response's stream aborts the request when it ends or is
+    // interrupted, so a caller that stops reading frees the connection.
+    const imageStream = (ref: ImageRequest) =>
+      Stream.unwrap(
+        Effect.map(view(ref), (response) =>
+          response.stream.pipe(Stream.catch((error) => Stream.fromEffect(requestError(error))))
         )
+      ).pipe(
+        Stream.map((bytes) => pieces(bytes)),
+        Stream.flattenIterable,
+        Stream.rechunk(1)
+      )
 
     const upload = (uploading: Uploading) =>
       client
@@ -254,6 +282,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     return Files.of({
       image,
+      imageStream,
       upload,
       uploadMask,
       listWorkflows,

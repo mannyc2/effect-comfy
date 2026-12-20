@@ -1,11 +1,20 @@
+import { NodeSocket } from "@effect/platform-node"
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, MutableRef, Schema } from "effect"
-import { HttpClient, HttpClientResponse } from "effect/http"
+import { Array, Bytes, Context, Deferred, Effect, Exit, Layer, MutableRef, Schema, Stream } from "effect"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServer,
+  HttpServerResponse
+} from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import * as Files from "../../src/internal/files.ts"
 import * as ComfyHttp from "../../src/internal/http.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
+import { nodeHttpServer } from "../FakeComfyNode.ts"
 
 const path = ComfySchema.WorkflowPath.make("old.json")
 
@@ -124,3 +133,69 @@ layer(FakeComfy.layerClient)("GetModelMetadata of the fake's own models", (test)
     })
   )
 })
+
+// `size` bytes that differ from one place to the next, so pieces out of order show.
+const patterned = (size: number) => new Uint8Array(Array.makeBy(size, (index) => index % 251))
+
+layer(FakeComfy.layerClient, { buildPerTest: true })("GetImageStream", (test) => {
+  test.effect("gives a file in chunks of at most 64 KiB, which make up the file", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const video = patterned(200 * 1024 + 7)
+      const ref = yield* comfy("UploadImage", { image: video, filename: "clip.mp4" })
+      const chunks = yield* Stream.runCollect(comfy("GetImageStream", ref))
+      assert.isTrue(Array.every(chunks, (chunk) => chunk.length > 0 && chunk.length <= Files.maxChunkBytes))
+      assert.isAtLeast(chunks.length, 4)
+      assert.isTrue(Bytes.Equivalence(Bytes.concat(chunks), video))
+    })
+  )
+
+  test.effect("fails with ComfyUI's answer before any chunk when it has no such file", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const error = yield* Effect.flip(
+        Stream.runCollect(comfy("GetImageStream", { filename: "nope.mp4", subfolder: "", type: "output" }))
+      )
+      assert.strictEqual(error.status, 404)
+    })
+  )
+})
+
+// A ComfyUI whose `/view` never stops sending, and that tells when the
+// response it sends is closed.
+const endlessView = (closed: Deferred.Deferred<void>) =>
+  HttpRouter.serve(
+    HttpRouter.add(
+      "GET",
+      "/view",
+      Effect.succeed(
+        HttpServerResponse.stream(
+          Stream.forever(Stream.succeed(patterned(100 * 1024))).pipe(Stream.ensuring(Deferred.done(closed, Exit.void)))
+        )
+      )
+    ),
+    { disableListenLog: true, disableLogger: true }
+  ).pipe(Layer.provideMerge(nodeHttpServer))
+
+layer(Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor))(
+  "GetImageStream's request",
+  (test) => {
+    test.effect("is closed when the caller stops reading", () =>
+      Effect.gen(function* () {
+        const closed = yield* Deferred.make<void>()
+        const server = yield* Layer.build(endlessView(closed))
+        const address = Context.get(server, HttpServer.HttpServer).address
+        const port = "port" in address ? address.port : yield* Effect.die("the test server listens on TCP")
+        const client = yield* Layer.build(ComfyClient.layer({ baseUrl: new URL(`http://127.0.0.1:${port}`) }))
+        const comfy = Context.get(client, ComfyClient.ComfyClient)
+        const first = yield* Stream.runCollect(
+          Stream.take(comfy("GetImageStream", { filename: "endless.mp4", subfolder: "", type: "output" }), 3)
+        )
+        assert.strictEqual(first.length, 3)
+        assert.isTrue(Array.every(first, (chunk) => chunk.length <= Files.maxChunkBytes))
+        // The server sees the connection go, so nothing still downloads.
+        yield* Deferred.await(closed)
+      }).pipe(Effect.scoped)
+    )
+  }
+)
