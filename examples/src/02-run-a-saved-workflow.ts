@@ -42,6 +42,9 @@ const describeSpec = NodeSpec.InputSpec.match({
   String: () => "text",
   Boolean: () => "true or false",
   Combo: ({ options }) => `one of ${options.length} choices`,
+  DynamicCombo: ({ options }) => `one of ${options.length} options, each with inputs of its own`,
+  DynamicGroup: ({ max, min }) => `from ${min} to ${max} rows of inputs`,
+  Autogrow: ({ min }) => `a growing list of inputs, at least ${min}`,
   Dynamic: ({ type }) => `a group of ${type} inputs`,
   Opaque: ({ type }) => `a ${type}`
 })

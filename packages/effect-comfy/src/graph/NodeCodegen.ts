@@ -30,7 +30,14 @@
  */
 import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
-import { type Choice, InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
+import {
+  AutogrowNames,
+  type Choice,
+  InputSpec,
+  inputSlot,
+  type InputSlot,
+  type NodeSpec
+} from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Writing
@@ -130,12 +137,13 @@ const documented = (text: string | undefined, fragment: Fragment): Fragment =>
     )
   )}${fragment}`
 
-// A file name ends in an extension that starts with a letter (`.safetensors`,
-// `.png`), in a folder or not; sampler and scheduler names do not. A slash
-// alone says nothing: ComfyUI's own fixed lists hold choices such as
+// A file name ends in an extension of two or more characters that starts
+// with a letter (`.pt`, `.safetensors`, `.png`), in a folder or not; sampler
+// and scheduler names do not, nor do versions (`v1.5`, `SD1.x`, `2.0`). A
+// slash alone says nothing: ComfyUI's own fixed lists hold choices such as
 // `hed/pidi/scribble/ted` and `pro mode / 5s duration / kling-v2-5-turbo`.
 const looksLikeFile = (choice: string | number): boolean =>
-  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice)
+  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{1,11}$/.test(choice)
 
 type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
 
@@ -155,8 +163,9 @@ const startingChoice = (combo: ComboSpec): Choice | undefined => {
 
 // A whole number past 2^53 is written as the exact value it holds. The
 // shortest text that reads back as it, which is what `literal` writes, has
-// digits it does not hold: ComfyUI's largest seed, 2^64 - 1, arrives from
-// JSON as 2^64, which `literal` writes as 18446744073709552000.
+// digits it does not hold: the `max` of ComfyUI's largest seed, which
+// `NodeSpec` reads as 2^64 - 2048, is 18446744073709549568, which `literal`
+// writes as 18446744073709550000.
 const valueLiteral = (value: string | number | boolean): string =>
   Predicate.isNumber(value) && Number.isInteger(value) && !Number.isSafeInteger(value)
     ? BigInt(value).toString()
@@ -200,9 +209,39 @@ const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: Num
     ])
   )
 
-// A dynamic input that takes no value of its own (`Graph.dynamic`), which can
-// already be left out.
-const takesNothing = (spec: InputSpec): boolean => InputSpec.guards.Dynamic(spec) && spec.options === undefined
+// Inputs that `Graph.optional` does not describe: a dynamic input `build`
+// cannot check (`Graph.dynamic`), which can already be left out, and an
+// Autogrow and a DynamicGroup, which ComfyUI asks for the copies or rows
+// their `min` says whether the input itself is optional or not.
+const ownRequirement = InputSpec.isAnyOf(["Dynamic", "Autogrow", "DynamicGroup"])
+
+// An option's or a row's inputs, the required ones then the optional ones,
+// each once, as a node's are written.
+const fieldSlots = (fields: {
+  readonly required: Readonly<Record<string, unknown>>
+  readonly optional: Readonly<Record<string, unknown>>
+}): ReadonlyArray<InputSlot> =>
+  Array.dedupeWith(
+    [
+      ...Array.map(Record.toEntries(fields.required), ([name, raw]) => inputSlot(name, raw, true)),
+      ...Array.map(Record.toEntries(fields.optional), ([name, raw]) => inputSlot(name, raw, false))
+    ],
+    (slot, other) => slot.name === other.name
+  )
+
+// Inputs as an object of `Graph` constructor calls, each with its tooltip.
+const inputsCode = (graph: GraphImport, slots: ReadonlyArray<InputSlot>): Fragment =>
+  block(Array.map(slots, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
+
+const autogrowNamesCode = (names: AutogrowNames): string =>
+  AutogrowNames.match(names, {
+    Prefix: ({ max, prefix }) => `{ prefix: ${literal(prefix)}, max: ${valueLiteral(max)} }`,
+    Names: ({ names: listed }) =>
+      `[${Array.join(
+        Array.map(listed, (name) => literal(name)),
+        ", "
+      )}]`
+  })
 
 // One input, as the `Graph` constructor call that describes it.
 const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
@@ -228,19 +267,25 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
             )}]`,
             ...optionsArgument([["default", fallback(startingChoice(combo))]])
           ]),
-    // A DynamicCombo is the dynamic input with options, as `NodeSpec.valueSchema` reads it.
-    Dynamic: ({ type, options }) =>
-      options === undefined
-        ? call(graph, "dynamic", [literal(type)])
-        : call(graph, "dynamicCombo", [
-            `[${Array.join(
-              Array.map(options, (option) => literal(option.key)),
-              ", "
-            )}]`
-          ]),
+    DynamicCombo: ({ options }) =>
+      call(graph, "dynamicCombo", [
+        block(Array.map(options, (option) => property(option.key, inputsCode(graph, fieldSlots(option)))))
+      ]),
+    DynamicGroup: (group) =>
+      call(graph, "dynamicGroup", [
+        inputsCode(graph, fieldSlots(group)),
+        `{ min: ${valueLiteral(group.min)}, max: ${valueLiteral(group.max)} }`
+      ]),
+    // The copies' own name is not sent: each is named under the Autogrow.
+    Autogrow: ({ min, names, required, template }) =>
+      call(graph, "autogrow", [
+        inputCode(graph, inputSlot("template", template, required)),
+        `{ names: ${autogrowNamesCode(names)}, min: ${valueLiteral(min)} }`
+      ]),
+    Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
     Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
   })
-  return slot.required || takesNothing(slot.spec) ? value : call(graph, "optional", [value])
+  return slot.required || ownRequirement(slot.spec) ? value : call(graph, "optional", [value])
 }
 
 const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
@@ -278,10 +323,7 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
   const inputs = Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name)
   return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
-    property(
-      "inputs",
-      block(Array.map(inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
-    ),
+    property("inputs", inputsCode(graph, inputs)),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
   ])})`

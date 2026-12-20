@@ -1,5 +1,5 @@
 import { assert, describe, expectTypeOf, it } from "@effect/vitest"
-import { Array, pipe } from "effect"
+import { Array, pipe, Record } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 
@@ -164,28 +164,46 @@ describe("Graph.int", () => {
   })
 })
 
-// As ComfyUI 0.46.4 lists SaveImageAdvanced, with its format a DynamicCombo.
+// As ComfyUI 0.46.4 lists SaveImageAdvanced (without its tooltips), with its
+// format a DynamicCombo whose avif option holds another.
 const SaveImageAdvanced = Graph.node("SaveImageAdvanced", {
   inputs: {
     images: Graph.link("IMAGE"),
     filename_prefix: Graph.string({ default: "ComfyUI" }),
-    format: Graph.dynamicCombo(["png", "exr", "avif"])
+    format: Graph.dynamicCombo({
+      png: {
+        bit_depth: Graph.combo(["8-bit", "16-bit"], { default: "8-bit" }),
+        input_color_space: Graph.combo(["sRGB"], { default: "sRGB" }),
+        channels: Graph.optional(
+          Graph.combo(["auto", "grayscale (1 channel)", "RGB (3 channels)", "RGBA (4 channels)"], { default: "auto" })
+        )
+      },
+      exr: {
+        bit_depth: Graph.combo(["32-bit float", "16-bit float"], { default: "16-bit float" }),
+        input_color_space: Graph.combo(["sRGB", "HDR", "linear", "linear ACEScg"], { default: "sRGB" })
+      },
+      avif: {
+        bit_depth: Graph.combo(["auto", "8-bit YUV420", "10-bit YUV420"], { default: "auto" }),
+        input_color_space: Graph.combo(["sRGB", "HDR", "HDR PQ"], { default: "sRGB" }),
+        crf: Graph.int({ default: 18, min: 1, max: 63 }),
+        save_mode: Graph.dynamicCombo({
+          "still images": {},
+          animated: {
+            fps: Graph.float({ default: 6, min: 0.01, max: 1000 }),
+            loop_count: Graph.int({ default: 0, min: 0, max: 1000 })
+          }
+        })
+      }
+    })
   },
   outputs: [["images", "IMAGE"]]
 })
 
 describe("Graph.dynamicCombo", () => {
-  it("takes its option under its own name, and the inputs the option adds as dotted names", () => {
+  it("sends its option under its own name, and the inputs the option adds at their defaults, as dotted names", () => {
     const workflow = Graph.build((graph) => {
       const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
-      graph.add(SaveImageAdvanced, {
-        images: photo.IMAGE,
-        filename_prefix: "front_view",
-        format: "png",
-        "format.bit_depth": "8-bit",
-        "format.input_color_space": "sRGB",
-        "format.channels": "auto"
-      })
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, filename_prefix: "front_view", format: "png" })
     })
     // What the editor queued for it in the recorded gallery (3d_pixal3d_multi_views).
     assert.deepStrictEqual(workflow["2"]?.inputs, {
@@ -196,6 +214,158 @@ describe("Graph.dynamicCombo", () => {
       "format.input_color_space": "sRGB",
       "format.channels": "auto"
     })
+  })
+
+  it("sends an option given with its inputs, and an option within it, each under the one before", () => {
+    const workflow = Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      graph.add(SaveImageAdvanced, {
+        images: photo.IMAGE,
+        format: { avif: { crf: 30, save_mode: { animated: { fps: 12 } } } }
+      })
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: { exr: { bit_depth: "32-bit float" } } })
+    })
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      images: ["1", 0],
+      filename_prefix: "ComfyUI",
+      format: "avif",
+      "format.bit_depth": "auto",
+      "format.input_color_space": "sRGB",
+      "format.crf": 30,
+      "format.save_mode": "animated",
+      "format.save_mode.fps": 12,
+      "format.save_mode.loop_count": 0
+    })
+    assert.deepStrictEqual(workflow["3"]?.inputs, {
+      images: ["1", 0],
+      filename_prefix: "ComfyUI",
+      format: "exr",
+      "format.bit_depth": "32-bit float",
+      "format.input_color_space": "sRGB"
+    })
+  })
+})
+
+// BatchImagesNode's images and StringFormat's values, as ComfyUI 0.46.4 lists them.
+const BatchImages = Graph.node("BatchImagesNode", {
+  inputs: { images: Graph.autogrow(Graph.link("IMAGE"), { names: { prefix: "image", max: 50 }, min: 2 }) },
+  outputs: [["IMAGE", "IMAGE"]]
+})
+const StringFormat = Graph.node("StringFormat", {
+  inputs: {
+    values: Graph.autogrow(Graph.link("*"), { names: ["a", "b", "c"], min: 0 }),
+    f_string: Graph.string({ default: "{a}" })
+  },
+  outputs: [["STRING", "STRING"]]
+})
+// ReferenceMultiLatent's images, whose template is optional.
+const References = Graph.node("ReferenceMultiLatent", {
+  inputs: {
+    images: Graph.autogrow(Graph.optional(Graph.link("IMAGE")), { names: { prefix: "image_", max: 4 }, min: 1 })
+  },
+  outputs: []
+})
+
+describe("Graph.autogrow", () => {
+  it("sends each value of a list as the copy of its template at that place, leaving out the ones not given", () => {
+    const workflow = Graph.build((graph) => {
+      const cat = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      graph.add(BatchImages, { images: [cat.IMAGE, cat.IMAGE, undefined, cat.IMAGE] })
+      graph.add(StringFormat, { values: [cat.IMAGE, undefined, cat.MASK] })
+      graph.add(StringFormat, { values: { c: cat.MASK, a: cat.IMAGE }, f_string: "{a}{c}" })
+    })
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      "images.image0": ["1", 0],
+      "images.image1": ["1", 0],
+      "images.image3": ["1", 0]
+    })
+    assert.deepStrictEqual(workflow["3"]?.inputs, { "values.a": ["1", 0], "values.c": ["1", 1], f_string: "{a}" })
+    assert.deepStrictEqual(workflow["4"]?.inputs, { "values.c": ["1", 1], "values.a": ["1", 0], f_string: "{a}{c}" })
+  })
+
+  it("names the copies past a prefix's max as it would, which ComfyUI reads none of, and none past a list", () => {
+    const Two = Graph.node("Two", {
+      inputs: { images: Graph.autogrow(Graph.link("IMAGE"), { names: { prefix: "image", max: 2 } }) },
+      outputs: []
+    })
+    // Names known only at run time, so the types do not count them.
+    const names: ReadonlyArray<string> = ["a"]
+    const Listed = Graph.node("Listed", {
+      inputs: { values: Graph.autogrow(Graph.string(), { names }) },
+      outputs: []
+    })
+    const loose: ReadonlyArray<string> = ["x", "y"]
+    const workflow = Graph.build((graph) => {
+      const cat = graph.node("LoadImage", { image: "cat.png" })
+      graph.add(Two, { images: [cat.output(0), cat.output(0), cat.output(0)] })
+      graph.add(Listed, { values: loose })
+    })
+    assert.deepStrictEqual(Record.keys(workflow["2"]?.inputs ?? {}), [
+      "images.image0",
+      "images.image1",
+      "images.image2"
+    ])
+    assert.deepStrictEqual(workflow["3"]?.inputs, { "values.a": "x" })
+  })
+})
+
+// LoadLoraModel's loras, as ComfyUI 0.46.4 lists it (without its tooltips).
+const LoadLoras = Graph.node("LoadLoraModel", {
+  inputs: {
+    model: Graph.link("MODEL"),
+    loras: Graph.dynamicGroup(
+      { lora_name: Graph.file(), strength: Graph.float({ default: 1, min: -100, max: 100 }) },
+      { min: 1, max: 20 }
+    )
+  },
+  outputs: [["MODEL", "MODEL"]]
+})
+
+describe("Graph.dynamicGroup", () => {
+  it("sends each row's fields under the row's index, at their defaults when left out", () => {
+    const workflow = Graph.build((graph) => {
+      const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "base.safetensors" })
+      graph.add(LoadLoras, {
+        model: checkpoint.MODEL,
+        loras: [{ lora_name: "detail.safetensors" }, { lora_name: "style.safetensors", strength: 0.5 }]
+      })
+    })
+    assert.deepStrictEqual(workflow["2"]?.inputs, {
+      model: ["1", 0],
+      "loras.0.lora_name": "detail.safetensors",
+      "loras.0.strength": 1,
+      "loras.1.lora_name": "style.safetensors",
+      "loras.1.strength": 0.5
+    })
+    assert.deepStrictEqual([LoadLoras.inputs.loras.min, LoadLoras.inputs.loras.max], [1, 20])
+    assert.deepStrictEqual(
+      [Graph.dynamicGroup({ x: Graph.int() }).min, Graph.dynamicGroup({ x: Graph.int() }).max],
+      [0, 20]
+    )
+  })
+})
+
+describe("Graph.nodeId", () => {
+  it("reads the id of a node, with no output or with some, and of each of its outputs", () => {
+    const { result, workflow } = Graph.buildWith((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+      const untyped = graph.node("ImageInvert", { image: photo.IMAGE })
+      const saved = graph.add(Nodes.SaveImage, { images: untyped.output(0) })
+      return { photo, untyped, saved }
+    })
+    assert.deepStrictEqual(Record.keys(workflow), ["1", "2", "3"])
+    assert.deepStrictEqual(
+      [
+        Graph.nodeId(result.photo),
+        Graph.nodeId(result.photo.MASK),
+        Graph.nodeId(result.untyped),
+        Graph.nodeId(result.untyped.output(0)),
+        Graph.nodeId(result.saved)
+      ],
+      ["1", "1", "2", "2", "3"]
+    )
+    // The id is no input: a handle passed as one is still its output.
+    assert.deepStrictEqual(workflow["3"]?.inputs, { images: ["2", 0], filename_prefix: "ComfyUI" })
   })
 })
 
@@ -314,39 +484,97 @@ export const comboOptions = () => {
 }
 
 const Remesh = Graph.node("Remesh", {
-  inputs: { sign_mode: Graph.optional(Graph.dynamicCombo(["solid", "hollow"])) },
+  inputs: {
+    sign_mode: Graph.optional(Graph.dynamicCombo({ solid: {}, hollow: { fill: Graph.int({ min: 0 }) } }))
+  },
   outputs: []
 })
 
 // Never run: each line is checked by the compiler.
 export const dynamicCombos = () => {
   // A DynamicCombo's options are its literal keys, in its class or through optional.
-  const formats: readonly ["png", "exr", "avif"] = SaveImageAdvanced.inputs.format.options
-  const modes: readonly ["solid", "hollow"] = Remesh.inputs.sign_mode.options
+  const formats: ReadonlyArray<"png" | "exr" | "avif"> = SaveImageAdvanced.inputs.format.options
+  const modes: ReadonlyArray<"solid" | "hollow"> = Remesh.inputs.sign_mode.options
   return [
     formats,
     modes,
     Graph.build((graph) => {
       const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
       const untyped = graph.node("PrimitiveNode", {}).output(0)
-      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "exr", "format.bit_depth": "16-bit float" })
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: { exr: { bit_depth: "16-bit float" } } })
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: { avif: { save_mode: "still images" } } })
       // @ts-expect-error the option decides which inputs follow, so it must be given
-      graph.add(SaveImageAdvanced, { images: photo.IMAGE, "format.bit_depth": "8-bit" })
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE })
+      // @ts-expect-error the inputs an option adds are given with it, not by dotted name
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "png", "format.bit_depth": "8-bit" })
       // @ts-expect-error "gif" is not one of the options
       graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "gif" })
+      // @ts-expect-error avif needs its save mode, so it cannot be given by its key alone
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: "avif" })
+      // @ts-expect-error "8-bit" is not one of exr's bit depths
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: { exr: { bit_depth: "8-bit" } } })
+      // @ts-expect-error one option at a time
+      graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: { png: {}, exr: {} } })
       // @ts-expect-error ComfyUI matches a link against no key, so it takes none, even one of any type
       graph.add(SaveImageAdvanced, { images: photo.IMAGE, format: untyped })
-      // An optional one can be left out, and still takes only its keys.
+      // An optional one can be left out, and still takes only its options.
       graph.add(Remesh, {})
-      graph.add(Remesh, { sign_mode: "solid", "sign_mode.fill": 20 })
+      graph.add(Remesh, { sign_mode: "solid" })
+      graph.add(Remesh, { sign_mode: { hollow: { fill: 20 } } })
+      // @ts-expect-error hollow needs its fill
+      graph.add(Remesh, { sign_mode: "hollow" })
       // @ts-expect-error "open" is not one of the options
       graph.add(Remesh, { sign_mode: "open" })
     })
   ]
 }
 
+// Never run: each line is checked by the compiler.
+export const autogrows = () =>
+  Graph.build((graph) => {
+    const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+    const text = graph.node("PrimitiveString", { value: "cat" }).output(0)
+    graph.add(BatchImages, { images: [photo.IMAGE, photo.IMAGE] })
+    // @ts-expect-error the first two images are required
+    graph.add(BatchImages, {})
+    // @ts-expect-error a mask is not an image
+    graph.add(BatchImages, { images: [photo.IMAGE, photo.MASK] })
+    // @ts-expect-error its copies are given in a list, not by dotted name
+    graph.add(BatchImages, { images: [photo.IMAGE], "images.image1": photo.IMAGE })
+    // Values named from a list: by place, up to as many as it names, or by name.
+    graph.add(StringFormat, {})
+    graph.add(StringFormat, { values: [text, photo.IMAGE, photo.MASK] })
+    graph.add(StringFormat, { values: { b: text } })
+    // @ts-expect-error it names three
+    graph.add(StringFormat, { values: [text, text, text, text] })
+    // @ts-expect-error "d" is not one of its names
+    graph.add(StringFormat, { values: { d: text } })
+    // A template that is optional makes every copy optional.
+    graph.add(References, {})
+  })
+
+// Never run: each line is checked by the compiler.
+export const dynamicGroups = () =>
+  Graph.build((graph) => {
+    const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "base.safetensors" })
+    graph.add(LoadLoras, { model: checkpoint.MODEL, loras: [{ lora_name: "a.safetensors", strength: 0.8 }] })
+    // @ts-expect-error at least one row
+    graph.add(LoadLoras, { model: checkpoint.MODEL })
+    // @ts-expect-error a row's lora_name has no default
+    graph.add(LoadLoras, { model: checkpoint.MODEL, loras: [{ strength: 0.8 }] })
+    // @ts-expect-error strength is a number
+    graph.add(LoadLoras, { model: checkpoint.MODEL, loras: [{ lora_name: "a.safetensors", strength: "high" }] })
+    const Rows = Graph.node("Rows", {
+      inputs: { rows: Graph.dynamicGroup({ x: Graph.int({ default: 0 }) }) },
+      outputs: []
+    })
+    // A group from no rows can be left out.
+    graph.add(Rows, {})
+    graph.add(Rows, { rows: [{}, { x: 2 }] })
+  })
+
 const Join = Graph.node("Join", {
-  inputs: { values: Graph.optional(Graph.dynamic("COMFY_AUTOGROW_V3")) },
+  inputs: { slot: Graph.optional(Graph.dynamic("COMFY_DYNAMICSLOT_V3")) },
   outputs: []
 })
 
@@ -365,10 +593,10 @@ export const optionalInputs = () => {
   // One generic signature, so a combo passed point-free stays one.
   const piped: readonly ["default", "cpu"] = pipe(Graph.combo(["default", "cpu"]), Graph.optional).options
   // A list of different kinds of input: each keeps its own fields, so it can be narrowed.
-  const mixed = Array.map([Graph.dynamic("COMFY_AUTOGROW_V3"), Graph.combo(["default", "cpu"])], (input) =>
+  const mixed = Array.map([Graph.dynamic("COMFY_DYNAMICSLOT_V3"), Graph.combo(["default", "cpu"])], (input) =>
     Graph.optional(input)
   )
-  const narrowed: ReadonlyArray<true | readonly ["default", "cpu"]> = Array.map(mixed, (input) =>
+  const narrowed: ReadonlyArray<"Dynamic" | readonly ["default", "cpu"]> = Array.map(mixed, (input) =>
     "dynamic" in input ? input.dynamic : input.options
   )
   return [
@@ -379,9 +607,9 @@ export const optionalInputs = () => {
     narrowed,
     // A dynamic input stays one: it still takes dotted names.
     Graph.build((graph) => {
-      graph.add(Join, { "values.value0": "a cat" })
-      // @ts-expect-error a growing input takes nothing under its own name
-      graph.add(Join, { values: "a cat" })
+      graph.add(Join, { "slot.value0": "a cat" })
+      // @ts-expect-error a dynamic input it cannot check takes nothing under its own name
+      graph.add(Join, { slot: "a cat" })
     })
   ]
 }

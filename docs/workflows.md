@@ -72,21 +72,22 @@ not a 404.
 
 An input spec is `[TYPE]` or `[TYPE, options]`:
 
-| Type                                | Options that matter                                                                 |
-| ----------------------------------- | ----------------------------------------------------------------------------------- |
-| `INT`                               | `default`, `min`, `max`, `step`, `control_after_generate`                           |
-| `FLOAT`                             | `default`, `min`, `max`, `step`, `round`                                            |
-| `STRING`                            | `default`, `multiline`, `dynamicPrompts`                                            |
-| `BOOLEAN`                           | `default`                                                                           |
-| `["a", "b", ...]` (old combo form)  | `default`, `image_upload`, `control_after_generate`                                 |
-| `COMBO` (V3 form)                   | `options: [...]`, `multiselect`, `control_after_generate`, `image_upload`, `remote` |
-| `MODEL`, `IMAGE`, `CLIP`, ...       | a link from another node's output of that type                                      |
-| `IMAGE,MASK`                        | a link from either type                                                             |
-| `*`                                 | a link from any type                                                                |
-| `COMFY_MATCHTYPE_V3`                | a link of the types `template.allowed_types` lists; its outputs are `*`             |
-| `COMFY_DYNAMICCOMBO_V3`             | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
-| `COMFY_DYNAMICGROUP_V3`             | `template`: the fields of each row, named `group.0.field`; `min`, the fewest rows   |
-| `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
+| Type                                 | Options that matter                                                                 |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `INT`                                | `default`, `min`, `max`, `step`, `control_after_generate`                           |
+| `FLOAT`                              | `default`, `min`, `max`, `step`, `round`                                            |
+| `STRING`                             | `default`, `multiline`, `dynamicPrompts`                                            |
+| `BOOLEAN`                            | `default`                                                                           |
+| `["a", "b", ...]` (old combo form)   | `default`, `image_upload`, `control_after_generate`                                 |
+| `COMBO` (V3 form)                    | `options: [...]`, `multiselect`, `control_after_generate`, `image_upload`, `remote` |
+| `MODEL`, `IMAGE`, `CLIP`, ...        | a link from another node's output of that type                                      |
+| `IMAGE,MASK`                         | a link from either type                                                             |
+| `*`                                  | a link from any type                                                                |
+| `COMFY_MATCHTYPE_V3`                 | a link of the types `template.allowed_types` lists; its outputs are `*`             |
+| `COMFY_DYNAMICCOMBO_V3`              | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
+| `COMFY_DYNAMICGROUP_V3`              | `template`: the fields of each row, named `group.0.field`; `min` and `max` rows     |
+| `COMFY_AUTOGROW_V3`                  | `template`: one `input` copied under `names` or `prefix` + index; `min` required    |
+| other `_V3` (`COMFY_DYNAMICSLOT_V3`) | dynamic inputs, expanded into dotted names such as `slot.field`                     |
 
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
 `display_name`. `widgetType` names the widget the editor draws when it is not the type's own: the
@@ -181,12 +182,22 @@ export type InputSpec =
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
+  | { readonly _tag: "DynamicCombo"; readonly options: ReadonlyArray<DynamicOption> } // takes one key
   | {
-      readonly _tag: "Dynamic" // COMFY_*_V3; of these, only a DynamicCombo takes a value, one of its keys
-      readonly type: string
-      readonly options?: ReadonlyArray<DynamicOption> // a DynamicCombo's keys and the inputs each adds
-      readonly group?: DynamicGroup // a DynamicGroup's fields, and the fewest rows it holds
+      readonly _tag: "DynamicGroup" // rows of its fields, `group.0.field`; takes no value of its own
+      readonly min: number
+      readonly max: number
+      readonly required: Readonly<Record<string, unknown>>
+      readonly optional: Readonly<Record<string, unknown>>
     }
+  | {
+      readonly _tag: "Autogrow" // copies of `template`, `images.image0`; takes no value of its own
+      readonly names: AutogrowNames // `{ _tag: "Prefix", prefix, max }` or `{ _tag: "Names", names }`
+      readonly min: number // how many copies are required, when the template is
+      readonly template: unknown
+      readonly required: boolean // whether the template is in `required`
+    }
+  | { readonly _tag: "Dynamic"; readonly type: string } // another COMFY_*_V3, or one it cannot read
   | { readonly _tag: "Opaque"; readonly type: string } // a definition this module cannot read: no value
 
 export interface NodeSpec {
@@ -208,11 +219,14 @@ export interface NodeSpec {
   `python_module`, `output_is_list` and nullable fields), accepting both combo forms and both
   hidden-input forms.
 - `NodeSpec.valueSchema(spec)` gives the Effect `Schema` a value for one `InputSpec` must pass:
-  `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1),
+  `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1; a bound
+  past 2^53, which JSON gives only to the nearest number JavaScript holds, is read as the nearest
+  one within it, so the largest seed's `max` reads as 2^64 - 2048 rather than 2^64, which ComfyUI
+  refuses),
   `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
   (with `multiselect`, also a list of them, decoded as the `{ "__value__": [...] }` a prompt holds),
-  and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup and `Opaque` take no value, so
-  it gives none.
+  and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup, an Autogrow, another dynamic
+  input and `Opaque` take no value, so it gives none.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
 - It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
   ourselves.
@@ -578,15 +592,32 @@ const workflow = Graph.build((graph) => {
   really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
   in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`),
   added again when another output is already called that.
-- **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
-  name, as `"values.value0"`, each a value or an output, not checked. A DynamicCombo
-  (`Graph.dynamicCombo`) also takes its option under its own name, one of its keys
-  (`format: "png"`), and the inputs that option adds follow as `"format.bit_depth"`. It has no
-  default and takes no output: ComfyUI selects no option for one left out or linked, and then reads
-  none of the inputs under it.
+- **Dynamic inputs.** ComfyUI's V3 dynamic inputs are typed by what they expand into, and `build`
+  writes the dotted names ComfyUI reads:
+  - An Autogrow (`Graph.autogrow(template, { names, min })`) takes a list of what its template
+    takes, `images: [a, b]`, sent as `"images.image0"`, `"images.image1"`; one named from a list
+    (`names: ["a", "b"]`) takes at most that many, or the values by name (`values: { b: x }`). It
+    can be left out when `min` is 0 or its template is optional, as ComfyUI requires the first
+    `min` copies only of a required template.
+  - A DynamicCombo (`Graph.dynamicCombo({ png: { ... }, exr: { ... } })`) takes one option with the
+    inputs it adds, `format: { exr: { bit_depth: "32-bit float" } }`, or its key alone,
+    `format: "png"`, when the option needs no input; the option's inputs get their defaults and
+    follow as `"format.bit_depth"`, an option within one as `"format.save_mode.fps"`. It has no
+    default and takes no output: ComfyUI selects no option for one left out or linked, and then
+    reads none of the inputs under it.
+  - A DynamicGroup (`Graph.dynamicGroup(fields, { min, max })`) takes a list of rows of its
+    fields, each with its defaults, sent as `"loras.0.lora_name"`. It can be left out when `min` is
+    0: ComfyUI counts the rows against `min` and `max` whether the input is optional or not.
+  - Any other (`Graph.dynamic`, such as `COMFY_DYNAMICSLOT_V3`) takes any keys under its name, as
+    `"slot.value0"`, each a value or an output, not checked.
+
+  The counts (`min`, `max`, a list's length) are not in the types; ComfyUI checks them.
+
 - **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
   `title` option, or the class's display name, in `_meta.title`, so the result is also a good
-  template.
+  template. `Graph.nodeId` reads a node's id from what `add` or `node` returned, or from one of its
+  outputs, also for a node with no output (a `SaveImage`), and `Graph.buildWith` returns what the
+  function given to it returns beside the workflow, to find a run's outputs by node.
 
 ### Versioning
 

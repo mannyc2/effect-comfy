@@ -134,9 +134,121 @@ describe("NodeSpec", () => {
       assert.deepStrictEqual(inputOf(KSampler, "model").spec, { _tag: "Link", types: ["MODEL"] })
       assert.deepStrictEqual(inputOf(ExampleDynamic, "either").spec, { _tag: "Link", types: ["IMAGE", "MASK"] })
       assert.deepStrictEqual(inputOf(ExampleDynamic, "anything").spec, { _tag: "Link", types: ["*"] })
+      // An Autogrow without a template it can read.
       assert.deepStrictEqual(inputOf(ExampleDynamic, "values").spec, { _tag: "Dynamic", type: "COMFY_AUTOGROW_V3" })
     })
   )
+
+  it("reads an Autogrow's template, how it names its copies, and how many it requires", () => {
+    // BatchImagesNode's images, as ComfyUI 0.46.4 declares it.
+    const images = NodeSpec.inputSlot(
+      "images",
+      [
+        "COMFY_AUTOGROW_V3",
+        { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image", min: 2, max: 50 } }
+      ],
+      true
+    )
+    assert.deepStrictEqual(images.spec, {
+      _tag: "Autogrow",
+      names: { _tag: "Prefix", prefix: "image", max: 50 },
+      min: 2,
+      template: ["IMAGE", {}],
+      required: true
+    })
+    assert.isFalse(NodeSpec.takesValue(images.spec))
+    const copies = NodeSpec.optionInputs(images, undefined)
+    assert.strictEqual(copies.length, 50)
+    assert.deepStrictEqual(
+      Array.map(Array.take(copies, 3), (slot) => [slot.name, slot.required, slot.spec]),
+      [
+        ["images.image0", true, { _tag: "Link", types: ["IMAGE"] }],
+        ["images.image1", true, { _tag: "Link", types: ["IMAGE"] }],
+        ["images.image2", false, { _tag: "Link", types: ["IMAGE"] }]
+      ]
+    )
+    // StringFormat's values, named from a list; a widget's copies are
+    // sockets, as ComfyUI sends them.
+    const values = NodeSpec.inputSlot(
+      "values",
+      [
+        "COMFY_AUTOGROW_V3",
+        {
+          template: {
+            input: { required: { value: ["FLOAT", { default: 0, forceInput: true }] } },
+            names: ["a", "b"],
+            min: 0
+          }
+        }
+      ],
+      true
+    )
+    assert.deepStrictEqual(
+      Array.map(NodeSpec.optionInputs(values, undefined), (slot) => [slot.name, slot.required, slot.forceInput]),
+      [
+        ["values.a", false, true],
+        ["values.b", false, true]
+      ]
+    )
+    // ReferenceMultiLatent's images: a template in `optional` makes none of
+    // the copies required, whatever `min` says.
+    const references = NodeSpec.inputSlot(
+      "images",
+      [
+        "COMFY_AUTOGROW_V3",
+        {
+          template: { input: { required: {}, optional: { image: ["IMAGE", {}] } }, prefix: "image_", min: 1, max: 4 }
+        }
+      ],
+      true
+    )
+    assert.isTrue(NodeSpec.InputSpec.guards.Autogrow(references.spec))
+    assert.isFalse(Array.some(NodeSpec.optionInputs(references, undefined), (slot) => slot.required))
+    // Names win over a prefix, as ComfyUI reads them; a template with neither,
+    // or with no input, is not an Autogrow this module can read.
+    const both = NodeSpec.inputSlot(
+      "both",
+      [
+        "COMFY_AUTOGROW_V3",
+        { template: { input: { required: { x: ["INT"] } }, names: ["x"], prefix: "p", max: 3, min: 0 } }
+      ],
+      true
+    )
+    assert.deepStrictEqual(
+      Array.map(NodeSpec.optionInputs(both, undefined), (slot) => slot.name),
+      ["both.x"]
+    )
+    for (const template of [
+      { input: { required: { x: ["INT"] } }, min: 0 },
+      { input: { required: {}, optional: {} }, prefix: "p", max: 3, min: 0 }
+    ]) {
+      assert.deepStrictEqual(NodeSpec.inputSlot("odd", ["COMFY_AUTOGROW_V3", { template }], true).spec, {
+        _tag: "Dynamic",
+        type: "COMFY_AUTOGROW_V3"
+      })
+    }
+  })
+
+  it("reads a bound past 2^53 as the nearest number within it, so a check passes nothing ComfyUI refuses", () => {
+    // KSampler's seed goes to 0xffffffffffffffff, which JSON reads as 2^64.
+    const seed = NodeSpec.inputSlot("seed", ["INT", { default: 0, min: 0, max: 2 ** 64 }], true)
+    assert.deepStrictEqual(seed.spec, {
+      _tag: "Int",
+      default: 0,
+      min: 0,
+      max: 2 ** 64 - 2048,
+      step: undefined,
+      control: true,
+      controlMode: "randomize"
+    })
+    const schema = Option.getOrThrow(NodeSpec.valueSchema(seed.spec))
+    assert.isTrue(Schema.is(schema)(2 ** 64 - 2048))
+    assert.isFalse(Schema.is(schema)(2 ** 64))
+    const signed = NodeSpec.inputSlot("offset", ["FLOAT", { min: -(2 ** 64), max: Number.MAX_SAFE_INTEGER }], true)
+    assert.isTrue(NodeSpec.InputSpec.guards.Float(signed.spec) && signed.spec.min === -(2 ** 64 - 2048))
+    // A bound JavaScript holds exactly is read as it is.
+    assert.isTrue(NodeSpec.InputSpec.guards.Float(signed.spec) && signed.spec.max === Number.MAX_SAFE_INTEGER)
+  })
 
   it("reads a DynamicGroup's rows: each of its fields under the row's index, for as many rows as the editor holds", () => {
     // LoadLoraModel's loras, as ComfyUI 0.46.4 declares it, with an optional field added.
@@ -152,11 +264,7 @@ describe("NodeSpec", () => {
       ["COMFY_DYNAMICGROUP_V3", { template: fields, min: 1, max: 20, group_name: "LoRA" }],
       true
     )
-    assert.deepStrictEqual(loras.spec, {
-      _tag: "Dynamic",
-      type: "COMFY_DYNAMICGROUP_V3",
-      group: { min: 1, ...fields }
-    })
+    assert.deepStrictEqual(loras.spec, { _tag: "DynamicGroup", min: 1, max: 20, ...fields })
     // The group's count is saved, never sent.
     assert.isFalse(NodeSpec.takesValue(loras.spec))
     assert.deepStrictEqual(
@@ -187,14 +295,21 @@ describe("NodeSpec", () => {
       false
     )
     assert.strictEqual(NodeSpec.optionInputs(wide, 1e9).length, 13 * 100)
-    // Without `min`, a group holds no rows until it is given some.
+    // Without `min` or `max`, a group takes from no rows to ComfyUI's 20, and
+    // holds none until it is given some.
+    assert.deepStrictEqual(
+      Array.map([wide.spec], (spec) => (NodeSpec.InputSpec.guards.DynamicGroup(spec) ? [spec.min, spec.max] : [])),
+      [[0, 20]]
+    )
     assert.deepStrictEqual(NodeSpec.optionInputs(wide, undefined), [])
     // A group without a template it can read has no rows.
     const unread = NodeSpec.inputSlot("rows", ["COMFY_DYNAMICGROUP_V3", {}], true)
     assert.deepStrictEqual(unread.spec, { _tag: "Dynamic", type: "COMFY_DYNAMICGROUP_V3" })
     assert.deepStrictEqual(NodeSpec.optionInputs(unread, 3), [])
-    assert.isTrue(Schema.is(NodeSpec.DynamicGroup)({ min: 0, required: {}, optional: {} }))
-    assert.isFalse(Schema.is(NodeSpec.DynamicGroup)({ min: -1, required: {}, optional: {} }))
+    const isGroup = Schema.is(NodeSpec.InputSpec)
+    assert.isTrue(isGroup({ _tag: "DynamicGroup", min: 0, max: 1, required: {}, optional: {} }))
+    assert.isFalse(isGroup({ _tag: "DynamicGroup", min: -1, max: 1, required: {}, optional: {} }))
+    assert.isFalse(isGroup({ _tag: "DynamicGroup", min: 0, max: 0, required: {}, optional: {} }))
   })
 
   it("reads the widget the editor draws for an input by its type, and keeps a socketless widget", () => {
@@ -394,17 +509,21 @@ describe("NodeSpec", () => {
         NodeSpec.InputSpec.cases.Combo.make({ options: ["a", 2], control: false }),
         NodeSpec.InputSpec.cases.Combo.make({ options: [], control: false })
       ],
-      Dynamic: [
-        NodeSpec.InputSpec.cases.Dynamic.make({ type: "COMFY_AUTOGROW_V3" }),
-        NodeSpec.InputSpec.cases.Dynamic.make({
-          type: "COMFY_DYNAMICCOMBO_V3",
-          options: [{ key: "auto", required: {}, optional: {} }]
-        }),
-        NodeSpec.InputSpec.cases.Dynamic.make({
-          type: "COMFY_DYNAMICGROUP_V3",
-          group: { min: 1, required: { strength: ["FLOAT"] }, optional: {} }
+      DynamicCombo: [
+        NodeSpec.InputSpec.cases.DynamicCombo.make({ options: [{ key: "auto", required: {}, optional: {} }] })
+      ],
+      DynamicGroup: [
+        NodeSpec.InputSpec.cases.DynamicGroup.make({ min: 1, max: 20, required: { strength: ["FLOAT"] }, optional: {} })
+      ],
+      Autogrow: [
+        NodeSpec.InputSpec.cases.Autogrow.make({
+          names: NodeSpec.AutogrowNames.cases.Names.make({ names: ["a"] }),
+          min: 0,
+          template: ["FLOAT"],
+          required: true
         })
       ],
+      Dynamic: [NodeSpec.InputSpec.cases.Dynamic.make({ type: "COMFY_DYNAMICSLOT_V3" })],
       Opaque: [NodeSpec.InputSpec.cases.Opaque.make({ type: "WEIRD" })]
     }
     for (const [kind, kindSpecs] of Record.toEntries(examples)) {

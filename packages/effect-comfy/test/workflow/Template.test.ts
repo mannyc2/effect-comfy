@@ -431,6 +431,103 @@ describe("Template.make", () => {
     })
   )
 
+  it.effect(
+    "offers the Autogrow copies a workflow sets, requires the first min, and refuses a name it does not grow",
+    () =>
+      Effect.gen(function* () {
+        // Made-up classes: up to three weights, the first required, as ComfyUI
+        // writes an Autogrow of widgets; and BatchImagesNode's images.
+        const grown = yield* Schema.decodeEffect(Schema.Record(Schema.String, NodeSpec.NodeDefinition))({
+          Mix: {
+            name: "Mix",
+            display_name: "Mix",
+            category: "testing",
+            python_module: "custom_nodes.example",
+            output_node: true,
+            input: {
+              required: {
+                weights: [
+                  "COMFY_AUTOGROW_V3",
+                  {
+                    template: {
+                      input: { required: { weight: ["FLOAT", { default: 0, min: 0, max: 1, forceInput: true }] } },
+                      prefix: "weight",
+                      min: 1,
+                      max: 3
+                    }
+                  }
+                ]
+              }
+            },
+            input_order: { required: ["weights"] },
+            output: [],
+            output_is_list: []
+          },
+          Batch: {
+            name: "Batch",
+            display_name: "Batch",
+            category: "testing",
+            python_module: "custom_nodes.example",
+            output_node: true,
+            input: {
+              required: {
+                images: [
+                  "COMFY_AUTOGROW_V3",
+                  { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image", min: 2, max: 50 } }
+                ]
+              }
+            },
+            input_order: { required: ["images"] },
+            output: [],
+            output_is_list: []
+          }
+        }).pipe(Effect.orDie)
+        const all = { ...(yield* specs), ...NodeSpec.fromObjectInfo(grown) }
+        const template = yield* Template.make(
+          { "1": { class_type: "Mix", inputs: { "weights.weight0": 0.5, "weights.weight2": 0.25 } } },
+          all
+        )
+        // The copies it sets, not all three it could grow.
+        assert.deepStrictEqual(
+          Array.map(template.parameters, (parameter) => [parameter.address, parameter.required, parameter.value]),
+          [
+            ["1.weights.weight0", true, 0.5],
+            ["1.weights.weight2", false, 0.25]
+          ]
+        )
+        const tooHigh = yield* problemsOf(Template.apply(template, { "1.weights.weight2": 2 }))
+        assert.isTrue(
+          tooHigh.length === 1 && Array.every(tooHigh, (problem) => Template.Problem.guards.BadValue(problem))
+        )
+        assert.deepStrictEqual(
+          yield* problemsOf(
+            Template.make(
+              { "1": { class_type: "Mix", inputs: { "weights.weight0": 0.5, "weights.weight3": 1, "weights.w1": 1 } } },
+              all
+            )
+          ),
+          [
+            // Past `max`, and a name it does not grow: ComfyUI reads neither.
+            Template.Problem.cases.UnknownInput.make({ node: "1", classType: "Mix", input: "weights.weight3" }),
+            Template.Problem.cases.UnknownInput.make({ node: "1", classType: "Mix", input: "weights.w1" })
+          ]
+        )
+        assert.deepStrictEqual(
+          yield* problemsOf(
+            Template.make(
+              {
+                "1": { class_type: "LoadImage", inputs: { image: "dog.png" } },
+                "2": { class_type: "Batch", inputs: { "images.image0": ["1", 0] } }
+              },
+              all
+            )
+          ),
+          // The second of the two it requires, as ComfyUI reports it.
+          [Template.Problem.cases.MissingInput.make({ node: "2", classType: "Batch", input: "images.image1" })]
+        )
+      })
+  )
+
   it.effect("keeps a DynamicCombo unsettable, since switching its option is not supported", () =>
     Effect.gen(function* () {
       // A made-up class whose `mode` adds `mode.steps` or `mode.passes`.

@@ -511,6 +511,28 @@ const titledName = (title: string, input: string): string => `${title}.${input}`
 // `_meta` is ComfyUI's key, read in this one place.
 const titleOf = ({ _meta: meta }: ApiNode): string | undefined => meta?.title
 
+// Whether `input` is one of the dotted names `slot` expands into: one of an
+// Autogrow's copies (or an input under one), or any name under another dynamic
+// input, whose names depend on the value it holds.
+const expandsInto = (slot: NodeSpec.InputSlot, input: string): boolean =>
+  NodeSpec.InputSpec.match(slot.spec, {
+    Autogrow: ({ names }) =>
+      Array.some(
+        NodeSpec.autogrowNames(names),
+        (name) => input === `${slot.name}.${name}` || String.startsWith(input, `${slot.name}.${name}.`)
+      ),
+    DynamicCombo: () => String.startsWith(input, `${slot.name}.`),
+    DynamicGroup: () => String.startsWith(input, `${slot.name}.`),
+    Dynamic: () => String.startsWith(input, `${slot.name}.`),
+    Link: () => false,
+    Int: () => false,
+    Float: () => false,
+    String: () => false,
+    Boolean: () => false,
+    Combo: () => false,
+    Opaque: () => false
+  })
+
 // An input the workflow sets but its class does not declare. A class with a
 // dynamic input accepts the dotted names that input expands into, and the
 // editor gives some classes inputs of their own, which it sends.
@@ -518,10 +540,7 @@ const isUndeclared = (spec: NodeSpec.NodeSpec, input: string): boolean =>
   !Array.some(spec.inputs, (slot) => slot.name === input) &&
   !Array.contains(spec.hidden, input) &&
   !EditorInputs.givenByEditor(spec.classType, input) &&
-  !Array.some(
-    spec.inputs,
-    (slot) => NodeSpec.InputSpec.guards.Dynamic(slot.spec) && String.startsWith(input, `${slot.name}.`)
-  )
+  !Array.some(spec.inputs, (slot) => expandsInto(slot, input))
 
 const isChoice = Schema.is(NodeSpec.Choice)
 
@@ -563,8 +582,10 @@ const messageFor = (input: Checked, value: unknown, message: string): string =>
 const choiceListOf: (spec: NodeSpec.InputSpec) => Option.Option<ReadonlyArray<NodeSpec.Choice>> =
   NodeSpec.InputSpec.match({
     Combo: ({ options }) => Option.some(options),
-    Dynamic: ({ options }) =>
-      Option.map(Option.fromUndefinedOr(options), (all) => Array.map(all, (option) => option.key)),
+    DynamicCombo: ({ options }) => Option.some(Array.map(options, (option) => option.key)),
+    DynamicGroup: () => Option.none(),
+    Autogrow: () => Option.none(),
+    Dynamic: () => Option.none(),
     Link: () => Option.none(),
     Int: () => Option.none(),
     Float: () => Option.none(),
@@ -744,7 +765,7 @@ const decodeRowIndex = Schema.decodeUnknownOption(
 // or the slot's own value for a DynamicCombo.
 const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string, unknown>>): unknown => {
   const explicit = Option.getOrUndefined(Record.get(inputs, slot.name))
-  if (!NodeSpec.InputSpec.guards.Dynamic(slot.spec) || slot.spec.group === undefined) {
+  if (!NodeSpec.InputSpec.guards.DynamicGroup(slot.spec)) {
     return explicit
   }
   const prefix = `${slot.name}.`
@@ -763,23 +784,35 @@ const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string
   if (!Array.isReadonlyArrayNonEmpty(indices)) {
     return explicit
   }
-  const fromRows = Math.max(slot.spec.group.min, Array.max(indices, Order.Number) + 1)
+  const fromRows = Math.max(slot.spec.min, Array.max(indices, Order.Number) + 1)
   return Predicate.isNumber(explicit) && Number.isFinite(explicit) ? Math.max(fromRows, Math.trunc(explicit)) : fromRows
+}
+
+// The inputs `slot` expands into for this node. An Autogrow's copies count
+// only when the workflow sets them or ComfyUI requires them, so a template
+// offers the copies the workflow uses rather than all a hundred it could.
+const expandedOf = (
+  slot: NodeSpec.InputSlot,
+  inputs: Readonly<Record<string, unknown>>
+): ReadonlyArray<NodeSpec.InputSlot> => {
+  const expanded = NodeSpec.optionInputs(slot, dynamicValueOf(slot, inputs))
+  return NodeSpec.InputSpec.guards.Autogrow(slot.spec)
+    ? Array.filter(expanded, (copy) => copy.required || Record.has(inputs, copy.name))
+    : expanded
 }
 
 // A node's input slots: its class's own, each DynamicCombo followed by the
 // inputs of the option it holds (`format`, `format.codec`, then
-// `format.codec.encoding`) and each DynamicGroup followed by its rows
-// (`loras.0.lora_name`, `loras.1.lora_name`), as ComfyUI expands them to
-// check a prompt.
+// `format.codec.encoding`), each DynamicGroup followed by its rows
+// (`loras.0.lora_name`, `loras.1.lora_name`) and each Autogrow by its copies
+// (`images.image0`), as ComfyUI expands them to check a prompt.
 const slotsOf = (
   slots: ReadonlyArray<NodeSpec.InputSlot>,
   inputs: Readonly<Record<string, unknown>>
 ): ReadonlyArray<NodeSpec.InputSlot> =>
-  Array.flatMap(slots, (slot) => [slot, ...slotsOf(NodeSpec.optionInputs(slot, dynamicValueOf(slot, inputs)), inputs)])
+  Array.flatMap(slots, (slot) => [slot, ...slotsOf(expandedOf(slot, inputs), inputs)])
 
-const isDynamicCombo = (slot: NodeSpec.InputSlot): boolean =>
-  NodeSpec.InputSpec.guards.Dynamic(slot.spec) && Predicate.isNotUndefined(slot.spec.options)
+const isDynamicCombo = (slot: NodeSpec.InputSlot): boolean => NodeSpec.InputSpec.guards.DynamicCombo(slot.spec)
 
 const parametersOf = (
   node: string,
@@ -816,7 +849,7 @@ const parametersOf = (
       // does an input the editor works another out from, which would go stale.
       if (
         !NodeSpec.takesValue(slot.spec) ||
-        NodeSpec.InputSpec.guards.Dynamic(slot.spec) ||
+        isDynamicCombo(slot) ||
         Array.isArray(value) ||
         Option.isSome(EditorInputs.workedOutFrom(apiNode.class_type, slot.name))
       ) {

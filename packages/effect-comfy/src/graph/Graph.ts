@@ -10,9 +10,13 @@
  *   `*` takes any), and a node with one output can be passed as that output;
  * - a value input takes its type (`number`, `string`, `boolean`, or one of a
  *   fixed choice list) or an output of that type;
- * - a DynamicCombo takes one of its options' keys; the inputs an option adds,
- *   like those of the other dynamic inputs, are given by dotted name and not
- *   checked;
+ * - ComfyUI's V3 dynamic inputs take what they expand into, checked the same
+ *   way: an Autogrow (`autogrow`) a list of what its template takes, a
+ *   DynamicCombo (`dynamicCombo`) one of its options with the inputs that
+ *   option adds, and a DynamicGroup (`dynamicGroup`) a list of rows of its
+ *   fields. `build` writes them under the dotted names ComfyUI reads
+ *   (`images.image0`, `format.bit_depth`, `loras.0.strength`). Only another
+ *   kind of dynamic input (`dynamic`) is given by dotted name, unchecked;
  * - inputs without a default must be given.
  *
  * Ranges and server files (models, images) are not in the types: they change
@@ -30,7 +34,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Predicate, Record, Result } from "effect"
+import { Array, Match, Option, Predicate, Record, Result } from "effect"
 import type { Choice, Upload } from "../workflow/NodeSpec.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 
@@ -125,34 +129,108 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
 }
 
 /**
- * A V3 dynamic input, such as `COMFY_AUTOGROW_V3`: it expands into dotted
- * inputs (`values.value0`), which are given directly and not checked, and
- * takes no value of its own.
+ * A V3 dynamic input of a kind `build` cannot check, such as
+ * `COMFY_DYNAMICSLOT_V3`, made by `dynamic`: it expands into dotted inputs,
+ * which are given directly and not checked, and takes no value of its own.
  *
  * @since 0.0.0
  * @category models
  */
 export interface Dynamic extends Input<never, true> {
-  readonly dynamic: true
+  readonly dynamic: "Dynamic"
 }
 
 /**
- * A V3 DynamicCombo (`COMFY_DYNAMICCOMBO_V3`), made by `dynamicCombo`: it
- * takes the key of one of its `options`, and the inputs that option adds
- * follow as dotted names under it (`format.bit_depth`), given directly and
- * not checked. The keys keep their literal types, as a combo's choices do.
- * It takes no output: ComfyUI matches a link against no key, so it would
- * select no option.
+ * How an Autogrow names the inputs it grows: from a list of names, or as a
+ * `prefix` numbered from 0 to below `max` (`image0`, `image1`, ...).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export type AutogrowNames = ReadonlyArray<string> | { readonly prefix: string; readonly max: number }
+
+// What an Autogrow takes: a list of values for its inputs in order, and, when
+// they are named from a list, as many as it names, or the values by name.
+type AutogrowValue<T extends Input, N extends AutogrowNames> =
+  N extends ReadonlyArray<string>
+    ? { readonly [K in keyof N]?: TakesOf<T> | undefined } | { readonly [K in N[number]]?: TakesOf<T> | undefined }
+    : ReadonlyArray<TakesOf<T> | undefined>
+
+/**
+ * A V3 Autogrow (`COMFY_AUTOGROW_V3`), made by `autogrow`: as many copies of
+ * its `template` input as the node is given, named by `names` under it
+ * (`images.image0`, `images.image1`). The first `min` are required when the
+ * template is.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface Autogrow<
+  T extends Input = Input,
+  N extends AutogrowNames = AutogrowNames,
+  Omittable extends boolean = boolean
+> extends Input<AutogrowValue<T, N>, Omittable> {
+  readonly type: "COMFY_AUTOGROW_V3"
+  readonly dynamic: "Autogrow"
+  readonly template: T
+  readonly names: N
+  readonly min: number
+}
+
+/**
+ * The options of a DynamicCombo: the inputs each one adds, by its key.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export type Branches = Readonly<Record<string, Inputs>>
+
+// What a DynamicCombo takes: one option, with the inputs it adds, as an
+// object of that one key; or the key alone when the option needs no input.
+type ComboValue<O extends Branches> = {
+  readonly [K in keyof O & string]:
+    | (object extends Values<O[K]> ? K : never)
+    | ({ readonly [Key in K]: Values<O[K]> } & { readonly [Key in Exclude<keyof O & string, K>]?: never })
+}[keyof O & string]
+
+/**
+ * A V3 DynamicCombo (`COMFY_DYNAMICCOMBO_V3`), made by `dynamicCombo`: one of
+ * its options, by key, and the inputs that option adds (its `branches`),
+ * which follow as dotted names under it (`format.bit_depth`). The keys keep
+ * their literal types in `options`, as a combo's choices do. It takes no
+ * output: ComfyUI matches a link against no key, so it would select no
+ * option.
  *
  * @since 0.0.2
  * @category models
  */
-export interface DynamicCombo<
-  out C extends ReadonlyArray<string> = ReadonlyArray<string>,
-  out Omittable extends boolean = boolean
-> extends Input<C[number], Omittable> {
-  readonly dynamic: true
-  readonly options: C
+export interface DynamicCombo<O extends Branches = Branches, Omittable extends boolean = boolean> extends Input<
+  ComboValue<O>,
+  Omittable
+> {
+  readonly type: "COMFY_DYNAMICCOMBO_V3"
+  readonly dynamic: "DynamicCombo"
+  readonly options: ReadonlyArray<keyof O & string>
+  readonly branches: O
+}
+
+/**
+ * A V3 DynamicGroup (`COMFY_DYNAMICGROUP_V3`), made by `dynamicGroup`: rows of
+ * the same `fields`, from `min` to `max` of them, which follow as dotted names
+ * under it and the row's index (`loras.0.strength`).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface DynamicGroup<F extends Inputs = Inputs, Omittable extends boolean = boolean> extends Input<
+  ReadonlyArray<Values<F>>,
+  Omittable
+> {
+  readonly type: "COMFY_DYNAMICGROUP_V3"
+  readonly dynamic: "DynamicGroup"
+  readonly fields: F
+  readonly min: number
+  readonly max: number
 }
 
 /**
@@ -349,61 +427,192 @@ export const file = (options?: { readonly upload?: Upload | undefined }): Input<
 })
 
 /**
- * A V3 dynamic input of `type` that takes no value of its own, only dotted
- * names under it. A DynamicCombo, which takes an option, is `dynamicCombo`.
+ * A V3 dynamic input of `type` that `build` cannot check, such as
+ * `COMFY_DYNAMICSLOT_V3`: it takes no value of its own, only dotted names
+ * under it. An Autogrow, a DynamicCombo and a DynamicGroup have their own
+ * constructors, whose inputs are checked.
  *
- * **Example** (Giving a growing input as dotted names)
+ * **Example** (Giving a dynamic input as dotted names)
  *
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
  *
- * const Join = Graph.node("JoinStrings", {
- *   inputs: { values: Graph.dynamic("COMFY_AUTOGROW_V3") },
- *   outputs: [["STRING", "STRING"]]
+ * const Switch = Graph.node("CustomSwitch", {
+ *   inputs: { slot: Graph.dynamic("COMFY_DYNAMICSLOT_V3") },
+ *   outputs: [["output", "*"]]
  * })
  * const workflow = Graph.build((graph) => {
- *   graph.add(Join, { "values.value0": "a cat", "values.value1": "in a hat" })
+ *   graph.add(Switch, { "slot.extra": 2 })
  * })
  *
- * workflow["1"]?.inputs // => { "values.value0": "a cat", "values.value1": "in a hat" }
+ * workflow["1"]?.inputs // => { "slot.extra": 2 }
  * ```
  *
  * @since 0.0.0
  * @category inputs
  */
-export const dynamic = (type: string): Dynamic => ({ type, required: false, dynamic: true })
+export const dynamic = (type: string): Dynamic => ({ type, required: false, dynamic: "Dynamic" })
+
+// Whether an input with a minimum of `M` can be left out: when the minimum is
+// 0, or not given, which ComfyUI reads as 0.
+type FromZero<M> = [M] extends [0] ? true : false
 
 /**
- * A V3 DynamicCombo: one of the keys of its options, each of which adds
- * inputs of its own, given as dotted names under it. It has no default,
- * though the editor starts at the first key: the option decides which inputs
- * follow, so `add` asks for it unless it is `optional`.
+ * A V3 Autogrow: copies of the `template` input, as many as the node is
+ * given, named from `names` (a list, or a prefix numbered up to `max`). `add`
+ * takes a list of values for them in order and, when they are named from a
+ * list, the values by name too. A value left out, or `undefined`, sends no
+ * copy, and a copy gets no default. The first `min` copies are required when
+ * the template is; `add` takes a list of any length, and ComfyUI refuses
+ * fewer, or a list past `max`, which it reads none of.
  *
- * **Example** (Choosing a format and giving the inputs it adds)
+ * **Example** (Batching images given as a list)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const Batch = Graph.node("BatchImagesNode", {
+ *   inputs: { images: Graph.autogrow(Graph.link("IMAGE"), { names: { prefix: "image", max: 50 }, min: 2 }) },
+ *   outputs: [["IMAGE", "IMAGE"]]
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   const cat = graph.node("LoadImage", { image: "cat.png" })
+ *   const dog = graph.node("LoadImage", { image: "dog.png" })
+ *   graph.add(Batch, { images: [cat.output(0), dog.output(0)] })
+ * })
+ *
+ * workflow["3"]?.inputs // => { "images.image0": ["1", 0], "images.image1": ["2", 0] }
+ * ```
+ *
+ * **Example** (Giving the inputs of an Autogrow by name)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const StringFormat = Graph.node("StringFormat", {
+ *   inputs: {
+ *     values: Graph.autogrow(Graph.link("*"), { names: ["a", "b", "c"] }),
+ *     f_string: Graph.string({ default: "{a}" })
+ *   },
+ *   outputs: [["STRING", "STRING"]]
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   const name = graph.node("PrimitiveString", { value: "cat" })
+ *   graph.add(StringFormat, { values: { b: name.output(0) }, f_string: "a {b}" })
+ * })
+ *
+ * workflow["2"]?.inputs // => { "values.b": ["1", 0], f_string: "a {b}" }
+ * ```
+ *
+ * @since 0.0.4
+ * @category inputs
+ */
+export const autogrow = <const T extends Input, const N extends AutogrowNames, const M extends number = 0>(
+  template: T,
+  options: { readonly names: N; readonly min?: M | undefined }
+): Autogrow<T, N, T extends { readonly required: false } ? true : FromZero<M>> => ({
+  type: "COMFY_AUTOGROW_V3",
+  required: true,
+  dynamic: "Autogrow",
+  template,
+  names: options.names,
+  min: options.min ?? 0
+})
+
+/**
+ * A V3 DynamicCombo: one of its options, each of which adds inputs of its
+ * own, given by key in `branches`. `add` takes the option as an object of its
+ * one key holding the inputs it adds, which are checked as a node's are and
+ * get their defaults, or, for an option whose inputs can all be left out, as
+ * the key alone. It has no default, though the editor starts at the first
+ * key: the option decides which inputs follow, so `add` asks for it unless it
+ * is `optional`.
+ *
+ * Keys keep the order of `branches`, but for keys that read as whole numbers,
+ * which JavaScript puts first.
+ *
+ * **Example** (Choosing a format with the inputs it adds)
  *
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
  *
  * const SaveImageAdvanced = Graph.node("SaveImageAdvanced", {
- *   inputs: { images: Graph.link("IMAGE"), format: Graph.dynamicCombo(["png", "exr", "avif"]) },
+ *   inputs: {
+ *     images: Graph.link("IMAGE"),
+ *     format: Graph.dynamicCombo({
+ *       png: { compression: Graph.int({ default: 6, min: 0, max: 9 }) },
+ *       exr: { bit_depth: Graph.combo(["16-bit", "32-bit"]) }
+ *     })
+ *   },
  *   outputs: []
  * })
  * const workflow = Graph.build((graph) => {
  *   const photo = graph.node("LoadImage", { image: "cat.png" })
- *   graph.add(SaveImageAdvanced, { images: photo.output(0), format: "png", "format.bit_depth": "8-bit" })
+ *   graph.add(SaveImageAdvanced, { images: photo.output(0), format: { exr: { bit_depth: "32-bit" } } })
+ *   graph.add(SaveImageAdvanced, { images: photo.output(0), format: "png" })
  * })
  *
- * workflow["2"]?.inputs // => { images: ["1", 0], format: "png", "format.bit_depth": "8-bit" }
+ * SaveImageAdvanced.inputs.format.options // => ["png", "exr"]
+ * workflow["2"]?.inputs // => { images: ["1", 0], format: "exr", "format.bit_depth": "32-bit" }
+ * workflow["3"]?.inputs // => { images: ["1", 0], format: "png", "format.compression": 6 }
  * ```
  *
  * @since 0.0.2
  * @category inputs
  */
-export const dynamicCombo = <const C extends ReadonlyArray<string>>(options: C): DynamicCombo<C, false> => ({
+export const dynamicCombo = <const O extends Branches>(branches: O): DynamicCombo<O, false> => ({
   type: "COMFY_DYNAMICCOMBO_V3",
   required: true,
-  dynamic: true,
-  options
+  dynamic: "DynamicCombo",
+  options: Record.keys(branches),
+  branches
+})
+
+/**
+ * A V3 DynamicGroup: rows of the same `fields`, from `min` (0 unless given) to
+ * `max` (20 unless given) of them. `add` takes a list of rows, each checked
+ * as a node's inputs are, with their defaults; ComfyUI refuses fewer rows
+ * than `min` or more than `max`.
+ *
+ * **Example** (Adding two LoRAs as rows)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const LoadLoras = Graph.node("LoadLoraModel", {
+ *   inputs: {
+ *     model: Graph.link("MODEL"),
+ *     loras: Graph.dynamicGroup(
+ *       { lora_name: Graph.file(), strength: Graph.float({ default: 1 }) },
+ *       { min: 1, max: 20 }
+ *     )
+ *   },
+ *   outputs: [["MODEL", "MODEL"]]
+ * })
+ * const workflow = Graph.build((graph) => {
+ *   const model = graph.node("UNETLoader", { unet_name: "flux.safetensors", weight_dtype: "default" })
+ *   graph.add(LoadLoras, {
+ *     model: model.output(0),
+ *     loras: [{ lora_name: "detail.safetensors" }, { lora_name: "style.safetensors", strength: 0.5 }]
+ *   })
+ * })
+ *
+ * workflow["2"]?.inputs // => { model: ["1", 0], "loras.0.lora_name": "detail.safetensors", "loras.0.strength": 1, "loras.1.lora_name": "style.safetensors", "loras.1.strength": 0.5 }
+ * ```
+ *
+ * @since 0.0.4
+ * @category inputs
+ */
+export const dynamicGroup = <const F extends Inputs, const M extends number = 0>(
+  fields: F,
+  options?: { readonly min?: M | undefined; readonly max?: number | undefined }
+): DynamicGroup<F, FromZero<M>> => ({
+  type: "COMFY_DYNAMICGROUP_V3",
+  required: true,
+  dynamic: "DynamicGroup",
+  fields,
+  min: options?.min ?? 0,
+  max: options?.max ?? 20
 })
 
 /**
@@ -431,8 +640,8 @@ type Fields<I> = { [K in keyof I as Exclude<K, "required" | typeof InputType>]: 
 /**
  * What `optional` makes of an input `I`: one that can be left out, with
  * `required` false and every other field typed as `I` has it. A combo or a
- * DynamicCombo keeps its literal `options`, a dynamic input stays dynamic,
- * and any other kind of input keeps its own fields.
+ * DynamicCombo keeps its literal `options`, a dynamic input stays the kind it
+ * is, and any other kind of input keeps its own fields.
  *
  * @since 0.0.2
  * @category models
@@ -541,10 +750,10 @@ export const node = <const I extends Inputs, const O extends Outputs>(
 
 type TakesOf<X> = X extends Input<infer A> ? A : never
 
-// How `add` takes an input under its own name: not at all when it takes no
-// value of its own (a dynamic input but a DynamicCombo), optionally when it
-// can be left out, and otherwise always.
-type Given<I extends Inputs, K extends keyof I> = I[K] extends Dynamic
+// How `add` takes an input under its own name: not at all when it is a
+// dynamic input it cannot check, optionally when it can be left out, and
+// otherwise always.
+type Given<I extends Inputs, K extends keyof I> = I[K] extends { readonly dynamic: "Dynamic" }
   ? "never"
   : I[K] extends Input<unknown, true>
     ? "omittable"
@@ -552,10 +761,10 @@ type Given<I extends Inputs, K extends keyof I> = I[K] extends Dynamic
 
 /**
  * What `add` takes for a node class's inputs: each input by name, the
- * omittable ones optionally, and the inputs a dynamic input `values` expands
- * into as any number of `values.<name>` keys. A DynamicCombo `format` takes
- * both: its option as `format`, and the inputs that option adds as
- * `format.<name>`.
+ * omittable ones optionally. An Autogrow, a DynamicCombo or a DynamicGroup
+ * takes what it expands into under its own name (see `autogrow`,
+ * `dynamicCombo`, `dynamicGroup`); the inputs another dynamic input `slot`
+ * expands into are given as any number of `slot.<name>` keys.
  *
  * @since 0.0.0
  * @category models
@@ -565,19 +774,42 @@ export type Values<I extends Inputs> = {
 } & {
   readonly [K in keyof I as Given<I, K> extends "omittable" ? K : never]?: TakesOf<I[K]> | undefined
 } & {
-  readonly [K in keyof I as I[K] extends { readonly dynamic: true } ? `${K & string}.${string}` : never]?: unknown
+  readonly [K in keyof I as Given<I, K> extends "never" ? `${K & string}.${string}` : never]?: unknown
 }
 
 type OutputOf<T extends string> = T extends "*" ? Output<never> : Output<T>
 
 /**
+ * @since 0.0.4
+ * @category type ids
+ */
+export const NodeTypeId: unique symbol = Symbol.for("effect-comfy/Graph/Node")
+
+/**
+ * @since 0.0.4
+ * @category type ids
+ */
+export type NodeTypeId = typeof NodeTypeId
+
+/**
+ * A node in the workflow being built, which `nodeId` reads the id of.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface Added {
+  readonly [NodeTypeId]: { readonly id: string }
+}
+
+/**
  * A node added to the workflow: one `Output` per output name, and the output
- * itself when the class has exactly one.
+ * itself when the class has exactly one. `nodeId` reads its id, even when it
+ * has no output.
  *
  * @since 0.0.0
  * @category models
  */
-export type Handle<O extends Outputs> = {
+export type Handle<O extends Outputs> = Added & {
   readonly [E in O[number] as E[0]]: OutputOf<E[1]>
 } & (O extends readonly [readonly [string, infer T extends string]] ? OutputOf<T> : unknown)
 
@@ -588,9 +820,33 @@ export type Handle<O extends Outputs> = {
  * @since 0.0.0
  * @category models
  */
-export interface Untyped {
+export interface Untyped extends Added {
   readonly output: (slot: number) => Output<never>
 }
+
+/**
+ * The id of a node in the workflow being built, from what `add` or `node`
+ * returned for it or from one of its outputs: the key the node has in the
+ * workflow, and in a run's outputs.
+ *
+ * **Example** (Finding which outputs of a run are the saved images)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const { result: save } = Graph.buildWith((graph) => {
+ *   const photo = graph.node("LoadImage", { image: "cat.png" })
+ *   return graph.node("SaveImage", { images: photo.output(0) })
+ * })
+ *
+ * Graph.nodeId(save) // => "2"
+ * ```
+ *
+ * @since 0.0.4
+ * @category getters
+ */
+export const nodeId = (added: Added | Output): string =>
+  Predicate.hasProperty(added, NodeTypeId) ? added[NodeTypeId].id : added[OutputTypeId].node
 
 /**
  * @since 0.0.0
@@ -629,15 +885,94 @@ const toApiValue = (value: unknown): unknown =>
       ? { __value__: value }
       : value
 
-const defaults = (inputs: Inputs): Record<string, unknown> =>
-  Record.filterMap(inputs, (input) => ("default" in input ? Result.succeed(input.default) : Result.failVoid))
+type Sent = readonly [name: string, value: unknown]
+
+type Expanding = Autogrow | DynamicCombo | DynamicGroup | Dynamic
+
+const isExpanding = (input: Input): input is Expanding => Predicate.hasProperty(input, "dynamic")
+
+// The fields of a row or of an option, or none when given something else.
+const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> => (Predicate.isObject(value) ? value : {})
+
+// The name of an Autogrow's copy at `index`: from its list, which has none
+// past its end, or its prefix numbered, which ComfyUI reads none of past
+// `max`.
+const copyName = (names: AutogrowNames, index: number): Option.Option<string> =>
+  "prefix" in names ? Option.some(`${names.prefix}${index}`) : Array.get(names, index)
+
+// What one input sends, named `name`, for `value`: a value or its default, or
+// what a dynamic input expands into.
+const sentFor = (name: string, input: Input, value: unknown): ReadonlyArray<Sent> => {
+  if (!isExpanding(input)) {
+    const given = value === undefined ? input.default : value
+    return given === undefined ? [] : [[name, toApiValue(given)]]
+  }
+  return Match.value(input).pipe(
+    Match.discriminatorsExhaustive("dynamic")({
+      Autogrow: ({ names }) =>
+        Array.isArray(value)
+          ? Array.filterMap(value, (copy, index) =>
+              copy === undefined
+                ? Result.failVoid
+                : Result.fromOption(
+                    Option.map(copyName(names, index), (copied): Sent => [`${name}.${copied}`, toApiValue(copy)]),
+                    () => undefined
+                  )
+            )
+          : Array.filterMap(Record.toEntries(fieldsOf(value)), ([copied, copy]) =>
+              copy === undefined ? Result.failVoid : Result.succeed<Sent>([`${name}.${copied}`, toApiValue(copy)])
+            ),
+      DynamicCombo: ({ branches }) => {
+        const key = Predicate.isString(value)
+          ? Option.some(value)
+          : Array.findFirst(Record.keys(fieldsOf(value)), (option) => Record.has(branches, option))
+        return Option.match(key, {
+          onNone: (): ReadonlyArray<Sent> => [],
+          onSome: (option): ReadonlyArray<Sent> => [
+            [name, option],
+            ...Option.match(Record.get(branches, option), {
+              onNone: () => [],
+              onSome: (branch) =>
+                sentAll(
+                  `${name}.`,
+                  branch,
+                  Predicate.isString(value) ? {} : fieldsOf(Option.getOrUndefined(Record.get(fieldsOf(value), option)))
+                )
+            })
+          ]
+        })
+      },
+      DynamicGroup: ({ fields }) =>
+        Array.isArray(value)
+          ? Array.flatMap(value, (row, index) => sentAll(`${name}.${index}.`, fields, fieldsOf(row)))
+          : [],
+      Dynamic: () => []
+    })
+  )
+}
+
+// What a node sends for `values` given to `inputs`, each named under
+// `prefix`: its inputs in the class's order, each at its value or default or
+// expanded, then any other name given, as it is.
+const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string, unknown>>): ReadonlyArray<Sent> => [
+  ...Array.flatMap(Record.toEntries(inputs), ([name, input]) =>
+    sentFor(`${prefix}${name}`, input, Option.getOrUndefined(Record.get(values, name)))
+  ),
+  ...Array.filterMap(Record.toEntries(values), ([name, value]) =>
+    Record.has(inputs, name) || value === undefined
+      ? Result.failVoid
+      : Result.succeed<Sent>([`${prefix}${name}`, toApiValue(value)])
+  )
+]
 
 /**
  * Builds an API-format workflow. Nodes get the ids `"1"`, `"2"`, ... in the
  * order they are added. An input left out, or given as `undefined`, gets its
  * default when it has one, as the editor sends its widget's value. A list
  * value is sent as `{ "__value__": [...] }`, as the editor sends one, since
- * ComfyUI reads a bare list as a link.
+ * ComfyUI reads a bare list as a link. A node's inputs are sent in its
+ * class's order, each dynamic one expanded into the dotted names ComfyUI
+ * reads.
  *
  * Outputs belong to the workflow they were added to; one passed to another
  * `build` links to whatever node has its id there.
@@ -672,35 +1007,61 @@ const defaults = (inputs: Inputs): Record<string, unknown> =>
  * @since 0.0.0
  * @category constructors
  */
-export const build = (define: (graph: Builder) => void): Record<string, ApiNode> => {
+export const build = (define: (graph: Builder) => void): Record<string, ApiNode> => buildWith(define).workflow
+
+/**
+ * Builds an API-format workflow as `build` does, and keeps what `define`
+ * returns: the handles of the nodes a caller reads afterwards, such as the
+ * output nodes whose results it wants (`nodeId`).
+ *
+ * **Example** (Building a workflow and keeping its output node)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const { workflow, result } = Graph.buildWith((graph) => {
+ *   const photo = graph.node("LoadImage", { image: "cat.png" })
+ *   const invert = graph.node("ImageInvert", { image: photo.output(0) })
+ *   return { save: graph.node("SaveImage", { images: invert.output(0) }) }
+ * })
+ *
+ * Object.keys(workflow) // => ["1", "2", "3"]
+ * Graph.nodeId(result.save) // => "3"
+ * ```
+ *
+ * @since 0.0.4
+ * @category constructors
+ */
+export const buildWith = <A>(
+  define: (graph: Builder) => A
+): { readonly workflow: Record<string, ApiNode>; readonly result: A } => {
   // Added to in place: a copy per node would make a large workflow quadratic.
   const nodes: Array<readonly [string, ApiNode]> = []
-  const append = (classType: string, inputs: Readonly<Record<string, unknown>>, title: string): string => {
+  const append = (classType: string, inputs: ReadonlyArray<Sent>, title: string): string => {
     const id = `${nodes.length + 1}`
-    const given = Record.map(
-      Record.filter(inputs, (value) => Predicate.isNotUndefined(value)),
-      (value) => toApiValue(value)
-    )
-    nodes.push([id, { class_type: classType, inputs: given, _meta: { title } }])
+    nodes.push([id, { class_type: classType, inputs: Record.fromEntries(inputs), _meta: { title } }])
     return id
   }
-  define({
+  const result = define({
     add: <I extends Inputs, O extends Outputs>(nodeClass: Node<I, O>, inputs: Values<I>, options?: AddOptions) => {
       const values: Readonly<Record<string, unknown>> = inputs
-      const id = append(
-        nodeClass.classType,
-        { ...defaults(nodeClass.inputs), ...Record.filter(values, (value) => Predicate.isNotUndefined(value)) },
-        options?.title ?? nodeClass.title
-      )
+      const id = append(nodeClass.classType, sentAll("", nodeClass.inputs, values), options?.title ?? nodeClass.title)
       const named = Record.fromEntries(Array.map(nodeClass.outputs, ([name], slot) => [name, outputAt(id, slot)]))
-      const handle = nodeClass.outputs.length === 1 ? { ...named, ...outputAt(id, 0) } : named
+      const added = { ...named, [NodeTypeId]: { id } }
+      const handle = nodeClass.outputs.length === 1 ? { ...added, ...outputAt(id, 0) } : added
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
       return handle as Handle<O>
     },
     node: (classType, inputs, options) => {
-      const id = append(classType, inputs, options?.title ?? classType)
-      return { output: (slot) => outputAt(id, slot) }
+      const id = append(
+        classType,
+        Array.filterMap(Record.toEntries(inputs), ([name, value]) =>
+          value === undefined ? Result.failVoid : Result.succeed<Sent>([name, toApiValue(value)])
+        ),
+        options?.title ?? classType
+      )
+      return { [NodeTypeId]: { id }, output: (slot) => outputAt(id, slot) }
     }
   })
-  return Record.fromEntries(nodes)
+  return { workflow: Record.fromEntries(nodes), result }
 }

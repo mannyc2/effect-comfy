@@ -112,7 +112,8 @@ describe("NodeCodegen", () => {
       )
       assert.include(
         declarationOf(source, "KSampler"),
-        "seed: Graph.int({ default: 0, min: 0, max: 18446744073709551616, control: true })"
+        // ComfyUI's 2^64 - 1, which JSON gives as 2^64, read as the nearest number within it.
+        "seed: Graph.int({ default: 0, min: 0, max: 18446744073709549568, control: true })"
       )
       assert.include(declarationOf(source, "CheckpointLoaderSimple"), "ckpt_name: Graph.file()")
       assert.include(declarationOf(source, "LoadImage"), 'image: Graph.file({ upload: "image" })')
@@ -188,10 +189,15 @@ describe("NodeCodegen", () => {
           choice("mode", ["pro mode / 5s duration / kling-v2-5-turbo"]),
           // A server's models, in folders as it lists them.
           choice("checkpoint", ["SD1.5/model.safetensors", "sdxl.safetensors"]),
-          choice("windows", ["SD1.5\\model.ckpt"])
+          choice("windows", ["SD1.5\\model.ckpt"]),
+          // Versions are no files, nor is a one-letter "extension"; a two-letter one is (`.pt`).
+          choice("version", ["SD1.x", "SD2.x", "v1.5", "2.0"]),
+          choice("weights", ["None", "embedding.pt"])
         ]
       })
     })
+    assert.include(source, 'version: Graph.combo(["SD1.x", "SD2.x", "v1.5", "2.0"], { default: "SD1.x" }),')
+    assert.include(source, "weights: Graph.file()")
     assert.include(source, 'type: Graph.combo(["auto", "hed/pidi/scribble/ted"], { default: "auto" }),')
     assert.include(source, 'method: Graph.combo(["offset", "uxo/uno"], { default: "offset" }),')
     assert.include(
@@ -199,10 +205,10 @@ describe("NodeCodegen", () => {
       'mode: Graph.combo(["pro mode / 5s duration / kling-v2-5-turbo"], { default: "pro mode / 5s duration / kling-v2-5-turbo" }),'
     )
     assert.include(source, "checkpoint: Graph.file(),")
-    assert.include(source, "windows: Graph.file()\n")
+    assert.include(source, "windows: Graph.file(),\n")
   })
 
-  it("writes a DynamicCombo by its keys, in optional when it can be left out", () => {
+  it("writes a DynamicCombo with each option's inputs, in optional when it can be left out", () => {
     // As ComfyUI 0.46.4 lists SaveImageAdvanced's format, with its options' inputs cut short.
     const { source } = NodeCodegen.generate({
       Save: NodeSpec.fromDefinition("Save", {
@@ -211,11 +217,30 @@ describe("NodeCodegen", () => {
           required: {
             format: [
               "COMFY_DYNAMICCOMBO_V3",
-              { options: [{ key: "png", inputs: { required: { bit_depth: [["8-bit", "16-bit"]] } } }, { key: "exr" }] }
-            ],
-            images: [
-              "COMFY_AUTOGROW_V3",
-              { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image" } }
+              {
+                options: [
+                  {
+                    key: "png",
+                    inputs: { required: { bit_depth: ["COMBO", { default: "8-bit", options: ["8-bit", "16-bit"] }] } }
+                  },
+                  {
+                    key: "avif",
+                    inputs: {
+                      required: {
+                        save_mode: [
+                          "COMFY_DYNAMICCOMBO_V3",
+                          {
+                            options: [
+                              { key: "still images", inputs: { required: {} } },
+                              { key: "animated", inputs: { required: { fps: ["FLOAT", { default: 6.0, min: 0.01 }] } } }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
             ]
           },
           optional: { sign_mode: ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "solid" }, { key: "hollow" }] }] }
@@ -223,9 +248,114 @@ describe("NodeCodegen", () => {
         output: []
       })
     })
-    assert.include(source, 'format: Graph.dynamicCombo(["png", "exr"]),')
-    assert.include(source, 'images: Graph.dynamic("COMFY_AUTOGROW_V3"),')
-    assert.include(source, 'sign_mode: Graph.optional(Graph.dynamicCombo(["solid", "hollow"]))\n')
+    assert.include(
+      source,
+      `    format: Graph.dynamicCombo({
+      png: {
+        bit_depth: Graph.combo(["8-bit", "16-bit"], { default: "8-bit" })
+      },
+      avif: {
+        save_mode: Graph.dynamicCombo({
+          "still images": {},
+          animated: {
+            fps: Graph.float({ default: 6, min: 0.01 })
+          }
+        })
+      }
+    }),`
+    )
+    assert.include(
+      source,
+      `    sign_mode: Graph.optional(Graph.dynamicCombo({
+      solid: {},
+      hollow: {}
+    }))`
+    )
+  })
+
+  it("writes an Autogrow with its template, names and minimum, and a DynamicGroup with its fields and rows", () => {
+    // BatchImagesNode's images, ReferenceMultiLatent's images and LoadLoraModel's
+    // loras, as ComfyUI 0.46.4 lists them (a tooltip added), and a list of
+    // named widgets, which ComfyUI makes sockets.
+    const { source } = NodeCodegen.generate({
+      Grow: NodeSpec.fromDefinition("Grow", {
+        name: "Grow",
+        input: {
+          required: {
+            images: [
+              "COMFY_AUTOGROW_V3",
+              { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image", min: 2, max: 50 } }
+            ],
+            values: [
+              "COMFY_AUTOGROW_V3",
+              {
+                template: {
+                  input: { required: { value: ["FLOAT", { default: 0.0, forceInput: true }] } },
+                  names: ["a", "b"],
+                  min: 0
+                }
+              }
+            ],
+            loras: [
+              "COMFY_DYNAMICGROUP_V3",
+              {
+                template: {
+                  required: {
+                    lora_name: ["COMBO", { options: [] }],
+                    strength: ["FLOAT", { default: 1.0, min: -100.0, max: 100.0, tooltip: "How strongly" }]
+                  }
+                },
+                min: 1,
+                max: 20,
+                group_name: "LoRA"
+              }
+            ]
+          },
+          optional: {
+            references: [
+              "COMFY_AUTOGROW_V3",
+              {
+                template: {
+                  input: { required: {}, optional: { image: ["IMAGE", {}] } },
+                  prefix: "image_",
+                  min: 1,
+                  max: 4
+                }
+              }
+            ],
+            // ComfyUI takes a group's rows by its minimum, optional or not.
+            extra: ["COMFY_DYNAMICGROUP_V3", { template: { required: { x: ["INT", { default: 0 }] } } }],
+            // One this module cannot read, without a minimum.
+            odd: ["COMFY_AUTOGROW_V3", { template: { input: { required: { image: ["IMAGE", {}] } }, prefix: "image" } }]
+          }
+        },
+        output: []
+      })
+    })
+    assert.include(
+      source,
+      'images: Graph.autogrow(Graph.link("IMAGE"), { names: { prefix: "image", max: 50 }, min: 2 }),'
+    )
+    assert.include(source, 'values: Graph.autogrow(Graph.float(), { names: ["a", "b"], min: 0 }),')
+    assert.include(
+      source,
+      `    loras: Graph.dynamicGroup({
+      lora_name: Graph.file(),
+      /** How strongly */
+      strength: Graph.float({ default: 1, min: -100, max: 100 })
+    }, { min: 1, max: 20 }),`
+    )
+    assert.include(
+      source,
+      'references: Graph.autogrow(Graph.optional(Graph.link("IMAGE")), { names: { prefix: "image_", max: 4 }, min: 1 }),'
+    )
+    assert.include(
+      source,
+      `    extra: Graph.dynamicGroup({
+      x: Graph.int({ default: 0 })
+    }, { min: 0, max: 20 }),`
+    )
+    assert.include(source, 'odd: Graph.dynamic("COMFY_AUTOGROW_V3")\n')
   })
 
   it("writes an input that is both required and optional once, as the required one", () => {

@@ -149,24 +149,24 @@ export const DynamicOption = Schema.Struct({
 export type DynamicOption = typeof DynamicOption.Type
 
 /**
- * The rows of a DynamicGroup input: each row has an input for each of the
- * template's fields, as ComfyUI defines them (raw), and the group holds at
- * least `min` rows. `optionInputs` reads them.
+ * How an Autogrow input names the inputs it grows, as its template declares
+ * them: `Prefix` names them `<prefix>0` up to `<prefix><max - 1>`
+ * (`image0`, `image1`), and `Names` takes them from a list (`image_1`,
+ * `image_2`, or `a`, `b`). Read the names with `autogrowNames`.
  *
- * @since 0.0.2
+ * @since 0.0.4
  * @category models
  */
-export const DynamicGroup = Schema.Struct({
-  min: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  required: Schema.Record(Schema.String, Schema.Unknown),
-  optional: Schema.Record(Schema.String, Schema.Unknown)
+export const AutogrowNames = Schema.TaggedUnion({
+  Prefix: { prefix: Schema.String, max: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) },
+  Names: { names: Schema.Array(Schema.String) }
 })
 
 /**
- * @since 0.0.2
+ * @since 0.0.4
  * @category models
  */
-export type DynamicGroup = typeof DynamicGroup.Type
+export type AutogrowNames = typeof AutogrowNames.Type
 
 /**
  * What one input takes.
@@ -182,15 +182,23 @@ export type DynamicGroup = typeof DynamicGroup.Type
  *   editor rewrites the text when it queues it: it picks one of each `{a|b}`
  *   and drops comments. A `Combo` with `multiselect` (a MultiCombo) takes a
  *   list of its choices.
- * - `Dynamic`: a V3 input that expands into several dotted inputs, such as
- *   `group.field`. A DynamicCombo (`COMFY_DYNAMICCOMBO_V3`) has `options`:
- *   it takes one of their keys, and the inputs of the option it holds
- *   follow it, named under it (`format.codec`, see `optionInputs`). A
- *   DynamicGroup (`COMFY_DYNAMICGROUP_V3`) has `group`: rows of the same
- *   fields follow it, named under it and the row's index
- *   (`loras.0.strength`); the editor saves how many, which it never sends.
- *   The dynamic types but a DynamicCombo take no value of their own.
+ * - `DynamicCombo` (`COMFY_DYNAMICCOMBO_V3`): one of its `options`' keys.
+ *   The inputs of the option it holds follow it, named under it
+ *   (`format.codec`, see `optionInputs`).
+ * - `DynamicGroup` (`COMFY_DYNAMICGROUP_V3`): rows of the same fields, its
+ *   `required` and `optional` inputs (raw, as ComfyUI defines them), named
+ *   under it and the row's index (`loras.0.strength`). ComfyUI takes from
+ *   `min` to `max` rows; the editor saves how many, which it never sends.
+ * - `Autogrow` (`COMFY_AUTOGROW_V3`): copies of one `template` input (raw,
+ *   as ComfyUI defines it), named under it by `names` (`images.image0`,
+ *   `values.a`). The first `min` are required when the template is
+ *   `required`; the rest can be left out.
+ * - `Dynamic`: another V3 input that expands into dotted inputs, such as
+ *   `COMFY_DYNAMICSLOT_V3`, or one of the kinds above whose spec this module
+ *   cannot read.
  * - `Opaque`: a spec this module cannot read. It takes no value.
+ *
+ * Of the dynamic kinds, only a DynamicCombo takes a value of its own.
  *
  * Input types that are not one of the value types are links: ComfyUI cannot
  * tell a custom widget type from a custom link type, and neither can we. The
@@ -221,11 +229,20 @@ export const InputSpec = Schema.TaggedUnion({
     control: Schema.Boolean,
     multiselect: Schema.optional(Schema.Boolean)
   },
-  Dynamic: {
-    type: Schema.String,
-    options: Schema.optional(Schema.Array(DynamicOption)),
-    group: Schema.optional(DynamicGroup)
+  DynamicCombo: { options: Schema.Array(DynamicOption) },
+  DynamicGroup: {
+    min: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    max: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+    required: Schema.Record(Schema.String, Schema.Unknown),
+    optional: Schema.Record(Schema.String, Schema.Unknown)
   },
+  Autogrow: {
+    names: AutogrowNames,
+    min: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    template: Schema.Unknown,
+    required: Schema.Boolean
+  },
+  Dynamic: { type: Schema.String },
   Opaque: { type: Schema.String }
 })
 
@@ -369,8 +386,8 @@ const decodeRawDynamicCombo = Schema.decodeUnknownOption(
   )
 )
 
-// `["COMFY_DYNAMICGROUP_V3", { template: { required, optional }, min }]`; the
-// editor holds no rows below `min`, 0 when left out.
+// `["COMFY_DYNAMICGROUP_V3", { template: { required, optional }, min, max }]`;
+// ComfyUI takes from `min` (0 when left out) to `max` (20 when left out) rows.
 const decodeRawDynamicGroup = Schema.decodeUnknownOption(
   Schema.TupleWithRest(
     Schema.Tuple([
@@ -378,12 +395,55 @@ const decodeRawDynamicGroup = Schema.decodeUnknownOption(
       Schema.Struct({
         template: Schema.Struct({ required: RawGroup, optional: RawGroup }),
         min: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+        max: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
         tooltip: NullAsMissing(Schema.String)
       })
     ]),
     [Schema.Unknown]
   )
 )
+
+// ComfyUI's `_DynamicGroup._MaxRows`: the most rows a group takes when its
+// spec names no `max`.
+const maxGroupRows = 20
+
+// `["COMFY_AUTOGROW_V3", { template: { input: { required | optional: { name:
+// spec } }, min, prefix, max | names } }]`, as `Autogrow._AutogrowTemplate`
+// writes it. ComfyUI reads `names` when the template has them, and `prefix`
+// otherwise.
+const decodeRawAutogrow = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Literal("COMFY_AUTOGROW_V3"),
+      Schema.Struct({
+        template: Schema.Struct({
+          input: Schema.Record(Schema.String, Schema.Unknown),
+          min: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+          names: NullAsMissing(Schema.Array(Schema.String)),
+          prefix: NullAsMissing(Schema.String),
+          max: NullAsMissing(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)))
+        }),
+        tooltip: NullAsMissing(Schema.String)
+      })
+    ]),
+    [Schema.Unknown]
+  )
+)
+
+const decodeRawGroup = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+
+// The input an Autogrow copies, and whether its copies can be required: the
+// first input of the first group of the template that has one, as ComfyUI's
+// `Autogrow._expand_schema_for_dynamic` takes it. Only one in `required` makes
+// the first `min` copies required.
+const autogrowTemplate = (
+  input: Readonly<Record<string, unknown>>
+): Option.Option<{ readonly template: unknown; readonly required: boolean }> =>
+  Array.findFirst(Record.toEntries(input), ([group, inputs]) =>
+    Option.flatMap(decodeRawGroup(inputs), (named) =>
+      Option.map(Array.head(Record.values(named)), (template) => ({ template, required: group === "required" }))
+    )
+  )
 
 const decodeHeadType = Schema.decodeUnknownOption(Schema.TupleWithRest(Schema.Tuple([Schema.String]), [Schema.Unknown]))
 
@@ -445,10 +505,28 @@ const uploadOf = (options: RawOptions): Upload | undefined =>
 // The types whose value ComfyUI checks, and the editor's widgets for them.
 const valueTypes: ReadonlyArray<string> = ["INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"]
 
+// The number next to `bound` toward zero: the next one JavaScript holds.
+const towardZero = (bound: number): number => {
+  const view = new DataView(new ArrayBuffer(8))
+  view.setFloat64(0, bound)
+  view.setBigUint64(0, view.getBigUint64(0) - 1n)
+  return view.getFloat64(0)
+}
+
+// A bound past 2^53 reads from JSON as the nearest number JavaScript holds,
+// which can lie past the bound ComfyUI checks: its largest seed, 2^64 - 1,
+// reads as 2^64. Such a bound is read as the number next to it toward zero
+// (2^64 - 2048), which lies within ComfyUI's, so a value checked against it
+// passes ComfyUI's check too.
+const within = (bound: number | undefined, side: "min" | "max"): number | undefined =>
+  bound !== undefined && (side === "max" ? bound > Number.MAX_SAFE_INTEGER : bound < Number.MIN_SAFE_INTEGER)
+    ? towardZero(bound)
+    : bound
+
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   const bounds = {
-    min: options.min,
-    max: options.max,
+    min: within(options.min, "min"),
+    max: within(options.max, "max"),
     step: options.step
   }
   // An input of several types, such as `FLOAT,INT`, takes the value of the
@@ -543,13 +621,15 @@ export const inputSlot = (name: string, raw: unknown, required: boolean): InputS
     onNone: () => plainInputSlot(name, raw, required)
   })
 
-// A DynamicCombo with its options, or a DynamicGroup with its fields.
-const dynamicSpec = (raw: unknown): Option.Option<{ readonly spec: InputSpec; readonly tooltip: string | undefined }> =>
-  Option.orElse(
-    Option.map(decodeRawDynamicCombo(raw), ([type, { options, tooltip }]) => ({
+type Read = { readonly spec: InputSpec; readonly tooltip: string | undefined }
+
+// A DynamicCombo with its options, a DynamicGroup with its fields, or an
+// Autogrow with its template.
+const dynamicSpec = (raw: unknown): Option.Option<Read> =>
+  Option.firstSomeOf<Read>([
+    Option.map(decodeRawDynamicCombo(raw), ([, { options, tooltip }]) => ({
       tooltip,
-      spec: InputSpec.cases.Dynamic.make({
-        type,
+      spec: InputSpec.cases.DynamicCombo.make({
         options: Array.map(options, (option) => ({
           key: option.key,
           required: option.inputs?.required ?? {},
@@ -557,19 +637,67 @@ const dynamicSpec = (raw: unknown): Option.Option<{ readonly spec: InputSpec; re
         }))
       })
     })),
-    () =>
-      Option.map(decodeRawDynamicGroup(raw), ([type, { min, template, tooltip }]) => ({
-        tooltip,
-        spec: InputSpec.cases.Dynamic.make({
-          type,
-          group: { min: min ?? 0, required: template.required ?? {}, optional: template.optional ?? {} }
-        })
-      }))
-  )
+    Option.map(decodeRawDynamicGroup(raw), ([, { max, min, template, tooltip }]) => ({
+      tooltip,
+      spec: InputSpec.cases.DynamicGroup.make({
+        min: min ?? 0,
+        max: max ?? maxGroupRows,
+        required: template.required ?? {},
+        optional: template.optional ?? {}
+      })
+    })),
+    Option.flatMap(decodeRawAutogrow(raw), ([, { template, tooltip }]) =>
+      Option.flatMap(autogrowTemplate(template.input), ({ required, template: input }) =>
+        Option.map(autogrowNamesOf(template), (names) => ({
+          tooltip,
+          spec: InputSpec.cases.Autogrow.make({ names, min: template.min, template: input, required })
+        }))
+      )
+    )
+  ])
+
+// How an Autogrow names its inputs: by `names` when the template lists them,
+// else by `prefix` up to `max`, as ComfyUI reads them; none without either.
+const autogrowNamesOf = (template: {
+  readonly names?: ReadonlyArray<string> | undefined
+  readonly prefix?: string | undefined
+  readonly max?: number | undefined
+}): Option.Option<AutogrowNames> =>
+  template.names !== undefined
+    ? Option.some(AutogrowNames.cases.Names.make({ names: template.names }))
+    : template.prefix !== undefined && template.max !== undefined
+      ? Option.some(AutogrowNames.cases.Prefix.make({ prefix: template.prefix, max: template.max }))
+      : Option.none()
+
+/**
+ * The names of the inputs an Autogrow grows, in order: `<prefix>0` up to
+ * `<prefix><max - 1>`, or its list of names. Each is given under the
+ * Autogrow's own name (`images.image0`).
+ *
+ * **Example** (Naming the inputs of both kinds of Autogrow)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * NodeSpec.autogrowNames(NodeSpec.AutogrowNames.cases.Prefix.make({ prefix: "image", max: 3 })) // => ["image0", "image1", "image2"]
+ * NodeSpec.autogrowNames(NodeSpec.AutogrowNames.cases.Names.make({ names: ["a", "b"] })) // => ["a", "b"]
+ * ```
+ *
+ * @since 0.0.4
+ * @category decoding
+ */
+export const autogrowNames = (names: AutogrowNames): ReadonlyArray<string> =>
+  AutogrowNames.match(names, {
+    Prefix: ({ max, prefix }) => Array.makeBy(max, (index) => `${prefix}${index}`),
+    Names: ({ names: listed }) => listed
+  })
 
 // The inputs of `fields`, each named under `prefix`: the required ones, then
 // the optional ones.
-const fieldInputs = (prefix: string, fields: DynamicOption | DynamicGroup): ReadonlyArray<InputSlot> => [
+const fieldInputs = (
+  prefix: string,
+  fields: { readonly required: Readonly<Record<string, unknown>>; readonly optional: Readonly<Record<string, unknown>> }
+): ReadonlyArray<InputSlot> => [
   ...Array.map(Record.toEntries(fields.required), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, true)),
   ...Array.map(Record.toEntries(fields.optional), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, false))
 ]
@@ -580,7 +708,7 @@ const fieldInputs = (prefix: string, fields: DynamicOption | DynamicGroup): Read
 // 256, and no more than 4096 widgets' worth, 3 a field and 1 a row
 // (`dynamicGroupDiagnostics.ts`). A count past that reads as that many, so a
 // corrupt one allocates no more.
-const rowCount = (group: DynamicGroup, count: unknown): number => {
+const rowCount = (group: Extract<InputSpec, { readonly _tag: "DynamicGroup" }>, count: unknown): number => {
   const fields = Record.size({ ...group.required, ...group.optional })
   const allocated = Math.min(256, Math.floor(4096 / (fields * 3 + 1)))
   const held = Option.match(decodeFinite(count), {
@@ -598,7 +726,10 @@ const rowCount = (group: DynamicGroup, count: unknown): number => {
  * row the editor holds for it (`loras.0.strength`, `loras.1.strength`): at
  * least `min`, `min` for a count that is not a number, and no more than the
  * editor allocates (256, fewer for a group of many fields). Each adds the
- * required inputs, then the optional ones. Any other input adds none.
+ * required inputs, then the optional ones. An Autogrow, which holds no value,
+ * adds every input it can grow (`images.image0`, `images.image1`, ...), the
+ * first `min` of them required when its template is. Any other input adds
+ * none.
  *
  * **Example** (Naming the inputs an option and a group's rows add)
  *
@@ -617,29 +748,46 @@ const rowCount = (group: DynamicGroup, count: unknown): number => {
  *
  * Array.map(NodeSpec.optionInputs(loras, 2), (slot) => slot.name) // => ["loras.0.strength", "loras.1.strength"]
  * Array.map(NodeSpec.optionInputs(loras, 0), (slot) => slot.name) // => ["loras.0.strength"]
+ *
+ * const image = { template: { input: { required: { image: ["IMAGE"] } }, prefix: "image", min: 1, max: 2 } }
+ * const images = NodeSpec.inputSlot("images", ["COMFY_AUTOGROW_V3", image], true)
+ *
+ * Array.map(NodeSpec.optionInputs(images, undefined), (slot) => [slot.name, slot.required]) // => [["images.image0", true], ["images.image1", false]]
  * ```
  *
  * @since 0.0.0
  * @category decoding
  */
-export const optionInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> => {
-  if (!InputSpec.guards.Dynamic(slot.spec)) {
-    return []
-  }
-  const { group, options = [] } = slot.spec
-  if (group !== undefined) {
-    const rows = rowCount(group, value)
-    // `Array.makeBy` makes at least one.
-    return rows > 0 ? Array.flatten(Array.makeBy(rows, (row) => fieldInputs(`${slot.name}.${row}`, group))) : []
-  }
-  return Option.match(
-    Array.findFirst(options, (option) => option.key === value),
-    {
-      onNone: () => [],
-      onSome: (option) => fieldInputs(slot.name, option)
-    }
-  )
-}
+export const optionInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> =>
+  InputSpec.match(slot.spec, {
+    DynamicCombo: ({ options }) =>
+      Option.match(
+        Array.findFirst(options, (option) => option.key === value),
+        {
+          onNone: () => [],
+          onSome: (option) => fieldInputs(slot.name, option)
+        }
+      ),
+    DynamicGroup: (group) => {
+      const rows = rowCount(group, value)
+      // `Array.makeBy` makes at least one.
+      return rows > 0 ? Array.flatten(Array.makeBy(rows, (row) => fieldInputs(`${slot.name}.${row}`, group))) : []
+    },
+    // ComfyUI gives each copy the template's options, and makes a widget's a
+    // socket (`force_input`), as the template it sends already says.
+    Autogrow: ({ min, names, required, template }) =>
+      Array.map(autogrowNames(names), (name, index) =>
+        inputSlot(`${slot.name}.${name}`, template, required && index < min)
+      ),
+    Link: () => [],
+    Int: () => [],
+    Float: () => [],
+    String: () => [],
+    Boolean: () => [],
+    Combo: () => [],
+    Dynamic: () => [],
+    Opaque: () => []
+  })
 
 const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
   Option.match(decodeRawInput(raw), {
@@ -794,9 +942,10 @@ const someChoices = (options: ReadonlyArray<Choice>): Schema.Codec<unknown, unkn
  * too.
  *
  * An integer can be past 2^53, as ComfyUI's seeds go to 2^64 - 1. JavaScript
- * holds such a number only to the nearest one it can, as in the editor: the
- * largest seed reads as 2^64, which this check takes, as its `max` reads the
- * same, and ComfyUI refuses as past it.
+ * holds such a number only to the nearest one it can, as in the editor, so
+ * `inputSlot` reads a bound that far out as the nearest number within it:
+ * the largest seed's `max` reads as 2^64 - 2048, and this check refuses 2^64,
+ * which ComfyUI refuses too.
  *
  * **Example** (Checking a value before it is sent)
  *
@@ -824,9 +973,11 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     Boolean: () => Option.some(Schema.Boolean),
     Combo: (combo) =>
       Option.some(combo.multiselect === true ? someChoices(combo.options) : Schema.Literals(combo.options)),
+    DynamicCombo: ({ options }) => Option.some(Schema.Literals(Array.map(options, (option) => option.key))),
+    DynamicGroup: () => Option.none(),
+    Autogrow: () => Option.none(),
     Link: () => Option.none(),
-    Dynamic: ({ options }) =>
-      Option.map(Option.fromUndefinedOr(options), (all) => Schema.Literals(Array.map(all, (option) => option.key))),
+    Dynamic: () => Option.none(),
     Opaque: () => Option.none()
   })
 
@@ -834,7 +985,8 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
  * Whether the input takes a value, so the editor saves it as a widget. A
  * template can set each of these but a DynamicCombo, whose option it cannot
  * switch yet. A DynamicGroup takes none: the editor saves how many rows it
- * holds, and sends the rows' fields.
+ * holds, and sends the rows' fields. Nor does an Autogrow: only its copies
+ * take links or values.
  *
  * **Example** (Telling a widget from a socket)
  *
@@ -858,8 +1010,11 @@ export const takesValue = (spec: InputSpec): boolean =>
     String: () => true,
     Boolean: () => true,
     Combo: () => true,
+    DynamicCombo: () => true,
+    DynamicGroup: () => false,
+    Autogrow: () => false,
     Link: () => false,
-    Dynamic: ({ options }) => options !== undefined,
+    Dynamic: () => false,
     Opaque: () => false
   })
 
@@ -912,6 +1067,9 @@ export const fromText = (spec: InputSpec, text: string): unknown =>
       ),
     String: () => text,
     Link: () => text,
+    DynamicCombo: () => text,
+    DynamicGroup: () => text,
+    Autogrow: () => text,
     Dynamic: () => text,
     Opaque: () => text
   })

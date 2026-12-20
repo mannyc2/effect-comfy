@@ -1430,6 +1430,9 @@ const specType = (spec: NodeSpec.InputSpec): string =>
     String: () => "STRING",
     Boolean: () => "BOOLEAN",
     Combo: () => "COMBO",
+    DynamicCombo: () => "COMFY_DYNAMICCOMBO_V3",
+    DynamicGroup: () => "COMFY_DYNAMICGROUP_V3",
+    Autogrow: () => "COMFY_AUTOGROW_V3",
     Dynamic: ({ type }) => type,
     Opaque: ({ type }) => type
   })
@@ -1444,6 +1447,9 @@ const valueWidget = (spec: NodeSpec.InputSpec): Drawn =>
     String: () => held(1),
     Boolean: () => held(1),
     Link: () => held(1),
+    DynamicCombo: () => held(1),
+    DynamicGroup: () => held(1),
+    Autogrow: () => held(1),
     Dynamic: () => held(1),
     Opaque: () => held(1)
   })
@@ -1520,8 +1526,10 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     // A MultiCombo starts with nothing chosen, whatever its default.
     Combo: ({ default: value, multiselect, options }) =>
       multiselect === true ? Option.some([]) : Option.fromNullishOr(value ?? options[0]),
-    Dynamic: ({ group, options }) =>
-      group === undefined ? Option.fromNullishOr(options?.[0]?.key) : Option.some(group.min),
+    DynamicCombo: ({ options }) => Option.map(Array.head(options), (option) => option.key),
+    DynamicGroup: ({ min }) => Option.some(min),
+    Autogrow: () => Option.none(),
+    Dynamic: () => Option.none(),
     Link: ({ default: value }) => Option.fromUndefinedOr(value),
     Opaque: () => Option.none()
   })
