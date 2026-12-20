@@ -5,7 +5,7 @@ work" says what there was to start from):
 
 1. **Templates:** take a workflow someone already made, set some of its inputs, run it.
 2. **A typed builder:** write a new workflow in TypeScript, with types generated from a server's
-   `/object_info` (`comfy codegen`).
+   `/object_info` (`comfy codegen`), or write one made in the editor as such code (`comfy to-ts`).
 3. **Saved workflows:** list, read and write the workflows ComfyUI keeps in its user data, and
    run them, which needs a converter from the editor's format to the API format.
 
@@ -647,6 +647,75 @@ file itself, as `examples/src/codegen.ts` does, reads it with
 `NodeCodegen.Unreadable`, whose messages only say to generate the file again. At run time a
 mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input,
 so the generated types never become the only check.
+
+### From a workflow to code: `comfy to-ts`
+
+```sh
+comfy to-ts workflow.json --out src/workflow.ts           # beside the src/nodes.ts codegen wrote
+comfy to-ts output.png --nodes ../nodes.ts --out src/workflows/fox.ts
+comfy to-ts workflow.json --omit-defaults                 # shorter: leaves out values equal to defaults
+comfy to-ts workflow.json --object-info object_info.json  # then no server
+```
+
+A workflow made in the editor becomes a module that builds it with `Graph`, to change it and give
+it parameters in code. The command reads the file as `run` does (the API format, the editor's
+format, or a PNG ComfyUI saved), converts the editor's format with `EditorWorkflow.toApi` as
+`convert` does, takes the classes from `--object-info` or from `GetObjectInfo` for just the classes
+the workflow uses, and prints the module (`GraphCodegen.generate`) or writes it to `--out`.
+`--nodes` is where the module imports the node module `comfy codegen` wrote, as an import names it
+(default `./nodes.ts`), and `--import`, as for `codegen`, where it imports `Graph` from.
+
+```ts
+import { Graph } from "effect-comfy/graph"
+import * as Nodes from "./nodes.ts"
+
+export const { workflow, result: outputs } = Graph.buildWith((graph) => {
+  const checkpointLoaderSimple = graph.add(Nodes.CheckpointLoaderSimple, {
+    ckpt_name: "v1-5-pruned-emaonly.safetensors"
+  })
+  const positive = graph.add(
+    Nodes.CLIPTextEncode,
+    { text: "a cat in a hat", clip: checkpointLoaderSimple.CLIP },
+    { title: "Positive" }
+  )
+  // ...
+  const saveImage = graph.add(Nodes.SaveImage, { images: vaeDecode, filename_prefix: "ComfyUI" })
+  return { saveImage }
+})
+```
+
+- **Order and names.** One statement per node, after the nodes it reads from and otherwise in the
+  workflow's order. A constant is named after the node's title when it has its own, else its
+  class, in camelCase (`kSampler`, `positive`), cut to 40 characters, and numbered when taken
+  (`loadImage2`) or when it would be a reserved word or one of the module's own names. A class
+  whose name is no identifier is read by its real name (`Nodes["Image Save|pysssss"]`), as the
+  node module exports it.
+- **Inputs.** A link reads its source's output by name (`checkpointLoaderSimple.CLIP`), or the
+  source itself when it has one output. A list is written as the list, which `Graph` sends as
+  `{ "__value__": [...] }`, and a whole number past 2^53 as all the digits of the value it holds
+  (the shortest text that reads back as it has digits it does not hold).
+  Dynamic inputs are written as `Graph` takes them: an Autogrow's copies as a list (a hole for a
+  copy the workflow skips) or by name, a DynamicCombo's option as `{ key: { ...its inputs } }` or
+  the key alone, a DynamicGroup's rows as a list of objects.
+- **The same workflow.** The module builds the workflow it was written from, up to the ids,
+  which `Graph.build` numbers from 1 in statement order: the same classes, inputs and titles. A
+  title the class would give is left out. `GraphCodegen.test.ts` checks this against every
+  template in the recorded galleries (`test/recorded/GalleryCode.test.ts`), whose modules also
+  type-check against the full node module and are as oxfmt lays them out.
+- **Nodes it cannot check.** A node is written with `graph.add` only when `add` takes and sends
+  exactly what the node holds. Otherwise it is written with `graph.node("Class", { ... })`, which
+  checks nothing, under a comment saying why, and the command prints a line for it on stderr: a
+  class the node list lacks, an input the class does not declare (kept, since a node of a class
+  that accepts any input, or an older version of the class, may read it), a value or link its type does not take, a required
+  input left out, or an input with a default the node leaves out, since `add` would send the
+  default. `--omit-defaults` writes those with `add`, and leaves out every value equal to its
+  default: the code is shorter, and the workflow it builds holds every default.
+- **What it does not keep.** `_meta` keys other than the title, and the node ids. `Graph` always
+  writes a title, so a node without one gets its class's display name.
+- **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link
+  (ComfyUI reads every list as one) and nodes that read from each other in a loop:
+  `GraphCodegen.InvalidWorkflow` lists them all (`GraphCodegen.describeProblem` words each), and
+  the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
 
 ### Not built yet: `effect-comfy/nodes`
 

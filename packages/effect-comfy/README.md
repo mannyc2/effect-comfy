@@ -119,6 +119,10 @@ const workflow = Graph.build((graph) => {
 comfy("Run", { workflow })
 ```
 
+`comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
+format, or a PNG ComfyUI saved) as such a module, one `graph.add` per node, which builds the same
+workflow (`GraphCodegen.generate` in your own code).
+
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
 code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
@@ -194,7 +198,7 @@ layer(OutOfMemory)("paint", (it) => {
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity` |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                      |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                   |
-| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                                     |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)         |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                            |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                       |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, and `Samples`, the data it serves                     |
