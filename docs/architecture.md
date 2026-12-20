@@ -285,6 +285,16 @@ and opt-in `healthEndpoints` on `ComfyHost`):
       them, if the router, offered that backend alone, accepts it. The pool reads the file names from node inputs
       (an editor workflow's widget values) and template params, and keys each file by its subfolder written one
       way, since ComfyUI echoes an upload's `pets/` where a run names `pets/cat.png`.
+  - `PoolAffinity` decides the affinity key `layerConsistentHash` places a write by. Each loader input that
+    names a model file has a tier (`model`, `encoder`, `vae`, `processor`, `adapter`, heaviest first);
+    `builtinLoaders` covers ComfyUI 0.46.4's loaders, DynamicGroup rows such as `loras.*.lora_name` included,
+    and ComfyUI-GGUF's. By default only `model` and `encoder` files make the key, so a workflow that changes
+    its LoRA, VAE or ControlNet stays on the GPU holding its base model; a workflow loading neither keys on
+    the heaviest tier it loads. The key is `<tier>:<file>` parts, sorted and joined, so node ids and loader
+    classes play no part. `PoolAffinity` is a `Context.Reference` with these defaults; `PoolAffinity.layer`
+    sets the tiers and adds a custom node's loaders. Provided to the pool's handlers layer, it reaches both
+    readers, which read it per call in the handler's fiber: the router, for a `Run`'s workflow, and the pool,
+    for a `RunTemplate`.
   - A `RunTemplate` without `x-comfy-affinity`, under a router that ranks by affinity (`ComfyRouter.usesAffinity`,
     set by `layerConsistentHash`), is described on one backend before it is routed, so its model loaders give it
     the key a `Run` of the same workflow gets.
@@ -476,6 +486,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
+- `src/pool/` (`effect-comfy/pool`) and `src/host/` (`effect-comfy/host`): several ComfyUI servers
+  as one, in process or served, as "Multiple ComfyUI servers" describes. `PoolAffinity` makes the key
+  `layerConsistentHash` places a write by from the tiers of model files its loaders name, configurable and
+  extensible with custom loaders. `test/pool/PoolAffinity.test.ts` tests it over fake backends, and
+  `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node classes of a clean ComfyUI
+  0.46.4.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`

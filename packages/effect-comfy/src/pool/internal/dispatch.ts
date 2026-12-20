@@ -20,6 +20,7 @@ import type { ComfyRouter } from "../ComfyRouter.ts"
 import { BackendRequired, NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../PoolError.ts"
 import { type PoolHooks, runHook } from "../PoolHooks.ts"
 import { RoutingContext, type RoutingMetadata } from "../PoolRouting.ts"
+import { PoolAffinity } from "../PoolAffinity.ts"
 import type { BackendId, StorageMode } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { extractTemplateAffinity } from "./affinity.ts"
@@ -377,7 +378,7 @@ export const makeHandlers = (
           }),
         false
       )
-      return extractTemplateAffinity(description, payload.params ?? {})
+      return extractTemplateAffinity(yield* PoolAffinity, description, payload.params ?? {})
     }).pipe(
       Effect.catch(({ _tag: reason }) =>
         Effect.as(

@@ -660,7 +660,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       assert.lengthOf(routed(seen, "DescribeTemplate"), 1)
       assert.deepStrictEqual(
         Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
-        [`CheckpointLoaderSimple:ckpt_name=${sdxl}`]
+        [`model:${sdxl}`]
       )
       // The description is the pool's own call, not the caller's.
       assert.deepStrictEqual(decided, ["RunTemplate"])
