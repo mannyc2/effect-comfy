@@ -526,10 +526,17 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)
   and its WebSocket has not given up since it last connected; a socket that gave up is reopened
   when ComfyUI answers, and the host is ready again once it connects. `/healthz` runs no check.
+- `src/ComfyPreflight.ts`: `check` and `checkOrFail`, a workflow or several checked against the
+  server `ComfyClient` reaches before they are queued: the node classes the workflows use (asked
+  for once each), the values their definitions refuse, and the model files and input images the
+  server lacks, each with the nearest it has. The check itself is `src/internal/validation.ts`,
+  which `Graph.validate` runs offline over generated node classes ("Validating a workflow" in
+  [workflows.md](workflows.md)).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
   editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
   `Template`.
-- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
+- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder, with `Graph.validate`, the
+  offline check of any API workflow against node classes, and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
 - `src/pool/` (`effect-comfy/pool`) and `src/host/` (`effect-comfy/host`): several ComfyUI servers
