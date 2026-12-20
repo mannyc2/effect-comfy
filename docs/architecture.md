@@ -495,7 +495,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`
   (both take `--object-info <file>`, a saved node list, and then call no server) and `comfy serve` (requires
-  `COMFY_HOST_TOKEN`, never prints it, and bounds WebSocket messages with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`, default 32 MiB). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
+  `COMFY_HOST_TOKEN`, never prints it, and bounds WebSocket messages with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`, default 32 MiB;
+  `--session-path`, `--cookie-auth` and `--allowed-origin`, or a `--config` file's `sessionPath`,
+  `cookieAuth` and `allowedOrigins`, let browser pages call it, a flag winning over the file). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`
   sends every other command through a host instead. `Cli.run` takes the client and the connection
   as layers (`Cli.layerClient`, `Cli.layerConnection`), which a command builds only when it calls
   ComfyUI or serves it, so `--help`, `mcp --readonly` with templates, and a command refused for want of `--yes` read no
@@ -559,8 +561,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   caller whose connection to it drops (before and after the caller has the prompt's id) or who
   stops its stream.
 - `apps/cli/test/Cli.test.ts`: a derived command, `run` with `--out` and with a failing prompt,
-  `serve` without a token and with one, `mcp` over stdio, `Cli.layerClient` both ways, and the
-  commands that read no configuration.
+  `serve` without a token and with one, its browser flags (a login, then `/rpc` with the cookie
+  alone from an allowed origin and not from another, or not at all without `--cookie-auth`; values
+  it refuses), `mcp` over stdio, `Cli.layerClient` both ways, and the commands that read no
+  configuration. `apps/cli/test/ServeMulti.test.ts`: multi-backend `serve`, a `--config` file's
+  browser settings among them.
 - `test/ComfyRpcs.test.ts`, `test/RpcGuards.test.ts`, `test/cli/RpcCli.test.ts`,
   `test/mcp/RpcMcp.test.ts`: against the fake ComfyUI, the in-process client, a caller's prompt id
   and the `PromptId` check; both retry cases (queued before the connection failed: one POST; lost
