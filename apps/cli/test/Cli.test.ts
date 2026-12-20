@@ -11,6 +11,7 @@ import {
   FileSystem,
   Layer,
   Option,
+  Order,
   Path,
   Predicate,
   Queue,
@@ -32,8 +33,8 @@ import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy, Samples } from "effect-comfy/testing"
-import { NodeCodegen } from "effect-comfy/graph"
-import { ApiWorkflow, EditorWorkflow, Template } from "effect-comfy/workflow"
+import { GraphCodegen, NodeCodegen } from "effect-comfy/graph"
+import { ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "effect-comfy/workflow"
 import * as Cli from "../src/Cli.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
@@ -158,8 +159,13 @@ const offline = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
 })
 
 const ApiJson = Schema.fromJsonString(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
+const decodeObjectInfo = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)
 const parseConversionFailed = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(EditorWorkflow.ConversionFailed))
+)
+const parseInvalidWorkflow = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.toCodecJson(GraphCodegen.InvalidWorkflow))
 )
 
 /** Waits, on the real clock, until a line on stderr matches. */
@@ -767,6 +773,112 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* offline(["convert", file("api.json"), "--object-info", file("object_info.json")])
       const passed = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
       assert.deepStrictEqual(yield* Schema.decodeEffect(ApiJson)(passed), Samples.txt2img)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("to-ts writes a workflow file in either format, or a PNG, as Graph code, printed or to --out", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const specs = NodeSpec.fromObjectInfo(yield* decodeObjectInfo(Samples.objectInfo))
+      const api = yield* decodeApi(Samples.txt2img)
+      const fromApi = yield* GraphCodegen.generate(api, specs)
+      const converted = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(Samples.txt2imgEditor), specs)
+      const fromEditor = yield* GraphCodegen.generate(converted, specs)
+      const { file } = yield* writeFiles({
+        "object_info.json": yield* toJson(Samples.objectInfo),
+        "api.json": yield* toJson(Samples.txt2img),
+        "editor.json": yield* toJson(Samples.txt2imgEditor),
+        "fox.png": Samples.png(Samples.pngText("prompt", yield* toJson(Samples.txt2img)))
+      })
+      const saved = ["--object-info", file("object_info.json")]
+      const printed = Effect.map(stdoutLines, (lines) => `${Array.last(lines).pipe(Option.getOrElse(() => ""))}\n`)
+
+      yield* offline(["to-ts", file("api.json"), ...saved])
+      assert.strictEqual(yield* printed, fromApi.source)
+      assert.include(fromApi.source, 'import * as Nodes from "./nodes.ts"')
+      assert.include(fromApi.source, "graph.add(Nodes.KSampler, {")
+      yield* offline(["to-ts", file("fox.png"), ...saved])
+      assert.strictEqual(yield* printed, fromApi.source)
+      yield* offline(["to-ts", file("editor.json"), ...saved])
+      assert.strictEqual(yield* printed, fromEditor.source)
+
+      yield* offline(["to-ts", file("api.json"), ...saved, "--out", file("txt2img.ts")])
+      assert.strictEqual(yield* fs.readFileString(file("txt2img.ts")), fromApi.source)
+      assert.strictEqual(
+        Array.last(yield* stderrLines).pipe(Option.getOrUndefined),
+        `wrote ${Record.size(api)} nodes to ${file("txt2img.ts")}`
+      )
+
+      const options = ["--nodes", "../nodes.ts", "--import", "@me/graph", "--omit-defaults"]
+      yield* offline(["to-ts", file("api.json"), ...saved, ...options])
+      const shorter = yield* GraphCodegen.generate(api, specs, {
+        nodesFrom: "../nodes.ts",
+        importFrom: "@me/graph",
+        omitDefaults: true
+      })
+      assert.strictEqual(yield* printed, shorter.source)
+      assert.include(shorter.source, 'import { Graph } from "@me/graph"')
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("to-ts asks the server for just the classes the workflow uses, without --object-info", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "api.json": yield* toJson(Samples.txt2img) })
+      yield* comfy(["to-ts", file("api.json")])
+      const source = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
+      assert.include(source, "graph.add(Nodes.CheckpointLoaderSimple, {")
+      const { classRequests } = yield* FakeComfy.Fake
+      const used = Array.map(Record.values(yield* decodeApi(Samples.txt2img)), (node) => node.class_type)
+      assert.deepStrictEqual(
+        Array.sort(yield* Ref.get(classRequests), Order.String),
+        Array.sort(Array.dedupe(used), Order.String)
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("to-ts says which nodes it cannot check, and prints every problem of a workflow it cannot write", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({
+        "object_info.json": yield* toJson(Samples.objectInfo),
+        "made-up.json": yield* toJson({ "1": { class_type: "MadeUp", inputs: { strength: 2 } } }),
+        "loop.json": yield* toJson({
+          "1": { class_type: "MadeUp", inputs: { image: ["2", 0] } },
+          "2": { class_type: "MadeUp", inputs: { image: ["1", 0] } },
+          "3": { class_type: "MadeUp", inputs: { image: ["9", 0] } }
+        }),
+        "not-a-workflow.json": yield* toJson({ "1": 5 }),
+        "made-up-editor.json": yield* toJson({ version: 0.4, nodes: [{ id: 1, type: "MadeUp", mode: 0 }], links: [] })
+      })
+      const saved = ["--object-info", file("object_info.json")]
+
+      yield* offline(["to-ts", file("made-up.json"), ...saved])
+      assert.include(Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => "")), 'graph.node("MadeUp", {')
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [
+        'node 1 (MadeUp) is written with graph.node, unchecked: "MadeUp" is not in the node list'
+      ])
+
+      const failed = yield* Effect.flip(offline(["to-ts", file("loop.json"), ...saved]))
+      assert.instanceOf(failed, RpcCli.ProcedureFailed)
+      assert.strictEqual(failed.tag, "to-ts")
+      const invalid = yield* parseInvalidWorkflow(Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")))
+      assert.deepStrictEqual(
+        Array.map(invalid.problems, (problem) => GraphCodegen.describeProblem(problem)),
+        [
+          "Node 3's image links to node 9, which the workflow does not have. Link it to a node it has.",
+          "Nodes 1, 2 read from each other in a loop, which ComfyUI cannot run. Break the loop."
+        ]
+      )
+
+      assert.instanceOf(
+        yield* Effect.flip(offline(["to-ts", file("not-a-workflow.json"), ...saved])),
+        Schema.SchemaError
+      )
+      assert.instanceOf(
+        yield* Effect.flip(offline(["to-ts", file("made-up-editor.json"), ...saved])),
+        RpcCli.ProcedureFailed
+      )
+      const conversion = yield* parseConversionFailed(Array.last(yield* stderrLines).pipe(Option.getOrElse(() => "")))
+      assert.match(EditorWorkflow.describeProblem(conversion.problems[0]), /MadeUp/)
     }).pipe(Effect.scoped)
   )
 

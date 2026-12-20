@@ -535,6 +535,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
+  `src/graph/GraphCodegen.ts`, behind `comfy to-ts`, goes the other way: a workflow as a module of
+  `graph.add` calls against that module, which builds the same workflow, laid out as oxfmt would. It
+  shares the names of the classes and their outputs with `NodeCodegen` through
+  `src/graph/internal/nodeModule.ts`. `test/recorded/GalleryCode.test.ts` writes every template in
+  the recorded galleries as code, type-checks and formats it, and builds each back to its workflow.
 - `src/pool/` (`effect-comfy/pool`) and `src/host/` (`effect-comfy/host`): several ComfyUI servers
   as one, in process or served, as "Multiple ComfyUI servers" describes. `PoolAffinity` makes the key
   `layerConsistentHash` places a write by from the tiers of model files its loaders name, configurable and
@@ -545,8 +550,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   classes of a clean ComfyUI 0.46.4.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`
-  (both take `--object-info <file>`, a saved node list, and then call no server) and `comfy serve` (requires
+  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`,
+  `comfy to-ts <workflow> [--out <file>] [--nodes <module>]` (all three take `--object-info <file>`,
+  a saved node list, and then call no server) and `comfy serve` (requires
   `COMFY_HOST_TOKEN`, never prints it, and bounds WebSocket messages with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`, default 32 MiB;
   `--session-path`, `--cookie-auth` and `--allowed-origin`, or a `--config` file's `sessionPath`,
   `cookieAuth` and `allowedOrigins`, let browser pages call it, a flag winning over the file). `COMFYUI_URL` picks the server; `COMFY_HOST_URL`

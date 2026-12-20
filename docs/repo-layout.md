@@ -106,7 +106,7 @@ packages/
     src/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
-      graph/index.ts      "effect-comfy/graph": Graph and NodeCodegen
+      graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen and GraphCodegen
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
       cli/index.ts        "effect-comfy/cli": RpcCli
@@ -210,7 +210,7 @@ anything. The library now has eight entry points, chosen by what each one needs:
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                                                      |
 | `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                                                           |
-| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                                              |
+| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `NodeCodegen`                                                                                                                            | `workflow`                                                              |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                             | the client, `workflow`                                                  |
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                      | the client, `pool`, `workflow`                                          |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                                            |
@@ -249,18 +249,24 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   the five `mcp` tests in `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
   In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
   the library's entry points.
-- **Code generation (`NodeCodegen`, `comfy codegen`).** Delete
-  `packages/effect-comfy/src/graph/NodeCodegen.ts` and its test, `apps/cli/src/commands/codegen.ts`
-  and `examples/src/codegen.ts`. Then drop the export line in `src/graph/index.ts`, the `codegen`
-  subcommand in `apps/cli/src/Cli.ts`, its two tests in `apps/cli/test/Cli.test.ts` and the codegen
-  lines of the saved node list test there, the
+- **Code generation (`NodeCodegen`, `GraphCodegen`, `comfy codegen`, `comfy to-ts`).** Delete
+  `packages/effect-comfy/src/graph/NodeCodegen.ts`, `GraphCodegen.ts` and `internal/nodeModule.ts`,
+  their tests (`GraphCodegen`'s with `test/graph/canonical.ts`, `test/fixtures/decompiled/`, and
+  `test/recorded/GalleryCode.test.ts` with its `gallery-code-*.txt` snapshots),
+  `apps/cli/src/commands/codegen.ts`, `apps/cli/src/commands/toTs.ts`,
+  `apps/cli/src/internal/nodeClasses.ts` and `examples/src/codegen.ts`. Then drop the two export
+  lines in `src/graph/index.ts`, the `codegen` and `to-ts` subcommands in `apps/cli/src/Cli.ts`,
+  their five tests in `apps/cli/test/Cli.test.ts` (with the helpers only the `to-ts` ones use) and
+  the codegen lines of the saved node list test there, the
   `NodeCodegen` property in `test/Properties.test.ts`, the generated module among the valid cases
   of `no-invisible-characters` in `scripts/lint/plugin.test.ts`, and the example's row in
   `examples/README.md`. `src/internal/invisible.ts` stays, since that lint rule reads it, and so
   does `src/graph/internal/fingerprint.ts`, which `Graph.build`'s content ids hash with.
   `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
-  test.
+  test. `GraphCodegen` and `comfy to-ts` come out alone the same way, leaving `NodeCodegen` and
+  `internal/nodeModule.ts`: delete `GraphCodegen.ts` and its test files above, `toTs.ts` and
+  `nodeClasses.ts`, and drop its export line, the `to-ts` subcommand and its three tests.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json`, the lines in

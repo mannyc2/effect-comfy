@@ -121,6 +121,10 @@ const workflow = Graph.build((graph) => {
 comfy("Run", { workflow })
 ```
 
+`comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
+format, or a PNG ComfyUI saved) as such a module, one `graph.add` per node, which builds the same
+workflow (`GraphCodegen.generate` in your own code).
+
 `ApiWorkflow` (from `effect-comfy/workflow`) reads and changes a workflow in the API format, one
 built or one decoded with `ApiWorkflow.Nodes`, without changing the one it is given. `findNodes`
 and `findSingle` find nodes by class, title or a function; `followLink` follows a link to the node
@@ -219,7 +223,7 @@ layer(OutOfMemory)("paint", (it) => {
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity` |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                      |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                   |
-| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                                     |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)         |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                            |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                       |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, and `Samples`, the data it serves                     |
