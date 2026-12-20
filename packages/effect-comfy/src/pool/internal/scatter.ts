@@ -251,10 +251,10 @@ export const locateHistory = (
 
 /**
  * Finds the backend holding `ref` in `storage: "local"` mode, and downloads
- * it: tries `PromptDirectory`'s recorded artifact owner first, then a bounded
- * scatter-probe across the remaining backends that stops at the first one
- * that has it, and records it. Fails with the 404 of `/view` when no backend
- * has it.
+ * it: tries the backends `PromptDirectory` records as holding it first, in
+ * order, then a bounded scatter-probe across the remaining backends that
+ * stops at the first one that has it, and records it. Fails with the 404 of
+ * `/view` when no backend has it.
  */
 export const findImage = Effect.fnUntraced(function* (
   backends: BackendsService,
@@ -266,27 +266,25 @@ export const findImage = Effect.fnUntraced(function* (
   ComfyRequestError | NoAvailableBackend
 > {
   const artifact: ImageRef = { filename: ref.filename, subfolder: ref.subfolder, type: ref.type }
-  const cached = yield* directory.locateArtifact(artifact)
-  let triedCached: Option.Option<BackendId> = Option.none()
-  let cachedError: Option.Option<ProbeError> = Option.none()
+  const cached = yield* Effect.filter(yield* directory.locateArtifact(artifact), (id) => backends.has(id))
+  const cachedErrors: Array<ProbeError> = []
 
-  if (Option.isSome(cached) && (yield* backends.has(cached.value))) {
-    triedCached = cached
-    const attempt = yield* withCircuitBackend(backends, breaker, cached.value, (handle) =>
-      handle.procedures.GetImage(ref)
-    ).pipe(Effect.result)
+  for (const id of cached) {
+    const attempt = yield* withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.GetImage(ref)).pipe(
+      Effect.result
+    )
     if (Result.isSuccess(attempt) && Option.isSome(attempt.success)) {
-      return { backendId: cached.value, bytes: attempt.success.value }
+      return { backendId: id, bytes: attempt.success.value }
     }
     if (Result.isFailure(attempt)) {
-      cachedError = Option.some(attempt.failure)
+      cachedErrors.push(attempt.failure)
     }
   }
 
-  const remaining = Array.filter(yield* backends.ids, (id) => !Option.exists(triedCached, (seen) => seen === id))
+  const remaining = Array.filter(yield* backends.ids, (id) => !Array.contains(cached, id))
   if (!Array.isReadonlyArrayNonEmpty(remaining)) {
-    return Option.isSome(cachedError)
-      ? yield* toScatterFailure(cachedError.value)
+    return Array.isReadonlyArrayNonEmpty(cachedErrors)
+      ? yield* toScatterFailure(cachedErrors[0])
       : yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
   }
 
@@ -312,7 +310,7 @@ export const findImage = Effect.fnUntraced(function* (
     return { backendId: hit.value.id, bytes: hit.value.bytes }
   }
 
-  const allErrors = Option.isSome(cachedError) ? [cachedError.value, ...errors] : errors
+  const allErrors = [...cachedErrors, ...errors]
   // Only surface 404 when NO backend failed with a transport/5xx error or open circuit.
   const nonNotFoundRequest = Array.findFirst(allErrors, (error) => !isCircuitBreakerError(error) && !isNotFound(error))
   if (Option.isSome(nonNotFoundRequest)) {

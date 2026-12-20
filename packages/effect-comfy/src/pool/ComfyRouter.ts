@@ -38,6 +38,7 @@ import { NoAvailableBackend, NoBackendReason } from "./PoolError.ts"
 import type { BackendId, BackendSnapshot } from "./PoolSchema.ts"
 import { extractNodeClasses, extractWorkflowAffinity } from "./internal/affinity.ts"
 import { effectiveLoad, filterEligibleSnapshots, healthRank } from "./internal/eligibility.ts"
+import { PoolAffinity } from "./PoolAffinity.ts"
 
 /**
  * Context for one pooled routing decision.
@@ -54,7 +55,10 @@ export interface RoutingRequest {
   readonly workflow?: ApiWorkflow | undefined
   /** Required node class types, when extracted from a workflow. */
   readonly requiredNodeClasses?: ReadonlyArray<string> | undefined
-  /** Optional affinity key from `x-comfy-affinity` or workflow model loaders. */
+  /**
+   * The key from `x-comfy-affinity`, or the one the pool works out for a
+   * `RunTemplate` from the models its template loads (`PoolAffinity`).
+   */
   readonly affinityKey?: string | undefined
   /** Required capability tags (every listed tag must be present on the backend). */
   readonly requiredTags?: ReadonlyArray<string> | undefined
@@ -97,10 +101,11 @@ export interface ConsistentHashOptions {
    */
   readonly maxLoadFactor?: number | undefined
   /**
-   * Custom affinity key extractor. Defaults to `request.affinityKey`, falling
-   * back to checkpoint/model loader inputs extracted from `request.workflow`.
-   * A `RunTemplate`'s request has no `workflow`: its `affinityKey` is the key
-   * its model loaders make, as the default gives `Run`.
+   * Custom affinity key extractor, asked first. Defaults to
+   * `request.affinityKey`, falling back to the key `PoolAffinity.workflowKey`
+   * makes of `request.workflow`. A `RunTemplate`'s request has no `workflow`:
+   * its `affinityKey` is the key its model loaders make, as the default gives
+   * `Run`.
    */
   readonly extractKey?: (request: RoutingRequest) => Option.Option<string>
 }
@@ -436,23 +441,28 @@ const normalizeAffinityKey = (key: string): Option.Option<string> => {
   return String.isEmpty(trimmed) ? Option.none() : Option.some(trimmed)
 }
 
+// The workflow's own key is made by the `PoolAffinity` of the call, the one
+// the pool makes a template's key by.
 const resolveAffinityKey = (
   request: RoutingRequest,
   extractKey?: (request: RoutingRequest) => Option.Option<string>
-): Option.Option<string> => {
+): Effect.Effect<Option.Option<string>> => {
   if (extractKey !== undefined) {
     const custom = Option.flatMap(extractKey(request), (key) => normalizeAffinityKey(key))
     if (Option.isSome(custom)) {
-      return custom
+      return Effect.succeed(custom)
     }
   }
   if (request.affinityKey !== undefined) {
     const explicit = normalizeAffinityKey(request.affinityKey)
     if (Option.isSome(explicit)) {
-      return explicit
+      return Effect.succeed(explicit)
     }
   }
-  return request.workflow === undefined ? Option.none() : extractWorkflowAffinity(request.workflow)
+  const workflow = request.workflow
+  return workflow === undefined
+    ? Effect.succeedNone
+    : Effect.map(Effect.service(PoolAffinity), (config) => extractWorkflowAffinity(config, workflow))
 }
 
 const rankConsistentHash = (
@@ -520,11 +530,12 @@ const invalidRouterOption = (option: string, input: unknown, expected: string) =
  *
  * Caches the `HashRing` across requests as long as pool membership and weights
  * stay unchanged, walking virtual points clockwise without mutating or
- * rebuilding the ring per request. Routes workflows using the same
- * checkpoint/UNET/LoRA (or explicit `x-comfy-affinity` header) to the same
- * warm GPU while automatically spilling over to the next ring neighbor when
- * that GPU's load exceeds `maxLoadFactor`. Requests with no affinity key fall
- * back to least-loaded ranking.
+ * rebuilding the ring per request. Routes workflows loading the same heavy
+ * models (by default the diffusion model and text encoders, whatever LoRA or
+ * VAE they add: see `PoolAffinity`), or carrying the same `x-comfy-affinity`
+ * header, to the same warm GPU while automatically spilling over to the next
+ * ring neighbor when that GPU's load exceeds `maxLoadFactor`. Requests with no
+ * affinity key fall back to least-loaded ranking.
  *
  * Dies with `ComfyConnection.InvalidOption` when `baseWeight` is not a
  * positive integer or `maxLoadFactor` is neither `Infinity` nor a finite
@@ -568,15 +579,14 @@ export const layerConsistentHash = (options?: ConsistentHashOptions): Layer.Laye
       return ComfyRouter.of({
         usesAffinity: true,
         route: (request, candidates) =>
-          Effect.flatMap(filterEligible(request, candidates), (eligible) => {
-            const key = resolveAffinityKey(request, extractKey)
-            return Option.match(key, {
-              onNone: () => rankLeastLoaded(eligible, false),
-              onSome: (affinity) =>
-                Effect.map(getOrBuildRing(candidates), (ring) =>
-                  rankConsistentHash(ring, eligible, affinity, maxLoadFactor)
-                )
-            })
+          Effect.gen(function* () {
+            const eligible = yield* filterEligible(request, candidates)
+            const key = yield* resolveAffinityKey(request, extractKey)
+            if (Option.isNone(key)) {
+              return yield* rankLeastLoaded(eligible, false)
+            }
+            const ring = yield* getOrBuildRing(candidates)
+            return rankConsistentHash(ring, eligible, key.value, maxLoadFactor)
           })
       })
     })

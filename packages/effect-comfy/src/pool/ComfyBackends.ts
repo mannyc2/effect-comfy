@@ -93,7 +93,7 @@ import {
 import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError.ts"
 import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
-import { makeQueueGate, type QueueGate } from "./internal/queueGate.ts"
+import { type CopyGate, makeGate, type QueueGate } from "./internal/queueGate.ts"
 import { type BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
@@ -306,6 +306,14 @@ export class ComfyBackends extends Context.Service<
      * one pool from queueing a prompt id twice.
      */
     readonly queueGate: QueueGate
+    /**
+     * Holds a call that copies an upload to a backend (keyed by both) while
+     * another call through this pool copies it there, until `settled` says
+     * the backend holds it or the other call lets go. This is what keeps
+     * writes that need the same upload on the same backend from copying it
+     * twice, which would rewrite the file under a run already reading it.
+     */
+    readonly copyGate: CopyGate
   }
 >()("effect-comfy/pool/ComfyBackends") {}
 
@@ -845,7 +853,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
     resetCircuit,
     preview: (promptId) => previewStore.get(promptId),
     directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
-    queueGate: yield* makeQueueGate
+    queueGate: yield* makeGate<ComfySchema.PromptId>(),
+    copyGate: yield* makeGate<string>()
   })
 
   return {

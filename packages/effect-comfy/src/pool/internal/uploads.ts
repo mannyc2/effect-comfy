@@ -1,6 +1,6 @@
 /**
- * The files a run's values may name, so that under `storage: "local"` a run
- * goes to the backend its inputs were uploaded to.
+ * The files a run's values may name, so that under `storage: "local"` the
+ * uploads a run loads are copied to the backend that runs it.
  */
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
 import type { FolderType, ImageRef } from "../../ComfySchema.ts"

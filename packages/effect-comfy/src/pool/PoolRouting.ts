@@ -3,7 +3,8 @@
  * `Routing` RPC middleware for a multi-backend ComfyUI pool.
  *
  * `Routing` attaches the typed `PoolError` union (`UnknownBackend`,
- * `NoAvailableBackend`, `BackendRequired`) and parses/validates routing
+ * `NoAvailableBackend`, `BackendRequired`, `UploadNotCopied`) and
+ * parses/validates routing
  * headers (`x-comfy-backend`, `x-comfy-tags`, `x-comfy-affinity`) into
  * `RoutingContext` **before** any handler runs — rejecting unknown backend
  * names before `LayerMap` is touched.

@@ -359,7 +359,8 @@ describe("ComfyRouter", () => {
           resetCircuit: () => Effect.void,
           preview: () => Effect.succeedNone,
           directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
-          queueGate: () => Effect.succeed(Effect.void)
+          queueGate: () => Effect.succeed(Effect.void),
+          copyGate: () => Effect.succeed(Effect.void)
         })
       )
 
