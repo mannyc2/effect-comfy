@@ -798,6 +798,51 @@ The editor keeps unknown keys under `extra`, so a saved workflow carries its set
 `extra["effect-comfy"]` and needs no file beside it. Whether the editor keeps that key through a load
 and save needs checking in a real editor **(inferred from the schema's `passthrough`)**.
 
+## Reading and editing an API workflow
+
+Code that builds a workflow, or receives one, reads and changes it before it runs: the test that
+checks a built graph, the tool that sets a seed, the console that shows what changed between two
+runs. `ApiWorkflow` holds that next to the format's schemas, as pure functions over `Nodes` (a
+workflow whose every entry is an `ApiNode`, which `Graph.build` gives and `ApiWorkflow.Nodes`
+decodes). None changes the workflow it is given, and each keeps the workflow's order.
+
+```ts
+ApiWorkflow.findNodes(workflow, { classType: "KSampler" }) // [id, node] pairs; a title, or a function, works too
+ApiWorkflow.findSingle(workflow, { title: "Positive" }) // Result<[id, node], SingleNodeNotFound>
+ApiWorkflow.followLink(workflow, node.inputs["model"]) // Option<{ id, node, slot }>
+ApiWorkflow.prune(workflow, [Graph.nodeId(save)]) // Result<Nodes, UnknownNodes>
+ApiWorkflow.patch(workflow, { "3": { inputs: { seed: 5, denoise: undefined }, title: "Sampler" } })
+ApiWorkflow.diff(before, after) // { paired, changed, added, removed }
+```
+
+- **Failures a caller causes are typed.** `findSingle` fails with the ids its filter kept when it
+  keeps none or several, so "the sampler" of a workflow is never a guess. `prune` and `patch` fail
+  with `UnknownNodes` when they name a node the workflow lacks, rather than keeping less than asked
+  or changing nothing. They return a `Result`, which `Result.gen` composes and `Effect.fromResult`
+  makes an effect.
+- **`prune` keeps what ComfyUI would run** for the nodes kept: the nodes they read from, through any
+  number of links (`partial_execution_targets` does the same on the server). Build one large
+  workflow, then keep the outputs a run wants.
+- **`patch` writes values as `Graph.build` does.** ComfyUI reads any list as a link, so an
+  `[id, slot]` pair is set as a link and any other list is sent as `{ "__value__": [...] }`. An
+  input given as `undefined` is removed, and a set input keeps its place.
+- **`diff` pairs nodes by what they are, not by id,** so a workflow renumbered, or built with
+  `ids: "semantic"` or `"content"`, is unchanged. Each node gets two signatures, computed in the
+  order links run: its class, title and values with what it reads from (`up`), and with what reads
+  it (`down`). Nodes equal both ways pair first, then nodes equal upstream, in order; then nodes
+  whose title is unique in both workflows; then each node left, the nodes it reads from first, with
+  the node of its class whose links differ least, then its values, then what reads it. A link is
+  unchanged when it reads the same output of the paired node, whatever its id. A loop, which
+  ComfyUI refuses, is compared through the classes of the nodes in it, so it cannot hang the diff.
+  `Diff` is a `Schema`, so a diff crosses an RPC as it is.
+
+The test against the recorded template gallery checks the promise that matters: every template the
+editor converts is unchanged when renumbered, and changing any one number in it, then renumbering
+it, gives exactly that one change. The pairing is a heuristic past that: nodes that are alike in
+every way the diff reads (two identical loaders read by identical nodes) pair in order, so which of
+them a change is reported on can differ from which one was edited, though the number of changes
+does not.
+
 ## Recommended build order
 
 1. **`NodeSpec` and the template core.** The decoder, parameter schemas, address resolution,
