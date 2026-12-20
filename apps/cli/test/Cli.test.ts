@@ -26,7 +26,7 @@ import {
   String
 } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { FetchHttpClient, HttpClient } from "effect/http"
+import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { CliError } from "effect/cli"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
@@ -446,6 +446,100 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.isTrue(yield* listening)
       yield* Fiber.interrupt(fiber)
       assert.isFalse(yield* listening)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "serve lets a browser log in at --session-path and, with --cookie-auth, call /rpc from an origin it allows",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.forkScoped(
+          comfy([
+            "serve",
+            "--session-path",
+            "/session",
+            "--cookie-auth",
+            "--allowed-origin",
+            "https://studio.example"
+          ]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+        )
+        const url = String.replace(yield* awaitStderr(/^comfy serve: RPC at/), "comfy serve: RPC at ", "")
+        const rpc = String.replace(url, /^ws/, "http")
+        const origin = new URL(rpc).origin
+        const http = Context.get(yield* Layer.build(FetchHttpClient.layer), HttpClient.HttpClient)
+        const login = yield* http.execute(
+          HttpClientRequest.post(`${origin}/session`).pipe(
+            HttpClientRequest.setHeader("origin", origin),
+            HttpClientRequest.setHeader("authorization", "Bearer chosen")
+          )
+        )
+        assert.strictEqual(login.status, 204)
+        const cookie = Cookies.toCookieHeader(login.cookies)
+        // A page on the host's origin, and one on the origin it allows, send the cookie and no token.
+        for (const page of [origin, "https://studio.example"]) {
+          const browser = yield* Layer.build(ComfyClient.layerRemote({ url, headers: { cookie, origin: page } }))
+          const stats = yield* Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+          assert.strictEqual(stats.system.os, "posix")
+        }
+        const elsewhere = yield* http.execute(
+          HttpClientRequest.get(rpc).pipe(
+            HttpClientRequest.setHeader("origin", "https://elsewhere.example"),
+            HttpClientRequest.setHeader("cookie", cookie)
+          )
+        )
+        assert.strictEqual(elsewhere.status, 403)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve keeps /rpc closed to the session cookie without --cookie-auth", () =>
+    Effect.gen(function* () {
+      yield* Effect.forkScoped(
+        comfy(["serve", "--session-path", "/session"]).pipe(withConfig({ COMFY_HOST_TOKEN: "chosen" }))
+      )
+      const url = String.replace(yield* awaitStderr(/^comfy serve: RPC at/), "comfy serve: RPC at ", "")
+      const origin = new URL(String.replace(url, /^ws/, "http")).origin
+      const http = Context.get(yield* Layer.build(FetchHttpClient.layer), HttpClient.HttpClient)
+      const login = yield* http.execute(
+        HttpClientRequest.post(`${origin}/session`).pipe(
+          HttpClientRequest.setHeader("origin", origin),
+          HttpClientRequest.setHeader("authorization", "Bearer chosen")
+        )
+      )
+      assert.strictEqual(login.status, 204)
+      const browser = yield* Layer.build(
+        ComfyClient.layerRemote({ url, headers: { cookie: Cookies.toCookieHeader(login.cookies), origin } })
+      )
+      const refused = yield* Effect.flip(Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined))
+      assert.instanceOf(refused, ComfyError.ComfyRequestError)
+      assert.strictEqual(refused.status, 401)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve refuses an --allowed-origin that is not an origin, and a --session-path that is not a path", () =>
+    Effect.gen(function* () {
+      const notAnOrigin =
+        "Schema validation failed: must be an http:// or https:// origin with no path, query or fragment, such as https://app.example.com"
+      const notAPath = "Schema validation failed: must be a path such as /session"
+      for (const [flag, value, expected] of [
+        ["allowed-origin", "https://studio.example/app", notAnOrigin],
+        ["allowed-origin", "studio.example", notAnOrigin],
+        ["allowed-origin", "ftp://studio.example", notAnOrigin],
+        ["session-path", "session", notAPath],
+        ["session-path", "/a session", notAPath],
+        ["session-path", "/", notAPath]
+      ] as const) {
+        const error = yield* comfy(["serve", `--${flag}`, value]).pipe(
+          withConfig({ COMFY_HOST_TOKEN: "chosen" }),
+          Effect.flip
+        )
+        assert.instanceOf(error, CliError.ShowHelp)
+        assert.deepStrictEqual(
+          Array.map(error.errors, (cause) =>
+            Predicate.isTagged(cause, "InvalidValue") ? [cause.option, cause.value, cause.expected] : [cause.message]
+          ),
+          [[flag, value, expected]]
+        )
+      }
     }).pipe(Effect.scoped)
   )
 

@@ -5,6 +5,7 @@ import {
   ConfigProvider,
   Context,
   Effect,
+  Exit,
   Fiber,
   FileSystem,
   Layer,
@@ -18,10 +19,11 @@ import {
 } from "effect"
 import { CliError } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
-import { FetchHttpClient, HttpClient } from "effect/http"
+import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
-import { ComfyConnection } from "effect-comfy"
+import { ComfyClient, ComfyConnection } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
+import { ClusterClient } from "effect-comfy/host"
 import { PoolSchema } from "effect-comfy/pool"
 import { FakeComfy } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
@@ -294,6 +296,69 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       assert.isTrue(objLine.length > 2)
 
       yield* Fiber.interrupt(serveFiber)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve --config takes the browser settings, and --allowed-origin replaces the file's origins", () =>
+    Effect.gen(function* () {
+      const backend = yield* makeFakeBackend
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const http = yield* HttpClient.HttpClient
+      const configPath = path.join(yield* fs.makeTempDirectoryScoped(), "host.toml")
+      yield* fs.writeFileString(
+        configPath,
+        Array.join(
+          [
+            "cookieAuth = true",
+            'sessionPath = "/session"',
+            'allowedOrigins = ["https://studio.example"]',
+            "healthCheckIntervalSeconds = false",
+            "",
+            "[backends.gpu-0]",
+            `url = "${backend.connection.baseUrl.href}"`
+          ],
+          "\n"
+        )
+      )
+      // Which pages' origins the host lets call /rpc with the session cookie alone.
+      const callableFrom = (args: ReadonlyArray<string>, pages: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const before = (yield* stderrLines).length
+          const serving = yield* Effect.forkScoped(
+            configured(["serve", "--config", configPath, ...args]).pipe(withConfig({ COMFY_HOST_TOKEN: "file-tok" }))
+          )
+          const url = yield* awaitRpcUrl(before)
+          const origin = new URL(String.replace(url, /^ws/, "http")).origin
+          const login = yield* http.execute(
+            HttpClientRequest.post(`${origin}/session`).pipe(
+              HttpClientRequest.setHeader("origin", origin),
+              HttpClientRequest.setHeader("authorization", "Bearer file-tok")
+            )
+          )
+          assert.strictEqual(login.status, 204)
+          const cookie = Cookies.toCookieHeader(login.cookies)
+          const callable = yield* Effect.filter(
+            [origin, ...pages],
+            Effect.fnUntraced(function* (page) {
+              const browser = yield* Layer.build(
+                ClusterClient.layerComfyClient({ url, headers: { cookie, origin: page } })
+              )
+              const answer = yield* Effect.exit(
+                Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+              )
+              return Exit.isSuccess(answer)
+            })
+          )
+          yield* Fiber.interrupt(serving)
+          return Array.map(callable, (page) => (page === origin ? "own" : page))
+        })
+      const pages = ["https://studio.example", "https://other.example"]
+      assert.deepStrictEqual(yield* callableFrom([], pages), ["own", "https://studio.example"])
+      assert.deepStrictEqual(yield* callableFrom(["--allowed-origin", "https://other.example"], pages), [
+        "own",
+        "https://other.example"
+      ])
     }).pipe(Effect.scoped)
   )
 
