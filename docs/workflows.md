@@ -139,6 +139,9 @@ What File → Save, the workflow browser, the template gallery and the `workflow
 - Subgraphs live in `definitions.subgraphs[]`. An instance node's `type` is the subgraph's UUID.
 - `mode` 2 is muted, 4 is bypassed.
 
+`EditorWorkflow.toApi` converts it to the API format and `EditorWorkflow.fromApi` back, under
+"Layer 3: saved workflows".
+
 ## One foundation: `NodeSpec`
 
 All three layers need to read input specs: templates to build parameter schemas, the converter to
@@ -791,6 +794,93 @@ accepts editor-format files. The gallery is `GET /templates/index.json` and `/te
 (ComfyUI's own), plus `GET /api/workflow_templates` and `/api/workflow_templates/{module}/{name}.json`
 (custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both; a
 server without the templates package has an empty gallery.
+
+### Converting the API format to the editor format
+
+The reverse, for a workflow built with `Graph.build`, taken from a prompt ComfyUI ran or read from
+a PNG's `prompt` chunk, to open in the editor or save with `SaveWorkflow`:
+
+```ts
+EditorWorkflow.fromApi(workflow, specs, { controlMode? }): Effect<EditorWorkflow, ConversionFailed>
+```
+
+It writes widgets with the tables `toApi` reads them with, so the two cannot drift, and
+`toApi(fromApi(api))` gives `api` back but for the changes below.
+
+1. **Node ids.** A node keeps an id that is a whole number written plainly (`"12"`). Any other
+   (`"sampler"`, `"012"`, a subgraph's `"12:5"`) gets the next free number after the largest kept,
+   in the workflow's key order, which puts the keys that are whole numbers first; links follow.
+   `toApi` gives such a node back under its new number. `last_node_id` is the largest id.
+2. **Widgets.** `widgets_values` holds an entry for each widget the editor draws for the node's
+   class and the values it holds, in the order the editor builds them (1 in the conversion
+   above), with the entries the prompt never contains: each "control after generate" choice saved
+   as `controlMode` (`fixed` unless given, so the editor runs the seed it holds) and a combo's
+   filter (`""`) after it, an upload button's `"image"` (or `""` for audio), a bounding box's four
+   fields, a 3D view's `""`, Load3D's buttons, a CustomCombo's index, worked out from its choice
+   and options, and a DynamicGroup's row count, read from the rows the prompt names
+   (`loras.1.strength` makes two). A list goes in unwrapped from `{ "__value__": [...] }`. A
+   `dynamicPrompts` string is escaped so that `processDynamicPrompt` gives it back: `{`, `}` and
+   `|` with a backslash, and each `/` as the one-option choice `{/}`, so that no `//` or `/*`
+   starts a comment. A DynamicCombo's option and the rows of a DynamicGroup decide which widgets
+   follow, as when `toApi` reads them. A widget the prompt leaves out starts at the editor's
+   default for it, which `toApi` then sends: `sharpen: false` comes back on an `ImageScaleBy`
+   built without it. `widgets_values_named` is not written; the editor reads the list by position.
+3. **Sockets and links.** A node has the sockets the editor gives a new node of its class
+   (`litegraphService.addInputs`), in its order: those of the inputs without a widget, an
+   Autogrow's copies among them, then each widget's, each followed by those of the inputs its
+   DynamicCombo option or DynamicGroup rows add, where `dynamicWidgets.ts` inserts them. An Autogrow
+   shows its copies up to the one after the last linked, or up to `min`, each labelled with its
+   name in the Autogrow (`image0`, `a`). A linked input's socket holds the link; a widget's socket
+   names its widget. Files the editor saved often lack the unlinked widgets' sockets (2 in the
+   conversion above), and the editor reads both. Each link is in `links` as
+   `[id, origin, originSlot, target, targetSlot, type]`, numbered in the order of the nodes and
+   their sockets, and in its origin's `outputs[slot].links`; an output with no link has
+   `links: null`.
+4. **Titles and packs.** `_meta.title` is the node's title unless it is the class's display name.
+   `_meta`'s `cnr_id`, `aux_id` and `ver` go to the node's `properties`, where the editor keeps
+   them and `graphToPrompt` reads them, beside `"Node name for S&R"`. Other keys of a node or its
+   `_meta` are not kept.
+5. **Layout.** A node at depth _d_ (the longest chain of links from a node that reads none) is in
+   column _d_, at `x = 400 d`; down a column, nodes follow the workflow's order, each 60 below the one
+   above, which leaves room for the 30 of the title bar the editor draws above a node's position.
+   Each is 320 wide and as tall as `LGraphNode.computeSize` makes it: 20 for each row of sockets
+   (the larger of the sockets without a widget and the outputs, at least one), 24 for each widget
+   entry, 96 for a text box, and 6 more, or 14 with widgets. `order` follows the columns. There is
+   no saved view (`extra.ds`), so the editor fits its view to the nodes. The same workflow always
+   gives the same file.
+
+It refuses what the editor cannot hold as given, every case at once in one `ConversionFailed`: a
+class the specs lack (`UnknownNodeClass`) or that is one of `VirtualNodes`', which the editor
+replaces with its own (`EditorOnlyClass`); a list that is no link, a link to a node or output that
+is not there, and a loop (`MalformedLink`, `MissingSource`, `MissingOutput`, `Loop`, which
+`Template.make` reports too); an input the node does not have, or that its option or rows do not add
+(`UnknownInput`); and `Unplaceable`: a value for an input that is only a socket, a link to a widget
+without a socket (an upload button, a DynamicGroup's count), or a value other than the one the
+editor sends for a widget of its own (a 3D view's `image`, a CustomCombo's `index`) or for one it
+never sends. Like `toApi`, it refuses values the editor makes when it queues (`QueueTimeValue`):
+`%date:…%` and `%Node.widget%` in a save class's `filename_prefix`, a dynamic prompt with a
+backslash before `{`, `}` or `|`, or at its end, which the editor cannot send, and an unlinked
+webcam or Load3D scene.
+
+Not done:
+
+- A value for an input that is only a socket (a `*` input, a Switch's lazy input, an Autogrow
+  copy) is refused. The editor sends one only from a widget a subgraph shows on its instance, and
+  `fromApi` makes no subgraphs or groups. Link the input to a node that outputs the value, such as
+  `PrimitiveInt`, instead. Ten templates of the gallery do this, in both recorded versions.
+- The editor's own Load of an API-format file (`app.loadApiJson`) differs: it keeps an id that is
+  not a number as a string (and `12:5` as `12_5`), sets each widget to the value as sent, so a
+  dynamic prompt's `{`, `}` or `//` is read again as syntax when it queues, leaves each control at
+  the editor's default (usually `randomize`), and lays the nodes out with LiteGraph's `arrange`.
+
+**Testing.** `test/workflow/FromApi.test.ts` checks each case above, and the file the editor
+needs field by field. `test/recorded/RoundTrip.test.ts` converts every gallery template that
+`toApi` converts, back with `fromApi`, through `EditorWorkflow.decode` and `toApi` again, and
+reports in `__snapshots__/round-trip-<version>.txt` each template that does not come back the same,
+renumbered as above: on 0.46.4, 688 of 698 come back the same and the ten above are refused, each
+with its reason. `Properties.test.ts` checks that any workflow over the fixture's classes either
+converts, keeping every input, or is refused without dying, and that any dynamic prompt the editor
+can send comes back as it is.
 
 ### Template settings in saved workflows
 

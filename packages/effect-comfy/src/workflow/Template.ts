@@ -437,18 +437,12 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
     `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
   NoOutputNode: () =>
     "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
-  MalformedLink: ({ input, node }) =>
-    `Node ${node}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].`,
-  MissingSource: ({ input, node, source }) =>
-    `Node ${node}'s ${input} is linked to node ${source}, which this workflow does not have. Link it to a node that is there.`,
-  MissingOutput: ({ classType, input, node, outputs, slot, source }) =>
-    `Node ${node}'s ${input} is linked to output ${slot} of node ${source} (${classType}), which ${
-      outputs === 0 ? "has no outputs" : outputs === 1 ? "has only output 0" : `has outputs 0 to ${outputs - 1}`
-    }. Link it to an output that is there.`,
+  MalformedLink: ({ input, node }) => Format.malformedLink(node, input),
+  MissingSource: ({ input, node, source }) => Format.missingSource(node, input, source),
+  MissingOutput: (link) => Format.missingOutput(link),
   MissingInput: ({ classType, input, node }) =>
     `Node ${node} (${classType}) requires ${input}, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API).`,
-  Loop: ({ nodes }) =>
-    `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
+  Loop: ({ nodes }) => Format.loop(nodes),
   UnknownName: ({ closest, name }) =>
     `"${name}" names no input of this workflow. ${suggest(closest, "List the parameters to see the names it takes.")}`,
   AmbiguousName: ({ candidates, name }) =>

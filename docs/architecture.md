@@ -530,7 +530,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
   workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
-  conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and `Template`.
+  conversion to the API format and back, `toApi` and `fromApi`), `NodeSpec` (`/object_info` as
+  specs), `PngMetadata` and `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
