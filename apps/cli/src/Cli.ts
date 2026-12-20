@@ -26,9 +26,13 @@
  *   module of `Graph` nodes; `--check` fails when the file is out of date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
  *   the API format, printed or written to `--out`.
+ * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
+ *   TypeScript that builds it with `Graph`, against the module `codegen`
+ *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
  *
- * `codegen` and `convert` take `--object-info <file>`, a node list saved with
- * `comfy get-object-info > object_info.json`, and then call no server at all.
+ * `codegen`, `convert` and `to-ts` take `--object-info <file>`, a node list
+ * saved with `comfy get-object-info > object_info.json`, and then call no
+ * server at all.
  *
  * Client commands accept `--backend <id>` (or `COMFY_BACKEND`), `--tags <a,b>`,
  * and `--affinity <key>` to route calls on a multi-backend host.
@@ -52,7 +56,7 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, and `codegen` or `convert` with
+ * it: `--help`, `--version`, and `codegen`, `convert` or `to-ts` with
  * `--object-info` need neither.
  *
  * @since 0.0.0
@@ -87,6 +91,7 @@ import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
+import { toTs } from "./commands/toTs.ts"
 import { comfyBackend, comfyEndpoint, hostEndpoint } from "./internal/config.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
@@ -387,7 +392,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       Serve.serve({ server: options.server, connection: options.connection }),
       Backends.backends,
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
-      Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags)
+      Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags)
     ])
   )
   return (
