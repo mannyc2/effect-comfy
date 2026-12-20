@@ -7,7 +7,7 @@ import { Arbitrary, Array, Effect, Exit, Match, Option, Order, Record, Result, S
 import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
 import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
-import { closest } from "../src/workflow/internal/closest.ts"
+import { closest } from "../src/internal/closest.ts"
 import { callStream, erase, procedures } from "../src/internal/erasedRpc.ts"
 import { Reaction, react } from "../src/internal/follow.ts"
 import * as Wire from "../src/internal/wire.ts"

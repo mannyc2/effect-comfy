@@ -23,8 +23,8 @@
  */
 import { Array, Brand, Effect, HashSet, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { ApiNode, type ApiWorkflow } from "./ApiWorkflow.ts"
-import * as ApiGraph from "./internal/apiGraph.ts"
-import * as Closest from "./internal/closest.ts"
+import * as ApiGraph from "../internal/apiGraph.ts"
+import * as Closest from "../internal/closest.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"

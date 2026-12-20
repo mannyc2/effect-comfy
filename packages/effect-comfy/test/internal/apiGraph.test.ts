@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Option, Order, Record } from "effect"
-import * as ApiGraph from "../../../src/workflow/internal/apiGraph.ts"
+import * as ApiGraph from "../../src/internal/apiGraph.ts"
 
 const sorted = (nodes: Readonly<Record<string, Readonly<Record<string, unknown>>>>) =>
   ApiGraph.sourcesFirst(ApiGraph.fromNodes(Record.map(nodes, (inputs) => ({ inputs }))).graph)

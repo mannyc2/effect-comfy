@@ -547,13 +547,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   keeps them, dropped when the `ComfyConnection` connects again, and `retryStale`, which runs an
   effect once more when ComfyUI lost a file it uploaded (see "Uploads named by their content").
   `test/ComfyUploads.test.ts` tests it over `FakeComfy` and over a pool of two.
+- `src/ComfyPreflight.ts`: `check` and `checkOrFail`, a workflow or several checked against the
+  server `ComfyClient` reaches before they are queued: the node classes the workflows use (asked
+  for once each), the values their definitions refuse, and the model files and input images the
+  server lacks, each with the nearest it has. The check itself is `src/internal/validation.ts`,
+  which `Graph.validate` runs offline over generated node classes ("Validating a workflow" in
+  [workflows.md](workflows.md)).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format, and reading and changing
   one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
   workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
   conversion to the API format and back, `toApi` and `fromApi`), `NodeSpec` (`/object_info` as
   specs), `PngMetadata` and `Template`.
-- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
+- `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder, with `Graph.validate`, the
+  offline check of any API workflow against node classes, and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
   `src/graph/GraphCodegen.ts`, behind `comfy to-ts`, goes the other way: a workflow as a module of

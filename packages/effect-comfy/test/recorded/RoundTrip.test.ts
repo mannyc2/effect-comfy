@@ -14,7 +14,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Record, Result, Schema } from "effect"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
 import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
-import * as ApiGraph from "../../src/workflow/internal/apiGraph.ts"
+import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Recording from "./Recording.ts"
 
 type Workflow = Readonly<Record<string, ApiWorkflow.ApiNode>>

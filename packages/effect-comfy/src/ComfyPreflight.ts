@@ -1,0 +1,394 @@
+/**
+ * Checking workflows against a ComfyUI before queueing them, so that one it
+ * would refuse, or could not run, costs no prompt and no GPU time.
+ *
+ * `check` asks the server, through `ComfyClient`, for the node classes the
+ * workflows use and no others, then checks each workflow as
+ * `Graph.validate` does (the same check, over the server's definitions)
+ * and against what only the server knows: the classes it has, the model
+ * files in its folders and the files in its input folder. `checkOrFail` fails
+ * with the report instead, to `yield*` before queueing.
+ *
+ * It needs only a `ComfyClient`, so it checks against one ComfyUI, a host or
+ * a pool alike. Through a pool's, a class counts when any backend has it,
+ * and an input's choices are those of the backend that answered; run it
+ * under `PoolRouting.withBackend` to check against one backend.
+ *
+ * ```ts
+ * const program = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   yield* ComfyPreflight.checkOrFail(workflow)
+ *   return yield* comfy("QueuePrompt", { workflow })
+ * })
+ * ```
+ *
+ * @since 0.0.4
+ */
+import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
+import { ComfyClient } from "./ComfyClient.ts"
+import type { ComfyRequestError } from "./ComfyError.ts"
+import * as Validation from "./internal/validation.ts"
+import { ApiNode, type ApiWorkflow } from "./workflow/ApiWorkflow.ts"
+import * as NodeSpec from "./workflow/NodeSpec.ts"
+
+/**
+ * One thing wrong with a workflow, as `check` finds it. Besides the problems
+ * `Graph.validate` finds (see `Graph.Problem`: `UnknownClass`,
+ * `MissingInput`, `WrongKind`, `NotInteger`, `BelowMin`, `AboveMax`,
+ * `NotInList`, `UnknownOption`, `MalformedLink`, `MissingSource`,
+ * `MissingOutput`, `TypeMismatch`, `Loop`, `TooFewCopies`, `TooFewRows`,
+ * `TooManyRows`, `UnknownRowInput`), here checked against the server's
+ * definitions:
+ *
+ * - `UnknownClass`: the server has no such class (a custom node it lacks);
+ *   `closest` holds the server's class names nearest to it.
+ * - `MalformedNode`: an entry of the workflow is not a node.
+ * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
+ *   nothing and refuses the workflow. Not reported while a node's class is
+ *   unknown, which may be an output node.
+ * - `MissingModel`: a loader names a model file the server's list for it does
+ *   not hold; `choices` holds the nearest it does, and `folder` the server's
+ *   model folder whose files the list holds, when one does.
+ * - `MissingInputFile`: an input the editor uploads to (`LoadImage`'s image)
+ *   names a file the server's input folder does not hold; `choices` holds
+ *   the nearest it does.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const Problem = Validation.Problem
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type Problem = typeof Problem.Type
+
+/**
+ * What is wrong, and what to do about it.
+ *
+ * **Example** (Explaining a model file the server does not have)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfyPreflight } from "effect-comfy"
+ * import { Template } from "effect-comfy/workflow"
+ *
+ * const problem = ComfyPreflight.Problem.cases.MissingModel.make({
+ *   node: "4",
+ *   classType: "CheckpointLoaderSimple",
+ *   input: "ckpt_name",
+ *   file: "sd_xl_base.safetensors",
+ *   choices: Template.Choices.cases.Closest.make({ choices: ["sd_xl_base_1.0.safetensors"] }),
+ *   folder: "checkpoints"
+ * })
+ *
+ * ComfyPreflight.describeProblem(problem) // => 'Node 4 (CheckpointLoaderSimple)\'s ckpt_name is "sd_xl_base.safetensors", a model file the server does not have in its checkpoints folder. Did you mean "sd_xl_base_1.0.safetensors"?'
+ * ```
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const describeProblem: (problem: Problem) => string = Validation.describe({
+  lacks: "which this server does not have",
+  otherwise: (node) => `Install the custom node that provides it, or remove node ${node}.`
+})
+
+/**
+ * What `check` found wrong with one workflow: every problem, node by node in
+ * the workflow's order, or none.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const Report = Schema.Struct({ problems: Schema.Array(Problem) })
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type Report = typeof Report.Type
+
+/**
+ * A workflow failed its preflight. `reports` holds one report for each
+ * workflow checked, in order; at least one has problems.
+ *
+ * @since 0.0.4
+ * @category errors
+ */
+export class PreflightFailed extends Schema.TaggedError<PreflightFailed, { readonly brand: unique symbol }>()(
+  "PreflightFailed",
+  { reports: Schema.NonEmptyArray(Report) }
+) {
+  /**
+   * @since 0.0.4
+   */
+  override get message(): string {
+    const several = this.reports.length > 1
+    return Array.join(
+      Array.flatMap(this.reports, ({ problems }, index) =>
+        Array.map(problems, (problem) =>
+          several ? `Workflow ${index + 1}: ${describeProblem(problem)}` : describeProblem(problem)
+        )
+      ),
+      "\n"
+    )
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Checking
+// -----------------------------------------------------------------------------
+
+// As many questions at once as `comfy convert` asks for node classes.
+const concurrency = 4
+
+// Every class `SearchNodes` lists, to suggest one for a class the server lacks.
+const allClasses = 100_000
+
+const decodeNode = Schema.decodeUnknownResult(ApiNode)
+
+type MissingModel = Extract<Problem, { readonly _tag: "MissingModel" }>
+
+// A model file the server lacks, until the server's folders are known: the
+// choices of its input, to tell which folder they are the files of.
+interface Pending {
+  readonly _tag: "Pending"
+  readonly problem: MissingModel
+  readonly options: ReadonlyArray<NodeSpec.Choice>
+}
+
+const isPending = (problem: Problem | Pending): problem is Pending => Predicate.isTagged(problem, "Pending")
+
+// A workflow's nodes, and the entries that are not nodes.
+const nodesOf = (
+  workflow: ApiWorkflow
+): { readonly nodes: Readonly<Record<string, ApiNode>>; readonly malformed: ReadonlyArray<Problem> } => {
+  const [nodes, malformed] = Array.partition(Record.toEntries(workflow), ([node, value]) =>
+    Result.match(decodeNode(value), {
+      onSuccess: (apiNode) => Result.succeed([node, apiNode] as const),
+      onFailure: (error) => Result.fail(Problem.cases.MalformedNode.make({ node, message: error.message }))
+    })
+  )
+  return { nodes: Record.fromEntries(nodes), malformed }
+}
+
+// A value not among its input's choices: a file of the input folder for an
+// input the editor uploads to, a model file for a list of files or a name
+// that reads as one, else a choice.
+const missed = (miss: Validation.Miss): Problem | Pending => {
+  const where = { node: miss.node, classType: miss.classType, input: miss.input }
+  const choices = Validation.choicesFor(miss.value, miss.options)
+  if (Predicate.isString(miss.value) && miss.files === "upload") {
+    return Problem.cases.MissingInputFile.make({ ...where, file: miss.value, choices })
+  }
+  if (Predicate.isString(miss.value) && (miss.files === "model" || Validation.looksLikeFile(miss.value))) {
+    return {
+      _tag: "Pending",
+      problem: Problem.cases.MissingModel.make({ ...where, file: miss.value, choices }),
+      options: miss.options
+    }
+  }
+  return Validation.notInList(miss)
+}
+
+// The folder whose files an input's choices are: the one, of those with
+// files, whose files all are among them and that has the most. A tie names
+// none, since either could be meant.
+const folderFor = (
+  options: ReadonlyArray<NodeSpec.Choice>,
+  listings: ReadonlyArray<readonly [folder: string, files: ReadonlyArray<string>]>
+): Option.Option<string> => {
+  const fitting = Array.filter(
+    listings,
+    ([, files]) => Array.isReadonlyArrayNonEmpty(files) && Array.every(files, (file) => Array.contains(options, file))
+  )
+  const most = Array.reduce(fitting, 0, (top, [, files]) => Math.max(top, files.length))
+  return Array.match(
+    Array.filter(fitting, ([, files]) => files.length === most),
+    {
+      onEmpty: () => Option.none(),
+      onNonEmpty: (best) => (best.length === 1 ? Option.some(Array.headNonEmpty(best)[0]) : Option.none())
+    }
+  )
+}
+
+// Whether ComfyUI would refuse the workflow for having no output node: every
+// node read, every class known, and none an output node.
+const lacksOutputNode = (
+  nodes: Readonly<Record<string, ApiNode>>,
+  malformed: ReadonlyArray<Problem>,
+  classOf: (classType: string) => Option.Option<Validation.Class>
+): boolean =>
+  Array.isReadonlyArrayEmpty(malformed) &&
+  Array.every(Record.values(nodes), (node) => Option.isSome(classOf(node.class_type))) &&
+  !Array.some(Record.values(nodes), (node) =>
+    Option.exists(classOf(node.class_type), (nodeClass) => nodeClass.outputNode === true)
+  )
+
+const reportsOf = Effect.fnUntraced(function* (
+  workflows: ReadonlyArray<ApiWorkflow>
+): Effect.fn.Return<ReadonlyArray<Report>, ComfyRequestError, ComfyClient> {
+  const comfy = yield* ComfyClient
+  const read = Array.map(workflows, (workflow) => nodesOf(workflow))
+  const classTypes = Array.dedupe(
+    Array.flatMap(read, ({ nodes }) => Array.map(Record.values(nodes), (node) => node.class_type))
+  )
+  // A class the server lacks comes back empty.
+  const definitions = yield* Effect.forEach(
+    classTypes,
+    (nodeClass) =>
+      Effect.map(comfy("GetObjectInfo", { nodeClass }), (info) =>
+        Option.map(Record.get(info, nodeClass), (definition) => NodeSpec.fromDefinition(nodeClass, definition))
+      ),
+    { concurrency }
+  )
+  const classes = Record.fromEntries(
+    Array.map(Array.getSomes(definitions), (spec) => [spec.classType, Validation.fromSpec(spec)] as const)
+  )
+  const classOf = (classType: string): Option.Option<Validation.Class> => Record.get(classes, classType)
+  const known = Array.some(classTypes, (classType) => !Record.has(classes, classType))
+    ? Array.map((yield* comfy("SearchNodes", { limit: allClasses })).nodes, (node) => ({
+        classType: node.name,
+        title: node.displayName
+      }))
+    : []
+  const found = Array.map(read, ({ malformed, nodes }) => [
+    ...malformed,
+    ...Validation.check(
+      nodes,
+      (classType) => classOf(classType),
+      known,
+      (miss) => missed(miss)
+    ),
+    ...(lacksOutputNode(nodes, malformed, (classType) => classOf(classType))
+      ? [Problem.cases.NoOutputNode.make({})]
+      : [])
+  ])
+  // The server's folders are asked for only to place a model file it lacks.
+  const listings = Array.some(found, (problems) => Array.some(problems, (problem) => isPending(problem)))
+    ? yield* Effect.flatMap(comfy("ListModelFolders", undefined), (folders) =>
+        Effect.forEach(
+          folders,
+          (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
+          { concurrency }
+        )
+      )
+    : []
+  return Array.map(found, (problems): Report => ({
+    problems: Array.map(problems, (problem) =>
+      isPending(problem)
+        ? Option.match(folderFor(problem.options, listings), {
+            onNone: () => problem.problem,
+            onSome: (folder) => Problem.cases.MissingModel.make({ ...problem.problem, folder })
+          })
+        : problem
+    )
+  }))
+})
+
+const isWorkflowList = (input: ReadonlyArray<ApiWorkflow> | ApiWorkflow): input is ReadonlyArray<ApiWorkflow> =>
+  Array.isArray(input)
+
+/**
+ * Checks a workflow, or several at once, against the ComfyUI the client
+ * reaches, and reports every problem it finds in each: a report for the
+ * workflow, or one for each of a list of them, in order. It asks the server
+ * for the node classes the workflows use, once each, and for its classes'
+ * names only when one is missing (to suggest the nearest), and for its model
+ * folders only when a model file is missing (to name the folder it goes in).
+ *
+ * Its checks are `Graph.validate`'s, over the server's definitions, so it
+ * shares their limits (see `Graph.validate`), except that it knows each
+ * input's choices: it reports a model file not in a loader's list and a file
+ * not in the input folder, and, as ComfyUI does, takes the name of a file in
+ * a folder under the input folder, or annotated as one of the output or temp
+ * folder (`ComfyUI_00001_.png [output]`), which the list does not show. A
+ * custom node's own check of its inputs (`VALIDATE_INPUTS`), which the
+ * server's definitions do not show, may take a value this refuses.
+ *
+ * **Example** (Finding a model file the server does not have)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { ComfyPreflight } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const workflow = {
+ *   ...Samples.txt2img,
+ *   "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "sd_xl_base.safetensors" } }
+ * }
+ *
+ * const report = await Effect.runPromise(ComfyPreflight.check(workflow).pipe(Effect.provide(FakeComfy.layerClient)))
+ * report.problems.map((problem) => problem._tag) // => ["MissingModel"]
+ * report.problems.map((problem) => ComfyPreflight.describeProblem(problem)) // => ['Node 4 (CheckpointLoaderSimple)\'s ckpt_name is "sd_xl_base.safetensors", a model file the server does not have in its checkpoints folder. Did you mean "sd_xl_base_1.0.safetensors"?']
+ * ```
+ *
+ * **Example** (Checking several workflows at once)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { ComfyPreflight } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const reports = await Effect.runPromise(
+ *   ComfyPreflight.check([Samples.txt2img, { "1": { class_type: "KSamplr", inputs: {} } }]).pipe(
+ *     Effect.provide(FakeComfy.layerClient)
+ *   )
+ * )
+ * reports.map((report) => report.problems.map((problem) => problem._tag)) // => [[], ["UnknownClass"]]
+ * reports[1]?.problems[0] // => { _tag: "UnknownClass", node: "1", classType: "KSamplr", closest: ["KSampler"] }
+ * ```
+ *
+ * @since 0.0.4
+ * @category checking
+ */
+export function check(
+  workflows: ReadonlyArray<ApiWorkflow>
+): Effect.Effect<ReadonlyArray<Report>, ComfyRequestError, ComfyClient>
+export function check(workflow: ApiWorkflow): Effect.Effect<Report, ComfyRequestError, ComfyClient>
+export function check(
+  input: ReadonlyArray<ApiWorkflow> | ApiWorkflow
+): Effect.Effect<ReadonlyArray<Report> | Report, ComfyRequestError, ComfyClient> {
+  return isWorkflowList(input)
+    ? reportsOf(input)
+    : Effect.map(reportsOf([input]), (reports) => Option.getOrElse(Array.head(reports), () => ({ problems: [] })))
+}
+
+/**
+ * Checks as `check` does, and fails with `PreflightFailed`, holding every
+ * report, when a workflow has a problem: a step to `yield*` before queueing.
+ *
+ * **Example** (Refusing a workflow before it is queued)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { ComfyPreflight } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const workflow = { ...Samples.txt2img, "5": { class_type: "EmptyLatentImage", inputs: { width: 8, height: 512, batch_size: 1 } } }
+ *
+ * const error = await Effect.runPromise(
+ *   Effect.flip(ComfyPreflight.checkOrFail(workflow)).pipe(Effect.provide(FakeComfy.layerClient))
+ * )
+ * error.message // => "Node 5 (EmptyLatentImage)'s width is 8, below its minimum of 16. Give it 16 or more."
+ * ```
+ *
+ * @since 0.0.4
+ * @category checking
+ */
+export function checkOrFail(
+  workflows: ReadonlyArray<ApiWorkflow>
+): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient>
+export function checkOrFail(
+  workflow: ApiWorkflow
+): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient>
+export function checkOrFail(
+  input: ReadonlyArray<ApiWorkflow> | ApiWorkflow
+): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient> {
+  return Effect.flatMap(reportsOf(isWorkflowList(input) ? input : [input]), (reports) =>
+    Array.isReadonlyArrayNonEmpty(reports) &&
+    Array.some(reports, (report) => Array.isReadonlyArrayNonEmpty(report.problems))
+      ? Effect.fail(new PreflightFailed({ reports }))
+      : Effect.void
+  )
+}

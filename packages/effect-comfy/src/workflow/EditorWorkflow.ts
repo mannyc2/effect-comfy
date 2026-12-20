@@ -91,7 +91,7 @@ import {
   String
 } from "effect"
 import type { ApiNode } from "./ApiWorkflow.ts"
-import * as ApiGraph from "./internal/apiGraph.ts"
+import * as ApiGraph from "../internal/apiGraph.ts"
 import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"

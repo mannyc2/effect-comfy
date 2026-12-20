@@ -568,7 +568,8 @@ const workflow = Graph.build((graph) => {
   can be passed directly; a node with several is not itself an output.
 - **Values are typed loosely and checked at run time.** `int` and `float` are `number` in the
   types; ranges are checked by the same schemas as templates when the workflow is run (or
-  described) against the live server. Combos with a fixed list (samplers, schedulers) become
+  described) against the live server, and by `Graph.validate` and `ComfyPreflight` before it is
+  queued (below). Combos with a fixed list (samplers, schedulers) become
   string-literal unions, and their `options` keep the list as literal types, also through
   `Graph.optional`: `Schema.Literals(Nodes.KSampler.inputs.sampler_name.options)` takes exactly
   the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
@@ -719,6 +720,114 @@ export const { workflow, result: outputs } = Graph.buildWith((graph) => {
   (ComfyUI reads every list as one) and nodes that read from each other in a loop:
   `GraphCodegen.InvalidWorkflow` lists them all (`GraphCodegen.describeProblem` words each), and
   the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
+
+### Validating a workflow, offline and live
+
+Two checks find what ComfyUI would refuse before a workflow is queued, each reporting every
+problem at once, node by node, as a tagged union with a sentence for each (`describeProblem`):
+
+- **Offline.** `Graph.validate(workflow, Nodes)` checks any API workflow (one `Graph.build` made,
+  or one exported from the editor) against node classes: the module `comfy codegen` wrote, as
+  imported (`generatedFrom` is skipped), or any record of `Graph.node` classes. It is pure: no
+  server, no effect, so a test or a build step can run it. It returns `Graph.Problem`s.
+- **Live.** `ComfyPreflight.check(workflow)`, or `check([a, b])` for one report per workflow,
+  asks the server through `ComfyClient` for the classes the workflows use, once each
+  (`GetObjectInfo` per class, four at a time, as `comfy convert` does), and runs the same check
+  over the server's definitions. It asks for the server's class list (`SearchNodes`) only when a
+  class is missing, to suggest the nearest by name or title, and for its model folders
+  (`ListModelFolders`, `ListModels`) only when a model file is missing, to name the folder it goes
+  in. `checkOrFail` fails with `PreflightFailed`, which holds every report, to `yield*` before
+  `QueuePrompt`. Through a pool's `ComfyClient` a class counts when any backend has it; under
+  `PoolRouting.withBackend` it checks one backend.
+
+Both find:
+
+| Problem                                        | What is wrong                                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `UnknownClass`                                 | a class the classes (offline) or the server (live) lack, with the nearest ones        |
+| `MissingInput`                                 | a required input neither linked nor given, a default notwithstanding                  |
+| `WrongKind`, `NotInteger`                      | a value not of its input's kind (`INT`, `FLOAT`, `STRING`, `BOOLEAN`, a combo)        |
+| `BelowMin`, `AboveMax`                         | a number past its bounds                                                              |
+| `NotInList`                                    | a value not among a combo's choices, with the nearest, or all when there are few      |
+| `MalformedLink`, `MissingSource`               | a list that is no `[node id, output]`, or a link to a node the workflow lacks         |
+| `MissingOutput`, `TypeMismatch`                | a link to an output the class lacks, or of a type the input does not take             |
+| `Loop`                                         | nodes that feed each other                                                            |
+| `TooFewCopies`                                 | an Autogrow given fewer copies than the first `min` of a required template            |
+| `UnknownOption`                                | a DynamicCombo key none of its options has                                            |
+| `TooFewRows`, `TooManyRows`, `UnknownRowInput` | a DynamicGroup short of `min` rows, a row at or past `max`, a name no row's field has |
+
+Only the live check finds `MalformedNode` (an entry with no `class_type` or `inputs`),
+`NoOutputNode` (ComfyUI's `prompt_no_outputs`; not reported while a class is unknown, since it may
+be the output node), `MissingModel` (a loader's file the server's list lacks, with the nearest and,
+when one folder's files are exactly what the list holds, the folder) and `MissingInputFile` (an
+input the editor uploads to, `LoadImage`'s image, naming a file not in the input folder). Offline,
+a `Graph.file()` input's choices are the server's, so any name passes.
+
+**One check, two descriptions.** `src/internal/validation.ts` describes each input once, as a
+`Field`: a link and the types it takes, a number with its bounds, a string, a boolean, a combo
+with its choices (when known) and whether they are files, or one of the V3 dynamic inputs with
+the fields it expands into. `Graph.validate` makes `Field`s from `Graph.Input`s, `ComfyPreflight`
+from `NodeSpec`s, and both call the one `check`, which walks the workflow, expands the dynamic
+inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which `Template`
+uses too). The one thing the two decide differently is what a value missing from a combo's list
+means, so `check` takes it as a function: offline it is always `NotInList`; live it is a
+`MissingInputFile` for an upload input, a `MissingModel` for a list of files (or a name that reads
+as a file), and otherwise `NotInList`. `Graph.Problem` holds the cases both find and
+`ComfyPreflight.Problem` adds the live ones, so a `Graph.Problem` is a `ComfyPreflight.Problem`. A
+test checks that the two report the same over the fixture classes, generated from the same
+definitions the fake server serves.
+
+**Against ComfyUI.** Checked against ComfyUI 0.46.4 (`execution.py`: `validate_inputs`,
+`validate_prompt`; `comfy_execution/validation.py`: `validate_node_input`; `comfy_api/latest/_io.py`:
+the dynamic inputs). Every prompt the recorded scenarios ran passes both checks, and each prompt
+ComfyUI refused fails with what ComfyUI said (`test/graph/Graph.validate.test.ts`,
+`test/ComfyPreflight.test.ts`). The checks follow ComfyUI's rules where they can see them:
+link types match as `validate_node_input` decides without `strict` (the same type, `*` on either
+side, or two comma-separated lists sharing a type), bounds and choices as `validate_inputs` checks
+them, a value under `{ "__value__": ... }` unwrapped first, a list of choices taken for a combo,
+a DynamicGroup's rows counted and indexed as `_io.py` does, and a name the class does not declare,
+or a value given to an input that takes links, not checked. They differ here:
+
+- **Stricter: every node.** ComfyUI checks only the nodes its output nodes read from, and queues a
+  workflow when one output node passes, reporting the others. These check every node, so a node
+  left unconnected beside the graph is reported (`Template.make` follows ComfyUI here).
+- **Stricter: kinds.** ComfyUI converts a value with Python's `int`, `float`, `str` or `bool`
+  before its checks, so `"20"` passes as an `INT` and `2.5` becomes `2`. These take only a value
+  of the input's kind.
+- **Stricter: a DynamicCombo's key.** ComfyUI expands an option only when it finds its key, and
+  otherwise checks none of its inputs and queues the node, which then fails when it runs (the
+  recording's `source_stats: "nope"`). These report the key.
+- **Stricter: MatchType.** `NodeSpec` reads a `COMFY_MATCHTYPE_V3` input as a link of the types its
+  template allows, as the editor does; ComfyUI takes any link there and leaves it to the editor.
+- **Narrowed types: stricter offline, looser live.** `NodeSpec` reads an input of several types
+  shown as one widget (`FLOAT,INT` drawn as `FLOAT`) as that widget's kind and keeps no other
+  type, and `comfy codegen` writes it so. Offline, then, an `INT` link to
+  `LTXVEmptyLatentAudio`'s `frame_rate` is refused. Live, a widget's spec says it was read this
+  way (`widgetType`), so a link to such an input is not checked at all, where ComfyUI checks it
+  against every type.
+- **Looser offline: what the classes leave out.** Whether a class is an output node, a file
+  input's choices and whether a combo takes several choices (`multiselect`) are not in the
+  generated classes, so offline a workflow with no output node, a missing file and a list given to
+  a single-choice combo pass.
+- **Either way: a class's own check.** A class whose `VALIDATE_INPUTS` (V1) or `validate_inputs`
+  (V3) takes an input skips ComfyUI's checks of it, and one that takes `input_types` skips its link
+  types. The server's definitions do not say which, so these check such an input as any other and
+  may refuse what the class takes. For an upload input they do as `LoadImage` does: a name in a
+  folder under the input folder (`pets/cat.png`) or annotated as another folder's
+  (`ComfyUI_00001_.png [output]`, `[temp]`) passes, since the input folder's list holds only its
+  own files.
+- **Either way: a custom `*`.** A custom node's type that matches others by overriding Python's
+  `__ne__` (the old "any type" trick) matches only itself and `*` here.
+
+`test/graph/__snapshots__/validate-<version>.txt` records what the offline check finds in each
+gallery template, as the editor converts it, against that version's generated classes: mostly
+model files and backends a CPU-only server without models does not list, the narrowed
+`frame_rate`, nodes no output reads from, and widget values the editor gave to the next widget
+when a template was out of step with its class.
+
+`Template.make` is the third check, of a workflow as a template: it reads the names and settings
+a template adds, finds a misspelled input name (which ComfyUI and these checks ignore), and does
+not check link types.
 
 ### Not built yet: `effect-comfy/nodes`
 

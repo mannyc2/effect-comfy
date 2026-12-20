@@ -12,7 +12,7 @@
  * @since 0.0.0
  */
 import { Array, Equal, HashMap, HashSet, Option, Order, Predicate, Record, Result, Schema } from "effect"
-import * as ApiGraph from "./internal/apiGraph.ts"
+import * as ApiGraph from "../internal/apiGraph.ts"
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const
 

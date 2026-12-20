@@ -206,19 +206,22 @@ folder with an `index.ts` barrel. One root barrel for a library with three audie
 code, workflow tooling, tests) made every user see every module, and let anything import
 anything. The library now has eight entry points, chosen by what each one needs:
 
-| Entry point             | Modules                                                                                                                                                                           | Needs                                                                   |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `ComfyUploads`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                                                      |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                            | `Schema` only                                                           |
-| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `NodeCodegen`                                                                                                                                            | `workflow`                                                              |
-| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                             | the client, `workflow`                                                  |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                      | the client, `pool`, `workflow`                                          |
-| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                          | `effect/cli`, any `RpcGroup`                                            |
-| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                         | `effect/ai`; the client for `TemplateTools`                             |
-| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                                            | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
+| Entry point             | Modules                                                                                                                                                                                             | Needs                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyUploads`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                                                      |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                              | `Schema` only                                                           |
+| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `NodeCodegen`                                                                                                                                                              | `workflow`                                                              |
+| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                               | the client, `workflow`                                                  |
+| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                        | the client, `pool`, `workflow`                                          |
+| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                            | `effect/cli`, any `RpcGroup`                                            |
+| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                           | `effect/ai`; the client for `TemplateTools`                             |
+| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                                                              | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
-  (`internal/nullAsMissing.ts`), `graph` and the client only `workflow`, `pool` the client and
+  (`internal/nullAsMissing.ts`, and `internal/closest.ts` and `internal/apiGraph.ts`, which
+  `Template` shares with `Graph.validate` and `ComfyPreflight`), `graph` and the client only
+  `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
+  `ComfyPreflight` share), `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
@@ -264,7 +267,9 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   does `src/graph/internal/fingerprint.ts`, which `Graph.build`'s content ids hash with.
   `examples/src/nodes.ts` stays as a checked-in file, and
   `examples/test/03-build-a-workflow.test.ts` loses its "nodes.ts is what codegen.ts writes today"
-  test. `GraphCodegen` and `comfy to-ts` come out alone the same way, leaving `NodeCodegen` and
+  test. `test/graph/Graph.validate.test.ts` loses its tests against recorded ComfyUIs, which
+  validate against the module generated for each, and their snapshots in `test/graph/__snapshots__/`.
+  `GraphCodegen` and `comfy to-ts` come out alone the same way, leaving `NodeCodegen` and
   `internal/nodeModule.ts`: delete `GraphCodegen.ts` and its test files above, `toTs.ts` and
   `nodeClasses.ts`, and drop its export line, the `to-ts` subcommand and its three tests.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
@@ -272,7 +277,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json`, the lines in
   `docs/effect-audit.md` that name the recorder, and the `NodeCodegen on ComfyUI <version>` tests
   at the end of `test/graph/NodeCodegen.test.ts` (along with its `Recording` and `Layer` imports),
-  which load the module written for each recording.
+  which load the module written for each recording, and the tests against recorded ComfyUIs at
+  the end of `test/graph/Graph.validate.test.ts` and `test/ComfyPreflight.test.ts`.
   The library, its fake and the other tests do not import any of it.
 - **The command line (`effect-comfy/cli`: `RpcCli`).** The `comfy` app is built on it, so removing
   it removes `apps/cli/` too (its commands, `run` and `printError` all use it). Delete
@@ -296,7 +302,13 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
   its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfySchema`,
   `ComfyUploads` and `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
-  `internal/remoteClient.ts`), and those lines go too.
+  `internal/remoteClient.ts`), and those lines go too, with the pool test in
+  `test/ComfyPreflight.test.ts` and `ComfyPreflight`'s note on checking through a pool.
+- **Live preflight (`ComfyPreflight`).** Delete `packages/effect-comfy/src/ComfyPreflight.ts` and
+  `packages/effect-comfy/test/ComfyPreflight.test.ts`, drop its line in `src/index.ts` and the
+  mentions in `Graph`'s module doc and `Graph.validate`'s. `src/internal/validation.ts` stays for
+  `Graph.validate`; only its live cases (`liveCases`, `Problem`, `looksLikeFile`, `fromSpec`) and
+  the live texts of `describe` go with it.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

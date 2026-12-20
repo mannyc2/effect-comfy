@@ -4,7 +4,7 @@ import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema } from 
 import { Graph } from "../../src/graph/index.ts"
 import { txt2img, upscale } from "../../src/testing/Samples.ts"
 import { ApiWorkflow } from "../../src/workflow/index.ts"
-import * as ApiGraph from "../../src/workflow/internal/apiGraph.ts"
+import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 import * as Recording from "../recorded/Recording.ts"
 

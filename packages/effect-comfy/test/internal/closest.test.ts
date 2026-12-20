@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Option } from "effect"
-import { closest, nearestText } from "../../../src/workflow/internal/closest.ts"
+import { closest, nearestText } from "../../src/internal/closest.ts"
 
 const near = (given: string, candidates: ReadonlyArray<string>) => closest(given, candidates, (each) => [each])
 

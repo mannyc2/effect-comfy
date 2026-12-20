@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Equal, Option, Record, Schema } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
-import * as ApiGraph from "../../src/workflow/internal/apiGraph.ts"
+import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Samples from "../../src/testing/Samples.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 

@@ -17,7 +17,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
-import * as ApiGraph from "../../src/workflow/internal/apiGraph.ts"
+import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Recording from "./Recording.ts"
 
 // Each `Class.input` once, sorted.
