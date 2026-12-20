@@ -191,8 +191,14 @@ How the handlers do it:
   ComfyUI answered with, as sent up to its first 4096 characters: its API documents few of its
   error answers, and the body says why it refused. A host drops the body, since an error page (a
   proxy's, say) can name ComfyUI's address, and drops Python `traceback` entries from validation
-  `nodeErrors` (on both rejected prompts and queued prompts with outputs left out) so server paths
-  stay off the wire while error types, messages, details and input names remain.
+  reports (each node's issues in `nodeErrors`, on both rejected prompts and queued prompts with
+  outputs left out, and a rejection's own `extraInfo`) so server paths stay off the wire while
+  error types, messages, details and input names remain.
+- A validation report is read part by part (`internal/wire.ts`), not with one schema: a custom
+  node may write any `extra_info`, or an issue missing a field, and refusing the whole answer as
+  an `InvalidAnswer` would hide which node failed. A field that cannot be read is `""` or left
+  out, an issue that is not an object is dropped, and `extra_info` keys other than ComfyUI's own
+  are kept under their names.
 - `Run` owns only the prompt it queues itself, from the moment it posts it: when its stream stops
   before the prompt ends, a finalizer takes the prompt off the queue (`POST /queue` with `delete`)
   or, once it runs, interrupts it (`POST /interrupt` with its `prompt_id`). A prompt it found under
@@ -439,7 +445,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
   `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
   `GetImage` accepts an optional `channel` (`rgb` or `a`, which ComfyUI writes anew as a PNG).
-- `src/ComfyError.ts`: the errors the procedures declare.
+- `src/ComfyError.ts`: the errors the procedures declare, and readers of a validation report
+  (`validationIssues`, `missingInputFiles`, `missingNodeClasses`, `invalidChoices`,
+  `formatValidationError`) and of a node's failure (`isOutOfMemory`). The report itself is
+  `ComfySchema.NodeErrors`, shared by `PromptValidationError`, `Queued` and `PromptState`.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
   `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
   sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes.

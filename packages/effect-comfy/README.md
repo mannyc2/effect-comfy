@@ -69,6 +69,20 @@ comfy("GetSystemStats", undefined).pipe(
 )
 ```
 
+A workflow ComfyUI refuses fails with `PromptValidationError`, whose `nodeErrors` hold each node's
+issues as ComfyUI reported them (`type`, `message`, `details`, `extraInfo`), read without failing
+on a custom node's odd entry. `ComfyError` reads the common cases from it: `formatValidationError`
+writes a line per rejected input, `missingInputFiles` lists the files a loader node could not find
+(upload them and run again), `missingNodeClasses` the node classes ComfyUI does not have, and
+`invalidChoices` the inputs set to a value their list does not offer. `isOutOfMemory` tells a
+`RunFailed` that ran out of GPU memory from other failures.
+
+```ts
+comfy("Run", { workflow }).pipe(
+  Effect.tapErrorTag("PromptValidationError", (error) => Console.error(ComfyError.formatValidationError(error)))
+)
+```
+
 `RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
 
@@ -159,6 +173,7 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | Through a host, a run whose caller's connection drops leaves its prompt when the caller has its id; one the caller stops cancels it                   | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it                         | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts) |
 | A run reports the end of its prompt, and stopping it early interrupts or dequeues a prompt it queued, never one it found under its id                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                |
+| A validation report is read whatever a custom node puts in it, and a host drops every Python traceback from it                                        | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)             |
 | MCP tools return a declared failure as an error result (`isError`) carrying the whole error, not only its message                                     | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                             |
 | A run still ends when its socket drops while the prompt finishes, and when the socket stays down                                                      | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | A run fails once ComfyUI has not answered for `unreachableAfter`, though the socket stays busy, and leaves its prompt only when the caller has its id | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
