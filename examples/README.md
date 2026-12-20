@@ -59,6 +59,7 @@ classes.
 bun run test --project examples
 ```
 
-The tests run each example against `FakeComfy` from `effect-comfy/testing`, a small ComfyUI server
-started inside the test. [10-test-your-code](./test/10-test-your-code.test.ts) shows how to do the
-same for your own code.
+The tests run each example against `FakeComfy` from `effect-comfy/testing`, a small ComfyUI
+started inside the test, on a real HTTP server. [10-test-your-code](./test/10-test-your-code.test.ts)
+shows how to do the same for your own code with `FakeComfy.layerClient`, which needs no server, and
+how to make a prompt fail.
