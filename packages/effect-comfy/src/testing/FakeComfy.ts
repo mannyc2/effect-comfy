@@ -2232,10 +2232,13 @@ const baseUrl = Effect.gen(function* () {
 
 // A `ComfyConnection` to the fake, through the client that loses requests as
 // the `DropsRequest` and `DropsReply` scenarios say. That client is the
-// connection's own: the caller's `HttpClient`, if any, stays as it is.
-const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url }))).pipe(
-  Layer.provide(FaultyHttpClient)
-)
+// connection's own: the caller's `HttpClient`, if any, stays as it is. It
+// does not probe a silent socket: the fake's sockets cannot go half-open, and
+// a test that moves a TestClock past `probeAfter` would also pass the probe's
+// timeout before the fake could answer, and reconnect for nothing.
+const Connection = Layer.unwrap(
+  Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url, probeAfter: false }))
+).pipe(Layer.provide(FaultyHttpClient))
 
 /**
  * The fake ComfyUI and the host, served by the `HttpServer` the caller
