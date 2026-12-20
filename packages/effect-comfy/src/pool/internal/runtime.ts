@@ -18,7 +18,8 @@ import { canonicalRef } from "./uploads.ts"
 export interface PoolDispatchConfig {
   /**
    * Whether backends have independent local disks (`"local"`, default) or
-   * share input/output/userdata storage (`"shared"`).
+   * share input/output/userdata storage (`"shared"`). Under `"local"`, the
+   * pool copies the uploads a write loads to the backend that runs it.
    */
   readonly storage?: StorageMode | undefined
   /**
@@ -47,6 +48,7 @@ const canonicalArtifacts = (
     release: (promptId, backendId) => directory.release(promptId, backendId),
     evict: (promptId, backendId) => directory.evict(promptId, backendId),
     recordArtifact: (ref, backendId) => directory.recordArtifact(canonicalRef(ref), backendId),
+    recordCopy: (ref, from, to) => directory.recordCopy(canonicalRef(ref), from, to),
     locateArtifact: (ref) => directory.locateArtifact(canonicalRef(ref))
   })
 

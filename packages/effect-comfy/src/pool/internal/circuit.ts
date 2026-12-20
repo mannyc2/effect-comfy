@@ -5,7 +5,8 @@
  * - Keys each backend's circuit as `comfy-backend:<id>` (or
  *   `comfy-backend:<id>@<epoch>` after `resetCircuit`).
  * - Classifies only transient infrastructure failures (`ComfyUnreachable`,
- *   transient 408/429/5xx `ErrorStatus`, defects) as circuit failures;
+ *   transient 408/429/5xx `ErrorStatus`, defects, and an `UploadNotCopied`
+ *   whose write to the backend failed so) as circuit failures;
  *   user/workflow errors (`PromptValidationError`, `RunFailed`,
  *   `RunInterrupted`, `PromptNotFound`, `InvalidAnswer`, non-transient 4xx)
  *   are `Ignored` so caller mistakes or malformed saved workflows never trip a
@@ -34,13 +35,14 @@ import {
 } from "effect"
 import { CircuitBreaker } from "effect/persistence"
 import { ComfyRequestError, isTransient } from "../../ComfyError.ts"
-import { NoAvailableBackend, NoBackendReason } from "../PoolError.ts"
+import { NoAvailableBackend, NoBackendReason, UploadNotCopied } from "../PoolError.ts"
 import { BackendId } from "../PoolSchema.ts"
 
 const CIRCUIT_PREFIX = "comfy-backend:"
 
 const decodeBackendId = Schema.decodeUnknownOption(BackendId)
 const isComfyRequestError = Schema.is(ComfyRequestError)
+const isUploadNotCopied = Schema.is(UploadNotCopied)
 
 /** Runtime type guard for `CircuitBreaker.CircuitBreakerError`. */
 export const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError)
@@ -96,8 +98,12 @@ export const backendIdAndEpochFromCircuitKey = (
     : Option.none()
 }
 
-const classifyBackendError = (error: unknown): CircuitBreaker.Outcome =>
-  isComfyRequestError(error) && isTransient(error) ? CircuitBreaker.failure() : CircuitBreaker.ignored
+// A copy that failed writing to the backend counts against it; one that
+// failed reading the file counted against the backend it read from.
+const classifyBackendError = (error: unknown): CircuitBreaker.Outcome => {
+  const cause = isUploadNotCopied(error) && error.step === "upload" ? error.cause : error
+  return isComfyRequestError(cause) && isTransient(cause) ? CircuitBreaker.failure() : CircuitBreaker.ignored
+}
 
 // Domain-aware exit classifier for ComfyUI backend calls: transient
 // infrastructure failures trip the circuit; caller / workflow errors and

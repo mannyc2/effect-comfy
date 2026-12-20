@@ -276,15 +276,36 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
     pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure).
     `PoolHooks.PoolHooks` observes health transitions, route decisions, and failovers via `Effect.serviceOption`.
-  - `PromptDirectory` tracks `PromptId -> BackendId` and artifact affinity in bounded TTL STM maps (`TxHashMap`
-    - `TxQueue`, or durable `layerKeyValueStore`), composing inside `Effect.tx` with
-      `ComfyBackends.reserveWithPlan` and a per-`promptId` queueing gate so retries and concurrent duplicates
-      execute at most once across the fleet. The gate and the default in-memory directory belong to the
-      `ComfyBackends` instance, so every client of one pool shares them, and no two pools do.
-      Under `storage: "local"`, a prompt that loads files uploaded through the pool goes to the backend holding
-      them, if the router, offered that backend alone, accepts it. The pool reads the file names from node inputs
-      (an editor workflow's widget values) and template params, and keys each file by its subfolder written one
-      way, since ComfyUI echoes an upload's `pets/` where a run names `pets/cat.png`.
+  - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
+    holding it, in bounded TTL STM maps (`TxHashMap` + `TxQueue`, or durable `layerKeyValueStore`), composing
+    inside `Effect.tx` with `ComfyBackends.reserveWithPlan` and a per-`promptId` queueing gate so retries and
+    concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
+    belong to the `ComfyBackends` instance, so every client of one pool shares them, and no two pools do.
+  - Under `storage: "local"`, uploads travel with the writes that load them. A write goes where the router
+    puts it, as any other does; before it is queued on a backend (the first candidate, or each one failover
+    moves to), every upload it loads that the backend lacks is copied there from a backend holding it: `GET
+    /view` from the holder, then `POST /upload/image` under the same subfolder and name with `overwrite`, at
+    most four files at a time (`internal/replicate.ts`). The directory then records both backends. A keyed
+    gate on `ComfyBackends` (`copyGate`, file and target) makes concurrent writes needing one file on one
+    backend copy it once, and a later write finds it recorded and copies nothing. A copy that fails is a
+    pre-queue failure: the write moves to the router's next candidate, and fails with `UploadNotCopied` (the
+    file, both backends, the step and its cause; a 502 at the `ComfyClient` boundary) only when none is left.
+    A copy whose write to the target failed counts against the target's circuit; one whose read failed
+    counted against the holder's. The pool reads file names from node inputs (an editor workflow's widget
+    values) and template params, and keys each file by its subfolder written one way, since ComfyUI echoes an
+    upload's `pets/` where a run names `pets/cat.png`.
+    - Pinning a write to the backend holding its uploads is no longer the pool's choice: the router's ranking
+      (load, health, tags, model affinity) matters more than copying an image of a few megabytes, and a
+      caller who wants the holder still names it with `x-comfy-backend` (`PoolRouting.withBackend`).
+    - Only input-folder files the pool uploaded are copied. A file no backend in the pool holds (its holder
+      left, or the pool never saw it) is left to ComfyUI, which reports it missing as it would without a pool.
+      Outputs and temp files are never copied, since each backend numbers its own outputs from 1 and a copy
+      would replace one of them: a write loading outputs the pool knows of is offered to the router only among
+      the backends holding all of them.
+    - Limits: the directory cannot tell when a backend's disk was wiped under the same id, so it may skip a
+      copy the backend needs (ComfyUI then reports the file missing); a re-upload under the same name on the
+      same backend during a copy is not seen; an artifact entry 0.0.3 persisted with one backend is dropped
+      when `layerKeyValueStore` hydrates.
   - `PoolAffinity` decides the affinity key `layerConsistentHash` places a write by. Each loader input that
     names a model file has a tier (`model`, `encoder`, `vae`, `processor`, `adapter`, heaviest first);
     `builtinLoaders` covers ComfyUI 0.46.4's loaders, DynamicGroup rows such as `loras.*.lora_name` included,
@@ -300,7 +321,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     the key a `Run` of the same workflow gets.
   - `PoolRouting` defines `x-comfy-backend`, `x-comfy-tags`, and `x-comfy-affinity` header helpers
     (`withBackend`, `withTags`, `withAffinity` built over `ComfyClient.withHeaders`) and the `Routing` RPC
-    middleware carrying typed `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`).
+    middleware carrying typed `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
+    `UploadNotCopied`).
   - `ComfyPool` exposes `PooledRpcs`, `layerHandlers`, in-process `PoolClient` (`layerClient`), and
     location-transparent in-process `ComfyClient` (`layerComfyClient` / `toComfyClient`) with no HTTP/WS hop.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
@@ -489,9 +511,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/pool/` (`effect-comfy/pool`) and `src/host/` (`effect-comfy/host`): several ComfyUI servers
   as one, in process or served, as "Multiple ComfyUI servers" describes. `PoolAffinity` makes the key
   `layerConsistentHash` places a write by from the tiers of model files its loaders name, configurable and
-  extensible with custom loaders. `test/pool/PoolAffinity.test.ts` tests it over fake backends, and
-  `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node classes of a clean ComfyUI
-  0.46.4.
+  extensible with custom loaders; under `storage: "local"` the pool copies the uploads a write loads to
+  the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
+  backend is left. `test/pool/PoolAffinity.test.ts` and `test/pool/Replication.test.ts` test them over
+  fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
+  classes of a clean ComfyUI 0.46.4.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`

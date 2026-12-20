@@ -24,6 +24,7 @@ export const isPreQueueFailure = (error: unknown): boolean =>
   isCircuitRejection(error) ||
   Predicate.isTagged(error, "NoAvailableBackend") ||
   Predicate.isTagged(error, "UnknownBackend") ||
+  Predicate.isTagged(error, "UploadNotCopied") ||
   Predicate.isTagged(error, "PromptValidationError") ||
   Predicate.isTagged(error, "TemplateInvalid") ||
   Predicate.isTagged(error, "ConversionFailed") ||

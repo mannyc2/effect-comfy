@@ -8,8 +8,9 @@
  *
  * @since 0.0.3
  */
-import { Array, Match, Schema } from "effect"
-import type { ComfyRequestError } from "../ComfyError.ts"
+import { Array, Match, Schema, String } from "effect"
+import { ComfyRequestError } from "../ComfyError.ts"
+import { ImageRef } from "../ComfySchema.ts"
 import { errorStatus } from "../internal/http.ts"
 import { BackendId } from "./PoolSchema.ts"
 
@@ -120,12 +121,49 @@ export class BackendRequired extends Schema.TaggedError<BackendRequired, { reado
 }
 
 /**
+ * Under `storage: "local"`, a write loads a file uploaded through the pool
+ * that the backend chosen to run it (`to`) lacks, and the pool could not copy
+ * it there: reading it from `from`, a backend holding it (`step:
+ * "download"`, `from` being the last one tried when several hold it), or
+ * writing it to `to` (`step: "upload"`) failed with `cause`.
+ *
+ * The pool copies before it queues anything, so it moves on to the next
+ * backend the router ranked, and fails with this only when the last one
+ * failed too; sending the write again is safe.
+ *
+ * @since 0.0.4
+ * @category errors
+ */
+export class UploadNotCopied extends Schema.TaggedError<UploadNotCopied, { readonly brand: unique symbol }>()(
+  "UploadNotCopied",
+  {
+    file: ImageRef,
+    from: BackendId,
+    to: BackendId,
+    step: Schema.Literals(["download", "upload"]),
+    cause: Schema.Union([ComfyRequestError, UnknownBackend, NoAvailableBackend])
+  }
+) {
+  /**
+   * @since 0.0.4
+   */
+  override get message(): string {
+    const path = Array.join(
+      Array.filter([this.file.type, this.file.subfolder, this.file.filename], (part) => !String.isEmpty(part)),
+      "/"
+    )
+    const failed = this.step === "download" ? `reading it from "${this.from}"` : `writing it to "${this.to}"`
+    return `Could not copy ${path} from backend "${this.from}" to "${this.to}": ${failed} failed: ${this.cause.message}`
+  }
+}
+
+/**
  * Union of every pool-level routing error carried by `PoolRouting.Routing`.
  *
  * @since 0.0.3
  * @category errors
  */
-export const PoolError = Schema.Union([UnknownBackend, NoAvailableBackend, BackendRequired])
+export const PoolError = Schema.Union([UnknownBackend, NoAvailableBackend, BackendRequired, UploadNotCopied])
 
 /**
  * @since 0.0.3
@@ -135,7 +173,8 @@ export type PoolError = typeof PoolError.Type
 
 /**
  * Translates a `PoolError` into a `ComfyRequestError` (`ErrorStatus` 400 / 404
- * / 503) at the location-transparent `ComfyClient` boundary.
+ * / 502 / 503) at the location-transparent `ComfyClient` boundary. An upload
+ * the pool could not copy is a 502: a backend behind the pool failed it.
  *
  * @since 0.0.3
  * @category conversions
@@ -144,5 +183,6 @@ export const toComfyRequestError = (error: PoolError): ComfyRequestError =>
   Match.valueTags(error, {
     UnknownBackend: (err) => errorStatus(404, err.message),
     BackendRequired: (err) => errorStatus(400, err.message),
-    NoAvailableBackend: (err) => errorStatus(503, err.message)
+    NoAvailableBackend: (err) => errorStatus(503, err.message),
+    UploadNotCopied: (err) => errorStatus(502, err.message)
   })
