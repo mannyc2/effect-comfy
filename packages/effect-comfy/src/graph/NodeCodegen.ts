@@ -30,6 +30,7 @@
  */
 import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
+import { hashOf } from "./internal/fingerprint.ts"
 import {
   AutogrowNames,
   type Choice,
@@ -328,20 +329,6 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
   ])})`
 }
-
-// Effect's `Hash.string` as of 4.1 (djb2 over UTF-16 units, last to first,
-// then `Hash.optimize`), kept here because generated files record it: a
-// change in Effect's in-memory hash must not mark every file out of date.
-const fingerprint = (text: string): number => {
-  const hash = Array.reduceRight(
-    Array.getSomes(Array.makeBy(text.length, (i) => String.charCodeAt(text, i))),
-    5381,
-    (h, unit) => Math.imul(h, 33) ^ unit
-  )
-  return (hash & 0xbfffffff) | ((hash >>> 1) & 0x40000000)
-}
-
-const hashOf = (text: string): string => String.padStart((fingerprint(text) >>> 0).toString(16), 8, "0")
 
 const byName = Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 

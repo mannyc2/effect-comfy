@@ -345,6 +345,96 @@ describe("Graph.dynamicGroup", () => {
   })
 })
 
+describe("Graph.Builder.memo", () => {
+  it("returns the node already added with the same class and inputs, whatever its title or how it was added", () => {
+    const { result, workflow } = Graph.buildWith((graph) => {
+      const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "base.safetensors" })
+      const again = graph.memo(Nodes.CheckpointLoaderSimple, { ckpt_name: "base.safetensors" }, { title: "Other" })
+      const other = graph.memo(Nodes.CheckpointLoaderSimple, { ckpt_name: "other.safetensors" })
+      const cat = graph.memo(Nodes.CLIPTextEncode, { text: "a cat", clip: checkpoint.CLIP })
+      // The same link, from the node memo returned.
+      const sameCat = graph.memo(Nodes.CLIPTextEncode, { text: "a cat", clip: again.CLIP })
+      // Another node's output is another input.
+      const otherCat = graph.memo(Nodes.CLIPTextEncode, { text: "a cat", clip: other.CLIP })
+      return Array.map([checkpoint, again, other, cat, sameCat, otherCat], (handle) => Graph.nodeId(handle))
+    })
+    assert.deepStrictEqual(result, ["1", "1", "2", "3", "3", "4"])
+    assert.deepStrictEqual(Record.keys(workflow), ["1", "2", "3", "4"])
+  })
+})
+
+describe("Graph.Builder.scope", () => {
+  it("puts the titles of the nodes added within under its name, within the scopes it is in", () => {
+    const workflow = Graph.build((graph) => {
+      const photo = graph.add(Nodes.LoadImage, { image: "cat.png" }, { title: "Photo" })
+      graph.scope("upscale", (upscale) => {
+        upscale.add(Nodes.ImageScaleBy, { image: photo.IMAGE })
+        upscale.scope("second", (second) => second.node("ImageInvert", { image: photo.IMAGE }, { title: "Invert" }))
+      })
+      graph.add(Nodes.SaveImage, { images: photo.IMAGE })
+    })
+    assert.deepStrictEqual(
+      Array.map(Record.values(workflow), ({ _meta: meta }) => meta?.title),
+      ["Photo", "upscale/Upscale Image By", "upscale/second/Invert", "Save Image"]
+    )
+  })
+
+  it("returns what its function returns", () => {
+    const { result } = Graph.buildWith((graph) =>
+      graph.scope("load", (scoped) => scoped.add(Nodes.LoadImage, { image: "cat.png" }))
+    )
+    assert.strictEqual(Graph.nodeId(result.MASK), "1")
+  })
+})
+
+// A photo scaled three times, two of them under the same title with a dot in
+// it; `extra` adds another photo first, which none of them reads.
+const chain = (graph: Graph.Builder, extra: boolean) => {
+  if (extra) {
+    graph.add(Nodes.LoadImage, { image: "dog.png" })
+  }
+  const photo = graph.add(Nodes.LoadImage, { image: "cat.png" })
+  graph.scope("pass", (scoped) => scoped.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: 2 }))
+  graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: 2 }, { title: "Upscale.Image By" })
+  graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: 2 }, { title: "Upscale.Image By" })
+}
+
+describe("Graph.build ids", () => {
+  it("names nodes by their titles, with their scopes, numbering repeats and keeping names free of dots", () => {
+    const workflow = Graph.build((graph) => chain(graph, false), { ids: "semantic" })
+    assert.deepStrictEqual(Record.keys(workflow), [
+      "Load Image",
+      "pass/Upscale Image By",
+      "Upscale_Image By",
+      "Upscale_Image By_2"
+    ])
+    assert.deepStrictEqual(workflow["pass/Upscale Image By"]?.inputs.image, ["Load Image", 0])
+  })
+
+  it("names nodes by their content, so a node keeps its id when another it does not read from is added", () => {
+    const one = Graph.build((graph) => chain(graph, false), { ids: "content" })
+    const two = Graph.build((graph) => chain(graph, true), { ids: "content" })
+    for (const id of Record.keys(one)) {
+      assert.deepStrictEqual(two[id], one[id], id)
+    }
+    assert.strictEqual(Record.keys(two).length, 5)
+    const [photo, , titled, repeated] = Record.keys(one)
+    assert.match(photo ?? "", /^[0-9a-f]{8}$/)
+    // The same class, title and inputs: the hash again, numbered.
+    assert.strictEqual(repeated, `${titled}_2`)
+    // A link names the hash of the node it reads from.
+    assert.deepStrictEqual(one[titled ?? ""]?.inputs.image, [photo, 0])
+    // A node whose input changes gets another id.
+    const changed = Graph.build(
+      (graph) => {
+        graph.add(Nodes.LoadImage, { image: "bird.png" })
+      },
+      { ids: "content" }
+    )
+    assert.notDeepEqual(Record.keys(changed), [photo])
+  })
+})
+
 describe("Graph.nodeId", () => {
   it("reads the id of a node, with no output or with some, and of each of its outputs", () => {
     const { result, workflow } = Graph.buildWith((graph) => {

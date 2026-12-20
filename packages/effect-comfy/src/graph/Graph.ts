@@ -34,9 +34,10 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Result } from "effect"
+import { Array, Formatter, Match, Option, Predicate, Record, Result, String } from "effect"
 import type { Choice, Upload } from "../workflow/NodeSpec.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import { hashOf } from "./internal/fingerprint.ts"
 
 // -----------------------------------------------------------------------------
 // Outputs
@@ -861,7 +862,38 @@ export interface AddOptions {
  * What `build` hands its function.
  *
  * - `add`: adds a node of a class, returning its outputs.
+ * - `memo`: adds a node as `add` does, unless the workflow already has a node
+ *   of that class with the same inputs, whatever its title, which it returns
+ *   instead: a loader or an encoder two parts of a workflow ask for is added
+ *   once. Which inputs are the same is decided on what is sent, so two links
+ *   are the same when they read the same output.
  * - `node`: adds a node by class name, without checking its inputs.
+ * - `scope`: runs a function whose nodes' titles are put under `name`
+ *   (`upscale/KSampler`), within the scopes it is in, so the nodes of a part
+ *   used twice have titles of their own, which a template names their
+ *   inputs by (`upscale/KSampler.seed`).
+ *
+ * **Example** (Sharing a loader and telling two passes apart)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const Loader = Graph.node("UNETLoader", { inputs: { unet_name: Graph.file() }, outputs: [["MODEL", "MODEL"]] })
+ * const Sample = Graph.node("Sample", { inputs: { model: Graph.link("MODEL"), steps: Graph.int() }, outputs: [] })
+ *
+ * const workflow = Graph.build((graph) => {
+ *   const pass = (name: string, steps: number) =>
+ *     graph.scope(name, (scoped) => {
+ *       const model = scoped.memo(Loader, { unet_name: "base.safetensors" })
+ *       return scoped.add(Sample, { model, steps })
+ *     })
+ *   pass("first", 20)
+ *   pass("second", 8)
+ * })
+ *
+ * Object.values(workflow).map((node) => node._meta?.title) // => ["first/UNETLoader", "first/Sample", "second/Sample"]
+ * workflow["3"]?.inputs // => { model: ["1", 0], steps: 8 }
+ * ```
  *
  * @since 0.0.0
  * @category models
@@ -872,7 +904,57 @@ export interface Builder {
     inputs: Values<I>,
     options?: AddOptions
   ) => Handle<O>
+  readonly memo: <I extends Inputs, O extends Outputs>(
+    node: Node<I, O>,
+    inputs: Values<I>,
+    options?: AddOptions
+  ) => Handle<O>
   readonly node: (classType: string, inputs: Readonly<Record<string, unknown>>, options?: AddOptions) => Untyped
+  readonly scope: <A>(name: string, define: (graph: Builder) => A) => A
+}
+
+/**
+ * How `build` names the nodes it adds.
+ *
+ * - `sequential`: `"1"`, `"2"`, ... in the order they are added, as the
+ *   editor numbers them. The default.
+ * - `semantic`: the node's title, with its scopes (`upscale/KSampler`), and
+ *   `_2`, `_3`, ... after one already taken. A `.` becomes `_`, so `node.input`
+ *   names one input.
+ * - `content`: a hash of the node's class, title and inputs, whose links name
+ *   the hashes of the nodes they read from, so a node keeps its id when nodes
+ *   it does not read from are added or moved; `_2`, `_3`, ... after one
+ *   already taken.
+ *
+ * **Example** (Naming nodes by their titles)
+ *
+ * ```ts import.meta.vitest
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const workflow = Graph.build(
+ *   (graph) => {
+ *     const photo = graph.node("LoadImage", { image: "cat.png" }, { title: "Photo" })
+ *     graph.scope("flip", (scoped) => scoped.node("ImageFlip", { image: photo.output(0), flip_method: "x-axis: vertically" }))
+ *     graph.node("PreviewImage", { images: photo.output(0) })
+ *   },
+ *   { ids: "semantic" }
+ * )
+ *
+ * Object.keys(workflow) // => ["Photo", "flip/ImageFlip", "PreviewImage"]
+ * workflow["PreviewImage"]?.inputs // => { images: ["Photo", 0] }
+ * ```
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export type Ids = "sequential" | "semantic" | "content"
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export interface BuildOptions {
+  readonly ids?: Ids | undefined
 }
 
 // An output becomes ComfyUI's `[node, slot]` link. ComfyUI reads any other
@@ -965,9 +1047,23 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
   )
 ]
 
+// What makes two nodes the same to `memo`, and what a node's content id hashes:
+// its class and what it sends, links included.
+const identity = (classType: string, inputs: ReadonlyArray<Sent>): string =>
+  Formatter.format([classType, inputs], { ignoreToString: true })
+
+const handleOf = <O extends Outputs>(nodeClass: Node<Inputs, O>, id: string): Handle<O> => {
+  const named = Record.fromEntries(Array.map(nodeClass.outputs, ([name], slot) => [name, outputAt(id, slot)]))
+  const added = { ...named, [NodeTypeId]: { id } }
+  const handle = nodeClass.outputs.length === 1 ? { ...added, ...outputAt(id, 0) } : added
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
+  return handle as Handle<O>
+}
+
 /**
  * Builds an API-format workflow. Nodes get the ids `"1"`, `"2"`, ... in the
- * order they are added. An input left out, or given as `undefined`, gets its
+ * order they are added, or others `options.ids` names (`Ids`). An input left
+ * out, or given as `undefined`, gets its
  * default when it has one, as the editor sends its widget's value. A list
  * value is sent as `{ "__value__": [...] }`, as the editor sends one, since
  * ComfyUI reads a bare list as a link. A node's inputs are sent in its
@@ -1007,7 +1103,8 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
  * @since 0.0.0
  * @category constructors
  */
-export const build = (define: (graph: Builder) => void): Record<string, ApiNode> => buildWith(define).workflow
+export const build = (define: (graph: Builder) => void, options?: BuildOptions): Record<string, ApiNode> =>
+  buildWith(define, options).workflow
 
 /**
  * Builds an API-format workflow as `build` does, and keeps what `define`
@@ -1033,35 +1130,71 @@ export const build = (define: (graph: Builder) => void): Record<string, ApiNode>
  * @category constructors
  */
 export const buildWith = <A>(
-  define: (graph: Builder) => A
+  define: (graph: Builder) => A,
+  options?: BuildOptions
 ): { readonly workflow: Record<string, ApiNode>; readonly result: A } => {
   // Added to in place: a copy per node would make a large workflow quadratic.
   const nodes: Array<readonly [string, ApiNode]> = []
-  const append = (classType: string, inputs: ReadonlyArray<Sent>, title: string): string => {
-    const id = `${nodes.length + 1}`
-    nodes.push([id, { class_type: classType, inputs: Record.fromEntries(inputs), _meta: { title } }])
+  const taken = new Set<string>()
+  // The node `memo` returns for a class and its inputs.
+  const memoized = new Map<string, string>()
+  const ids = options?.ids ?? "sequential"
+  // `base`, or `base_2`, `base_3`, ... when it is taken.
+  const free = (base: string): string => {
+    let id = base
+    for (let next = 2; taken.has(id); next++) {
+      id = `${base}_${next}`
+    }
     return id
   }
-  const result = define({
-    add: <I extends Inputs, O extends Outputs>(nodeClass: Node<I, O>, inputs: Values<I>, options?: AddOptions) => {
-      const values: Readonly<Record<string, unknown>> = inputs
-      const id = append(nodeClass.classType, sentAll("", nodeClass.inputs, values), options?.title ?? nodeClass.title)
-      const named = Record.fromEntries(Array.map(nodeClass.outputs, ([name], slot) => [name, outputAt(id, slot)]))
-      const added = { ...named, [NodeTypeId]: { id } }
-      const handle = nodeClass.outputs.length === 1 ? { ...added, ...outputAt(id, 0) } : added
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
-      return handle as Handle<O>
-    },
-    node: (classType, inputs, options) => {
-      const id = append(
-        classType,
-        Array.filterMap(Record.toEntries(inputs), ([name, value]) =>
-          value === undefined ? Result.failVoid : Result.succeed<Sent>([name, toApiValue(value)])
-        ),
-        options?.title ?? classType
-      )
-      return { [NodeTypeId]: { id }, output: (slot) => outputAt(id, slot) }
+  const append = (classType: string, inputs: ReadonlyArray<Sent>, title: string): string => {
+    const id =
+      ids === "sequential"
+        ? `${nodes.length + 1}`
+        : free(
+            ids === "semantic"
+              ? String.replaceAll(title, ".", "_")
+              : hashOf(`${title}\u{0}${identity(classType, inputs)}`)
+          )
+    taken.add(id)
+    nodes.push([id, { class_type: classType, inputs: Record.fromEntries(inputs), _meta: { title } }])
+    if (!memoized.has(identity(classType, inputs))) {
+      memoized.set(identity(classType, inputs), id)
     }
-  })
+    return id
+  }
+  const builder = (scopes: ReadonlyArray<string>): Builder => {
+    const titled = (title: string): string => Array.join([...scopes, title], "/")
+    return {
+      add: (nodeClass, inputs, addOptions) =>
+        handleOf(
+          nodeClass,
+          append(
+            nodeClass.classType,
+            sentAll("", nodeClass.inputs, inputs),
+            titled(addOptions?.title ?? nodeClass.title)
+          )
+        ),
+      memo: (nodeClass, inputs, addOptions) => {
+        const sent = sentAll("", nodeClass.inputs, inputs)
+        const id = Option.getOrElse(Option.fromUndefinedOr(memoized.get(identity(nodeClass.classType, sent))), () =>
+          append(nodeClass.classType, sent, titled(addOptions?.title ?? nodeClass.title))
+        )
+        return handleOf(nodeClass, id)
+      },
+      node: (classType, inputs, addOptions) => {
+        const id = append(
+          classType,
+          Array.filterMap(Record.toEntries(inputs), ([name, value]) =>
+            value === undefined ? Result.failVoid : Result.succeed<Sent>([name, toApiValue(value)])
+          ),
+          titled(addOptions?.title ?? classType)
+        )
+        return { [NodeTypeId]: { id }, output: (slot) => outputAt(id, slot) }
+      },
+      scope: (name, scoped) => scoped(builder([...scopes, name]))
+    }
+  }
+  const result = define(builder([]))
   return { workflow: Record.fromEntries(nodes), result }
 }

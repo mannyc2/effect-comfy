@@ -617,7 +617,16 @@ const workflow = Graph.build((graph) => {
   `title` option, or the class's display name, in `_meta.title`, so the result is also a good
   template. `Graph.nodeId` reads a node's id from what `add` or `node` returned, or from one of its
   outputs, also for a node with no output (a `SaveImage`), and `Graph.buildWith` returns what the
-  function given to it returns beside the workflow, to find a run's outputs by node.
+  function given to it returns beside the workflow, to find a run's outputs by node. The `ids`
+  option names nodes otherwise: `"semantic"` by their titles (`upscale/KSampler`, a `.` written
+  `_`, a repeat numbered `_2`), and `"content"` by a hash of the class, title and inputs, whose
+  links name the nodes they read by their hashes, so a node keeps its id when another it does not
+  read is added or moved.
+- **Parts.** `graph.scope(name, (graph) => ...)` puts the titles of the nodes added in it under
+  `name` (`upscale/KSampler`), so a part added twice gives its nodes titles of their own, which a
+  template names their inputs by. `graph.memo(Class, inputs)` adds a node as `add` does, unless the
+  workflow already has one of that class with the same inputs (links that read the same output),
+  which it returns: two parts that each load the same model load it once.
 
 ### Versioning
 
