@@ -17,7 +17,7 @@
 import { NodeRuntime, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, Layer, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { Graph } from "effect-comfy/graph"
 import * as Nodes from "./nodes.ts"
 
@@ -113,7 +113,8 @@ export const program = Effect.gen(function* () {
 }).pipe(
   Effect.catchTags({
     TemplateInvalid: (error) => Console.error(error.message),
-    PromptValidationError: (error) => Console.error("ComfyUI rejected the workflow:", error.nodeErrors),
+    PromptValidationError: (error) =>
+      Console.error(`ComfyUI rejected the workflow: ${ComfyError.formatValidationError(error)}`),
     RunFailed: (error) => Console.error(`Node ${error.nodeId ?? "?"} failed: ${error.message}`)
   })
 )
