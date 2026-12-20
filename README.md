@@ -50,7 +50,11 @@ user whose saved workflows to read on a server started with `--multi-user`. With
 and never prints it. It listens on 127.0.0.1 and bounds each WebSocket message to 32 MiB by default
 (`--max-payload` or `COMFY_HOST_MAX_PAYLOAD`, in bytes, at least 1); with `--listen 0.0.0.0` other
 machines can connect, and since the WebSocket is not encrypted, it warns that the token crosses the
-network in the clear.
+network in the clear. For a browser page, which cannot send the token as a header,
+`--session-path /session` adds a route where the page posts the token once for an `HttpOnly`
+session cookie, and `--cookie-auth` lets that cookie open `/rpc`. A page on the host's own origin may call it; one on
+another origin of the same site needs `--allowed-origin https://app.example.com` (repeatable). A
+`--config` file takes `sessionPath`, `cookieAuth` and `allowedOrigins`, which the flags override.
 
 `codegen` and `convert` need only the server's node list. Given `--object-info` and a list saved with
 `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a build step

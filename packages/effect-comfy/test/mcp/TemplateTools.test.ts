@@ -79,7 +79,11 @@ const clientWithClasses = (extra: Ref.Ref<Readonly<Record<string, unknown>>>) =>
         return yield* http.execute(request)
       })
     )
-    return ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, withExtra)))
+    // A test moves the TestClock past `probeAfter` and the probe's own timeout
+    // in one step, before the fake can answer a probe.
+    return ComfyClient.layer({ baseUrl, probeAfter: false }).pipe(
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, withExtra))
+    )
   })
 
 layer(Env)("TemplateTools names", (it) => {

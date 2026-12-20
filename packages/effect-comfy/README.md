@@ -142,7 +142,11 @@ share one connection with a `ComfyHost` in the same process.
 To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
 `Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
 `ComfyConnection.ConnectionHooks` (`onConnect`, `onDisconnect`) to the connection's layer. A remote
-client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`.
+client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`. ComfyUI's
+socket has no heartbeat, so once it has been silent for `probeAfter` (30 seconds by default) the
+connection asks ComfyUI for its queue over HTTP, and opens a new socket when ComfyUI does not answer
+or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
+not stay `Connected`. `probeAfter: false` turns this off.
 
 ## Entry points
 

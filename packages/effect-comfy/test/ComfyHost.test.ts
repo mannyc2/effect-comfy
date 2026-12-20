@@ -425,6 +425,43 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
     }).pipe(Effect.scoped)
   )
 
+  it.effect("runs a workflow over the /rpc WebSocket for a browser page that sends only its session cookie", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const secret = Redacted.make("browser-run-secret")
+      const hostCtx = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), {
+          token: secret,
+          cookieAuth: true,
+          sessionPath: "/session",
+          allowedOrigins: ["https://studio.example"]
+        })
+      )
+      const url = yield* FakeComfy.hostUrl.pipe(Effect.provide(hostCtx))
+      const hostOrigin = yield* httpOriginOf(hostCtx)
+      const cookie = yield* sessionCookie(hostOrigin, secret)
+      // What a browser sends from a page on `origin`: the cookie it keeps for
+      // the host's site, and the page's origin; no token.
+      const runFrom = (origin: string) =>
+        Effect.gen(function* () {
+          const page = yield* Layer.build(
+            ComfyClient.layerRemote({ url, headers: { cookie, origin } }).pipe(
+              Layer.provide(NodeSocket.layerWebSocketConstructor)
+            )
+          )
+          const comfy = Context.get(page, ComfyClient.ComfyClient)
+          return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow })))
+        })
+      assert.deepStrictEqual(yield* runFrom(hostOrigin), [FakeComfy.outputImage])
+      assert.deepStrictEqual(yield* runFrom("https://studio.example"), [FakeComfy.outputImage])
+      // A page on an origin the host does not list is refused before the
+      // upgrade, which the client learns over HTTP.
+      const refused = yield* Effect.flip(runFrom("https://evil.example"))
+      assert.instanceOf(refused, ComfyError.ComfyRequestError)
+      assert.strictEqual(refused.status, 403)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("answers a WebSocket upgrade without the token with 401, and upgrades none it refuses", () =>
     Effect.gen(function* () {
       const connection = yield* ComfyConnection.ComfyConnection

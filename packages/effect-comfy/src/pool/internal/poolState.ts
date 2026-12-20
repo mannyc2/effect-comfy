@@ -15,6 +15,7 @@ import {
   Schema,
   String
 } from "effect"
+import { Headers } from "effect/http"
 import * as ComfyConnection from "../../ComfyConnection.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, BackendTag, type CircuitState } from "../PoolSchema.ts"
 import { effectiveLoad, healthRank } from "./eligibility.ts"
@@ -151,7 +152,11 @@ export const sameConnection = (a: ComfyConnection.Options, b: ComfyConnection.Op
   a.reconnect === b.reconnect &&
   sameDurationInput(a.connectTimeout, b.connectTimeout) &&
   sameDurationInput(a.checkAfter, b.checkAfter) &&
-  sameDurationInput(a.unreachableAfter, b.unreachableAfter)
+  sameDurationInput(a.unreachableAfter, b.unreachableAfter) &&
+  (a.probeAfter === false || b.probeAfter === false
+    ? a.probeAfter === b.probeAfter
+    : sameDurationInput(a.probeAfter, b.probeAfter)) &&
+  Headers.Equivalence(Headers.fromInput(a.headers), Headers.fromInput(b.headers))
 
 export const initialSnapshot = (
   id: BackendId,

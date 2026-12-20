@@ -54,6 +54,30 @@ export const CircuitBreakerFileConfig = Schema.Struct({
 /** Target backend for unscoped userdata procedures (`BackendId` or `"shared"`). */
 export const UserdataTargetSchema = Schema.Union([PoolSchema.BackendId, Schema.Literal("shared")])
 
+const decodeHttpUrl = Schema.decodeUnknownOption(HttpUrlFromString)
+
+// What `ComfyHost` takes as an origin; it dies on anything else, which a
+// person typing a flag should hear about as a usage error instead.
+const isOrigin = (raw: string): boolean =>
+  Option.exists(
+    decodeHttpUrl(raw),
+    (url) => url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === ""
+  )
+
+/** A browser page's origin, for `allowedOrigins`: `http(s)://host[:port]`, with no path. */
+export const BrowserOrigin = Schema.String.check(
+  Schema.makeFilter(
+    (raw) =>
+      isOrigin(raw) ||
+      "must be an http:// or https:// origin with no path, query or fragment, such as https://app.example.com"
+  )
+)
+
+/** The route where a browser logs in and out (`sessionPath`), such as `/session`. */
+export const SessionPath = Schema.String.check(
+  Schema.makeFilter((path) => /^(?:\/[\w.~-]+)+$/.test(path) || "must be a path such as /session")
+).pipe(Schema.decodeTo(Schema.TemplateLiteral(["/", Schema.String])))
+
 /** Full schema accepted by `comfy serve --config <file>` (`.toml`, `.yaml`, `.yml`, or `.json`). */
 export const HostFileConfig = Schema.Struct({
   routing: Schema.optional(RoutingStrategy),
@@ -65,6 +89,9 @@ export const HostFileConfig = Schema.Struct({
   metrics: Schema.optional(Schema.Boolean),
   capabilityFilter: Schema.optional(Schema.Boolean),
   promptDirectory: Schema.optional(Schema.NonEmptyString),
+  cookieAuth: Schema.optional(Schema.Boolean),
+  sessionPath: Schema.optional(SessionPath),
+  allowedOrigins: Schema.optional(Schema.Array(BrowserOrigin)),
   healthCheckIntervalSeconds: Schema.optional(Schema.Union([PositiveFinite, Schema.Literal(false)])),
   healthCheckTimeoutSeconds: Schema.optional(PositiveFinite),
   unhealthyThreshold: Schema.optional(PositiveInt),
@@ -86,8 +113,25 @@ export class InvalidHostConfig extends Schema.TaggedError<InvalidHostConfig, { r
   }
 }
 
+/** The flags of `comfy serve` that let a browser page call the host. */
+export interface BrowserFlags {
+  readonly cookieAuth: Option.Option<boolean>
+  readonly sessionPath: Option.Option<typeof SessionPath.Type>
+  readonly allowedOrigins: ReadonlyArray<string>
+}
+
+/**
+ * The host's browser options: a flag wins over the config file, and
+ * `--allowed-origin` replaces the file's list rather than adding to it.
+ */
+export const browserAccess = (flags: BrowserFlags, file: HostFileConfig | undefined) => ({
+  cookieAuth: Option.getOrElse(flags.cookieAuth, () => file?.cookieAuth),
+  sessionPath: Option.getOrElse(flags.sessionPath, () => file?.sessionPath),
+  allowedOrigins: Array.isReadonlyArrayNonEmpty(flags.allowedOrigins) ? flags.allowedOrigins : file?.allowedOrigins
+})
+
 /** CLI overrides passed to `comfy serve` alongside an optional config file and `COMFY_BACKENDS`. */
-export interface MultiServeOverrides {
+export interface MultiServeOverrides extends BrowserFlags {
   readonly fileConfig: Option.Option<HostFileConfig>
   readonly cliBackends: Option.Option<Readonly<Record<PoolSchema.BackendId, URL>>>
   readonly envBackends: Option.Option<Readonly<Record<PoolSchema.BackendId, URL>>>
@@ -266,7 +310,8 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
     userdataBackend,
     backendRoutes: backendRoutesEnabled ? "/backends" : false,
     healthEndpoints,
-    cluster: clusterOption
+    cluster: clusterOption,
+    ...browserAccess(input, file)
   })
 
   const baseRouter = routerLayerOf(routing)

@@ -1548,6 +1548,46 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
   )
 
   it.effect(
+    "runs a workflow over /rpc and a backend's /rpc for a browser page that sends only its session cookie",
+    () =>
+      Effect.gen(function* () {
+        const b0 = yield* makeFakeBackend
+        const http = yield* HttpClient.HttpClient
+        const host = yield* startMultiHost(
+          { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+          { cookieAuth: true, sessionPath: "/session", allowedOrigins: ["https://studio.example"] }
+        )
+        const hostOrigin = host.baseUrl.origin
+        const login = yield* http.execute(
+          HttpClientRequest.post(new URL("/session", host.baseUrl)).pipe(
+            HttpClientRequest.setHeader("origin", hostOrigin),
+            HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(FakeComfy.token)}`)
+          )
+        )
+        assert.strictEqual(login.status, 204)
+        const cookie = Cookies.toCookieHeader(login.cookies)
+        // What a browser sends from a page on `origin`: the cookie it keeps for
+        // the host's site, and the page's origin; no token.
+        const runFrom = (url: string, origin: string) =>
+          Effect.gen(function* () {
+            const comfy = yield* makeComfyClient(url, { token: undefined, headers: { cookie, origin } })
+            return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow: workflow("KSampler") })))
+          })
+        assert.deepStrictEqual(yield* runFrom(host.rpcUrl, hostOrigin), [FakeComfy.outputImage])
+        assert.deepStrictEqual(yield* runFrom(host.pinnedRpcUrl("gpu-0"), "https://studio.example"), [
+          FakeComfy.outputImage
+        ])
+        // A page on an origin the host does not list is refused before the
+        // upgrade, which the client learns over HTTP.
+        for (const url of [host.rpcUrl, host.pinnedRpcUrl("gpu-0")]) {
+          const refused = yield* Effect.flip(runFrom(url, "https://evil.example"))
+          assert.instanceOf(refused, ComfyError.ComfyRequestError)
+          assert.strictEqual(refused.status, 403)
+        }
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect(
     "routes UploadMask by artifact affinity, merges SearchNodes/ListJobs, and requires x-comfy-backend for cross-backend job pagination",
     () =>
       Effect.gen(function* () {

@@ -36,6 +36,18 @@
  * `/previews`. A page on another site cannot call the host from the browser;
  * serve it and the host under one site behind a reverse proxy.
  *
+ * ```ts
+ * // The host (`comfy serve --session-path /session --cookie-auth` does the same).
+ * const Host = ComfyHost.layer({ token, sessionPath: "/session", cookieAuth: true })
+ *
+ * // The page, on the host's origin, posts the token the user typed once;
+ * // then the browser sends the cookie with the WebSocket's handshake.
+ * await fetch("/session", { method: "POST", body: JSON.stringify({ token: typed }) })
+ * const Comfy = ComfyClient.layerRemote({ url: `wss://${location.host}/rpc` }).pipe(
+ *   Layer.provide(Socket.layerWebSocketConstructorGlobal)
+ * )
+ * ```
+ *
  * Pass `healthEndpoints: true` to also mount unauthenticated `GET /healthz`
  * and `GET /readyz` operational probes emitting only opaque aggregate counts.
  *
