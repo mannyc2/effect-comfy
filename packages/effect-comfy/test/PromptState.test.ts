@@ -3,13 +3,35 @@ import { Array, Effect, Option, Record, Schema, Stream } from "effect"
 import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
 
 const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
+
+// A report on a node ComfyUI left out: a choice list of over 20 it sends no
+// definition for (`null`), and a key of a custom node's own.
+const nodeErrors: ComfySchema.NodeErrors = {
+  "9": {
+    classType: "CheckpointLoaderSimple",
+    dependentOutputs: ["9"],
+    errors: [
+      {
+        type: "value_not_in_list",
+        message: "Value not in list",
+        details: "ckpt_name: 'sd15.ckpt' not in (list of length 31)",
+        extraInfo: {
+          inputName: "ckpt_name",
+          inputConfig: null,
+          receivedValue: "sd15.ckpt",
+          hint: { folder: "checkpoints" }
+        }
+      }
+    ]
+  }
+}
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(PromptState.PromptState)))
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.toCodecJson(PromptState.PromptState)))
 
 describe("PromptState", () => {
   it("folds a full RunEvent lifecycle into snapshots", () => {
     const events: ReadonlyArray<ComfySchema.RunEvent> = [
-      ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 3, nodeErrors: { "9": { errors: [] } } }),
+      ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 3, nodeErrors }),
       ComfySchema.RunEvent.cases.Started.make({ promptId }),
       ComfySchema.RunEvent.cases.Cached.make({ promptId, nodes: ["4", "6"] }),
       ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" }),
@@ -37,7 +59,7 @@ describe("PromptState", () => {
     assert.strictEqual(states[0]?.status, "idle")
     assert.strictEqual(states[1]?.status, "queued")
     assert.strictEqual(states[1]?.queueNumber, 3)
-    assert.deepStrictEqual(states[1]?.nodeErrors, { "9": { errors: [] } })
+    assert.deepStrictEqual(states[1]?.nodeErrors, nodeErrors)
     assert.strictEqual(states[2]?.status, "running")
     assert.deepStrictEqual(states[3]?.cachedNodes, ["4", "6"])
     assert.strictEqual(states[4]?.currentNode, "3")
@@ -179,11 +201,11 @@ describe("PromptState", () => {
     assert.strictEqual(stopped.interruptedAt, "7")
   })
 
-  it.effect("folds a RunEvent stream and round-trips through JSON for hydration", () =>
+  it.effect("folds a RunEvent stream and round-trips through JSON for hydration, validation report included", () =>
     Effect.gen(function* () {
       const stream = PromptState.fold(
         Stream.make(
-          ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 0 }),
+          ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 0, nodeErrors }),
           ComfySchema.RunEvent.cases.Preview.make({
             promptId,
             node: "3",
@@ -200,6 +222,7 @@ describe("PromptState", () => {
       )
       const last = collected[collected.length - 1]
       assert.isDefined(last)
+      assert.deepStrictEqual(last.nodeErrors, nodeErrors)
       const json = yield* encodeJson(last)
       const restored = yield* decodeJson(json)
       assert.deepStrictEqual(restored, last)

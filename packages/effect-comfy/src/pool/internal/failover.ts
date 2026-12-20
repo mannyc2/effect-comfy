@@ -13,7 +13,7 @@
  */
 import { Array, Cause, Context, Effect, ExecutionPlan, Match, Option, Predicate, Ref, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError, isTransient, PromptValidationError } from "../../ComfyError.ts"
+import { ComfyRequestError, isMissingNodeClass, isTransient, PromptValidationError } from "../../ComfyError.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
 import type { NoAvailableBackend } from "../PoolError.ts"
@@ -76,7 +76,7 @@ export const canFailoverWrite = (error: unknown): boolean => {
     return true
   }
   if (isPromptValidationError(error)) {
-    return error.errorType === "missing_node_type"
+    return isMissingNodeClass(error)
   }
   return hasUnknownNodeClass(error)
 }

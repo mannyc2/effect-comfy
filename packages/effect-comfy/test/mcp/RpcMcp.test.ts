@@ -94,7 +94,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
       // The whole error, not only its message: the agent needs the node errors to fix the workflow.
       const error = yield* parseValidationError(yield* textOf(failed))
       assert.strictEqual(error.errorType, "prompt_outputs_failed_validation")
-      assert.deepInclude(error.nodeErrors["9"], { class_type: "BadNode" })
+      assert.deepInclude(error.nodeErrors["9"], { classType: "BadNode", dependentOutputs: ["9"] })
     }).pipe(Effect.scoped)
   )
 

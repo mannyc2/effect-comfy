@@ -9,11 +9,11 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, Option, Schema, String } from "effect"
+import { Array, Context, Effect, Layer, Option, Record, Schema, String } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { PromptId, WorkflowPath } from "../../src/ComfySchema.ts"
-import { ComfyClient, ComfyError } from "../../src/index.ts"
+import { ComfyClient, ComfyError, type ComfySchema } from "../../src/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { EditorWorkflow } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
@@ -75,18 +75,63 @@ const path = (text: string) => WorkflowPath.make(text)
 /** The id of the recorder's prompt `n` (`scripts/fixtures/Scenarios.ts`). */
 const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 
-// A rejection as ComfyUI writes it. It is read here, and the error compared
-// in its encoded form, rather than through the client's own schemas, so that
-// a key the client drops shows up as a difference.
+// A rejection as ComfyUI writes it. It is read here, rather than through the
+// client's own schemas, and the client's error is written back in ComfyUI's
+// names to compare with it whole, so that a key the client drops or misreads
+// shows up as a difference.
 const Rejection = Schema.Struct({
-  error: Schema.Struct({ type: Schema.String, message: Schema.String, details: Schema.String }),
+  error: Schema.Struct({
+    type: Schema.String,
+    message: Schema.String,
+    details: Schema.String,
+    extra_info: Schema.Record(Schema.String, Schema.Unknown)
+  }),
   node_errors: Schema.Record(Schema.String, Schema.Unknown)
 })
-const encodeError = Schema.encodeUnknownEffect(ComfyError.PromptValidationError)
+
+// ComfyUI's names for the `extra_info` keys `ExtraInfo` reads.
+const comfyKeys: Record<string, string> = {
+  inputName: "input_name",
+  inputConfig: "input_config",
+  receivedValue: "received_value",
+  exceptionType: "exception_type",
+  exceptionMessage: "exception_message",
+  nodeId: "node_id",
+  classType: "class_type",
+  nodeTitle: "node_title"
+}
+
+const asComfyInfo = (info: ComfySchema.ExtraInfo | undefined) =>
+  Record.mapKeys(info ?? {}, (key) => Option.getOrElse(Record.get(comfyKeys, key), () => key))
+
+const asComfyReport = (report: ComfySchema.NodeErrors) =>
+  Record.map(report, (node) => ({
+    errors: Array.map(node.errors, (issue) => ({
+      type: issue.type,
+      message: issue.message,
+      details: issue.details,
+      extra_info: asComfyInfo(issue.extraInfo)
+    })),
+    dependent_outputs: node.dependentOutputs,
+    class_type: node.classType
+  }))
+
+const ErrorJson = Schema.toCodecJson(ComfyError.PromptValidationError)
+
+const isValidationError = Schema.is(ComfyError.PromptValidationError)
+
+/** The client's error for ComfyUI's recorded rejection `name`. */
+const rejectionOf = (name: string) =>
+  Effect.flip(against(name, (comfy) => comfy("QueuePrompt", { workflow: Samples.txt2img }))).pipe(
+    Effect.filterOrElse(
+      (error) => isValidationError(error),
+      (error) => Effect.die(error)
+    )
+  )
 
 for (const version of Recording.recorded) {
   layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(`ComfyUI ${version} errors`, (it) => {
-    it.effect("a prompt ComfyUI rejects is a PromptValidationError with ComfyUI's reason", () =>
+    it.effect("a prompt ComfyUI rejects is a PromptValidationError with ComfyUI's whole report", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
         const rejections = Array.filter(recording.http, (e) => String.startsWith(e.name, "reject "))
@@ -96,22 +141,76 @@ for (const version of Recording.recorded) {
           const { error: answered, node_errors } = yield* Schema.decodeUnknownEffect(Rejection)(
             Recording.Body.guards.Json(rejection.response.body) ? rejection.response.body.value : undefined
           )
-          const error = yield* Effect.flip(
-            against(rejection.name, (comfy) => comfy("QueuePrompt", { workflow: Samples.txt2img }))
-          )
-          assert.deepStrictEqual(
-            yield* encodeError(error),
-            {
-              _tag: "PromptValidationError",
-              message: answered.message,
-              errorType: answered.type,
-              // ComfyUI sends "" when it has nothing to add.
-              ...(answered.details === "" ? {} : { details: answered.details }),
-              nodeErrors: node_errors
-            },
-            rejection.name
-          )
+          const error = yield* rejectionOf(rejection.name)
+          assert.strictEqual(error.message, answered.message, rejection.name)
+          assert.strictEqual(error.errorType, answered.type, rejection.name)
+          // ComfyUI sends "" and `{}` when it has nothing to add.
+          assert.strictEqual(error.details, answered.details === "" ? undefined : answered.details, rejection.name)
+          assert.deepStrictEqual(asComfyInfo(error.extraInfo), answered.extra_info, rejection.name)
+          assert.deepStrictEqual(asComfyReport(error.nodeErrors), node_errors, rejection.name)
+          // As the error crosses the RPC wire.
+          const json = yield* Schema.encodeEffect(ErrorJson)(error)
+          assert.deepStrictEqual(yield* Schema.decodeEffect(ErrorJson)(json), error, rejection.name)
         }
+      })
+    )
+
+    it.effect("reads what a rejected workflow lacks from ComfyUI's report", () =>
+      Effect.gen(function* () {
+        const missingClass = yield* rejectionOf("reject an unknown node class")
+        assert.isTrue(ComfyError.isMissingNodeClass(missingClass))
+        assert.deepStrictEqual(ComfyError.missingNodeClasses(missingClass), [
+          { nodeId: "1", classType: "NoSuchNode", nodeTitle: "NoSuchNode" }
+        ])
+        assert.strictEqual(
+          ComfyError.formatValidationError(missingClass),
+          "Node 'NoSuchNode' not found. The custom node may not be installed. (Node ID '#1')"
+        )
+
+        const values = yield* rejectionOf("reject values out of range or not among the choices")
+        assert.isFalse(ComfyError.isMissingNodeClass(values))
+        assert.deepStrictEqual(ComfyError.missingNodeClasses(values), [])
+        assert.isFalse(ComfyError.isMissingInputFile(values))
+        assert.deepStrictEqual(ComfyError.invalidChoices(values), [
+          {
+            nodeId: "3",
+            classType: "ColorTransfer",
+            inputName: "method",
+            value: "nope",
+            choices: ["reinhard_lab", "mkl_lab", "histogram"]
+          }
+        ])
+        assert.deepStrictEqual(
+          Array.map(ComfyError.validationIssues(values), (issue) => [issue.nodeId, issue.classType, issue.type]),
+          [
+            ["1", "EmptyImage", "value_smaller_than_min"],
+            ["3", "ColorTransfer", "value_not_in_list"]
+          ]
+        )
+        assert.deepStrictEqual(String.split(ComfyError.formatValidationError(values), "\n"), [
+          "Prompt outputs failed validation",
+          "  Node 1 (EmptyImage)'s width: Value 0 smaller than min of 1",
+          "  Node 3 (ColorTransfer)'s method: Value not in list: 'nope' not in ['reinhard_lab', 'mkl_lab', 'histogram']"
+        ])
+
+        const raised = yield* rejectionOf("reject a link to a node that is not there")
+        assert.strictEqual(
+          ComfyError.formatValidationError(raised),
+          "Prompt outputs failed validation\n  Node 1 (SaveImage): Exception when validating node: '99'"
+        )
+        const [issue] = ComfyError.validationIssues(raised)
+        assert.strictEqual(issue?.extraInfo.exceptionType, "KeyError")
+        assert.isAbove(issue?.extraInfo.traceback?.length ?? 0, 0)
+
+        const noOutputs = yield* rejectionOf("reject no output node")
+        assert.strictEqual(ComfyError.formatValidationError(noOutputs), "Prompt has no outputs")
+        assert.isUndefined(noOutputs.extraInfo)
+
+        const missingInput = yield* rejectionOf("reject a required input missing")
+        assert.strictEqual(
+          ComfyError.formatValidationError(missingInput),
+          "Prompt outputs failed validation\n  Node 1 (SaveImage)'s images: Required input is missing"
+        )
       })
     )
 
