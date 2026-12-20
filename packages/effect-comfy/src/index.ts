@@ -54,6 +54,13 @@ export * as ComfyRpcs from "./ComfyRpcs.ts"
 export * as ComfySchema from "./ComfySchema.ts"
 
 /**
+ * Uploads named by their content: sent once, and again when ComfyUI lost them.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyUploads from "./ComfyUploads.ts"
+
+/**
  * @since 0.0.3
  */
 export * as PromptState from "./PromptState.ts"

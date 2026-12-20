@@ -83,6 +83,26 @@ comfy("Run", { workflow }).pipe(
 )
 ```
 
+`ComfyUploads` names an upload by the SHA-256 of its bytes and sends it once, so an app that edits
+the same photo again and again, or an eval over a dataset, uploads each file one time. Its
+`retryStale` runs an effect once more when ComfyUI refused it for a file `upload` sent that ComfyUI
+no longer has (a restart, a cleaned input folder), so upload inside the effect:
+
+```ts
+const edit = Effect.gen(function* () {
+  const uploads = yield* ComfyUploads.ComfyUploads
+  const ref = yield* uploads.upload(photo)
+  const workflow = { ...img2img, "1": { class_type: "LoadImage", inputs: { image: ComfySchema.filePath(ref) } } }
+  return yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
+})
+
+Effect.flatMap(ComfyUploads.ComfyUploads, (uploads) => uploads.retryStale(edit))
+```
+
+Provide `ComfyUploads.layer` over any client, a pool's included. Over a client built with
+`ComfyClient.layerFromConnection`, with the `ComfyConnection` provided too, it also forgets its
+uploads each time ComfyUI's socket connects again.
+
 `RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
 
@@ -219,7 +239,7 @@ layer(OutOfMemory)("paint", (it) => {
 
 | Import                  | What it holds                                                                                                                   |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                                       |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, ...                       |
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity` |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                      |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                   |

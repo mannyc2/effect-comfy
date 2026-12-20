@@ -1,8 +1,9 @@
 /**
  * Detects media MIME types from magic bytes first, falling back to `effect/http`
- * `Mime.getType`. Shared by `ComfyHost`'s image proxy and MCP image content blocks.
+ * `Mime.getType`. Shared by `ComfyHost`'s image proxy, MCP image content blocks
+ * and the extensions of `ComfyUploads`' content names.
  */
-import { Array, Bytes, Option, String } from "effect"
+import { Array, Bytes, Option, Record, String } from "effect"
 import { Mime } from "effect/http"
 
 const signatures: ReadonlyArray<readonly [mimeType: string, bytes: Uint8Array, offset?: number]> = [
@@ -25,6 +26,18 @@ const sniffBytes = (bytes: Uint8Array): Option.Option<string> =>
     ),
     () => (hasAt(bytes, riff, 0) && hasAt(bytes, webp, 8) ? Option.some("image/webp") : Option.none())
   )
+
+// The extension a file of each type the bytes give away is named with.
+const extensions: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp"
+}
+
+/** The extension of an image whose bytes say what it is (PNG, JPEG, GIF or WebP), such as `png`. */
+export const imageExtension = (bytes: Uint8Array): Option.Option<string> =>
+  Option.flatMap(sniffBytes(bytes), (mimeType) => Record.get(extensions, mimeType))
 
 const fromFilename = (filename: string): Option.Option<string> =>
   Option.orElse(Mime.getType(filename), () =>

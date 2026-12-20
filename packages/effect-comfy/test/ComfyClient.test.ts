@@ -2794,6 +2794,8 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       }
       yield* comfy("DescribeTemplate", { source: inline(elsewhere) })
       assert.strictEqual(MutableRef.get(asked), 2)
+      // On the server too, so ComfyUI finds the file the run loads.
+      yield* comfy("UploadImage", { image: new Uint8Array([1, 2, 3]), filename: "bird.png" })
       MutableRef.set(images, ["cat.png", "dog.png", "bird.png"])
       const events = yield* Stream.runCollect(
         comfy("RunTemplate", { source: inline(upscale), params: { "Photo.image": "bird.png" } })

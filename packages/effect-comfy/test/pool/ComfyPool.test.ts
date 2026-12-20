@@ -431,10 +431,17 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       )
       const gpu1Own = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu1Url })), ComfyClient.ComfyClient)
       const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" })
-      const queued = yield* pool("QueuePrompt", { workflow: loading(uploaded.filename) })
-      assert.isTrue(Option.exists(yield* directory.get(queued.promptId), (entry) => entry.backendId === gpu1))
-      // Two fakes share no disk, so a file shared storage would hold is not on gpu-1.
+      const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000031")
+      // Two fakes share no disk, so a file shared storage would hold is not on
+      // gpu-1, and gpu-1, where the write goes, refuses it for that file.
+      const refused = yield* Effect.flip(pool("QueuePrompt", { workflow: loading(uploaded.filename), promptId }))
+      assert.instanceOf(refused, ComfyError.PromptValidationError)
+      assert.deepStrictEqual(
+        Array.map(ComfyError.missingInputFiles(refused), (missing) => missing.file),
+        [uploaded.filename]
+      )
       assert.strictEqual(yield* fileOn(gpu1Own, uploaded), "status 404")
+      assert.isTrue(Option.isNone(yield* directory.get(promptId)))
     }).pipe(Effect.scoped)
   )
 

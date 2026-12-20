@@ -115,6 +115,8 @@ const poolOf = (setup: PoolSetup) =>
         (context) => [id, Context.get(context, ComfyClient.ComfyClient)] as const
       )
     )
+    const ownClient = (backend: PoolSchema.BackendId) =>
+      Effect.map(Effect.fromOption(Array.findFirst(own, ([id]) => id === backend)), ([, client]) => client)
     return {
       pool: Context.get(ctx, ComfyPool.PoolClient),
       comfy: Context.get(ctx, ComfyClient.ComfyClient),
@@ -123,12 +125,15 @@ const poolOf = (setup: PoolSetup) =>
       sent,
       sentTo: (backend: PoolSchema.BackendId, kind: keyof typeof requestKinds) =>
         Array.filter(sent, (entry) => entry.backend === backend && requestKinds[kind](entry)).length,
+      // Writes `ref` on a backend past the pool, which records nothing of it.
+      put: (backend: PoolSchema.BackendId, ref: ComfySchema.ImageRef) =>
+        Effect.flatMap(ownClient(backend), (client) =>
+          client("UploadImage", { image: first, filename: ref.filename, subfolder: ref.subfolder, type: ref.type })
+        ),
       // What a backend's own `/view` gives for `ref`: its bytes, or the status it fails with.
       fileOn: (backend: PoolSchema.BackendId, ref: ComfySchema.ImageRef) =>
         Effect.match(
-          Effect.flatMap(Effect.fromOption(Array.findFirst(own, ([id]) => id === backend)), ([, client]) =>
-            client("GetImage", ref)
-          ),
+          Effect.flatMap(ownClient(backend), (client) => client("GetImage", ref)),
           {
             onSuccess: (bytes) => Array.fromIterable(bytes),
             onFailure: (error) => (isRequestError(error) ? `status ${error.status}` : Formatter.format(error))
@@ -398,10 +403,13 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
 
   it.effect("keeps a write that loads outputs on the backends holding them all", () =>
     Effect.gen(function* () {
-      const { directory, pool, sent } = yield* poolOf({
+      const { directory, pool, put, sent, sentTo } = yield* poolOf({
         size: 3,
         writes: [gpu2, gpu1, gpu0]
       })
+      yield* put(gpu0, output("big_00001_.png"))
+      yield* put(gpu1, output("big_00001_.png"))
+      yield* put(gpu1, output("small_00001_.png"))
       yield* directory.recordArtifact(output("big_00001_.png"), gpu0)
       yield* directory.recordCopy(output("big_00001_.png"), gpu0, gpu1)
       yield* directory.recordArtifact(output("small_00001_.png"), gpu1)
@@ -415,10 +423,15 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
       // No backend holds both: the write is the router's to place, and
       // ComfyUI's to fail where an output is missing.
       yield* directory.recordArtifact(output("big_00001_.png"), gpu0)
-      const apart = yield* pool("QueuePrompt", {
-        workflow: loadingBoth("big_00001_.png [output]", "small_00001_.png [output]")
-      })
-      assert.isTrue(Option.exists(yield* directory.get(apart.promptId), (owner) => owner.backendId === gpu2))
+      const apart = yield* Effect.flip(
+        pool("QueuePrompt", { workflow: loadingBoth("big_00001_.png [output]", "small_00001_.png [output]") })
+      )
+      assert.instanceOf(apart, ComfyError.PromptValidationError)
+      assert.deepStrictEqual(
+        Array.map(ComfyError.missingInputFiles(apart), (missing) => missing.file),
+        ["big_00001_.png [output]", "small_00001_.png [output]"]
+      )
+      assert.strictEqual(sentTo(gpu2, "queue"), 1)
       assert.deepStrictEqual(
         Array.filter(sent, (entry) => isUpload(entry) || isDownload(entry)),
         []

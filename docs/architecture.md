@@ -274,6 +274,23 @@ one JSON line per event; MCP sends each event as a progress notification (a prev
 bytes) and returns `{ count, last }`; a React component reads it as a pull atom via `AtomRpc`. Effect UI components watch
 `WatchPrompt` instead, since a query must not queue work (see effect-ui-plan.md).
 
+### Uploads named by their content
+
+An app that edits the same photo many times, or an eval that loops over a dataset, would upload the
+same bytes again for every run. `ComfyUploads` is a service over any `ComfyClient` (no new
+procedure): `upload` names the file by the SHA-256 of its bytes (`Digest` from `effect/crypto`),
+with the extension the bytes give (PNG, JPEG, WebP, GIF) or else the caller's file name's, and
+sends it once. It sends no `overwrite`: ComfyUI writes nothing for a file of that name with the
+same bytes, and never rewrites a file a queued prompt may be reading. The uploads it made are kept
+in a bounded `Cache` (4096, without their bytes); uploads of the same bytes at the same time share
+one request through a second `Cache` whose entries last as long as their request. The cache cannot
+know that ComfyUI lost a file (a restart, a cleaned input folder), so it drops what was uploaded
+before the `ComfyConnection` last connected, when one is provided, and `retryStale(effect)` runs
+an effect that uploads and queues once more when ComfyUI refused it for a file `upload` named that
+is gone (`custom_validation_failed`, `Invalid image file`, which `missingInputFiles` reads). A
+pool's client needs nothing more: under `storage: "local"` the second upload records its backend
+as the only holder, so the pool copies the file again where the workflow runs.
+
 ### Multiple ComfyUI servers
 
 Multi-backend support is split into two optional subpaths above root `effect-comfy`, leaving root
@@ -526,6 +543,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)
   and its WebSocket has not given up since it last connected; a socket that gave up is reopened
   when ComfyUI answers, and the host is ready again once it connects. `/healthz` runs no check.
+- `src/ComfyUploads.ts`: uploads named by the SHA-256 of their bytes, sent once while a bounded cache
+  keeps them, dropped when the `ComfyConnection` connects again, and `retryStale`, which runs an
+  effect once more when ComfyUI lost a file it uploaded (see "Uploads named by their content").
+  `test/ComfyUploads.test.ts` tests it over `FakeComfy` and over a pool of two.
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format, and reading and changing
   one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
   workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in
@@ -613,7 +634,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
-  `/view` serves), and `Default` leaves it to the class types in the workflow. `Fake` lists the
+  `/view` serves), and `Default` leaves it to the class types in the workflow. As ComfyUI 0.46.4's
+  `LoadImage` does, `POST /prompt` refuses a workflow whose image loaders name a file it lacks
+  (queuing it with the report when some output is still valid). `Fake` lists the
   workflows it queued (`submittedWorkflows`) and the files uploaded (`uploads`,
   `clearUploads`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
   checks the two hear the same events and keep the same history. `src/testing/Samples.ts` holds
