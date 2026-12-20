@@ -119,6 +119,29 @@ const workflow = Graph.build((graph) => {
 comfy("Run", { workflow })
 ```
 
+`ApiWorkflow` (from `effect-comfy/workflow`) reads and changes a workflow in the API format, one
+built or one decoded with `ApiWorkflow.Nodes`, without changing the one it is given. `findNodes`
+and `findSingle` find nodes by class, title or a function; `followLink` follows a link to the node
+it reads from; `prune` keeps only some nodes and what they read from; `patch` sets inputs and
+titles, writing a list as `Graph.build` does; and `diff` says what changed between two workflows,
+pairing their nodes by what they are, so a renumbered workflow is unchanged. Those that can fail
+give a `Result` (`Effect.fromResult` makes it an effect):
+
+```ts
+import { Result } from "effect"
+import { ApiWorkflow } from "effect-comfy/workflow"
+
+declare const workflow: ApiWorkflow.Nodes
+
+// Fails with SingleNodeNotFound when the workflow has no sampler, or several.
+const reseeded = Result.gen(function* () {
+  const [id] = yield* ApiWorkflow.findSingle(workflow, { classType: "KSampler" })
+  return yield* ApiWorkflow.patch(workflow, { [id]: { inputs: { seed: 5 } } })
+})
+
+Result.map(reseeded, (after) => ApiWorkflow.diff(workflow, after).changed) // the sampler, with its seed before and after
+```
+
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
 code above does not change when ComfyUI moves behind a host. A host that cannot be reached is
@@ -214,6 +237,7 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | A host never sends a defect's message to its callers                                                                                                  | [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                                                                                                                                           |
 | Through a host, a run whose caller's connection drops leaves its prompt when the caller has its id; one the caller stops cancels it                   | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
 | An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it                         | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts) |
+| A workflow renumbered, or built with other ids, diffs as unchanged, and one value changed in it as that one change                                    | [ApiWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/ApiWorkflow.test.ts)                                                                                                                              |
 | A run reports the end of its prompt, and stopping it early interrupts or dequeues a prompt it queued, never one it found under its id                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                |
 | A validation report is read whatever a custom node puts in it, and a host drops every Python traceback from it                                        | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)             |
 | MCP tools return a declared failure as an error result (`isError`) carrying the whole error, not only its message                                     | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                             |

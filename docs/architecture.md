@@ -526,9 +526,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)
   and its WebSocket has not given up since it last connected; a socket that gave up is reopened
   when ComfyUI answers, and the host is ready again once it connects. `/healthz` runs no check.
-- `src/workflow/`: what needs no server. `ApiWorkflow` (the API format), `EditorWorkflow` (the
-  editor's format and its conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and
-  `Template`.
+- `src/workflow/`: what needs no server. `ApiWorkflow` (the API format, and reading and changing
+  one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
+  workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in
+  [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
+  conversion), `NodeSpec` (`/object_info` as specs), `PngMetadata` and `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder and the generator behind `comfy codegen`
   (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
   `Codegen.Module` (experimental), which names the exports and the `Graph` import.
