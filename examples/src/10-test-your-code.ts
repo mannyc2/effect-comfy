@@ -4,8 +4,8 @@
  * `Covers` paints an album cover for a title with a workflow saved in
  * ComfyUI, and turns ComfyUI's failures into its own error, so the rest of
  * your app never sees ComfyUI's. Its test, test/10-test-your-code.test.ts,
- * runs it against `FakeComfy` from effect-comfy/testing: a small ComfyUI
- * server in the test process that answers like the real one.
+ * runs it against `FakeComfy` from effect-comfy/testing: a small ComfyUI in
+ * the test's memory that answers like the real one.
  *
  *   bun run example examples/src/10-test-your-code.ts "Night Drive"
  *

@@ -1,19 +1,15 @@
-import { Array, Effect, Record, Ref, Schema } from "effect"
+import { Array, Effect, Record, Schema } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 import { FakeComfy } from "./fake.ts"
 
-// What `POST /prompt` carries: the workflow, each node read as an `ApiNode`.
-const PromptBody = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
+// A workflow with each node read as an `ApiNode`, so a test can look at its inputs.
+const Nodes = Schema.Record(Schema.String, ApiWorkflow.ApiNode)
 
-/** Every workflow the fake ComfyUI was asked to queue, oldest first. */
+/** Every workflow the fake ComfyUI queued, oldest first. */
 export const queuedWorkflows = Effect.gen(function* () {
-  const posts = yield* Ref.get((yield* FakeComfy.Fake).posts)
-  const bodies = Array.map(
-    Array.filter(posts, (post) => post.path === "/prompt"),
-    (post) => post.body
-  )
-  return yield* Effect.forEach(bodies, (body) =>
-    Effect.map(Schema.decodeUnknownEffect(PromptBody)(body), (decoded) => decoded.prompt)
+  const fake = yield* FakeComfy.Fake
+  return yield* Effect.forEach(yield* fake.submittedWorkflows, (workflow) =>
+    Schema.decodeUnknownEffect(Nodes)(workflow)
   )
 })
 

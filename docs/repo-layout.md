@@ -206,16 +206,16 @@ folder with an `index.ts` barrel. One root barrel for a library with three audie
 code, workflow tooling, tests) made every user see every module, and let anything import
 anything. The library now has eight entry points, chosen by what each one needs:
 
-| Entry point             | Modules                                                                                                                                                           | Needs                                       |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                          |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                               |
-| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                  |
-| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                             | the client, `workflow`                      |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                      | the client, `pool`, `workflow`              |
-| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                |
-| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools` |
-| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client, an `HttpServer`                 |
+| Entry point             | Modules                                                                                                                                                           | Needs                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyRpcs`, `ComfySchema`, `PromptState`, `QueueState`, `RpcGuards` | HTTP, sockets, RPC                                                      |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                            | `Schema` only                                                           |
+| `effect-comfy/graph`    | `Graph`, `NodeCodegen`                                                                                                                                            | `workflow`                                                              |
+| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                             | the client, `workflow`                                                  |
+| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                      | the client, `pool`, `workflow`                                          |
+| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                          | `effect/cli`, any `RpcGroup`                                            |
+| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                         | `effect/ai`; the client for `TemplateTools`                             |
+| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                            | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`), `graph` and the client only `workflow`, `pool` the client and
@@ -225,9 +225,10 @@ anything. The library now has eight entry points, chosen by what each one needs:
   stay usable in a browser bundle or a build script with no network code.
 - **Errors have their own module.** `ComfyError` holds the errors the procedures declare, so code
   that handles them needs neither the contract nor `ComfySchema`'s data types.
-- **`testing` ships.** `FakeComfy` (a fake ComfyUI on the caller's `HttpServer`) and `Samples`
-  (the node classes, workflows and PNGs it serves) let a library user test against ComfyUI's real
-  message order without a GPU, as `effect/testing` does for Effect.
+- **`testing` ships.** `FakeComfy` (a fake ComfyUI on the caller's `HttpServer`, or wired to a
+  client in memory) and `Samples` (the node classes, workflows and PNGs it serves) let a library
+  user test against ComfyUI's real message order without a GPU, as `effect/testing` does for
+  Effect. Its in-memory sockets live in `src/testing/internal/`.
 - **Apps import entry points only.** A lint rule stops `apps/**` from reaching into
   `packages/**` by path.
 - **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converter in
