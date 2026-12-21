@@ -507,6 +507,8 @@ applies to its output unchanged.
 COMFYUI_URL=http://gpu:8188 comfy codegen --out src/comfy-nodes.ts
 comfy codegen --out src/comfy-nodes.ts --check        # fail if the server's nodes changed
 comfy codegen --out src/comfy-nodes.ts --module nodes --module comfyui-kjnodes
+comfy codegen --out src/comfy-nodes.ts --classes KSampler,SaveImage --classes LoadImage   # just these
+comfy codegen --out src/comfy-nodes.ts --from-workflows txt2img.json --from-workflows fox.png  # what they use
 comfy codegen --out test/nodes.ts --import ../src/graph/index.ts   # where `Graph` comes from
 comfy get-object-info > object_info.json                   # save the node list once
 comfy codegen --out src/comfy-nodes.ts --check --object-info object_info.json   # then no server
@@ -515,14 +517,43 @@ comfy codegen --out src/comfy-nodes.ts --check --object-info object_info.json   
 It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
 the classes with `NodeSpec`, and writes one module (`NodeCodegen.generate`): one `Graph.node` per
 class, in plain data, with the class's description and each input's tooltip as doc comments so
-an editor shows them on hover. The module is generated code the caller commits. `--module` keeps the classes
-of the `python_module`s named: an exact name (`nodes`), a dotted prefix (`comfy_extras`), or a
-custom node package's folder (`comfyui-kjnodes` for `custom_nodes.comfyui-kjnodes`).
-With `--object-info <file>` it reads a saved `/object_info` body instead and calls no server, so CI
-can check the module against a node list committed beside it; the module then records no ComfyUI
-version. `comfy convert <workflow> [--object-info <file>] [--out <file>]` does the same for editor
-conversion: `EditorWorkflow.toApi` with the classes from the file, or from `GetObjectInfo` for just
-the classes the workflow uses.
+an editor shows them on hover. The module is generated code the caller commits, and the command
+writes it only when it changes (`NodeCodegen.sync`), so a watcher does not rebuild for nothing.
+`--module` keeps the classes of the `python_module`s named: an exact name (`nodes`), a dotted
+prefix (`comfy_extras`), or a custom node package's folder (`comfyui-kjnodes` for
+`custom_nodes.comfyui-kjnodes`). With `--object-info <file>` it reads a saved `/object_info` body
+instead and calls no server, so CI can check the module against a node list committed beside it;
+the module then records no ComfyUI version. `comfy convert <workflow> [--object-info <file>]
+[--out <file>]` does the same for editor conversion: `EditorWorkflow.toApi` with the classes from
+the file, or from `GetObjectInfo` for just the classes the workflow uses.
+
+A project that uses a few dozen classes need not write the hundreds a server has, nor download its
+whole node list (several megabytes with many custom nodes). `--classes` names classes, comma
+separated or one flag each, and `--from-workflows` takes the classes of a workflow file: JSON in
+either format, or a PNG ComfyUI saved, read as `run` reads one. Of an editor workflow it takes the
+classes of its nodes and subgraphs (`EditorWorkflow.classTypes`), but not the editor-only ones
+(`EditorWorkflow.VirtualNodes`: `Note`, `MarkdownNote`, `Reroute`, `PrimitiveNode`, KJNodes'
+`SetNode` and `GetNode`), which the editor replaces and never queues. Either flag, or both, makes
+the command ask the server for each of those classes alone, four at a time
+(`NodeCodegen.fetchClasses`), rather than for the whole list, or with `--object-info` pick them
+from the saved one (`NodeCodegen.selectClasses`). `--module` then keeps those of its modules, so
+`--from-workflows` with `--module comfyui-kjnodes` writes the KJNodes classes the workflows use.
+Only the classes named are written: an input links by type, never by the class of the node it
+reads, so no class needs another. `--check` with the same flags compares just those classes.
+
+ComfyUI answers `GET /object_info/{class}` for a class it lacks with `{}`, so a misspelled class
+would otherwise give an empty module. A class the server or the list lacks fails the command with
+`MissingNodeClasses` before anything is written, naming each with the nearest classes by name or
+display name. A saved list offers every class it has; asked one class at a time, the server names
+no others, so there the nearest are among the classes asked for.
+
+The command's steps are library functions, for a build script that writes the module itself, as
+`examples/src/codegen.ts` does. `NodeCodegen.fetchClasses(classes, (nodeClass) =>
+comfy("GetObjectInfo", { nodeClass }))` gets the specs (`effect-comfy/graph` does not depend on
+the client, so the fetch is passed in), `NodeCodegen.sync(file, specs, options)` writes the module
+when it changed and says whether it did, and `NodeCodegen.check(file, specs)` fails with
+`Outdated` or `Unreadable` as `--check` does. Both take Effect's `FileSystem`, so they run on any
+platform that provides one.
 
 ```ts
 // generated
@@ -571,7 +602,7 @@ const workflow = Graph.build((graph) => {
   described) against the live server, and by `Graph.validate` and `ComfyPreflight` before it is
   queued (below). Combos with a fixed list (samplers, schedulers) become
   string-literal unions, and their `options` keep the list as literal types, also through
-  `Graph.optional`: `Schema.Literals(Nodes.KSampler.inputs.sampler_name.options)` takes exactly
+  `Graph.optional`: `Graph.toSchema(Nodes.KSampler.inputs.sampler_name)` (below) takes exactly
   the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
   option, an empty list, or values that look like file names) become `string`, because baking a
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
@@ -646,7 +677,7 @@ not generated, one with a line added to `generatedFrom` by hand, or one with a q
 cannot decode (a hand-written `\x41`), since that key's text is unknown. Either way the command
 prints the message, says to run it again without `--check`, and fails with
 `RpcCli.ProcedureFailed` (tag `codegen`), so the process exits non-zero. A program that checks the
-file itself, as `examples/src/codegen.ts` does, reads it with
+file itself, as `examples/src/codegen.ts` does, runs `NodeCodegen.check`, which reads it with
 `NodeCodegen.recordedHashes` and `NodeCodegen.drift`, and fails with `NodeCodegen.Outdated` or
 `NodeCodegen.Unreadable`, whose messages only say to generate the file again. At run time a
 mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input,
@@ -720,6 +751,34 @@ export const { workflow, result: outputs } = Graph.buildWith((graph) => {
   (ComfyUI reads every list as one) and nodes that read from each other in a loop:
   `GraphCodegen.InvalidWorkflow` lists them all (`GraphCodegen.describeProblem` words each), and
   the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
+
+### A node's values as a Schema: `Graph.toSchema`
+
+A form that sets a node's values, or a tool an agent calls with them, needs their schema, and the
+generated class already holds it: `Graph.toSchema(Nodes.KSampler.inputs.steps)` is an Effect Schema
+of what `steps` takes (an integer from 1 to 10000, its default in the annotations), and
+`Graph.toSchema(Nodes.KSampler)` the struct of every value the node takes, keyed by input name,
+titled with the class's display name. Decoding with `{ errors: "all" }` gives an issue per field,
+each with the input's path, for a form to show beside it. The schema says what the inputs say:
+
+| Input                                                   | Schema                                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `int`, `float`                                          | a number, an integer for `int`, between `min` and `max` (each optional)                                           |
+| `string`, `boolean`                                     | a string, a boolean                                                                                               |
+| `combo`                                                 | one of its choices; a `Graph.file()` input (choices the server lists) any string                                  |
+| `dynamicCombo`                                          | `{ [key]: values }` for one of its options, or the key alone when none of the values that option adds is required |
+| `link`, `autogrow`, `dynamicGroup`, `dynamic`, `opaque` | `Schema.Never`, with a message saying a link or code sets it; the struct leaves it out                            |
+
+An input that is optional, or has a default, is an optional key. A default is an annotation
+(`Schema.toJsonSchemaDocument` writes it as `default`), not filled in on decoding: `Graph.build`
+sends a missing value's default, as ComfyUI's editor does. A key the struct does not name is
+dropped, not refused (Effect's default), so a form's own fields do not fail it. A decoded struct is
+what `graph.add` takes for those inputs, links left to the caller, but for a DynamicCombo option
+that adds a required link: the schema takes its key alone, where `add` wants the link too. An
+`opaque` input, which a `Graph.Input` cannot tell from a link, takes no value either, though its
+type is `unknown`. Numbers are checked as `NodeSpec.valueSchema` checks them (both use
+`src/internal/numbers.ts`), but from the generated classes rather than the server's definitions,
+so it runs offline.
 
 ### Validating a workflow, offline and live
 
