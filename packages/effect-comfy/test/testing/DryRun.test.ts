@@ -7,7 +7,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema, Stream, String } from "effect"
-import { ComfyClient, ComfyError, ComfySchema } from "../../src/index.ts"
+import { ComfyClient, ComfyError, ComfyPreflight, ComfySchema } from "../../src/index.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { DryRun, FakeComfy, Samples } from "../../src/testing/index.ts"
 import { type ApiWorkflow, NodeSpec } from "../../src/workflow/index.ts"
@@ -87,6 +87,12 @@ const issuesOf = (error: ComfyError.PromptValidationError) =>
     message,
     inputName: extraInfo.inputName
   }))
+
+const decodes = (slot: unknown) => changed("8", "VAEDecode", { samples: ["3", 0], vae: ["4", slot] })
+
+const save = (source: string) => node("SaveImage", { images: [source, 0], filename_prefix: "pic" })
+
+const load = (image: string) => node("LoadImage", { image })
 
 const sampleDryRun = Layer.unwrap(
   Effect.map(withPreview, (objectInfo) =>
@@ -346,6 +352,54 @@ layer(sampleDryRun, { buildPerTest: true })("DryRun of the sample classes", (it)
     })
   )
 
+  it.effect("follows a slot Python takes from the end or for a boolean, and raises for one before the first", () =>
+    Effect.gen(function* () {
+      // CheckpointLoaderSimple gives MODEL, CLIP and VAE: -1 is the VAE, `true` the CLIP.
+      assert.deepStrictEqual(Record.keys(outputsOf(yield* run(decodes(-1)))), ["9"])
+      const mismatch = yield* refusal(decodes(true))
+      assert.strictEqual(
+        mismatch.nodeErrors["8"]?.errors[0]?.details,
+        "vae, received_type(CLIP) mismatch input_type(VAE)"
+      )
+      const past = yield* refusal(decodes(-999))
+      assert.strictEqual(past.nodeErrors["8"]?.errors[0]?.details, "tuple index out of range")
+    })
+  )
+
+  it.effect("counts a saved file only for a node that runs", () =>
+    Effect.gen(function* () {
+      yield* refusal({ "1": load("gone.png"), "2": save("1") })
+      // One output of two fails: ComfyUI runs the other.
+      const partial = yield* run({ "1": load("gone.png"), "2": save("1"), "3": load("cat.png"), "4": save("3") })
+      assert.deepStrictEqual(outputsOf(partial), {
+        "4": { images: [{ filename: "pic_00001_.png", subfolder: "", type: "output" }] }
+      })
+    })
+  )
+
+  it.effect("lists a file uploaded during the run, so a preflight finds it", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const workflow = { ...Samples.upscale, "1": node("LoadImage", { image: "photo.png" }) }
+      assert.isAbove((yield* ComfyPreflight.check(workflow)).problems.length, 0)
+      yield* comfy("UploadImage", { image: FakeComfy.imageBytes, filename: "photo.png" })
+      assert.deepStrictEqual((yield* ComfyPreflight.check(workflow)).problems, [])
+    })
+  )
+
+  it.effect("has no model metadata and no replacements it was not given", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {})
+      assert.instanceOf(
+        yield* Effect.flip(
+          comfy("GetModelMetadata", { folder: "checkpoints", filename: "v1-5-pruned-emaonly.safetensors" })
+        ),
+        ComfyError.ModelMetadataNotFound
+      )
+    })
+  )
+
   it.effect("keeps every call and the workflows it queued", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
@@ -368,6 +422,150 @@ layer(sampleDryRun, { buildPerTest: true })("DryRun of the sample classes", (it)
       assert.strictEqual(Predicate.hasProperty(calls[2]?.end, "value"), true)
       assert.deepStrictEqual(yield* dryRun.queued, [Samples.txt2img])
       assert.strictEqual(String.isNonEmpty(queued.promptId), true)
+    })
+  )
+})
+
+// Classes of a custom server: loaders, an upload to a class of its own, and a
+// DynamicCombo that an Autogrow copies.
+const customObjectInfo = {
+  LoadVideo: {
+    input: { required: { file: ["COMBO", { options: ["old.mp4"], video_upload: true }] } },
+    output: ["VIDEO"]
+  },
+  MyLoader: {
+    input: { required: { clip: ["COMBO", { options: ["old.mp4"], video_upload: true }] } },
+    output: ["VIDEO"]
+  },
+  SaveVideo: { input: { required: { video: ["VIDEO", {}] } }, output: [], output_node: true },
+  Mix: {
+    input: {
+      required: {
+        parts: [
+          "COMFY_AUTOGROW_V3",
+          {
+            template: {
+              input: {
+                required: {
+                  part: [
+                    "COMFY_DYNAMICCOMBO_V3",
+                    { options: [{ key: "blur", inputs: { required: { radius: ["INT", { min: 1, max: 9 }] } } }] }
+                  ]
+                }
+              },
+              prefix: "part",
+              min: 1,
+              max: 3
+            }
+          }
+        ]
+      }
+    },
+    output: [],
+    output_node: true
+  }
+}
+
+const customDryRun = Layer.unwrap(
+  Effect.map(
+    Effect.orDie(decodeObjectInfo(Record.map(customObjectInfo, (definition, name) => ({ name, ...definition })))),
+    (objectInfo) =>
+      DryRun.layer({
+        objectInfo,
+        models: { checkpoints: ["a.safetensors"] },
+        modelMetadata: { checkpoints: { "a.safetensors": { "modelspec.title": "A" } } },
+        features: { node_replacements: true },
+        nodeReplacements: {
+          OldLoadVideo: [
+            {
+              newClass: "LoadVideo",
+              oldWidgets: [],
+              inputs: [ComfySchema.InputMapping.cases.FromOld.make({ input: "file", oldInput: "video" })],
+              outputs: []
+            }
+          ]
+        }
+      })
+  )
+)
+
+const saving = (loader: ReturnType<typeof node>) => ({
+  "1": loader,
+  "2": node("SaveVideo", { video: ["1", 0] })
+})
+
+layer(customDryRun, { buildPerTest: true })("DryRun of a custom server's classes", (it) => {
+  it.effect("refuses a missing file of any loader, and takes one uploaded", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const loadVideo = saving(node("LoadVideo", { file: "new.mp4" }))
+      const mine = saving(node("MyLoader", { clip: "new.mp4" }))
+      const inFolder = saving(node("LoadVideo", { file: "sub/new.mp4" }))
+      assert.strictEqual(
+        (yield* refusal(loadVideo)).nodeErrors["1"]?.errors[0]?.details,
+        "file - Invalid video file: new.mp4"
+      )
+      assert.strictEqual(
+        (yield* refusal(inFolder)).nodeErrors["1"]?.errors[0]?.details,
+        "file - Invalid video file: sub/new.mp4"
+      )
+      assert.strictEqual((yield* refusal(mine)).nodeErrors["1"]?.errors[0]?.type, "value_not_in_list")
+      yield* run(saving(node("LoadVideo", { file: "old.mp4" })))
+      yield* comfy("UploadImage", { image: new Uint8Array([1]), filename: "new.mp4" })
+      yield* run(loadVideo)
+      yield* run(mine)
+    })
+  )
+
+  it.effect("reports an input of a dynamic input that an Autogrow copies with its definition", () =>
+    Effect.gen(function* () {
+      const error = yield* refusal({ "1": node("Mix", { "parts.part0": "blur", "parts.part0.radius": 99 }) })
+      const issue = error.nodeErrors["1"]?.errors[0]
+      assert.strictEqual(issue?.type, "value_bigger_than_max")
+      assert.deepStrictEqual(issue?.extraInfo.inputConfig, ["INT", { min: 1, max: 9 }])
+    })
+  )
+
+  it.effect("answers the metadata, flags and replacements it is given, and replaces the classes it renamed", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      assert.deepStrictEqual(yield* comfy("GetModelMetadata", { folder: "checkpoints", filename: "a.safetensors" }), {
+        "modelspec.title": "A"
+      })
+      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), { node_replacements: true })
+      assert.deepStrictEqual(Record.keys(yield* comfy("GetNodeReplacements", undefined)), ["OldLoadVideo"])
+      yield* run(saving(node("OldLoadVideo", { video: "old.mp4" })))
+    })
+  )
+})
+
+const ownServer = FakeComfy.layerClientWith({
+  features: { node_replacements: true, extension: { mine: 1 } },
+  nodeReplacements: {
+    Old: [
+      { new_node_id: "New", old_node_id: "Old", old_widget_ids: ["a"], input_mapping: [{ new_id: "b", set_value: 1 }] }
+    ]
+  }
+})
+
+layer(DryRun.layerFromClient.pipe(Layer.provide(ownServer)))("DryRun of a server with its own settings", (it) => {
+  it.effect("has the server's feature flags and node replacements", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), {
+        node_replacements: true,
+        extension: { mine: 1 }
+      })
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {
+        Old: [
+          {
+            newClass: "New",
+            oldWidgets: ["a"],
+            inputs: [ComfySchema.InputMapping.cases.SetValue.make({ input: "b", value: 1 })],
+            outputs: []
+          }
+        ]
+      })
     })
   )
 })

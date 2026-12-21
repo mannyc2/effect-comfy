@@ -333,7 +333,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   test, their two lines in `src/testing/index.ts` and the example's row in `examples/README.md`.
   `Cassette` comes out alone only with `DryRun`, whose call log it records; `DryRun` comes out
   alone by deleting it, `internal/validatePrompt.ts`, its test and the example, with their lines.
-  `FakeComfy`'s `files` option and `Prompt.outputs` stay: they are the fake's own.
+  `FakeComfy`'s `files` option, `Prompt.outputs` and `Prompt.missingFiles` stay, as do
+  `internal/fileLoaders.ts` and `internal/replaceNodes.ts`: they are the fake's own.
 - **Streamed uploads (`UploadStream`).** Delete `packages/effect-comfy/src/UploadStream.ts`,
   `src/internal/multipart.ts` and `test/UploadStream.test.ts`, then drop the export line in
   `src/index.ts`, `UploadTooLarge` from `src/ComfyError.ts`, and the paragraph and example in the

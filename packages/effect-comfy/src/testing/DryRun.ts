@@ -11,8 +11,8 @@
  *   fails with the `PromptValidationError` ComfyUI's answer makes, with the
  *   same `node_errors`. Where the check differs: it refuses a workflow when
  *   any of its outputs fails, where ComfyUI queues it to run the others; it
- *   runs no node's own `VALIDATE_INPUTS` beyond the fake's check of image
- *   files; and it reports a problem only the library's own check finds as
+ *   runs no node's own `VALIDATE_INPUTS` beyond the fake's check of the
+ *   files ComfyUI's loaders name; and it reports a problem only the library's own check finds as
  *   the nearest issue ComfyUI raises. A workflow that passes runs at once: every node
  *   in turn, with ComfyUI's events, and each output node that saves or shows
  *   images gives one, a PNG `GetImage` serves, named as `SaveImage` or
@@ -24,26 +24,25 @@
  *   the workflows it queued (`DryRun.queued`).
  *
  * The classes come as `GET /object_info` sends them: given (`layer`), or read
- * once from a real ComfyUI, with its model folders and system stats
- * (`layerFromClient`), which nothing else then calls.
+ * once from a real ComfyUI, with its model folders, system stats, feature
+ * flags and node replacements (`layerFromClient`), which nothing else then
+ * calls.
  *
- * Where the run is not ComfyUI's: every node of a workflow runs, where ComfyUI
- * runs only those its output nodes read from; nothing is cached; output
- * nodes that save video, audio or other files give no outputs; and
- * `GET /object_info` answers the classes as given, so an image uploaded
- * during the run is not among `LoadImage`'s choices there, though a workflow
- * can load it.
+ * Where the run is not ComfyUI's: nothing is cached, and output nodes that
+ * save video, audio or other files give no outputs.
  *
  * @since 0.0.4
  */
 import { Array, Context, Effect, Layer, Option, Predicate, Random, Record, Ref, Result, Schema, String } from "effect"
 import { ComfyClient } from "../ComfyClient.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
-import type * as ComfySchema from "../ComfySchema.ts"
+import * as ComfySchema from "../ComfySchema.ts"
+import * as ComfyHttp from "../internal/http.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../workflow/NodeSpec.ts"
 import * as Cassette from "./Cassette.ts"
 import * as FakeComfy from "./FakeComfy.ts"
+import * as FileLoaders from "./internal/fileLoaders.ts"
 import * as ValidatePrompt from "./internal/validatePrompt.ts"
 
 /**
@@ -60,8 +59,20 @@ export interface Options {
    * `GET /models/{folder}` list them; none when left out.
    */
   readonly models?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  /**
+   * The metadata of its model files, by folder and file, as
+   * `GetModelMetadata` answers it; none when left out.
+   */
+  readonly modelMetadata?: Readonly<Record<string, Readonly<Record<string, ComfySchema.ModelMetadata>>>> | undefined
   /** What `GET /system_stats` answers, in place of `FakeComfy.systemStats`. */
   readonly systemStats?: ComfySchema.SystemStats | undefined
+  /** Its feature flags, in place of `FakeComfy.serverFeatures`. */
+  readonly features?: ComfySchema.ServerFeatures | undefined
+  /**
+   * What it replaces the classes it renamed with, in the workflows it is
+   * asked to run too; none when left out.
+   */
+  readonly nodeReplacements?: ComfySchema.NodeReplacements | undefined
 }
 
 /**
@@ -109,13 +120,18 @@ const refOf = (name: string): ComfySchema.ImageRef => {
   return { ...splitPath(path), type }
 }
 
+const isSameFile = (a: ComfySchema.ImageRef, b: ComfySchema.ImageRef): boolean =>
+  a.filename === b.filename && a.subfolder === b.subfolder && a.type === b.type
+
 // The files the server's loaders offer: each choice of an input the editor
-// uploads to, with the fake's PNG as its bytes.
+// uploads to, or whose file its class checks for, with the fake's PNG as its
+// bytes.
 const offeredFiles = (specs: Readonly<Record<string, NodeSpec.NodeSpec>>): ReadonlyArray<FakeComfy.StoredFile> =>
   Array.dedupeWith(
     Array.flatMap(Record.values(specs), (spec) =>
       Array.flatMap(spec.inputs, (slot) =>
-        NodeSpec.InputSpec.guards.Combo(slot.spec) && slot.spec.upload !== undefined
+        NodeSpec.InputSpec.guards.Combo(slot.spec) &&
+        (slot.spec.upload !== undefined || FileLoaders.checksFile(spec.classType, slot.name))
           ? Array.filterMap(slot.spec.options, (choice) =>
               Predicate.isString(choice)
                 ? Result.succeed({ file: refOf(choice), bytes: FakeComfy.imageBytes })
@@ -124,8 +140,24 @@ const offeredFiles = (specs: Readonly<Record<string, NodeSpec.NodeSpec>>): Reado
           : []
       )
     ),
-    (a, b) =>
-      a.file.filename === b.file.filename && a.file.subfolder === b.file.subfolder && a.file.type === b.file.type
+    (a, b) => isSameFile(a.file, b.file)
+  )
+
+// Replacements as `GET /node_replacements` writes them (ComfyUI's `NodeReplace.as_dict`).
+const wireReplacements = (replacements: ComfySchema.NodeReplacements): Readonly<Record<string, unknown>> =>
+  Record.map(replacements, (all, oldClass) =>
+    Array.map(all, ({ inputs, newClass, oldWidgets, outputs }) => ({
+      new_node_id: newClass,
+      old_node_id: oldClass,
+      old_widget_ids: oldWidgets,
+      input_mapping: Array.map(inputs, (mapping) =>
+        ComfySchema.InputMapping.match(mapping, {
+          FromOld: ({ input, oldInput }) => ({ new_id: input, old_id: oldInput }),
+          SetValue: ({ input, value }) => ({ new_id: input, set_value: value })
+        })
+      ),
+      output_mapping: Array.map(outputs, ({ newIndex, oldIndex }) => ({ new_idx: newIndex, old_idx: oldIndex }))
+    }))
   )
 
 // The letters `PreviewImage` picks its five from.
@@ -196,31 +228,43 @@ const makeOnPrompt = (options: Options) =>
             )
           )
         : shown
+    // Only of the nodes that will run: a file named for another would leave a
+    // gap in the counters.
     const outputsOf = (prompt: FakeComfy.Prompt): Effect.Effect<ComfySchema.Outputs> =>
       Effect.map(
-        Effect.forEach(ValidatePrompt.outputNodes(classes, prompt.workflow, prompt.outputs), (id) =>
-          Option.match(
-            Option.flatMap(decodeNode(Option.getOrUndefined(Record.get(prompt.workflow, id))), (node) =>
-              Option.map(Record.get(images, node.class_type), (output) => [node, output] as const)
-            ),
-            {
-              onNone: () => Effect.succeed([]),
-              onSome: ([node, output]) => Effect.map(imageOf(node, output), (ref) => [[id, { images: [ref] }] as const])
-            }
-          )
+        Effect.forEach(
+          Array.difference(ValidatePrompt.outputNodes(classes, prompt.workflow, prompt.outputs), prompt.missingFiles),
+          (id) =>
+            Option.match(
+              Option.flatMap(decodeNode(Option.getOrUndefined(Record.get(prompt.workflow, id))), (node) =>
+                Option.map(Record.get(images, node.class_type), (output) => [node, output] as const)
+              ),
+              {
+                onNone: () => Effect.succeed([]),
+                onSome: ([node, output]) =>
+                  Effect.map(imageOf(node, output), (ref) => [[id, { images: [ref] }] as const])
+              }
+            )
         ),
         (entries) => Record.fromEntries(Array.flatten(entries))
       )
-    return (prompt: FakeComfy.Prompt): Effect.Effect<FakeComfy.Outcome> =>
-      Option.match(ValidatePrompt.validatePrompt(classes, prompt.workflow, prompt.outputs), {
-        onSome: (rejection) => Effect.succeed(FakeComfy.Outcome.cases.Reject.make(rejection)),
-        onNone: () => Effect.map(outputsOf(prompt), (outputs) => FakeComfy.Outcome.cases.Succeed.make({ outputs }))
-      })
+    return Effect.fnUntraced(function* (
+      prompt: FakeComfy.Prompt
+    ): Effect.fn.Return<FakeComfy.Outcome, never, FakeComfy.Fake> {
+      const fake = yield* FakeComfy.Fake
+      const uploads = yield* fake.uploads
+      const refused = ValidatePrompt.validatePrompt(classes, prompt.workflow, prompt.outputs, (name) =>
+        Array.some(uploads, ({ file }) => isSameFile(file, refOf(name)))
+      )
+      return Option.isSome(refused)
+        ? FakeComfy.Outcome.cases.Reject.make(refused.value)
+        : FakeComfy.Outcome.cases.Succeed.make({ outputs: yield* outputsOf(prompt) })
+    })
   })
 
 /**
  * A dry run of a ComfyUI that has `options`: its node classes, its models
- * and its system stats. The images its loaders offer are there to load.
+ * and what it says of itself. The files its loaders offer are there to load.
  *
  * **Example** (Running a workflow to its outputs with no ComfyUI)
  *
@@ -274,7 +318,10 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
                 FakeComfy.layerClientWith({
                   objectInfo: options.objectInfo,
                   models: options.models ?? {},
+                  modelMetadata: options.modelMetadata ?? {},
                   systemStats: options.systemStats,
+                  features: options.features,
+                  nodeReplacements: wireReplacements(options.nodeReplacements ?? {}),
                   files: offeredFiles(NodeSpec.fromObjectInfo(options.objectInfo)),
                   onPrompt
                 })
@@ -288,8 +335,10 @@ export const layer = (options: Options): Layer.Layer<ComfyClient | DryRun> =>
 
 /**
  * A dry run of the ComfyUI the given `ComfyClient` reaches: it reads the
- * server's node classes, model folders and system stats once, as it is
- * built, and calls it no more.
+ * server's node classes, model folders, system stats, feature flags and node
+ * replacements once, as it is built, and calls it no more. It has no model
+ * metadata, which a server gives one file at a time: `GetModelMetadata`
+ * answers as for files that hold none.
  *
  * **Example** (A dry run of a ComfyUI, here the fake one)
  *
@@ -321,6 +370,13 @@ export const layerFromClient: Layer.Layer<ComfyClient | DryRun, ComfyRequestErro
       { concurrency: 4 }
     )
     const systemStats = yield* comfy("GetSystemStats", undefined)
-    return layer({ objectInfo, models: Record.fromEntries(models), systemStats })
+    // A server older than `GET /features` has none to show.
+    const features = yield* Effect.catchIf(
+      comfy("GetFeatures", undefined),
+      (error) => ComfyHttp.isNotFound(error),
+      () => Effect.succeed<ComfySchema.ServerFeatures>({})
+    )
+    const nodeReplacements = yield* comfy("GetNodeReplacements", undefined)
+    return layer({ objectInfo, models: Record.fromEntries(models), systemStats, features, nodeReplacements })
   })
 )

@@ -6,7 +6,9 @@
  * one end sends reaches the other later, never during `send`, and in the
  * order it was sent, as over a network. An end holds what reaches it until
  * something listens for its messages: the fake can write before the client's
- * `Socket` adds its listeners, which a real handshake would have made wait.
+ * `Socket` adds its listeners, which a real handshake would have made wait. An
+ * end that listens only for the close hears it all the same, and loses the
+ * messages before it, as a WebSocket loses what nothing listens for.
  * `close` closes both ends, each with a `close` event that comes after the
  * messages sent before it.
  */
@@ -38,7 +40,13 @@ interface End {
 
 const makeEnd = (): End => ({ readyState: open, listening: [], inbox: [], due: false })
 
-const listens = (end: End) => Array.some(end.listening, (entry) => entry.type === "message")
+const hears = (end: End, type: EventType) => Array.some(end.listening, (entry) => entry.type === type)
+
+// Whether an end has something in its inbox to deliver now: anything, once it
+// listens for messages, or a close it listens for.
+const deliverable = (end: End) =>
+  Array.isReadonlyArrayNonEmpty(end.inbox) &&
+  (hears(end, "message") || (hears(end, "close") && Array.some(end.inbox, (event) => event.type === "close")))
 
 // Calls the listeners of the event's type, forgetting those added `once`
 // before it calls them.
@@ -49,11 +57,11 @@ const dispatch = (end: End, event: Socket.WebSocketEvent) => {
 }
 
 // Hands an end's inbox to its listeners, in order, while something listens
-// for messages: a listener may stop listening, or close the socket, as an
-// event reaches it.
+// for it: a listener may stop listening, or close the socket, as an event
+// reaches it.
 const deliver = (end: End) => {
   end.due = false
-  while (listens(end) && Array.isReadonlyArrayNonEmpty(end.inbox)) {
+  while (deliverable(end) && Array.isReadonlyArrayNonEmpty(end.inbox)) {
     const event = Array.headNonEmpty(end.inbox)
     end.inbox = Array.tailNonEmpty(end.inbox)
     if (event.type === "close") {
@@ -71,7 +79,7 @@ export const pair = (
   dispatcher: Scheduler.SchedulerDispatcher
 ): readonly [client: Socket.WebSocketLike, server: Socket.WebSocketLike] => {
   const schedule = (end: End) => {
-    if (!end.due && listens(end) && Array.isReadonlyArrayNonEmpty(end.inbox)) {
+    if (!end.due && deliverable(end)) {
       end.due = true
       dispatcher.scheduleTask(() => deliver(end), 0)
     }

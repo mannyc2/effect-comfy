@@ -1553,6 +1553,16 @@ const { cases } = FakeComfy.Outcome
 // Options whose `onPrompt` gives every prompt this outcome.
 const always = (decided: FakeComfy.Outcome): FakeComfy.Options => ({ onPrompt: () => Effect.succeed(decided) })
 
+const loads = (classType: string, inputs: Readonly<Record<string, unknown>>) => ({
+  "1": { class_type: classType, inputs },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "x" } }
+})
+
+const save = (source: string) => ({
+  class_type: "SaveImage",
+  inputs: { images: [source, 0], filename_prefix: "x" }
+})
+
 type FakeClient = FakeComfy.Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient
 
 // The fake's client over TCP, and in memory, answering as `options` say.
@@ -2117,6 +2127,223 @@ for (const [transport, env] of transports) {
       )
     )
 
+    it.effect("leaves a file it started with out of the uploads when one with the same bytes is sent", () =>
+      withFake(
+        env({}),
+        Effect.gen(function* () {
+          const fake = yield* FakeComfy.Fake
+          const comfy = yield* ComfyClient.ComfyClient
+          assert.strictEqual((yield* uploadImage("cat.png", FakeComfy.imageBytes)).filename, "cat.png")
+          yield* comfy("UploadMask", {
+            image: FakeComfy.imageBytes,
+            filename: "dog.png",
+            originalRef: { filename: "cat.png", subfolder: "", type: "input" }
+          })
+          assert.deepStrictEqual(yield* fake.uploads, [])
+          yield* fake.clearUploads
+          assert.strictEqual(yield* view("cat.png&type=input"), 200)
+          assert.strictEqual(yield* view("dog.png&type=input"), 200)
+        })
+      )
+    )
+
+    it.effect("offers an upload in the inputs of the given node classes that upload files of its kind", () =>
+      withFake(
+        env({
+          objectInfo: {
+            LoadImage: {
+              name: "LoadImage",
+              input: { required: { image: [["a.png"], { image_upload: true }] } },
+              output: ["IMAGE"]
+            },
+            LoadImageOutput: {
+              name: "LoadImageOutput",
+              input: { required: { image: ["COMBO", { image_upload: true, image_folder: "output" }] } },
+              output: ["IMAGE"]
+            },
+            LoadVideo: {
+              name: "LoadVideo",
+              input: { required: { file: ["COMBO", { options: [], video_upload: true }] } },
+              output: []
+            },
+            Pick: { name: "Pick", input: { required: { name: [["a.png"], {}] } }, output: [] }
+          }
+        }),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          const inputs = Effect.map(comfy("GetObjectInfo", {}), (info) =>
+            Record.map(info, (definition) => definition.input.required)
+          )
+          const before = yield* inputs
+          yield* uploadImage("b.png", FakeComfy.imageBytes)
+          yield* uploadImage("c.mp4", new Uint8Array([1]))
+          assert.deepStrictEqual(yield* inputs, {
+            ...before,
+            LoadImage: { image: [["a.png", "b.png"], { image_upload: true }] },
+            LoadVideo: { file: ["COMBO", { options: ["c.mp4"], video_upload: true }] }
+          })
+        })
+      )
+    )
+
+    it.effect("refuses a missing file of each of ComfyUI's loaders, with the loader's own reason", () =>
+      withFake(
+        env({}),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          const details = yield* Effect.forEach(
+            [
+              loads("LoadAudio", { audio: "a.wav" }),
+              loads("LoadVideo", { file: "a.mp4" }),
+              loads("LoadLatent", { latent: "a.latent" }),
+              loads("Load3D", { model_file: "3d/a.glb" })
+            ],
+            (workflow) =>
+              Effect.map(Effect.flip(comfy("QueuePrompt", { workflow })), (error) =>
+                Schema.is(ComfyError.PromptValidationError)(error)
+                  ? error.nodeErrors["1"]?.errors[0]?.details
+                  : error.message
+              )
+          )
+          assert.deepStrictEqual(details, [
+            "audio - Invalid audio file: a.wav",
+            "file - Invalid video file: a.mp4",
+            "latent - Invalid latent file: a.latent",
+            "model_file - Invalid 3D model file: 3d/a.glb"
+          ])
+          // `none` is no file.
+          yield* comfy("QueuePrompt", { workflow: loads("Load3D", { model_file: "none" }) })
+        })
+      )
+    )
+
+    it.effect("runs only the output nodes that pass and what they read from, and queues those", () =>
+      Effect.gen(function* () {
+        const missing = yield* Ref.make<ReadonlyArray<string>>([])
+        yield* withFake(
+          env({
+            onPrompt: (prompt) =>
+              Effect.as(
+                Ref.set(missing, prompt.missingFiles),
+                cases.Succeed.make({ outputs: { "2": caption, "4": caption } })
+              )
+          }),
+          Effect.gen(function* () {
+            const workflow = {
+              "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+              "2": save("1"),
+              "3": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+              "4": save("3"),
+              "5": { class_type: "LoadImage", inputs: { image: "dog.png" } }
+            }
+            const promptId = ComfySchema.PromptId.make("7d1f7c52-0a43-4f2e-9b7e-0a5f6d0c1e2b")
+            const ran = yield* runOf(workflow, promptId)
+            assert.deepStrictEqual(executingOf(ran), ["1", "2"])
+            assert.deepStrictEqual(outputsOfRun(ran), Option.some({ "2": caption }))
+            assert.deepStrictEqual(yield* Ref.get(missing), ["4"])
+            const entries = yield* Schema.decodeUnknownEffect(Entries)(yield* jsonAt(`/history/${promptId}`))
+            assert.deepStrictEqual(entries[promptId]?.prompt[4], ["2"])
+          })
+        )
+      })
+    )
+
+    it.effect("writes the files a node's outputs name once the node finishes", () =>
+      withFake(
+        env({
+          onPrompt: () =>
+            Effect.succeed(
+              cases.Fail.make({
+                nodeId: "3",
+                exceptionType: "ValueError",
+                message: "boom",
+                outputs: { "4": { images: [thumbnail] }, "9": { images: [upscaled] } }
+              })
+            )
+        }),
+        Effect.gen(function* () {
+          yield* runOf(Samples.txt2img, ComfySchema.PromptId.make("2f3f7c52-0a43-4f2e-9b7e-0a5f6d0c1e2b"))
+          assert.strictEqual(yield* view("thumb.png&type=temp"), 200)
+          assert.strictEqual(yield* view("upscaled.png&type=output&subfolder=big"), 404)
+        })
+      )
+    )
+
+    it.effect("gives a file the type its name says, and none that can carry a script", () =>
+      withFake(
+        env({
+          files: Array.map(["a.png", "a.webp", "a.mp4", "a.svg", "a.latent"], (filename) => ({
+            file: { filename, subfolder: "", type: "input" as const },
+            bytes: new Uint8Array([1])
+          }))
+        }),
+        Effect.gen(function* () {
+          const types = yield* Effect.forEach(["a.png", "a.webp", "a.mp4", "a.svg", "a.latent"], (name) =>
+            Effect.map(get(`/view?filename=${name}&type=input`), (response) => response.headers["content-type"])
+          )
+          assert.deepStrictEqual(types, [
+            "image/png",
+            "image/webp",
+            "video/mp4",
+            "application/octet-stream",
+            "application/octet-stream"
+          ])
+        })
+      )
+    )
+
+    it.effect("replaces a class it lacks as ComfyUI does before it checks the prompt", () =>
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<ReadonlyArray<unknown>>([])
+        yield* withFake(
+          env({
+            nodeReplacements: {
+              OldLoader: [
+                {
+                  new_node_id: "LoadImage",
+                  old_node_id: "OldLoader",
+                  old_widget_ids: null,
+                  input_mapping: [
+                    { new_id: "image", old_id: "file" },
+                    { new_id: "upload", set_value: "image" }
+                  ],
+                  output_mapping: [
+                    { new_idx: 1, old_idx: 0 },
+                    { new_idx: 0, old_idx: 1 }
+                  ]
+                }
+              ],
+              // The fake lacks the new class too, so the node stays.
+              OldOther: [{ new_node_id: "NewOther", old_node_id: "OldOther", old_widget_ids: null }]
+            },
+            onPrompt: (prompt) =>
+              Effect.as(
+                Ref.update(seen, (all) => [...all, prompt.workflow]),
+                cases.Succeed.make({})
+              )
+          }),
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient.ComfyClient
+            const saved = { class_type: "SaveImage", inputs: { images: ["1", 1], filename_prefix: "x" } }
+            const other = { class_type: "OldOther", inputs: { a: 1 } }
+            const old = { class_type: "OldLoader", inputs: { file: "cat.png", extra: 1 }, _meta: { title: "Mine" } }
+            yield* comfy("QueuePrompt", { workflow: { "1": old, "2": saved, "3": other } })
+            assert.deepStrictEqual(yield* Ref.get(seen), [
+              {
+                "1": {
+                  class_type: "LoadImage",
+                  inputs: { image: "cat.png", upload: "image" },
+                  _meta: { title: "Mine" }
+                },
+                "2": { ...saved, inputs: { ...saved.inputs, images: ["1", 0] } },
+                "3": other
+              }
+            ])
+          })
+        )
+      })
+    )
+
     it.effect(
       "refuses a workflow whose upload is gone, as ComfyUI's LoadImage check does, until it is uploaded again",
       () =>
@@ -2297,6 +2524,21 @@ layer(Env, { buildPerTest: true })("FakeComfy log", (it) => {
         yield* fake.log("three\n")
         assert.strictEqual(yield* Queue.size(messages), 0)
       }).pipe(Effect.scoped)
+  )
+
+  it.effect("drops a client id whose later socket closed, though an earlier one with that id is open", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      yield* greeted("?clientId=x")
+      yield* Effect.scoped(greeted("?clientId=x"))
+      yield* fake.clients.pipe(
+        Stream.filter((ids) => Array.length(Array.filter(ids, (id) => id === "x")) === 1),
+        Stream.runHead
+      )
+      assert.strictEqual(yield* subscribeLogs('{"clientId":"x","enabled":true}'), 200)
+      yield* fake.log("one\n")
+      assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some([]))
+    }).pipe(Effect.scoped)
   )
 
   it.effect("answers a subscription Python cannot read with a 500, and keeps no id that names no socket", () =>

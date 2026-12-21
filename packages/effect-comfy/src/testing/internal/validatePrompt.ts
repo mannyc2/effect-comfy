@@ -15,9 +15,11 @@
  *   an option a DynamicCombo does not have) is reported under the issue type
  *   of the nearest check ComfyUI makes, with the check's own reason where
  *   ComfyUI gives a Python exception's.
- * - It does not check files: a value of an input that uploads (`LoadImage`'s
- *   `image`) is left to the fake, whose image loaders check their file as
- *   ComfyUI's do. Nor does it run a node's own `VALIDATE_INPUTS`.
+ * - It leaves the file a loader of ComfyUI's checks for itself (`LoadImage`'s
+ *   `image`, `LoadVideo`'s `file`: `fileLoaders.ts`) to the fake, which makes
+ *   the same check. It runs no other `VALIDATE_INPUTS`: another class's input
+ *   that uploads takes one of its choices or a file uploaded since they were
+ *   listed, or one in a folder or with an annotation, unchecked.
  * - Python's sets give ComfyUI's walk an order of its own, so a report's
  *   nodes and issues may come in another order, and a node whose link
  *   raises raises before its other links are followed. An exception has an
@@ -27,6 +29,7 @@ import { Array, Option, Predicate, Record, Result, Schema, String } from "effect
 import * as Validation from "../../internal/validation.ts"
 import type * as ApiWorkflow from "../../workflow/ApiWorkflow.ts"
 import * as NodeSpec from "../../workflow/NodeSpec.ts"
+import * as FileLoaders from "./fileLoaders.ts"
 import * as Python from "./python.ts"
 
 /** One issue of a node, as ComfyUI sends it in `node_errors`. */
@@ -170,7 +173,11 @@ const definitionAt = (
       return definitionAt(spec, `${full}.${row}.`, name, values)
     }
     if (NodeSpec.InputSpec.guards.Autogrow(spec)) {
-      return Array.contains(NodeSpec.autogrowNames(spec.names), rest) ? Option.some(spec.template) : Option.none()
+      // Each copy is defined by the template, which may be a dynamic input itself.
+      const [copy] = String.split(rest, ".")
+      return Array.contains(NodeSpec.autogrowNames(spec.names), copy)
+        ? definitionAt({ required: { [copy]: spec.template }, optional: {} }, `${full}.`, name, values)
+        : Option.none()
     }
     return Option.none()
   })
@@ -304,7 +311,8 @@ const factsOf = (
   classes: Classes,
   nodes: Readonly<Record<string, ApiWorkflow.ApiNode>>,
   id: string,
-  found: ReadonlyArray<Found>
+  found: ReadonlyArray<Found>,
+  isUploaded: (name: string) => boolean
 ): Facts => {
   const node = Record.get(nodes, id)
   const classType = Option.match(node, { onNone: () => "", onSome: (each) => each.class_type })
@@ -347,8 +355,10 @@ const factsOf = (
   const problems = Array.filter(found, (each): each is Validation.OfflineProblem => !isMissed(each))
   const saidOf = (each: Found): ReadonlyArray<Said> =>
     isMissed(each)
-      ? // A file the editor uploads is the fake's to check.
-        each.miss.files === "upload"
+      ? // The fake checks for a loader's file, and the choices were listed
+        // before the run uploaded any.
+        FileLoaders.checksFile(classType, each.miss.input) ||
+        (each.miss.files === "upload" && Predicate.isString(each.miss.value) && isUploaded(each.miss.value))
         ? []
         : notInList(each.miss.input, each.miss.value)
       : Validation.OfflineProblem.match(each, {
@@ -458,11 +468,10 @@ const factsOf = (
     if (!Predicate.isString(source) || !Record.has(nodes, source)) {
       return Option.some(keyError(source))
     }
-    // Python takes a negative slot from the end, and `True` as 1: the
-    // library's check refuses both, and ComfyUI follows them.
-    return (Predicate.isNumber(slot) && Number.isInteger(slot)) || Predicate.isBoolean(slot)
-      ? Option.none()
-      : Option.some({ type: "TypeError", message: `tuple indices must be integers or slices, not ${pythonType(slot)}` })
+    return Option.some({
+      type: "TypeError",
+      message: `tuple indices must be integers or slices, not ${pythonType(slot)}`
+    })
   })
 
   // The input of a DynamicGroup ComfyUI refuses as it expands the node's
@@ -552,16 +561,46 @@ interface Checked {
   readonly issues: ReadonlyArray<Issue>
 }
 
+// A link as the library's check reads it. Python takes a slot below 0 from the
+// end of the source's outputs, and `True` as 1, which that check refuses: such
+// a slot becomes the one it stands for, or one past the last when it is below
+// the first.
+const withPythonSlot = (
+  classes: Classes,
+  nodes: Readonly<Record<string, ApiWorkflow.ApiNode>>,
+  value: unknown
+): unknown => {
+  if (!Array.isArray(value) || value.length !== 2) {
+    return value
+  }
+  const [source, slot] = value
+  const asInt = Predicate.isBoolean(slot) ? (slot ? 1 : 0) : slot
+  if (!Predicate.isString(source) || !Predicate.isNumber(asInt) || !Number.isInteger(asInt)) {
+    return value
+  }
+  const sourceClass = Option.flatMap(Record.get(nodes, source), (node) => Record.get(classes.checked, node.class_type))
+  return Option.match(sourceClass, {
+    onNone: () => value,
+    onSome: ({ outputs }) => {
+      const index = asInt < 0 ? asInt + outputs.length : asInt
+      return [source, index < 0 ? outputs.length : index]
+    }
+  })
+}
+
 /**
  * What ComfyUI's `POST /prompt` answers `workflow` with, sent with `targets`
  * as its `partial_execution_targets`, when it refuses it: the first node of
  * no known class, or that no output node is left to run, or else every
  * output node that fails, each with the nodes it reads from that fail.
+ * `isUploaded` says whether a file name, as a loader takes it, is that of a
+ * file uploaded since the server listed its classes.
  */
 export const validatePrompt = (
   classes: Classes,
   workflow: ApiWorkflow.ApiWorkflow,
-  targets: ReadonlyArray<string> | undefined
+  targets: ReadonlyArray<string> | undefined,
+  isUploaded: (name: string) => boolean
 ): Option.Option<Rejection> => {
   const unknownClass = missingClass(classes, workflow)
   if (Option.isSome(unknownClass)) {
@@ -591,7 +630,10 @@ export const validatePrompt = (
   const problems = Array.groupBy(
     Array.filterMap(
       Validation.check(
-        nodes,
+        Record.map(nodes, (node) => ({
+          ...node,
+          inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, nodes, value))
+        })),
         (classType) => Record.get(classes.checked, classType),
         [],
         (miss): Missed => ({ _tag: "Missed", miss })
@@ -612,7 +654,8 @@ export const validatePrompt = (
       Option.match(Record.get(problems, id), {
         onNone: () => [],
         onSome: (all) => Array.map(all, (each) => each.found)
-      })
+      }),
+      (name) => isUploaded(name)
     )
 
   // Each node checked, in the order its check ended, as ComfyUI's `validated` dict.
