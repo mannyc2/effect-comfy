@@ -119,10 +119,12 @@ export const truthy = (value: unknown): boolean =>
         ? Record.size(value) > 0
         : value === true
 
-// Python's `repr` of a float: the shortest digits that read back as it, as
-// JavaScript finds them, in exponent form below 1e-4 and from 1e16 on, with
-// two digits of exponent at least, and with `.0` on a whole number.
-const floatRepr = (value: number): string => {
+/**
+ * Python's `repr` of a float: the shortest digits that read back as it, as
+ * JavaScript finds them, in exponent form below 1e-4 and from 1e16 on, with
+ * two digits of exponent at least, and with `.0` on a whole number.
+ */
+export const floatRepr = (value: number): string => {
   if (Number.isNaN(value)) {
     return "nan"
   }

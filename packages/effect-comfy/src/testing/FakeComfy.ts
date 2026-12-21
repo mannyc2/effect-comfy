@@ -48,7 +48,7 @@
  *   (and succeeds) or ComfyUI is asked to interrupt it, at any time after it
  *   started.
  * - `BadNode`: `POST /prompt` rejects the workflow with a 400. Of the rest
- *   of the workflow the fake checks only the files its image loaders name
+ *   of the workflow the fake checks only the files its loaders name
  *   (below); of the rest of the body, it checks what ComfyUI does before it
  *   validates the workflow: that `float()` takes its `number`, when it sends
  *   one, that there is a workflow, and that a `prompt_id`, when sent, is a
@@ -64,9 +64,12 @@
  * Only a node's `class_type` counts: the same words in an input, a title or a
  * file name change nothing.
  *
- * Unless it has rejected the prompt already (`BadNode`, or a `Reject` from
- * `Options.onPrompt`), `POST /prompt` checks the file each `LoadImage`,
- * `LoadImageMask` and `LoadImageOutput` names, as ComfyUI 0.46.4's
+ * `POST /prompt` first replaces the nodes of each class the fake lacks and has
+ * a replacement for (`nodeReplacements`), as ComfyUI does. Then, unless it
+ * rejects the prompt otherwise (`BadNode`, or a `Reject` from
+ * `Options.onPrompt`), it checks the file each `LoadImage`, `LoadImageMask`,
+ * `LoadImageOutput`, `LoadAudio`, `LoadVideo`, `LoadLatent`, `Load3D` and
+ * `Load3DAdvanced` names, as ComfyUI 0.46.4's
  * `VALIDATE_INPUTS` and `validate_prompt` do, in the nodes the output nodes
  * run (those `partial_execution_targets` names, when sent): a file that is
  * not in its annotation's folder (`[output]`), or else the input folder, is a
@@ -94,7 +97,8 @@
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
  * images, which `GET /view` serves and, once in the input folder itself,
  * `LoadImage` offers (as it offers `cat.png` and `dog.png`, there from the
- * start), and serves a template gallery (`gallery`). Its folders sit where a
+ * start unless `files` names others), and serves a template gallery
+ * (`gallery`). Its folders sit where a
  * ComfyUI started in `/ComfyUI` keeps them (`output`, `input`, `temp`, and
  * `user/default` for the user's data), and it resolves the paths it is sent
  * as ComfyUI does, with Python's
@@ -186,6 +190,7 @@ import {
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
+  Mime,
   Multipart,
   Url,
   UrlParams
@@ -196,11 +201,13 @@ import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
+import * as FileLoaders from "./internal/fileLoaders.ts"
 import * as Jobs from "./internal/jobs.ts"
 import * as MemorySocket from "./internal/memorySocket.ts"
 import * as Optimistic from "./internal/optimistic.ts"
 import * as Png from "./internal/png.ts"
 import * as Python from "./internal/python.ts"
+import * as ReplaceNodes from "./internal/replaceNodes.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
 
 /**
@@ -470,14 +477,16 @@ const runFields = {
  *   they are. Nothing is queued.
  * - `Default`: what the class types in the workflow say (the module doc).
  *
- * A prompt that runs runs each node of its workflow once, every node after
- * those its inputs link to, then any node the outcome names that the
- * workflow does not have. ComfyUI caches none of them. While a node runs, its
+ * A prompt that runs runs the nodes ComfyUI would, each once and after those
+ * its inputs link to: its output nodes (those the request names, when it
+ * names some, but none whose loader lacks its file) and what they read from,
+ * or every node when it has no output node. A node the outcome names runs
+ * too, whether the workflow has it or not. ComfyUI caches none of them. While a node runs, its
  * `progress` steps play (each with its preview, if any); when it finishes,
  * the client hears its `outputs`, if any. The history keeps the outputs of the
- * nodes that finished. As the prompt starts, the fake writes `files`, then
- * `imageBytes` for each file the outputs name that it holds no file for, so
- * `GET /view` serves every one.
+ * nodes that finished. As the prompt starts, the fake writes `files`; as a
+ * node finishes, `imageBytes` for each file its outputs name that the fake
+ * holds no file for, so `GET /view` serves every one.
  *
  * @since 0.0.4
  * @category models
@@ -520,11 +529,23 @@ type Played = Exclude<Outcome, { readonly _tag: "Reject" | "Default" }>
 export interface Prompt {
   /** The id the request named, or the one ComfyUI made for it. */
   readonly promptId: ComfySchema.PromptId
+  /** The workflow ComfyUI checks: with each class it renamed replaced (`Options.nodeReplacements`). */
   readonly workflow: ApiWorkflow.ApiWorkflow
   /** The client the request named, whose socket hears how the prompt runs. */
   readonly clientId: string | undefined
   /** The `extra_data` ComfyUI keeps with the prompt, as `/queue` and `/history` give it back. */
   readonly extraData: Readonly<Record<string, unknown>>
+  /**
+   * The output nodes the request asked ComfyUI to run (its
+   * `partial_execution_targets`), or `undefined` when it named none, so
+   * that every output node runs.
+   */
+  readonly outputs: ReadonlyArray<string> | undefined
+  /**
+   * The output nodes, among those to run, that a loader leaves without its
+   * file: ComfyUI does not run them, and refuses the prompt when they are all.
+   */
+  readonly missingFiles: ReadonlyArray<string>
 }
 
 /**
@@ -536,10 +557,11 @@ export interface Prompt {
  */
 export interface Options {
   /**
-   * What `GET /object_info` answers, as it is, and the classes
+   * What `GET /object_info` answers, and the classes
    * `GET /object_info/{class}` answers one of. It replaces
    * `Samples.objectInfo`, whose `LoadImage` offers the images in the input
-   * folder; this one offers what it says.
+   * folder; this one offers what it says, and, in each input that uploads to
+   * the input folder, the files of its kind uploaded since.
    */
   readonly objectInfo?: Readonly<Record<string, unknown>> | undefined
   /** The model folders `GET /models` lists, and the files `GET /models/{folder}` lists in each. */
@@ -559,6 +581,12 @@ export interface Options {
    * gets for its own, in place of `serverFeatures`.
    */
   readonly features?: Readonly<Record<string, unknown>> | undefined
+  /**
+   * The files the fake's folders hold as it starts, in place of `cat.png` and
+   * `dog.png` in the input folder: `GET /view` serves them, and the loaders'
+   * check finds them. `outputImage` is there either way.
+   */
+  readonly files?: ReadonlyArray<StoredFile> | undefined
   /**
    * What `GET /node_replacements` answers, as ComfyUI writes it, in place of
    * `nodeReplacements`.
@@ -631,7 +659,10 @@ interface Job {
   readonly workflow: Readonly<Record<string, unknown>>
   /** What ComfyUI keeps with the prompt, made by `promptExtraData`. */
   readonly extraData: Readonly<Record<string, unknown>>
-  readonly outputsToExecute: ReadonlyArray<string> | undefined
+  /** The output nodes ComfyUI runs: none when the fake queued a prompt that has none. */
+  readonly outputsToExecute: ReadonlyArray<string>
+  /** The output nodes it does not run, since they failed its check. */
+  readonly failedOutputs: ReadonlyArray<string>
   readonly createTime: number
 }
 
@@ -923,7 +954,7 @@ interface State {
 
 class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testing/FakeComfy/FakeState") {}
 
-const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, job.extraData, ["9"]]
+const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, job.extraData, job.outputsToExecute]
 
 // Sends a message to the socket of one client, or to every client's.
 const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | undefined, message: string | Uint8Array) {
@@ -981,7 +1012,10 @@ const writeLog = Effect.fnUntraced(function* (state: State, text: string) {
   }
   const sized = yield* Ref.getAndSet(state.terminalSized, true)
   const sockets = yield* SubscriptionRef.get(state.sockets)
-  const gone = Array.filter(subscribers, (id) => !Array.some(sockets, (socket) => socket.clientId === id))
+  const gone = Array.filter(
+    subscribers,
+    (id) => !Array.some(sockets, (socket) => socket.current && socket.clientId === id)
+  )
   if (Array.isReadonlyArrayNonEmpty(gone)) {
     yield* SubscriptionRef.update(state.logSubscribers, (ids) => Array.filter(ids, (id) => !Array.contains(gone, id)))
   }
@@ -1077,9 +1111,13 @@ const inputsOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): Readonly<Rec
   )
 
 // The order the fake runs the nodes of a prompt that `onPrompt` plays: each
-// after the nodes its inputs link to, and otherwise in the workflow's order.
+// after the nodes its inputs link to, and otherwise in the workflow's order;
+// or only the nodes `from`, and those they link to.
 // A cycle, which ComfyUI refuses, runs in some order all the same.
-const runOrder = (workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<string> => {
+const runOrder = (
+  workflow: ApiWorkflow.ApiWorkflow,
+  from: ReadonlyArray<string> = Record.keys(workflow)
+): ReadonlyArray<string> => {
   const visit = (done: ReadonlyArray<string>, node: string, path: HashSet.HashSet<string>): ReadonlyArray<string> =>
     Array.contains(done, node) || HashSet.has(path, node) || !Record.has(workflow, node)
       ? done
@@ -1096,7 +1134,7 @@ const runOrder = (workflow: ApiWorkflow.ApiWorkflow): ReadonlyArray<string> => {
           node
         )
   const none: ReadonlyArray<string> = []
-  return Array.reduce(Record.keys(workflow), none, (done, node) => visit(done, node, HashSet.empty()))
+  return Array.reduce(from, none, (done, node) => visit(done, node, HashSet.empty()))
 }
 
 // What ComfyUI's `execution_error` reports as a node's `current_inputs`: each
@@ -1125,20 +1163,23 @@ const progressEntry = (
   real_node_id: node
 })
 
-// What a played prompt writes as it starts: its files, then `imageBytes` for
-// each file its outputs name that the fake has none for.
-const writeFiles = (state: State, outcome: Played) =>
+// What a played prompt writes as it starts: its files.
+const writeFiles = (state: State, files: ReadonlyArray<StoredFile>) =>
   Ref.update(state.images, (images) =>
-    Array.reduce(
-      ComfySchema.filesOf(outcome.outputs ?? {}),
-      Array.reduce(outcome.files ?? [], images, (all, stored) =>
-        Option.match(refPath(stored.file), { onNone: () => all, onSome: (path) => Record.set(all, path, stored.bytes) })
-      ),
-      (all, ref) =>
-        Option.match(
-          Option.filter(refPath(ref), (path) => !Record.has(all, path)),
-          { onNone: () => all, onSome: (path) => Record.set(all, path, imageBytes) }
-        )
+    Array.reduce(files, images, (all, stored) =>
+      Option.match(refPath(stored.file), { onNone: () => all, onSome: (path) => Record.set(all, path, stored.bytes) })
+    )
+  )
+
+// What a node of a played prompt writes as it runs: `imageBytes` for each file
+// its output names that the fake has none for.
+const writeOutput = (state: State, node: string, output: ComfySchema.NodeOutput) =>
+  Ref.update(state.images, (images) =>
+    Array.reduce(ComfySchema.filesOf({ [node]: output }), images, (all, ref) =>
+      Option.match(
+        Option.filter(refPath(ref), (path) => !Record.has(all, path)),
+        { onNone: () => all, onSome: (path) => Record.set(all, path, imageBytes) }
+      )
     )
   )
 
@@ -1158,9 +1199,19 @@ const fakeLayer = (options: Options) =>
         counter: yield* Ref.make(0),
         images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
           [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
-          // The images the samples' `LoadImage` offers.
-          [pathOf([...inputFolder, "cat.png"])]: imageBytes,
-          [pathOf([...inputFolder, "dog.png"])]: imageBytes
+          ...(options.files === undefined
+            ? {
+                // The images the samples' `LoadImage` offers.
+                [pathOf([...inputFolder, "cat.png"])]: imageBytes,
+                [pathOf([...inputFolder, "dog.png"])]: imageBytes
+              }
+            : Record.fromEntries(
+                Array.getSomes(
+                  Array.map(options.files, (stored) =>
+                    Option.map(refPath(stored.file), (path) => [path, stored.bytes] as const)
+                  )
+                )
+              ))
         }),
         folders: yield* Ref.make(HashSet.empty<string>()),
         succeeded: yield* Ref.make(HashSet.empty<string>()),
@@ -1273,12 +1324,19 @@ const fakeLayer = (options: Options) =>
           const outputs = outcome.outputs ?? {}
           const progress = outcome.progress ?? {}
           const stopsAt = Outcome.guards.Succeed(outcome) ? Option.none<string>() : Option.some(outcome.nodeId)
-          const nodes = Array.dedupe([
-            ...runOrder(workflow),
-            ...Record.keys(progress),
-            ...Record.keys(outputs),
-            ...Option.toArray(stopsAt)
+          const named = [...Record.keys(progress), ...Record.keys(outputs), ...Option.toArray(stopsAt)]
+          // The nodes ComfyUI runs, and those the outcome names; a prompt with
+          // no output node, which ComfyUI refuses, runs them all.
+          const needed = HashSet.fromIterable([
+            ...(Array.isReadonlyArrayNonEmpty(job.outputsToExecute)
+              ? runOrder(workflow, job.outputsToExecute)
+              : Record.keys(workflow)),
+            ...named
           ])
+          const nodes = Array.filter(
+            Array.dedupe([...Array.filter(runOrder(workflow), (node) => HashSet.has(needed, node)), ...named]),
+            (node) => !Array.contains(job.failedOutputs, node)
+          )
           // ComfyUI's progress registry: each node that started, as it stands.
           const started = yield* Ref.make<Readonly<Record<string, unknown>>>({})
           const ran = yield* Ref.make<ReadonlyArray<string>>([])
@@ -1321,7 +1379,7 @@ const fakeLayer = (options: Options) =>
               yield* end(failedStatus)
             })
 
-          yield* writeFiles(state, outcome)
+          yield* writeFiles(state, outcome.files ?? [])
           yield* record("execution_start", { prompt_id: promptId, timestamp })
           yield* record("execution_cached", { nodes: [], prompt_id: promptId, timestamp })
           for (const node of nodes) {
@@ -1365,6 +1423,7 @@ const fakeLayer = (options: Options) =>
             }
             const shown = Record.get(outputs, node)
             if (Option.isSome(shown)) {
+              yield* writeOutput(state, node, shown.value)
               yield* send("executed", { node, display_node: node, output: shown.value, prompt_id: promptId })
             }
             // ComfyUI finishes a node's progress at its `max`.
@@ -1901,43 +1960,42 @@ interface NodeReport {
 // `POST /prompt` refuses the prompt, the `details` of that refusal, and the
 // report on each node that failed.
 interface FileCheck {
+  /** The output nodes that passed, which ComfyUI runs. */
+  readonly good: ReadonlyArray<string>
+  /** The output nodes that failed, which it does not. */
+  readonly failed: ReadonlyArray<string>
   readonly refused: boolean
   readonly details: string
   readonly nodeErrors: Readonly<Record<string, NodeReport>>
 }
 
-// The classes whose own check, ComfyUI's `LoadImage.VALIDATE_INPUTS` (which
-// `LoadImageMask` and `LoadImageOutput` inherit, in `nodes.py`), fails for an
-// `image` that names no file on the server.
-const imageLoaders: ReadonlyArray<string> = ["LoadImage", "LoadImageMask", "LoadImageOutput"]
-
-const decodeImageInput = Schema.decodeUnknownOption(Schema.Struct({ image: Schema.String }))
 const decodeOutputNode = Schema.decodeUnknownOption(Schema.Struct({ output_node: Schema.Literal(true) }))
 
-// What `validate_inputs` reports when `LoadImage.VALIDATE_INPUTS` returns its reason.
-const invalidImage = (image: string): Issue => ({
-  type: "custom_validation_failed",
-  message: "Custom validation failed for node",
-  details: `image - Invalid image file: ${image}`,
-  extra_info: { input_name: "image" }
-})
-
-// The issues of a node's own check: an image loader's whose file is not there.
+// The issues of a node's own check: a loader's whose file is not there, as
+// `validate_inputs` reports the reason its `VALIDATE_INPUTS` gives.
 const ownIssues = (
   images: Readonly<Record<string, Uint8Array>>,
   workflow: ApiWorkflow.ApiWorkflow,
   node: string
 ): ReadonlyArray<Issue> =>
-  Array.contains(imageLoaders, classTypeOf(workflow, node))
-    ? Option.match(decodeImageInput(inputsOf(workflow, node)), {
-        onNone: () => [],
-        onSome: ({ image }) => (existsAnnotated(images, image) ? [] : [invalidImage(image)])
-      })
-    : []
+  Option.match(FileLoaders.fileOf(classTypeOf(workflow, node), inputsOf(workflow, node)), {
+    onNone: () => [],
+    onSome: ({ file, input, kind }) =>
+      existsAnnotated(images, file)
+        ? []
+        : [
+            {
+              type: "custom_validation_failed",
+              message: "Custom validation failed for node",
+              details: `${input} - Invalid ${kind} file: ${file}`,
+              extra_info: { input_name: input }
+            }
+          ]
+  })
 
 /**
- * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: an
- * image loader's file. It checks each output node (each whose class the node
+ * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: a
+ * loader's file. It checks each output node (each whose class the node
  * classes call one, among `targets` when the body names them), and every node
  * it links to before it; a node fails when its own check does or a node it
  * links to fails. As in ComfyUI, an output that fails adds itself to the
@@ -1982,12 +2040,14 @@ const checkFiles = (
   }
   const reports = new Map<string, NodeReport>()
   const refusedFor: Array<Issue> = []
-  let good = 0
+  const good: Array<string> = []
+  const failed: Array<string> = []
   for (const output of outputs) {
     if (validate(output, [])) {
-      good += 1
+      good.push(output)
       continue
     }
+    failed.push(output)
     refusedFor.push(...(validated.get(output)?.issues ?? []))
     for (const [node, result] of validated) {
       if (!result.valid && Array.isReadonlyArrayNonEmpty(result.issues)) {
@@ -2001,7 +2061,9 @@ const checkFiles = (
     }
   }
   return {
-    refused: Array.isReadonlyArrayNonEmpty(outputs) && good === 0,
+    good,
+    failed,
+    refused: Array.isReadonlyArrayNonEmpty(outputs) && !Array.isReadonlyArrayNonEmpty(good),
     details: Array.join(
       Array.map(refusedFor, (issue) => `${issue.message}: ${issue.details}`),
       "\n"
@@ -2108,6 +2170,15 @@ const uploadName = (
   )
 }
 
+// The type `GET /view` gives a file, by its name, as Python's `mimetypes`
+// does: `application/octet-stream` for a name that says none, and for a type
+// that can carry a script (HTML, SVG, ...), so that no browser runs one.
+const viewType = (filename: string): string =>
+  Option.getOrElse(
+    Option.filter(Mime.getType(filename), (type) => !/html|javascript|css|xml/u.test(type)),
+    () => "application/octet-stream"
+  )
+
 // Notes a file an upload wrote, for `Fake.uploads`, which reads it while it
 // is there.
 const noteUpload = (state: State, path: string) =>
@@ -2124,6 +2195,9 @@ const imageExtensions = HashSet.fromIterable(
   )
 )
 
+const extensionOf = (name: string): string =>
+  String.includes(name, ".") ? String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => "")) : ""
+
 // The choices of `LoadImage`, which ComfyUI lists each time it lists the
 // node classes: the files in the input folder itself, not in a folder below
 // it, that `filter_files_content_types` takes for images, by the text after
@@ -2132,11 +2206,9 @@ const inputImages = (stored: Readonly<Record<string, Uint8Array>>): ReadonlyArra
   const folder = `${pathOf(inputFolder)}/`
   const names = Array.filterMap(Record.keys(stored), (path) => {
     const name = String.slice(path, folder.length)
-    const extension = String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => ""))
     return String.startsWith(path, folder) &&
       !String.includes(name, "/") &&
-      String.includes(name, ".") &&
-      HashSet.has(imageExtensions, extension)
+      HashSet.has(imageExtensions, extensionOf(name))
       ? Result.succeed(name)
       : Result.failVoid
   })
@@ -2163,13 +2235,90 @@ const decodeFeatureFlags = Schema.decodeUnknownOption(
 )
 const isFeatureFlags = (message: string) => Option.isSome(decodeFeatureFlags(message))
 
+// The uploads an input offers, by the flag that has the editor upload to it:
+// what kind of file ComfyUI's own loaders list for each.
+const uploadFlags: Readonly<Record<string, (name: string) => boolean>> = {
+  image_upload: (name) => HashSet.has(imageExtensions, extensionOf(name)),
+  audio_upload: (name) => Option.exists(Mime.getType(name), (type) => /^(audio|video)\//u.test(type)),
+  video_upload: (name) => Option.exists(Mime.getType(name), (type) => String.startsWith(type, "video/")),
+  file_upload: (name) => /\.(gltf|glb|obj|fbx|stl|spz|splat|ply|ksplat)$/iu.test(name)
+}
+
+// An input's definition with the files in `uploads` it would list by now: one
+// that uploads to the input folder, whose choices are its type (`[choices,
+// options]`) or its `options` (`["COMBO", { options }]`).
+const offering = (uploads: ReadonlyArray<string>, raw: unknown): unknown => {
+  if (!Array.isArray(raw)) {
+    return raw
+  }
+  const [type, settings] = raw
+  const fields = Option.getOrElse(decodeObject(settings), () => ({}))
+  const takes = Array.findFirst(Record.toEntries(uploadFlags), ([name, isKind]) =>
+    Option.contains(Record.get(fields, name), true) ? Option.some(isKind) : Option.none()
+  )
+  const folder = Option.getOrElse(Record.get(fields, "image_folder"), () => "input")
+  if (Option.isNone(takes) || folder !== "input") {
+    return raw
+  }
+  const isKind = takes.value
+  const more = (choices: ReadonlyArray<unknown>) => [
+    ...choices,
+    ...Array.filter(uploads, (name) => isKind(name) && !Array.contains(choices, name))
+  ]
+  if (Array.isArray(type)) {
+    return [more(type), settings]
+  }
+  const options = Record.get(fields, "options")
+  return Option.isSome(options) && Array.isArray(options.value)
+    ? [type, { ...fields, options: more(options.value) }]
+    : raw
+}
+
+// The given node classes as they list the uploads in the input folder: those
+// in it, and the 3D models, which the editor puts in its `3d`.
+const withUploads = Effect.fnUntraced(function* (state: State, classes: Readonly<Record<string, unknown>>) {
+  const stored = yield* Ref.get(state.images)
+  const folder = `${pathOf(inputFolder)}/`
+  const uploads = Array.filterMap(yield* Ref.get(state.uploaded), (path) => {
+    const name = String.slice(path, folder.length)
+    return String.startsWith(path, folder) &&
+      Record.has(stored, path) &&
+      (!String.includes(name, "/") || String.startsWith(name, "3d/"))
+      ? Result.succeed(name)
+      : Result.failVoid
+  })
+  if (!Array.isReadonlyArrayNonEmpty(uploads)) {
+    return classes
+  }
+  return Record.map(classes, (definition) =>
+    Option.getOrElse(
+      Option.flatMap(decodeObject(definition), (fields) =>
+        Option.map(
+          Option.flatMap(Record.get(fields, "input"), (input) => decodeObject(input)),
+          (input) => ({
+            ...fields,
+            input: Record.map(input, (group) =>
+              Option.match(decodeObject(group), {
+                onNone: () => group,
+                onSome: (inputs) => Record.map(inputs, (raw) => offering(uploads, raw))
+              })
+            )
+          })
+        )
+      ),
+      () => definition
+    )
+  )
+})
+
 // The node classes as `GET /object_info` sends them: those the options give,
-// or else the samples', with `LoadImage` offering the images in the input
-// folder now, as ComfyUI calls `LoadImage.INPUT_TYPES` on each request.
+// with the files uploaded, or else the samples', with `LoadImage` offering the
+// images in the input folder now, as ComfyUI calls `LoadImage.INPUT_TYPES` on
+// each request.
 const nodeClasses = Effect.gen(function* () {
   const state = yield* FakeState
   if (state.options.objectInfo !== undefined) {
-    return state.options.objectInfo
+    return yield* withUploads(state, state.options.objectInfo)
   }
   const choices = inputImages(yield* Ref.get(state.images))
   return Option.match(
@@ -2594,12 +2743,29 @@ const Routes = Layer.mergeAll(
         Option.filter(Option.fromNullishOr(request.headers["comfy-usage-source"]), (source) => source !== ""),
         createTime
       )
-      const workflow = decodeWorkflow(body.prompt)
-      const outcome = yield* Option.match(Option.all([workflow, Option.fromUndefinedOr(state.options.onPrompt)]), {
-        onNone: () => Effect.succeed(Outcome.cases.Default.make({})),
-        onSome: ([submitted, onPrompt]) =>
-          onPrompt({ promptId, workflow: submitted, clientId: body.client_id, extraData })
-      })
+      const sent = decodeWorkflow(body.prompt)
+      const classes = yield* nodeClasses
+      // ComfyUI replaces the classes it renamed before it checks the prompt.
+      const workflow = Option.map(sent, (each) =>
+        ReplaceNodes.replaceNodes(each, state.options.nodeReplacements ?? nodeReplacements, classes)
+      )
+      const stored = yield* Ref.get(state.images)
+      const files = Option.map(workflow, (each) => checkFiles(classes, stored, each, body.partial_execution_targets))
+      const outcome = yield* Option.match(
+        Option.all([workflow, files, Option.fromUndefinedOr(state.options.onPrompt)]),
+        {
+          onNone: () => Effect.succeed(Outcome.cases.Default.make({})),
+          onSome: ([submitted, { failed }, onPrompt]) =>
+            onPrompt({
+              promptId,
+              workflow: submitted,
+              clientId: body.client_id,
+              extraData,
+              outputs: body.partial_execution_targets,
+              missingFiles: failed
+            })
+        }
+      )
       if (Outcome.guards.Reject(outcome)) {
         return json(
           {
@@ -2636,19 +2802,16 @@ const Routes = Layer.mergeAll(
           400
         )
       }
-      const files = Option.isSome(workflow)
-        ? checkFiles(yield* nodeClasses, yield* Ref.get(state.images), workflow.value, body.partial_execution_targets)
-        : undefined
-      if (files?.refused === true) {
+      if (Option.isSome(files) && files.value.refused) {
         return json(
           {
             error: {
               type: "prompt_outputs_failed_validation",
               message: "Prompt outputs failed validation",
-              details: files.details,
+              details: files.value.details,
               extra_info: {}
             },
-            node_errors: files.nodeErrors
+            node_errors: files.value.nodeErrors
           },
           400
         )
@@ -2657,16 +2820,17 @@ const Routes = Layer.mergeAll(
         number: number.value,
         promptId,
         clientId: body.client_id,
-        prompt: body.prompt,
+        prompt: Option.getOrElse(workflow, () => body.prompt),
         scenarios: picked,
         played,
         workflow: Option.getOrElse(workflowMetadata(body), () => ({})),
         extraData,
-        outputsToExecute: body.partial_execution_targets,
+        outputsToExecute: Option.match(files, { onNone: () => [], onSome: (each) => each.good }),
+        failedOutputs: Option.match(files, { onNone: () => [], onSome: (each) => each.failed }),
         createTime
       }
-      if (Option.isSome(workflow)) {
-        yield* Ref.update(state.queued, (all) => [...all, workflow.value])
+      if (Option.isSome(sent)) {
+        yield* Ref.update(state.queued, (all) => [...all, sent.value])
       }
       const remaining = remainingIn(
         yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
@@ -2676,7 +2840,11 @@ const Routes = Layer.mergeAll(
       )
       yield* sendTo(state, undefined, statusFrame(remaining))
       // A prompt some of whose outputs failed is queued with the report on them.
-      return json({ prompt_id: job.promptId, number: job.number, node_errors: files?.nodeErrors ?? {} })
+      return json({
+        prompt_id: job.promptId,
+        number: job.number,
+        node_errors: Option.match(files, { onNone: () => ({}), onSome: (each) => each.nodeErrors })
+      })
     })
   ),
   HttpRouter.add(
@@ -2963,7 +3131,7 @@ const Routes = Layer.mergeAll(
             : Option.none()
       )
       if (Option.isNone(remake)) {
-        return HttpServerResponse.uint8Array(stored.value, { contentType: "image/png" })
+        return HttpServerResponse.uint8Array(stored.value, { contentType: viewType(filename) })
       }
       const image = yield* Png.decode(stored.value)
       if (Option.isNone(image)) {
@@ -3007,11 +3175,19 @@ const Routes = Layer.mergeAll(
         return empty(400)
       }
       const overwrite = Option.exists(field("overwrite"), (value) => value === "true" || value === "1")
-      const name = yield* Ref.modify(state.images, (stored) => {
+      const { name, wrote } = yield* Ref.modify(state.images, (stored) => {
         const kept = overwrite ? filename : uploadName(stored, folder, filename, content)
-        return [kept, Record.set(stored, pathOf(Python.resolve(folder, kept)), content)] as const
+        const path = pathOf(Python.resolve(folder, kept))
+        // Not overwriting, ComfyUI settles on a taken name only for the file
+        // already there with the same bytes, which it leaves as it is.
+        return [
+          { name: kept, wrote: overwrite || !Record.has(stored, path) },
+          Record.set(stored, path, content)
+        ] as const
       })
-      yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+      if (wrote) {
+        yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+      }
       return json({ name, subfolder, type })
     })
   ),
@@ -3054,7 +3230,7 @@ const Routes = Layer.mergeAll(
       // takes effects here, so it runs first, on the original the fake holds,
       // and the step that names and writes starts over if that original
       // changed meanwhile.
-      const name = yield* Optimistic.modifyAfter(
+      const written = yield* Optimistic.modifyAfter(
         state.images,
         (images) => Option.flatMap(originalFile, (file) => Record.get(images, file)),
         (read) => Effect.transposeOption(Option.map(read, (bytes) => withMaskAlpha(bytes, content))),
@@ -3062,7 +3238,7 @@ const Routes = Layer.mergeAll(
           images,
           masked
         ): readonly [
-          Result.Result<string, HttpServerResponse.HttpServerResponse>,
+          Result.Result<{ readonly name: string; readonly wrote: boolean }, HttpServerResponse.HttpServerResponse>,
           Readonly<Record<string, Uint8Array>>
         ] => {
           const stored = overwrite ? filename : uploadName(images, folder, filename, content)
@@ -3072,26 +3248,29 @@ const Routes = Layer.mergeAll(
           const duplicate =
             !overwrite && Option.exists(Record.get(images, target), (bytes) => Bytes.Equivalence(bytes, content))
           if (duplicate) {
-            return [Result.succeed(stored), images]
+            return [Result.succeed({ name: stored, wrote: false }), images]
           }
           if (Result.isFailure(original)) {
             return [Result.fail(original.failure), images]
           }
           if (Option.isNone(masked)) {
-            return [Result.succeed(stored), images]
+            return [Result.succeed({ name: stored, wrote: false }), images]
           }
           // Pillow writes the format the mask's name ends in; the fake writes only PNG.
           if (Option.isNone(masked.value) || !String.endsWith(String.toLowerCase(stored), ".png")) {
             return [Result.fail(serverError), images]
           }
-          return [Result.succeed(stored), Record.set(images, target, masked.value.value)]
+          return [Result.succeed({ name: stored, wrote: true }), Record.set(images, target, masked.value.value)]
         }
       )
-      if (Result.isFailure(name)) {
-        return name.failure
+      if (Result.isFailure(written)) {
+        return written.failure
       }
-      yield* noteUpload(state, pathOf(Python.resolve(folder, name.success)))
-      return json({ name: name.success, subfolder, type })
+      const { name, wrote } = written.success
+      if (wrote) {
+        yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+      }
+      return json({ name, subfolder, type })
     })
   ),
   HttpRouter.add(

@@ -155,6 +155,30 @@ export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<
   client as unknown as Call<CallError<Rpcs> | E>
 
 /**
+ * The flat client of `Rpcs` whose every procedure is called through `call`,
+ * the reverse of `erase`. A stream asked for as a queue is one `call` gives
+ * as a stream, put in a queue here.
+ */
+export const flatClient = <Rpcs extends Rpc.Any, E = never>(
+  call: Call<CallError<Rpcs> | E>
+): RpcClient.RpcClient.Flat<Rpcs, E> => {
+  const client = (tag: string, payload: unknown, options?: CallOptions) => {
+    if (options?.asQueue !== true) {
+      return call(tag, payload, options)
+    }
+    // The caller reads the queue built below, so the stream feeding it
+    // buffers one element: a second buffer of `streamBufferSize` would pull
+    // about twice what a direct client pulls.
+    const result = call(tag, payload, { ...options, asQueue: false, streamBufferSize: 1 })
+    // 16 is RpcClient's own default buffer for a stream. The queue's capacity
+    // also caps how many elements one `Queue.takeN` gives.
+    return Stream.isStream(result) ? Stream.toQueue(result, { capacity: options.streamBufferSize ?? 16 }) : result
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
+  return client as unknown as RpcClient.RpcClient.Flat<Rpcs, E>
+}
+
+/**
  * The procedures named in `expose`, in group order, and a problem for each
  * name the group does not have.
  */

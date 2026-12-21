@@ -357,18 +357,33 @@ layer(OutOfMemory)("paint", (it) => {
 `FakeComfy.layer` and `FakeComfy.layerWith` serve the same fake on your `HttpServer`, with a
 `ComfyHost` at `/rpc`, to test over a real network.
 
+To run your app's own code without a GPU, give it `DryRun.layer({ objectInfo })`, with your
+server's node classes, or `DryRun.layerFromClient`, which reads them once from a real
+`ComfyClient` and sends it nothing else. Each prompt is checked as ComfyUI checks it and refused
+with ComfyUI's `PromptValidationError`; one that passes runs to made-up outputs, a PNG for each
+image. `DryRun.DryRun` lists every call, the workflows queued and the files uploaded.
+
+To replay a real ComfyUI's answers in tests, record them with `Cassette.layerRecordFile(path)` over
+a `ComfyClient`, then provide `Cassette.layerReplayFile(path)`: each call gets the answer recorded
+for its procedure and payload, in order, and a call with none dies with `Cassette.NoRecording`.
+Streams replay their elements at once, or at their recorded times when you provide
+`Cassette.RecordedDelays` as `true`. A cassette never holds the partner nodes' API key or token,
+nor a Python traceback, but it holds the prompts, workflows and images that went through, and the
+server's error messages and log: they are your data, so read a
+cassette before you commit it.
+
 ## Entry points
 
-| Import                  | What it holds                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...            |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle` |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                       |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                    |
-| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                          |
-| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                             |
-| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                        |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, and `Samples`, the data it serves                                      |
+| Import                  | What it holds                                                                                                                                                                                             |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...                                                                     |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                          |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                                                                   |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
@@ -397,6 +412,8 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | `QueueStatus` keeps reading the queue while its socket is down, and fails once ComfyUI has not answered for `unreachableAfter`                        | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
 | A connection reports each state of its socket, and runs its hooks as it connects and drops, though a hook fails                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
 | `FakeComfy.layerClient` gives a client the events, outputs, errors and history it gets from `FakeComfy.layer` over TCP                                | [FakeComfy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/FakeComfy.test.ts)                                                                                                                                        |
+| A dry run refuses each prompt a recorded ComfyUI refused with the report ComfyUI gave                                                                 | [DryRun.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/DryRun.test.ts)                                                                                                                                              |
+| A replayed cassette gives back the values, errors, stream elements and bytes it recorded, and holds no API key or token                               | [Cassette.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/Cassette.test.ts)                                                                                                                                          |
 | Every prompt a recorded ComfyUI ran passes `Graph.validate` and `ComfyPreflight`, and each one it refused fails with what ComfyUI refused             | [Graph.validate.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/graph/Graph.validate.test.ts), [ComfyPreflight.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyPreflight.test.ts) |
 
 ## Examples

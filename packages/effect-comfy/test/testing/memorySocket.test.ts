@@ -51,6 +51,19 @@ describe("memorySocket", () => {
     assert.deepStrictEqual(events, [["message", "hello"]])
   })
 
+  it("tells an end that listens only for the close of it, past the messages it no longer listens for", () => {
+    const { client, server, flush } = connected()
+    const closes: Array<unknown> = []
+    server.addEventListener("close", (event) => closes.push(event.code))
+    client.send("unheard")
+    flush()
+    assert.deepStrictEqual(closes, [])
+    client.close(1000)
+    flush()
+    assert.deepStrictEqual(closes, [1000])
+    assert.strictEqual(server.readyState, 3)
+  })
+
   it("closes both ends, each hearing the close after the messages sent before it", () => {
     const { client, server, flush } = connected()
     const atServer = heard(server)
