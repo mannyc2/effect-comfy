@@ -39,15 +39,6 @@ export const EmptyLatentImage = Graph.node("EmptyLatentImage", {
   outputs: [["LATENT", "LATENT"]]
 })
 
-export const ExampleDynamic = Graph.node("ExampleDynamic", {
-  inputs: {
-    values: Graph.dynamic("COMFY_AUTOGROW_V3"),
-    either: Graph.link("IMAGE", "MASK"),
-    anything: Graph.link("*")
-  },
-  outputs: [["COMBO", "COMBO"]]
-})
-
 export const ImageScaleBy = Graph.node("ImageScaleBy", {
   title: "Upscale Image By",
   inputs: {
@@ -75,17 +66,6 @@ export const KSampler = Graph.node("KSampler", {
     denoise: Graph.float({ default: 1, min: 0, max: 1 })
   },
   outputs: [["LATENT", "LATENT"]]
-})
-
-export const LoadImage = Graph.node("LoadImage", {
-  title: "Load Image",
-  inputs: {
-    image: Graph.file({ upload: "image" })
-  },
-  outputs: [
-    ["IMAGE", "IMAGE"],
-    ["MASK", "MASK"]
-  ]
 })
 
 export const SaveImage = Graph.node("SaveImage", {
@@ -116,10 +96,8 @@ export const generatedFrom = {
     CLIPTextEncode: "305b58d7",
     CheckpointLoaderSimple: "2ed33873",
     EmptyLatentImage: "e0d4bcea",
-    ExampleDynamic: "f3530cc0",
     ImageScaleBy: "1dd42b45",
     KSampler: "00cc6bd6",
-    LoadImage: "2f4940a4",
     SaveImage: "1ba87cbe",
     VAEDecode: "eaab1962"
   }
