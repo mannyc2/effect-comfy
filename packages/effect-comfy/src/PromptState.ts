@@ -200,8 +200,11 @@ const apply = (state: PromptState, event: RunEvent): PromptState =>
       status: "running",
       promptId
     }),
+    // ComfyUI sends it once the prompt has started, which a watch that began
+    // later did not see.
     Cached: ({ nodes, promptId }): PromptState => ({
       ...state,
+      status: "running",
       promptId,
       cachedNodes: Array.dedupe([...state.cachedNodes, ...nodes])
     }),
@@ -213,10 +216,12 @@ const apply = (state: PromptState, event: RunEvent): PromptState =>
       currentNode: node,
       ...finishing(state, state.currentNode === undefined || state.currentNode === node ? [] : [state.currentNode])
     }),
+    // A watch that began while the node ran saw no `Executing` for it.
     Progress: ({ max, node, promptId, value }): PromptState => ({
       ...Struct.omit(state, ["stepsPerSecond"]),
       status: "running",
       promptId,
+      ...(state.currentNode === undefined && node !== null ? { currentNode: node } : {}),
       progress: { node, value, max }
     }),
     // ComfyUI reports a cached node finished too.
@@ -295,22 +300,36 @@ const workLeft = (state: PromptState, workflow: ApiWorkflow, bar: Progress | und
 }
 
 // A bar that is not the one before: another node's, another length, or one
-// that started again.
+// that started again. One that names no node is the running node's, as the one
+// before is.
 const isNewBar = (before: Progress | undefined, after: Progress): boolean =>
-  before === undefined || before.node !== after.node || before.max !== after.max || after.value < before.value
+  before === undefined ||
+  (before.node !== null && after.node !== null && before.node !== after.node) ||
+  before.max !== after.max ||
+  after.value < before.value
 
 // Each step takes its share of what was left of the bar, measured with what
 // the step tells: the work left before a bar's first reading counts that bar
-// whole, so that the reading moves the bar by its steps alone.
+// whole, so that the reading moves the bar by its steps alone. When the bar
+// goes away while its node runs on, the work left before counts without it
+// too: the node's steps left are not done.
 const weighed = (before: PromptState, after: PromptState, workflow: ApiWorkflow): PromptState => {
   if (after.status === "succeeded") {
     return { ...after, overallProgress: 1 }
   }
   const share = before.overallProgress ?? 0
   const bar = barOf(after)
-  const sameNode = before.currentNode === after.currentNode
-  const startsBar = sameNode && bar !== undefined && isNewBar(barOf(before), bar)
-  const leftBefore = workLeft(before, workflow, startsBar ? { ...bar, value: 0 } : barOf(before))
+  // The first node seen was running before too, in a watch that began late.
+  const running = before.currentNode === undefined ? { ...before, currentNode: after.currentNode } : before
+  const barBefore = barOf(running)
+  const sameNode = running.currentNode === after.currentNode
+  const measured =
+    !sameNode || (bar !== undefined && !isNewBar(barBefore, bar))
+      ? barBefore
+      : bar === undefined
+        ? undefined
+        : { ...bar, value: 0 }
+  const leftBefore = workLeft(running, workflow, measured)
   const leftAfter = workLeft(after, workflow, bar)
   const doneNow = leftBefore - leftAfter
   const overallProgress =
