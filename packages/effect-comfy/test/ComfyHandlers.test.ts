@@ -1,0 +1,135 @@
+/**
+ * What the handlers add to the spans Effect's RPC server opens, against the
+ * fake ComfyUI: ids and counts, and nothing of the user's data.
+ */
+import { assert, layer } from "@effect/vitest"
+import { Array, Effect, Formatter, Option, Predicate, Stream, String, Tracer } from "effect"
+import { ComfyClient, ComfySchema } from "../src/index.ts"
+import { FakeComfy, Samples } from "../src/testing/index.ts"
+
+// A tracer that keeps every span it makes, in the order it made them.
+const recording = () => {
+  const spans: Array<Tracer.NativeSpan> = []
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options)
+      spans.push(span)
+      return span
+    }
+  })
+  return { spans, tracer }
+}
+
+const served = (spans: ReadonlyArray<Tracer.NativeSpan>, procedure: string): Tracer.NativeSpan =>
+  Array.findFirst(spans, (span) => span.name === procedure && span.kind === "server").pipe(
+    Option.getOrElse(() => assert.fail(`no server span for ${procedure}`))
+  )
+
+const parentOf = (span: Tracer.NativeSpan): string | undefined =>
+  Option.getOrUndefined(Option.map(span.parent, (parent) => parent.spanId))
+
+layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => {
+  fake.effect("adds ids and counts to the span the RPC server opens for each call", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const comfy = yield* ComfyClient.ComfyClient
+      const traced = <A, E>(effect: Effect.Effect<A, E>) => Effect.withTracer(effect, tracer)
+
+      const queued = yield* traced(comfy("QueuePrompt", { workflow: Samples.txt2img, front: true }))
+      yield* traced(comfy("ListModels", { folder: "checkpoints" }))
+      yield* traced(comfy("CancelQueued", { promptIds: [queued.promptId] }))
+      const events = yield* traced(Stream.runCollect(comfy("Run", { workflow: Samples.txt2img })))
+      const ran = Array.findFirst(events, (event) => ComfySchema.RunEvent.guards.Queued(event)).pipe(
+        Option.getOrElse(() => assert.fail("the run was not queued"))
+      )
+
+      const queueing = served(spans, "QueuePrompt")
+      assert.strictEqual(queueing.attributes.get("rpc.method"), "QueuePrompt")
+      assert.strictEqual(queueing.attributes.get("comfy.node_count"), 7)
+      assert.strictEqual(queueing.attributes.get("comfy.front"), true)
+      assert.strictEqual(queueing.attributes.get("comfy.prompt_id"), queued.promptId)
+      assert.strictEqual(queueing.attributes.get("comfy.queue_number"), queued.number)
+      // The inner steps nest under the call's span, which is the only one.
+      const posting = Array.findFirst(spans, (span) => span.name === "Prompts.queuePrompt")
+      assert.strictEqual(Option.getOrUndefined(Option.map(posting, (span) => parentOf(span))), queueing.spanId)
+      assert.lengthOf(
+        Array.filter(spans, (span) => span.name === "QueuePrompt" && span.kind === "server"),
+        1
+      )
+
+      const models = served(spans, "ListModels")
+      assert.strictEqual(models.attributes.get("comfy.model_folder"), "checkpoints")
+      assert.strictEqual(models.attributes.get("comfy.model_count"), 2)
+
+      assert.strictEqual(served(spans, "CancelQueued").attributes.get("comfy.prompt_count"), 1)
+
+      const run = served(spans, "Run")
+      assert.strictEqual(run.attributes.get("comfy.node_count"), 7)
+      assert.strictEqual(run.attributes.get("comfy.prompt_id"), ran.promptId)
+      assert.strictEqual(run.attributes.get("comfy.queue_number"), ran.number)
+      // Left out, as the call left them out.
+      assert.isFalse(run.attributes.has("comfy.front"))
+      assert.isFalse(run.attributes.has("comfy.output_count"))
+    })
+  )
+
+  fake.effect("keeps the names of files and saved workflows, and a workflow's values, out of every span", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const comfy = yield* ComfyClient.ComfyClient
+      const traced = <A, E>(effect: Effect.Effect<A, E>) => Effect.withTracer(effect, tracer)
+      const secret = "private-portrait"
+
+      const uploaded = yield* traced(
+        comfy("UploadImage", { image: FakeComfy.imageBytes, filename: `${secret}.png`, subfolder: secret })
+      )
+      const image = yield* traced(comfy("GetImage", uploaded))
+      const saved = yield* traced(comfy("GetWorkflow", { path: ComfySchema.WorkflowPath.make("txt2img.json") }))
+      const path = ComfySchema.WorkflowPath.make(`${secret}/again.json`)
+      yield* traced(comfy("SaveWorkflow", { path, workflow: saved }))
+      yield* traced(comfy("GetWorkflow", { path }))
+      yield* traced(
+        Stream.runDrain(
+          comfy("Run", {
+            workflow: {
+              ...Samples.txt2img,
+              "6": { class_type: "CLIPTextEncode", inputs: { text: `a ${secret}`, clip: ["4", 1] } },
+              "9": { class_type: "SaveImage", inputs: { images: ["8", 0], filename_prefix: secret } }
+            }
+          })
+        )
+      )
+
+      assert.isAbove(spans.length, 0)
+      for (const span of spans) {
+        assert.notInclude(span.name, secret)
+        for (const [key, value] of span.attributes) {
+          const text = Formatter.format(value)
+          assert.isFalse(String.includes(text, secret), `${span.name} ${key}: ${text}`)
+        }
+      }
+
+      const getImage = served(spans, "GetImage")
+      assert.strictEqual(getImage.attributes.get("comfy.size_bytes"), image.length)
+      assert.strictEqual(getImage.attributes.get("comfy.folder_type"), "input")
+      assert.strictEqual(served(spans, "UploadImage").attributes.get("comfy.size_bytes"), FakeComfy.imageBytes.length)
+      // `GET /view` keeps its span, with its file's name hidden.
+      const view = Array.findFirst(
+        spans,
+        (span) => span.kind === "client" && span.attributes.get("url.path") === "/view"
+      )
+      assert.isTrue(Option.isSome(view))
+      // A request that names a saved workflow in its path makes none.
+      assert.isFalse(
+        Array.some(spans, (span) => {
+          const requested = span.attributes.get("url.path")
+          return Predicate.isString(requested) && String.includes(requested, "/userdata/")
+        })
+      )
+      assert.lengthOf(
+        Array.filter(spans, (span) => span.name === "GetWorkflow" && span.kind === "server"),
+        2
+      )
+    })
+  )
+})
