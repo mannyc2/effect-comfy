@@ -61,11 +61,18 @@ const comfy = Cli.run({
   version: "0.0.0",
   server,
   client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
+  logClient: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
   connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
 })
 
 // `comfy` as the binary runs it, configured by the environment variables.
-const configured = Cli.run({ version: "0.0.0", server, client: Cli.layerClient, connection: Cli.layerConnection })
+const configured = Cli.run({
+  version: "0.0.0",
+  server,
+  client: Cli.layerClient,
+  logClient: Cli.layerLogClient,
+  connection: Cli.layerConnection
+})
 
 const withConfig = (config: Record<string, string>) =>
   Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(config))
@@ -372,6 +379,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         version: "0.0.0",
         server: ({ maxPayload }) => ephemeralLoopbackServer(maxPayload),
         client: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
+        logClient: Layer.effect(ComfyClient.ComfyClient, Effect.service(ComfyClient.ComfyClient)),
         connection: Layer.effect(ComfyConnection.ComfyConnection, Effect.service(ComfyConnection.ComfyConnection))
       })
       const runWithListen = (listen: string) =>

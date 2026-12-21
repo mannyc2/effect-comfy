@@ -26,6 +26,7 @@ const comfy = Cli.run({
   version,
   server: ({ port, host, maxPayload }) => NodeHttpServer.layer(createServer, { port, host, websocket: { maxPayload } }),
   client: Cli.layerClient,
+  logClient: Cli.layerLogClient,
   connection: Cli.layerConnection
 })
 

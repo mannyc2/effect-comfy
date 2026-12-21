@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { ConfigProvider, Effect, Option, Redacted } from "effect"
-import { comfyEndpoint, hostEndpoint, hostToken } from "../src/internal/config.ts"
+import { comfyEndpoint, hostToken, hostUrl } from "../src/internal/config.ts"
 
 const provider = (config: Record<string, string>) => ConfigProvider.fromUnknown(config)
 
@@ -9,9 +9,8 @@ describe("config", () => {
     Effect.gen(function* () {
       const unset = yield* comfyEndpoint.parse(provider({}))
       assert.strictEqual(unset.baseUrl.href, "http://127.0.0.1:8188/")
-      const noHost = yield* hostEndpoint.parse(provider({}))
-      assert.isTrue(Option.isNone(noHost.host))
-      assert.isTrue(Option.isNone(noHost.token))
+      assert.isTrue(Option.isNone(yield* hostUrl.parse(provider({}))))
+      assert.isTrue(Option.isNone(yield* hostToken.parse(provider({}))))
 
       const set = yield* comfyEndpoint.parse(provider({ COMFYUI_URL: "http://gpu.lan:8188" }))
       assert.strictEqual(set.baseUrl.href, "http://gpu.lan:8188/")
@@ -26,13 +25,13 @@ describe("config", () => {
 
   it.effect("takes the host as the WebSocket URL serve prints", () =>
     Effect.gen(function* () {
-      const { host } = yield* hostEndpoint.parse(provider({ COMFY_HOST_URL: "wss://gpu.lan/rpc" }))
+      const host = yield* hostUrl.parse(provider({ COMFY_HOST_URL: "wss://gpu.lan/rpc" }))
       assert.deepStrictEqual(
         Option.map(host, (url) => url.href),
         Option.some("wss://gpu.lan/rpc")
       )
       for (const typo of ["not a url", "gpu.lan:8189/rpc", "http://gpu.lan:8189/rpc"]) {
-        const error = yield* Effect.flip(hostEndpoint.parse(provider({ COMFY_HOST_URL: typo })))
+        const error = yield* Effect.flip(hostUrl.parse(provider({ COMFY_HOST_URL: typo })))
         assert.include(error.message, "COMFY_HOST_URL")
       }
     })

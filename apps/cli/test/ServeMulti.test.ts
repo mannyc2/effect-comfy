@@ -2,6 +2,7 @@ import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Config,
   ConfigProvider,
   Context,
   Effect,
@@ -47,6 +48,7 @@ const configured = Cli.run({
   version: "0.0.0",
   server,
   client: Cli.layerClient,
+  logClient: Cli.layerLogClient,
   connection: Cli.layerConnection
 })
 
@@ -221,6 +223,31 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       )
       const partialReady = yield* http.get(`${httpBase}/readyz`)
       assert.deepStrictEqual(yield* partialReady.json, { status: "ready", ready: 1, total: 2 })
+
+      // `subscribe-logs` sends the admin token, which alone opens ComfyUI's log.
+      yield* b.fake.log("held\n")
+      const readLog = ["subscribe-logs", "--backlog", "--backend", "gpu-1"]
+      const logRefused = yield* Effect.flip(
+        configured(readLog).pipe(withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "user-tok" }))
+      )
+      assert.instanceOf(logRefused, RpcCli.ProcedureFailed)
+      for (const tokens of [
+        { COMFY_HOST_TOKEN: "user-tok", COMFY_HOST_ADMIN_TOKEN: "admin-tok" },
+        { COMFY_HOST_ADMIN_TOKEN: "admin-tok" }
+      ]) {
+        const logLines = (yield* stdoutLines).length
+        const following = yield* Effect.forkChild(
+          configured(readLog).pipe(withConfig({ COMFY_HOST_URL: rpcUrl, ...tokens }))
+        )
+        while ((yield* stdoutLines).length === logLines) {
+          yield* Effect.yieldNow
+        }
+        assert.include(
+          Option.getOrElse(Array.get(yield* stdoutLines, logLines), () => ""),
+          "held"
+        )
+        yield* Fiber.interrupt(following)
+      }
 
       // `undrain-backend --yes` restores readiness to 2/2.
       yield* configured(["backends", "undrain-backend", "--backend-id", "gpu-1", "--yes"]).pipe(
@@ -553,7 +580,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
   )
 
   it.effect(
-    "skips COMFY_HOST_ADMIN_TOKEN when cluster is disabled, composes backend-less --config with env/CLI + initialProbe, and supports client --affinity",
+    "reads COMFY_HOST_ADMIN_TOKEN when cluster is disabled too, composes backend-less --config with env/CLI + initialProbe, and supports client --affinity",
     () =>
       Effect.gen(function* () {
         const a = yield* makeFakeBackend
@@ -562,13 +589,19 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
         const path = yield* Path.Path
         const dir = yield* fs.makeTempDirectoryScoped()
 
-        // 1) --no-cluster ignores a malformed COMFY_HOST_ADMIN_TOKEN.
+        // 1) A malformed COMFY_HOST_ADMIN_TOKEN fails with --no-cluster too: ignored, ComfyUI's log would be open.
+        const malformed = yield* Effect.flip(
+          configured(["serve", "--backend", `gpu-0=${a.connection.baseUrl.href}`, "--no-cluster"]).pipe(
+            withConfig({ COMFY_HOST_TOKEN: "nocluster-tok", COMFY_HOST_ADMIN_TOKEN: " bad admin token " })
+          )
+        )
+        assert.instanceOf(malformed, Config.ConfigError)
         const beforeNoCluster = (yield* stderrLines).length
         const noClusterFiber = yield* Effect.forkScoped(
           configured(["serve", "--backend", `gpu-0=${a.connection.baseUrl.href}`, "--no-cluster"]).pipe(
             withConfig({
               COMFY_HOST_TOKEN: "nocluster-tok",
-              COMFY_HOST_ADMIN_TOKEN: " bad admin token "
+              COMFY_HOST_ADMIN_TOKEN: "nocluster-admin"
             })
           )
         )
@@ -617,7 +650,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
 
         yield* Fiber.interrupt(envConfigFiber)
 
-        // 4) --config with cluster = false + no [backends] combines with --backend and ignores malformed admin token.
+        // 4) --config with cluster = false + no [backends] combines with --backend.
         const noClusterCfgPath = path.join(dir, "no-cluster.toml")
         yield* fs.writeFileString(
           noClusterCfgPath,
@@ -628,7 +661,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
           configured(["serve", "--config", noClusterCfgPath, "--backend", `gpu-0=${a.connection.baseUrl.href}`]).pipe(
             withConfig({
               COMFY_HOST_TOKEN: "cfg-cli-tok",
-              COMFY_HOST_ADMIN_TOKEN: " also invalid "
+              COMFY_HOST_ADMIN_TOKEN: "cfg-cli-admin"
             })
           )
         )
