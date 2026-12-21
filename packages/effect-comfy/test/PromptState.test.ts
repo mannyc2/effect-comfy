@@ -1,6 +1,9 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Record, Schema, Stream } from "effect"
+import { Array, type Duration, Effect, Exit, Option, Record, Schema, Stream, String } from "effect"
+import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
+
+const { RunEvent } = ComfySchema
 
 const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
 
@@ -27,6 +30,38 @@ const nodeErrors: ComfySchema.NodeErrors = {
 }
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson(PromptState.PromptState)))
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.toCodecJson(PromptState.PromptState)))
+
+const workflow = {
+  "4": { class_type: "CheckpointLoaderSimple", inputs: {} },
+  "6": { class_type: "CLIPTextEncode", inputs: { clip: ["4", 1] }, _meta: { title: "Positive" } },
+  "3": { class_type: "KSampler", inputs: { model: ["4", 0] }, _meta: { title: "Sampler" } },
+  "9": { class_type: "SaveImage", inputs: { images: ["3", 0] } }
+}
+
+// The snapshot after each event, starting with `initial`.
+const scanned = (
+  events: ReadonlyArray<ComfySchema.RunEvent>,
+  options?: PromptState.ReduceOptions
+): ReadonlyArray<PromptState.PromptState> =>
+  Array.scan(events, PromptState.initial, (state, event) => PromptState.reduce(state, event, options))
+
+// The snapshot after each event, each event arriving at its time.
+const timedScan = (
+  events: ReadonlyArray<readonly [at: number, event: ComfySchema.RunEvent]>
+): ReadonlyArray<PromptState.PromptState> =>
+  Array.scan(events, PromptState.initial, (state, [at, event]) => PromptState.reduce(state, event, { at }))
+
+const finalOf = <A>(all: ReadonlyArray<A>): A => Option.getOrElse(Array.last(all), () => assert.fail("no snapshot"))
+
+// Each event after the time before it has passed.
+const timed = <E = never>(
+  events: ReadonlyArray<readonly [after: Duration.Input, event: ComfySchema.RunEvent]>,
+  ending: Stream.Stream<never, E> = Stream.empty
+): Stream.Stream<ComfySchema.RunEvent, E> =>
+  Stream.concat(
+    Stream.mapEffect(Stream.fromIterable(events), ([after, event]) => Effect.as(TestClock.adjust(after), event)),
+    ending
+  )
 
 describe("PromptState", () => {
   it("folds a full RunEvent lifecycle into snapshots", () => {
@@ -278,5 +313,230 @@ describe("PromptState", () => {
         const propagated = yield* Stream.runCollect(PromptState.fold(Stream.fail(transportError))).pipe(Effect.flip)
         assert.strictEqual(propagated, transportError)
       })
+  )
+
+  it("names the running node from the workflow, and forgets it when the node changes or the prompt ends", () => {
+    const states = scanned(
+      [
+        RunEvent.cases.Executing.make({ promptId, node: "3" }),
+        RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 }),
+        RunEvent.cases.Executing.make({ promptId, node: "9" }),
+        RunEvent.cases.Executing.make({ promptId, node: "12:3" }),
+        RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
+      ],
+      { workflow }
+    )
+    const names = Array.map(states, ({ currentNodeClass, currentNodeTitle }) => [currentNodeClass, currentNodeTitle])
+    assert.deepStrictEqual(names, [
+      [undefined, undefined],
+      ["KSampler", "Sampler"],
+      ["KSampler", "Sampler"],
+      // A node without a title.
+      ["SaveImage", undefined],
+      // A node the workflow does not have, as one ComfyUI expanded at run time.
+      [undefined, undefined],
+      [undefined, undefined]
+    ])
+
+    // Without the workflow the name stays while the node runs, and goes with it.
+    const named = states[1] ?? assert.fail("no snapshot")
+    const progressed = PromptState.reduce(
+      named,
+      RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 2 })
+    )
+    assert.strictEqual(progressed.currentNodeClass, "KSampler")
+    const moved = PromptState.reduce(progressed, RunEvent.cases.Executing.make({ promptId, node: "9" }))
+    assert.isUndefined(moved.currentNodeClass)
+    assert.isUndefined(moved.currentNodeTitle)
+  })
+
+  it("lists the nodes that ran to the end, without the cached ones", () => {
+    const states = scanned([
+      RunEvent.cases.Cached.make({ promptId, nodes: ["4"] }),
+      RunEvent.cases.Executing.make({ promptId, node: "3" }),
+      // ComfyUI reports the cached node finished too.
+      RunEvent.cases.ProgressState.make({
+        promptId,
+        nodes: {
+          "4": { nodeId: "4", state: "finished", value: 1, max: 1 },
+          "3": { nodeId: "3", state: "finished", value: 20, max: 20 }
+        }
+      }),
+      RunEvent.cases.Executing.make({ promptId, node: "8" }),
+      RunEvent.cases.Executing.make({ promptId, node: "9" }),
+      RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
+    ])
+    assert.deepStrictEqual(
+      Array.map(states, (state) => state.finishedNodes),
+      [undefined, undefined, undefined, ["3"], ["3"], ["3", "8"], ["3", "8", "9"]]
+    )
+  })
+
+  it("weighs the overall progress by steps without moving it back, counting cached nodes as done", () => {
+    const states = scanned(
+      [
+        RunEvent.cases.Started.make({ promptId }),
+        RunEvent.cases.Cached.make({ promptId, nodes: ["4"] }),
+        RunEvent.cases.Executing.make({ promptId, node: "6" }),
+        // The encoder reports no steps: it counts once.
+        RunEvent.cases.Executing.make({ promptId, node: "3" }),
+        // The sampler's 4 steps share what is left of the bar with the one node after it.
+        RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 }),
+        RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 }),
+        // A node the workflow does not have moves nothing, and ends the sampler a step early.
+        RunEvent.cases.Executing.make({ promptId, node: "12:3" }),
+        RunEvent.cases.Progress.make({ promptId, node: "12:3", value: 5, max: 10 }),
+        RunEvent.cases.Executing.make({ promptId, node: "9" }),
+        RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
+      ],
+      { workflow }
+    )
+    const shares = Array.map(states, (state) => state.overallProgress ?? -1)
+    const expected = [-1, 0, 0.25, 0.25, 0.5, 0.6, 0.8, 0.9, 0.9, 0.9, 1]
+    assert.lengthOf(shares, expected.length)
+    Array.forEach(Array.zip(shares, expected), ([share, wanted]) => assert.closeTo(share, wanted, 1e-9))
+    Array.forEach(Array.zip(shares, Array.drop(shares, 1)), ([before, after]) => assert.isAtMost(before, after))
+
+    // A failure leaves the bar where it was.
+    const stopped = PromptState.fail(
+      states[6] ?? assert.fail("no snapshot"),
+      new ComfyError.RunInterrupted({ promptId, nodeId: "3" })
+    )
+    assert.closeTo(stopped.overallProgress ?? -1, 0.8, 1e-9)
+
+    // Without the workflow there is none.
+    assert.isUndefined(finalOf(scanned([RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })])).overallProgress)
+  })
+
+  it("times the prompt from when it started, and the running node's steps from its first", () => {
+    const states = timedScan([
+      [1000, RunEvent.cases.Queued.make({ promptId, number: 1 })],
+      [1500, RunEvent.cases.Started.make({ promptId })],
+      [2000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      // Loading the model came before the first step, which the rate counts from.
+      [4000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 10 })],
+      [6000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 5, max: 10 })],
+      [6500, RunEvent.cases.Preview.make({ promptId, node: "3", format: "jpeg", image: new Uint8Array([1]) })],
+      // The bar starts again: so does its rate.
+      [7000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 10 })],
+      [8000, RunEvent.cases.Executing.make({ promptId, node: "9" })],
+      [9000, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
+    ])
+    assert.deepStrictEqual(
+      Array.map(states, ({ elapsedMs, startedAt, stepsPerSecond }) => [startedAt, elapsedMs, stepsPerSecond]),
+      [
+        [undefined, undefined, undefined],
+        // Still queued.
+        [undefined, undefined, undefined],
+        [1500, 0, undefined],
+        [1500, 500, undefined],
+        [1500, 2500, undefined],
+        [1500, 4500, 2],
+        [1500, 5000, 2],
+        [1500, 5500, undefined],
+        [1500, 6500, undefined],
+        [1500, 7500, undefined]
+      ]
+    )
+    assert.deepStrictEqual(states[5]?.progress, { node: "3", value: 5, max: 10, firstValue: 1, firstAt: 4000 })
+    assert.deepStrictEqual(states[7]?.progress, { node: "3", value: 1, max: 10, firstValue: 1, firstAt: 7000 })
+
+    // A watch that began while the prompt ran starts the clock at the first event that shows it running.
+    const watched = timedScan([
+      [5000, RunEvent.cases.Queued.make({ promptId, number: 1 })],
+      [5200, RunEvent.cases.Progress.make({ promptId, node: "3", value: 7, max: 10 })]
+    ])
+    assert.strictEqual(finalOf(watched).startedAt, 5200)
+
+    // A failure ends the clock when it arrives.
+    const failed = PromptState.fail(
+      states[4] ?? assert.fail("no snapshot"),
+      new ComfyError.RunFailed({ promptId, nodeId: "3", message: "Out of memory" }),
+      { at: 10_000 }
+    )
+    assert.strictEqual(failed.elapsedMs, 8500)
+    assert.isUndefined(failed.stepsPerSecond)
+
+    // Without the times there are none.
+    const untimed = finalOf(
+      scanned([
+        RunEvent.cases.Started.make({ promptId }),
+        RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 10 }),
+        RunEvent.cases.Progress.make({ promptId, node: "3", value: 5, max: 10 })
+      ])
+    )
+    assert.isUndefined(untimed.startedAt)
+    assert.isUndefined(untimed.elapsedMs)
+    assert.isUndefined(untimed.stepsPerSecond)
+    assert.deepStrictEqual(untimed.progress, { node: "3", value: 5, max: 10 })
+  })
+
+  it.effect("times a folded stream by Effect's Clock, and names its nodes from the workflow", () =>
+    Effect.gen(function* () {
+      const events = timed(
+        [
+          ["0 millis", RunEvent.cases.Started.make({ promptId })],
+          ["1 second", RunEvent.cases.Executing.make({ promptId, node: "3" })],
+          ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
+          ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })]
+        ],
+        Stream.fromEffect(
+          Effect.andThen(
+            TestClock.adjust("1 second"),
+            Effect.fail(new ComfyError.RunFailed({ promptId, nodeId: "3", message: "Out of memory" }))
+          )
+        )
+      )
+      const states = yield* Stream.runCollect(PromptState.fold(events, { workflow }))
+      const running = states[4] ?? assert.fail("no snapshot")
+      assert.strictEqual(running.currentNodeTitle, "Sampler")
+      assert.strictEqual(running.stepsPerSecond, 2)
+      assert.strictEqual(running.elapsedMs, 3000)
+      const failed = finalOf(states)
+      assert.strictEqual(failed.status, "failed")
+      assert.strictEqual(failed.elapsedMs, 4000)
+      assert.isUndefined(failed.currentNodeTitle)
+    })
+  )
+
+  it.effect("decodes a snapshot written without the new fields, and round-trips one with them", () =>
+    Effect.gen(function* () {
+      const older: PromptState.PromptState = {
+        status: "running",
+        cachedNodes: [],
+        currentNode: "3",
+        progress: { node: "3", value: 1, max: 2 },
+        nodes: {},
+        previewCount: 0,
+        outputs: {}
+      }
+      // As a snapshot stored before 0.0.4 reads.
+      const stored = `{"status":"running","cachedNodes":[],"currentNode":"3","progress":{"node":"3","value":1,"max":2},"nodes":{},"previewCount":0,"outputs":{}}`
+      assert.deepStrictEqual(yield* decodeJson(stored), older)
+
+      const newer = finalOf(
+        Array.scan(
+          [
+            [0, RunEvent.cases.Started.make({ promptId })],
+            [10, RunEvent.cases.Executing.make({ promptId, node: "6" })],
+            [20, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+            [30, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
+            [40, RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 4 })]
+          ] as const,
+          PromptState.initial,
+          (state, [at, event]) => PromptState.reduce(state, event, { at, workflow })
+        )
+      )
+      assert.isDefined(newer.overallProgress)
+      assert.isDefined(newer.stepsPerSecond)
+      assert.deepStrictEqual(newer.finishedNodes, ["6"])
+      assert.deepStrictEqual(yield* decodeJson(yield* encodeJson(newer)), newer)
+
+      // The overall progress is a share.
+      const outOfRange = yield* Effect.exit(
+        decodeJson(String.replace(stored, `"previewCount"`, `"overallProgress":2,"previewCount"`))
+      )
+      assert.isTrue(Exit.isFailure(outOfRange))
+    })
   )
 })

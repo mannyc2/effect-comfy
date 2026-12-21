@@ -1,5 +1,5 @@
 /**
- * Dispatches all 32 `ComfyRpcs` procedures across a `ComfyBackends` pool
+ * Dispatches every `ComfyRpcs` procedure across a `ComfyBackends` pool
  * according to `PoolRouting.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
  * `CircuitBreaker`, `ExecutionPlan`, `PoolHooks`, and `StorageMode`.
  */
@@ -38,6 +38,7 @@ import {
   dedupeGallery,
   isPreQueueFailure,
   mergeHistoryFair,
+  mergeNodeReplacements,
   mergeQueueMap,
   mergeQueues,
   orderJobs,
@@ -49,7 +50,9 @@ import {
   fanOutRead,
   locateHistory,
   findImage,
+  findModelMetadata,
   locateImage,
+  locateImageStream,
   locatePrompt,
   SCATTER_CONCURRENCY,
   scatterByPromptIds,
@@ -120,7 +123,7 @@ interface WriteHints {
 }
 
 /**
- * Builds the 32 `PooledRpcs` handler functions routing every `ComfyRpcs`
+ * Builds the `PooledRpcs` handler functions routing every `ComfyRpcs`
  * procedure across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`,
  * and `ExecutionPlan`.
  */
@@ -700,6 +703,10 @@ export const makeHandlers = (
 
     GetSystemStats: () => runSingle("GetSystemStats", (handle) => handle.procedures.GetSystemStats(undefined), true),
 
+    // Each server has its own flags (an upload limit, a feature one has and
+    // another lacks), so a pool of several asks which backend to read.
+    GetFeatures: () => runSingle("GetFeatures", (handle) => handle.procedures.GetFeatures(undefined), true),
+
     GetObjectInfo: Effect.fnUntraced(function* ({ nodeClass }: { readonly nodeClass?: string | undefined }) {
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
@@ -784,6 +791,12 @@ export const makeHandlers = (
       return { total: merged.length, nodes: Array.take(merged, limit) }
     }),
 
+    GetNodeReplacements: () =>
+      fanOutMerged(
+        (handle) => handle.procedures.GetNodeReplacements(undefined),
+        (all) => mergeNodeReplacements(Array.map(all, (item) => item.value))
+      ),
+
     ListModelFolders: () =>
       fanOutMerged(
         (handle) => handle.procedures.ListModelFolders(undefined),
@@ -795,6 +808,18 @@ export const makeHandlers = (
         (handle) => handle.procedures.ListModels({ folder }),
         (all) => Array.sort(Array.dedupe(Array.flatMap(all, (item) => item.value)), String.Order)
       ),
+
+    // A pinned call, or one in a pool of one, asks that backend; any other
+    // asks the backends for the first that has the file.
+    GetModelMetadata: Effect.fnUntraced(function* (model: Rpc.Payload<typeof ComfyRpcs.GetModelMetadata>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.GetModelMetadata(model)
+        )
+      }
+      return yield* findModelMetadata(backends, model, breaker)
+    }),
 
     ListEmbeddings: () =>
       fanOutMerged(
@@ -959,6 +984,18 @@ export const makeHandlers = (
         })
       ),
 
+    // The log of several servers interleaved would cut each one's lines
+    // apart (ComfyUI sends a write as it comes, not a line), so a pool of
+    // several asks for the backend to follow.
+    SubscribeLogs: (payload: Rpc.Payload<typeof ComfyRpcs.SubscribeLogs>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const id = yield* singleOrRequire("SubscribeLogs", yield* RoutingContext)
+          const handle = yield* backends.get(id)
+          return handle.procedures.SubscribeLogs(payload)
+        })
+      ),
+
     // --- History & jobs ---
 
     GetHistory: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.GetHistory>) {
@@ -1092,6 +1129,41 @@ export const makeHandlers = (
       }
       return yield* locateImage(backends, directory, ref, breaker)
     }),
+
+    GetImageStream: (ref: Rpc.Payload<typeof ComfyRpcs.GetImageStream>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const ctx = yield* RoutingContext
+          if (Option.isSome(ctx.backendId)) {
+            const id = ctx.backendId.value
+            return guardStreamOpenMapped(
+              breaker,
+              yield* backends.circuitKeyFor(id),
+              Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
+            )
+          }
+          if (options.storage === "shared") {
+            const candidates = yield* router.route(
+              routingRequestOf("GetImageStream", "read", ctx),
+              yield* backends.snapshots
+            )
+            yield* notifyRoute("GetImageStream", candidates[0], candidates, false)
+            // A backend that fails before the first chunk hands the read to
+            // the next; one that breaks off later fails the stream, since its
+            // bytes have reached the caller.
+            return runStreamWithFailover(
+              candidates,
+              breaker,
+              (id) => backends.circuitKeyFor(id),
+              (error) => canFailoverRead(error),
+              hooks,
+              (id) => Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref))),
+              () => Effect.void
+            )
+          }
+          return locateImageStream(backends, directory, ref, breaker)
+        })
+      ),
 
     UploadImage: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadImage>) =>
       Effect.gen(function* () {

@@ -59,6 +59,79 @@ const saveImages = Effect.gen(function* () {
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 
+A video is too large to hold whole. `GetImageStream` gives a file as it arrives, in chunks of at
+most 64 KiB, through a host or pool too; stopping the stream closes the request to ComfyUI.
+`UploadStream.direct` uploads a stream straight to ComfyUI over a `ComfyConnection`, holding a
+chunk at a time (in Node, Bun or Deno; a browser cannot stream a request to ComfyUI). Effect RPC
+sends a call as one message, so an upload through a host or pool is held whole:
+`UploadStream.buffered` collects a stream up to the `maxBytes` you give and sends it with
+`UploadImage`.
+
+```ts
+const saveVideo = (video: ComfySchema.ImageRef) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    const fs = yield* FileSystem.FileSystem
+    yield* comfy("GetImageStream", video).pipe(Stream.run(fs.sink("clip.mp4")))
+  })
+
+const uploadVideo = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  return yield* UploadStream.direct({ image: fs.stream("clip.mp4"), filename: "clip.mp4" })
+})
+```
+
+`ImageInfo` reads an image's format, width and height from its header, without decoding it: PNG,
+JPEG, WebP and GIF. The size is the one ComfyUI's `LoadImage` gives, turned upright as the
+image's EXIF orientation says. `ImageInfo.fromStream` reads a stream only as far as the header and
+then stops it, which closes a download's request:
+
+```ts
+const sizeOf = (image: ComfySchema.ImageRef) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    // { format: "png", width: 1024, height: 768, orientation: 1 }
+    return yield* ImageInfo.fromStream(comfy("GetImageStream", image))
+  })
+```
+
+`ListModels` lists the files of a model folder, and `GetModelMetadata` reads what a `.safetensors`
+file says of itself in its header (its base model, training tags, trigger words). When ComfyUI has
+none to give, it fails with `ModelMetadataNotFound`, whose `missing` says what is not there: the
+folder, the file, or its metadata.
+
+`GetFeatures` reads the server's feature flags (its upload limit, whether it sends preview
+metadata), every flag a custom node adds included. `GetNodeReplacements` lists, for each node class
+ComfyUI has replaced, the class it loads in its place and how the old node's widgets, inputs and
+outputs map onto it; a ComfyUI too old to have the list gives `{}`. `SubscribeLogs` follows the
+server's console log as ComfyUI writes it, from the lines it still holds when `backlog` is true, and
+unsubscribes when the stream ends:
+
+```ts
+comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Console.log(entry.time, entry.text)))
+```
+
+`PromptState.fold` turns a run's events into snapshots for a progress display: the status, the
+running node, `elapsedMs` and the running node's `stepsPerSecond`. Given the workflow, a snapshot
+also names the running node's class and title and has `overallProgress`, from 0 to 1, in which a
+node counts once, or by its steps once it reports them, and cached nodes count as done.
+`PromptState.reduce` takes one event at a time, with the time it arrived.
+
+```ts
+const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
+  Stream.runForEach((state) => Console.log(state.currentNodeTitle, state.overallProgress))
+)
+```
+
+Every procedure runs in a span named after it, which carries ids, counts and sizes as `comfy.*`
+attributes but never a workflow's values, a prompt's text or the name of a file. `ComfyTrace.run`
+adds spans for one run: `comfy.run`, `comfy.queue_wait` and one per node, with its steps, duration
+and step rate. Provide a `Tracer`, such as an Otlp layer from `effect/observability`, to export them:
+
+```ts
+const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
+```
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:
@@ -122,8 +195,11 @@ and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a work
 `Graph.build` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
 
 `Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
-from your server. The compiler checks every link and fixed choice; `Graph.validate` and
-`ComfyPreflight` (below) check the rest before the workflow is queued.
+from your server: all of them, or just those you name or your workflows use
+(`--classes`, `--from-workflows`), asked for one at a time. The compiler checks every link and
+fixed choice; `Graph.validate` and `ComfyPreflight` (below) check the rest before the workflow is
+queued. A build script can write the module itself with `NodeCodegen.fetchClasses` and
+`NodeCodegen.sync`, and fail in CI with `NodeCodegen.check` when the server's classes changed.
 
 ```ts
 import { Graph } from "effect-comfy/graph"
@@ -140,6 +216,10 @@ const workflow = Graph.build((graph) => {
 
 comfy("Run", { workflow })
 ```
+
+`Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
+out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
+one input's: for a form, command line flags or an HTTP API whose decoded values `graph.add` takes.
 
 `comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
 format, or a PNG ComfyUI saved) as such a module, one `graph.add` per node, which builds the same
@@ -212,6 +292,33 @@ connection asks ComfyUI for its queue over HTTP, and opens a new socket when Com
 or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
 not stay `Connected`. `probeAfter: false` turns this off.
 
+To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
+`Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
+its data as `ComfySchema.RunEvent` encodes it, and a last `error` event when the run fails.
+`RunSse.fromStates` sends `PromptState` snapshots instead. A comment every 15 seconds keeps a proxy
+from closing a quiet response, and a client that goes away stops the run in ComfyUI. The events carry
+no ComfyUI error body or Python traceback:
+
+```ts
+const RunRoute = HttpRouter.add(
+  "POST",
+  "/run",
+  Effect.gen(function* () {
+    const { workflow } = yield* HttpServerRequest.schemaBodyJson(Schema.Struct({ workflow: ApiWorkflow.ApiWorkflow }))
+    const comfy = yield* ComfyClient.ComfyClient
+    return yield* RunSse.fromStates(PromptState.fold(comfy("Run", { workflow })))
+  })
+)
+```
+
+A ComfyUI that starts and stops with its machine (a rented GPU, an autoscaled pod) is waited for
+with `ComfyLifecycle`: `waitUntilReady` until it answers with the node classes you name, `warmup` to
+run small workflows that load the models, and `drainWhenIdle` until nothing runs or waits in its
+queue, each bounded and failing with what it last found. `ComfyLifecycle.layer` does the three around
+the layers built on it, which start once ComfyUI is ready and stop taking work before it drains. In a
+pool, `PoolLifecycle.join` (from `effect-comfy/pool`) adds a backend once it is ready and warm, and
+`PoolLifecycle.leave` removes it once it is idle.
+
 To test code that uses the client, give it `FakeComfy.layerClient` from `effect-comfy/testing`: a
 fake ComfyUI in memory, with no server or GPU, that sends ComfyUI's messages in ComfyUI's order.
 `FakeComfy.layerClientWith` decides what each prompt does, and `FakeComfy.Fake` tells the test what
@@ -268,8 +375,8 @@ cassette before you commit it.
 
 | Import                  | What it holds                                                                                                                                                                                             |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, ...                                                                                                 |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`                                                                           |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...                                                                     |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                          |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                                                                   |

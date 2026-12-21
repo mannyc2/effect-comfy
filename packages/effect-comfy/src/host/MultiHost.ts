@@ -2,9 +2,10 @@
  * Thin multi-backend HTTP/WebSocket RPC and media host layered over
  * `effect-comfy/pool`.
  *
- * Serves `MultiHostRpcs` (all 32 `ComfyRpcs` procedures via
+ * Serves `MultiHostRpcs` (every `ComfyRpcs` procedure via
  * `ComfyPool.PooledRpcs`, wrapped with `RpcGuards.RateLimit`,
- * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`) merged with
+ * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`, `SubscribeLogs` with
+ * `HostGuards.AdminBearerToken` in place of the bearer token) merged with
  * `ClusterRpcs.HostAllClusterRpcs` over `/rpc`, plus optional pinned
  * per-backend routes under `/backends/:backend/{rpc,images/:filename}`, pooled
  * `/images/:filename`, shared live `/previews/:promptId`, and operational
@@ -28,7 +29,9 @@
 import { Array, Effect, Layer, Match, Option, Predicate, type Redacted, Result, Schema } from "effect"
 import { Headers, HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
 import type { CircuitBreaker } from "effect/persistence"
+import { RpcGroup } from "effect/rpc"
 import type * as ComfyHost from "../ComfyHost.ts"
+import { SubscribeLogs } from "../ComfyRpcs.ts"
 import * as HostCommon from "../internal/host.ts"
 import * as ComfyHttp from "../internal/http.ts"
 import { secureRandom } from "../internal/random.ts"
@@ -49,7 +52,10 @@ import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
 
 /**
  * `ComfyRpcs` as `MultiHost` serves it: `ComfyPool.PooledRpcs` behind
- * `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`.
+ * `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`,
+ * except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place
+ * of `RpcGuards.BearerToken`: ComfyUI's log holds every prompt's text and the
+ * server's paths, so with `cluster.adminToken` set only that token reads it.
  *
  * Middleware wraps from innermost to outermost, so runtime execution order is:
  * `HideDefects` → `BearerToken` → `RateLimit` → `Routing` → handler.
@@ -59,9 +65,17 @@ import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
  * @since 0.0.3
  * @category groups
  */
-export class MultiHostRpcs extends PooledRpcs.middleware(RpcGuards.RateLimit)
+export class MultiHostRpcs extends PooledRpcs.omit("SubscribeLogs")
+  .middleware(RpcGuards.RateLimit)
   .middleware(RpcGuards.BearerToken)
-  .middleware(RpcGuards.HideDefects) {}
+  .middleware(RpcGuards.HideDefects)
+  .merge(
+    RpcGroup.make(SubscribeLogs)
+      .middleware(PoolRouting.Routing)
+      .middleware(RpcGuards.RateLimit)
+      .middleware(HostGuards.AdminBearerToken)
+      .middleware(RpcGuards.HideDefects)
+  ) {}
 
 /**
  * Full RPC group served on `MultiHost`'s `/rpc` endpoint when cluster
@@ -183,7 +197,9 @@ const serveBackendImage = (
  *
  * `cluster.adminToken` is accepted wherever `token` is: `/rpc`, the pinned
  * routes, `/images`, `/previews` and `POST sessionPath`, as a bearer token
- * or as the session cookie its login sets.
+ * or as the session cookie its login sets. Set, it is the only token that
+ * opens `SubscribeLogs` and the mutating cluster procedures, on `/rpc` and
+ * the pinned routes alike.
  *
  * @since 0.0.3
  * @category layers
@@ -206,12 +222,14 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       })
       const handlersLayer = MultiHostRpcs.toLayer(MultiHostRpcs.of(handlers)).pipe(Layer.provide(setup.handlerSafety))
 
+      const adminBearerToken = adminBearerTokenLayer(setup.checkAdminRpc)
       const baseRpcLayers = Layer.mergeAll(
         handlersLayer,
         PoolRouting.layerRouting({ hasBackend: (id) => backends.has(id) }),
         setup.rateLimit,
         RpcGuards.layerHideDefects,
         setup.bearerToken,
+        adminBearerToken,
         setup.serialization
       )
 
@@ -223,8 +241,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                 baseRpcLayers,
                 ClusterRpcs.HostAllClusterRpcs.toLayer(
                   ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker))
-                ).pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false))),
-                adminBearerTokenLayer(setup.checkAdminRpc)
+                ).pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false)))
               ])
             )
         : setup.rpc(MultiHostRpcs, options.path ?? "/rpc").pipe(Layer.provide(baseRpcLayers))
@@ -324,6 +341,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
             setup.rateLimit,
             RpcGuards.layerHideDefects,
             setup.bearerToken,
+            adminBearerToken,
             setup.serialization
           ])
         )

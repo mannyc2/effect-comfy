@@ -167,6 +167,166 @@ export const SystemStats = Schema.Struct({
 export type SystemStats = typeof SystemStats.Type
 
 /**
+ * The metadata a `.safetensors` model file carries in its header, under
+ * `__metadata__`, as `GET /view_metadata/{folder}` sends it: the training
+ * tool's notes (kohya's `ss_*` keys, such as `ss_base_model_version` and
+ * `ss_tag_frequency`), a model spec's `modelspec.*` keys, trigger words, and
+ * whatever else its writer chose. The format holds strings only, so a nested
+ * value, such as a tag count, is JSON in a string.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ModelMetadata = Schema.Record(Schema.String, Schema.String)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ModelMetadata = typeof ModelMetadata.Type
+
+/**
+ * The server's feature flags, as `GET /features` sends them: what it
+ * supports, for a client to adapt to. Of ComfyUI 0.46.4's flags, these are
+ * read with their types:
+ *
+ * - `supports_preview_metadata`: it sends a preview with the prompt and node
+ *   it belongs to, to a client that asks for that, as `ComfyConnection` does.
+ * - `max_upload_size`: the largest upload it takes, in bytes
+ *   (`--max-upload-size`).
+ * - `node_replacements`: it lists the classes it replaces
+ *   (`GetNodeReplacements`) and replaces them in the prompts it is sent.
+ *
+ * Every other flag is kept under ComfyUI's name, as sent: those its
+ * frontend reads (`show_signin_button`, `extension`, ...), those set with
+ * `--feature-flag` (a string, unless ComfyUI knows the flag's type), and
+ * those custom nodes set. A flag above sent with a value of another type is
+ * left out. ComfyUI answers a WebSocket's `feature_flags` message with the
+ * same flags, less those `--comfy-api-base` adds for a staging server.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ServerFeatures = Schema.StructWithRest(
+  Schema.Struct({
+    supports_preview_metadata: Schema.optional(Schema.Boolean),
+    max_upload_size: Schema.optional(Schema.Finite),
+    node_replacements: Schema.optional(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ServerFeatures = typeof ServerFeatures.Type
+
+/**
+ * What a replacement gives one input of the new node:
+ *
+ * - `FromOld`: the value or link the old node's `oldInput` had, when it had
+ *   one.
+ * - `SetValue`: `value`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const InputMapping = Schema.TaggedUnion({
+  FromOld: { input: Schema.String, oldInput: Schema.String },
+  SetValue: { input: Schema.String, value: Schema.Unknown }
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type InputMapping = typeof InputMapping.Type
+
+/**
+ * Which output of the new node takes the links from output `oldIndex` of the
+ * old one.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const OutputMapping = Schema.Struct({ oldIndex: Schema.Int, newIndex: Schema.Int })
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type OutputMapping = typeof OutputMapping.Type
+
+/**
+ * What ComfyUI says to use in place of a node class it renamed or retired
+ * (ComfyUI's `NodeReplace`):
+ *
+ * - `newClass`: the class to use instead.
+ * - `oldWidgets`: the old class's widget inputs, in the order an editor
+ *   workflow's `widgets_values` holds their values, so that each value can be
+ *   named.
+ * - `inputs`: what the new node's inputs get. An input the list leaves out
+ *   is left unset, whatever the old node had.
+ * - `outputs`: where the links from the old node's outputs go. A link from an
+ *   output the list leaves out keeps its index.
+ *
+ * Given a prompt that uses a class it lacks, ComfyUI applies the class's
+ * first replacement, when it has the new class.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeReplacement = Schema.Struct({
+  newClass: Schema.String,
+  oldWidgets: Schema.Array(Schema.String),
+  inputs: Schema.Array(InputMapping),
+  outputs: Schema.Array(OutputMapping)
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeReplacement = typeof NodeReplacement.Type
+
+/**
+ * The replacements `GET /node_replacements` lists, by the class each
+ * replaces, in the order they were registered: ComfyUI's own, then those of
+ * custom nodes.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeReplacements = Schema.Record(Schema.String, Schema.Array(NodeReplacement))
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeReplacements = typeof NodeReplacements.Type
+
+/**
+ * One write to ComfyUI's console, as its log keeps it. `text` is what was
+ * written, in the pieces it was written in: a logging call writes its line
+ * at once, starting with its level in ANSI colors (`[INFO]`), while a
+ * `print` writes its text and its newline apart, and a progress bar writes
+ * a line that starts with `\r` each time it moves. `time` is when, in the
+ * server's local time without a zone, as Python's `datetime.isoformat` writes
+ * it (`2026-12-20T19:06:00.123456`).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const LogEntry = Schema.Struct({ time: Schema.String, text: Schema.String })
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type LogEntry = typeof LogEntry.Type
+
+/**
  * One of ComfyUI's file folders: where uploads go (`input`), where outputs
  * go (`output`), or scratch space (`temp`).
  *

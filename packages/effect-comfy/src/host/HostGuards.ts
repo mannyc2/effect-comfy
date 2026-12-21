@@ -1,6 +1,7 @@
 /**
  * Host-specific RPC authentication middleware (`AdminBearerToken`) guarding
- * mutating cluster administration procedures (`ClusterAdminRpcs`).
+ * mutating cluster administration procedures (`ClusterAdminRpcs`) and the
+ * server log (`SubscribeLogs` on `MultiHost`).
  *
  * General RPC guards (`BearerToken`, `RateLimit`, `HideDefects`) live in root
  * `RpcGuards`, and routing header middleware (`Routing`, `RoutingContext`,
@@ -17,7 +18,7 @@ import { Unauthorized } from "../RpcGuards.ts"
 
 /**
  * RPC middleware guarding mutating cluster administration procedures
- * (`ClusterAdminRpcs`) with an admin bearer token (which defaults to the host
+ * (`ClusterAdminRpcs`) and `MultiHost`'s `SubscribeLogs` with an admin bearer token (which defaults to the host
  * token unless a dedicated `adminToken` is configured).
  *
  * @since 0.0.3

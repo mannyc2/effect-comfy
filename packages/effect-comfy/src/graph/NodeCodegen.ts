@@ -23,12 +23,33 @@
  * holds its escape, a doc comment the escape's text, and a name that holds
  * one is quoted or made an identifier without it.
  *
- * Everything here is pure: `generate` builds its `Codegen.Module` and
- * prints it in one call.
+ * A project that uses a few dozen classes writes only those: `selectClasses`
+ * picks them from a node list, and `fetchClasses` asks a server for each,
+ * one at a time, rather than for the whole node list, which is several
+ * megabytes on a server with many custom nodes.
+ *
+ * `generate` is pure: it builds its `Codegen.Module` and prints it in one
+ * call. `sync` and `check` are the steps `comfy codegen` takes with the file,
+ * over Effect's `FileSystem`, so a build script can take them too.
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, Predicate, Record, Schema, String, Tuple } from "effect"
+import {
+  Array,
+  Codegen,
+  Effect,
+  FileSystem,
+  Option,
+  Order,
+  type PlatformError,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  String,
+  Tuple
+} from "effect"
+import * as Closest from "../internal/closest.ts"
 import { hashOf } from "./internal/fingerprint.ts"
 import {
   commentText,
@@ -46,7 +67,14 @@ import {
   templateSlot,
   valueLiteral
 } from "./internal/nodeModule.ts"
-import { AutogrowNames, InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
+import {
+  AutogrowNames,
+  fromDefinition,
+  InputSpec,
+  type InputSlot,
+  type NodeSpec,
+  type ObjectInfo
+} from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Writing
@@ -529,3 +557,264 @@ export const selectModules = (
       )
     : { ...specs }
 }
+
+// -----------------------------------------------------------------------------
+// Selecting
+// -----------------------------------------------------------------------------
+
+// `a`, `a or b`, `a, b or c`.
+const listed = (items: ReadonlyArray<string>): string =>
+  Array.match(items, {
+    onEmpty: () => "",
+    onNonEmpty: (all) =>
+      all.length === 1
+        ? Array.headNonEmpty(all)
+        : `${Array.join(Array.initNonEmpty(all), ", ")} or ${Array.lastNonEmpty(all)}`
+  })
+
+/**
+ * Node classes asked for that the node classes they were picked from lack:
+ * a name mistyped, a custom node that is not installed, or a class an older
+ * ComfyUI does not have. Each is named with the classes nearest to it, by
+ * class name or display name (`closest`), or none when no class is near.
+ *
+ * @since 0.0.4
+ * @category errors
+ */
+export class MissingNodeClasses extends Schema.TaggedError<MissingNodeClasses, { readonly brand: unique symbol }>()(
+  "MissingNodeClasses",
+  {
+    missing: Schema.Array(Schema.Struct({ classType: Schema.String, closest: Schema.Array(Schema.String) }))
+  }
+) {
+  /**
+   * @since 0.0.4
+   */
+  override get message(): string {
+    return `the node classes have no ${listed(
+      Array.map(this.missing, ({ classType, closest }) =>
+        Array.match(closest, {
+          onEmpty: () => classType,
+          onNonEmpty: (nearest) => `${classType} (did you mean ${listed(nearest)}?)`
+        })
+      )
+    )}`
+  }
+}
+
+/**
+ * The specs of exactly `classes`, each once, or `MissingNodeClasses` naming
+ * every one of them `specs` lacks. No other class comes along: an input
+ * takes links by their type, never by the class that makes them, so a class
+ * is written without the classes it is used with.
+ *
+ * **Example** (Writing only the classes a project uses)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Record, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const used = Effect.runSync(NodeCodegen.selectClasses(specs, ["KSampler", "SaveImage"]))
+ *
+ * Record.keys(used) // => ["KSampler", "SaveImage"]
+ * ```
+ *
+ * **Example** (Telling which classes a node list lacks)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const error = Effect.runSync(Effect.flip(NodeCodegen.selectClasses(specs, ["KSamplr", "SaveImage", "MadeUp"])))
+ *
+ * error.message // => "the node classes have no KSamplr (did you mean KSampler?) or MadeUp"
+ * ```
+ *
+ * @since 0.0.4
+ * @category selecting
+ */
+export const selectClasses = (
+  specs: Readonly<Record<string, NodeSpec>>,
+  classes: ReadonlyArray<string>
+): Effect.Effect<Record<string, NodeSpec>, MissingNodeClasses> => {
+  const [found, missing] = Array.partition(Array.dedupe(classes), (classType) =>
+    Result.fromOption(
+      Option.map(Record.get(specs, classType), (spec) => Tuple.make(classType, spec)),
+      () => classType
+    )
+  )
+  if (!Array.isReadonlyArrayNonEmpty(missing)) {
+    return Effect.succeed(Record.fromEntries(found))
+  }
+  const known = Record.values(specs)
+  return Effect.fail(
+    new MissingNodeClasses({
+      missing: Array.map(missing, (classType) => ({
+        classType,
+        closest: Array.map(
+          Closest.closest(classType, known, (spec) => [spec.classType, spec.displayName]),
+          (spec) => spec.classType
+        )
+      }))
+    })
+  )
+}
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export interface FetchOptions {
+  /** How many classes to ask for at once. Defaults to 4. */
+  readonly concurrency?: number | undefined
+}
+
+/**
+ * The specs of exactly `classes`, each asked for on its own with `fetch`, a
+ * few at a time, rather than the whole node list: pass it
+ * `(nodeClass) => comfy("GetObjectInfo", { nodeClass })`. ComfyUI answers a
+ * class it lacks with `{}`, which fails with `MissingNodeClasses` naming
+ * every class it lacked, so a module is never written without them. Its
+ * suggestions come from the classes asked for, as the server names no
+ * others. A failure of `fetch` fails the whole, and stops the rest.
+ *
+ * **Example** (Asking a server for the classes a project uses)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Record } from "effect"
+ * import { ComfyClient } from "effect-comfy"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { FakeComfy } from "effect-comfy/testing"
+ *
+ * const program = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return yield* NodeCodegen.fetchClasses(["KSampler", "SaveImage"], (nodeClass) =>
+ *     comfy("GetObjectInfo", { nodeClass })
+ *   )
+ * })
+ * const specs = await Effect.runPromise(program.pipe(Effect.provide(FakeComfy.layerClient)))
+ *
+ * Record.keys(specs) // => ["KSampler", "SaveImage"]
+ * ```
+ *
+ * @since 0.0.4
+ * @category selecting
+ */
+export const fetchClasses = <E, R>(
+  classes: ReadonlyArray<string>,
+  fetch: (nodeClass: string) => Effect.Effect<ObjectInfo, E, R>,
+  options?: FetchOptions
+): Effect.Effect<Record<string, NodeSpec>, MissingNodeClasses | E, R> =>
+  Effect.flatMap(
+    Effect.forEach(
+      Array.dedupe(classes),
+      (classType) =>
+        Effect.map(fetch(classType), (found) =>
+          Option.map(Record.get(found, classType), (definition) =>
+            Tuple.make(classType, fromDefinition(classType, definition))
+          )
+        ),
+      { concurrency: options?.concurrency ?? 4 }
+    ),
+    (fetched) => selectClasses(Record.fromEntries(Array.getSomes(fetched)), classes)
+  )
+
+// -----------------------------------------------------------------------------
+// Files
+// -----------------------------------------------------------------------------
+
+/**
+ * Writes the module `generate` writes for `specs` to `path`, unless the file
+ * already holds exactly that, and says whether it wrote it. A file that is
+ * not there is written, and so is one changed since, by a formatter too.
+ *
+ * **Example** (Writing a module only when it changes)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, FileSystem, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * let file = ""
+ * const disk = FileSystem.layerNoop({
+ *   readFileString: () => Effect.succeed(file),
+ *   writeFileString: (_, text) => Effect.sync(() => { file = text })
+ * })
+ * const sync = NodeCodegen.sync("nodes.ts", specs, { comfyui: "0.46.4" }).pipe(Effect.provide(disk))
+ *
+ * Effect.runSync(sync) // => true
+ * Effect.runSync(sync) // => false
+ * ```
+ *
+ * @since 0.0.4
+ * @category files
+ */
+export const sync = Effect.fnUntraced(function* (
+  path: string,
+  specs: Readonly<Record<string, NodeSpec>>,
+  options?: Options
+): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
+  const { source } = generate(specs, options)
+  const current = yield* Effect.catchReason(
+    Effect.asSome(fs.readFileString(path)),
+    "PlatformError",
+    "NotFound",
+    () => Effect.succeedNone
+  )
+  if (Option.contains(current, source)) {
+    return false
+  }
+  yield* fs.writeFileString(path, source)
+  return true
+})
+
+/**
+ * Fails when the module at `path` no longer matches `specs`: with
+ * `Outdated`, naming the classes that changed, are new or are gone, or with
+ * `Unreadable` when it holds no hashes `recordedHashes` can read. It compares
+ * the hashes the file records with those `generate` writes now, so a
+ * formatter's changes, the `Graph` import and the ComfyUI version recorded
+ * are not compared.
+ *
+ * **Example** (Checking a module against the classes it was written from)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, FileSystem, Record, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const written = NodeCodegen.generate(specs).source
+ * const disk = FileSystem.layerNoop({ readFileString: () => Effect.succeed(written) })
+ * const check = (now: typeof specs) => NodeCodegen.check("nodes.ts", now).pipe(Effect.provide(disk))
+ *
+ * Effect.runSync(check(specs)) // => undefined
+ * Effect.runSync(Effect.flip(check(Record.remove(specs, "SaveImage")))).message // => "nodes.ts is out of date (gone from the server: SaveImage); generate it again"
+ * ```
+ *
+ * @since 0.0.4
+ * @category files
+ */
+export const check = Effect.fnUntraced(function* (
+  path: string,
+  specs: Readonly<Record<string, NodeSpec>>
+): Effect.fn.Return<void, Outdated | Unreadable | PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
+  const recorded = recordedHashes(yield* fs.readFileString(path))
+  // Comparing a file whose hashes cannot be read would call every class new.
+  if (Option.isNone(recorded)) {
+    return yield* new Unreadable({ file: path })
+  }
+  const changes = drift(recorded.value, generate(specs).hashes)
+  return yield* isUpToDate(changes) ? Effect.void : Effect.fail(new Outdated({ file: path, ...changes }))
+})

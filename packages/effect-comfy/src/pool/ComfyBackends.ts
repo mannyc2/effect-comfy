@@ -318,6 +318,23 @@ export class ComfyBackends extends Context.Service<
 >()("effect-comfy/pool/ComfyBackends") {}
 
 /**
+ * Options for `DynamicComfyBackends.register`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface RegisterOptions {
+  /**
+   * Whether the backend is draining once registered, as after `drain`: no
+   * pooled write goes to it until `undrain`. A new backend registered this
+   * way is never routed to before it is checked and warmed up
+   * (`PoolLifecycle.join` does both). Left out, a new backend takes work at
+   * once and a replaced one keeps whether it was draining.
+   */
+  readonly draining?: boolean | undefined
+}
+
+/**
  * Dynamic pool membership controls provided alongside `ComfyBackends` by
  * `ComfyBackends.layerDynamic` for auto-scaling / ephemeral GPU workers.
  *
@@ -333,8 +350,12 @@ export class ComfyBackends extends Context.Service<
 export class DynamicComfyBackends extends Context.Service<
   DynamicComfyBackends,
   {
-    /** Registers a new backend (or replaces an existing one) and starts its health monitor. */
-    readonly register: (id: BackendId, spec: BackendSpec) => Effect.Effect<void>
+    /**
+     * Registers a new backend (or replaces an existing one) and starts its
+     * health monitor. With `draining: true` (since 0.0.4) it takes no pooled
+     * work until `undrain`.
+     */
+    readonly register: (id: BackendId, spec: BackendSpec, options?: RegisterOptions) => Effect.Effect<void>
     /** Updates an existing backend's spec, invalidating its cached `LayerMap` entry only if connection options changed. */
     readonly update: (id: BackendId, spec: BackendSpec) => Effect.Effect<void, UnknownBackend>
     /** Removes a backend from routing, stops its health monitor, and invalidates its `LayerMap` entry. */
@@ -1041,7 +1062,8 @@ export const layerDynamic = (
       const applyRegistrationLocked = Effect.fnUntraced(function* (
         id: BackendId,
         spec: BackendSpec,
-        prevSpec: Option.Option<ValidatedEntry<BackendSpec>>
+        prevSpec: Option.Option<ValidatedEntry<BackendSpec>>,
+        draining: boolean | undefined
       ) {
         const entry = yield* validateEntry(id, spec)
         const connectionChanged =
@@ -1060,10 +1082,10 @@ export const layerDynamic = (
             if (Option.isNone(prev)) {
               yield* pool.bumpGenerationTx(id)
               yield* TxRef.update(pool.capabilitiesRef, (caps) => HashMap.remove(caps, id))
-              const nextRecord: BackendRecord = {
-                ...entry.record,
-                circuitEpoch: floor
-              }
+              const nextRecord = finalizeRecord(
+                { ...entry.record, circuitEpoch: floor, draining: draining ?? false },
+                pool.unhealthyThreshold
+              )
               yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
               return Option.none<readonly [BackendHealth, BackendHealth]>()
             }
@@ -1078,7 +1100,7 @@ export const layerDynamic = (
               const nextRecord = finalizeRecord(
                 {
                   snapshot: { ...fresh, inFlight: old.snapshot.inFlight },
-                  draining: old.draining,
+                  draining: draining ?? old.draining,
                   probeFailures: 0,
                   lastProbeSucceeded: false,
                   circuit: undefined,
@@ -1092,18 +1114,23 @@ export const layerDynamic = (
 
             // Metadata-only update: preserve connection, health, circuit, and
             // capabilities while replacing weight, tags, and maxQueueDepth cleanly.
+            // Health changes only when `draining` does.
             const { maxQueueDepth: _prevDepth, ...restSnapshot } = old.snapshot
-            const nextRecord: BackendRecord = {
-              ...old,
-              snapshot: {
-                ...restSnapshot,
-                weight: entry.weight,
-                tags: entry.tags,
-                ...(entry.maxQueueDepth === undefined ? {} : { maxQueueDepth: entry.maxQueueDepth })
-              }
-            }
+            const nextRecord = finalizeRecord(
+              {
+                ...old,
+                draining: draining ?? old.draining,
+                snapshot: {
+                  ...restSnapshot,
+                  weight: entry.weight,
+                  tags: entry.tags,
+                  ...(entry.maxQueueDepth === undefined ? {} : { maxQueueDepth: entry.maxQueueDepth })
+                }
+              },
+              pool.unhealthyThreshold
+            )
             yield* TxSubscriptionRef.set(pool.stateRef, HashMap.set(map, id, nextRecord))
-            return Option.none<readonly [BackendHealth, BackendHealth]>()
+            return healthTransition(old.snapshot.health, nextRecord.snapshot.health)
           })
         )
 
@@ -1118,9 +1145,11 @@ export const layerDynamic = (
       })
 
       const dynamic = DynamicComfyBackends.of({
-        register: (id, spec) =>
+        register: (id, spec, registration) =>
           mutationLock.withPermits(1)(
-            Effect.flatMap(Ref.get(specsRef), (map) => applyRegistrationLocked(id, spec, HashMap.get(map, id)))
+            Effect.flatMap(Ref.get(specsRef), (map) =>
+              applyRegistrationLocked(id, spec, HashMap.get(map, id), registration?.draining)
+            )
           ),
 
         update: (id, spec) =>
@@ -1130,7 +1159,7 @@ export const layerDynamic = (
               if (Option.isNone(prevSpec)) {
                 return yield* new UnknownBackend({ backendId: id })
               }
-              return yield* applyRegistrationLocked(id, spec, prevSpec)
+              return yield* applyRegistrationLocked(id, spec, prevSpec, undefined)
             })
           ),
 

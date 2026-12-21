@@ -11,7 +11,7 @@ import {
   type HttpClientError,
   HttpClientRequest,
   HttpClientResponse,
-  type UrlParams
+  UrlParams
 } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer, isTransient } from "../ComfyError.ts"
@@ -116,6 +116,16 @@ export const errorByStatus = <E>(
   return Effect.fail(make === undefined ? error : make())
 }
 
+/**
+ * `raw` as `ComfyHttp`'s `client`: it succeeds only with a 2xx answer, and
+ * fails with a `ComfyRequestError`.
+ */
+export const statusOkClient = (raw: HttpClient.HttpClient): HttpClient.HttpClient.With<ComfyRequestError> =>
+  raw.pipe(
+    HttpClient.filterStatusOk,
+    HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
+  )
+
 /** ComfyUI's REST API. */
 export class ComfyHttp extends Context.Service<
   ComfyHttp,
@@ -139,15 +149,33 @@ export class ComfyHttp extends Context.Service<
   }
 >()("effect-comfy/internal/ComfyHttp") {}
 
+// The query parameters of `GET /view` that name a user's file. Effect's HTTP
+// client records each request's URL on its span, with these redacted.
+const fileParams = ["filename", "subfolder"]
+
+// A saved workflow is named in the path, which a span cannot redact, so these
+// requests make no span.
+const namesWorkflow = (request: HttpClientRequest.HttpClientRequest): boolean =>
+  String.includes(request.url, "/userdata/")
+
+// The requests' spans, under the handlers' own, leave out the user's file names.
+const withoutFileNames = <E, R>(client: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E, R> =>
+  HttpClient.transform(client, (response) =>
+    response.pipe(
+      Effect.updateService(UrlParams.CurrentRedactedNames, (names) => [...names, ...fileParams]),
+      Effect.updateService(
+        HttpClient.TracerDisabledWhen,
+        (disabled) => (request) => disabled(request) || namesWorkflow(request)
+      )
+    )
+  )
+
 /** Needs the `ComfyConnection` whose server it calls. */
 export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effect(
   ComfyHttp,
   Effect.gen(function* () {
-    const raw = (yield* ComfyConnection).http
-    const client = raw.pipe(
-      HttpClient.filterStatusOk,
-      HttpClient.transformResponse((response) => response.pipe(Effect.catch((error) => requestError(error))))
-    )
+    const raw = withoutFileNames((yield* ComfyConnection).http)
+    const client = statusOkClient(raw)
     // A body that breaks off after a 2xx changes nothing: ComfyUI has done
     // what was asked. Draining the stream frees the connection without
     // buffering the body in memory.

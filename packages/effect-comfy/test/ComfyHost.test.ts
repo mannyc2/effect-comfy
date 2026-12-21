@@ -14,6 +14,7 @@ import {
   MutableRef,
   Option,
   Queue,
+  Record,
   Redacted,
   Ref,
   Schedule,
@@ -42,6 +43,8 @@ const roundTripBinary = Effect.gen(function* () {
   })
   const downloaded = yield* comfy("GetImage", uploaded)
   assert.isTrue(Bytes.Equivalence(downloaded, FakeComfy.imageBytes))
+  const streamed = yield* Stream.runCollect(comfy("GetImageStream", uploaded))
+  assert.isTrue(Bytes.Equivalence(Bytes.concat(streamed), FakeComfy.imageBytes))
   const stats = yield* comfy("GetSystemStats", undefined)
   assert.strictEqual(stats.system.os, "posix")
 })
@@ -641,6 +644,25 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const failed = yield* comfy("ListJobs", { status: ["failed"] })
       assert.strictEqual(failed.jobs.length, 1)
       assert.notInclude(Formatter.formatJson(failed), "File ...")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serves ComfyUI's features, node replacements and log, which it stops following with its caller", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const hostUrl = yield* FakeComfy.hostUrl
+      const remote = yield* Layer.build(ComfyClient.layerRemote({ url: hostUrl, token: FakeComfy.token }))
+      const comfy = Context.get(remote, ComfyClient.ComfyClient)
+      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), FakeComfy.serverFeatures)
+      assert.strictEqual(Record.size(yield* comfy("GetNodeReplacements", undefined)), 4)
+      yield* fake.log("held\n")
+      const logs = yield* Stream.runCollect(Stream.take(comfy("SubscribeLogs", { backlog: true }), 1))
+      assert.deepStrictEqual(
+        Array.map(logs, (entry) => entry.text),
+        ["held\n"]
+      )
+      // The host's connection gives up the subscription once the caller's stream ends.
+      yield* Stream.runHead(Stream.filter(fake.logSubscribers, (ids) => ids.length === 0))
     }).pipe(Effect.scoped)
   )
 

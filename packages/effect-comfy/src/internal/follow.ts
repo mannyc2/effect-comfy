@@ -107,6 +107,7 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
           )
         : skip,
     ExecutionBlocked: () => skip,
-    ExecutionInterrupted: (e) => (ours(e.promptId) ? fail(new RunInterrupted({ promptId, nodeId: e.nodeId })) : skip)
+    ExecutionInterrupted: (e) => (ours(e.promptId) ? fail(new RunInterrupted({ promptId, nodeId: e.nodeId })) : skip),
+    Logs: () => skip
   })
 }

@@ -23,7 +23,9 @@
  *   for a multi-backend `comfy serve` host (`list-backends`, `drain-backend`,
  *   `undrain-backend`, `reset-circuit`, `locate-prompt`, etc.).
  * - `comfy codegen --out <file>`: writes the server's node classes as a
- *   module of `Graph` nodes; `--check` fails when the file is out of date.
+ *   module of `Graph` nodes, or with `--classes` and `--from-workflows` just
+ *   those, asked for one at a time; `--check` fails when the file is out of
+ *   date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
  *   the API format, printed or written to `--out`.
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
@@ -100,18 +102,22 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
 /**
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
- * `RunTemplate` are behind the hand-written `run`; `GetImage`, `UploadImage`
- * and `UploadMask` are behind `get-image`, `upload-image` and `upload-mask`.
+ * `RunTemplate` are behind the hand-written `run`; `GetImageStream`,
+ * `UploadImage` and `UploadMask` are behind `get-image`, `upload-image` and
+ * `upload-mask`, which write and read local files rather than JSON.
  *
  * @since 0.0.0
  * @category constants
  */
 export const commands = [
   "GetSystemStats",
+  "GetFeatures",
   "GetObjectInfo",
   "SearchNodes",
+  "GetNodeReplacements",
   "ListModelFolders",
   "ListModels",
+  "GetModelMetadata",
   "ListEmbeddings",
   "QueuePrompt",
   "GetQueue",
@@ -127,6 +133,7 @@ export const commands = [
   "WatchPrompt",
   "QueueStatus",
   "Events",
+  "SubscribeLogs",
   "ListWorkflows",
   "GetWorkflow",
   "SaveWorkflow",
@@ -136,19 +143,23 @@ export const commands = [
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
- * The procedures an MCP client sees. `QueueStatus` and `Events` never end, so
- * they are not tools. `GetImage` returns an MCP image content block, and
- * `UploadImage` and `UploadMask` take base64-encoded image bytes.
+ * The procedures an MCP client sees. `QueueStatus`, `Events` and
+ * `SubscribeLogs` never end, so they are not tools. `GetImage` returns an MCP image content block, and
+ * `UploadImage` and `UploadMask` take base64-encoded image bytes;
+ * `GetImageStream` is not one, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants
  */
 export const tools = [
   "GetSystemStats",
+  "GetFeatures",
   "GetObjectInfo",
   "SearchNodes",
+  "GetNodeReplacements",
   "ListModelFolders",
   "ListModels",
+  "GetModelMetadata",
   "ListEmbeddings",
   "QueuePrompt",
   "GetQueue",

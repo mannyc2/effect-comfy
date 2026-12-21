@@ -2,7 +2,7 @@
  * The files ComfyUI keeps: images in its input and output folders, the
  * workflows a user saved, and the template gallery.
  */
-import { Array, Context, Effect, Layer, Schema } from "effect"
+import { Array, Context, Effect, Layer, Option, Record, Schema, Stream, String } from "effect"
 import { HttpBody, HttpClientRequest } from "effect/http"
 import {
   type FolderType,
@@ -10,12 +10,13 @@ import {
   type GalleryName,
   type ImageChannel,
   ImageRef,
+  ModelMetadata,
   type WorkflowEntry,
   type WorkflowPath
 } from "../ComfySchema.ts"
-import { type ComfyRequestError, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
+import { type ComfyRequestError, ModelMetadataNotFound, WorkflowExists, WorkflowNotFound } from "../ComfyError.ts"
 import type * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
-import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, requestError } from "./http.ts"
+import { ComfyHttp, decodeJson, errorByStatus, errorStatus, isNotFound, pathPart, requestError } from "./http.ts"
 import * as Wire from "./wire.ts"
 
 /** A file to fetch from ComfyUI's `/view` endpoint, as stored or as one `channel`. */
@@ -39,11 +40,36 @@ export interface UploadingMask extends Uploading {
 
 const encodeImageRefJson = Schema.encodeEffect(Schema.fromJsonString(ImageRef))
 
+const Names = Schema.Array(Schema.String)
+
+// ComfyUI's `folder_paths.map_legacy`: `/view_metadata` finds a file under
+// these old folder names, which `/models/{folder}` does not list.
+const legacyModelFolders: Readonly<Record<string, string>> = { unet: "diffusion_models", clip: "text_encoders" }
+
+// A Windows ComfyUI lists `styles\ink.safetensors` for the file a request
+// names `styles/ink.safetensors`.
+const sameModelPath = (listed: string, requested: string): boolean =>
+  String.replaceAll(listed, "\\", "/") === String.replaceAll(requested, "\\", "/")
+
+/** The most bytes one chunk of `imageStream` holds. */
+export const maxChunkBytes = 64 * 1024
+
+// A transport may hand over a megabyte at once; cut, each piece is one small
+// message through a host, which it holds until the caller has taken it.
+const pieces = (bytes: Uint8Array): ReadonlyArray<Uint8Array> =>
+  bytes.length <= maxChunkBytes
+    ? [bytes]
+    : Array.makeBy(Math.ceil(bytes.length / maxChunkBytes), (index) =>
+        bytes.subarray(index * maxChunkBytes, (index + 1) * maxChunkBytes)
+      )
+
 /** ComfyUI's files. */
 export class Files extends Context.Service<
   Files,
   {
     readonly image: (ref: ImageRequest) => Effect.Effect<Uint8Array, ComfyRequestError>
+    /** Chunks of at most `maxChunkBytes`; stopping the stream aborts the request. */
+    readonly imageStream: (ref: ImageRequest) => Stream.Stream<Uint8Array, ComfyRequestError>
     readonly upload: (uploading: Uploading) => Effect.Effect<ImageRef, ComfyRequestError>
     readonly uploadMask: (uploading: UploadingMask) => Effect.Effect<ImageRef, ComfyRequestError>
     readonly listWorkflows: Effect.Effect<ReadonlyArray<WorkflowEntry>, ComfyRequestError>
@@ -62,6 +88,10 @@ export class Files extends Context.Service<
       readonly overwrite?: boolean | undefined
     }) => Effect.Effect<WorkflowEntry, WorkflowNotFound | WorkflowExists | ComfyRequestError>
     readonly deleteWorkflow: (path: WorkflowPath) => Effect.Effect<void, WorkflowNotFound | ComfyRequestError>
+    readonly modelMetadata: (model: {
+      readonly folder: string
+      readonly filename: string
+    }) => Effect.Effect<ModelMetadata, ModelMetadataNotFound | ComfyRequestError>
     readonly listGallery: Effect.Effect<ReadonlyArray<GalleryEntry>, ComfyRequestError>
     readonly readGallery: (
       name: GalleryName,
@@ -76,20 +106,34 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
   Effect.gen(function* () {
     const { client, getJson, send } = yield* ComfyHttp
 
+    const view = (ref: ImageRequest) =>
+      client.get("/view", {
+        urlParams: {
+          filename: ref.filename,
+          subfolder: ref.subfolder,
+          type: ref.type,
+          ...(ref.channel === undefined ? {} : { channel: ref.channel })
+        }
+      })
+
     const image = (ref: ImageRequest) =>
-      client
-        .get("/view", {
-          urlParams: {
-            filename: ref.filename,
-            subfolder: ref.subfolder,
-            type: ref.type,
-            ...(ref.channel === undefined ? {} : { channel: ref.channel })
-          }
-        })
-        .pipe(
-          Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
-          Effect.map((buffer) => new Uint8Array(buffer))
+      view(ref).pipe(
+        Effect.flatMap((response) => response.arrayBuffer.pipe(Effect.catch((error) => requestError(error)))),
+        Effect.map((buffer) => new Uint8Array(buffer))
+      )
+
+    // The response's stream aborts the request when it ends or is
+    // interrupted, so a caller that stops reading frees the connection.
+    const imageStream = (ref: ImageRequest) =>
+      Stream.unwrap(
+        Effect.map(view(ref), (response) =>
+          response.stream.pipe(Stream.catch((error) => Stream.fromEffect(requestError(error))))
         )
+      ).pipe(
+        Stream.map((bytes) => pieces(bytes)),
+        Stream.flattenIterable,
+        Stream.rechunk(1)
+      )
 
     const upload = (uploading: Uploading) =>
       client
@@ -175,6 +219,33 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
         )
       )
 
+    // ComfyUI answers 404 for every reason it has no metadata, so the
+    // folder's listing tells which: no folder, no file, or a file without it.
+    const missingModelPart = (folder: string, filename: string) =>
+      getJson(
+        `/models/${pathPart(Option.getOrElse(Record.get(legacyModelFolders, folder), () => folder))}`,
+        Names
+      ).pipe(
+        Effect.map((files): ModelMetadataNotFound["missing"] =>
+          Array.some(files, (file) => sameModelPath(file, filename)) ? "metadata" : "file"
+        ),
+        Effect.catchIf(
+          (error) => isNotFound(error),
+          () => Effect.succeed<ModelMetadataNotFound["missing"]>("folder")
+        )
+      )
+
+    const modelMetadata = ({ filename, folder }: { readonly folder: string; readonly filename: string }) =>
+      getJson(`/view_metadata/${pathPart(folder)}`, ModelMetadata, { filename }).pipe(
+        Effect.catchIf(
+          (error) => isNotFound(error),
+          () =>
+            Effect.flatMap(missingModelPart(folder, filename), (missing) =>
+              Effect.fail(new ModelMetadataNotFound({ folder, filename, missing }))
+            )
+        )
+      )
+
     // Servers without the templates package have neither list.
     const galleryIndex = getJson("/templates/index.json", Wire.RawGalleryIndex).pipe(
       Effect.catchIf(
@@ -211,6 +282,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
 
     return Files.of({
       image,
+      imageStream,
       upload,
       uploadMask,
       listWorkflows,
@@ -218,6 +290,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
       saveWorkflow,
       moveWorkflow,
       deleteWorkflow,
+      modelMetadata,
       listGallery,
       readGallery
     })

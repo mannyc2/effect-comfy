@@ -458,9 +458,10 @@ const keyCode = (name: string): string => {
 const keywords: ReadonlyArray<string> = ["true", "false", "null", "undefined"]
 
 // Whether a property is written as its name alone, `{ loader }`: its value is
-// a variable of that name.
+// a variable of that name. A quoted key can equal a string's code
+// (`"a-b": "a-b"`), and `{ "a-b" }` is no property.
 const isShorthand = ({ name, value }: Entry): boolean =>
-  Layout.$is("Atom")(value) && value.text === keyCode(name) && !Array.contains(keywords, value.text)
+  isPropertyName(name) && Layout.$is("Atom")(value) && value.text === name && !Array.contains(keywords, value.text)
 
 // Characters two columns wide, as the formatter counts them: East Asian wide
 // and full-width ones, and emoji. Marks that combine with the character before

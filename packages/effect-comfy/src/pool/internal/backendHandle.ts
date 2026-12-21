@@ -3,7 +3,7 @@
  * `ComfyBackends`'s `LayerMap`.
  *
  * `LayerMap.make` shares one `MemoMap` across all keys, so every non-factory
- * layer (`ComfyHttp.layer`, `Prompts.layer`, `Files.layer`, `Templates.layer`)
+ * layer (`ComfyHttp.layer`, `Prompts.layer`, `Files.layer`, `Logs.layer`, `Templates.layer`)
  * MUST sit inside `Layer.fresh(...)` to prevent backends from collapsing onto
  * the first backend's connection and `specCache`.
  */
@@ -14,6 +14,7 @@ import * as ComfyConnection from "../../ComfyConnection.ts"
 import { ServerEvent } from "../../ComfyEvents.ts"
 import * as Files from "../../internal/files.ts"
 import * as ComfyHttp from "../../internal/http.ts"
+import * as Logs from "../../internal/logs.ts"
 import { type BackendProcedures, makeProcedures } from "../../internal/operations.ts"
 import * as Previews from "../../internal/previews.ts"
 import * as Prompts from "../../internal/prompts.ts"
@@ -51,6 +52,7 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const templates = yield* Templates.Templates
+    const logs = yield* Logs.Logs
     const callbacks = yield* bindCallbacks
 
     // Reading `connection.state` never opens the WebSocket; it tracks live
@@ -91,7 +93,7 @@ const makeHandle = (id: BackendId, bindCallbacks: Effect.Effect<BackendCallbacks
     })
     yield* Effect.forkScoped(watchStatus)
 
-    const procedures = makeProcedures({ connection, http, prompts, files, templates })
+    const procedures = makeProcedures({ connection, http, prompts, files, templates, logs })
 
     return BackendEntry.of({
       id,
@@ -106,7 +108,7 @@ const bundleOverConnection = (
   bindCallbacks: Effect.Effect<BackendCallbacks>
 ): Layer.Layer<BackendEntry, never, ComfyConnection.ComfyConnection> => {
   const stack = Templates.layer.pipe(
-    Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer)),
+    Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Logs.layer)),
     Layer.provideMerge(ComfyHttp.layer),
     Layer.provide(Layer.succeed(Previews.PreviewStore, previewStore))
   )

@@ -87,7 +87,8 @@
  * Unless `Options` give others, its node classes are those of
  * `Samples.objectInfo`, and its model folders are `checkpoints`, which holds
  * the checkpoints `CheckpointLoaderSimple` offers, and `loras` and `vae`,
- * which are empty.
+ * which are empty. `GET /view_metadata/{folder}` serves `modelMetadata` for
+ * those files.
  *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
@@ -120,8 +121,20 @@
  * the time it was queued, and without the API keys ComfyUI keeps apart), and
  * `/queue`, `/history` and `/api/jobs/{id}` give that back.
  *
+ * `GET /node_replacements` answers `nodeReplacements`, ComfyUI's replacements
+ * for some of its own nodes. The fake keeps a log as ComfyUI's `app/logger.py`
+ * does: each write to ComfyUI's output (the `got prompt` line `POST /prompt`
+ * starts with, or what a test writes with `Fake.log`), with its time, the last
+ * 300 of them, which `GET /internal/logs/raw` answers. `PATCH
+ * /internal/logs/subscribe` subscribes a client id to it, as ComfyUI's
+ * `TerminalService` does: its socket then gets each write in a `logs` message,
+ * with the terminal's size (80 by 24) the first time ComfyUI reads it, and
+ * nothing more once the client id unsubscribes, or has no socket open as the
+ * log is written, which unsubscribes it.
+ *
  * A test reads what clients sent it from the `Fake` service: the workflows it
- * queued (`submittedWorkflows`) and the files uploaded (`uploads`).
+ * queued (`submittedWorkflows`), the files uploaded (`uploads`) and the client
+ * ids subscribed to the log (`logSubscribers`).
  *
  * It runs on any platform. `layer` needs an `HttpServer`, such as Node's
  * `NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })`,
@@ -139,6 +152,7 @@ import {
   Array,
   Bytes,
   Context,
+  DateTime,
   Effect,
   FiberSet,
   Formatter,
@@ -279,6 +293,81 @@ export const serverFeatures = {
   node_replacements: true,
   assets: false,
   deploy_to_cloud: false
+}
+
+/**
+ * What `GET /node_replacements` sends: four of the replacements ComfyUI
+ * 0.46.4 registers for its own nodes (`comfy_extras/nodes_replacements.py`),
+ * as its `NodeReplace.as_dict` writes them.
+ *
+ * @since 0.0.4
+ * @category fixtures
+ */
+export const nodeReplacements = {
+  ResizeImagesByLongerEdge: [
+    {
+      new_node_id: "ImageScaleToMaxDimension",
+      old_node_id: "ResizeImagesByLongerEdge",
+      old_widget_ids: ["longer_edge"],
+      input_mapping: [
+        { new_id: "image", old_id: "images" },
+        { new_id: "largest_size", old_id: "longer_edge" },
+        { new_id: "upscale_method", set_value: "lanczos" }
+      ],
+      output_mapping: [{ new_idx: 0, old_idx: 0 }]
+    }
+  ],
+  ImageBatch: [
+    {
+      new_node_id: "BatchImagesNode",
+      old_node_id: "ImageBatch",
+      old_widget_ids: null,
+      input_mapping: [
+        { new_id: "images.image0", old_id: "image1" },
+        { new_id: "images.image1", old_id: "image2" }
+      ],
+      output_mapping: null
+    }
+  ],
+  T2IAdapterLoader: [
+    {
+      new_node_id: "ControlNetLoader",
+      old_node_id: "T2IAdapterLoader",
+      old_widget_ids: null,
+      input_mapping: [{ new_id: "control_net_name", old_id: "t2i_adapter_name" }],
+      output_mapping: null
+    }
+  ],
+  Load3DAnimation: [
+    {
+      new_node_id: "Load3D",
+      old_node_id: "Load3DAnimation",
+      old_widget_ids: null,
+      input_mapping: null,
+      output_mapping: null
+    }
+  ]
+}
+
+/**
+ * The metadata `GET /view_metadata/{folder}` sends for the fake's own model
+ * files, by folder and file: sample `modelspec.*` keys for the checkpoint
+ * `sd_xl_base_1.0.safetensors`. The other checkpoint,
+ * `v1-5-pruned-emaonly.safetensors`, has none, as a file whose header holds
+ * no `__metadata__`.
+ *
+ * @since 0.0.4
+ * @category fixtures
+ */
+export const modelMetadata: Readonly<Record<string, Readonly<Record<string, ComfySchema.ModelMetadata>>>> = {
+  checkpoints: {
+    "sd_xl_base_1.0.safetensors": {
+      "modelspec.sai_model_spec": "1.0.0",
+      "modelspec.architecture": "stable-diffusion-xl-v1-base",
+      "modelspec.title": "SDXL 1.0 Base",
+      "modelspec.resolution": "1024x1024"
+    }
+  }
 }
 
 /**
@@ -462,6 +551,14 @@ export interface Options {
   readonly objectInfo?: Readonly<Record<string, unknown>> | undefined
   /** The model folders `GET /models` lists, and the files `GET /models/{folder}` lists in each. */
   readonly models?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  /**
+   * The metadata `GET /view_metadata/{folder}` sends, by folder and file, in
+   * place of `modelMetadata`. Only a file `models` (or the fake's own
+   * folders) lists has any; a listed file without an entry here has none.
+   */
+  readonly modelMetadata?:
+    | Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>>
+    | undefined
   /** What `GET /system_stats` answers, in place of `systemStats`. */
   readonly systemStats?: Readonly<Record<string, unknown>> | undefined
   /**
@@ -475,6 +572,11 @@ export interface Options {
    * loaders' check finds them. `outputImage` is there either way.
    */
   readonly files?: ReadonlyArray<StoredFile> | undefined
+  /**
+   * What `GET /node_replacements` answers, as ComfyUI writes it, in place of
+   * `nodeReplacements`.
+   */
+  readonly nodeReplacements?: Readonly<Record<string, unknown>> | undefined
   /**
    * Decides what each prompt does. The fake calls it in `POST /prompt`, as
    * ComfyUI validates a prompt: after the checks the module doc lists for
@@ -745,6 +847,14 @@ export class Fake extends Context.Service<
      * cleaned, so a workflow that names one names a file that is gone.
      */
     readonly clearUploads: Effect.Effect<void>
+    /**
+     * Writes `text` to ComfyUI's output, as one write of its own: Python's
+     * `logging` writes an `INFO` line as `"\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"`.
+     * The fake keeps it in its log and sends it to the client ids subscribed.
+     */
+    readonly log: (text: string) => Effect.Effect<void>
+    /** The client ids subscribed to ComfyUI's log: now, then after each change. */
+    readonly logSubscribers: Stream.Stream<ReadonlyArray<string>>
   }
 >()("effect-comfy/testing/FakeComfy/Fake") {}
 
@@ -815,6 +925,12 @@ interface State {
   readonly uploaded: Ref.Ref<ReadonlyArray<string>>
   /** The workflow of each prompt queued, in order. */
   readonly queued: Ref.Ref<ReadonlyArray<ApiWorkflow.ApiWorkflow>>
+  /** ComfyUI's log: its last `logCapacity` writes, oldest first. */
+  readonly logs: Ref.Ref<ReadonlyArray<LogWrite>>
+  /** The client ids subscribed to the log, in the order they subscribed. */
+  readonly logSubscribers: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** Whether ComfyUI has read its terminal's size, which a `logs` message sends only when it changes. */
+  readonly terminalSized: Ref.Ref<boolean>
   readonly options: Options
 }
 
@@ -828,6 +944,64 @@ const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | und
   yield* Effect.forEach(
     Array.filter(sockets, (socket) => socket.current && (clientId === undefined || socket.clientId === clientId)),
     (socket) => Effect.andThen(socket.greeted.await, Effect.ignore(socket.writer.write(message))),
+    { discard: true }
+  )
+})
+
+// A write to ComfyUI's output, as `app/logger.py` keeps it: its time and text.
+interface LogWrite {
+  readonly t: string
+  readonly m: string
+}
+
+const logCapacity = 300
+
+// What Python's `logging` writes for `logging.info("got prompt")`, colored by
+// ComfyUI's `ColoredFormatter`.
+const gotPrompt = "\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"
+
+// What ComfyUI reads when it has no terminal, as in a container.
+const terminalSize = { cols: 80, rows: 24 }
+
+// A time as Python's `datetime.now().isoformat()` writes it: with no zone (the
+// fake's is UTC), and with microseconds unless they are 0.
+const isoformat = (time: DateTime.Utc): string => {
+  const iso = DateTime.formatIso(time)
+  const millis = String.slice(iso, 20, 23)
+  return millis === "000" ? String.slice(iso, 0, 19) : `${String.slice(iso, 0, 19)}.${millis}000`
+}
+
+// ComfyUI writes to its output: `LogInterceptor` keeps the write (in place of
+// the last, when it starts with a carriage return and the last did not end
+// its line), then, as the stream flushes, `TerminalService` sends it to each
+// client id subscribed, unsubscribing those with no socket.
+const writeLog = Effect.fnUntraced(function* (state: State, text: string) {
+  const write: LogWrite = { t: isoformat(yield* DateTime.now), m: text }
+  yield* Ref.update(state.logs, (logs) =>
+    Array.takeRight(
+      Array.append(
+        String.startsWith(text, "\r") && Option.exists(Array.last(logs), (last) => !String.endsWith(last.m, "\n"))
+          ? Array.dropRight(logs, 1)
+          : logs,
+        write
+      ),
+      logCapacity
+    )
+  )
+  const subscribers = yield* SubscriptionRef.get(state.logSubscribers)
+  if (!Array.isReadonlyArrayNonEmpty(subscribers)) {
+    return
+  }
+  const sized = yield* Ref.getAndSet(state.terminalSized, true)
+  const sockets = yield* SubscriptionRef.get(state.sockets)
+  const gone = Array.filter(subscribers, (id) => !Array.some(sockets, (socket) => socket.clientId === id))
+  if (Array.isReadonlyArrayNonEmpty(gone)) {
+    yield* SubscriptionRef.update(state.logSubscribers, (ids) => Array.filter(ids, (id) => !Array.contains(gone, id)))
+  }
+  const message = frame("logs", { entries: [write], size: sized ? null : terminalSize })
+  yield* Effect.forEach(
+    Array.filter(subscribers, (id) => !Array.contains(gone, id)),
+    (id) => sendTo(state, id, message),
     { discard: true }
   )
 })
@@ -1015,6 +1189,9 @@ const fakeLayer = (options: Options) =>
         succeeded: yield* Ref.make(HashSet.empty<string>()),
         uploaded: yield* Ref.make<ReadonlyArray<string>>([]),
         queued: yield* Ref.make<ReadonlyArray<ApiWorkflow.ApiWorkflow>>([]),
+        logs: yield* Ref.make<ReadonlyArray<LogWrite>>([]),
+        logSubscribers: yield* SubscriptionRef.make<ReadonlyArray<string>>([]),
+        terminalSized: yield* Ref.make(false),
         options
       }
 
@@ -1334,7 +1511,9 @@ const fakeLayer = (options: Options) =>
         }),
         clearUploads: Effect.flatMap(Ref.getAndSet(state.uploaded, []), (paths) =>
           Ref.update(state.images, (images) => Record.filter(images, (_, path) => !Array.contains(paths, path)))
-        )
+        ),
+        log: (text) => writeLog(state, text),
+        logSubscribers: SubscriptionRef.changes(state.logSubscribers)
       })
       return Context.make(Fake, fake).pipe(Context.add(FakeState, state))
     })
@@ -2040,6 +2219,12 @@ const modelFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
 
 const models = Effect.map(FakeState, (state) => state.options.models ?? modelFolders)
 
+const metadataByFolder = Effect.map(FakeState, (state) => state.options.modelMetadata ?? modelMetadata)
+
+// ComfyUI's `folder_paths.map_legacy`, which `/view_metadata` applies and
+// `/models/{folder}` does not.
+const legacyFolders: Readonly<Record<string, string>> = { unet: "diffusion_models", clip: "text_encoders" }
+
 const features = Effect.map(FakeState, (state) => state.options.features ?? serverFeatures)
 
 // ComfyUI makes a client id, `uuid.uuid4().hex`, for a socket that sends none.
@@ -2135,6 +2320,53 @@ const Routes = Layer.mergeAll(
     "/features",
     Effect.map(features, (flags) => json(flags))
   ),
+  HttpRouter.add(
+    "GET",
+    "/node_replacements",
+    Effect.map(FakeState, (state) => json(state.options.nodeReplacements ?? nodeReplacements))
+  ),
+  // ComfyUI serves these under `/internal` alone, with no `/api` copy.
+  HttpRouter.add(
+    "GET",
+    "/internal/logs/raw",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      yield* Ref.set(state.terminalSized, true)
+      return json({ entries: yield* Ref.get(state.logs), size: terminalSize })
+    })
+  ),
+  HttpRouter.add(
+    "PATCH",
+    "/internal/logs/subscribe",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const state = yield* FakeState
+      const fields = Option.flatMap(yield* Effect.option(decodeJson(yield* Effect.orDie(request.text))), (body) =>
+        decodeObject(body)
+      )
+      const clientId = Option.flatMap(fields, (body) => Record.get(body, "clientId"))
+      const enabled = Option.flatMap(fields, (body) => Record.get(body, "enabled"))
+      // Python raises on a body that is not JSON or not an object, on a
+      // missing key, and on an id a set cannot hold (a list or a dict).
+      if (Option.isNone(clientId) || Option.isNone(enabled) || Predicate.isObjectOrArray(clientId.value)) {
+        return serverError
+      }
+      // Only a string names a socket: ComfyUI keeps any other id until it
+      // next writes its log, and then drops it.
+      if (Predicate.isString(clientId.value)) {
+        const id = clientId.value
+        const subscribe = Python.truthy(enabled.value)
+        yield* SubscriptionRef.update(state.logSubscribers, (ids) =>
+          subscribe
+            ? Array.contains(ids, id)
+              ? ids
+              : Array.append(ids, id)
+            : Array.filter(ids, (other) => other !== id)
+        )
+      }
+      return empty()
+    })
+  ),
   HttpRouter.add("GET", "/users", json({ storage: "server", migrated: true })),
   HttpRouter.add("GET", "/settings", json({ "Comfy.TutorialCompleted": true })),
   HttpRouter.add(
@@ -2151,6 +2383,26 @@ const Routes = Layer.mergeAll(
         onNone: () => empty(404),
         onSome: (files) => json(files)
       })
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/view_metadata/:folder",
+    Effect.gen(function* () {
+      const { folder = "" } = yield* HttpRouter.params
+      const filename = yield* queryParam("filename")
+      // ComfyUI answers an empty 404 for each reason it has no metadata: no
+      // file named, a file not named `.safetensors`, a folder or file it does
+      // not have, or a header without `__metadata__`.
+      if (Option.isNone(filename) || !String.endsWith(filename.value, ".safetensors")) {
+        return empty(404)
+      }
+      const named = Option.getOrElse(Record.get(legacyFolders, folder), () => folder)
+      const listed = Option.exists(Record.get(yield* models, named), (files) => Array.contains(files, filename.value))
+      const metadata = Option.flatMap(Record.get(yield* metadataByFolder, named), (files) =>
+        Record.get(files, filename.value)
+      )
+      return listed && Option.isSome(metadata) ? json(metadata.value) : empty(404)
     })
   ),
   HttpRouter.add("GET", "/embeddings", json(["easynegative"])),
@@ -2323,6 +2575,8 @@ const Routes = Layer.mergeAll(
       const request = yield* HttpServerRequest.HttpServerRequest
       const state = yield* FakeState
       const fake = yield* Fake
+      // ComfyUI logs the request before it reads the body.
+      yield* writeLog(state, gotPrompt)
       const text = yield* Effect.orDie(request.text)
       const posted = yield* Effect.orDie(decodeJson(text))
       const body = yield* Effect.orDie(Schema.decodeUnknownEffect(PromptBody)(posted))

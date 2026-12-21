@@ -22,6 +22,7 @@ import {
 import { RunFailed, RunInterrupted } from "../../src/ComfyError.ts"
 import { decodeFrame } from "../../src/ComfyEvents.ts"
 import { filesOf, imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
+import * as ImageInfo from "../../src/ImageInfo.ts"
 import * as Follow from "../../src/internal/follow.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { EditorWorkflow, NodeSpec, PngMetadata } from "../../src/workflow/index.ts"
@@ -529,6 +530,16 @@ for (const version of Recording.recorded) {
         const bytes = yield* recording.image(savedImage)
         const workflow = yield* PngMetadata.workflow(bytes)
         assert.deepStrictEqual(workflow, yield* successPrompt)
+      })
+    )
+
+    it.effect("the image ComfyUI saved has the size its EmptyImage made", () =>
+      Effect.gen(function* () {
+        const recording = yield* Recording.Recording
+        const size = Schema.Struct({ width: Schema.Int, height: Schema.Int })
+        const made = yield* decode(Schema.Struct({ "1": Schema.Struct({ inputs: size }) }), yield* successPrompt)
+        const info = yield* ImageInfo.fromBytes(yield* recording.image(savedImage))
+        assert.deepStrictEqual(info, { format: "png", ...made["1"].inputs, orientation: 1 })
       })
     )
 
