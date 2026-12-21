@@ -42,6 +42,14 @@ export * as ComfyHandlers from "./ComfyHandlers.ts"
 export * as ComfyHost from "./ComfyHost.ts"
 
 /**
+ * A ComfyUI that starts and stops: waits until it is ready, warms it up, and
+ * drains it.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyLifecycle from "./ComfyLifecycle.ts"
+
+/**
  * Checks workflows against a ComfyUI before they are queued.
  *
  * @since 0.0.4
@@ -88,6 +96,13 @@ export * as QueueState from "./QueueState.ts"
  * @since 0.0.0
  */
 export * as RpcGuards from "./RpcGuards.ts"
+
+/**
+ * A run's progress as server-sent events.
+ *
+ * @since 0.0.4
+ */
+export * as RunSse from "./RunSse.ts"
 
 /**
  * Uploads whose bytes come as a `Stream`.
