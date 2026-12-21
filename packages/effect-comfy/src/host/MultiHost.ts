@@ -2,7 +2,7 @@
  * Thin multi-backend HTTP/WebSocket RPC and media host layered over
  * `effect-comfy/pool`.
  *
- * Serves `MultiHostRpcs` (all 32 `ComfyRpcs` procedures via
+ * Serves `MultiHostRpcs` (every `ComfyRpcs` procedure via
  * `ComfyPool.PooledRpcs`, wrapped with `RpcGuards.RateLimit`,
  * `RpcGuards.BearerToken`, and `RpcGuards.HideDefects`) merged with
  * `ClusterRpcs.HostAllClusterRpcs` over `/rpc`, plus optional pinned

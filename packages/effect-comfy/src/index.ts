@@ -68,6 +68,13 @@ export * as ComfySchema from "./ComfySchema.ts"
 export * as ComfyUploads from "./ComfyUploads.ts"
 
 /**
+ * An image's format and size, read from its header.
+ *
+ * @since 0.0.4
+ */
+export * as ImageInfo from "./ImageInfo.ts"
+
+/**
  * @since 0.0.3
  */
 export * as PromptState from "./PromptState.ts"
@@ -81,3 +88,10 @@ export * as QueueState from "./QueueState.ts"
  * @since 0.0.0
  */
 export * as RpcGuards from "./RpcGuards.ts"
+
+/**
+ * Uploads whose bytes come as a `Stream`.
+ *
+ * @since 0.0.4
+ */
+export * as UploadStream from "./UploadStream.ts"

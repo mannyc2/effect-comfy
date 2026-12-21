@@ -117,6 +117,7 @@ ComfyUI's API (also served under `/api/...`):
 | `GET /system_stats`                              | `GetSystemStats`                                                               |                                                                             |
 | `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                                | big; MCP should get a summarised variant                                    |
 | `GET /models`, `/models/{folder}`, `/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                 |                                                                             |
+| `GET /view_metadata/{folder}?filename`           | `GetModelMetadata({ folder, filename })` → `ModelMetadata`                     | 404 → `ModelMetadataNotFound`, which the folder's listing tells apart       |
 | `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                 | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
 | `GET /prompt`                                    | `GetQueueRemaining`                                                            |                                                                             |
 | `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                        |                                                                             |
@@ -124,7 +125,8 @@ ComfyUI's API (also served under `/api/...`):
 | `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                   |                                                                             |
 | `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`        |                                                                             |
 | `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                            | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
-| `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side                                               |
+| `GET /view?filename&subfolder&type`              | `GetImageStream(ImageRef)` → stream of `Uint8Array`                            | chunks of at most 64 KiB; stopping the stream closes the request            |
+| `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side; `UploadStream` takes the bytes as a stream   |
 | `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                              |                                                                             |
 
 ### Streaming progress
@@ -502,13 +504,47 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 32 procedures (the table above, without `GetQueueRemaining`, plus
+- `src/ComfyRpcs.ts`: 34 procedures (the table above, without `GetQueueRemaining`, plus
   `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
   `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
   `GetImage` accepts an optional `channel` (`rgb` or `a`, which ComfyUI writes anew as a PNG).
+  `GetModelMetadata` reads a `.safetensors` file's `__metadata__` (`ComfySchema.ModelMetadata`, a
+  record of strings). ComfyUI answers 404 for every reason it has none, so on a 404 the handler lists
+  the folder (`/models/{folder}`, under the name ComfyUI's `map_legacy` gives `unet` and `clip`) to
+  fail with `ModelMetadataNotFound` saying which is missing: the folder, the file, or its metadata. A
+  pool asks its backends, eight at a time, up to the first that has the file, since each keeps models
+  of its own; when none does, it fails as a backend that could not answer did, or else with the
+  `ModelMetadataNotFound` that found the most.
+  `GetImageStream` is `GetImage` as the bytes arrive, for a file too large to hold whole: the handler
+  cuts what the transport gives into chunks of at most 64 KiB, so through a host each is one small
+  message, and the host reads from ComfyUI only a few chunks ahead of the caller (a WebSocket client
+  acknowledges each chunk; over HTTP the host holds a bounded buffer of them). Stopping the stream aborts the
+  request to ComfyUI. A pool pinned to a backend opens it there; under shared storage it routes the
+  read and hands it to the next backend when one fails before its first chunk; under local storage it
+  finds the backend holding the file as `GetImage` does, pulling each backend it asks up to its first
+  chunk, and closes the request of any other that answered with the file too. `comfy get-image` writes
+  the stream to `--out` as it arrives.
+- `src/UploadStream.ts`: uploads whose bytes come as a `Stream`. Effect RPC sends a payload as one
+  message, so no call through a host or pool can stream one. `UploadStream.direct` streams the file
+  to `POST /upload/image` over a `ComfyConnection` as `multipart/form-data` (written by
+  `internal/multipart.ts` as `fetch` encodes a form, so a name gets the escapes it would get there),
+  holding one chunk at a time; it needs a runtime that streams request bodies (Node, Bun, Deno; not a
+  browser, since Chrome streams them only over HTTP/2). `UploadStream.buffered` collects the stream
+  up to a `maxBytes` the caller picks and sends it with `UploadImage` through any `ComfyClient`,
+  failing with `UploadTooLarge` past it. ComfyUI refuses an upload over its `--max-upload-size`
+  (100 MiB by default) either way.
+- `src/ImageInfo.ts`: an image's format, width and height read from its header, with no decoder and
+  no dependency: PNG (`IHDR`), JPEG (the frame header, read as Pillow scans the markers), WebP
+  (`VP8 `, `VP8L` and the `VP8X` canvas) and GIF (the logical screen). The size is the one ComfyUI's
+  `LoadImage` gives after `ImageOps.exif_transpose`, so an EXIF orientation of 5 to 8 (from a JPEG's
+  first `Exif` segment, a PNG's `eXIf` before `IDAT`, or a `VP8X` file's flagged `EXIF` chunk)
+  swaps them. `fromBytes` reads a buffer; `fromStream` reads the start of a stream, such as
+  `GetImageStream`'s, drops what it skips as it comes, and stops the stream at the header's end.
+  Bytes it cannot read fail with `UnreadableImage`, whose `reason` is `unknown-format`,
+  `truncated` or `malformed`.
 - `src/ComfyError.ts`: the errors the procedures declare, and readers of a validation report
   (`validationIssues`, `missingInputFiles`, `missingNodeClasses`, `invalidChoices`,
   `formatValidationError`) and of a node's failure (`isOutOfMemory`). The report itself is
@@ -575,7 +611,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the backend that runs it, failing over when a copy fails and failing with `UploadNotCopied` when no
   backend is left. `test/pool/PoolAffinity.test.ts` and `test/pool/Replication.test.ts` test them over
   fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
-  classes of a clean ComfyUI 0.46.4.
+  classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
+  downloads over two fake backends, the file on one.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`,
@@ -637,8 +674,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   (`HttpEffect.toWebHandlerWith`), and a `WebSocketConstructor` that makes a pair of in-memory
   sockets (`internal/memorySocket.ts`), which deliver through the fiber's `Scheduler`, never inside
   `send`, as a real socket's events never fire inside the call that caused them. `layerWith` and
-  `layerClientWith` take `Options`: the `/object_info`, `/models`, `/system_stats` and
-  `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
+  `layerClientWith` take `Options`: the `/object_info`, `/models` (with `modelMetadata`, what
+  `/view_metadata` serves), `/system_stats` and `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
   `/view` serves), and `Default` leaves it to the class types in the workflow. As ComfyUI 0.46.4's

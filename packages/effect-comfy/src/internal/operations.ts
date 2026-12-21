@@ -103,6 +103,7 @@ export const makeProcedures = (
           })
         )
       ),
+    GetModelMetadata: (model) => files.modelMetadata(model),
     ListEmbeddings: () => getJson("/embeddings", Names),
     QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutates([ReactivityKeys.queue])),
     GetQueue: () => prompts.queue,
@@ -121,6 +122,7 @@ export const makeProcedures = (
       postJson("/history", { delete: promptIds }).pipe(mutates([ReactivityKeys.history])),
     ClearHistory: () => postJson("/history", { clear: true }).pipe(mutates([ReactivityKeys.history])),
     GetImage: (ref) => files.image(ref),
+    GetImageStream: (ref) => files.imageStream(ref),
     UploadImage: (uploading) => files.upload(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
     UploadMask: (uploading) => files.uploadMask(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
     Run: ({ workflow, ...queueing }) => notifyRun(prompts.run({ ...queueing, workflow: Effect.succeed(workflow) })),

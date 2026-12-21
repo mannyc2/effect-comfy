@@ -1007,6 +1007,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "SearchNodes",
           "ListModelFolders",
           "ListModels",
+          "GetModelMetadata",
           "ListEmbeddings",
           "GetQueue",
           "GetHistory",
@@ -1094,6 +1095,17 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       )(lines.at(-1))
       assert.strictEqual(maskRef.filename, "photo-mask.png")
       assert.strictEqual(maskRef.subfolder, "shots")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("get-image leaves --out as it was when ComfyUI has no such file", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "kept.png": FakeComfy.imageBytes })
+      const error = yield* comfy(["get-image", "missing.png", "--out", file("kept.png")]).pipe(Effect.flip)
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.include((yield* stderrLines).at(-1) ?? "", "404")
+      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(file("kept.png")), FakeComfy.imageBytes))
     }).pipe(Effect.scoped)
   )
 

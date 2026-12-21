@@ -25,6 +25,7 @@ import {
   JobSortBy,
   JobsPage,
   JobStatus,
+  ModelMetadata,
   NewPromptId,
   NodeSearchResult,
   PromptId,
@@ -40,6 +41,7 @@ import {
 } from "./ComfySchema.ts"
 import {
   ComfyRequestError,
+  ModelMetadataNotFound,
   PromptNotFound,
   PromptValidationError,
   RunFailed,
@@ -153,6 +155,30 @@ export const ListModels = Rpc.make("ListModels", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the model files in one folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /view_metadata/{folder}?filename=`: the `__metadata__` of a
+ * `.safetensors` model file's header. ComfyUI answers 404 for every reason it
+ * has none; `ModelMetadataNotFound` says which.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetModelMetadata = Rpc.make("GetModelMetadata", {
+  payload: {
+    folder: Schema.String.annotate({ description: "A folder from ListModelFolders, such as loras" }),
+    filename: Schema.String.annotate({
+      description: "A .safetensors file from ListModels for that folder, such as styles/ink.safetensors"
+    })
+  },
+  success: ModelMetadata,
+  error: Schema.Union([ModelMetadataNotFound, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Read the metadata a .safetensors model file carries in its header (__metadata__): its base model, training notes, tags and trigger words, as strings. Fails with ModelMetadataNotFound, saying whether the folder, the file or its metadata is missing."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -386,6 +412,15 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
   .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
   .annotate(Tool.Destructive, true)
 
+// What `GET /view` is asked for, the same whether it is read whole or as a stream.
+const viewing = {
+  ...ImageRef.fields,
+  channel: Schema.optional(ImageChannel).annotate({
+    description:
+      'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
+  })
+}
+
 /**
  * `GET /view`.
  *
@@ -393,17 +428,34 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
  * @category rpcs
  */
 export const GetImage = Rpc.make("GetImage", {
-  payload: {
-    ...ImageRef.fields,
-    channel: Schema.optional(ImageChannel).annotate({
-      description:
-        'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
-    })
-  },
+  payload: viewing,
   success: Schema.Uint8Array,
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Download an image (or other file) that ComfyUI stored.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /view`, as the bytes arrive, for a file too large to hold whole, such
+ * as a video. Each chunk holds at most 64 KiB, whatever the transport gave,
+ * so through a host each is one small message, and a host reads from ComfyUI
+ * only a few chunks ahead of the caller. Stopping the stream closes the
+ * request to ComfyUI. A failure before the first chunk is ComfyUI's answer, as
+ * `GetImage` gives it; one after it is a download cut short.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetImageStream = Rpc.make("GetImageStream", {
+  payload: viewing,
+  success: Schema.Uint8Array,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Download a file that ComfyUI stored as a stream of chunks of at most 64 KiB, for files too large to hold whole."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -775,6 +827,7 @@ export class ComfyRpcs extends RpcGroup.make(
   SearchNodes,
   ListModelFolders,
   ListModels,
+  GetModelMetadata,
   ListEmbeddings,
   QueuePrompt,
   GetQueue,
@@ -788,6 +841,7 @@ export class ComfyRpcs extends RpcGroup.make(
   DeleteHistory,
   ClearHistory,
   GetImage,
+  GetImageStream,
   UploadImage,
   UploadMask,
   Run,

@@ -11,14 +11,13 @@
  *   `RunInterrupted`, `PromptNotFound`, `InvalidAnswer`, non-transient 4xx)
  *   are `Ignored` so caller mistakes or malformed saved workflows never trip a
  *   healthy GPU's circuit.
- * - Guards streaming RPCs (`Run`, `RunTemplate`, `WatchPrompt`) by pulling
+ * - Guards streaming RPCs (`Run`, `RunTemplate`, `WatchPrompt`, `GetImageStream`) by pulling
  *   their initial handshake chunk inside `breaker.execute` on a forked child
  *   scope that closes immediately on error/empty or when the stream ends — so
  *   `CircuitOpen` fails fast before touching ComfyUI, `HalfOpen` probes close
  *   immediately on `Queued`, and `Prompts.CallerGone` is preserved.
  */
 import {
-  type Array,
   Cause,
   Duration,
   Effect,
@@ -215,13 +214,51 @@ export const executeWithCircuitStep = <A, E, R>(
   })
 }
 
+/** A stream pulled up to its first chunk, and how to let it go unread. */
+export interface OpenedStream<A, E> {
+  /** The stream from its first chunk; its end closes `close`'s scope. */
+  readonly stream: Stream.Stream<A, E>
+  /** Closes the request a stream that will not be read holds open. */
+  readonly close: Effect.Effect<void>
+}
+
+/**
+ * Pulls `stream` up to its first chunk, in a scope forked from `scope`, so
+ * whatever opened it (a request, a lease on a backend) lives as long as the
+ * rest is read. A stream that fails or ends before its first chunk closes
+ * that scope at once.
+ */
+export const openStream = <A, E, R>(
+  scope: Scope.Scope,
+  stream: Stream.Stream<A, E, R>
+): Effect.Effect<OpenedStream<A, E>, E, R> =>
+  Effect.flatMap(Scope.fork(scope), (innerScope) => {
+    const close = Scope.close(innerScope, Exit.void)
+    return Scope.provide(Stream.toPull(stream), innerScope).pipe(
+      Effect.flatMap((pull) =>
+        Pull.matchEffect(pull, {
+          onSuccess: (chunk) =>
+            Effect.succeed({
+              stream: Stream.concat(Stream.fromArray(chunk), Stream.fromPull(Effect.succeed(pull))).pipe(
+                Stream.ensuring(close)
+              ),
+              close
+            }),
+          onDone: () => Effect.as(close, { stream: Stream.empty, close }),
+          onFailure: (cause) => Effect.failCause(cause)
+        })
+      ),
+      Effect.onError(() => close)
+    )
+  })
+
 /**
  * Guards a streaming backend call with `breaker` (when present) using the real
  * domain error `E` for classification, returning a disjoint
  * `CircuitStepFailure<E>` envelope for `Stream.withExecutionPlan` failover.
  *
- * Forks a child scope for the inner stream so failed/empty attempts close
- * immediately without leaking onto the caller's outer scope.
+ * Opens the stream in a child scope (`openStream`), so failed/empty attempts
+ * close immediately without leaking onto the caller's outer scope.
  */
 export const guardStreamOpenStep = <A, E, R>(
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
@@ -234,45 +271,16 @@ export const guardStreamOpenStep = <A, E, R>(
       Stream.unwrap(
         Effect.gen(function* () {
           const scope = yield* Effect.scope
-          type Opened = Option.Option<{
-            readonly chunk: Array.NonEmptyReadonlyArray<A>
-            readonly pull: Pull.Pull<Array.NonEmptyReadonlyArray<A>, E>
-            readonly innerScope: Scope.Closeable
-          }>
-          const openStep: Effect.Effect<Opened, CircuitStepFailure<E>, R> = Effect.gen(function* () {
-            const innerScope = yield* Scope.fork(scope)
-            const opened = yield* Effect.gen(function* () {
-              const pull = yield* Scope.provide(Stream.toPull(stream), innerScope)
-              return yield* Pull.matchEffect(pull, {
-                onSuccess: (chunk) => Effect.succeedSome({ chunk, pull, innerScope }),
-                onDone: () => Effect.succeedNone,
-                onFailure: (cause) => Effect.failCause(cause)
-              })
-            }).pipe(
-              Effect.mapError((error) => domainStepFailure(error)),
-              Effect.onError(() => Scope.close(innerScope, Exit.void))
-            )
-            if (Option.isNone(opened)) {
-              yield* Scope.close(innerScope, Exit.void)
-            }
-            return opened
-          })
-
           const opened = yield* service
-            .execute(openStep, {
-              key,
-              classify: (exit) => classifyExit(exit, (failure) => failure.error)
-            })
+            .execute(
+              Effect.mapError(openStream(scope, stream), (error) => domainStepFailure(error)),
+              {
+                key,
+                classify: (exit) => classifyExit(exit, (failure) => failure.error)
+              }
+            )
             .pipe(Effect.catchTag("CircuitBreakerError", (error) => Effect.fail(circuitStepFailure<E>(error))))
-
-          if (Option.isNone(opened)) {
-            return Stream.empty
-          }
-          const { chunk, innerScope, pull } = opened.value
-          return Stream.concat(
-            Stream.fromArray(chunk),
-            Stream.fromPull(Effect.succeed(pull)).pipe(Stream.mapError((error) => domainStepFailure(error)))
-          ).pipe(Stream.ensuring(Scope.close(innerScope, Exit.void)))
+          return Stream.mapError(opened.stream, (error) => domainStepFailure(error))
         })
       )
   })

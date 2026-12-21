@@ -42,6 +42,8 @@ const roundTripBinary = Effect.gen(function* () {
   })
   const downloaded = yield* comfy("GetImage", uploaded)
   assert.isTrue(Bytes.Equivalence(downloaded, FakeComfy.imageBytes))
+  const streamed = yield* Stream.runCollect(comfy("GetImageStream", uploaded))
+  assert.isTrue(Bytes.Equivalence(Bytes.concat(streamed), FakeComfy.imageBytes))
   const stats = yield* comfy("GetSystemStats", undefined)
   assert.strictEqual(stats.system.os, "posix")
 })

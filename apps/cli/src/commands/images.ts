@@ -2,7 +2,7 @@
  * `comfy get-image` and `comfy upload-image`: binary file transfer commands
  * that read and write local files rather than passing raw bytes as JSON.
  */
-import { Console, Effect, FileSystem, Option, Path, type PlatformError, Schema } from "effect"
+import { Console, Effect, FileSystem, Option, Path, type PlatformError, Schema, Sink, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
@@ -13,7 +13,10 @@ const ImageRefJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.ImageR
 
 /**
  * `comfy get-image <filename> --out <file> [--subfolder ...] [--type output|input|temp] [--channel rgb|a]`:
- * downloads a file from ComfyUI and writes it to `--out`.
+ * downloads a file from ComfyUI and writes it to `--out` as it arrives, so a
+ * video is never held in memory whole. `--out` is opened only once ComfyUI
+ * answered with the first bytes, so a missing file leaves it as it was; a
+ * download that breaks off removes what it wrote.
  */
 export const getImage: Subcommand<
   "get-image",
@@ -41,17 +44,24 @@ export const getImage: Subcommand<
     const comfy = yield* ComfyClient.ComfyClient
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
-    const bytes = yield* comfy("GetImage", {
+    const download = comfy("GetImageStream", {
       filename,
       subfolder,
       type,
       channel: Option.getOrUndefined(channel)
-    }).pipe(Effect.catchTag("ComfyRequestError", (error) => printDeclared(error, "GetImage")))
-    const dir = path.dirname(out)
-    if (dir !== "" && dir !== ".") {
-      yield* fs.makeDirectory(dir, { recursive: true })
-    }
-    yield* fs.writeFile(out, bytes)
+    }).pipe(Stream.catchTag("ComfyRequestError", (error) => Stream.fromEffect(printDeclared(error, "GetImageStream"))))
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const [first, rest] = yield* Stream.peel(download, Sink.take(1))
+        const dir = path.dirname(out)
+        if (dir !== "" && dir !== ".") {
+          yield* fs.makeDirectory(dir, { recursive: true })
+        }
+        yield* Stream.run(Stream.concat(Stream.fromIterable(first), rest), fs.sink(out)).pipe(
+          Effect.onError(() => Effect.ignore(fs.remove(out)))
+        )
+      })
+    )
     yield* Console.log(out)
   })
 ).pipe(Command.withDescription("Download an image or file stored on ComfyUI to a local path."))
