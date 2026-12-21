@@ -11,6 +11,8 @@ The list should only shrink.
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
 - `packages/effect-comfy/src/internal/remoteClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: every procedure declares the target error channel; the rest of the result is the underlying client's own
+- `packages/effect-comfy/src/testing/Cassette.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the procedure's own error schema decodes it, and a procedure's errors are among the group's
+- `packages/effect-comfy/src/testing/Cassette.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: each call answers with what the wrapped client gave, or with what its procedure's schemas decode
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: not one of the upscale methods
