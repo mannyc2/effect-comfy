@@ -368,6 +368,17 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `UploadNotCopied`).
   - `ComfyPool` exposes `PooledRpcs`, `layerHandlers`, in-process `PoolClient` (`layerClient`), and
     location-transparent in-process `ComfyClient` (`layerComfyClient` / `toComfyClient`) with no HTTP/WS hop.
+  - `PoolLifecycle` adds a backend that comes and goes (an autoscaled or rented GPU) once its ComfyUI is
+    ready and warm, and removes it once it is idle, through the pool's own checks rather than new ones.
+    `join` registers it draining (`DynamicComfyBackends.register` with `draining: true`, so its record
+    is draining from the start and no write reaches it before it is ready), waits until
+    `refreshCapabilities` (outside the circuit breaker) answers with the node classes asked for, which
+    also fills the cache `layerCapabilityFilter` reads, then resets its circuit and probes it, so it enters
+    rotation `Healthy` rather than `Unhealthy` from the probes that failed while it booted. Its warm-up
+    runs on the backend's own connection, not through the router, and loads the models the workflows use,
+    which `eagerConnect` (a WebSocket opened early) does not. A backend not ready in time, or whose warm-up
+    fails, is deregistered. `leave` drains the backend, waits until no pooled call holds it (`inFlight`)
+    and its queue is empty, then deregisters it; a wait that runs out leaves it draining.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
     `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of
@@ -622,6 +633,28 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   ComfyUI answered `GET /system_stats` (checked at most every five seconds, one check at a time)
   and its WebSocket has not given up since it last connected; a socket that gave up is reopened
   when ComfyUI answers, and the host is ready again once it connects. `/healthz` runs no check.
+- `src/RunSse.ts`: a run's progress as server-sent events, for an app server on `effect/http` that
+  starts a run for a browser. `fromEvents` turns a `Run`, `RunTemplate` or `WatchPrompt` stream into a
+  `text/event-stream` response, one event per `RunEvent`, named by its tag; `fromStates` sends
+  `PromptState` snapshots as `state` events. Each event's data is the value its schema encodes, a
+  failure is a last `error` event encoded with `RunSse.RunError`, and Effect's `Sse.encoder` writes the
+  frames. A `: keepalive` comment goes out every 15 seconds (`keepAlive`), and `x-accel-buffering: no`
+  asks nginx not to buffer. The stream runs in the request's fiber with the handler's context (its
+  services and span), so a client that goes away, which makes `NodeHttpServer` interrupt that fiber,
+  stops the run: its prompt is taken off the queue or interrupted. As a `ComfyHost` does, the events
+  carry no ComfyUI error body and no Python traceback. `test/RunSse.test.ts` serves it on Node's server
+  over `FakeComfy` and reads it with the HTTP client.
+- `src/ComfyLifecycle.ts`: a ComfyUI that starts and stops with its machine. `waitUntilReady` asks for
+  `GET /object_info` at once, then every `interval`, until ComfyUI answers with the node classes given,
+  for at most `timeout` (then `NotReady`, with the last check's error or the classes the answer
+  lacked). ComfyUI 0.46.4's `main.py` loads every node, custom nodes included, before it listens, so a
+  ComfyUI that answers has its nodes, and a class missing from the answer is a custom node that failed
+  to import. `warmup` runs small workflows to their end, since ComfyUI loads a model only when a node
+  that uses it runs. `drainWhenIdle` waits, bounded (`NotIdle`), until nothing runs or waits in the
+  queue; ComfyUI cannot refuse prompts, so `layer` (ready and warm as it is built, drained as it is
+  released) relies on the layers built on it, which stop first. `ComfyHost`'s `/readyz` says whether
+  ComfyUI answers now, for a load balancer; `waitUntilReady` waits, once, before the work starts. The
+  waits are `src/internal/lifecycle.ts`, which `PoolLifecycle` shares.
 - `src/ComfyUploads.ts`: uploads named by the SHA-256 of their bytes, sent once while a bounded cache
   keeps them, dropped when the `ComfyConnection` connects again, and `retryStale`, which runs an
   effect once more when ComfyUI lost a file it uploaded (see "Uploads named by their content").
@@ -662,7 +695,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
   classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
   downloads over two fake backends, the file on one, and `test/pool/ServerInfo.test.ts` the
-  features, node replacements and log of two.
+  features, node replacements and log of two. `PoolLifecycle` joins a backend once it is ready
+  and warm and has it leave once idle; `test/pool/PoolLifecycle.test.ts` tests it over two fake
+  backends, one refusing connections while it boots.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check] [--classes <names>] [--from-workflows <file>] [--module <name>]` (only the classes named or the workflows use), `comfy convert <workflow> [--out <file>]`,
