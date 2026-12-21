@@ -2,13 +2,27 @@
  * ComfyUI's HTTP shapes, and how they become the contract's values. Pure:
  * `ComfyHandlers` does the requests, this module reads their bodies.
  */
-import { Array, DateTime, Effect, Equivalence, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
+import {
+  Array,
+  DateTime,
+  Effect,
+  Equivalence,
+  Option,
+  Order,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  SchemaGetter,
+  String
+} from "effect"
 import {
   type ExtraInfo,
   GalleryEntry,
   type GalleryName,
   HistoryEntry,
   ImageRef,
+  InputMapping,
   type JobDetail,
   type JobEntry,
   type JobError,
@@ -17,6 +31,8 @@ import {
   type NodeError,
   type NodeErrors,
   NodeOutput,
+  type NodeReplacement,
+  type NodeReplacements,
   type NodeSearchResult,
   type NodeSummary,
   PromptId,
@@ -622,3 +638,92 @@ export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): 
   module === undefined
     ? `/templates/${pathPart(name)}.json`
     : `/api/workflow_templates/${pathPart(module)}/${pathPart(name)}.json`
+
+// -----------------------------------------------------------------------------
+// Feature flags
+// -----------------------------------------------------------------------------
+
+// A flag `ServerFeatures` reads with a type: one sent with a value of another
+// type is left out, rather than failing every flag with it.
+const flagOf = <S extends Schema.Top>(schema: S) => {
+  const isFlag = Schema.is(schema)
+  return Schema.optional(Schema.Unknown).pipe(
+    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
+      decode: SchemaGetter.transformOptional((value) => Option.filter(value, (flag) => isFlag(flag))),
+      encode: SchemaGetter.passthroughSubtype()
+    })
+  )
+}
+
+/** What `GET /features` sends, as `ServerFeatures`. */
+export const RawServerFeatures = Schema.StructWithRest(
+  Schema.Struct({
+    supports_preview_metadata: flagOf(Schema.Boolean),
+    max_upload_size: flagOf(Schema.Finite),
+    node_replacements: flagOf(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+// -----------------------------------------------------------------------------
+// Node replacements
+// -----------------------------------------------------------------------------
+
+/** What `GET /node_replacements` sends: lists of ComfyUI's `NodeReplace.as_dict()`, by the class each replaces. */
+export const RawNodeReplacements = Schema.Record(Schema.String, Schema.Unknown)
+
+// Custom nodes register replacements too, writing their mappings by hand,
+// so each replacement and each mapping is read on its own, and one that
+// cannot be read is left out.
+const decodeReplacement = Schema.decodeUnknownOption(
+  Schema.Struct({
+    new_node_id: Schema.String,
+    old_widget_ids: Schema.optional(Schema.Unknown),
+    input_mapping: Schema.optional(Schema.Unknown),
+    output_mapping: Schema.optional(Schema.Unknown)
+  })
+)
+const decodeInputMap = Schema.decodeUnknownOption(
+  Schema.Struct({
+    new_id: Schema.String,
+    old_id: Schema.optional(Schema.Unknown),
+    set_value: Schema.optional(Schema.Unknown)
+  })
+)
+const decodeOutputMap = Schema.decodeUnknownOption(Schema.Struct({ old_idx: Schema.Int, new_idx: Schema.Int }))
+
+const listOf = (value: unknown): ReadonlyArray<unknown> => Option.getOrElse(decodeList(value), () => [])
+
+// As ComfyUI applies a mapping: a `set_value` key, whatever its value (`null`
+// too), sets the input; otherwise `old_id` names the old input to take. One
+// with neither changes nothing, so it is left out.
+const toInputMapping = (raw: unknown): Option.Option<InputMapping> =>
+  Option.flatMap(decodeInputMap(raw), (map) => {
+    if (map.set_value !== undefined) {
+      return Option.some(InputMapping.cases.SetValue.make({ input: map.new_id, value: map.set_value }))
+    }
+    return Predicate.isString(map.old_id)
+      ? Option.some(InputMapping.cases.FromOld.make({ input: map.new_id, oldInput: map.old_id }))
+      : Option.none()
+  })
+
+const toNodeReplacement = (raw: unknown): Option.Option<NodeReplacement> =>
+  Option.map(decodeReplacement(raw), (replacement) => ({
+    newClass: replacement.new_node_id,
+    // The names stand for positions, so a list with one that is not a name
+    // names none.
+    oldWidgets: Option.getOrElse(decodeTexts(replacement.old_widget_ids), () => []),
+    inputs: Array.getSomes(Array.map(listOf(replacement.input_mapping), (map) => toInputMapping(map))),
+    outputs: Array.getSomes(
+      Array.map(listOf(replacement.output_mapping), (map) =>
+        Option.map(decodeOutputMap(map), (output) => ({ oldIndex: output.old_idx, newIndex: output.new_idx }))
+      )
+    )
+  }))
+
+/** The replacements ComfyUI lists, each class with at least one. */
+export const toNodeReplacements = (raw: typeof RawNodeReplacements.Type): NodeReplacements =>
+  Record.filter(
+    Record.map(raw, (list) => Array.getSomes(Array.map(listOf(list), (item) => toNodeReplacement(item)))),
+    (replacements) => replacements.length > 0
+  )

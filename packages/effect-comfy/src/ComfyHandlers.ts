@@ -1,7 +1,7 @@
 /**
  * Implements `ComfyRpcs` against a ComfyUI server: REST for the one-shot
- * procedures, the WebSocket for `Run`, `WatchPrompt`, `QueueStatus` and
- * `Events`.
+ * procedures, the WebSocket for `Run`, `WatchPrompt`, `QueueStatus`,
+ * `Events` and `SubscribeLogs`.
  *
  * The layer needs a `ComfyConnection`. Provide it to `RpcServer` to host the
  * operations; `ComfyClient.layerFromConnection` uses it to call them
@@ -40,6 +40,7 @@ import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { RunEvent, type TemplateSource } from "./ComfySchema.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
+import * as Logs from "./internal/logs.ts"
 import { type BackendProcedures, makeProcedures } from "./internal/operations.ts"
 import * as Prompts from "./internal/prompts.ts"
 import * as Templates from "./internal/templates.ts"
@@ -97,6 +98,15 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
     call({}, procedures.GetSystemStats(payload), (stats) => ({
       "comfy.version": stats.system.comfyui_version,
       "comfy.device_count": stats.devices.length
+    })),
+  GetFeatures: (payload) =>
+    call({}, procedures.GetFeatures(payload), (features) => ({
+      "comfy.feature_count": Record.size(features),
+      "comfy.max_upload_size": features.max_upload_size
+    })),
+  GetNodeReplacements: (payload) =>
+    call({}, procedures.GetNodeReplacements(payload), (replacements) => ({
+      "comfy.replaced_class_count": Record.size(replacements)
     })),
   GetObjectInfo: (payload) =>
     call({ "comfy.node_class": payload.nodeClass }, procedures.GetObjectInfo(payload), (info) => ({
@@ -186,6 +196,9 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
     ),
   Events: (payload) =>
     Stream.unwrap(Effect.as(annotate({ "comfy.previews": payload.previews }), procedures.Events(payload))),
+  // Not the log's text, which can hold prompts and file paths.
+  SubscribeLogs: (payload) =>
+    Stream.unwrap(Effect.as(annotate({ "comfy.backlog": payload.backlog }), procedures.SubscribeLogs(payload))),
   DescribeTemplate: (payload) =>
     call(
       { "comfy.template_source": kindOf(payload.source), "comfy.uploading_count": payload.uploading?.length },
@@ -222,15 +235,16 @@ const handlers = ComfyRpcs.toLayer(
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const templates = yield* Templates.Templates
+    const logs = yield* Logs.Logs
     const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
 
-    return ComfyRpcs.of(annotated(makeProcedures({ connection, http, prompts, files, templates }, reactivity)))
+    return ComfyRpcs.of(annotated(makeProcedures({ connection, http, prompts, files, templates, logs }, reactivity)))
   })
 )
 
 // The services the handlers are written with, all over one connection.
 const services = Templates.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer)),
+  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Logs.layer)),
   Layer.provideMerge(ComfyHttp.layer)
 )
 

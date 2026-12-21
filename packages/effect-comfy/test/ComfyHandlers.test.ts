@@ -3,7 +3,7 @@
  * fake ComfyUI: ids and counts, and nothing of the user's data.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Formatter, Option, Predicate, Stream, String, Tracer } from "effect"
+import { Array, Effect, Formatter, Option, Predicate, Record, Stream, String, Tracer } from "effect"
 import { ComfyClient, ComfySchema } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 
@@ -130,6 +130,24 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
         Array.filter(spans, (span) => span.name === "GetWorkflow" && span.kind === "server"),
         2
       )
+    })
+  )
+
+  fake.effect("counts the server's feature flags and replaced classes", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const comfy = yield* ComfyClient.ComfyClient
+      const traced = <A, E>(effect: Effect.Effect<A, E>) => Effect.withTracer(effect, tracer)
+
+      const features = yield* traced(comfy("GetFeatures", undefined))
+      const replacements = yield* traced(comfy("GetNodeReplacements", undefined))
+
+      assert.strictEqual(served(spans, "GetFeatures").attributes.get("comfy.feature_count"), Record.size(features))
+      assert.strictEqual(
+        served(spans, "GetNodeReplacements").attributes.get("comfy.replaced_class_count"),
+        Record.size(replacements)
+      )
+      assert.isAbove(Record.size(replacements), 0)
     })
   )
 })

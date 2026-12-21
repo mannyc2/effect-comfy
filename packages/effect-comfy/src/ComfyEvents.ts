@@ -17,10 +17,16 @@
  * `Connected` is not ComfyUI's: the connection emits it each time the socket
  * (re)connects, since events sent while it was down are lost.
  *
+ * `Logs` carries what ComfyUI wrote to its console since it last sent one,
+ * and reaches only a socket whose client id subscribed to its log
+ * (`PATCH /internal/logs/subscribe`, as `SubscribeLogs` does). The log can
+ * hold prompts and file paths, so the `Events` procedure leaves it out.
+ *
  * @since 0.0.0
  */
 import { Option, Predicate, Record, Schema, SchemaGetter } from "effect"
-import { NodeExecutionState, NodeOutput, NodeProgress, PromptId } from "./ComfySchema.ts"
+import { LogEntry, NodeExecutionState, NodeOutput, NodeProgress, PromptId } from "./ComfySchema.ts"
+import { RawLogEntries } from "./internal/logEntries.ts"
 import { NullAsMissing } from "./internal/nullAsMissing.ts"
 
 // The node that raised, as ComfyUI reports it.
@@ -61,7 +67,8 @@ export const ServerEvent = Schema.TaggedUnion({
   ExecutionSuccess: { promptId: PromptId },
   ExecutionError: { ...raised, exceptionType: Schema.String },
   ExecutionBlocked: raised,
-  ExecutionInterrupted: { promptId: PromptId, nodeId: Schema.optional(Schema.String) }
+  ExecutionInterrupted: { promptId: PromptId, nodeId: Schema.optional(Schema.String) },
+  Logs: { entries: Schema.Array(LogEntry) }
 })
 
 /**
@@ -200,7 +207,8 @@ const TextFrame = Schema.fromJsonString(
       "execution_interrupted",
       Schema.Struct({ prompt_id: PromptId, node_id: NullAsMissing(Schema.String) }),
       (data) => ServerEvent.cases.ExecutionInterrupted.make({ promptId: data.prompt_id, nodeId: data.node_id })
-    )
+    ),
+    message("logs", RawLogEntries, (data) => ServerEvent.cases.Logs.make({ entries: data.entries }))
   ])
 )
 
