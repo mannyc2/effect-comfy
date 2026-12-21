@@ -10,12 +10,13 @@ import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import { type ComfyRpcs, ReactivityKeys } from "../ComfyRpcs.ts"
-import { RunEvent, SystemStats } from "../ComfySchema.ts"
+import { type NodeReplacements, RunEvent, SystemStats } from "../ComfySchema.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ObjectInfo } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
 import type * as Files from "./files.ts"
 import * as ComfyHttp from "./http.ts"
+import type * as Logs from "./logs.ts"
 import type * as Prompts from "./prompts.ts"
 import type * as Templates from "./templates.ts"
 import * as Wire from "./wire.ts"
@@ -47,6 +48,7 @@ export interface BackendServices {
   readonly prompts: Prompts.Prompts["Service"]
   readonly files: Files.Files["Service"]
   readonly templates: Templates.Templates["Service"]
+  readonly logs: Logs.Logs["Service"]
 }
 
 /** Builds optional `Reactivity` invalidation helpers shared across single- and multi-host handlers. */
@@ -76,7 +78,7 @@ export const makeProcedures = (
   services: BackendServices,
   reactivity: Option.Option<Reactivity.Reactivity> = Option.none()
 ): BackendProcedures => {
-  const { connection, files, http, prompts, templates } = services
+  const { connection, files, http, logs, prompts, templates } = services
   const { getJson, postJson } = http
   const { invalidate, mutates } = makeReactivity(reactivity)
 
@@ -90,10 +92,21 @@ export const makeProcedures = (
 
   return {
     GetSystemStats: () => getJson("/system_stats", SystemStats),
+    GetFeatures: () => getJson("/features", Wire.RawServerFeatures),
     GetObjectInfo: ({ nodeClass }) =>
       getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
     SearchNodes: (options) =>
       Effect.map(getJson("/object_info", ObjectInfo), (info) => Wire.searchNodes(info, options)),
+    GetNodeReplacements: () =>
+      getJson("/node_replacements", Wire.RawNodeReplacements).pipe(
+        Effect.map((raw) => Wire.toNodeReplacements(raw)),
+        // A server older than node replacements has no such route, and
+        // replaces no class in the prompts it is sent.
+        Effect.catchIf(
+          (error) => ComfyHttp.isNotFound(error),
+          () => Effect.succeed<NodeReplacements>({})
+        )
+      ),
     ListModelFolders: () => getJson("/models", Names),
     ListModels: ({ folder }) =>
       getJson(`/models/${ComfyHttp.pathPart(folder)}`, Names).pipe(
@@ -128,13 +141,18 @@ export const makeProcedures = (
     Run: ({ workflow, ...queueing }) => notifyRun(prompts.run({ ...queueing, workflow: Effect.succeed(workflow) })),
     WatchPrompt: (watching) => prompts.watch(watching),
     QueueStatus: () => prompts.queueStatus,
+    // ComfyUI's log reaches the connection while a `SubscribeLogs` runs on
+    // it, and is left out here: a host guards `SubscribeLogs` more closely.
     Events: ({ previews }) =>
       Stream.unwrap(
-        Effect.map(connection.events, (subscription) => {
-          const events = Stream.fromSubscription(subscription)
-          return previews === true ? events : Stream.filter(events, (event) => !ServerEvent.guards.Preview(event))
-        })
+        Effect.map(connection.events, (subscription) =>
+          Stream.filter(
+            Stream.fromSubscription(subscription),
+            (event) => !ServerEvent.guards.Logs(event) && (previews === true || !ServerEvent.guards.Preview(event))
+          )
+        )
       ),
+    SubscribeLogs: ({ backlog }) => logs.follow({ backlog }),
     DescribeTemplate: ({ settings, source, uploading }) =>
       Effect.map(templates.load(source, settings, { uploading }), (template) => Template.describe(template)),
     RunTemplate: (input) => notifyRun(templates.run(input)),

@@ -1003,8 +1003,10 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         Option.map(tools, (all) => Array.map(all, (tool) => tool.name)),
         Option.some([
           "GetSystemStats",
+          "GetFeatures",
           "GetObjectInfo",
           "SearchNodes",
+          "GetNodeReplacements",
           "ListModelFolders",
           "ListModels",
           "GetModelMetadata",

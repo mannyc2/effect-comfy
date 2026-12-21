@@ -1,7 +1,7 @@
 /**
  * Implements `ComfyRpcs` against a ComfyUI server: REST for the one-shot
- * procedures, the WebSocket for `Run`, `WatchPrompt`, `QueueStatus` and
- * `Events`.
+ * procedures, the WebSocket for `Run`, `WatchPrompt`, `QueueStatus`,
+ * `Events` and `SubscribeLogs`.
  *
  * The layer needs a `ComfyConnection`. Provide it to `RpcServer` to host the
  * operations; `ComfyClient.layerFromConnection` uses it to call them
@@ -29,6 +29,7 @@ import { ComfyConnection } from "./ComfyConnection.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
+import * as Logs from "./internal/logs.ts"
 import { makeProcedures } from "./internal/operations.ts"
 import * as Prompts from "./internal/prompts.ts"
 import * as Templates from "./internal/templates.ts"
@@ -40,15 +41,16 @@ const handlers = ComfyRpcs.toLayer(
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
     const templates = yield* Templates.Templates
+    const logs = yield* Logs.Logs
     const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
 
-    return ComfyRpcs.of(makeProcedures({ connection, http, prompts, files, templates }, reactivity))
+    return ComfyRpcs.of(makeProcedures({ connection, http, prompts, files, templates, logs }, reactivity))
   })
 )
 
 // The services the handlers are written with, all over one connection.
 const services = Templates.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer)),
+  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Logs.layer)),
   Layer.provideMerge(ComfyHttp.layer)
 )
 

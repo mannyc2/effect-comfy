@@ -109,8 +109,10 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
  */
 export const commands = [
   "GetSystemStats",
+  "GetFeatures",
   "GetObjectInfo",
   "SearchNodes",
+  "GetNodeReplacements",
   "ListModelFolders",
   "ListModels",
   "GetModelMetadata",
@@ -129,6 +131,7 @@ export const commands = [
   "WatchPrompt",
   "QueueStatus",
   "Events",
+  "SubscribeLogs",
   "ListWorkflows",
   "GetWorkflow",
   "SaveWorkflow",
@@ -138,8 +141,8 @@ export const commands = [
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
- * The procedures an MCP client sees. `QueueStatus` and `Events` never end, so
- * they are not tools. `GetImage` returns an MCP image content block, and
+ * The procedures an MCP client sees. `QueueStatus`, `Events` and
+ * `SubscribeLogs` never end, so they are not tools. `GetImage` returns an MCP image content block, and
  * `UploadImage` and `UploadMask` take base64-encoded image bytes;
  * `GetImageStream` is not one, since a tool's answer is read whole.
  *
@@ -148,8 +151,10 @@ export const commands = [
  */
 export const tools = [
   "GetSystemStats",
+  "GetFeatures",
   "GetObjectInfo",
   "SearchNodes",
+  "GetNodeReplacements",
   "ListModelFolders",
   "ListModels",
   "GetModelMetadata",

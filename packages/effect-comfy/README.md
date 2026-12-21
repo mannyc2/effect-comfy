@@ -100,6 +100,17 @@ file says of itself in its header (its base model, training tags, trigger words)
 none to give, it fails with `ModelMetadataNotFound`, whose `missing` says what is not there: the
 folder, the file, or its metadata.
 
+`GetFeatures` reads the server's feature flags (its upload limit, whether it sends preview
+metadata), every flag a custom node adds included. `GetNodeReplacements` lists, for each node class
+ComfyUI has replaced, the class it loads in its place and how the old node's widgets, inputs and
+outputs map onto it; a ComfyUI too old to have the list gives `{}`. `SubscribeLogs` follows the
+server's console log as ComfyUI writes it, from the lines it still holds when `backlog` is true, and
+unsubscribes when the stream ends:
+
+```ts
+comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Console.log(entry.time, entry.text)))
+```
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:

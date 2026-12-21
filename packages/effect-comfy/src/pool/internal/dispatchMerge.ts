@@ -2,11 +2,13 @@
  * Pure merging, ordering, deduplication, and routing-request helpers used by
  * `dispatch.ts` and `effect-comfy/host`'s `clusterHandlers.ts`.
  */
-import { Array, HashMap, HashSet, Option, Order, Predicate, String } from "effect"
+import { Array, HashMap, HashSet, Option, Order, Predicate, Record, String } from "effect"
 import {
   GalleryEntry,
   type JobEntry,
   type JobSortBy,
+  type NodeReplacement,
+  type NodeReplacements,
   type NodeSummary,
   type PromptId,
   type Queue,
@@ -164,3 +166,16 @@ export const routingRequestOf = (
     ...(Array.isReadonlyArrayNonEmpty(ctx.tags) ? { requiredTags: ctx.tags } : {})
   }
 }
+
+/**
+ * The node replacements of several backends as one answer: every old class any
+ * of them replaces, with each new class once, in the order the pool lists
+ * the backends. ComfyUI's own registry keeps the first replacement registered for
+ * an old and new class, and applies the first one listed.
+ */
+export const mergeNodeReplacements = (perBackend: ReadonlyArray<NodeReplacements>): NodeReplacements =>
+  Array.reduce(perBackend, Record.empty<string, ReadonlyArray<NodeReplacement>>(), (merged, replacements) =>
+    Record.union(merged, replacements, (kept, more) =>
+      dedupeByKey(Array.appendAll(kept, more), (replacement) => replacement.newClass)
+    )
+  )

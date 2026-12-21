@@ -12,6 +12,7 @@ import {
   Layer,
   MutableRef,
   Option,
+  Record,
   Redacted,
   Ref,
   Schema,
@@ -33,7 +34,7 @@ import { CircuitBreaker } from "effect/persistence"
 import { RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema } from "../../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyHost, ComfySchema, RpcGuards } from "../../src/index.ts"
 import { ClusterClient, MultiHost } from "../../src/host/index.ts"
 import { ComfyBackends, ComfyRouter, PoolError, PoolHooks, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
@@ -124,6 +125,10 @@ const makeCuttableClient = (url: string) =>
       })
     }
   })
+
+// The first write of ComfyUI's log, from the writes it holds.
+const logsOf = (client: ClusterClient.ClusterClient["Service"]) =>
+  Stream.runCollect(Stream.take(client("SubscribeLogs", { backlog: true }), 1))
 
 const promptPostsOf = (fake: FakeComfy.Fake["Service"]) =>
   Effect.map(Ref.get(fake.posts), (posts) => Array.filter(posts, (post) => post.path === "/prompt"))
@@ -650,6 +655,67 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         comfy("UploadImage", { image, filename: "admin-large.png" })
       ).pipe(Effect.provide(client))
       assert.strictEqual(uploaded.filename, "admin-large.png")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serves ComfyUI's log only to the cluster adminToken, on /rpc and the pinned routes", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const b1 = yield* makeFakeBackend
+      const adminToken = Redacted.make("admin-secret")
+      const host = yield* startMultiHost(
+        {
+          "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
+          "gpu-1": { connection: { baseUrl: b1.connection.baseUrl } }
+        },
+        { cluster: { adminToken } }
+      )
+      yield* b1.fake.log("held\n")
+      const user = yield* makeClusterClient(host.rpcUrl)
+      const userPinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"))
+      for (const refused of [
+        yield* Effect.flip(logsOf(user).pipe(PoolRouting.withBackend("gpu-1"))),
+        yield* Effect.flip(logsOf(userPinned))
+      ]) {
+        assert.instanceOf(refused, RpcGuards.Unauthorized)
+      }
+      // The user's token still reads the rest, the new reads among it.
+      assert.deepStrictEqual(
+        yield* user("GetFeatures", undefined).pipe(PoolRouting.withBackend("gpu-1")),
+        FakeComfy.serverFeatures
+      )
+      assert.deepStrictEqual(
+        Record.keys(yield* user("GetNodeReplacements", undefined)),
+        Record.keys(FakeComfy.nodeReplacements)
+      )
+      const admin = yield* makeClusterClient(host.rpcUrl, { token: adminToken })
+      const adminPinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"), { token: adminToken })
+      for (const logs of [yield* logsOf(admin).pipe(PoolRouting.withBackend("gpu-1")), yield* logsOf(adminPinned)]) {
+        assert.deepStrictEqual(
+          Array.map(logs, (entry) => entry.text),
+          ["held\n"]
+        )
+      }
+      // A pool of several asks which backend's log to follow.
+      const unpinned = yield* Effect.flip(logsOf(admin))
+      assert.isTrue(Schema.is(PoolError.BackendRequired)(unpinned) && unpinned.procedure === "SubscribeLogs")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serves ComfyUI's log to the host's token when it has no adminToken, with the cluster or without", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      yield* b0.fake.log("held\n")
+      for (const cluster of [true, false]) {
+        const host = yield* startMultiHost({ "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } }, { cluster })
+        const comfy = yield* makeComfyClient(host.rpcUrl)
+        const logs = yield* Stream.runCollect(Stream.take(comfy("SubscribeLogs", { backlog: true }), 1))
+        assert.deepStrictEqual(
+          Array.map(logs, (entry) => entry.text),
+          ["held\n"],
+          `cluster: ${cluster}`
+        )
+      }
     }).pipe(Effect.scoped)
   )
 

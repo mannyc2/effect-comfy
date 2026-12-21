@@ -115,6 +115,8 @@ ComfyUI's API (also served under `/api/...`):
 | ComfyUI                                          | Procedure                                                                      | Notes                                                                       |
 | ------------------------------------------------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
 | `GET /system_stats`                              | `GetSystemStats`                                                               |                                                                             |
+| `GET /features`                                  | `GetFeatures` → `ServerFeatures`                                               | every flag, those it does not type as they come                             |
+| `GET /node_replacements`                         | `GetNodeReplacements` → `NodeReplacements`                                     | 404 (an older ComfyUI) → `{}`; unreadable entries left out                  |
 | `GET /object_info`, `/object_info/{class}`       | `GetObjectInfo({ nodeClass? })`                                                | big; MCP should get a summarised variant                                    |
 | `GET /models`, `/models/{folder}`, `/embeddings` | `ListModelFolders`, `ListModels({ folder })`, `ListEmbeddings`                 |                                                                             |
 | `GET /view_metadata/{folder}?filename`           | `GetModelMetadata({ folder, filename })` → `ModelMetadata`                     | 404 → `ModelMetadataNotFound`, which the folder's listing tells apart       |
@@ -128,6 +130,7 @@ ComfyUI's API (also served under `/api/...`):
 | `GET /view?filename&subfolder&type`              | `GetImageStream(ImageRef)` → stream of `Uint8Array`                            | chunks of at most 64 KiB; stopping the stream closes the request            |
 | `POST /upload/image`                             | `UploadImage({ image, filename, subfolder?, type?, overwrite? })` → `ImageRef` | multipart on the ComfyUI side; `UploadStream` takes the bytes as a stream   |
 | `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                              |                                                                             |
+| `PATCH /internal/logs/subscribe`, `logs` (WS)    | `SubscribeLogs({ backlog? })` → stream of `LogEntry`                           | `GET /internal/logs/raw` first with `backlog`; ComfyUI's own frontend's     |
 
 ### Streaming progress
 
@@ -367,7 +370,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     location-transparent in-process `ComfyClient` (`layerComfyClient` / `toComfyClient`) with no HTTP/WS hop.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
-    `RpcGuards.HideDefects`. `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
+    `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of
+    `BearerToken` (the host's token unless `cluster.adminToken` is set). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
     pooled `/images/:filename`, `/previews/:promptId`, `/healthz` + `/readyz`, optional `sessionPath`, and
     pinned `/backends/:backend/{rpc,images/:filename}` routes, sharing transport assembly with `ComfyHost` via
     `internal/host.ts`.
@@ -504,7 +508,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 34 procedures (the table above, without `GetQueueRemaining`, plus
+- `src/ComfyRpcs.ts`: 37 procedures (the table above, without `GetQueueRemaining`, plus
   `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
@@ -518,6 +522,29 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   pool asks its backends, eight at a time, up to the first that has the file, since each keeps models
   of its own; when none does, it fails as a backend that could not answer did, or else with the
   `ModelMetadataNotFound` that found the most.
+  `GetFeatures` reads `/features` (`ComfySchema.ServerFeatures`): the flags it types
+  (`supports_preview_metadata`, `max_upload_size`, `node_replacements`) when they have that type,
+  and every other flag as it comes, since custom nodes and newer servers add their own. A pool of
+  several asks which backend to read (`BackendRequired`), as each server has flags of its own.
+  `GetNodeReplacements` reads `/node_replacements` (`ComfySchema.NodeReplacements`): for each old
+  class, the classes ComfyUI would load in its place, with the widgets the old one had and how its
+  inputs and outputs map. Custom nodes register replacements by hand, so a replacement or mapping
+  it cannot read is left out rather than failing the rest, and a ComfyUI without the route (404)
+  replaces nothing, so the answer is `{}`; the `node_replacements` flag says whether the server
+  has the route. A pool merges every backend's, each old class with each new class once, in the
+  order the pool lists the backends.
+  `SubscribeLogs` follows ComfyUI's console log: `PATCH /internal/logs/subscribe` for the
+  connection's client id, then each write ComfyUI sends in a `logs` message (`ComfyEvents`'s
+  `Logs`, which `Events` leaves out), after the writes `GET /internal/logs/raw` holds (300 by
+  default) when `backlog` is true, without the ones that come both ways. The streams of one
+  connection share one subscription (`internal/logs.ts`, an `RcRef`): the first subscribes, the
+  last to end or be interrupted unsubscribes (`enabled: false`), and while one runs the
+  connection subscribes again each time its socket connects again, since ComfyUI drops a client id
+  whose socket is gone, and every subscription when it restarts; what it wrote meanwhile is lost.
+  These are routes ComfyUI keeps for its own frontend and says not to depend on. A pool of several
+  asks which backend's log to follow, as interleaving two servers' writes would cut their lines
+  apart, and `MultiHost` serves it only to `cluster.adminToken` when one is set, since the log holds
+  every prompt's text and the server's paths.
   `GetImageStream` is `GetImage` as the bytes arrive, for a file too large to hold whole: the handler
   cuts what the transport gives into chunks of at most 64 KiB, so through a host each is one small
   message, and the host reads from ComfyUI only a few chunks ahead of the caller (a WebSocket client
@@ -612,7 +639,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   backend is left. `test/pool/PoolAffinity.test.ts` and `test/pool/Replication.test.ts` test them over
   fake backends, and `test/recorded/PoolAffinity.test.ts` checks `builtinLoaders` against the node
   classes of a clean ComfyUI 0.46.4. `test/pool/Media.test.ts` tests model metadata and streamed
-  downloads over two fake backends, the file on one.
+  downloads over two fake backends, the file on one, and `test/pool/ServerInfo.test.ts` the
+  features, node replacements and log of two.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
   lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`,
@@ -675,14 +703,19 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   sockets (`internal/memorySocket.ts`), which deliver through the fiber's `Scheduler`, never inside
   `send`, as a real socket's events never fire inside the call that caused them. `layerWith` and
   `layerClientWith` take `Options`: the `/object_info`, `/models` (with `modelMetadata`, what
-  `/view_metadata` serves), `/system_stats` and `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
+  `/view_metadata` serves), `/system_stats`, `/features` and `/node_replacements` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
   `/view` serves), and `Default` leaves it to the class types in the workflow. As ComfyUI 0.46.4's
   `LoadImage` does, `POST /prompt` refuses a workflow whose image loaders name a file it lacks
-  (queuing it with the report when some output is still valid). `Fake` lists the
-  workflows it queued (`submittedWorkflows`) and the files uploaded (`uploads`,
-  `clearUploads`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
+  (queuing it with the report when some output is still valid). It keeps a log as ComfyUI's
+  `app/logger.py` does (each write with Python's `isoformat` time, the last 300, a write that starts
+  with a carriage return in place of an unended line), serves it at `/internal/logs/raw`, and sends
+  each write in a `logs` message to the client ids `PATCH /internal/logs/subscribe` subscribed, with
+  the terminal's size the first time, dropping one with no socket open, as `TerminalService` does;
+  `POST /prompt` writes `got prompt` first, and `Fake.log` writes any line. `Fake` lists the
+  workflows it queued (`submittedWorkflows`), the files uploaded (`uploads`,
+  `clearUploads`) and the client ids subscribed to the log (`logSubscribers`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
   checks the two hear the same events and keep the same history. `src/testing/Samples.ts` holds
   what it serves and the workflows tests send.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,

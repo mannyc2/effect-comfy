@@ -25,13 +25,16 @@ import {
   JobSortBy,
   JobsPage,
   JobStatus,
+  LogEntry,
   ModelMetadata,
   NewPromptId,
+  NodeReplacements,
   NodeSearchResult,
   PromptId,
   Queue,
   Queued,
   RunEvent,
+  ServerFeatures,
   SortOrder,
   SystemStats,
   TemplateSource,
@@ -81,6 +84,20 @@ export const GetSystemStats = Rpc.make("GetSystemStats", { success: SystemStats,
   .annotate(Tool.Readonly, true)
 
 /**
+ * `GET /features`: the server's feature flags, which differ from one server
+ * to the next, so a pool of several asks for a backend to be named.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetFeatures = Rpc.make("GetFeatures", { success: ServerFeatures, error: ComfyRequestError })
+  .annotate(
+    OpenRpc.Description,
+    "Show the ComfyUI server's feature flags: what it supports (supports_preview_metadata, node_replacements, ...) and how it is set up (max_upload_size in bytes, ...), under ComfyUI's names."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * `GET /object_info`, or `/object_info/{nodeClass}` for one node class.
  *
  * @since 0.0.0
@@ -127,6 +144,25 @@ export const SearchNodes = Rpc.make("SearchNodes", {
   .annotate(
     OpenRpc.Description,
     "Search and summarize available ComfyUI node classes without fetching the full /object_info document. Follow up with GetObjectInfo({ nodeClass }) for full input details."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /node_replacements`: the classes ComfyUI renamed or retired, and what
+ * to use instead. A server without the route, older than node replacements,
+ * replaces no class, so its answer is empty, not an error; its feature flags
+ * (`GetFeatures`) say which it is (`node_replacements`).
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetNodeReplacements = Rpc.make("GetNodeReplacements", {
+  success: NodeReplacements,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "List the node classes ComfyUI renamed or retired, by old class, each with the class to use instead and how its inputs, widget values and outputs carry over. ComfyUI itself applies the first one to a queued workflow that uses an old class it lacks, when it has the new class. Empty on servers too old to replace nodes."
   )
   .annotate(Tool.Readonly, true)
 
@@ -802,6 +838,40 @@ export const Events = Rpc.make("Events", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * What ComfyUI writes to its console, from now on: the stream subscribes
+ * this connection to ComfyUI's log as it starts (`PATCH
+ * /internal/logs/subscribe`), and unsubscribes when the last such stream on
+ * the connection ends or is interrupted. With `backlog`, it starts with the
+ * writes ComfyUI still holds (`GET /internal/logs/raw`, its last 300 by
+ * default). What ComfyUI writes while the WebSocket is down is lost.
+ *
+ * The log holds what ComfyUI prints: the prompts it runs, the paths of its
+ * files and models, the errors of custom nodes. A `MultiHost` guards this
+ * procedure with `HostGuards.AdminBearerToken`, so with `cluster.adminToken`
+ * set only that token reads the log, and a pool of several backends asks for
+ * one to be named, as each has a log of its own. A `ComfyHost` has one token,
+ * which gives its callers every procedure.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const SubscribeLogs = Rpc.make("SubscribeLogs", {
+  payload: {
+    backlog: Schema.optional(Schema.Boolean).annotate({
+      description: "Start with the writes ComfyUI still holds (its last 300 by default), then follow"
+    })
+  },
+  success: LogEntry,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Stream what ComfyUI writes to its console, as it writes it, in pieces: each with ComfyUI's local time and the text, ANSI colors and newlines included. The log can hold prompts and file paths, so a MultiHost serves it only with its admin token."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * Keys invalidated through Effect's `Reactivity` service when write procedures
  * succeed. Frontends (`AtomRpc`, Effect UI queries) can subscribe to these keys
  * to refresh automatically after mutations.
@@ -823,8 +893,10 @@ export const ReactivityKeys = {
  */
 export class ComfyRpcs extends RpcGroup.make(
   GetSystemStats,
+  GetFeatures,
   GetObjectInfo,
   SearchNodes,
+  GetNodeReplacements,
   ListModelFolders,
   ListModels,
   GetModelMetadata,
@@ -848,6 +920,7 @@ export class ComfyRpcs extends RpcGroup.make(
   WatchPrompt,
   QueueStatus,
   Events,
+  SubscribeLogs,
   DescribeTemplate,
   RunTemplate,
   ListWorkflows,

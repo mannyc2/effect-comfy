@@ -38,6 +38,7 @@ import {
   dedupeGallery,
   isPreQueueFailure,
   mergeHistoryFair,
+  mergeNodeReplacements,
   mergeQueueMap,
   mergeQueues,
   orderJobs,
@@ -702,6 +703,10 @@ export const makeHandlers = (
 
     GetSystemStats: () => runSingle("GetSystemStats", (handle) => handle.procedures.GetSystemStats(undefined), true),
 
+    // Each server has its own flags (an upload limit, a feature one has and
+    // another lacks), so a pool of several asks which backend to read.
+    GetFeatures: () => runSingle("GetFeatures", (handle) => handle.procedures.GetFeatures(undefined), true),
+
     GetObjectInfo: Effect.fnUntraced(function* ({ nodeClass }: { readonly nodeClass?: string | undefined }) {
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
@@ -785,6 +790,12 @@ export const makeHandlers = (
       )
       return { total: merged.length, nodes: Array.take(merged, limit) }
     }),
+
+    GetNodeReplacements: () =>
+      fanOutMerged(
+        (handle) => handle.procedures.GetNodeReplacements(undefined),
+        (all) => mergeNodeReplacements(Array.map(all, (item) => item.value))
+      ),
 
     ListModelFolders: () =>
       fanOutMerged(
@@ -970,6 +981,18 @@ export const makeHandlers = (
             return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
           }
           return mergeEventStreams(backends, ids, payload, (_id, event) => event)
+        })
+      ),
+
+    // The log of several servers interleaved would cut each one's lines
+    // apart (ComfyUI sends a write as it comes, not a line), so a pool of
+    // several asks for the backend to follow.
+    SubscribeLogs: (payload: Rpc.Payload<typeof ComfyRpcs.SubscribeLogs>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const id = yield* singleOrRequire("SubscribeLogs", yield* RoutingContext)
+          const handle = yield* backends.get(id)
+          return handle.procedures.SubscribeLogs(payload)
         })
       ),
 
