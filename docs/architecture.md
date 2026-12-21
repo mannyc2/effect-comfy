@@ -638,7 +638,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   sockets (`internal/memorySocket.ts`), which deliver through the fiber's `Scheduler`, never inside
   `send`, as a real socket's events never fire inside the call that caused them. `layerWith` and
   `layerClientWith` take `Options`: the `/object_info`, `/models`, `/system_stats` and
-  `/features` to answer, and `onPrompt`, which decides each prompt's `Outcome` as `POST /prompt`
+  `/features` to answer, the `files` its folders start with, and `onPrompt`, which decides each
+  prompt's `Outcome` as `POST /prompt`
   validates it: `Reject` is that request's 400 with ComfyUI's validation report, while `Succeed`,
   `Fail` and `Interrupt` play when the prompt runs (progress steps, previews, outputs, files
   `/view` serves), and `Default` leaves it to the class types in the workflow. As ComfyUI 0.46.4's
@@ -648,6 +649,39 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `clearUploads`). `test/testing/FakeComfy.test.ts` runs each outcome over TCP and in memory and
   checks the two hear the same events and keep the same history. `src/testing/Samples.ts` holds
   what it serves and the workflows tests send.
+- `src/testing/DryRun.ts` (`effect-comfy/testing`): a `ComfyClient` that runs an app's real code
+  with no GPU. `layer({ objectInfo, models?, systemStats? })` is `FakeComfy.layerClientWith` with
+  three things added: each prompt is checked against those classes as ComfyUI 0.46.4's
+  `validate_prompt` checks it (`internal/validatePrompt.ts`, on `Validation.check`), and refused
+  with ComfyUI's `PromptValidationError` (`missing_node_type`, `prompt_no_outputs`, each node's
+  issues with ComfyUI's types, messages and `extra_info`, the `KeyError` or `IndexError` of a link
+  ComfyUI cannot follow, `dependency_cycle`); the files the loaders offer are in its folders; and
+  every call is kept (`DryRun.calls`, `queued`, `uploads`). A prompt that passes runs every node
+  in turn, and each output node that takes an `IMAGE` gives a PNG named as `SaveImage` (prefix,
+  subfolder, counter) or `PreviewImage` (temp folder) names it. `layerFromClient` reads the
+  classes, model folders and system stats once from the `ComfyClient` it is given and then sends
+  it nothing. Where it differs from ComfyUI: it refuses a prompt when any output fails (ComfyUI
+  runs the outputs that pass), it reports the library's stricter checks as the nearest ComfyUI
+  issue, it runs no node's `VALIDATE_INPUTS` (only the fake's image file check) and keeps no
+  cache. It lives in `testing` because it needs nothing `testing` does not already bring (only
+  `effect`): an app's `--dry-run` imports it from there.
+- `src/testing/Cassette.ts` (`effect-comfy/testing`): record and replay. `layerRecord` wraps a
+  `ComfyClient` and records every call, in the order calls start: its procedure, its payload as
+  JSON (each procedure's schema, encoded for JSON, so bytes are base64), each stream element with
+  its time since the call started, and how it ended (`Succeeded` with its value, `Failed` with its
+  error, `Died` with its defect, or `Stopped` when the caller stopped reading or was interrupted);
+  `Recorder.cassette` gives them, and `layerRecordFile` writes them to a file as its layer is
+  released. `layerReplay(cassette)` (or `layerReplayFile`) answers each call from the first
+  unplayed call of that procedure with an equal payload, decoding values and errors with the
+  procedure's schemas; a call with none dies with `NoRecording` (its procedure, payload and the
+  number of unplayed calls of that procedure), since a procedure's error channel holds only what
+  ComfyUI can answer. Elements and ends come at once, or after their recorded times when the
+  program provides `RecordedDelays` as `true` (moved on by `TestClock` in tests). A payload's
+  `extraData.api_key_comfy_org` and `auth_token_comfy_org` (ComfyUI's
+  `SENSITIVE_EXTRA_DATA_KEYS`) are never written, and no header is recorded; the prompts, workflows
+  and images a cassette holds are the user's own data, so a cassette recorded against a real
+  ComfyUI is not one to commit without reading it. `test/testing/DryRun.test.ts` also checks that
+  the dry run refuses each prompt the recorded ComfyUIs refused with the report they gave.
 - `test/ComfyClient.test.ts`: every procedure, the three streams (success, failure, interrupt,
   previews, a prompt another client queued, a run of a prompt ComfyUI already has, one that was
   interrupted or failed, one that left the queue without running), the reconnect and the states

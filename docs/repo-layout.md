@@ -111,7 +111,7 @@ packages/
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
-      testing/index.ts    "effect-comfy/testing": FakeComfy and Samples
+      testing/index.ts    "effect-comfy/testing": FakeComfy, Samples, DryRun and Cassette
       internal/
     test/                 mirrors src/ (test/workflow/, test/graph/, ...)
       recorded/           the library and FakeComfy against recordings of a real ComfyUI
@@ -215,7 +215,7 @@ anything. The library now has eight entry points, chosen by what each one needs:
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                        | the client, `pool`, `workflow`                                          |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                            | `effect/cli`, any `RpcGroup`                                            |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                           | `effect/ai`; the client for `TemplateTools`                             |
-| `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                                                              | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
+| `effect-comfy/testing`  | `Cassette`, `DryRun`, `FakeComfy`, `Samples`                                                                                                                                                        | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`, and `internal/closest.ts` and `internal/apiGraph.ts`, which
@@ -231,7 +231,9 @@ anything. The library now has eight entry points, chosen by what each one needs:
 - **`testing` ships.** `FakeComfy` (a fake ComfyUI on the caller's `HttpServer`, or wired to a
   client in memory) and `Samples` (the node classes, workflows and PNGs it serves) let a library
   user test against ComfyUI's real message order without a GPU, as `effect/testing` does for
-  Effect. Its in-memory sockets live in `src/testing/internal/`.
+  Effect. `DryRun` (the fake, with ComfyUI's prompt validation and a call log) runs an app's own
+  code without a GPU, and `Cassette` records a real ComfyUI's answers to replay them. Its
+  in-memory sockets and the prompt validation live in `src/testing/internal/`.
 - **Apps import entry points only.** A lint rule stops `apps/**` from reaching into
   `packages/**` by path.
 - **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converters,
@@ -307,8 +309,15 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Live preflight (`ComfyPreflight`).** Delete `packages/effect-comfy/src/ComfyPreflight.ts` and
   `packages/effect-comfy/test/ComfyPreflight.test.ts`, drop its line in `src/index.ts` and the
   mentions in `Graph`'s module doc and `Graph.validate`'s. `src/internal/validation.ts` stays for
-  `Graph.validate`; only its live cases (`liveCases`, `Problem`, `looksLikeFile`, `fromSpec`) and
-  the live texts of `describe` go with it.
+  `Graph.validate` and `DryRun`; only its live cases (`liveCases`, `Problem`) and the live texts
+  of `describe` go with it (`DryRun` checks prompts with `fromSpec`, which keeps `looksLikeFile`).
+- **Dry runs and cassettes (`DryRun`, `Cassette`).** Delete
+  `packages/effect-comfy/src/testing/DryRun.ts`, `Cassette.ts` and `internal/validatePrompt.ts`,
+  their tests in `packages/effect-comfy/test/testing/`, `examples/src/12-dry-run.ts` and its
+  test, their two lines in `src/testing/index.ts` and the example's row in `examples/README.md`.
+  `Cassette` comes out alone only with `DryRun`, whose call log it records; `DryRun` comes out
+  alone by deleting it, `internal/validatePrompt.ts`, its test and the example, with their lines.
+  `FakeComfy`'s `files` option and `Prompt.outputs` stay: they are the fake's own.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and
