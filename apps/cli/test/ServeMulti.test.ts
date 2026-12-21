@@ -249,6 +249,12 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
         yield* Fiber.interrupt(following)
       }
 
+      // Any other command keeps the admin token to itself, and is refused without the host's.
+      const listFolders = (tokens: Record<string, string>) =>
+        configured(["list-model-folders"]).pipe(withConfig({ COMFY_HOST_URL: rpcUrl, ...tokens }))
+      yield* listFolders({ COMFY_HOST_TOKEN: "user-tok", COMFY_HOST_ADMIN_TOKEN: "admin-tok" })
+      yield* Effect.flip(listFolders({ COMFY_HOST_ADMIN_TOKEN: "admin-tok" }))
+
       // `undrain-backend --yes` restores readiness to 2/2.
       yield* configured(["backends", "undrain-backend", "--backend-id", "gpu-1", "--yes"]).pipe(
         withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_ADMIN_TOKEN: "admin-tok" })

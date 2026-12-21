@@ -119,7 +119,7 @@ export const comfyEndpoint = Config.all({
 export const hostUrl = Config.option(Config.schema(WsUrl, "COMFY_HOST_URL"))
 
 /**
- * The token a client command sends to the host: one of the two, or the other
+ * The token `backends` and `subscribe-logs` send to the host: one of the two, or the other
  * when that is unset. The second is read only then, so a malformed
  * `COMFY_HOST_ADMIN_TOKEN` does not break a command that has no use for it.
  */

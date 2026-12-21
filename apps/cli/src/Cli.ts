@@ -50,7 +50,7 @@
  *   at either end. `serve` needs it, and never prints it.
  * - `COMFY_HOST_ADMIN_TOKEN`: optional separate admin token for mutating
  *   `comfy backends` procedures and `comfy subscribe-logs`, for both sides.
- *   The other commands send it only when `COMFY_HOST_TOKEN` is unset.
+ *   The other commands never send it: they need `COMFY_HOST_TOKEN`.
  * - `COMFY_BACKENDS`: optional comma-separated `id=url` backend list for
  *   multi-backend `comfy serve`.
  * - `COMFY_BACKEND`: optional default `x-comfy-backend` header for client
@@ -96,7 +96,7 @@ import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
-import { clientToken, comfyBackend, comfyEndpoint, hostUrl } from "./internal/config.ts"
+import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
 
@@ -232,8 +232,8 @@ const clientLayer = (
  * The client of every command but `serve`, `backends` and `subscribe-logs`:
  * the host at `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
  * multi-backend `MultiHost` via `ClusterClient.layerComfyClient`), with
- * `COMFY_HOST_TOKEN`, or else `COMFY_HOST_ADMIN_TOKEN`, when set, and ComfyUI
- * over `layerConnection` otherwise.
+ * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
+ * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
  *
  * @since 0.0.2
  * @category layers
@@ -242,7 +242,7 @@ export const layerClient: Layer.Layer<
   ComfyClient.ComfyClient,
   Config.ConfigError,
   HttpClient.HttpClient | Socket.WebSocketConstructor
-> = clientLayer(clientToken({ preferAdmin: false }))
+> = clientLayer(hostToken)
 
 /**
  * The client of `subscribe-logs`: `layerClient`, but with
