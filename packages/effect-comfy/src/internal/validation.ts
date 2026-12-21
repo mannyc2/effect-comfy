@@ -112,14 +112,9 @@ export interface Known {
 // What the server's definitions say
 // -----------------------------------------------------------------------------
 
-// The widgets that take a value: an input whose spec names one of these as
-// its `widgetType` was read as that kind from another type (`FLOAT,INT`
-// shown as `FLOAT`), which `NodeSpec` does not keep, so a link to it is not
-// checked.
-const valueWidgets: ReadonlyArray<string> = ["INT", "FLOAT", "STRING", "BOOLEAN", "COMBO"]
-
-const linksOf = (slot: NodeSpec.InputSlot, own: string): string =>
-  slot.widgetType !== undefined && Array.contains(valueWidgets, slot.widgetType) ? "*" : own
+// The types a link to a value input may give: those it was declared with when
+// it is shown as the widget of another (`FLOAT,INT` shown as `FLOAT`).
+const linksOf = (slot: NodeSpec.InputSlot, own: string): string => slot.socketType ?? own
 
 // A file name ends in an extension of two or more characters that starts
 // with a letter (`.pt`, `.safetensors`, `.png`), in a folder or not; sampler
@@ -602,6 +597,11 @@ const checkValue = <P>(
     })
   )
 
+// Whether `values` give an input anything. A value of `undefined` is not sent:
+// JSON has none.
+const isGiven = (values: Readonly<Record<string, unknown>>, input: string): boolean =>
+  Option.exists(Record.get(values, input), (value) => value !== undefined)
+
 // One input that is no dynamic one, under its full name.
 const checkPlain = <P>(
   context: Context<P>,
@@ -611,7 +611,6 @@ const checkPlain = <P>(
   field: Extract<Field, { readonly _tag: "Link" | "Int" | "Float" | "String" | "Boolean" | "Combo" }>,
   values: Readonly<Record<string, unknown>>
 ): ReadonlyArray<OfflineProblem | P> => {
-  // A value of `undefined` is not sent: JSON has none.
   const value = Option.getOrUndefined(Record.get(values, input))
   if (value === undefined) {
     return required ? [OfflineProblem.cases.MissingInput.make({ ...at, input })] : []
@@ -637,7 +636,7 @@ const rowsOf = (
   values: Readonly<Record<string, unknown>>
 ): { readonly rows: ReadonlyArray<number>; readonly unknown: ReadonlyArray<string> } => {
   const [rows, unknown] = Array.partition(
-    Array.filter(Record.keys(values), (key) => String.startsWith(key, `${name}.`)),
+    Array.filter(Record.keys(values), (key) => String.startsWith(key, `${name}.`) && isGiven(values, key)),
     (key): Result.Result<number, string> => {
       const rest = String.slice(key, name.length + 1)
       return Result.fromOption(
@@ -679,7 +678,7 @@ const checkInputs = <P>(
           field: autogrow.template
         }))
         const missing = Array.filterMap(copies, (copy) =>
-          copy.required && !Record.has(values, `${name}.${copy.name}`)
+          copy.required && !isGiven(values, `${name}.${copy.name}`)
             ? Result.succeed(`${name}.${copy.name}`)
             : Result.failVoid
         )
@@ -764,6 +763,25 @@ export const check = <P>(
   missed: (miss: Miss) => P
 ): ReadonlyArray<OfflineProblem | P> => {
   const context: Context<P> = { workflow, classOf, missed }
+  // Each unknown class once: comparing it with every known class is slow, and
+  // a workflow may hold many nodes of it.
+  const suggested = new Map(
+    Array.map(
+      Array.filter(Array.dedupe(Array.map(Record.values(workflow), (node) => node.class_type)), (classType) =>
+        Option.isNone(classOf(classType))
+      ),
+      (classType) =>
+        [
+          classType,
+          Array.dedupe(
+            Array.map(
+              Closest.closest(classType, known, (each) => [each.classType, each.title]),
+              (each) => each.classType
+            )
+          )
+        ] as const
+    )
+  )
   return [
     ...Array.flatMap(Record.toEntries(workflow), ([node, { class_type: classType, inputs }]) =>
       Option.match(classOf(classType), {
@@ -771,12 +789,7 @@ export const check = <P>(
           OfflineProblem.cases.UnknownClass.make({
             node,
             classType,
-            closest: Array.dedupe(
-              Array.map(
-                Closest.closest(classType, known, (each) => [each.classType, each.title]),
-                (each) => each.classType
-              )
-            )
+            closest: suggested.get(classType) ?? []
           })
         ],
         onSome: (spec) => checkInputs(context, { node, classType }, "", spec.inputs, inputs)

@@ -430,10 +430,32 @@ describe("NodeCodegen", () => {
     })
   )
 
+  it.effect("writes an option whose key comes twice once, as the first", () =>
+    Effect.gen(function* () {
+      const options = [
+        { key: "png", inputs: { required: { level: ["INT", {}] } } },
+        { key: "png", inputs: { required: { other: ["INT", {}] } } }
+      ]
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Save",
+          output: [],
+          input: { required: { format: ["COMFY_DYNAMICCOMBO_V3", { options }] } }
+        })
+      )
+      const { source } = NodeCodegen.generate({ Save: NodeSpec.fromDefinition("Save", definition) })
+      assert.strictEqual(String.split(source, "png: {").length, 2)
+      assert.include(source, "level: Graph.int()")
+    })
+  )
+
   it("keeps a class named Graph under its own name, and imports Graph under another", () => {
     const { source } = NodeCodegen.generate({ Graph: spec("Graph") })
     assert.include(source, 'import { Graph as Graph1 } from "effect-comfy/graph"')
     assert.include(source, 'export const Graph = Graph1.node("Graph"')
+    // The import's name is not part of the other classes' hashes.
+    const { hashes } = NodeCodegen.generate({ Graph: spec("Graph"), Note: spec("Note") })
+    assert.strictEqual(hashes["Note"], NodeCodegen.generate({ Note: spec("Note") }).hashes["Note"])
     assert.notInclude(source, "export {")
   })
 

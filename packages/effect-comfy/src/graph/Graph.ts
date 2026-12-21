@@ -38,7 +38,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Formatter, Match, Option, Predicate, Record, Result, Schema, String, Tuple } from "effect"
+import { Array, Formatter, Match, Option, Order, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import type { Choice, Upload } from "../workflow/NodeSpec.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import * as Numbers from "../internal/numbers.ts"
@@ -114,6 +114,9 @@ const outputAt = (node: string, slot: number): Output<never> => ({ [OutputTypeId
  * - `type`: ComfyUI's type for it, such as `MODEL`, `IMAGE,MASK`, `INT` or
  *   `COMBO`.
  * - `default`: what `build` sends when it is left out; `undefined` is none.
+ * - `kind`: `link` for an input that takes links only and `opaque` for one
+ *   that takes anything, which `type` does not tell: a link of `STRING` is no
+ *   text.
  * - `min`, `max`, `options`, `upload`, `control`: what the server said, for
  *   reading; `build` does not check them.
  *
@@ -124,6 +127,7 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
   readonly type: string
   readonly required: boolean
   readonly default?: unknown
+  readonly kind?: "link" | "opaque" | undefined
   // `| undefined`, as Effect writes optional fields: in generic code
   // `Optional<I>` types each one as `I[K]`, which includes undefined, and
   // `exactOptionalPropertyTypes` would not take that as an `Input`.
@@ -271,10 +275,25 @@ export interface NumberOptions {
   readonly control?: boolean | undefined
 }
 
-// Whether options give an input a default `build` sends: not when options may
-// be absent, when a branch of a union has no default, or when `default` may be
-// undefined, which `build` leaves out, as it does a value given as undefined.
-type HasDefault<O> = [O] extends [{ readonly default: infer D }] ? (undefined extends D ? false : true) : false
+// Whether options give an input a default `build` sends: `boolean`, not known,
+// when options may be absent, when a branch of a union has no default, or when
+// `default` may be undefined, which `build` leaves out, as it does a value
+// given as undefined. `add` asks for such an input.
+type HasDefault<O> = [O] extends [{ readonly default: infer D }]
+  ? undefined extends D
+    ? [D] extends [undefined]
+      ? false
+      : boolean
+    : true
+  : [MayDefault<O>] extends [never]
+    ? false
+    : boolean
+
+type MayDefault<O> = O extends { readonly default?: infer D }
+  ? "default" extends keyof O
+    ? Exclude<D, undefined>
+    : never
+  : never
 
 type Takes<T extends string> = "*" extends T ? Output : Output<T>
 
@@ -286,7 +305,7 @@ type Takes<T extends string> = "*" extends T ? Output : Output<T>
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
  *
- * Graph.link("IMAGE", "MASK") // => { type: "IMAGE,MASK", required: true }
+ * Graph.link("IMAGE", "MASK") // => { type: "IMAGE,MASK", required: true, kind: "link" }
  * ```
  *
  * @since 0.0.0
@@ -294,7 +313,8 @@ type Takes<T extends string> = "*" extends T ? Output : Output<T>
  */
 export const link = <const T extends ReadonlyArray<string>>(...types: T): Input<Takes<T[number]>, false> => ({
   type: Array.join(types, ","),
-  required: true
+  required: true,
+  kind: "link"
 })
 
 /**
@@ -630,13 +650,17 @@ export const dynamicGroup = <const F extends Inputs, const M extends number = 0>
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
  *
- * Graph.opaque("UPSCALE_SETTINGS") // => { type: "UPSCALE_SETTINGS", required: true }
+ * Graph.opaque("UPSCALE_SETTINGS") // => { type: "UPSCALE_SETTINGS", required: true, kind: "opaque" }
  * ```
  *
  * @since 0.0.0
  * @category inputs
  */
-export const opaque = (type: string): Input<unknown, false> => ({ type, required: true })
+export const opaque = (type: string): Input<unknown, false> & { readonly kind: "opaque" } => ({
+  type,
+  required: true,
+  kind: "opaque"
+})
 
 // An input's fields but the two `Optional` sets: `required` and the
 // type-level part. A mapped type rather than `Omit`, which keeps only the keys
@@ -667,7 +691,7 @@ export type Optional<I extends Input> = Fields<I> & {
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
  *
- * Graph.optional(Graph.link("MASK")) // => { type: "MASK", required: false }
+ * Graph.optional(Graph.link("MASK")) // => { type: "MASK", required: false, kind: "link" }
  * ```
  *
  * **Example** (Keeping a combo's choices when it can be left out)
@@ -1013,7 +1037,12 @@ const sentFor = (name: string, input: Input, value: unknown): ReadonlyArray<Sent
       DynamicCombo: ({ branches }) => {
         const key = Predicate.isString(value)
           ? Option.some(value)
-          : Array.findFirst(Record.keys(fieldsOf(value)), (option) => Record.has(branches, option))
+          : Array.findFirst(
+              Record.keys(fieldsOf(value)),
+              (option) =>
+                Record.has(branches, option) &&
+                Option.exists(Record.get(fieldsOf(value), option), (inputs) => inputs !== undefined)
+            )
         return Option.match(key, {
           onNone: (): ReadonlyArray<Sent> => [],
           onSome: (option): ReadonlyArray<Sent> => [
@@ -1054,9 +1083,12 @@ const sentAll = (prefix: string, inputs: Inputs, values: Readonly<Record<string,
 ]
 
 // What makes two nodes the same to `memo`, and what a node's content id hashes:
-// its class and what it sends, links included.
+// its class and what it sends, links included, by name: names given by hand
+// (an Autogrow's, a dynamic input's, `graph.node`'s) come in any order.
 const identity = (classType: string, inputs: ReadonlyArray<Sent>): string =>
-  Formatter.format([classType, inputs], { ignoreToString: true })
+  Formatter.format([classType, Array.sort(inputs, bySentName)], { ignoreToString: true })
+
+const bySentName = Order.mapInput(Order.String, ([name]: Sent) => name)
 
 const handleOf = <O extends Outputs>(nodeClass: Node<Inputs, O>, id: string): Handle<O> => {
   const named = Record.fromEntries(Array.map(nodeClass.outputs, ([name], slot) => [name, outputAt(id, slot)]))
@@ -1211,11 +1243,12 @@ export const buildWith = <A>(
 
 // What an input takes as a value, without the outputs it also takes: what a
 // form, a flag or a request gives for it. A DynamicCombo takes one of its
-// options, with the values of the inputs that option adds; a link, and a
-// dynamic input other than a DynamicCombo, take none (`never`).
+// options, with the values of the inputs that option adds; a link, an
+// `opaque` input, and a dynamic input other than a DynamicCombo, take none
+// (`never`).
 type ValueOf<I> = I extends { readonly dynamic: "DynamicCombo"; readonly branches: infer O extends Branches }
   ? OptionValue<O>
-  : I extends { readonly dynamic: string }
+  : I extends { readonly dynamic: string } | { readonly kind: "opaque" }
     ? never
     : Exclude<TakesOf<I>, Output>
 
@@ -1232,8 +1265,10 @@ type OptionValue<O extends Branches> = {
 // whose type does not say its kind.
 type IsValue<I> = [ValueOf<I>] extends [never] ? false : unknown extends ValueOf<I> ? false : true
 
+// Required only when the input is known to have no default: `toSchema` leaves
+// out a value that has one.
 type ValueField<I> =
-  I extends Input<unknown, true> ? Schema.optionalKey<Schema.Codec<ValueOf<I>>> : Schema.Codec<ValueOf<I>>
+  I extends Input<unknown, false> ? Schema.Codec<ValueOf<I>> : Schema.optionalKey<Schema.Codec<ValueOf<I>>>
 
 /**
  * The fields of the schema `toSchema` makes for a node class with inputs
@@ -1251,21 +1286,22 @@ export type ValueFields<I extends Inputs> = {
 const takesNone = (input: Input): string =>
   isExpanding(input)
     ? `Expected the inputs ${input.type} expands into, given in code, not a value`
-    : `Expected a link to another node's ${input.type === "*" ? "" : `${input.type} `}output, not a value`
+    : input.kind === "opaque"
+      ? `Expected an input given in code, of a kind that could not be read (${input.type}), not a value`
+      : `Expected a link to another node's ${input.type === "*" ? "" : `${input.type} `}output, not a value`
 
 // Whether an input can be left out: `build` sends its default, or nothing.
 const omittable = (input: Input): boolean => !input.required || input.default !== undefined
 
 // The schema of the value an input takes, with its default as an
-// annotation, or `None` when it takes no value. An input whose type is no
-// value type is a link, or one `opaque` describes, which cannot be told from
-// a link here, as `validate` cannot.
+// annotation, or `None` when it takes no value: a link, one `opaque`
+// describes, or one made by hand whose type is no value type.
 const valueSchema = (input: Input): Option.Option<Schema.Top> => {
   const schema: Option.Option<Schema.Top> = isExpanding(input)
     ? input.dynamic === "DynamicCombo"
       ? Option.some(optionSchema(input.branches))
       : Option.none()
-    : Match.value(input.type).pipe(
+    : Match.value(input.kind === undefined ? input.type : input.kind).pipe(
         Match.withReturnType<Option.Option<Schema.Top>>(),
         Match.when("INT", () => Option.some(Numbers.bounded(Numbers.Integer, input))),
         Match.when("FLOAT", () => Option.some(Numbers.bounded(Schema.Finite, input))),
@@ -1326,8 +1362,7 @@ const optionSchema = (branches: Branches): Schema.Top =>
  * - A link, and any other dynamic input (`autogrow`, `dynamicGroup`,
  *   `dynamic`), takes no value: its schema is `Schema.Codec<never>`, which
  *   refuses every value with a message saying what the input takes. So does
- *   an input `opaque` describes, which a `Graph.Input` cannot tell from a
- *   link.
+ *   an input `opaque` describes, whose values no schema can tell.
  *
  * An input's default, when it has one, is the schema's `default`
  * annotation, which JSON Schema and forms show.
@@ -1469,8 +1504,8 @@ const copyNames = (names: AutogrowNames): ReadonlyArray<string> =>
 const namedInputs = (inputs: Inputs): ReadonlyArray<Validation.Named> =>
   Array.map(Record.toEntries(inputs), ([name, input]) => ({ name, required: input.required, field: fieldOf(input) }))
 
-// An input as `Validation` describes one. `opaque` and `link` make the same
-// input, so one that `NodeCodegen` could not read takes links of its type.
+// An input as `Validation` describes one. One that `NodeCodegen` could not read
+// takes anything, a link of any type included.
 const fieldOf = (input: Input): Validation.Field =>
   isExpanding(input)
     ? Match.value(input).pipe(
@@ -1491,8 +1526,9 @@ const fieldOf = (input: Input): Validation.Field =>
           Dynamic: () => Validation.Field.Dynamic()
         })
       )
-    : Match.value(input.type).pipe(
+    : Match.value(input.kind === undefined ? input.type : input.kind).pipe(
         Match.withReturnType<Validation.Field>(),
+        Match.when("opaque", () => Validation.Field.Link({ types: "*" })),
         Match.when("INT", () => Validation.Field.Int({ min: input.min, max: input.max, links: "INT" })),
         Match.when("FLOAT", () => Validation.Field.Float({ min: input.min, max: input.max, links: "FLOAT" })),
         Match.when("STRING", () => Validation.Field.String({ links: "STRING" })),
@@ -1506,7 +1542,7 @@ const fieldOf = (input: Input): Validation.Field =>
             links: "COMBO"
           })
         ),
-        Match.orElse((type) => Validation.Field.Link({ types: type }))
+        Match.orElse(() => Validation.Field.Link({ types: input.type }))
       )
 
 const classOf = (nodeClass: Node): Validation.Class => ({

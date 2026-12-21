@@ -47,6 +47,7 @@
  * @since 0.0.4
  */
 import { Array, Codegen, Data, Effect, Option, Predicate, Record, Result, Schema, String } from "effect"
+import { invisible } from "../internal/invisible.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import {
   AutogrowNames,
@@ -59,6 +60,7 @@ import {
 import {
   commentText,
   declareClasses,
+  declaredName,
   type Declared,
   exportsRealName,
   fieldSlots,
@@ -356,7 +358,8 @@ const longest = 40
 // `longest` characters are kept, or the start of the first. Empty when it has
 // no words.
 const camelCase = (text: string): string => {
-  const words = Array.map(Array.fromIterable(String.matchAll(commentText(text), word)), ([found], index) =>
+  const visible = String.replaceAll(String.toWellFormed(text), invisible, " ")
+  const words = Array.map(Array.fromIterable(String.matchAll(visible, word)), ([found], index) =>
     index === 0 ? lowerHead(found) : upperFirst(found)
   )
   const kept = Array.reduce(words, { name: "", full: false }, ({ full, name }, each) =>
@@ -1038,7 +1041,7 @@ const write = (
   const module = new Codegen.Module()
   const graphImport = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
   const nodesImport = Codegen.importNamespace(options.nodesFrom ?? "./nodes.ts", "Nodes")
-  const workflowName = module.declare(options.name ?? "workflow")
+  const workflowName = module.declare(declaredName(options.name ?? "workflow"))
   const outputsName = module.declare("outputs")
   const exported = new Map(
     Array.map(declareClasses(specs).classes, (declared) => [declared.spec.classType, declared] as const)

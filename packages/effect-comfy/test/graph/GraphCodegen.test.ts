@@ -347,6 +347,19 @@ describe("GraphCodegen classes it cannot check", () => {
     })
   )
 
+  it.effect("leaves invisible characters out of the names it makes", () =>
+    Effect.gen(function* () {
+      const { source } = yield* GraphCodegen.generate(
+        { "1": { class_type: "Load\uFE0FImage\u200D", inputs: {} } },
+        {},
+        { name: "my\u200Dflow" }
+      )
+      assert.include(source, "const loadImage = graph.node(")
+      assert.include(source, "workflow: my_flow, result: outputs")
+      assert.notInclude(source, "\u200D")
+    })
+  )
+
   it.effect("writes a quoted key whose value is the same text in full", () =>
     Effect.gen(function* () {
       const inputs = { "a-b": "a-b", "": "", "slot.x": "slot.x", plain: "plain" }
