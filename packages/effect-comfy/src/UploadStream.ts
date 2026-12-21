@@ -24,7 +24,7 @@
  *
  * @since 0.0.4
  */
-import { Bytes, Effect, Option, Ref, Stream, String } from "effect"
+import { Bytes, Cause, Effect, Formatter, Option, Ref, Stream, String } from "effect"
 import { HttpBody } from "effect/http"
 import * as ComfyClient from "./ComfyClient.ts"
 import * as ComfyConnection from "./ComfyConnection.ts"
@@ -58,7 +58,8 @@ export interface Upload<E> {
 /**
  * Streams `upload` to ComfyUI's `POST /upload/image` over the `ComfyConnection`,
  * holding no more than one of its chunks at a time. A stream that fails
- * fails the upload with its own error, and ComfyUI stores nothing.
+ * fails the upload with its own error, or its own defect, and ComfyUI stores
+ * nothing.
  * Interrupting the upload closes the request.
  *
  * **Example** (Uploading a file as it is read)
@@ -88,10 +89,13 @@ export const direct = Effect.fnUntraced(function* <E>(
   upload: Upload<E>
 ): Effect.fn.Return<ImageRef, E | ComfyRequestError, ComfyConnection.ComfyConnection> {
   const boundary = `effect-comfy-${String.replaceAll(yield* (yield* secureRandom).uuidV4(), "-", "")}`
-  // The client sees only that the body broke off; the stream's own error
-  // says why.
-  const failure = yield* Ref.make(Option.none<E>())
-  const content = Stream.tapError(upload.image, (error) => Ref.set(failure, Option.some(error)))
+  // The client sees only that the body broke off, which it reports as no
+  // answer, or, where it buffers the body, as a request it cannot encode; the
+  // stream's own cause says why. A stream the client stops reading has none.
+  const failure = yield* Ref.make(Option.none<Cause.Cause<E>>())
+  const content = Stream.tapCause(upload.image, (cause) =>
+    Cause.hasInterruptsOnly(cause) ? Effect.void : Ref.set(failure, Option.some(cause))
+  )
   const fields: Array<readonly [name: string, value: string]> = [["type", upload.type ?? "input"]]
   if (upload.subfolder !== undefined) {
     fields.push(["subfolder", upload.subfolder])
@@ -103,12 +107,9 @@ export const direct = Effect.fnUntraced(function* <E>(
   const client = ComfyHttp.statusOkClient((yield* ComfyConnection.ComfyConnection).http)
   return yield* client.post("/upload/image", { body: HttpBody.stream(body, Multipart.contentType(boundary)) }).pipe(
     Effect.flatMap((response) => ComfyHttp.decodeJson(response, Wire.Uploaded)),
-    Effect.catchTag("ComfyRequestError", (error) =>
+    Effect.catchCause((cause) =>
       Effect.flatMap(Ref.get(failure), (failed) =>
-        Option.match(failed, {
-          onNone: () => Effect.fail<E | ComfyRequestError>(error),
-          onSome: (cause) => Effect.fail(cause)
-        })
+        Effect.failCause<E | ComfyRequestError>(Option.getOrElse(failed, () => cause))
       )
     )
   )
@@ -119,7 +120,8 @@ export const direct = Effect.fnUntraced(function* <E>(
  * which may call ComfyUI directly or through a host or pool. It holds at most
  * `maxBytes`, which the caller picks to fit the message limits the module
  * lists: past it, it stops reading and fails with `UploadTooLarge`, sending
- * nothing.
+ * nothing. It dies with `ComfyConnection.InvalidOption` when `maxBytes` is not
+ * a whole number of bytes, 0 or more.
  *
  * **Example** (Uploading a stream through any client)
  *
@@ -162,6 +164,15 @@ export const buffered = Effect.fnUntraced(function* <E>(
   upload: Upload<E> & { readonly maxBytes: number }
 ): Effect.fn.Return<ImageRef, E | UploadTooLarge | ComfyRequestError, ComfyClient.ComfyClient> {
   const { maxBytes } = upload
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    return yield* Effect.die(
+      new ComfyConnection.InvalidOption({
+        option: "maxBytes",
+        value: Formatter.format(maxBytes),
+        expected: "a whole number of bytes, 0 or more"
+      })
+    )
+  }
   const held = yield* Stream.runFoldEffect(
     upload.image,
     (): { readonly chunks: Array<Uint8Array>; readonly size: number } => ({ chunks: [], size: 0 }),

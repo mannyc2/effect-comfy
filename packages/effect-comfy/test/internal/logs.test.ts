@@ -1,8 +1,23 @@
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Effect, Fiber, Formatter, Option, Queue, Stream } from "effect"
+import {
+  Array,
+  Context,
+  Effect,
+  Fiber,
+  Formatter,
+  Latch,
+  Layer,
+  Option,
+  Predicate,
+  Queue,
+  Stream,
+  String,
+  SubscriptionRef
+} from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyEvents, type ComfySchema } from "../../src/index.ts"
-import { afterBacklog } from "../../src/internal/logs.ts"
+import { ComfyHttp, layer as layerHttp } from "../../src/internal/http.ts"
+import { afterBacklog, layer as layerLogs, Logs } from "../../src/internal/logs.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 
 // Runs a stream in the background: its elements, then how it ended, come through the queue.
@@ -140,6 +155,86 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("SubscribeLogs", (test) => 
         )
       )
       assert.isFalse(Array.some(seen, (event) => ComfyEvents.ServerEvent.guards.Logs(event)))
+    }).pipe(Effect.scoped)
+  )
+})
+
+// ComfyUI's log over a REST API whose subscription requests `answer`, by
+// whether each subscribes. `sent` holds them as they are answered.
+const logsAnswering = Effect.fnUntraced(function* (answer: (enabled: boolean, nth: number) => Effect.Effect<void>) {
+  const sent: Array<boolean> = []
+  const asked = yield* SubscriptionRef.make(0)
+  const context = yield* Layer.build(
+    Layer.fresh(layerLogs).pipe(
+      Layer.provide(
+        Layer.effect(
+          ComfyHttp,
+          Effect.map(ComfyHttp, (http) =>
+            ComfyHttp.of({
+              ...http,
+              send: (request) =>
+                Effect.gen(function* () {
+                  const body = request.body
+                  const enabled =
+                    Predicate.isTagged(body, "Uint8Array") &&
+                    String.includes(new TextDecoder().decode(body.body), "true")
+                  const nth = yield* SubscriptionRef.updateAndGet(asked, (count) => count + 1)
+                  yield* answer(enabled, nth)
+                  sent.push(enabled)
+                })
+            })
+          )
+        ).pipe(Layer.provide(layerHttp))
+      )
+    )
+  )
+  return {
+    logs: Context.get(context, Logs),
+    sent,
+    untilAsked: (count: number) =>
+      Effect.asVoid(Stream.runHead(Stream.filter(SubscriptionRef.changes(asked), (now) => now >= count)))
+  }
+})
+
+layer(FakeComfy.layerClient, { buildPerTest: true })("Logs", (test) => {
+  test.effect("ends subscribed when a stream starts while the last one unsubscribes", () =>
+    Effect.gen(function* () {
+      const goOn = yield* Latch.make(false)
+      const { logs, sent, untilAsked } = yield* logsAnswering((enabled) => (enabled ? Effect.void : goOn.await))
+      const first = yield* Effect.forkChild(Stream.runDrain(logs.follow({})))
+      yield* untilAsked(1)
+      const ending = yield* Effect.forkChild(Fiber.interrupt(first))
+      yield* untilAsked(2)
+      const second = yield* Effect.forkChild(Stream.runDrain(logs.follow({})))
+      yield* Effect.forEach(Array.range(1, 50), () => Effect.yieldNow, { discard: true })
+      yield* goOn.open
+      yield* Fiber.join(ending)
+      yield* untilAsked(3)
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(sent, [true, false, true])
+      yield* Fiber.interrupt(second)
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect("stops waiting for a ComfyUI that does not answer an unsubscription", () =>
+    Effect.gen(function* () {
+      const { logs, untilAsked } = yield* logsAnswering((enabled) => (enabled ? Effect.void : Effect.never))
+      const following = yield* Effect.forkChild(Stream.runDrain(logs.follow({})))
+      yield* untilAsked(1)
+      const ending = yield* Effect.forkChild(Fiber.interrupt(following))
+      yield* untilAsked(2)
+      yield* TestClock.adjust("5 seconds")
+      yield* Fiber.join(ending)
+    }).pipe(Effect.scoped)
+  )
+
+  test.effect("can be interrupted while ComfyUI does not answer the subscription, which it gives up", () =>
+    Effect.gen(function* () {
+      const { logs, sent, untilAsked } = yield* logsAnswering((enabled) => (enabled ? Effect.never : Effect.void))
+      const following = yield* Effect.forkChild(Stream.runDrain(logs.follow({})))
+      yield* untilAsked(1)
+      yield* Fiber.interrupt(following)
+      assert.deepStrictEqual(sent, [false])
     }).pipe(Effect.scoped)
   )
 })

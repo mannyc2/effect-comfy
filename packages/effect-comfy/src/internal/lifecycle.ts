@@ -122,8 +122,12 @@ export const untilReady = <E, E2>(
           : Effect.void
       })
     )
+    // Bounded by the timeout and the checks that fit in it, not by the
+    // schedule's own elapsed time: that is read from the system clock, which a
+    // machine that just booted may set forward.
     return yield* Effect.retry(check, {
-      schedule: Schedule.upTo(Schedule.spaced(settings.interval), { duration: settings.timeout }),
+      schedule: Schedule.spaced(settings.interval),
+      times: Math.ceil(Duration.toMillis(settings.timeout) / Duration.toMillis(settings.interval)),
       while: (error) => isNotYet(error)
     }).pipe(
       Effect.catchIf(
