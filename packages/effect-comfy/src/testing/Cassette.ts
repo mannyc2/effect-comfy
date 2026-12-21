@@ -13,15 +13,17 @@
  * A cassette is a `Schema` of JSON values: each value as the procedure's own
  * schema encodes it to JSON (bytes as base64), so `write` and `read` keep it
  * in a file, and what a replay gives back is what the client gave, images
- * included. Times are milliseconds from the start of the call; a replay
+ * included, but for what is left out below. Times are milliseconds from the start of the call; a replay
  * waits them out only where `RecordedDelays` says so.
  *
- * A cassette holds no headers, and no `api_key_comfy_org` or
- * `auth_token_comfy_org` from a payload's `extraData`: they are left out as
- * the call is recorded and as a replay matches it. Everything else is there
- * as it was sent and answered: the workflows, their prompt text, uploaded
- * and generated images, and the server's model and file names. Commit a
- * cassette only when that is data you may share.
+ * A cassette holds no headers, no `api_key_comfy_org` or
+ * `auth_token_comfy_org`, from a payload's `extraData` or from an answer, and
+ * no Python traceback, whose lines hold the server's file paths: all are left
+ * out as the call is recorded, and the keys as a replay matches it. Everything else is there as it was
+ * sent and answered: the workflows and their prompt text, the rest of their
+ * `extraData`, uploaded and generated images, the server's model and file
+ * names, the messages and bodies of its errors, and its log
+ * (`SubscribeLogs`). Commit a cassette only when that is data you may share.
  *
  * @since 0.0.4
  */
@@ -40,13 +42,14 @@ import {
   Layer,
   Option,
   type PlatformError,
+  Predicate,
   Record,
   Ref,
   Result,
   Schema,
   Stream
 } from "effect"
-import type { RpcGroup } from "effect/rpc"
+import { Rpc, type RpcGroup } from "effect/rpc"
 import { ComfyClient } from "../ComfyClient.ts"
 import { ComfyRpcs } from "../ComfyRpcs.ts"
 import * as ErasedRpc from "../internal/erasedRpc.ts"
@@ -239,8 +242,14 @@ interface Codecs {
   readonly decodeError: (json: Schema.Json) => Effect.Effect<Failure, Schema.SchemaError>
 }
 
+type ComfyProcedures = RpcGroup.Rpcs<typeof ComfyRpcs>
+
 // Every error a call of the client can fail with.
-type Failure = ErasedRpc.CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>
+const Failure = Schema.Union(
+  Array.map(Array.fromIterable(ComfyRpcs.requests.values()), (rpc) => Rpc.exitSchema(rpc).error)
+)
+type Failure = typeof Failure.Type
+const asFailure = Schema.decodeUnknownEffect(Schema.toType(Failure))
 
 const decodeJsonText = Schema.decodeEffect(Schema.fromJsonString(Schema.Json))
 
@@ -254,14 +263,37 @@ const decodeWithExtraData = Schema.decodeUnknownOption(
   ])
 )
 
+// An `extraData` with nothing left is left out, so that a call that never had
+// the key and token plays one that sent only those.
 const withoutSecrets = (payload: Schema.Json): Schema.Json =>
   Option.match(decodeWithExtraData(payload), {
     onNone: () => payload,
-    onSome: (fields) => ({
-      ...fields,
-      extraData: Record.filter(fields.extraData, (_, key) => !Array.contains(secretKeys, key))
-    })
+    onSome: ({ extraData, ...fields }) => {
+      const kept = Record.filter(extraData, (_, key) => !Array.contains(secretKeys, key))
+      return Record.isEmptyReadonlyRecord(kept) ? fields : { ...fields, extraData: kept }
+    }
   })
+
+const isJsonArray = (json: Schema.Json): json is Schema.JsonArray => Array.isArray(json)
+
+// The keys an answer is recorded without, at any depth: the secret ones (a
+// custom server may keep them in a job's `extra_data`), and Python's
+// tracebacks, whose lines hold the server's file paths, as a `ComfyHost`
+// leaves them out.
+const unrecordedKeys: ReadonlyArray<string> = [...secretKeys, "traceback"]
+
+const scrubbed = (json: Schema.Json): Schema.Json => {
+  if (isJsonArray(json)) {
+    return Array.map(json, (item) => scrubbed(item))
+  }
+  if (json === null || Predicate.isString(json) || Predicate.isNumber(json) || Predicate.isBoolean(json)) {
+    return json
+  }
+  return Record.map(
+    Record.filter(json, (_, key) => !Array.contains(unrecordedKeys, key)),
+    (value) => scrubbed(value)
+  )
+}
 
 // A value as a JSON file holds it: encoded by `codec` for JSON, then written
 // and read back. A value that encodes to nothing, as a void payload does, is
@@ -279,7 +311,10 @@ const toJson = (codec: ErasedRpc.Codec) => {
 
 const codecsOf = (procedure: ErasedRpc.Procedure): Codecs => {
   const payload = toJson(procedure.payload)
+  const success = toJson(procedure.success)
+  const error = toJson(procedure.error)
   const decodeSuccess = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.success))
+  const decodeError = Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.error))
   return {
     stream: procedure.stream,
     // A procedure without a payload is called with `undefined`, which its
@@ -288,11 +323,10 @@ const codecsOf = (procedure: ErasedRpc.Procedure): Codecs => {
       value === undefined
         ? Effect.succeedNone
         : Effect.map(payload(value), (json) => Option.map(json, (each) => withoutSecrets(each))),
-    success: toJson(procedure.success),
-    error: toJson(procedure.error),
+    success: (value) => Effect.map(success(value), (json) => Option.map(json, (each) => scrubbed(each))),
+    error: (value) => Effect.map(error(value), (json) => Option.map(json, (each) => scrubbed(each))),
     decodeSuccess: (json) => decodeSuccess(json),
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the procedure's own error schema decodes it, and a procedure's errors are among the group's
-    decodeError: Schema.decodeUnknownEffect(Schema.toCodecJson(procedure.error)) as Codecs["decodeError"]
+    decodeError: (json) => Effect.flatMap(decodeError(json), (decoded) => asFailure(decoded))
   }
 }
 
@@ -303,20 +337,6 @@ const allCodecs: ReadonlyMap<string, Codecs> = new Map(
 // A call of a tag `ComfyRpcs` lacks, which the client's type allows none of.
 const unknownProcedure = (procedure: string) =>
   Effect.die(new InvalidCassette({ problems: [`${procedure} is not a procedure of ComfyRpcs`] }))
-
-// The client a layer provides, with every procedure called through `call`.
-const toClient = (call: ErasedRpc.Call<Failure>): ComfyClient["Service"] => {
-  const client = (tag: string, payload: unknown, options?: ErasedRpc.CallOptions) => {
-    // The queue is built from the stream here, as `mapFlatClientErrors` builds
-    // it; 16 is RpcClient's own default buffer.
-    const result = call(tag, payload, options?.asQueue === true ? { ...options, asQueue: false } : options)
-    return options?.asQueue === true && Stream.isStream(result)
-      ? Stream.toQueue(result, { capacity: options.streamBufferSize ?? 16 })
-      : result
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each call answers with what the wrapped client gave, or with what its procedure's schemas decode
-  return client as unknown as ComfyClient["Service"]
-}
 
 const payloadField = (payload: Option.Option<Schema.Json>) =>
   Option.match(payload, { onNone: () => ({}), onSome: (json) => ({ payload: json }) })
@@ -372,7 +392,7 @@ const makeRecorder = Effect.gen(function* () {
   // its times from now.
   const start = (procedure: string, payload: Option.Option<Schema.Json>, stream: boolean) =>
     Effect.zipWith(
-      Clock.currentTimeMillis,
+      Clock.monotonicTimeNanos,
       Ref.modify(calls, (all): readonly [number, ReadonlyArray<Call>] => [
         all.length,
         [
@@ -385,7 +405,10 @@ const makeRecorder = Effect.gen(function* () {
           }
         ]
       ]),
-      (started, index) => ({ index, since: Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, now - started)) })
+      (started, index) => ({
+        index,
+        since: Effect.map(Clock.monotonicTimeNanos, (now) => Number((now - started) / 1_000_000n))
+      })
     )
   const record = (tag: string, payload: unknown, options?: ErasedRpc.CallOptions) => {
     const codecs = allCodecs.get(tag)
@@ -423,7 +446,7 @@ const makeRecorder = Effect.gen(function* () {
     )
   }
   return {
-    client: toClient((tag, payload, options) => record(tag, payload, options)),
+    client: ErasedRpc.flatClient<ComfyProcedures>((tag, payload, options) => record(tag, payload, options)),
     recorder: Recorder.of({ cassette: Effect.map(Ref.get(calls), (all) => ({ calls: all })) })
   }
 })
@@ -648,7 +671,7 @@ const makePlayer = Effect.fnUntraced(function* (cassette: Cassette) {
     )
   }
   return {
-    client: toClient((tag, payload, options) => replay(tag, payload, options)),
+    client: ErasedRpc.flatClient<ComfyProcedures>((tag, payload, options) => replay(tag, payload, options)),
     player: Player.of({ unplayed: Effect.map(Ref.get(unplayed), (all) => Array.map(all, (each) => each.recorded)) })
   }
 })

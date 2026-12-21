@@ -368,7 +368,8 @@ a `ComfyClient`, then provide `Cassette.layerReplayFile(path)`: each call gets t
 for its procedure and payload, in order, and a call with none dies with `Cassette.NoRecording`.
 Streams replay their elements at once, or at their recorded times when you provide
 `Cassette.RecordedDelays` as `true`. A cassette never holds the partner nodes' API key or token,
-but it holds the prompts, workflows and images that went through: they are your data, so read a
+nor a Python traceback, but it holds the prompts, workflows and images that went through, and the
+server's error messages and log: they are your data, so read a
 cassette before you commit it.
 
 ## Entry points

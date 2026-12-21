@@ -8,6 +8,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, it, layer } from "@effect/vitest"
 import {
   Array,
+  Clock,
   Effect,
   Exit,
   Fiber,
@@ -196,6 +197,77 @@ it.effect("never writes the partner nodes' key and token, and plays a call that 
       extraData: { extra_pnginfo: { a: 1 } }
     })
     assert.deepStrictEqual(yield* replayed(withSecrets, cassette), queued)
+  })
+)
+
+const queued = (extraData?: Readonly<Record<string, string>>) =>
+  Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+    comfy("QueuePrompt", { workflow: Samples.txt2img, ...(extraData === undefined ? {} : { extraData }) })
+  )
+
+it.effect("plays a call that sent only the key and token for one that sends neither", () =>
+  Effect.gen(function* () {
+    const [seen, cassette] = yield* recorded(queued({ api_key_comfy_org: "key-7f3a91" }))
+    assert.deepStrictEqual<unknown>(cassette.calls[0]?.payload, { workflow: Samples.txt2img })
+    assert.deepStrictEqual(yield* replayed(queued(), cassette), seen)
+  })
+)
+
+it.effect("keeps no traceback lines and no key from an answer", () =>
+  Effect.gen(function* () {
+    const promptId = ComfySchema.PromptId.make("0b9f4a5e-6c1d-4e2f-8a3b-5c6d7e8f9a0b")
+    const failing = Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const error = yield* Effect.flip(
+        ComfySchema.outputsOf(comfy("Run", { workflow: { "1": { class_type: "Boom", inputs: {} } }, promptId }))
+      )
+      return { error, job: yield* comfy("GetJob", { jobId: promptId }) }
+    })
+    const [seen, cassette] = yield* within(
+      Effect.all([failing, recorder]),
+      Cassette.layerRecord.pipe(
+        Layer.provide(
+          FakeComfy.layerClientWith({
+            onPrompt: () =>
+              Effect.succeed(
+                FakeComfy.Outcome.cases.Fail.make({
+                  nodeId: "1",
+                  exceptionType: "ValueError",
+                  message: "boom",
+                  traceback: ['  File "/home/me/ComfyUI/nodes.py", line 1\n'],
+                  outputs: {}
+                })
+              )
+          })
+        )
+      )
+    )
+    assert.isTrue(String.includes(Formatter.formatJson(seen), "/home/me"))
+    assert.isFalse(String.includes(Formatter.formatJson(cassette), "/home/me"))
+    const again = yield* replayed(failing, cassette)
+    assert.instanceOf(again.error, ComfyError.RunFailed)
+    assert.strictEqual(again.error.message, seen.error.message)
+    assert.isFalse(String.includes(Formatter.formatJson(again), "traceback"))
+  })
+)
+
+it.effect("measures a call's time on the monotonic clock, whatever the wall clock does", () =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock
+    const ticks = yield* Ref.make(0n)
+    // A wall clock that never moves, and a monotonic one 5 ms further each time it is read.
+    const stepping: Clock.Clock = {
+      currentTimeMillisUnsafe: () => 0,
+      currentTimeMillis: Effect.succeed(0),
+      currentTimeNanosUnsafe: () => 0n,
+      currentTimeNanos: Effect.succeed(0n),
+      monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+      monotonicTimeNanos: Ref.updateAndGet(ticks, (now) => now + 5_000_000n),
+      sleep: (duration) => clock.sleep(duration)
+    }
+    const [, cassette] = yield* recorded(Effect.provideService(models("checkpoints"), Clock.Clock, stepping))
+    const end = cassette.calls[0]?.end
+    assert.isTrue(end !== undefined && Cassette.End.guards.Succeeded(end) && end.at >= 5)
   })
 )
 

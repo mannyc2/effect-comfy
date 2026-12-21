@@ -19,7 +19,7 @@ import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientReques
 import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
-import { type CallError, type CallOptions, erase } from "./erasedRpc.ts"
+import { type CallError, erase, flatClient } from "./erasedRpc.ts"
 import { errorStatus, unreachable } from "./http.ts"
 
 /** WebSocket transport options shared by remote RPC client layers. */
@@ -276,23 +276,8 @@ export const mapFlatClientErrors = <Rpcs extends Rpc.Any, EIn, TargetRpcs extend
     stream: Stream.Stream<unknown, CallError<Rpcs> | EIn>
   ): Stream.Stream<unknown, CallError<TargetRpcs> | EOut> =>
     stream.pipe(Stream.catch((error) => Stream.fromEffect(mapError(error))))
-  const wrapped = (tag: string, payload: unknown, options?: CallOptions) => {
-    // For a queue the caller reads the one built below, so the stream feeding
-    // it buffers one element: a second buffer of `streamBufferSize` would pull
-    // about twice what a direct client pulls.
-    const result = call(
-      tag,
-      payload,
-      options?.asQueue === true ? { ...options, asQueue: false, streamBufferSize: 1 } : options
-    )
-    if (!Stream.isStream(result)) {
-      return result.pipe(Effect.catch((error) => mapError(error)))
-    }
-    const stream = mapStream(result)
-    // 16 is RpcClient's own default buffer for a stream. The queue's capacity
-    // also caps how many elements one `Queue.takeN` gives.
-    return options?.asQueue === true ? Stream.toQueue(stream, { capacity: options.streamBufferSize ?? 16 }) : stream
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- every procedure declares the target error channel; the rest of the result is the underlying client's own
-  return wrapped as unknown as RpcClient.RpcClient.Flat<TargetRpcs, EOut>
+  return flatClient<TargetRpcs, EOut>((tag, payload, options) => {
+    const result = call(tag, payload, options)
+    return Stream.isStream(result) ? mapStream(result) : result.pipe(Effect.catch((error) => mapError(error)))
+  })
 }
