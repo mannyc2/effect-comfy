@@ -92,7 +92,8 @@ An input spec is `[TYPE]` or `[TYPE, options]`:
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
 `display_name`. `widgetType` names the widget the editor draws when it is not the type's own: the
 `FLOAT` widget for a `FLOAT,INT`, or one of the editor's own for a `STRING` (`PAINTER`,
-`CAMERA_ANGLE_VIEW`), which still sends a string. `socketless` means a widget with no socket. The
+`CAMERA_ANGLE_VIEW`), which still sends a string. An input
+shown as the widget of another type keeps the types it links to in `socketType`. `socketless` means a widget with no socket. The
 editor draws its own widgets for types such as `COLOR`, `CURVE` or `BOUNDING_BOX`, which look like
 link types, so their `default` is the widget's. Hidden inputs are strings in V1
 (`"prompt": "PROMPT"`) and one-element arrays in V3.
@@ -769,14 +770,14 @@ each with the input's path, for a form to show beside it. The schema says what t
 | `dynamicCombo`                                          | `{ [key]: values }` for one of its options, or the key alone when none of the values that option adds is required |
 | `link`, `autogrow`, `dynamicGroup`, `dynamic`, `opaque` | `Schema.Never`, with a message saying a link or code sets it; the struct leaves it out                            |
 
-An input that is optional, or has a default, is an optional key. A default is an annotation
+An input that is optional, has a default, or may have one (its type is `number | undefined`), is an
+optional key. A default is an annotation
 (`Schema.toJsonSchemaDocument` writes it as `default`), not filled in on decoding: `Graph.build`
 sends a missing value's default, as ComfyUI's editor does. A key the struct does not name is
 dropped, not refused (Effect's default), so a form's own fields do not fail it. A decoded struct is
 what `graph.add` takes for those inputs, links left to the caller, but for a DynamicCombo option
 that adds a required link: the schema takes its key alone, where `add` wants the link too. An
-`opaque` input, which a `Graph.Input` cannot tell from a link, takes no value either, though its
-type is `unknown`. Numbers are checked as `NodeSpec.valueSchema` checks them (both use
+`opaque` input takes no value either, as no schema can tell what it would be. Numbers are checked as `NodeSpec.valueSchema` checks them (both use
 `src/internal/numbers.ts`), but from the generated classes rather than the server's definitions,
 so it runs offline.
 
@@ -858,12 +859,10 @@ or a value given to an input that takes links, not checked. They differ here:
   recording's `source_stats: "nope"`). These report the key.
 - **Stricter: MatchType.** `NodeSpec` reads a `COMFY_MATCHTYPE_V3` input as a link of the types its
   template allows, as the editor does; ComfyUI takes any link there and leaves it to the editor.
-- **Narrowed types: stricter offline, looser live.** `NodeSpec` reads an input of several types
-  shown as one widget (`FLOAT,INT` drawn as `FLOAT`) as that widget's kind and keeps no other
-  type, and `comfy codegen` writes it so. Offline, then, an `INT` link to
-  `LTXVEmptyLatentAudio`'s `frame_rate` is refused. Live, a widget's spec says it was read this
-  way (`widgetType`), so a link to such an input is not checked at all, where ComfyUI checks it
-  against every type.
+- **Narrowed types: stricter offline.** `NodeSpec` reads an input of several types shown as one
+  widget (`FLOAT,INT` drawn as `FLOAT`) as that widget's kind, and `comfy codegen` writes it so.
+  Offline, then, an `INT` link to `LTXVEmptyLatentAudio`'s `frame_rate` is refused. Live, the
+  input's `socketType` keeps every type, and a link is checked against them, as ComfyUI does.
 - **Looser offline: what the classes leave out.** Whether a class is an output node, a file
   input's choices and whether a combo takes several choices (`multiselect`) are not in the
   generated classes, so offline a workflow with no output node, a missing file and a list given to
@@ -1092,12 +1091,13 @@ replaces with its own (`EditorOnlyClass`); a list that is no link, a link to a n
 is not there, and a loop (`MalformedLink`, `MissingSource`, `MissingOutput`, `Loop`, which
 `Template.make` reports too); an input the node does not have, or that its option or rows do not add
 (`UnknownInput`); and `Unplaceable`: a value for an input that is only a socket, a link to a widget
-without a socket (an upload button, a DynamicGroup's count), or a value other than the one the
+without a socket (an upload button, a DynamicGroup's count) or to a DynamicCombo, whose options
+ComfyUI matches no link to, or a value other than the one the
 editor sends for a widget of its own (a 3D view's `image`, a CustomCombo's `index`) or for one it
 never sends. Like `toApi`, it refuses values the editor makes when it queues (`QueueTimeValue`):
 `%date:…%` and `%Node.widget%` in a save class's `filename_prefix`, a dynamic prompt with a
-backslash before `{`, `}` or `|`, or at its end, which the editor cannot send, and an unlinked
-webcam or Load3D scene.
+backslash before `{`, or at its end, which the editor cannot send, and an unlinked webcam or Load3D
+scene. A default it would rewrite is saved so that it sends it, or refused the same way.
 
 Not done:
 
@@ -1160,7 +1160,8 @@ ApiWorkflow.diff(before, after) // { paired, changed, added, removed }
   whose title is unique in both workflows; then each node left, the nodes it reads from first, with
   the node of its class whose links differ least, then its values, then what reads it. A link is
   unchanged when it reads the same output of the paired node, whatever its id. A loop, which
-  ComfyUI refuses, is compared through the classes of the nodes in it, so it cannot hang the diff.
+  ComfyUI refuses, is paired by the classes of the nodes in it, so it cannot hang the diff, and a
+  link to one of its nodes is unchanged only when it reads the node paired with.
   `Diff` is a `Schema`, so a diff crosses an RPC as it is.
 
 The test against the recorded template gallery checks the promise that matters: every template the

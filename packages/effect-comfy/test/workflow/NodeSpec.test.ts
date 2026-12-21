@@ -396,6 +396,9 @@ describe("NodeSpec", () => {
       step: undefined,
       control: false
     })
+    // It still takes a link of either type.
+    assert.strictEqual(slot.socketType, "FLOAT,INT")
+    assert.isUndefined(NodeSpec.inputSlot("fps", ["FLOAT", { widgetType: "FLOAT" }], true).socketType)
   })
 
   it.effect("reads a MatchType input as a link of the types its template allows, and its output as any type", () =>

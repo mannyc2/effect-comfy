@@ -260,8 +260,10 @@ export type InputSpec = typeof InputSpec.Type
  *
  * `widgetType` names the widget the editor draws for the input when ComfyUI
  * names one: a painted mask (`PAINTER`) for a `STRING`, or the `FLOAT` widget
- * for an input that takes `FLOAT,INT`. `socketless` means the editor draws
- * the widget only, with no socket to link it.
+ * for an input that takes `FLOAT,INT`. `spec` is then the widget's kind, and
+ * `socketType` the type the input was declared with (`FLOAT,INT`), which is
+ * what links to it. `socketless` means the editor draws the widget only, with
+ * no socket to link it.
  *
  * @since 0.0.0
  * @category models
@@ -272,6 +274,7 @@ export const InputSlot = Schema.Struct({
   forceInput: Schema.Boolean,
   tooltip: Schema.optional(Schema.String),
   widgetType: Schema.optional(Schema.String),
+  socketType: Schema.optional(Schema.String),
   socketless: Schema.optional(Schema.Boolean),
   spec: InputSpec
 })
@@ -524,6 +527,13 @@ const within = (bound: number | undefined, side: "min" | "max"): number | undefi
     ? towardZero(bound)
     : bound
 
+// Whether a widget of another type stands for the input's own.
+const isShownAs = (
+  head: typeof RawHead.Type,
+  options: RawOptions
+): options is RawOptions & { readonly widgetType: string } =>
+  Predicate.isString(head) && options.widgetType !== undefined && Array.contains(valueTypes, options.widgetType)
+
 const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): InputSpec => {
   const bounds = {
     min: within(options.min, "min"),
@@ -533,10 +543,7 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
   // An input of several types, such as `FLOAT,INT`, takes the value of the
   // widget `widgetType` names. A widget of the editor's own, such as a painted
   // mask (`PAINTER`) for a `STRING`, still sends the input's type.
-  const shown =
-    Predicate.isString(head) && options.widgetType !== undefined && Array.contains(valueTypes, options.widgetType)
-      ? options.widgetType
-      : head
+  const shown = isShownAs(head, options) ? options.widgetType : head
   return Match.value(shown).pipe(
     Match.withReturnType<InputSpec>(),
     Match.when("INT", () => {
@@ -806,6 +813,9 @@ const plainInputSlot = (name: string, raw: unknown, required: boolean): InputSlo
       forceInput: options.forceInput === true || (!required && options.defaultInput === true),
       tooltip: options.tooltip,
       ...(options.widgetType === undefined ? {} : { widgetType: options.widgetType }),
+      ...(Predicate.isString(head) && isShownAs(head, options) && head !== options.widgetType
+        ? { socketType: Array.join(linkTypes(head), ",") }
+        : {}),
       ...(options.socketless === true ? { socketless: true } : {}),
       spec: specOf(name, head, options)
     })

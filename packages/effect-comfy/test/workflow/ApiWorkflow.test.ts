@@ -1,20 +1,15 @@
-import { NodeServices } from "@effect/platform-node"
-import { assert, describe, it, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema } from "effect"
+import { assert, describe, it } from "@effect/vitest"
+import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
 import { Graph } from "../../src/graph/index.ts"
 import { txt2img, upscale } from "../../src/testing/Samples.ts"
 import { ApiWorkflow } from "../../src/workflow/index.ts"
-import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Nodes from "../fixtures/nodes.ts"
-import * as Recording from "../recorded/Recording.ts"
+import { isUnchanged, ok, renamed, renumber } from "./galleryDiff.ts"
 
 type Workflow = Record<string, ApiWorkflow.ApiNode>
 
 // The samples are known to decode; a failure there is a broken test, not a result.
 const nodesOf = (workflow: unknown) => Effect.orDie(Schema.decodeUnknownEffect(ApiWorkflow.Nodes)(workflow))
-
-const ok = <A, E>(result: Result.Result<A, E>): A =>
-  Result.getOrElse(result, (error) => assert.fail(`expected a success, got ${String(error)}`))
 
 const failure = <A, E>(result: Result.Result<A, E>): E =>
   Result.match(result, {
@@ -35,33 +30,6 @@ const titleOf = (node: ApiWorkflow.ApiNode | undefined) => metaOf(node)?.title
 
 const node = (classType: string, inputs: Readonly<Record<string, unknown>>, title?: string): ApiWorkflow.ApiNode =>
   Predicate.isUndefined(title) ? { class_type: classType, inputs } : { class_type: classType, inputs, _meta: { title } }
-
-// The workflow with each node under the id `rename` gives it, its links
-// renamed too, in the reverse order: ids that are no integers keep the order
-// they are written in.
-const renumber = (workflow: ApiWorkflow.Nodes, rename: (id: string) => string): Workflow =>
-  Record.fromEntries(
-    Array.reverse(
-      Array.map(
-        Record.toEntries(workflow),
-        ([id, each]) =>
-          [
-            rename(id),
-            {
-              ...each,
-              inputs: Record.map(each.inputs, (value) =>
-                ApiGraph.isLink(value) ? [rename(value[0]), value[1]] : value
-              )
-            }
-          ] as const
-      )
-    )
-  )
-
-const renamed = (id: string) => `n${id}`
-
-const isUnchanged = (changes: ApiWorkflow.Diff) =>
-  changes.changed.length === 0 && changes.added.length === 0 && changes.removed.length === 0
 
 interface Text2Image {
   readonly ids?: Graph.Ids
@@ -340,6 +308,13 @@ describe("ApiWorkflow.patch", () => {
   )
 })
 
+// Nodes of one class, each reading the one given for it.
+const ring = (...sources: ReadonlyArray<string>): Workflow =>
+  Record.fromEntries(Array.map(sources, (source, at) => [`${at + 1}`, node("A", { from: [source, 0] })]))
+
+const inputsChanged = (was: Workflow, now: Workflow) =>
+  Array.map(ApiWorkflow.diff(was, now).changed, (change) => [change.before, change.inputs])
+
 describe("ApiWorkflow.diff", () => {
   it.effect("pairs an exported workflow with the same one built, node for node", () =>
     Effect.gen(function* () {
@@ -502,6 +477,23 @@ describe("ApiWorkflow.diff", () => {
     ])
   })
 
+  it("finds a loop of alike nodes rewired, and one renumbered unchanged", () => {
+    // Two nodes that read each other, then each itself.
+    assert.deepStrictEqual(inputsChanged(ring("2", "1"), ring("1", "2")), [
+      ["1", [{ input: "from", before: ["2", 0], after: ["1", 0] }]],
+      ["2", [{ input: "from", before: ["1", 0], after: ["2", 0] }]]
+    ])
+    const three = ring("2", "3", "1")
+    assert.isTrue(
+      isUnchanged(
+        ApiWorkflow.diff(
+          three,
+          renumber(three, (id) => renamed(id))
+        )
+      )
+    )
+  })
+
   it("compares the nodes of a loop without hanging", () => {
     const loop: Workflow = {
       "1": node("A", { from: ["2", 0], strength: 1 }),
@@ -645,69 +637,3 @@ describe("ApiWorkflow.diff", () => {
     })
   )
 })
-
-// The editor's conversion of every template of the gallery, against a copy
-// renumbered, and against copies renumbered with one value changed: one for
-// each node with a number among its inputs.
-for (const version of Recording.recorded) {
-  layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(
-    `ApiWorkflow.diff on ComfyUI ${version}'s gallery`,
-    (gallery) => {
-      gallery.effect(
-        "pairs every node of a renumbered template, and finds one value changed in it as that one change",
-        () =>
-          Effect.gen(function* () {
-            const recording = yield* Recording.Recording
-            const templates = yield* recording.templates
-            // Some templates use custom nodes, which a clean editor writes
-            // without a class.
-            const workflows = Array.filterMap(templates, (template) =>
-              "output" in template.editor
-                ? Result.mapBoth(Schema.decodeUnknownResult(ApiWorkflow.Nodes)(template.editor.output), {
-                    onFailure: () => undefined,
-                    onSuccess: (workflow) => ({ name: template.name, workflow })
-                  })
-                : Result.failVoid
-            )
-            assert.isAbove(workflows.length, 100)
-            for (const { name, workflow } of workflows) {
-              assert.deepStrictEqual(
-                ApiWorkflow.diff(workflow, workflow).paired,
-                Array.map(Record.keys(workflow), (id) => ({ before: id, after: id }))
-              )
-              const renumbered = ApiWorkflow.diff(
-                workflow,
-                renumber(workflow, (id) => renamed(id))
-              )
-              assert.isTrue(isUnchanged(renumbered), name)
-              assert.strictEqual(renumbered.paired.length, Record.size(workflow))
-              // The first number input of each node that has one, changed to
-              // one it cannot equal.
-              const numbers = Array.filterMap(Record.toEntries(workflow), ([id, each]) =>
-                Result.fromOption(
-                  Array.findFirst(Record.toEntries(each.inputs), ([input, value]) =>
-                    Predicate.isNumber(value)
-                      ? Option.some({ id, classType: each.class_type, input, value, next: value === 0 ? 1 : -value })
-                      : Option.none()
-                  ),
-                  () => undefined
-                )
-              )
-              for (const { id, classType, input, value, next } of numbers) {
-                const changed = ok(ApiWorkflow.patch(workflow, { [id]: { inputs: { [input]: next } } }))
-                assert.deepStrictEqual(
-                  ApiWorkflow.diff(
-                    workflow,
-                    renumber(changed, (each) => renamed(each))
-                  ).changed,
-                  [{ before: id, after: renamed(id), classType, inputs: [{ input, before: value, after: next }] }],
-                  `${name}: ${id}.${input}`
-                )
-              }
-            }
-          }),
-        { timeout: 120_000 }
-      )
-    }
-  )
-}

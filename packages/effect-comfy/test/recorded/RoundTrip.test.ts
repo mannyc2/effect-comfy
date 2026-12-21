@@ -11,10 +11,11 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Equal, Layer, Option, Order, Record, Result, Schema } from "effect"
+import { Array, Effect, Equal, Layer, Option, Order, Predicate, Record, Result, Schema } from "effect"
 import type { ApiWorkflow } from "../../src/workflow/index.ts"
 import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
 import * as ApiGraph from "../../src/internal/apiGraph.ts"
+import { typesMatch } from "../../src/internal/validation.ts"
 import * as Recording from "./Recording.ts"
 
 type Workflow = Readonly<Record<string, ApiWorkflow.ApiNode>>
@@ -51,6 +52,31 @@ const metaOf = ({ _meta: meta }: ApiWorkflow.ApiNode) => meta
 
 const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
 const show = (value: unknown) => Option.getOrElse(encodeJson(value), () => "?")
+
+const typeText = (type: unknown): string => (Predicate.isString(type) ? type : show(type))
+
+// The links of an editor workflow whose type their socket does not take, which
+// the editor would not connect.
+const misfits = (editor: EditorWorkflow.EditorWorkflow): ReadonlyArray<string> => {
+  const sockets = Array.flatMap(editor.nodes, (node) =>
+    Array.map(node.inputs ?? [], ({ link, name, type }) => ({
+      link,
+      name: `${node.type}.${name}`,
+      type: typeText(type)
+    }))
+  )
+  const typeOf = new Map(
+    Array.filterMap(editor.links ?? [], (link) =>
+      Array.isArray(link) ? Result.succeed([link[0], typeText(link[5])] as const) : Result.failVoid
+    )
+  )
+  return Array.filterMap(sockets, ({ link, name, type }) => {
+    const given = Predicate.isNumber(link) ? typeOf.get(link) : undefined
+    return given === undefined || typesMatch(given, type)
+      ? Result.failVoid
+      : Result.succeed(`${name} takes ${type}, not ${given}`)
+  })
+}
 
 // How the workflow `fromApi` and `toApi` gave back differs from the one they
 // were given, input by input.
@@ -94,6 +120,7 @@ const line = Effect.fnUntraced(function* (
   }
   const back = yield* Effect.result(
     EditorWorkflow.fromApi(api.value, specs).pipe(
+      Effect.tap((editor) => Effect.sync(() => assert.deepStrictEqual(misfits(editor), [], template.name))),
       Effect.flatMap((editor) => EditorWorkflow.decode(editor)),
       Effect.flatMap((editor) => EditorWorkflow.toApi(editor, specs))
     )
