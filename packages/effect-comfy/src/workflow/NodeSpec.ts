@@ -14,6 +14,7 @@
  */
 import { Array, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
+import { bounded, Integer } from "../internal/numbers.ts"
 import * as DecimalText from "./internal/decimalText.ts"
 
 // -----------------------------------------------------------------------------
@@ -893,25 +894,6 @@ export const fromObjectInfo = (objectInfo: ObjectInfo): Record<string, NodeSpec>
 // -----------------------------------------------------------------------------
 // Values
 // -----------------------------------------------------------------------------
-
-// Any whole number, as ComfyUI's `int()` takes it. `Schema.Int` stops at
-// 2^53, and a seed goes up to 2^64 - 1: the editor sends one past 2^53 as the
-// nearest number JavaScript holds.
-const Integer = Schema.Finite.check(
-  Schema.makeFilter((n: number) => globalThis.Number.isInteger(n), {
-    expected: "an integer",
-    toJsonSchema: () => ({ type: "integer" }),
-    arbitraryConstraint: { number: "integer" }
-  })
-)
-
-const bounded = (
-  schema: Schema.Codec<number>,
-  spec: { readonly min?: number | undefined; readonly max?: number | undefined }
-): Schema.Codec<number> => {
-  const min = Predicate.isUndefined(spec.min) ? schema : schema.check(Schema.isGreaterThanOrEqualTo(spec.min))
-  return Predicate.isUndefined(spec.max) ? min : min.check(Schema.isLessThanOrEqualTo(spec.max))
-}
 
 // A MultiCombo's value: one choice, or a list of them, which a prompt holds as
 // `{ "__value__": [...] }`, as the editor sends it: a bare list reads as a link.

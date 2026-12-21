@@ -163,8 +163,11 @@ and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a work
 `Graph.build` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
 
 `Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
-from your server. The compiler checks every link and fixed choice; `Graph.validate` and
-`ComfyPreflight` (below) check the rest before the workflow is queued.
+from your server: all of them, or just those you name or your workflows use
+(`--classes`, `--from-workflows`), asked for one at a time. The compiler checks every link and
+fixed choice; `Graph.validate` and `ComfyPreflight` (below) check the rest before the workflow is
+queued. A build script can write the module itself with `NodeCodegen.fetchClasses` and
+`NodeCodegen.sync`, and fail in CI with `NodeCodegen.check` when the server's classes changed.
 
 ```ts
 import { Graph } from "effect-comfy/graph"
@@ -181,6 +184,10 @@ const workflow = Graph.build((graph) => {
 
 comfy("Run", { workflow })
 ```
+
+`Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
+out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
+one input's: for a form, command line flags or an HTTP API whose decoded values `graph.add` takes.
 
 `comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
 format, or a PNG ComfyUI saved) as such a module, one `graph.add` per node, which builds the same

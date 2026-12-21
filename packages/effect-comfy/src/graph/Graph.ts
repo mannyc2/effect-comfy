@@ -25,6 +25,9 @@
  * `ComfyPreflight` checks a workflow against a live server, its files
  * included, before it is queued.
  *
+ * `toSchema` gives the values a class takes as an Effect `Schema`, ranges
+ * and choices included, for the forms, flags and HTTP APIs that fill them.
+ *
  * ```ts
  * const workflow = Graph.build((graph) => {
  *   const checkpoint = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "sd_xl_base_1.0.safetensors" })
@@ -35,9 +38,10 @@
  *
  * @since 0.0.0
  */
-import { Array, Formatter, Match, Option, Predicate, Record, Result, String } from "effect"
+import { Array, Formatter, Match, Option, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import type { Choice, Upload } from "../workflow/NodeSpec.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import * as Numbers from "../internal/numbers.ts"
 import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
 
@@ -1199,6 +1203,186 @@ export const buildWith = <A>(
   }
   const result = define(builder([]))
   return { workflow: Record.fromEntries(nodes), result }
+}
+
+// -----------------------------------------------------------------------------
+// Schemas
+// -----------------------------------------------------------------------------
+
+// What an input takes as a value, without the outputs it also takes: what a
+// form, a flag or a request gives for it. A DynamicCombo takes one of its
+// options, with the values of the inputs that option adds; a link, and a
+// dynamic input other than a DynamicCombo, take none (`never`).
+type ValueOf<I> = I extends { readonly dynamic: "DynamicCombo"; readonly branches: infer O extends Branches }
+  ? OptionValue<O>
+  : I extends { readonly dynamic: string }
+    ? never
+    : Exclude<TakesOf<I>, Output>
+
+// One option of a DynamicCombo: its key alone when the option's values can
+// all be left out, or an object of that one key holding them.
+type OptionValue<O extends Branches> = {
+  readonly [K in keyof O & string]:
+    | (object extends Schema.Struct.Type<ValueFields<O[K]>> ? K : never)
+    | { readonly [Key in K]: Schema.Struct.Type<ValueFields<O[K]>> }
+}[keyof O & string]
+
+// Whether an input is a struct's field: one that takes a value of a type it
+// names. One that takes `unknown` is not: an `opaque` input, or an `Input`
+// whose type does not say its kind.
+type IsValue<I> = [ValueOf<I>] extends [never] ? false : unknown extends ValueOf<I> ? false : true
+
+type ValueField<I> =
+  I extends Input<unknown, true> ? Schema.optionalKey<Schema.Codec<ValueOf<I>>> : Schema.Codec<ValueOf<I>>
+
+/**
+ * The fields of the schema `toSchema` makes for a node class with inputs
+ * `I`: one per input that takes a value, which can be left out when the
+ * input can.
+ *
+ * @since 0.0.4
+ * @category schemas
+ */
+export type ValueFields<I extends Inputs> = {
+  readonly [K in keyof I as IsValue<I[K]> extends true ? K : never]: ValueField<I[K]>
+}
+
+// The message a value given for an input that takes none fails with.
+const takesNone = (input: Input): string =>
+  isExpanding(input)
+    ? `Expected the inputs ${input.type} expands into, given in code, not a value`
+    : `Expected a link to another node's ${input.type === "*" ? "" : `${input.type} `}output, not a value`
+
+// Whether an input can be left out: `build` sends its default, or nothing.
+const omittable = (input: Input): boolean => !input.required || input.default !== undefined
+
+// The schema of the value an input takes, with its default as an
+// annotation, or `None` when it takes no value. An input whose type is no
+// value type is a link, or one `opaque` describes, which cannot be told from
+// a link here, as `validate` cannot.
+const valueSchema = (input: Input): Option.Option<Schema.Top> => {
+  const schema: Option.Option<Schema.Top> = isExpanding(input)
+    ? input.dynamic === "DynamicCombo"
+      ? Option.some(optionSchema(input.branches))
+      : Option.none()
+    : Match.value(input.type).pipe(
+        Match.withReturnType<Option.Option<Schema.Top>>(),
+        Match.when("INT", () => Option.some(Numbers.bounded(Numbers.Integer, input))),
+        Match.when("FLOAT", () => Option.some(Numbers.bounded(Schema.Finite, input))),
+        Match.when("STRING", () => Option.some(Schema.String)),
+        Match.when("BOOLEAN", () => Option.some(Schema.Boolean)),
+        // A `file` input's choices are the server's, so any name is one.
+        Match.when("COMBO", () =>
+          Option.some(input.options === undefined ? Schema.String : Schema.Literals(input.options))
+        ),
+        Match.orElse(() => Option.none())
+      )
+  return input.default === undefined
+    ? schema
+    : Option.map(schema, (value) => value.annotate({ default: input.default }))
+}
+
+// The fields of a struct for `inputs`: one per input that takes a value.
+const valueFields = (inputs: Inputs): Record<string, Schema.Top> =>
+  Record.fromEntries(
+    Array.getSomes(
+      Array.map(Record.toEntries(inputs), ([name, input]) =>
+        Option.map(valueSchema(input), (schema) =>
+          Tuple.make(name, omittable(input) ? Schema.optionalKey(schema) : schema)
+        )
+      )
+    )
+  )
+
+// A DynamicCombo's value: for each option, its key alone when no value it
+// adds is required, and the object of its key with the values it adds.
+const optionSchema = (branches: Branches): Schema.Top =>
+  Schema.Union(
+    Array.flatMap(Record.toEntries(branches), ([key, branch]) => {
+      const fields = Schema.Struct(valueFields(branch))
+      const keyAlone = Array.every(
+        Record.values(branch),
+        (input) => omittable(input) || Option.isNone(valueSchema(input))
+      )
+      return [...(keyAlone ? [Schema.Literal(key)] : []), Schema.Struct(Record.singleton(key, fields))]
+    })
+  )
+
+/**
+ * An Effect `Schema` for the values a node class takes, for a form, command
+ * line flags or an HTTP API that fills them in, and whose decoded value
+ * `add` takes, with the links added.
+ *
+ * Given an input, it is the schema of its value:
+ *
+ * - `int` and `float`: a number within the input's `min` and `max`, and a
+ *   whole one for an `int` (of any size, as ComfyUI's seeds go past 2^53).
+ * - `string` and `boolean`: text, or `true` or `false`.
+ * - `combo`: one of its choices; `file`: any text, as the server's files
+ *   change.
+ * - `dynamicCombo`: one of its options, as `add` takes it: the key alone
+ *   when the values the option adds can all be left out, or an object of
+ *   that key holding them.
+ * - A link, and any other dynamic input (`autogrow`, `dynamicGroup`,
+ *   `dynamic`), takes no value: its schema is `Schema.Codec<never>`, which
+ *   refuses every value with a message saying what the input takes. So does
+ *   an input `opaque` describes, which a `Graph.Input` cannot tell from a
+ *   link.
+ *
+ * An input's default, when it has one, is the schema's `default`
+ * annotation, which JSON Schema and forms show.
+ *
+ * Given a node class, it is a `Schema.Struct` of its inputs that take a
+ * value, in their order: an input that can be left out (an optional one, or
+ * one with a default) is an optional key. A value left out stays out when it
+ * is decoded, and `build` sends the input's default for it: the types do not
+ * say which inputs have one.
+ *
+ * **Example** (Checking a value a form gives for an input)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const Steps = Graph.toSchema(Graph.int({ default: 20, min: 1, max: 10000 }))
+ *
+ * Schema.decodeUnknownSync(Steps)(30) // => 30
+ * Schema.is(Steps)(2.5) // => false
+ * Schema.is(Graph.toSchema(Graph.combo(["euler", "dpmpp_2m"])))("lanczos") // => false
+ * Schema.is(Graph.toSchema(Graph.link("MODEL")))("model.safetensors") // => false
+ * ```
+ *
+ * **Example** (Taking a node class's values from a request)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema } from "effect"
+ * import { Graph } from "effect-comfy/graph"
+ *
+ * const KSampler = Graph.node("KSampler", {
+ *   inputs: {
+ *     model: Graph.link("MODEL"),
+ *     steps: Graph.int({ default: 20, min: 1, max: 10000 }),
+ *     sampler_name: Graph.combo(["euler", "dpmpp_2m"])
+ *   },
+ *   outputs: [["LATENT", "LATENT"]]
+ * })
+ * const Settings = Graph.toSchema(KSampler)
+ *
+ * Object.keys(Settings.fields) // => ["steps", "sampler_name"]
+ * Schema.decodeUnknownSync(Settings)({ sampler_name: "euler" }) // => { sampler_name: "euler" }
+ * Schema.is(Settings)({ steps: 30 }) // => false
+ * ```
+ *
+ * @since 0.0.4
+ * @category schemas
+ */
+export function toSchema<I extends Inputs, O extends Outputs>(node: Node<I, O>): Schema.Struct<ValueFields<I>>
+export function toSchema<I extends Input>(input: I): Schema.Codec<ValueOf<I>>
+export function toSchema(described: Node | Input): Schema.Top {
+  if ("classType" in described) {
+    return Schema.Struct(valueFields(described.inputs)).annotate({ title: described.title })
+  }
+  return Option.getOrElse(valueSchema(described), () => Schema.Never.annotate({ message: takesNone(described) }))
 }
 
 // -----------------------------------------------------------------------------

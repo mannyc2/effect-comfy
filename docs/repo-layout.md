@@ -218,14 +218,17 @@ anything. The library now has eight entry points, chosen by what each one needs:
 | `effect-comfy/testing`  | `FakeComfy`, `Samples`                                                                                                                                                                                                           | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
-  (`internal/nullAsMissing.ts`, and `internal/closest.ts` and `internal/apiGraph.ts`, which
-  `Template` shares with `Graph.validate` and `ComfyPreflight`), `graph` and the client only
+  (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
+  `Template` shares with `Graph.validate` and `ComfyPreflight`; `internal/numbers.ts`, the
+  numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
   `ComfyPreflight` share), `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
-  stay usable in a browser bundle or a build script with no network code.
+  stay usable in a browser bundle or a build script with no network code. `NodeCodegen.sync` and
+  `check` take Effect's `FileSystem` service, which a platform's layer provides; `graph` imports no
+  platform.
 - **Errors have their own module.** `ComfyError` holds the errors the procedures declare, so code
   that handles them needs neither the contract nor `ComfySchema`'s data types.
 - **`testing` ships.** `FakeComfy` (a fake ComfyUI on the caller's `HttpServer`, or wired to a
@@ -259,7 +262,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `apps/cli/src/commands/codegen.ts`, `apps/cli/src/commands/toTs.ts`,
   `apps/cli/src/internal/nodeClasses.ts` and `examples/src/codegen.ts`. Then drop the two export
   lines in `src/graph/index.ts`, the `codegen` and `to-ts` subcommands in `apps/cli/src/Cli.ts`,
-  their five tests in `apps/cli/test/Cli.test.ts` (with the helpers only the `to-ts` ones use) and
+  their eight tests in `apps/cli/test/Cli.test.ts` (with `decodeNodes` and the helpers only the
+  `to-ts` ones use) and
   the codegen lines of the saved node list test there, the
   `NodeCodegen` property in `test/Properties.test.ts`, the generated module among the valid cases
   of `no-invisible-characters` in `scripts/lint/plugin.test.ts`, and the example's row in

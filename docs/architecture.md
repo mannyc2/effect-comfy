@@ -596,9 +596,15 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   conversion to the API format and back, `toApi` and `fromApi`), `NodeSpec` (`/object_info` as
   specs), `PngMetadata` and `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: the typed builder, with `Graph.validate`, the
-  offline check of any API workflow against node classes, and the generator behind `comfy codegen`
-  (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds the module with Effect's
-  `Codegen.Module` (experimental), which names the exports and the `Graph` import.
+  offline check of any API workflow against node classes, `Graph.toSchema`, an Effect Schema of the
+  values an input or a node class takes (for a form or an API that fills them in), and the
+  generator behind `comfy codegen` (layer 2 in [workflows.md](workflows.md)). `NodeCodegen` builds
+  the module with Effect's `Codegen.Module` (experimental), which names the exports and the `Graph`
+  import. `selectClasses` and `fetchClasses` pick the classes a project uses, from a node list or
+  one `/object_info/{class}` request each (four at a time; the fetch is passed in, so `graph` does
+  not depend on the client), failing with `MissingNodeClasses` and the nearest names for a class
+  there is not. `sync` writes the module through Effect's `FileSystem` when it changed, and `check`
+  fails with `Outdated` or `Unreadable` when the file is not what the classes give.
   `src/graph/GraphCodegen.ts`, behind `comfy to-ts`, goes the other way: a workflow as a module of
   `graph.add` calls against that module, which builds the same workflow, laid out as oxfmt would. It
   shares the names of the classes and their outputs with `NodeCodegen` through
@@ -615,7 +621,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   downloads over two fake backends, the file on one.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check]`, `comfy convert <workflow> [--out <file>]`,
+  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check] [--classes <names>] [--from-workflows <file>] [--module <name>]` (only the classes named or the workflows use), `comfy convert <workflow> [--out <file>]`,
   `comfy to-ts <workflow> [--out <file>] [--nodes <module>]` (all three take `--object-info <file>`,
   a saved node list, and then call no server) and `comfy serve` (requires
   `COMFY_HOST_TOKEN`, never prints it, and bounds WebSocket messages with `--max-payload` / `COMFY_HOST_MAX_PAYLOAD`, default 32 MiB;
