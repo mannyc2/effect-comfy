@@ -291,8 +291,8 @@ export const serve = <E, EN, RN>(options: {
             })
           )
         : Option.none()
-      const clusterEnabled = Option.getOrElse(cluster, () => Option.getOrUndefined(config)?.cluster ?? true)
-      const admin = clusterEnabled ? yield* adminToken : Option.none()
+      // Read even with --no-cluster: it also keeps ComfyUI's log to the admin.
+      const admin = yield* adminToken
       const multiLayer = yield* buildMultiHostLayer({
         fileConfig: config,
         cliBackends,

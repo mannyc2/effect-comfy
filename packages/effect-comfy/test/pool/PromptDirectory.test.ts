@@ -25,6 +25,18 @@ const gpu0 = PoolSchema.BackendId.make("gpu-0")
 const gpu1 = PoolSchema.BackendId.make("gpu-1")
 const gpu2 = PoolSchema.BackendId.make("gpu-2")
 
+type Directory = PromptDirectory.PromptDirectory["Service"]
+
+// The version of the file the directory has at `ref`, or one no file has.
+const versionOf = (directory: Directory, ref: ComfySchema.ImageRef) =>
+  Effect.map(directory.getArtifact(ref), (found) =>
+    Option.match(found, { onNone: () => -1, onSome: ({ version }) => version })
+  )
+
+// Records a copy of the file as it is now.
+const recordCopy = (directory: Directory, ref: ComfySchema.ImageRef, to: PoolSchema.BackendId) =>
+  Effect.flatMap(versionOf(directory, ref), (version) => directory.recordCopy(ref, version, to))
+
 layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
   it.effect("dies with InvalidOption on invalid capacity or ttl", () =>
     Effect.gen(function* () {
@@ -166,23 +178,30 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("adds a copy's backend only while the backend it was copied from still holds the file", () =>
+  it.effect("adds a copy's backend only while the file is the one that was copied", () =>
     Effect.gen(function* () {
       const directory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
       const ref: ComfySchema.ImageRef = { filename: "cat.png", subfolder: "pets", type: "input" }
 
-      yield* directory.recordCopy(ref, gpu0, gpu1)
+      yield* recordCopy(directory, ref, gpu1)
       assert.deepStrictEqual(yield* directory.locateArtifact(ref), [], "a file the directory does not know")
 
       yield* directory.recordArtifact(ref, gpu0)
-      yield* directory.recordCopy(ref, gpu0, gpu1)
-      yield* directory.recordCopy(ref, gpu0, gpu1)
+      yield* recordCopy(directory, ref, gpu1)
+      yield* recordCopy(directory, ref, gpu1)
       assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu0, gpu1])
 
       // An upload under the same name replaces the file, so only its backend
       // holds what the name now means, and a copy of the old file is no copy.
+      const old = yield* versionOf(directory, ref)
       yield* directory.recordArtifact(ref, gpu1)
-      yield* directory.recordCopy(ref, gpu0, gpu2)
+      yield* directory.recordCopy(ref, old, gpu2)
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu1])
+
+      // Nor is one made while the file was replaced where it was read from.
+      const replaced = yield* versionOf(directory, ref)
+      yield* directory.recordArtifact(ref, gpu1)
+      yield* directory.recordCopy(ref, replaced, gpu2)
       assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu1])
     }).pipe(Effect.scoped)
   )
@@ -197,7 +216,7 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
 
       yield* directory.recordArtifact(ref, gpu0)
       yield* TestClock.adjust("6 seconds")
-      yield* directory.recordCopy(ref, gpu0, gpu1)
+      yield* recordCopy(directory, ref, gpu1)
       yield* TestClock.adjust("6 seconds")
       assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu0, gpu1], "a copy renews the entry")
 
@@ -270,7 +289,7 @@ layer(NodeServices.layer)("PromptDirectory.layerKeyValueStore", (it) => {
         PromptDirectory.PromptDirectory
       )
       yield* dir1.recordArtifact(copied, gpu0)
-      yield* dir1.recordCopy(copied, gpu0, gpu1)
+      yield* recordCopy(dir1, copied, gpu1)
       yield* Scope.close(scope1, Exit.void)
 
       // effect-comfy 0.0.3 stored one backend per file, as `backendId`.

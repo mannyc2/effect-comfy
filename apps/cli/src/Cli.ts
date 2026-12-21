@@ -49,7 +49,8 @@
  * - `COMFY_HOST_TOKEN`: the host's token, for both sides, with no whitespace
  *   at either end. `serve` needs it, and never prints it.
  * - `COMFY_HOST_ADMIN_TOKEN`: optional separate admin token for mutating
- *   `comfy backends` procedures.
+ *   `comfy backends` procedures and `comfy subscribe-logs`, for both sides.
+ *   The other commands send it only when `COMFY_HOST_TOKEN` is unset.
  * - `COMFY_BACKENDS`: optional comma-separated `id=url` backend list for
  *   multi-backend `comfy serve`.
  * - `COMFY_BACKEND`: optional default `x-comfy-backend` header for client
@@ -72,6 +73,7 @@ import {
   Layer,
   Option,
   type PlatformError,
+  type Redacted,
   Schema,
   SchemaGetter,
   SchemaIssue,
@@ -94,7 +96,7 @@ import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
-import { comfyBackend, comfyEndpoint, hostEndpoint } from "./internal/config.ts"
+import { clientToken, comfyBackend, comfyEndpoint, hostUrl } from "./internal/config.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
 
@@ -213,11 +215,25 @@ export const layerConnection: Layer.Layer<
   )
 )
 
+const clientLayer = (
+  token: Effect.Effect<Option.Option<Redacted.Redacted>, Config.ConfigError>
+): Layer.Layer<ComfyClient.ComfyClient, Config.ConfigError, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const host = yield* hostUrl
+      if (Option.isNone(host)) {
+        return ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection))
+      }
+      return ClusterClient.layerComfyClient({ url: host.value.href, token: Option.getOrUndefined(yield* token) })
+    })
+  )
+
 /**
- * The client of every command but `serve` and `backends`: the host at
- * `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
+ * The client of every command but `serve`, `backends` and `subscribe-logs`:
+ * the host at `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
  * multi-backend `MultiHost` via `ClusterClient.layerComfyClient`), with
- * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
+ * `COMFY_HOST_TOKEN`, or else `COMFY_HOST_ADMIN_TOKEN`, when set, and ComfyUI
+ * over `layerConnection` otherwise.
  *
  * @since 0.0.2
  * @category layers
@@ -226,14 +242,21 @@ export const layerClient: Layer.Layer<
   ComfyClient.ComfyClient,
   Config.ConfigError,
   HttpClient.HttpClient | Socket.WebSocketConstructor
-> = Layer.unwrap(
-  Effect.map(hostEndpoint, ({ host, token }) =>
-    Option.match(host, {
-      onNone: () => ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection)),
-      onSome: (url) => ClusterClient.layerComfyClient({ url: url.href, token: Option.getOrUndefined(token) })
-    })
-  )
-)
+> = clientLayer(clientToken({ preferAdmin: false }))
+
+/**
+ * The client of `subscribe-logs`: `layerClient`, but with
+ * `COMFY_HOST_ADMIN_TOKEN` first, since a host with an admin token serves
+ * ComfyUI's log to that token alone.
+ *
+ * @since 0.0.4
+ * @category layers
+ */
+export const layerLogClient: Layer.Layer<
+  ComfyClient.ComfyClient,
+  Config.ConfigError,
+  HttpClient.HttpClient | Socket.WebSocketConstructor
+> = clientLayer(clientToken({ preferAdmin: true }))
 
 const decodeBackendTag = Schema.decodeUnknownOption(PoolSchema.BackendTag)
 
@@ -370,6 +393,8 @@ export interface Options<E, EC, RC, EN, RN> {
    * command when it runs and only when it calls ComfyUI.
    */
   readonly client: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
+  /** The client of `subscribe-logs` (`layerLogClient`), built only by it. */
+  readonly logClient: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
   /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
 }
@@ -384,8 +409,22 @@ export interface Options<E, EC, RC, EN, RN> {
 export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
   // Built by each command that calls ComfyUI, in a scope of that command's.
   const client = Effect.map(Layer.build(options.client), (context) => Context.get(context, ComfyClient.ComfyClient))
+  const logClient = Effect.map(Layer.build(options.logClient), (context) =>
+    Context.get(context, ComfyClient.ComfyClient)
+  )
   const derived = Array.map(
-    RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands, headers: routingHeaders }),
+    [
+      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, {
+        client,
+        expose: Array.filter(commands, (tag) => tag !== "SubscribeLogs"),
+        headers: routingHeaders
+      }),
+      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, {
+        client: logClient,
+        expose: ["SubscribeLogs"],
+        headers: routingHeaders
+      })
+    ],
     (sub) => Command.withGlobalFlags(sub, clientRoutingFlags)
   )
   const comfy = Command.make("comfy").pipe(

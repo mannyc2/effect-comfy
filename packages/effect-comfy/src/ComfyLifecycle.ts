@@ -281,7 +281,8 @@ export interface LayerOptions {
  * ComfyUI is ready and stops taking work before the drain starts, since a
  * layer is released before the layers it was built on. A drain that runs
  * out of time, or a ComfyUI that stops answering, is logged as a warning:
- * the layer still closes.
+ * the layer still closes. A layer interrupted while it starts stops waiting
+ * at once, and drains nothing.
  *
  * **Example** (A worker that serves once ComfyUI is ready)
  *
@@ -306,11 +307,15 @@ export interface LayerOptions {
  */
 export const layer = (options: LayerOptions = {}): Layer.Layer<never, NotReady | WarmupError, ComfyClient> =>
   Layer.effectDiscard(
-    Effect.acquireRelease(Effect.andThen(waitUntilReady(options.ready), warmup(options.warmup ?? [])), () =>
-      options.drain === false
-        ? Effect.void
-        : drainWhenIdle(options.drain).pipe(
-            Effect.catch((error) => Effect.logWarning("ComfyUI was not drained before the layer closed", error))
-          )
+    Effect.acquireRelease(
+      Effect.andThen(waitUntilReady(options.ready), warmup(options.warmup ?? [])),
+      () =>
+        options.drain === false
+          ? Effect.void
+          : drainWhenIdle(options.drain).pipe(
+              Effect.catch((error) => Effect.logWarning("ComfyUI was not drained before the layer closed", error))
+            ),
+      // Starting up takes minutes, and a worker told to stop meanwhile must stop.
+      { interruptible: true }
     )
   )

@@ -1,7 +1,15 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Context, Deferred, Effect, Layer, Ref, Schema, Stream } from "effect"
-import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { Array, Bytes, Context, Deferred, Effect, Exit, Layer, Predicate, Ref, Result, Schema, Stream } from "effect"
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+  HttpServerResponse
+} from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyError, UploadStream } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
 import { nodeHttpServer } from "./FakeComfyNode.ts"
@@ -74,6 +82,53 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("UploadStream", (it) => {
       const error = yield* Effect.flip(UploadStream.direct({ image: breaking, filename: "broken.mp4" }))
       assert.instanceOf(error, Unreadable)
       assert.deepStrictEqual(yield* fake.uploads, [])
+    })
+  )
+
+  it.effect("direct dies as the stream did", () =>
+    Effect.gen(function* () {
+      const breaking = Stream.concat(Stream.make(patterned(1024)), Stream.die("disk gone"))
+      const exit = yield* Effect.exit(UploadStream.direct({ image: breaking, filename: "broken.mp4" }))
+      assert.deepStrictEqual(Exit.findDefect(exit), Result.succeed("disk gone"))
+    })
+  )
+
+  it.effect("direct fails as the stream did when the client reads the body before it sends it", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      // As `FetchHttpClient` does where the runtime cannot stream a body and
+      // `StreamBodyFallback` is `buffer`.
+      const buffering = HttpClient.transform(connection.http, (answer, request) =>
+        Predicate.isTagged(request.body, "Stream")
+          ? request.body.stream.pipe(
+              Stream.mapError(
+                (cause) =>
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.EncodeError({ request, cause })
+                  })
+              ),
+              Stream.runDrain,
+              Effect.andThen(answer)
+            )
+          : answer
+      )
+      const breaking = Stream.concat(Stream.make(patterned(1024)), Stream.fail(new Unreadable()))
+      const error = yield* Effect.flip(
+        UploadStream.direct({ image: breaking, filename: "broken.mp4" }).pipe(
+          Effect.provideService(ComfyConnection.ComfyConnection, { ...connection, http: buffering })
+        )
+      )
+      assert.instanceOf(error, Unreadable)
+    })
+  )
+
+  it.effect("buffered dies with InvalidOption for a maxBytes that is no number of bytes", () =>
+    Effect.gen(function* () {
+      for (const maxBytes of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+        const exit = yield* Effect.exit(UploadStream.buffered({ image: Stream.empty, filename: "a.png", maxBytes }))
+        const defect = Result.getOrUndefined(Exit.findDefect(exit))
+        assert.isTrue(Schema.is(ComfyConnection.InvalidOption)(defect) && defect.option === "maxBytes")
+      }
     })
   )
 

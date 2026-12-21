@@ -377,12 +377,14 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     rotation `Healthy` rather than `Unhealthy` from the probes that failed while it booted. Its warm-up
     runs on the backend's own connection, not through the router, and loads the models the workflows use,
     which `eagerConnect` (a WebSocket opened early) does not. A backend not ready in time, or whose warm-up
-    fails, is deregistered. `leave` drains the backend, waits until no pooled call holds it (`inFlight`)
+    fails, is deregistered, unless the id was registered again meanwhile: a join undoes only its own
+    registration. `leave` drains the backend, waits until no pooled call holds it (`inFlight`)
     and its queue is empty, then deregisters it; a wait that runs out leaves it draining.
 - **`effect-comfy/host`** (thin HTTP/WS gateway & cluster control plane over `effect-comfy/pool`):
   - `MultiHostRpcs` wraps `ComfyPool.PooledRpcs` inside `RpcGuards.RateLimit`, `RpcGuards.BearerToken`, and
     `RpcGuards.HideDefects`, except `SubscribeLogs`, which `HostGuards.AdminBearerToken` guards in place of
-    `BearerToken` (the host's token unless `cluster.adminToken` is set). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
+    `BearerToken` (the host's token unless `cluster.adminToken` is set, which holds with `cluster.enabled` false
+    too). `MultiHost.layer` mounts `/rpc` (merged with `ClusterRpcs.HostAllClusterRpcs`),
     pooled `/images/:filename`, `/previews/:promptId`, `/healthz` + `/readyz`, optional `sessionPath`, and
     pinned `/backends/:backend/{rpc,images/:filename}` routes, sharing transport assembly with `ComfyHost` via
     `internal/host.ts`.

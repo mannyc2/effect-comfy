@@ -13,7 +13,7 @@
  * when it restarts, so while a stream runs, the connection subscribes again
  * each time its socket connects again. What ComfyUI wrote meanwhile is lost.
  */
-import { Array, Context, Effect, HashMap, Layer, Option, RcRef, Record, Stream } from "effect"
+import { Array, Context, Duration, Effect, HashMap, Layer, Option, RcRef, Record, Ref, Semaphore, Stream } from "effect"
 import { HttpBody, HttpClientRequest } from "effect/http"
 import { ComfyConnection } from "../ComfyConnection.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
@@ -79,6 +79,10 @@ export const afterBacklog = <E>(
     )
   )
 
+// How long a stream that ends, or a socket that connects again, waits for
+// ComfyUI to answer.
+const answerTimeout = Duration.seconds(5)
+
 /** Needs the connection whose client id subscribes, and its REST API. */
 export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Layer.effect(
   Logs,
@@ -92,18 +96,39 @@ export const layer: Layer.Layer<Logs, never, ComfyConnection | ComfyHttp> = Laye
         })
       )
 
+    // A stream may start while the last one is still unsubscribing, and both
+    // requests name one client id. So they go one at a time, and a
+    // subscription given up is left alone once a newer one took its place.
+    const oneAtATime = yield* Semaphore.make(1)
+    const latest = yield* Ref.make(0)
+    const subscribeAlone = oneAtATime.withPermits(1)(subscribe(true))
+
     const subscription = yield* RcRef.make({
       acquire: Effect.gen(function* () {
         // Read before subscribing, so a reconnect that comes in between is seen.
         const events = yield* connection.events
-        yield* Effect.acquireRelease(subscribe(true), () =>
-          Effect.ignore(subscribe(false), { log: "Debug", message: "ComfyUI's log could not be unsubscribed from" })
+        const own = yield* Ref.updateAndGet(latest, (count) => count + 1)
+        const unsubscribe = oneAtATime
+          .withPermits(1)(Effect.flatMap(Ref.get(latest), (count) => (count === own ? subscribe(false) : Effect.void)))
+          .pipe(
+            Effect.interruptible,
+            Effect.timeout(answerTimeout),
+            Effect.ignore({ log: "Debug", message: "ComfyUI's log could not be unsubscribed from" })
+          )
+        // Interrupted, the request may have reached ComfyUI all the same.
+        yield* Effect.acquireRelease(
+          Effect.onInterrupt(subscribeAlone, () => unsubscribe),
+          () => unsubscribe,
+          { interruptible: true }
         )
         yield* Effect.forkScoped(
           Stream.runForEach(
             Stream.filter(Stream.fromSubscription(events), (event) => ServerEvent.guards.Connected(event)),
             () =>
-              Effect.ignore(subscribe(true), { log: "Warn", message: "ComfyUI's log could not be subscribed to again" })
+              Effect.ignore(Effect.timeout(subscribeAlone, answerTimeout), {
+                log: "Warn",
+                message: "ComfyUI's log could not be subscribed to again"
+              })
           )
         )
       })

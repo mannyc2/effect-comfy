@@ -39,7 +39,7 @@
  *
  * @since 0.0.4
  */
-import { Clock, Effect, Exit, Function, Option, Record, Ref, References, Stream, Tracer } from "effect"
+import { BigInt, Clock, Effect, Exit, Function, Option, Record, Ref, References, Stream, Tracer } from "effect"
 import { RunEvent } from "./ComfySchema.ts"
 import { nodeOf } from "./internal/workflowNode.ts"
 import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
@@ -87,10 +87,15 @@ const now = Effect.flatMap(References.TracerTimingEnabled, (timing) =>
 
 const stepsOf = (node: Running): number => node.earlierSteps + (node.bar?.value ?? 0)
 
+// Ends a span at `at`, or at its start when that is later: `at` is read before
+// the span is made, and the system clock can be set back.
+const endSpan = (span: Tracer.Span, at: bigint, exit: Exit.Exit<unknown, unknown>): void =>
+  span.end(BigInt.max(at, span.status.startTime), exit)
+
 const endNode = (node: Running, at: bigint, exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
   Effect.sync(() => {
     const { span } = node
-    span.attribute("comfy.duration_ms", Number(at - span.status.startTime) / 1_000_000)
+    span.attribute("comfy.duration_ms", Number(BigInt.max(at - span.status.startTime, 0n)) / 1_000_000)
     if (node.first !== undefined) {
       const steps = stepsOf(node)
       const seconds = Number(node.lastAt - node.first.at) / 1_000_000_000
@@ -99,7 +104,7 @@ const endNode = (node: Running, at: bigint, exit: Exit.Exit<unknown, unknown>): 
         span.attribute("comfy.steps_per_second", (steps - node.first.steps) / seconds)
       }
     }
-    span.end(at, exit)
+    endSpan(span, at, exit)
   })
 
 // A progress reading. A bar of another length, or one that went back, is
@@ -139,7 +144,9 @@ const nodeSpan = (trace: Trace, id: string, cached: boolean): Effect.Effect<Trac
 // The prompt runs: it waits in the queue no more.
 const started = (state: Tracking, at: bigint): Effect.Effect<Tracking> =>
   Effect.sync(() => {
-    state.queueWait?.end(at, Exit.void)
+    if (state.queueWait !== undefined) {
+      endSpan(state.queueWait, at, Exit.void)
+    }
     return { ...state, queueWait: undefined }
   })
 
@@ -229,7 +236,7 @@ const react = (trace: Trace, state: Tracking, event: RunEvent, at: bigint): Effe
         finishAll(running, Record.keys(Record.filter(nodes, (node) => node.state === "finished")), at)
       ),
     Preview: () => started(state, at),
-    Executed: () => Effect.succeed(state),
+    Executed: () => started(state, at),
     Succeeded: () =>
       Effect.flatMap(started(state, at), (running) => finishAll(running, Record.keys(running.running), at))
   })
@@ -246,8 +253,10 @@ const end = Effect.fnUntraced(function* (trace: Trace, tracking: Ref.Ref<Trackin
   const at = yield* now
   const { queueWait, running } = yield* Ref.getAndSet(tracking, untracked)
   yield* Effect.forEach(Record.values(running), (node) => endNode(node, at, exit), { discard: true })
-  queueWait?.end(at, exit)
-  trace.run.end(at, exit)
+  if (queueWait !== undefined) {
+    endSpan(queueWait, at, exit)
+  }
+  endSpan(trace.run, at, exit)
 })
 
 const traced = <E, R>(
@@ -257,15 +266,22 @@ const traced = <E, R>(
   Stream.unwrap(
     Effect.gen(function* () {
       const workflow = options?.workflow
-      const run = yield* Effect.makeSpan("comfy.run", {
-        attributes: workflow === undefined ? {} : { "comfy.node_count": Record.size(workflow) }
-      })
-      const trace: Trace = { run, workflow }
       const tracking = yield* Ref.make(untracked)
+      // The span ends with the scope it is made in, so an interruption between
+      // the two leaves none open.
+      const trace = yield* Effect.acquireRelease(
+        Effect.map(
+          Effect.makeSpan("comfy.run", {
+            attributes: workflow === undefined ? {} : { "comfy.node_count": Record.size(workflow) }
+          }),
+          (run): Trace => ({ run, workflow })
+        ),
+        (made, exit) => end(made, tracking, exit)
+      )
       return self.pipe(
-        Stream.tap((event) => observe(trace, tracking, event)),
-        Stream.onExit((exit) => end(trace, tracking, exit)),
-        Stream.provideService(Tracer.ParentSpan, run)
+        // Whole or not at all: a span made and not kept would never end.
+        Stream.tap((event) => Effect.uninterruptible(observe(trace, tracking, event))),
+        Stream.provideService(Tracer.ParentSpan, trace.run)
       )
     })
   )

@@ -116,8 +116,17 @@ export interface Options extends ComfyHost.Options, PoolDispatchConfig {
    *   `ResetCircuit`); `adminToken` is also accepted on `/rpc` read procedures
    *   so a single admin credential can drive `ClusterControl` and `comfy backends`.
    * - `false`: serves only `MultiHostRpcs` on `/rpc`.
+   * - `{ enabled: false, adminToken }`: as `false`, with `SubscribeLogs` still
+   *   kept to `adminToken` (since 0.0.4).
    */
-  readonly cluster?: boolean | { readonly adminToken?: Redacted.Redacted | undefined } | undefined
+  readonly cluster?:
+    | boolean
+    | {
+        /** Whether both groups are mounted; `true` when left out. */
+        readonly enabled?: boolean | undefined
+        readonly adminToken?: Redacted.Redacted | undefined
+      }
+    | undefined
   /**
    * Mounts unauthenticated `GET /healthz` and `GET /readyz` operational
    * endpoints emitting only aggregate backend counts. Defaults to `true`.
@@ -207,8 +216,9 @@ const serveBackendImage = (
 export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.HttpRouter | ComfyBackends> =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const clusterEnabled = options.cluster !== false
-      const adminToken = Predicate.isObject(options.cluster) ? options.cluster.adminToken : undefined
+      const cluster = Predicate.isObject(options.cluster) ? options.cluster : undefined
+      const clusterEnabled = options.cluster !== false && cluster?.enabled !== false
+      const adminToken = cluster?.adminToken
       const setup = yield* HostCommon.prepareHostSetup(options, adminToken)
       const runtime = yield* resolvePoolRuntime(options)
       const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime

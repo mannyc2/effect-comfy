@@ -252,11 +252,10 @@ export const buildMultiHostLayer = Effect.fnUntraced(function* (
   const metricsEnabled = Option.getOrElse(input.metrics, () => file?.metrics ?? false)
   const capabilityFilterEnabled = Option.getOrElse(input.capabilityFilter, () => file?.capabilityFilter ?? false)
   const promptDir = Option.getOrElse(input.promptDirectory, () => file?.promptDirectory)
-  const clusterOption: MultiHost.Options["cluster"] = !clusterEnabled
-    ? false
-    : Option.isSome(input.adminToken)
-      ? { adminToken: input.adminToken.value }
-      : true
+  const clusterOption: MultiHost.Options["cluster"] = {
+    enabled: clusterEnabled,
+    adminToken: Option.getOrUndefined(input.adminToken)
+  }
 
   const poolOptions: ComfyBackends.PoolOptions = {
     healthCheckInterval:

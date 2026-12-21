@@ -273,11 +273,6 @@ const findHolder = Effect.fnUntraced(function* <A>(
   }
 
   const remaining = Array.filter(yield* backends.ids, (id) => !Array.contains(cached, id))
-  if (!Array.isReadonlyArrayNonEmpty(remaining)) {
-    return Array.isReadonlyArrayNonEmpty(cachedErrors)
-      ? yield* toScatterFailure(cachedErrors[0])
-      : yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-  }
 
   // Probes are taken as they finish, up to the first backend that has the
   // file; the others are interrupted, so at most the probes in flight then

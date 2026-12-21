@@ -2,7 +2,7 @@
  * Under `storage: "local"`, copies the uploads a write loads to the backend
  * that runs it, from a backend that holds them, before the write is queued.
  */
-import { Array, Effect, type Option } from "effect"
+import { Array, Effect, Option } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { ImageRef } from "../../ComfySchema.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
@@ -14,8 +14,12 @@ import { withGuardedBackend } from "./scatter.ts"
 /** How many files one write copies at a time. */
 export const COPY_CONCURRENCY = 4
 
-// One file on one backend, as `ComfyBackends.copyGate` keys the copy there.
-const copyKey = (file: ImageRef, to: BackendId): string => `${file.type}\0${file.subfolder}\0${file.filename}\0${to}`
+/**
+ * One file on one backend, as `ComfyBackends.copyGate` keys what writes it
+ * there: a copy, or an upload through the pool.
+ */
+export const copyKey = (file: ImageRef, to: BackendId): string =>
+  `${file.type}\0${file.subfolder}\0${file.filename}\0${to}`
 
 /**
  * Copies each of `files` (input-folder files, their subfolders written one
@@ -25,7 +29,10 @@ const copyKey = (file: ImageRef, to: BackendId): string => `${file.type}\0${file
  * then records `target` as holding it too. A file no backend in the pool
  * holds is left alone: ComfyUI reports it missing, as it would a file the
  * pool never saw. Two calls that need one file on one backend copy it once:
- * the second waits for the first and finds it there.
+ * the second waits for the first and finds it there. A copy waits for an
+ * upload of the file to `target` too, and one made while the file was uploaded
+ * anew elsewhere is not recorded, so the next write that needs it copies the
+ * new file.
  */
 export const makeCopier = (
   backends: ComfyBackends["Service"],
@@ -40,10 +47,11 @@ export const makeCopier = (
       Effect.gen(function* () {
         const to = target.id
         yield* Effect.asVoid(backends.copyGate(copyKey(file, to), holds(file, to)))
-        const holders = yield* directory.locateArtifact(file)
-        if (Array.contains(holders, to)) {
+        const found = yield* directory.getArtifact(file)
+        if (Option.isNone(found) || Array.contains(found.value.holders, to)) {
           return
         }
+        const { holders, version } = found.value
         const sources = yield* Effect.filter(holders, (id) => backends.has(id))
         if (!Array.isReadonlyArrayNonEmpty(sources)) {
           return
@@ -65,7 +73,7 @@ export const makeCopier = (
             overwrite: true
           })
           .pipe(Effect.mapError((cause) => new UploadNotCopied({ file, from: read.from, to, step: "upload", cause })))
-        yield* directory.recordCopy(file, read.from, to)
+        yield* directory.recordCopy(file, version, to)
         yield* Effect.logDebug("Copied an upload to the backend that runs the write").pipe(
           Effect.annotateLogs({ from: read.from, to })
         )

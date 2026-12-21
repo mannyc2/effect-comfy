@@ -264,6 +264,18 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
     })
   )
 
+  it.effect("as a layer, stops waiting for ComfyUI when it is interrupted", () =>
+    Effect.gen(function* () {
+      const comfy = yield* startingClient({ up: false })
+      const built = yield* Effect.forkChild(
+        Layer.build(ComfyLifecycle.layer().pipe(Layer.provide(Layer.succeedContext(comfy.context))))
+      )
+      yield* comfy.untilGets("/object_info", 1)
+      yield* Fiber.interrupt(built)
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(built)))
+    })
+  )
+
   it.effect("as a layer, drains ComfyUI as it is released", () =>
     Effect.gen(function* () {
       const comfy = yield* startingClient({ up: true })

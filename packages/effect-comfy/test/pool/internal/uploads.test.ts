@@ -24,6 +24,13 @@ describe("fileRefOf", () => {
     )
   })
 
+  it("reads the separator of a ComfyUI on Windows", () => {
+    assert.deepStrictEqual(
+      fileRefOf("pets\\cats\\cat.png [output]"),
+      Option.some({ filename: "cat.png", subfolder: "pets/cats", type: "output" })
+    )
+  })
+
   it("names no file for an empty name or a folder", () => {
     assert.isTrue(Option.isNone(fileRefOf("")))
     assert.isTrue(Option.isNone(fileRefOf("pets/")))
@@ -38,6 +45,7 @@ describe("canonicalRef", () => {
   it("writes a subfolder one way", () => {
     assert.strictEqual(canonicalSubfolder("pets/"), "pets")
     assert.strictEqual(canonicalSubfolder("./pets//cats/"), "pets/cats")
+    assert.strictEqual(canonicalSubfolder("pets\\cats"), "pets/cats")
     assert.strictEqual(canonicalSubfolder(""), "")
   })
 })

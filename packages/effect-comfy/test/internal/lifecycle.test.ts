@@ -3,7 +3,7 @@
  * hand that answer at once, so the test clock alone decides when each runs.
  */
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Duration, Effect, Exit, Fiber, Option, Ref, Result, Schema, Stream } from "effect"
+import { Array, Clock, Duration, Effect, Exit, Fiber, Option, Ref, Result, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { readySettings, untilEmpty, untilReady } from "../../src/internal/lifecycle.ts"
@@ -66,6 +66,33 @@ describe("untilReady", () => {
       const ready = yield* Effect.forkChild(Effect.flip(untilReady(check, settings, (last) => last)))
       yield* TestClock.adjust("10 seconds")
       assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.none(), missingNodes: ["SaveImage"] })
+    })
+  )
+
+  it.effect("goes on checking when the system clock is set forward", () =>
+    Effect.gen(function* () {
+      const { check, count } = yield* checks([refused, refused, has(["KSampler", "SaveImage"])])
+      const clock = yield* Clock.Clock
+      let ahead = 0
+      const wallMillis = () => clock.currentTimeMillisUnsafe() + ahead
+      const setForward = Clock.Clock.of({
+        currentTimeMillisUnsafe: () => wallMillis(),
+        currentTimeMillis: Effect.sync(() => wallMillis()),
+        currentTimeNanosUnsafe: () => BigInt(wallMillis()) * 1_000_000n,
+        currentTimeNanos: Effect.sync(() => BigInt(wallMillis()) * 1_000_000n),
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: (duration) => clock.sleep(duration)
+      })
+      const ready = yield* Effect.forkChild(
+        untilReady(check, settings, (last) => last).pipe(Effect.provideService(Clock.Clock, setForward))
+      )
+      yield* TestClock.adjust("500 millis")
+      ahead = 3_600_000
+      yield* TestClock.adjust("500 millis")
+      yield* TestClock.adjust("1 second")
+      yield* Fiber.join(ready)
+      assert.strictEqual(yield* count, 3)
     })
   )
 

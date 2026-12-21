@@ -7,6 +7,7 @@ import {
   Context,
   Deferred,
   Effect,
+  Exit,
   Fiber,
   Formatter,
   Layer,
@@ -699,6 +700,30 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       // A pool of several asks which backend's log to follow.
       const unpinned = yield* Effect.flip(logsOf(admin))
       assert.isTrue(Schema.is(PoolError.BackendRequired)(unpinned) && unpinned.procedure === "SubscribeLogs")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps ComfyUI's log to the adminToken without the cluster's procedures too", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      yield* b0.fake.log("held\n")
+      const adminToken = Redacted.make("admin-secret")
+      const host = yield* startMultiHost(
+        { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+        { cluster: { enabled: false, adminToken } }
+      )
+      const user = yield* makeComfyClient(host.rpcUrl)
+      const admin = yield* makeComfyClient(host.rpcUrl, { token: adminToken })
+      const refused = yield* Effect.flip(Stream.runHead(user("SubscribeLogs", { backlog: true })))
+      assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(refused) && refused.status === 401)
+      const logs = yield* Stream.runCollect(Stream.take(admin("SubscribeLogs", { backlog: true }), 1))
+      assert.deepStrictEqual(
+        Array.map(logs, (entry) => entry.text),
+        ["held\n"]
+      )
+      const control = yield* Layer.build(ClusterClient.layerControlRemote({ url: host.rpcUrl, token: adminToken }))
+      const listed = Context.get(control, ClusterClient.ClusterControl)("ListBackends", undefined)
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(listed)))
     }).pipe(Effect.scoped)
   )
 

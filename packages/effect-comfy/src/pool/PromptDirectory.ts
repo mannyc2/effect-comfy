@@ -71,6 +71,19 @@ export interface PromptOwnerInput {
 }
 
 /**
+ * What `PromptDirectory` knows of one file. `version` changes each time the
+ * file is recorded anew (`recordArtifact`), not when a copy of it is, so a
+ * copier can tell whether what it read is still the file.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface ArtifactRecord {
+  readonly holders: Array.NonEmptyReadonlyArray<BackendId>
+  readonly version: number
+}
+
+/**
  * Service mapping `PromptId`s to their owning `BackendId`, and `ImageRef`s to
  * the backends that hold them.
  *
@@ -113,12 +126,15 @@ export class PromptDirectory extends Context.Service<
      */
     readonly recordArtifact: (ref: ImageRef, backendId: BackendId) => Effect.Effect<void>
     /**
-     * Records that `to` holds a copy of the file at `ref` that `from` holds,
-     * besides the backends already recorded for it. Nothing is recorded when
-     * `from` is no longer one of them: the file was recorded anew, on another
-     * backend, while the copy was made, so `to` holds an older file.
+     * Records that `to` holds a copy of the file at `ref`, besides the
+     * backends already recorded for it. `version` is the one `getArtifact`
+     * gave before the copy was read. Nothing is recorded when the file has
+     * another by now: it was recorded anew while the copy was made, so `to`
+     * holds an older file.
      */
-    readonly recordCopy: (ref: ImageRef, from: BackendId, to: BackendId) => Effect.Effect<void>
+    readonly recordCopy: (ref: ImageRef, version: number, to: BackendId) => Effect.Effect<void>
+    /** The backends `locateArtifact` gives for `ref`, with the version of the file they hold. */
+    readonly getArtifact: (ref: ImageRef) => Effect.Effect<Option.Option<ArtifactRecord>>
     /**
      * The backends known to hold `ref`, unexpired: the one it was recorded on,
      * then those it was copied to, in the order they were. Empty when none is
@@ -300,22 +316,30 @@ interface DirectoryPersistenceHooks {
 }
 
 // The backends holding one file: the one it was recorded on, then its copies.
-type Holders = Array.NonEmptyReadonlyArray<BackendId>
+type Holders = ArtifactRecord["holders"]
+
+// The version of a file read from storage. A copy ends with the process that
+// makes it, so versions need not outlive one.
+const storedVersion = 0
 
 const makeDirectory = (
   prompts: BoundedTxMap<PromptId, PromptOwner>,
-  artifacts: BoundedTxMap<string, Holders>,
+  artifacts: BoundedTxMap<string, ArtifactRecord>,
+  versions: TxRef.TxRef<number>,
   hooks?: DirectoryPersistenceHooks
 ): PromptDirectory["Service"] => {
-  const setHolders = (key: string, holders: Holders): Effect.Effect<void> =>
+  const setArtifact = (key: string, record: ArtifactRecord): Effect.Effect<void> =>
     Effect.tx(
       Effect.gen(function* () {
-        yield* artifacts.setTx(key, holders, yield* Clock.monotonicTimeNanos)
+        yield* artifacts.setTx(key, record, yield* Clock.monotonicTimeNanos)
         if (hooks !== undefined) {
-          yield* hooks.onSetArtifactTx(key, holders, yield* Clock.currentTimeMillis)
+          yield* hooks.onSetArtifactTx(key, record.holders, yield* Clock.currentTimeMillis)
         }
       })
     )
+
+  const getArtifact = (ref: ImageRef): Effect.Effect<Option.Option<ArtifactRecord>> =>
+    Effect.tx(Effect.flatMap(Clock.monotonicTimeNanos, (nowNanos) => artifacts.getTx(artifactKey(ref), nowNanos)))
 
   return PromptDirectory.of({
     getOrReserve: (promptId, choose) =>
@@ -378,25 +402,29 @@ const makeDirectory = (
         })
       ),
 
-    recordArtifact: (ref, backendId) => setHolders(artifactKey(ref), [backendId]),
-
-    recordCopy: (ref, from, to) =>
+    recordArtifact: (ref, backendId) =>
       Effect.tx(
         Effect.gen(function* () {
-          const key = artifactKey(ref)
-          const holders = yield* artifacts.getTx(key, yield* Clock.monotonicTimeNanos)
-          if (Option.isSome(holders) && Array.contains(holders.value, from) && !Array.contains(holders.value, to)) {
-            yield* setHolders(key, Array.append(holders.value, to))
+          const version = yield* TxRef.modify(versions, (n) => [n + 1, n + 1])
+          yield* setArtifact(artifactKey(ref), { holders: [backendId], version })
+        })
+      ),
+
+    recordCopy: (ref, version, to) =>
+      Effect.tx(
+        Effect.gen(function* () {
+          const found = yield* getArtifact(ref)
+          if (Option.isSome(found) && found.value.version === version && !Array.contains(found.value.holders, to)) {
+            yield* setArtifact(artifactKey(ref), { holders: Array.append(found.value.holders, to), version })
           }
         })
       ),
 
+    getArtifact: (ref) => getArtifact(ref),
+
     locateArtifact: (ref) =>
-      Effect.tx(
-        Effect.map(
-          Effect.flatMap(Clock.monotonicTimeNanos, (nowNanos) => artifacts.getTx(artifactKey(ref), nowNanos)),
-          (holders) => Option.getOrElse(holders, () => [])
-        )
+      Effect.map(getArtifact(ref), (found) =>
+        Option.match(found, { onNone: () => [], onSome: ({ holders }) => holders })
       )
   })
 }
@@ -417,8 +445,8 @@ export const layerMemory = (options?: MemoryOptions): Layer.Layer<PromptDirector
     Effect.gen(function* () {
       const { artifactCapacity, capacity, ttlNanos } = yield* parseDirectoryOptions(options)
       const prompts = yield* makeBoundedTxMap<PromptId, PromptOwner>(capacity, ttlNanos)
-      const artifacts = yield* makeBoundedTxMap<string, Holders>(artifactCapacity, ttlNanos)
-      return makeDirectory(prompts, artifacts)
+      const artifacts = yield* makeBoundedTxMap<string, ArtifactRecord>(artifactCapacity, ttlNanos)
+      return makeDirectory(prompts, artifacts, yield* TxRef.make(storedVersion))
     })
   )
 
@@ -568,7 +596,7 @@ export const layerKeyValueStore = (
       const prompts = yield* makeBoundedTxMap<PromptId, PromptOwner>(capacity, ttlNanos, (promptId) =>
         enqueueTx({ kind: "RemovePrompt", promptId })
       )
-      const artifacts = yield* makeBoundedTxMap<string, Holders>(artifactCapacity, ttlNanos, (key) =>
+      const artifacts = yield* makeBoundedTxMap<string, ArtifactRecord>(artifactCapacity, ttlNanos, (key) =>
         enqueueTx({ kind: "RemoveArtifact", artifactKey: key })
       )
 
@@ -613,7 +641,7 @@ export const layerKeyValueStore = (
         capacity: artifactCapacity,
         startWallMs,
         startMonoNanos,
-        extract: (stored) => [stored.artifactKey, stored.backendIds]
+        extract: (stored) => [stored.artifactKey, { holders: stored.backendIds, version: storedVersion }]
       })
 
       // Single FIFO writer fiber preserves exact STM commit linearization order.
@@ -627,7 +655,7 @@ export const layerKeyValueStore = (
       const writerFiber = yield* Effect.forkScoped(writerLoop, { startImmediately: true })
       yield* Effect.addFinalizer(() => Effect.andThen(TxQueue.end(pendingWrites), Fiber.join(writerFiber)))
 
-      return makeDirectory(prompts, artifacts, {
+      return makeDirectory(prompts, artifacts, yield* TxRef.make(storedVersion), {
         onSetPromptTx: (promptId, owner, nowMs) =>
           enqueueTx({ kind: "SetPrompt", promptId, owner, expiresAtMs: nowMs + ttlMs }),
         onRemovePromptTx: (promptId) => enqueueTx({ kind: "RemovePrompt", promptId }),

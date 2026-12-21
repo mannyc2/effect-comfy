@@ -48,7 +48,8 @@ const canonicalArtifacts = (
     release: (promptId, backendId) => directory.release(promptId, backendId),
     evict: (promptId, backendId) => directory.evict(promptId, backendId),
     recordArtifact: (ref, backendId) => directory.recordArtifact(canonicalRef(ref), backendId),
-    recordCopy: (ref, from, to) => directory.recordCopy(canonicalRef(ref), from, to),
+    recordCopy: (ref, version, to) => directory.recordCopy(canonicalRef(ref), version, to),
+    getArtifact: (ref) => directory.getArtifact(canonicalRef(ref)),
     locateArtifact: (ref) => directory.locateArtifact(canonicalRef(ref))
   })
 

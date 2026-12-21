@@ -22,7 +22,7 @@
  *   queue is empty.
  * - `join` registers the backend drained (`DynamicComfyBackends.register`
  *   with `draining: true`), waits until it is ready, warms it up, then puts
- *   it in rotation (`undrain`); `leave` drains it, waits, and deregisters it.
+ *   it in rotation (`Registration.undrain`); `leave` drains it, waits, and deregisters it.
  *
  * Each wait is bounded, and fails with `BackendNotReady` or `BackendNotIdle`,
  * naming the backend and what the last check found.
@@ -260,7 +260,9 @@ export interface JoinOptions {
  * whose warm-up fails, is deregistered again, so the pool is left without
  * it; so is one whose join is interrupted. An `id` already in the pool is
  * replaced, as `register` replaces it, and taken out of rotation until the
- * new one is ready.
+ * new one is ready. A join whose backend is registered anew before it ends
+ * leaves the newer one as it is, and fails: with `UnknownBackend`, or as its
+ * own wait or warm-up did.
  *
  * **Example** (A GPU worker that joins once warm, and leaves once idle)
  *
@@ -301,13 +303,17 @@ export const join = Effect.fnUntraced(function* (
   spec: BackendSpec,
   options?: JoinOptions
 ): Effect.fn.Return<void, UnknownBackend | BackendNotReady | WarmupError, ComfyBackends | DynamicComfyBackends> {
-  const backends = yield* ComfyBackends
   const dynamic = yield* DynamicComfyBackends
-  yield* dynamic.register(id, spec, { draining: true })
-  yield* Effect.andThen(waitUntilReady(id, options?.ready), warmup(id, options?.warmup ?? [])).pipe(
-    Effect.onError(() => dynamic.deregister(id).pipe(Effect.catchTag("UnknownBackend", () => Effect.void)))
+  // Only the waits can be interrupted, so the backend is never left draining
+  // between being registered, warm and in rotation.
+  yield* Effect.uninterruptibleMask((restore) =>
+    Effect.flatMap(dynamic.register(id, spec, { draining: true }), (registration) =>
+      restore(Effect.andThen(waitUntilReady(id, options?.ready), warmup(id, options?.warmup ?? []))).pipe(
+        Effect.onError(() => registration.deregister),
+        Effect.andThen(registration.undrain)
+      )
+    )
   )
-  yield* backends.undrain(id)
 })
 
 /**

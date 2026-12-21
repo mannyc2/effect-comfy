@@ -109,11 +109,15 @@ const stringsIn = (roots: ReadonlyArray<unknown>): Option.Option<ReadonlyArray<s
   return Option.some(found)
 }
 
+// A ComfyUI on Windows writes paths with `\` and reads both. One on Linux
+// takes it for a letter of a name, which no file ComfyUI names itself holds.
+const separator = /[/\\]/
+
 // ComfyUI joins a subfolder onto its folder as a path, so `pets/`, `pets` and
 // `./pets//` are one folder; an upload's answer echoes the subfolder as sent.
 const canonicalSubfolder = (subfolder: string): string =>
   Array.join(
-    Array.filter(String.split(subfolder, "/"), (part) => !String.isEmpty(part) && part !== "."),
+    Array.filter(String.split(subfolder, separator), (part) => !String.isEmpty(part) && part !== "."),
     "/"
   )
 
@@ -133,11 +137,12 @@ export const fileRefOf = (value: string): Option.Option<ImageRef> => {
     ),
     () => ["input", value] as const
   )
-  const slash = String.lastIndexOf(path, "/")
-  const ref = Option.match(slash, {
-    onNone: () => ({ filename: path, subfolder: "", type }),
-    onSome: (at) => ({ filename: String.slice(path, at + 1), subfolder: String.slice(path, 0, at), type })
-  })
+  const parts = String.split(path, separator)
+  const ref = {
+    filename: Array.lastNonEmpty(parts),
+    subfolder: Array.join(Array.initNonEmpty(parts), "/"),
+    type
+  }
   return String.isEmpty(ref.filename) ? Option.none() : Option.some(ref)
 }
 

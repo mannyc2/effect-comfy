@@ -10,6 +10,7 @@ import {
   Formatter,
   HashMap,
   HashSet,
+  Latch,
   Layer,
   Option,
   Predicate,
@@ -61,10 +62,15 @@ const makePool = Effect.gen(function* () {
   const base = Context.get(yield* Layer.build(NodeHttpClient.layerUndici), HttpClient.HttpClient)
   const down = yield* Ref.make(HashSet.empty<string>())
   const gets = yield* SubscriptionRef.make<ReadonlyArray<string>>([])
+  const held = yield* Ref.make(Option.none<string>())
+  const release = yield* Latch.make(false)
   const http = HttpClient.make((request) =>
     Effect.gen(function* () {
       if (request.method === "GET") {
         yield* SubscriptionRef.update(gets, (urls) => [...urls, request.url])
+      }
+      if (Option.exists(yield* Ref.get(held), (origin) => String.startsWith(request.url, origin))) {
+        yield* release.await
       }
       const refused = HashSet.some(yield* Ref.get(down), (origin) => String.startsWith(request.url, origin))
       return refused
@@ -90,6 +96,9 @@ const makePool = Effect.gen(function* () {
       Ref.update(down, (origins) =>
         isDown ? HashSet.add(origins, originOf(url)) : HashSet.remove(origins, originOf(url))
       ),
+    // Keeps every request to `url` from going out until `letGo`.
+    hold: (url: URL) => Ref.set(held, Option.some(originOf(url))),
+    letGo: release.open,
     getsOf: (url: URL, path: string) => Effect.map(SubscriptionRef.get(gets), (urls) => countOf(urls, url, path)),
     // Waits, without moving the clock, until `count` GET requests for `path` went to `url`.
     untilGets: (url: URL, path: string, count: number) =>
@@ -235,6 +244,87 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
         `The ComfyUI backend "gpu-1" was not ready within 5s: ComfyUI could not be reached`
       )
       assert.deepStrictEqual(yield* pool.backends.ids, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the pool without a backend whose join is interrupted", () =>
+    Effect.gen(function* () {
+      const pool = yield* makePool
+      yield* pool.setDown(pool.b.baseUrl, true)
+      const joining = yield* Effect.forkChild(
+        PoolLifecycle.join(gpu1, { connection: { baseUrl: pool.b.baseUrl } }).pipe(Effect.provide(pool.context))
+      )
+      yield* pool.untilGets(pool.b.baseUrl, "/object_info", 1)
+      yield* Fiber.interrupt(joining)
+      assert.deepStrictEqual(yield* pool.backends.ids, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the pool without a backend whose join is interrupted as it is registered", () =>
+    Effect.gen(function* () {
+      const pool = yield* makePool
+      const interrupting = ComfyBackends.DynamicComfyBackends.of({
+        ...pool.dynamic,
+        register: (id, spec, options) =>
+          Effect.tap(pool.dynamic.register(id, spec, options), () =>
+            Effect.withFiber((fiber) => Effect.sync(() => fiber.interruptUnsafe()))
+          )
+      })
+      const joining = yield* Effect.forkChild(
+        PoolLifecycle.join(gpu1, { connection: { baseUrl: pool.b.baseUrl } }).pipe(
+          Effect.provideService(ComfyBackends.DynamicComfyBackends, interrupting),
+          Effect.provide(pool.context)
+        )
+      )
+      assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(joining)))
+      assert.deepStrictEqual(yield* pool.backends.ids, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves a backend registered anew alone when the join before it fails or ends", () =>
+    Effect.gen(function* () {
+      const pool = yield* makePool
+      yield* pool.setDown(pool.b.baseUrl, true)
+      const older = yield* Effect.forkChild(
+        PoolLifecycle.join(gpu1, { connection: { baseUrl: pool.b.baseUrl } }).pipe(Effect.provide(pool.context))
+      )
+      yield* pool.untilGets(pool.b.baseUrl, "/object_info", 1)
+      yield* pool.dynamic.register(gpu1, { connection: { baseUrl: pool.a.baseUrl } })
+      yield* Fiber.interrupt(older)
+      assert.deepStrictEqual(yield* pool.backends.ids, [gpu1])
+
+      const first = yield* pool.dynamic.register(gpu1, { connection: { baseUrl: pool.a.baseUrl } }, { draining: true })
+      const second = yield* pool.dynamic.register(gpu1, { connection: { baseUrl: pool.a.baseUrl } }, { draining: true })
+      assert.instanceOf(yield* Effect.flip(first.undrain), PoolError.UnknownBackend)
+      assert.strictEqual(yield* healthOf(pool.backends, gpu1), "Draining")
+      yield* first.deregister
+      yield* second.undrain
+      assert.strictEqual(yield* Effect.scoped(pool.backends.acquireEligible()), gpu1)
+      yield* second.deregister
+      assert.deepStrictEqual(yield* pool.backends.ids, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("drops what a server answers once its id names another", () =>
+    Effect.gen(function* () {
+      const pool = yield* makePool
+      yield* pool.dynamic.register(gpu0, { connection: { baseUrl: pool.a.baseUrl } })
+      yield* pool.hold(pool.a.baseUrl)
+      const probing = yield* Effect.forkChild(pool.backends.probe(gpu0))
+      const asking = yield* Effect.forkChild(pool.backends.refreshCapabilities(gpu0))
+      yield* pool.untilGets(pool.a.baseUrl, "/queue", 1)
+      yield* pool.untilGets(pool.a.baseUrl, "/object_info", 1)
+      const registering = yield* Effect.forkChild(
+        pool.dynamic.register(gpu0, { connection: { baseUrl: pool.b.baseUrl } })
+      )
+      yield* pool.untilSnapshot(gpu0, (snapshot) => PoolSchema.BackendHealth.guards.Unknown(snapshot.health))
+      yield* Effect.forEach(Array.range(1, 20), () => Effect.yieldNow, { discard: true })
+      yield* pool.letGo
+      yield* Fiber.join(probing)
+      yield* Fiber.join(asking)
+      yield* Fiber.join(registering)
+      assert.strictEqual(yield* healthOf(pool.backends, gpu0), "Unknown")
+      assert.isFalse(HashMap.has(yield* pool.backends.capabilities, gpu0))
     }).pipe(Effect.scoped)
   )
 

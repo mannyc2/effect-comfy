@@ -9,6 +9,7 @@ import {
   type Duration,
   Effect,
   Exit,
+  Fiber,
   Option,
   Predicate,
   Queue,
@@ -310,6 +311,78 @@ describe("ComfyTrace.run", () => {
         ended(span)
       }
       assert.strictEqual(millis(named(spans, "comfy.node.KSampler")), 0)
+    })
+  )
+
+  it.effect("ends its span when it is interrupted as the span is made", () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = []
+      const interrupting = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          Fiber.getCurrent()?.interruptUnsafe()
+          return span
+        }
+      })
+      const run = yield* Effect.forkChild(
+        Stream.runDrain(Stream.never.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(interrupting))
+      )
+      yield* Fiber.await(run)
+      assert.deepStrictEqual(
+        Array.map(spans, (span) => span.name),
+        ["comfy.run"]
+      )
+      assert.isTrue(Exit.isFailure(ended(named(spans, "comfy.run")).exit))
+    })
+  )
+
+  it.effect("keeps a node's span, and ends it, when it is interrupted as the span is made", () =>
+    Effect.gen(function* () {
+      const spans: Array<Tracer.NativeSpan> = []
+      const interrupting = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options)
+          spans.push(span)
+          if (span.name === "comfy.node.KSampler") {
+            Fiber.getCurrent()?.interruptUnsafe()
+          }
+          return span
+        }
+      })
+      const events = timed([["0 millis", RunEvent.cases.Executing.make({ promptId, node: "3" })]], Stream.never)
+      const run = yield* Effect.forkChild(
+        Stream.runDrain(events.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(interrupting))
+      )
+      yield* Fiber.await(run)
+      assert.isTrue(Exit.isFailure(ended(named(spans, "comfy.node.KSampler")).exit))
+      assert.isTrue(Exit.isFailure(ended(named(spans, "comfy.run")).exit))
+    })
+  )
+
+  it.effect("ends the queue wait at an output, the first event of a watch that began late", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const events = timed([
+        ["0 millis", RunEvent.cases.Queued.make({ promptId, number: 1 })],
+        ["1 second", RunEvent.cases.Executed.make({ promptId, node: "9", output: {} })],
+        ["1 second", RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
+      ])
+      yield* Stream.runDrain(events.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(tracer))
+      assert.strictEqual(millis(named(spans, "comfy.queue_wait")), 1000)
+    })
+  )
+
+  it.effect("records no negative time when the system clock is set back", () =>
+    Effect.gen(function* () {
+      const { spans, tracer } = recording()
+      const events = Stream.concat(
+        timed([["10 seconds", RunEvent.cases.Executing.make({ promptId, node: "3" })]]),
+        Stream.fromEffect(Effect.as(TestClock.setTime(1000), RunEvent.cases.Succeeded.make({ promptId, outputs: {} })))
+      )
+      yield* Stream.runDrain(events.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(tracer))
+      assert.strictEqual(millis(named(spans, "comfy.node.KSampler")), 0)
+      assert.strictEqual(attributes(named(spans, "comfy.node.KSampler"))["comfy.duration_ms"], 0)
     })
   )
 
