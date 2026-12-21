@@ -41,8 +41,9 @@ export const member = (name: string): string => (isPropertyName(name) ? `.${name
 
 // The whitespace that lint's core no-irregular-whitespace reports in a comment,
 // other than the invisible characters: the line and paragraph separators, and
-// spaces other than U+0020.
-const lineSeparator = /[\u2028\u2029]/gu
+// spaces other than U+0020. A carriage return ends a line too, so what follows
+// one in a `//` comment would be code.
+const lineSeparator = /\r\n?|[\u2028\u2029]/gu
 const otherSpace = /[\f\v\u0085\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/gu
 
 /**

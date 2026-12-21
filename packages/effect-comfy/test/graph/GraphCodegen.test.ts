@@ -327,6 +327,35 @@ describe("GraphCodegen classes it cannot check", () => {
     })
   )
 
+  it.effect("keeps a class name with a line ending in it inside the comment", () =>
+    Effect.gen(function* () {
+      const endings = ["\r", "\r\n", "\n", "\u2028", "\u2029"]
+      yield* Effect.forEach(endings, (ending) =>
+        Effect.gen(function* () {
+          const classType = `Evil${ending}throw 1 //`
+          // The node list has the class, and the node leaves out the input it needs.
+          const specs = yield* specsOf({
+            [classType]: { input: { required: { seed: ["INT", {}] } }, output: [], name: classType }
+          })
+          const { source, unchecked, workflow } = yield* rebuild({ "1": { class_type: classType, inputs: {} } }, specs)
+          assert.strictEqual(unchecked.length, 1)
+          assert.strictEqual(workflow["1"]?.class_type, classType)
+          assert.notInclude(source, "\r")
+          assert.include(source, "\n  // throw 1 //")
+        })
+      )
+    })
+  )
+
+  it.effect("writes a quoted key whose value is the same text in full", () =>
+    Effect.gen(function* () {
+      const inputs = { "a-b": "a-b", "": "", "slot.x": "slot.x", plain: "plain" }
+      const { source, workflow } = yield* rebuild({ "1": { class_type: "MadeUp", inputs } }, yield* samples)
+      assert.deepStrictEqual(workflow["1"]?.inputs, inputs)
+      assert.include(source, '"a-b": "a-b"')
+    })
+  )
+
   it.effect("writes with graph.node, and says why, a node add would not take or send as it is", () =>
     Effect.gen(function* () {
       const loader = {
