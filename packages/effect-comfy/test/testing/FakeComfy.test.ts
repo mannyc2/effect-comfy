@@ -2004,6 +2004,54 @@ for (const [transport, env] of transports) {
       })
     )
 
+    it.effect("tells onPrompt the output nodes a request names, if it names any", () =>
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<ReadonlyArray<FakeComfy.Prompt>>([])
+        const options: FakeComfy.Options = {
+          onPrompt: (prompt) =>
+            Effect.as(
+              Ref.update(seen, (all) => [...all, prompt]),
+              cases.Default.make({})
+            )
+        }
+        yield* withFake(
+          env(options),
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient.ComfyClient
+            yield* comfy("QueuePrompt", { workflow: Samples.txt2img })
+            yield* comfy("QueuePrompt", { workflow: Samples.txt2img, outputs: ["9"] })
+            assert.deepStrictEqual(
+              Array.map(yield* Ref.get(seen), ({ outputs }) => outputs),
+              [undefined, ["9"]]
+            )
+          })
+        )
+      })
+    )
+
+    it.effect("starts with the files it is given in place of the samples' images", () =>
+      withFake(
+        env({
+          files: [{ file: { filename: "mine.png", subfolder: "a", type: "input" }, bytes: new Uint8Array([1, 2]) }]
+        }),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          assert.deepStrictEqual(
+            yield* comfy("GetImage", { filename: "mine.png", subfolder: "a", type: "input" }),
+            new Uint8Array([1, 2])
+          )
+          assert.deepStrictEqual(yield* comfy("GetImage", FakeComfy.outputImage), FakeComfy.imageBytes)
+          assert.strictEqual(yield* view("cat.png&type=input"), 404)
+          // The image loaders' check finds them too.
+          yield* ComfySchema.outputsOf(comfy("Run", { workflow: loading("a/mine.png") }))
+          assert.instanceOf(
+            yield* Effect.flip(comfy("QueuePrompt", { workflow: loading("cat.png") })),
+            ComfyError.PromptValidationError
+          )
+        })
+      )
+    )
+
     it.effect("lists the workflow of each prompt it queued, in order, and none it refused", () =>
       withFake(
         env({}),

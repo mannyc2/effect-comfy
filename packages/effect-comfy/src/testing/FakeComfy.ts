@@ -93,7 +93,8 @@
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
  * images, which `GET /view` serves and, once in the input folder itself,
  * `LoadImage` offers (as it offers `cat.png` and `dog.png`, there from the
- * start), and serves a template gallery (`gallery`). Its folders sit where a
+ * start unless `files` names others), and serves a template gallery
+ * (`gallery`). Its folders sit where a
  * ComfyUI started in `/ComfyUI` keeps them (`output`, `input`, `temp`, and
  * `user/default` for the user's data), and it resolves the paths it is sent
  * as ComfyUI does, with Python's
@@ -436,6 +437,12 @@ export interface Prompt {
   readonly clientId: string | undefined
   /** The `extra_data` ComfyUI keeps with the prompt, as `/queue` and `/history` give it back. */
   readonly extraData: Readonly<Record<string, unknown>>
+  /**
+   * The output nodes the request asked ComfyUI to run (its
+   * `partial_execution_targets`), or `undefined` when it named none, so
+   * that every output node runs.
+   */
+  readonly outputs: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -462,6 +469,12 @@ export interface Options {
    * gets for its own, in place of `serverFeatures`.
    */
   readonly features?: Readonly<Record<string, unknown>> | undefined
+  /**
+   * The files the fake's folders hold as it starts, in place of `cat.png` and
+   * `dog.png` in the input folder: `GET /view` serves them, and the image
+   * loaders' check finds them. `outputImage` is there either way.
+   */
+  readonly files?: ReadonlyArray<StoredFile> | undefined
   /**
    * Decides what each prompt does. The fake calls it in `POST /prompt`, as
    * ComfyUI validates a prompt: after the checks the module doc lists for
@@ -984,9 +997,19 @@ const fakeLayer = (options: Options) =>
         counter: yield* Ref.make(0),
         images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
           [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
-          // The images the samples' `LoadImage` offers.
-          [pathOf([...inputFolder, "cat.png"])]: imageBytes,
-          [pathOf([...inputFolder, "dog.png"])]: imageBytes
+          ...(options.files === undefined
+            ? {
+                // The images the samples' `LoadImage` offers.
+                [pathOf([...inputFolder, "cat.png"])]: imageBytes,
+                [pathOf([...inputFolder, "dog.png"])]: imageBytes
+              }
+            : Record.fromEntries(
+                Array.getSomes(
+                  Array.map(options.files, (stored) =>
+                    Option.map(refPath(stored.file), (path) => [path, stored.bytes] as const)
+                  )
+                )
+              ))
         }),
         folders: yield* Ref.make(HashSet.empty<string>()),
         succeeded: yield* Ref.make(HashSet.empty<string>()),
@@ -2344,7 +2367,13 @@ const Routes = Layer.mergeAll(
       const outcome = yield* Option.match(Option.all([workflow, Option.fromUndefinedOr(state.options.onPrompt)]), {
         onNone: () => Effect.succeed(Outcome.cases.Default.make({})),
         onSome: ([submitted, onPrompt]) =>
-          onPrompt({ promptId, workflow: submitted, clientId: body.client_id, extraData })
+          onPrompt({
+            promptId,
+            workflow: submitted,
+            clientId: body.client_id,
+            extraData,
+            outputs: body.partial_execution_targets
+          })
       })
       if (Outcome.guards.Reject(outcome)) {
         return json(
