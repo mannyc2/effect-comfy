@@ -161,6 +161,7 @@ const offline = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
 const ApiJson = Schema.fromJsonString(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
 const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
 const decodeObjectInfo = Schema.decodeUnknownEffect(NodeSpec.ObjectInfo)
+const decodeNodes = Schema.decodeUnknownEffect(Schema.Struct({ nodes: Schema.Array(Schema.Unknown) }))
 const parseConversionFailed = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(EditorWorkflow.ConversionFailed))
 )
@@ -709,6 +710,118 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* fs.writeFileString(out, String.replace(singleQuoted, "hashes: {\n", "hashes: {\n    // regenerated\n"))
       assert.instanceOf(yield* Effect.flip(comfy(["codegen", "--out", out, "--check"])), RpcCli.ProcedureFailed)
       assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), unreadable)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("codegen --classes asks the server for just those classes, and writes the file only when it changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { classRequests } = yield* FakeComfy.Fake
+      const { file } = yield* writeFiles({})
+      const out = file("nodes.ts")
+      const classes = ["--classes", "SaveImage, KSampler", "--classes", "LoadImage,KSampler"]
+      yield* comfy(["codegen", "--out", out, ...classes])
+      const source = yield* fs.readFileString(out)
+      assert.deepStrictEqual(
+        Option.map(NodeCodegen.recordedHashes(source), (hashes) => Record.keys(hashes)),
+        Option.some(["KSampler", "LoadImage", "SaveImage"])
+      )
+      assert.include(source, 'comfyui: "0.3.40"')
+      // Each class once, and not the whole node list.
+      assert.deepStrictEqual(Array.sort(yield* Ref.get(classRequests), Order.String), [
+        "KSampler",
+        "LoadImage",
+        "SaveImage"
+      ])
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [`wrote 3 node classes to ${out}`])
+
+      yield* comfy(["codegen", "--out", out, ...classes])
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [`${out} already holds the 3 node classes`])
+      assert.strictEqual(yield* fs.readFileString(out), source)
+
+      yield* comfy(["codegen", "--out", out, ...classes, "--check"])
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [`${out} matches the server's 3 node classes`])
+      const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--classes", "KSampler", "--check"]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
+        `${out} is out of date (gone from the server: LoadImage, SaveImage); generate it again`,
+        `run comfy codegen without --check to write ${out} again`
+      ])
+      assert.strictEqual((yield* Ref.get(classRequests)).length, 10)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("codegen --from-workflows writes the classes workflows use, in either format or a PNG", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { classRequests } = yield* FakeComfy.Fake
+      const { nodes } = yield* decodeNodes(Samples.txt2imgEditor)
+      const note = { id: 10, type: "Note", mode: 0, widgets_values: ["the default workflow"] }
+      const editor = { ...Samples.txt2imgEditor, nodes: [...nodes, note] }
+      const { file } = yield* writeFiles({
+        "txt2img.json": yield* toJson(editor),
+        "upscale.json": yield* toJson(Samples.upscale),
+        "fox.png": Samples.png(Samples.pngText("prompt", yield* toJson(Samples.upscale)))
+      })
+      const written = Effect.map(fs.readFileString(file("nodes.ts")), (source) =>
+        Option.map(NodeCodegen.recordedHashes(source), (hashes) => Record.keys(hashes))
+      )
+
+      yield* comfy(["codegen", "--out", file("nodes.ts"), "--from-workflows", file("txt2img.json")])
+      const used = EditorWorkflow.classTypes(yield* EditorWorkflow.decode(Samples.txt2imgEditor))
+      // The editor-only Note is not asked for.
+      assert.deepStrictEqual(Array.sort(yield* Ref.get(classRequests), Order.String), Array.sort(used, Order.String))
+      assert.deepStrictEqual(yield* written, Option.some(Array.sort(used, Order.String)))
+
+      yield* Ref.set(classRequests, [])
+      const workflows = ["--from-workflows", file("fox.png"), "--from-workflows", file("upscale.json")]
+      yield* comfy(["codegen", "--out", file("nodes.ts"), ...workflows, "--classes", "KSampler"])
+      assert.deepStrictEqual(Array.sort(yield* Ref.get(classRequests), Order.String), [
+        "ImageScaleBy",
+        "KSampler",
+        "LoadImage",
+        "SaveImage"
+      ])
+      assert.deepStrictEqual(yield* written, Option.some(["ImageScaleBy", "KSampler", "LoadImage", "SaveImage"]))
+
+      // --module keeps those of its modules.
+      yield* comfy(["codegen", "--out", file("nodes.ts"), ...workflows, "--module", "comfy_extras"])
+      assert.deepStrictEqual(yield* written, Option.some(["ImageScaleBy"]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("codegen names every class the server or the saved node list lacks, and writes nothing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({ "object_info.json": yield* toJson(Samples.objectInfo) })
+      const missing = ["--classes", "KSampler,KSamplr,MadeUp"]
+      const hint = "leave them out of --classes and --from-workflows, or generate from a server that has them"
+
+      const fromServer = yield* Effect.flip(comfy(["codegen", "--out", file("nodes.ts"), ...missing]))
+      assert.instanceOf(fromServer, RpcCli.ProcedureFailed)
+      assert.strictEqual(fromServer.tag, "codegen")
+      // Asked for one class at a time, the server names no others, so the
+      // nearest is one asked for.
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
+        "the node classes have no KSamplr (did you mean KSampler?) or MadeUp",
+        hint
+      ])
+      assert.isFalse(yield* fs.exists(file("nodes.ts")))
+
+      const saved = ["--object-info", file("object_info.json")]
+      const fromFile = yield* Effect.flip(
+        offline(["codegen", "--out", file("nodes.ts"), ...saved, "--classes", "Load Image"])
+      )
+      assert.instanceOf(fromFile, RpcCli.ProcedureFailed)
+      assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 2), [
+        "the node classes have no Load Image (did you mean LoadImage?)",
+        hint
+      ])
+      assert.isFalse(yield* fs.exists(file("nodes.ts")))
+
+      yield* offline(["codegen", "--out", file("nodes.ts"), ...saved, "--classes", "LoadImage"])
+      assert.include(yield* fs.readFileString(file("nodes.ts")), 'export const LoadImage = Graph.node("LoadImage", {')
+      assert.notInclude(yield* fs.readFileString(file("nodes.ts")), "comfyui:")
     }).pipe(Effect.scoped)
   )
 

@@ -23,7 +23,9 @@
  *   for a multi-backend `comfy serve` host (`list-backends`, `drain-backend`,
  *   `undrain-backend`, `reset-circuit`, `locate-prompt`, etc.).
  * - `comfy codegen --out <file>`: writes the server's node classes as a
- *   module of `Graph` nodes; `--check` fails when the file is out of date.
+ *   module of `Graph` nodes, or with `--classes` and `--from-workflows` just
+ *   those, asked for one at a time; `--check` fails when the file is out of
+ *   date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
  *   the API format, printed or written to `--out`.
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
