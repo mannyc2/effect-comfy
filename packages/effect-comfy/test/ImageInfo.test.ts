@@ -244,6 +244,20 @@ describe("ImageInfo", () => {
           upright
         )
         assert.deepStrictEqual(yield* ofBytes(jpeg(segment(0xe1, ascii("Exif\0\0")), frame(640, 480))), upright)
+        // An entry of another type or count can hold an offset, here 6.
+        for (const [type, count] of [
+          [2, 6],
+          [3, 3],
+          [4, 2]
+        ] as const) {
+          const entry = bytes(ascii("II"), u16le(42), u32le(8), u16le(1), u16le(0x0112), u16le(type))
+          const other = bytes(entry, u32le(count), u32le(6), u32le(0))
+          assert.deepStrictEqual(
+            yield* ofBytes(jpeg(segment(0xe1, bytes(ascii("Exif\0\0"), other)), frame(640, 480))),
+            upright,
+            `type ${type}, count ${count}`
+          )
+        }
       })
     )
 
@@ -306,6 +320,29 @@ describe("ImageInfo", () => {
         assert.deepStrictEqual(yield* ofBytes(jpeg([0xff, 0xe0, 0x00, 0x01], frame(640, 480))), malformed)
         assert.deepStrictEqual(yield* ofBytes(jpeg(segment(0xc0, [8, 0, 1, 0, 1]))), malformed)
         assert.deepStrictEqual(yield* ofBytes(jpeg(frame(0, 480))), malformed)
+      })
+    )
+  })
+
+  describe("WebP frames", () => {
+    it.effect("is malformed when the image chunk is too short for its header, or is no key frame", () =>
+      Effect.gen(function* () {
+        const malformed = failed("malformed", "webp")
+        const after = new Uint8Array(16)
+        assert.deepStrictEqual(yield* ofBytes(webp(riffChunk("VP8 ", vp8(640, 480).subarray(8, 14)), after)), malformed)
+        assert.deepStrictEqual(
+          yield* ofBytes(webp(riffChunk("VP8L", vp8l(640, 480).subarray(8, 12)), after)),
+          malformed
+        )
+        const interframe = bytes([0x31], vp8(640, 480).subarray(9))
+        assert.deepStrictEqual(yield* ofBytes(webp(riffChunk("VP8 ", interframe))), malformed)
+      })
+    )
+
+    it.effect("reads one whose flags promise EXIF it lacks, with bytes too few for a chunk at its end", () =>
+      Effect.gen(function* () {
+        const file = webp(vp8x(exifFlag, 640, 480), vp8(640, 480), Uint8Array.from([0, 0, 0]))
+        assert.deepStrictEqual(yield* ofBytes(file), image("webp", 640, 480))
       })
     )
   })

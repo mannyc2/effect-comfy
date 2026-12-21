@@ -12,9 +12,9 @@ import {
   Array,
   Console,
   Effect,
-  type FileSystem,
+  FileSystem,
   Option,
-  type Path,
+  Path,
   type PlatformError,
   Record,
   Schema,
@@ -120,6 +120,10 @@ export const codegen = <E, R, EH = never, RH = never>(
           ...classNames(input.classes),
           ...Array.flatten(yield* Effect.forEach(input.fromWorkflows, (file) => workflowClasses(file)))
         ])
+        if (picked && Array.isReadonlyArrayEmpty(wanted)) {
+          yield* Console.error("--classes and --from-workflows name no node class")
+          return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+        }
         const fromServer = Effect.scoped(
           Effect.gen(function* () {
             const comfy = yield* client
@@ -130,8 +134,10 @@ export const codegen = <E, R, EH = never, RH = never>(
                   (error) => reportMissing(error)
                 )
               : NodeSpec.fromObjectInfo(yield* comfy("GetObjectInfo", {}))
-            const stats = yield* comfy("GetSystemStats", undefined)
-            return { specs, comfyui: stats.system.comfyui_version }
+            // Only a file that is written records the version. A host of
+            // several backends has none of its own to give.
+            const comfyui = input.check ? undefined : (yield* comfy("GetSystemStats", undefined)).system.comfyui_version
+            return { specs, comfyui }
           })
         )
         // A saved node list does not say which ComfyUI it came from, so the
@@ -156,6 +162,9 @@ export const codegen = <E, R, EH = never, RH = never>(
         const selected = NodeCodegen.selectModules(specs, input.module)
         const classes = Record.size(selected)
         if (!input.check) {
+          const fs = yield* FileSystem.FileSystem
+          const path = yield* Path.Path
+          yield* fs.makeDirectory(path.dirname(input.out), { recursive: true })
           const written = yield* NodeCodegen.sync(input.out, selected, {
             importFrom: input.importFrom,
             ...(comfyui === undefined ? {} : { comfyui })

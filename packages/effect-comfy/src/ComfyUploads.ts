@@ -133,7 +133,8 @@ interface Uploaded {
   readonly connects: number
 }
 
-const contentName = /^[0-9a-f]{64}(?:\.[0-9a-z]+)?$/u
+// ComfyUI adds ` (1)` to the name when it has another file under it.
+const contentName = /^[0-9a-f]{64}(?: \(\d+\))?(?:\.[0-9a-z]+)?$/u
 
 const extensionPattern = /^[0-9a-z]+$/u
 

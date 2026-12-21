@@ -467,20 +467,27 @@ export const layer = (
           yield* runHook((provided) => provided.onConnect)
         }),
         (_, exit) =>
-          Effect.andThen(
-            Exit.hasInterrupts(exit) ? Effect.void : setState(ConnectionState.cases.Reconnecting.make({})),
-            runHook((provided) => provided.onDisconnect)
-          )
+          Effect.gen(function* () {
+            yield* connected.close
+            if (!Exit.hasInterrupts(exit)) {
+              yield* setState(ConnectionState.cases.Reconnecting.make({}))
+            }
+            yield* runHook((provided) => provided.onDisconnect)
+          })
       )
       // ComfyUI's queue as `GET /prompt` gives it, or `None` for an answer
       // that says nothing of it. Fails when ComfyUI does not answer within
       // `connectTimeout`, or answers that it cannot yet.
       const probe = http.get("/prompt").pipe(
         // The body is read whatever the status, so the connection is free
-        // for the next request.
+        // for the next request; the status counts first, since the body of a
+        // proxy's 502 may break off.
         Effect.flatMap((response) =>
-          Effect.flatMap(response.text, (body) =>
-            Effect.andThen(HttpClientResponse.filterStatusOk(response), decodeQueueInfo(body))
+          Effect.flatMap(Effect.result(response.text), (body) =>
+            Effect.andThen(
+              HttpClientResponse.filterStatusOk(response),
+              Effect.flatMap(Effect.fromResult(body), (text) => decodeQueueInfo(text))
+            )
           )
         ),
         Effect.map((info) => Option.some(info.exec_info.queue_remaining)),
@@ -590,7 +597,6 @@ export const layer = (
         return yield* Effect.logDebug("ComfyUI WebSocket closed; reconnecting", closed)
       }).pipe(
         Effect.scoped,
-        Effect.ensuring(connected.close),
         Effect.tapError((error) =>
           Effect.logDebug("Could not connect to ComfyUI's WebSocket, or it closed at once; retrying", error)
         ),

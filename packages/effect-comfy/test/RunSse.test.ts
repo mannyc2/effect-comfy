@@ -124,7 +124,7 @@ const Routes = Layer.mergeAll(
         new ComfyError.PromptValidationError({
           message: "Prompt outputs failed validation",
           errorType: "prompt_outputs_failed_validation",
-          extraInfo: { traceback },
+          extraInfo: { traceback, cause: { attempts: [{ traceback, kind: "retry" }] } },
           nodeErrors: checkpointIssue({ inputName: "ckpt_name", traceback })
         })
       )
@@ -216,7 +216,7 @@ layer(Env, { buildPerTest: true })("RunSse", (it) => {
       const response = yield* http.execute(postWorkflow("/events", workflow("KSampler")))
       assert.strictEqual(response.status, 200)
       assert.strictEqual(response.headers["content-type"], "text/event-stream")
-      assert.strictEqual(response.headers["cache-control"], "no-cache")
+      assert.strictEqual(response.headers["cache-control"], "no-cache, no-transform")
       assert.strictEqual(response.headers["x-accel-buffering"], "no")
 
       const events = yield* collectEvents(response)
@@ -291,10 +291,14 @@ layer(Env, { buildPerTest: true })("RunSse", (it) => {
         new ComfyError.PromptValidationError({
           message: "Prompt outputs failed validation",
           errorType: "prompt_outputs_failed_validation",
-          extraInfo: {},
+          extraInfo: { cause: { attempts: [{ kind: "retry" }] } },
           nodeErrors: checkpointIssue({ inputName: "ckpt_name" })
         })
       )
+
+      // Equality of errors leaves out their fields.
+      assert.deepStrictEqual(validation.extraInfo, { cause: { attempts: [{ kind: "retry" }] } })
+      assert.isFalse(Array.some(invalid, (event) => String.includes(event.data, serverPath)))
 
       const partial = yield* collectEvents(yield* http.get("/partial"))
       assert.deepStrictEqual(

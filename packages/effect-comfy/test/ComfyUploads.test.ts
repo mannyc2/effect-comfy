@@ -262,6 +262,21 @@ layer(Env, { buildPerTest: true })("ComfyUploads", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("knows a file ComfyUI renamed, having another under its content name", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const uploads = yield* ComfyUploads.ComfyUploads
+      const fake = yield* FakeComfy.Fake
+      const runs = yield* Ref.make(0)
+      yield* comfy("UploadImage", { image: abc, filename: `${imageHash}.png` })
+      const ref = yield* uploads.upload(FakeComfy.imageBytes)
+      assert.strictEqual(ref.filename, `${imageHash} (1).png`)
+      yield* fake.clearUploads
+      assert.deepStrictEqual(yield* uploads.retryStale(editOf(FakeComfy.imageBytes, runs)), [FakeComfy.outputImage])
+      assert.strictEqual(yield* Ref.get(runs), 2)
+    })
+  )
+
   it.effect("gives back a second failure for a lost file, and does not run again for other errors", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient

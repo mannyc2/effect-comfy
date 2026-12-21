@@ -7,7 +7,7 @@
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Layer, Record, Ref, Schema, String } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { Graph } from "../src/graph/index.ts"
 import { ComfyClient, ComfyConnection, ComfyPreflight } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolRouting } from "../src/pool/index.ts"
@@ -236,7 +236,7 @@ layer(FakeComfy.layerClientWith({ models: { checkpoints, unet: checkpoints, lora
 )
 
 // -----------------------------------------------------------------------------
-// Through a pool
+// Through a pool, and with a folder that cannot be listed
 // -----------------------------------------------------------------------------
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
@@ -245,6 +245,32 @@ const backendWith = (options: FakeComfy.Options) =>
   Effect.map(Layer.build(FakeComfy.layerWith(options).pipe(Layer.provide(nodeHttpServer))), (context) =>
     Context.get(context, ComfyConnection.ComfyConnection)
   )
+
+layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with a model folder that cannot be listed", (it) => {
+  it.effect("still reports a missing model file, without its folder", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* backendWith({})
+      const failing = HttpClient.transform(yield* HttpClient.HttpClient, (own, request) =>
+        String.endsWith(new URL(request.url).pathname, "/models/loras")
+          ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 500 })))
+          : own
+      )
+      const context = yield* Layer.build(
+        ComfyClient.layer({ baseUrl }).pipe(Layer.provide(Layer.succeed(HttpClient.HttpClient, failing)))
+      )
+      const report = yield* Effect.provideContext(checked(withCheckpoint("sd_xl_base.safetensors")), context)
+      assert.deepStrictEqual(report.problems, [
+        Problem.cases.MissingModel.make({
+          node: "4",
+          classType: "CheckpointLoaderSimple",
+          input: "ckpt_name",
+          file: "sd_xl_base.safetensors",
+          choices: Template.Choices.cases.Closest.make({ choices: ["sd_xl_base_1.0.safetensors"] })
+        })
+      ])
+    })
+  )
+})
 
 layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight through a pool", (pool) => {
   pool.effect("takes a class one backend has, and checks against one backend when the call names it", () =>

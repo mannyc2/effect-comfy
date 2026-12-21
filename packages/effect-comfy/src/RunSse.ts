@@ -62,7 +62,8 @@ import {
   RunInterrupted,
   WorkflowNotFound
 } from "./ComfyError.ts"
-import { type ExtraInfo, type NodeErrors, RunEvent } from "./ComfySchema.ts"
+import { ExtraInfo, type NodeErrors, RunEvent } from "./ComfySchema.ts"
+import { withoutTracebacks } from "./internal/wire.ts"
 import * as PromptState from "./PromptState.ts"
 import { ConversionFailed } from "./workflow/EditorWorkflow.ts"
 import { TemplateInvalid } from "./workflow/Template.ts"
@@ -109,7 +110,7 @@ const defaultKeepAlive = Duration.seconds(15)
 // SSE readers skip a line that starts with a colon.
 const keepAliveComment = ": keepalive\n\n"
 
-const headers = { "cache-control": "no-cache", "x-accel-buffering": "no" }
+const headers = { "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" }
 
 const keepAliveOf = (options: Options | undefined): Effect.Effect<Option.Option<Duration.Duration>> => {
   const input = options?.keepAlive ?? defaultKeepAlive
@@ -141,15 +142,16 @@ const encodeError = Schema.encodeEffect(Schema.fromJsonString(Schema.toCodecJson
 
 const write = (event: string, data: string): string => Sse.encoder.write({ _tag: "Event", event, id: undefined, data })
 
-const withoutTraceback = (info: ExtraInfo): ExtraInfo => {
-  const { traceback: _traceback, ...rest } = info
-  return rest
-}
+const decodeExtraInfo = Schema.decodeUnknownOption(ExtraInfo)
+
+// At any depth, as a host drops them: what is left is still an `ExtraInfo`.
+const scrubExtraInfo = (info: ExtraInfo): ExtraInfo =>
+  Option.getOrElse(decodeExtraInfo(withoutTracebacks(info)), () => ({}))
 
 const scrubNodeErrors = (nodeErrors: NodeErrors): NodeErrors =>
   Record.map(nodeErrors, (node) => ({
     ...node,
-    errors: Array.map(node.errors, (issue) => ({ ...issue, extraInfo: withoutTraceback(issue.extraInfo) }))
+    errors: Array.map(node.errors, (issue) => ({ ...issue, extraInfo: scrubExtraInfo(issue.extraInfo) }))
   }))
 
 const scrubEvent = (event: RunEvent): RunEvent =>
@@ -176,7 +178,7 @@ const scrubError = (error: RunError): RunError => {
       message: error.message,
       errorType: error.errorType,
       ...(details === undefined ? {} : { details }),
-      ...(extraInfo === undefined ? {} : { extraInfo: withoutTraceback(extraInfo) }),
+      ...(extraInfo === undefined ? {} : { extraInfo: scrubExtraInfo(extraInfo) }),
       nodeErrors: scrubNodeErrors(error.nodeErrors)
     })
   }

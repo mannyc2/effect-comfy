@@ -271,9 +271,13 @@ const orientationOf = (exif: Uint8Array): number => {
       return 1
     }
     if (data.getUint16(entry, little) === 0x0112) {
-      // A SHORT (3), as EXIF says, or a LONG (4), which Pillow reads as well.
-      const long = data.getUint16(entry + 2, little) === 4
-      const value = long ? data.getUint32(entry + 8, little) : data.getUint16(entry + 8, little)
+      // One SHORT (3), as EXIF says, or LONG (4), which Pillow reads as well.
+      // Of another type or count, the entry may hold an offset instead.
+      const type = data.getUint16(entry + 2, little)
+      if ((type !== 3 && type !== 4) || data.getUint32(entry + 4, little) !== 1) {
+        return 1
+      }
+      const value = type === 4 ? data.getUint32(entry + 8, little) : data.getUint16(entry + 8, little)
       return value >= 1 && value <= 8 ? value : 1
     }
   }
@@ -372,11 +376,21 @@ const readWebp = Effect.fnUntraced(function* <E>(reader: Reader<E>) {
   const fileEnd = 8 + view(file).getUint32(4, true)
   const chunk = yield* reader.read(8)
   const type = text(chunk, 0, 4)
+  const size = view(chunk).getUint32(4, true)
+  if (size < (type === "VP8L" ? 5 : 10)) {
+    return yield* malformed("webp")
+  }
   if (type === "VP8 ") {
-    // A key frame: a 3-byte tag, the start code 9d 01 2a, then 14-bit sizes.
+    // A key frame: a 3-byte tag whose lowest bit is 0, the start code
+    // 9d 01 2a, then 14-bit sizes.
     const frame = yield* reader.read(10)
     const data = view(frame)
-    if (data.getUint8(3) !== 0x9d || data.getUint8(4) !== 0x01 || data.getUint8(5) !== 0x2a) {
+    if (
+      (data.getUint8(0) & 1) !== 0 ||
+      data.getUint8(3) !== 0x9d ||
+      data.getUint8(4) !== 0x01 ||
+      data.getUint8(5) !== 0x2a
+    ) {
       return yield* malformed("webp")
     }
     return yield* sized("webp", [data.getUint16(6, true) & 0x3fff, data.getUint16(8, true) & 0x3fff], 1)
@@ -395,10 +409,6 @@ const readWebp = Effect.fnUntraced(function* <E>(reader: Reader<E>) {
   }
   // Flags, three reserved bytes, then the canvas width and height less one,
   // 24 bits each.
-  const size = view(chunk).getUint32(4, true)
-  if (size < 10) {
-    return yield* malformed("webp")
-  }
   const header = yield* reader.read(10)
   const data = view(header)
   const stored = [
@@ -410,7 +420,8 @@ const readWebp = Effect.fnUntraced(function* <E>(reader: Reader<E>) {
   let orientation = hasExif ? undefined : 1
   // The EXIF chunk comes after the image data.
   while (orientation === undefined) {
-    if ((yield* reader.position) >= fileEnd) {
+    // Bytes too few for a chunk's header are not one.
+    if ((yield* reader.position) + 8 > fileEnd) {
       orientation = 1
     } else {
       const next = yield* reader.read(8)

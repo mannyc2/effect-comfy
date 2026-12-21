@@ -16,14 +16,19 @@ import {
 import { ComfyConnection } from "../ComfyConnection.ts"
 import { ComfyRequestError, ComfyUnreachable, ErrorStatus, InvalidAnswer, isTransient } from "../ComfyError.ts"
 
+// A URL drops these parts of its path and moves up for `..`, percent-encoded
+// or not, so `/object_info/..` would ask for `/`.
+const relativePart = /^\.{0,2}$/u
+
 /**
  * Text as one part of a URL path. A lone surrogate, which no file or class
- * name can hold, becomes U+FFFD, so ComfyUI answers that it has no such
- * thing rather than the encoding throwing.
+ * name can hold, becomes U+FFFD, and so does a name that is empty, `.` or
+ * `..`, which would lead to another path, so ComfyUI answers that it has no
+ * such thing.
  */
 export const pathPart = (text: string): string =>
   // oxlint-disable-next-line no-restricted-globals -- the one place that encodes, after the lone surrogates are gone
-  encodeURIComponent(String.toWellFormed(text))
+  encodeURIComponent(relativePart.test(text) ? "\uFFFD" : String.toWellFormed(text))
 
 /** Nothing answered. */
 export const unreachable = (): ComfyRequestError => new ComfyRequestError({ reason: new ComfyUnreachable({}) })

@@ -57,7 +57,9 @@ export const getImage: Subcommand<
         if (dir !== "" && dir !== ".") {
           yield* fs.makeDirectory(dir, { recursive: true })
         }
-        yield* Stream.run(Stream.concat(Stream.fromIterable(first), rest), fs.sink(out)).pipe(
+        // Opened on its own: what is at `out` and cannot be opened was there before.
+        const file = yield* fs.open(out, { flag: "w" })
+        yield* Stream.runForEach(Stream.concat(Stream.fromIterable(first), rest), (bytes) => file.writeAll(bytes)).pipe(
           Effect.onError(() => Effect.ignore(fs.remove(out)))
         )
       })

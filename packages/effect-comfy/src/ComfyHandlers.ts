@@ -166,6 +166,15 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
       procedures.GetImage(payload),
       (bytes) => ({ "comfy.size_bytes": bytes.length })
     ),
+  GetImageStream: (payload) =>
+    Stream.unwrap(
+      Effect.as(
+        annotate({ "comfy.folder_type": payload.type, "comfy.channel": payload.channel }),
+        procedures.GetImageStream(payload)
+      )
+    ),
+  // Not the model's file name.
+  GetModelMetadata: (payload) => call({ "comfy.model_folder": payload.folder }, procedures.GetModelMetadata(payload)),
   UploadImage: (payload) =>
     call(
       {

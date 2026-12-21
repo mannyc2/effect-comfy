@@ -136,6 +136,40 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("gives no one a socket that closed, while the onDisconnect hook runs", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const made = yield* Deferred.make<ComfyConnection.ComfyConnection["Service"]>()
+      const found = yield* Queue.unbounded<boolean>()
+      const context = yield* Layer.build(
+        ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") }).pipe(
+          Layer.provide(
+            Layer.succeed(ComfyConnection.ConnectionHooks, {
+              onConnect: Effect.void,
+              onDisconnect: Deferred.await(made).pipe(
+                Effect.flatMap((connection) => Effect.scoped(connection.events)),
+                Effect.timeoutOption("1 second"),
+                Effect.option,
+                Effect.flatMap((events) => Queue.offer(found, Option.isSome(Option.flatten(events)))),
+                Effect.asVoid
+              )
+            })
+          )
+        )
+      )
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      yield* Deferred.succeed(made, connection)
+      yield* connection.events
+      yield* TestClock.adjust("1 second")
+      const states = yield* Stream.toQueue(connection.state, { capacity: "unbounded" })
+      yield* Queue.take(states)
+      yield* (yield* FakeComfy.Fake).dropSockets
+      assert.deepStrictEqual(yield* Queue.take(states), ComfyConnection.ConnectionState.cases.Reconnecting.make({}))
+      yield* TestClock.adjust("1 second")
+      assert.isFalse(yield* Queue.take(found))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("reports its state, and runs its hooks, as the socket connects, drops, comes back and closes", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
@@ -568,9 +602,12 @@ type ProbeAnswer =
   | "queue"
   | "refused"
   | "silent"
-  | { readonly status: number }
+  | { readonly status: number; readonly cutShort?: boolean }
   | { readonly body: string }
   | { readonly queueAfter: Effect.Effect<unknown> }
+
+// A body whose connection is reset before its end.
+const brokenBody = () => new ReadableStream({ pull: (controller) => controller.error("ECONNRESET") })
 
 const respond = (request: HttpClientRequest.HttpClientRequest, response: Response) =>
   Effect.succeed(HttpClientResponse.fromWeb(request, response))
@@ -642,7 +679,8 @@ const scriptedComfy = (options: Partial<ComfyConnection.Options>) =>
           return Effect.never
         }
         if ("status" in route) {
-          return respond(request, new Response("proxy error", { status: route.status }))
+          const body = route.cutShort === true ? brokenBody() : "proxy error"
+          return respond(request, new Response(body, { status: route.status }))
         }
         if ("body" in route) {
           return respond(request, new Response(route.body))
@@ -837,16 +875,19 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
       yield* comfy.answerProbes({ status: 502 })
       yield* TestClock.adjust("30 seconds")
       assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      yield* comfy.answerProbes({ status: 502, cutShort: true })
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
       // A probe left without an answer gets `connectTimeout`.
       yield* comfy.answerProbes("silent")
       yield* TestClock.adjust("30 seconds")
-      assert.strictEqual(yield* comfy.probes, 3)
+      assert.strictEqual(yield* comfy.probes, 4)
       yield* TestClock.adjust("4 seconds")
-      assert.strictEqual(yield* comfy.opened, 3)
+      assert.strictEqual(yield* comfy.opened, 4)
       yield* TestClock.adjust("1 second")
       assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
-      assert.strictEqual(yield* comfy.opened, 4)
-      assert.strictEqual(yield* comfy.connection.connects, 4)
+      assert.strictEqual(yield* comfy.opened, 5)
+      assert.strictEqual(yield* comfy.connection.connects, 5)
     }).pipe(Effect.scoped)
   )
 

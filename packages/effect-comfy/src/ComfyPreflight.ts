@@ -265,6 +265,7 @@ const reportsOf = Effect.fnUntraced(function* (
       : [])
   ])
   // The server's folders are asked for only to place a model file it lacks.
+  // When one cannot be listed, no folder is named: another could fit instead.
   const listings = Array.some(found, (problems) => Array.some(problems, (problem) => isPending(problem)))
     ? yield* Effect.flatMap(comfy("ListModelFolders", undefined), (folders) =>
         Effect.forEach(
@@ -272,7 +273,7 @@ const reportsOf = Effect.fnUntraced(function* (
           (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
           { concurrency }
         )
-      )
+      ).pipe(Effect.catchTag("ComfyRequestError", () => Effect.succeed([])))
     : []
   return Array.map(found, (problems): Report => ({
     problems: Array.map(problems, (problem) =>

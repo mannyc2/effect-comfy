@@ -751,6 +751,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("codegen makes --out's folder, and refuses --classes that name none", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { file } = yield* writeFiles({})
+      const out = file("generated/comfy/nodes.ts")
+      const error = yield* Effect.flip(comfy(["codegen", "--out", out, "--classes", " ,"]))
+      assert.instanceOf(error, RpcCli.ProcedureFailed)
+      assert.deepStrictEqual(yield* stderrLines, ["--classes and --from-workflows name no node class"])
+      assert.isFalse(yield* fs.exists(out))
+      yield* comfy(["codegen", "--out", out, "--classes", "KSampler"])
+      assert.isTrue(yield* fs.exists(out))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("codegen --from-workflows writes the classes workflows use, in either format or a PNG", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -1221,6 +1235,21 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       assert.include((yield* stderrLines).at(-1) ?? "", "404")
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(file("kept.png")), FakeComfy.imageBytes))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("get-image leaves what is at --out when it cannot be opened", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { directory, file } = yield* writeFiles({ "photo.png": FakeComfy.imageBytes, "kept.png": "kept" })
+      yield* comfy(["upload-image", file("photo.png")])
+      yield* fs.chmod(file("kept.png"), 0o444)
+      yield* fs.makeDirectory(`${directory}/folder`)
+      const download = (out: string) => comfy(["get-image", "photo.png", "--type", "input", "--out", out])
+      yield* Effect.flip(download(file("kept.png")))
+      assert.strictEqual(yield* fs.readFileString(file("kept.png")), "kept")
+      yield* Effect.flip(download(file("folder")))
+      assert.isTrue(yield* fs.exists(file("folder")))
     }).pipe(Effect.scoped)
   )
 

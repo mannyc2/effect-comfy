@@ -44,6 +44,20 @@ const http = httpOn(server)
 
 const Count = Schema.Struct({ count: Schema.Int })
 
+describe("pathPart", () => {
+  it("never leads to another path", () => {
+    for (const name of ["", ".", ".."]) {
+      const { pathname } = new URL(`/api/object_info/${ComfyHttp.pathPart(name)}`, "http://comfy.test")
+      assert.strictEqual(pathname, "/api/object_info/%EF%BF%BD", name)
+    }
+    for (const name of ["...", "%2e%2e", "../..", "..\\..", "a?b#c"]) {
+      const { hash, pathname, search } = new URL(`/api/object_info/${ComfyHttp.pathPart(name)}`, "http://comfy.test")
+      assert.strictEqual(decodeURIComponent(String.slice(pathname, "/api/object_info/".length)), name)
+      assert.strictEqual(`${search}${hash}`, "")
+    }
+  })
+})
+
 describe("ComfyHttp", () => {
   it.effect("tells a server that is down, one that refused, and one whose answer changed apart", () =>
     Effect.gen(function* () {

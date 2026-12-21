@@ -84,6 +84,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
         comfy("UploadImage", { image: FakeComfy.imageBytes, filename: `${secret}.png`, subfolder: secret })
       )
       const image = yield* traced(comfy("GetImage", uploaded))
+      yield* traced(Stream.runDrain(comfy("GetImageStream", uploaded)))
       const saved = yield* traced(comfy("GetWorkflow", { path: ComfySchema.WorkflowPath.make("txt2img.json") }))
       const path = ComfySchema.WorkflowPath.make(`${secret}/again.json`)
       yield* traced(comfy("SaveWorkflow", { path, workflow: saved }))
@@ -112,6 +113,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
       const getImage = served(spans, "GetImage")
       assert.strictEqual(getImage.attributes.get("comfy.size_bytes"), image.length)
       assert.strictEqual(getImage.attributes.get("comfy.folder_type"), "input")
+      assert.strictEqual(served(spans, "GetImageStream").attributes.get("comfy.folder_type"), "input")
       assert.strictEqual(served(spans, "UploadImage").attributes.get("comfy.size_bytes"), FakeComfy.imageBytes.length)
       // `GET /view` keeps its span, with its file's name hidden.
       const view = Array.findFirst(
