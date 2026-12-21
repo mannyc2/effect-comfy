@@ -54,6 +54,13 @@ export * as ComfyPreflight from "./ComfyPreflight.ts"
 export * as ComfyRpcs from "./ComfyRpcs.ts"
 
 /**
+ * Spans for a run, made from its events.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyTrace from "./ComfyTrace.ts"
+
+/**
  * The values ComfyUI operations take and return.
  *
  * @since 0.0.0
