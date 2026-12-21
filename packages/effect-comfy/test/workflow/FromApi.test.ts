@@ -618,7 +618,7 @@ describe("EditorWorkflow.fromApi", () => {
         "5": { class_type: "SaveImage", inputs: { images: ["4", 0], filename_prefix: "%date:yyyy-MM-dd%/cat" } }
       })
       const rewrites =
-        "the editor rewrites dynamic prompts when it queues, and cannot send a backslash before {, } or |, nor one at the end"
+        "the editor rewrites dynamic prompts when it queues, and cannot send a backslash before {, nor one at the end"
       assert.deepStrictEqual(problems, [
         EditorWorkflow.Problem.cases.QueueTimeValue.make({ node: "2", input: "text", reason: rewrites }),
         EditorWorkflow.Problem.cases.QueueTimeValue.make({ node: "3", input: "text", reason: rewrites }),
@@ -639,6 +639,94 @@ describe("EditorWorkflow.fromApi", () => {
         "2": { class_type: "WebcamCapture", inputs: { image: ["1", 0], width: 640, height: 480 } }
       })
       assert.deepStrictEqual(linked["2"]?.inputs, { image: ["1", 0], width: 640, height: 480 })
+    })
+  )
+
+  it.effect("escapes a backslash before a } or | so that the editor sends both", () =>
+    Effect.gen(function* () {
+      const text = "a \\} b \\| c \\\\} d {e|f} g//h \\/ i"
+      const given = {
+        "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "base.safetensors" } },
+        "2": { class_type: "CLIPTextEncode", inputs: { text, clip: ["1", 1] } }
+      }
+      const back = yield* thereAndBack(given)
+      assert.strictEqual(back["2"]?.inputs["text"], text)
+    })
+  )
+
+  it.effect("writes a default the editor would rewrite so that it sends it, and refuses one it cannot send", () =>
+    Effect.gen(function* () {
+      const classes = {
+        Prompt: yield* definedAs("Prompt", {
+          output: [],
+          output_node: true,
+          input: { optional: { text: ["STRING", { default: "a {b|c}", dynamicPrompts: true }] } }
+        }),
+        SaveVideo: yield* definedAs("SaveVideo", {
+          output: [],
+          output_node: true,
+          input: { optional: { filename_prefix: ["STRING", { default: "%date:yyyy%/clip" }] } }
+        })
+      }
+      const editor = yield* EditorWorkflow.fromApi({ "1": { class_type: "Prompt", inputs: {} } }, classes)
+      const back = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(editor), classes)
+      assert.deepStrictEqual(back["1"]?.inputs, { text: "a {b|c}" })
+      const refused = yield* Effect.flip(
+        EditorWorkflow.fromApi({ "1": { class_type: "SaveVideo", inputs: {} } }, classes)
+      )
+      assert.deepStrictEqual(refused.problems, [
+        EditorWorkflow.Problem.cases.QueueTimeValue.make({
+          node: "1",
+          input: "filename_prefix",
+          reason: "the editor fills in %date:\u{2026}% patterns here when it queues; write the prefix it should send"
+        })
+      ])
+    })
+  )
+
+  it.effect("holds at least a group's `min` rows, and gives a socket every type its input takes", () =>
+    Effect.gen(function* () {
+      const row = { required: { strength: ["FLOAT", { default: 1 }] } }
+      const classes = {
+        Rows: yield* definedAs("Rows", {
+          output: ["INT"],
+          input: { required: { rows: ["COMFY_DYNAMICGROUP_V3", { template: row, min: 2, max: 5 }] } }
+        }),
+        Rate: yield* definedAs("Rate", {
+          output: [],
+          output_node: true,
+          input: { required: { frame_rate: ["FLOAT,INT", { default: 25, widgetType: "FLOAT" }] } }
+        })
+      }
+      const editor = yield* EditorWorkflow.fromApi(
+        {
+          "1": { class_type: "Rows", inputs: { "rows.0.strength": 0.5 } },
+          "2": { class_type: "Rate", inputs: { frame_rate: ["1", 0] } }
+        },
+        classes
+      )
+      const [rows, rate] = editor.nodes
+      assert.deepStrictEqual(rows?.widgets_values, [2, 0.5, 1])
+      assert.deepStrictEqual(
+        Array.map(rate?.inputs ?? [], ({ name, type }) => [name, type]),
+        [["frame_rate", "FLOAT,INT"]]
+      )
+    })
+  )
+
+  it.effect("refuses a link to a DynamicCombo, which matches none of its options", () =>
+    Effect.gen(function* () {
+      const problems = yield* problemsOf({
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": { class_type: "SaveImageAdvanced", inputs: { images: ["1", 0], filename_prefix: "x", format: ["1", 0] } }
+      })
+      assert.deepStrictEqual(problems, [
+        EditorWorkflow.Problem.cases.Unplaceable.make({
+          node: "2",
+          input: "format",
+          reason: "ComfyUI matches a link to none of its options, and the editor holds one of them"
+        })
+      ])
     })
   )
 

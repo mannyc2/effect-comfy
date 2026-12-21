@@ -573,8 +573,8 @@ describe("EditorWorkflow.fromApi", () => {
           )
         )
         // What no saved prompt can make the editor send: a backslash that no
-        // backslash before it pairs with, before `{`, `}` or `|`, or at the end.
-        const unsendable = /(?:^|[^\\])(?:\\\\)*\\(?:[{}|]|$)/u.test(text)
+        // backslash before it pairs with, before `{` or at the end.
+        const unsendable = /(?:^|[^\\])(?:\\\\)*\\(?:\{|$)/u.test(text)
         assert.deepStrictEqual(Result.isSuccess(back), !unsendable)
         if (Result.isSuccess(back)) {
           assert.deepStrictEqual(back.success, Option.some(text))

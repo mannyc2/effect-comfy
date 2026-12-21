@@ -929,11 +929,11 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* offline(["to-ts", file("editor.json"), ...saved])
       assert.strictEqual(yield* printed, fromEditor.source)
 
-      yield* offline(["to-ts", file("api.json"), ...saved, "--out", file("txt2img.ts")])
-      assert.strictEqual(yield* fs.readFileString(file("txt2img.ts")), fromApi.source)
+      yield* offline(["to-ts", file("api.json"), ...saved, "--out", file("generated/txt2img.ts")])
+      assert.strictEqual(yield* fs.readFileString(file("generated/txt2img.ts")), fromApi.source)
       assert.strictEqual(
         Array.last(yield* stderrLines).pipe(Option.getOrUndefined),
-        `wrote ${Record.size(api)} nodes to ${file("txt2img.ts")}`
+        `wrote ${Record.size(api)} nodes to ${file("generated/txt2img.ts")}`
       )
 
       const options = ["--nodes", "../nodes.ts", "--import", "@me/graph", "--omit-defaults"]

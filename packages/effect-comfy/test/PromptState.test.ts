@@ -408,6 +408,46 @@ describe("PromptState", () => {
     assert.isUndefined(finalOf(scanned([RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })])).overallProgress)
   })
 
+  it("keeps the overall progress when the running node's bar goes away before its end", () => {
+    const steps = [
+      RunEvent.cases.Executing.make({ promptId, node: "3" }),
+      RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 100 })
+    ]
+    const shareAfter = (event: ComfySchema.RunEvent) =>
+      finalOf(scanned([...steps, event], { workflow })).overallProgress ?? -1
+    const share = finalOf(scanned(steps, { workflow })).overallProgress ?? -1
+    assert.closeTo(share, 2 / 103, 1e-9)
+    assert.strictEqual(shareAfter(RunEvent.cases.Executing.make({ promptId, node: "3" })), share)
+    assert.strictEqual(shareAfter(RunEvent.cases.Progress.make({ promptId, node: "3", value: 0, max: 0 })), share)
+    assert.strictEqual(shareAfter(RunEvent.cases.Progress.make({ promptId, node: "12:3", value: 1, max: 4 })), share)
+  })
+
+  it("takes a bar that names no node for the running node's", () => {
+    const states = Array.scan(
+      [
+        [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+        [1000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
+        [2000, RunEvent.cases.Progress.make({ promptId, node: null, value: 3, max: 4 })]
+      ] as const,
+      PromptState.initial,
+      (state, [at, event]) => PromptState.reduce(state, event, { at, workflow })
+    )
+    const last = finalOf(states)
+    assert.strictEqual(last.stepsPerSecond, 2)
+    // Three of the sampler's four steps, beside the three other nodes.
+    assert.closeTo(last.overallProgress ?? -1, 3 / 7, 1e-9)
+  })
+
+  it("names and weighs the node a watch that began mid-run first hears of, and counts Cached as running", () => {
+    const watched = finalOf(
+      scanned([RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })], { workflow })
+    )
+    assert.strictEqual(watched.currentNode, "3")
+    assert.strictEqual(watched.currentNodeTitle, "Sampler")
+    assert.closeTo(watched.overallProgress ?? -1, 3 / 7, 1e-9)
+    assert.strictEqual(finalOf(scanned([RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })])).status, "running")
+  })
+
   it("times the prompt from when it started, and the running node's steps from its first", () => {
     const states = timedScan([
       [1000, RunEvent.cases.Queued.make({ promptId, number: 1 })],

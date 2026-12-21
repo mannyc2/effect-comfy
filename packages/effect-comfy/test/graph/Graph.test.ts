@@ -379,6 +379,37 @@ describe("Graph.Builder.scope", () => {
     )
   })
 
+  it("takes a DynamicCombo's option from the key that holds inputs, not one left undefined", () => {
+    // Typed as any class: only without `exactOptionalPropertyTypes` do the types take an `undefined`.
+    const Save: Graph.Node = Graph.node("Save", {
+      inputs: {
+        format: Graph.dynamicCombo({ png: { level: Graph.int({ default: 6 }) }, exr: { depth: Graph.int() } })
+      },
+      outputs: []
+    })
+    const workflow = Graph.build((graph) => {
+      graph.add(Save, { format: { png: undefined, exr: { depth: 16 } } })
+    })
+    assert.deepStrictEqual(workflow["1"]?.inputs, { format: "exr", "format.depth": 16 })
+  })
+
+  it("remembers a node, and names it by its content, whatever the order of the names it is given", () => {
+    const Switch = Graph.node("Switch", {
+      inputs: { slot: Graph.dynamic("COMFY_DYNAMICSLOT_V3") },
+      outputs: [["OUT", "*"]]
+    })
+    const { result } = Graph.buildWith((graph) => [
+      graph.memo(Switch, { "slot.a": 1, "slot.b": 2 }),
+      graph.memo(Switch, { "slot.b": 2, "slot.a": 1 }),
+      graph.memo(Switch, { "slot.a": 2, "slot.b": 1 })
+    ])
+    assert.deepStrictEqual(
+      Array.map(result, (handle) => Graph.nodeId(handle)),
+      ["1", "1", "2"]
+    )
+    assert.deepStrictEqual(idsOf({ a: 1, b: 2 }), idsOf({ b: 2, a: 1 }))
+  })
+
   it("returns what its function returns", () => {
     const { result } = Graph.buildWith((graph) =>
       graph.scope("load", (scoped) => scoped.add(Nodes.LoadImage, { image: "cat.png" }))
@@ -398,6 +429,10 @@ const chain = (graph: Graph.Builder, extra: boolean) => {
   graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: 2 }, { title: "Upscale.Image By" })
   graph.add(Nodes.ImageScaleBy, { image: photo.IMAGE, scale_by: 2 }, { title: "Upscale.Image By" })
 }
+
+// The ids of a node of `inputs`, named by its content.
+const idsOf = (inputs: Readonly<Record<string, unknown>>) =>
+  Record.keys(Graph.build((graph) => void graph.node("Note", inputs), { ids: "content" }))
 
 describe("Graph.build ids", () => {
   it("names nodes by their titles, with their scopes, numbering repeats and keeping names free of dots", () => {
@@ -519,13 +554,14 @@ export const undefinedOptions = (
   bothDefaults: { readonly default: 5 } | { readonly default: 10 }
 ) => {
   const FromSpecs = fromSpecs(title, undefined, undefined)
-  // Options that may be undefined, or a union where one branch lacks a default, give no default.
-  const seed: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(maybeInt)
-  const cfg: Graph.Input<number | Graph.Output<"FLOAT">, false> = Graph.float(maybeFloat)
-  const text: Graph.Input<string | Graph.Output<"STRING">, false> = Graph.string(maybeString)
-  const flag: Graph.Input<boolean | Graph.Output<"BOOLEAN">, false> = Graph.boolean(maybeBoolean)
-  const method: Graph.Combo<readonly ["a", "b"], false> = Graph.combo(["a", "b"], maybeCombo)
-  const steps: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(unionInt)
+  // Options that may be undefined, or a union where one branch lacks a default, may give no default, so `add` asks
+  // for the input.
+  const seed: Graph.Input<number | Graph.Output<"INT">> = Graph.int(maybeInt)
+  const cfg: Graph.Input<number | Graph.Output<"FLOAT">> = Graph.float(maybeFloat)
+  const text: Graph.Input<string | Graph.Output<"STRING">> = Graph.string(maybeString)
+  const flag: Graph.Input<boolean | Graph.Output<"BOOLEAN">> = Graph.boolean(maybeBoolean)
+  const method: Graph.Combo<readonly ["a", "b"]> = Graph.combo(["a", "b"], maybeCombo)
+  const steps: Graph.Input<number | Graph.Output<"INT">> = Graph.int(unionInt)
   const batch: Graph.Input<number | Graph.Output<"INT">, true> = Graph.int(bothDefaults)
   const omitted: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int()
   const explicit: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(undefined)

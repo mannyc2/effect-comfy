@@ -508,10 +508,13 @@ const sideOf = (nodes: Nodes): Side => {
 // when their links read the same outputs of nodes the same in turn, `down`
 // when the same inputs of nodes the same in turn read them. `readers` is
 // `down` without the node itself: what reads it, whatever its values.
+// `looping` has the nodes in a loop and those that read from one in turn,
+// whose `up` does not say which node of the loop a link reads.
 interface Signatures {
   readonly up: ReadonlyMap<string, number>
   readonly down: ReadonlyMap<string, number>
   readonly readers: ReadonlyMap<string, number>
+  readonly looping: ReadonlySet<string>
 }
 
 const byInput = Order.mapInput(Order.String, ([input]: readonly [string, unknown]) => input)
@@ -552,6 +555,7 @@ const signaturesOf = (sides: readonly [Side, Side]): readonly [Signatures, Signa
       )
     // Filled in order: each node reads the numbers of the nodes before it.
     const up = new Map<string, number>()
+    const looping = new Set<string>()
     for (const [id, node] of side.sorted) {
       const inputs = Array.map(Array.sort(Record.toEntries(node.inputs), byInput), ([input, value]) => {
         if (!ApiGraph.isLink(value)) {
@@ -559,6 +563,9 @@ const signaturesOf = (sides: readonly [Side, Side]): readonly [Signatures, Signa
         }
         const [source, slot] = value
         const signature = looped(source, id) ? undefined : up.get(source)
+        if (Record.has(side.nodes, source) && (Predicate.isUndefined(signature) || looping.has(source))) {
+          looping.add(id)
+        }
         return !Record.has(side.nodes, source)
           ? [input, "missing", source, slot]
           : Predicate.isUndefined(signature)
@@ -589,7 +596,7 @@ const signaturesOf = (sides: readonly [Side, Side]): readonly [Signatures, Signa
       down.set(id, numberOf(["down", node.class_type, titleOf(node) ?? null, values, readers]))
       read.set(id, numberOf(["readers", readers]))
     }
-    return { up, down, readers: read }
+    return { up, down, readers: read, looping }
   }
   return [sign(sides[0]), sign(sides[1])]
 }
@@ -603,6 +610,9 @@ const uniquelyTitled = (nodes: Nodes): Readonly<Record<string, Entry>> =>
     ),
     (titled) => (titled.length === 1 ? Result.succeed(titled[0]) : Result.failVoid)
   )
+
+const inputsOf = (nodes: Nodes, id: string): Readonly<Record<string, unknown>> =>
+  Option.match(Record.get(nodes, id), { onNone: () => ({}), onSome: (node) => node.inputs })
 
 // The text two nodes share when they are the same, `up` alone or both ways.
 // Every node of a workflow is numbered, so none is unsigned.
@@ -636,8 +646,9 @@ const bothIn = (signatures: Signatures, id: string): string =>
  * A link is unchanged when it reads the same output of a node paired with,
  * or the same as, the node it read before, whatever its id. A link to a node
  * its workflow lacks is compared as it is written. Nodes in a loop, which
- * ComfyUI refuses, are compared through the classes of the nodes they read
- * from in the loop, so a loop does not stop the comparison. Keys of a node
+ * ComfyUI refuses, are paired by the classes of the nodes they read from in
+ * the loop, so a loop does not stop the comparison, and a link to one of them
+ * is unchanged only when it reads the node paired with. Keys of a node
  * other than its class, title and inputs are not compared.
  *
  * **Example** (Comparing a workflow with a renumbered copy that loads another image)
@@ -666,7 +677,8 @@ export const diff = (before: Nodes, after: Nodes): Diff => {
   const beforeSide = sideOf(before)
   const afterSide = sideOf(after)
   const [signedBefore, signedAfter] = signaturesOf([beforeSide, afterSide])
-  const same = (b: string, a: string): boolean => upIn(signedBefore, b) === upIn(signedAfter, a)
+  const same = (b: string, a: string): boolean =>
+    upIn(signedBefore, b) === upIn(signedAfter, a) && !signedBefore.looping.has(b)
   // Filled as nodes pair, from `before`'s ids to `after`'s, and read as they
   // do: the third step compares links by the pairs that the nodes they read
   // from made before them.
@@ -675,6 +687,24 @@ export const diff = (before: Nodes, after: Nodes): Diff => {
   const pair = (b: string, a: string) => {
     pairs.set(b, a)
     taken.add(a)
+  }
+  // Pairs two nodes of a loop, then the nodes the same inputs of theirs read,
+  // and so on around it: alike nodes paired in order alone could make a loop
+  // renumbered look rewired.
+  const pairAround = (b: string, a: string) => {
+    const waiting: Array<readonly [string, string]> = [[b, a]]
+    for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
+      const [was, now] = next
+      if (!pairs.has(was) && !taken.has(now) && upIn(signedBefore, was) === upIn(signedAfter, now)) {
+        pair(was, now)
+        for (const [input, link] of Record.toEntries(inputsOf(before, was))) {
+          const other = Option.getOrUndefined(Record.get(inputsOf(after, now), input))
+          if (ApiGraph.isLink(link) && ApiGraph.isLink(other)) {
+            waiting.push([link[0], other[0]])
+          }
+        }
+      }
+    }
   }
 
   // 1. The same nodes, in order: first those that the same nodes read too,
@@ -694,7 +724,11 @@ export const diff = (before: Nodes, after: Nodes): Diff => {
         group,
         Option.getOrElse(Record.get(afterByKey, key), () => [])
       )) {
-        pair(b, a)
+        if (signedBefore.looping.has(b)) {
+          pairAround(b, a)
+        } else {
+          pair(b, a)
+        }
       }
     }
   }

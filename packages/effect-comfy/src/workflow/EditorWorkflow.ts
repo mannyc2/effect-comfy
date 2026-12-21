@@ -1928,9 +1928,10 @@ const promptSyntax: ReadonlyArray<string> = ["{", "}", "|"]
 // The dynamic prompt the editor sends as `text`, the reverse of
 // `dynamicPrompt`: `{`, `}` and `|` escaped, and each `/` written as the
 // one-option choice `{/}` (`{\/}` after a backslash), so that no `//` or `/*`
-// starts a comment. The editor keeps a backslash with the character after it
-// and unescapes only `\{`, `\}` and `\|`, so it can send no backslash before
-// one of those, nor one at the end: none for such a text.
+// starts a comment. The editor keeps a backslash with the character after it,
+// then unescapes `\{`, `\}` and `\|`: it sends `\}` for `\\}`, and `\|` for
+// `\\|`, but `\\{` starts a choice, so it can send no backslash before a `{`,
+// nor one at the end: none for such a text.
 const escapePrompt = (text: string): Option.Option<string> => {
   const chars = String.split(text, "")
   let escaped = ""
@@ -1939,10 +1940,15 @@ const escapePrompt = (text: string): Option.Option<string> => {
     const char = Option.getOrElse(Array.get(chars, at), () => "")
     if (char === "\\") {
       const next = Array.get(chars, at + 1)
-      if (Option.isNone(next) || Array.contains(promptSyntax, next.value)) {
+      if (Option.isNone(next) || next.value === "{") {
         return Option.none()
       }
-      escaped += next.value === "/" ? "{\\/}" : `\\${next.value}`
+      escaped +=
+        next.value === "/"
+          ? "{\\/}"
+          : Array.contains(promptSyntax, next.value)
+            ? `\\\\${next.value}`
+            : `\\${next.value}`
       at += 2
     } else {
       escaped += Array.contains(promptSyntax, char) ? `\\${char}` : char === "/" ? "{/}" : char
@@ -2026,7 +2032,7 @@ const holdingFor = (classType: string, slot: NodeSpec.InputSlot, value: unknown)
       ? Result.fromOption(
           escapePrompt(unwrapped),
           () =>
-            "the editor rewrites dynamic prompts when it queues, and cannot send a backslash before {, } or |, nor one at the end"
+            "the editor rewrites dynamic prompts when it queues, and cannot send a backslash before {, nor one at the end"
         )
       : Result.succeed(unwrapped)
   return Result.flatMap(saved, (holds) =>
@@ -2044,8 +2050,12 @@ const holdingFor = (classType: string, slot: NodeSpec.InputSlot, value: unknown)
 
 type ApiInput = readonly [name: string, value: unknown]
 
+// The type of an input's socket: every type it takes, though its widget is of
+// one (`FLOAT,INT` shown as `FLOAT`).
+const socketType = (slot: NodeSpec.InputSlot): string => slot.socketType ?? specType(slot.spec)
+
 const slotType = (input: InputSlot, slot: NodeSpec.InputSlot): string =>
-  Predicate.isString(input.type) ? input.type : specType(slot.spec)
+  Predicate.isString(input.type) ? input.type : socketType(slot)
 
 // One real node, with its inputs resolved.
 const convertNode = (
@@ -2451,9 +2461,9 @@ const draftNode = (
       )
     }
     return Option.match(drawn(slot), {
-      onNone: () => [socket(slot.name, specType(slot.spec), false)],
+      onNone: () => [socket(slot.name, socketType(slot), false)],
       onSome: (widget) =>
-        slot.socketless === true || widget.socketless === true ? [] : [socket(slot.name, specType(slot.spec), true)]
+        slot.socketless === true || widget.socketless === true ? [] : [socket(slot.name, socketType(slot), true)]
     })
   }
   // The class's inputs, each with those its DynamicCombo option or
@@ -2486,10 +2496,18 @@ const draftNode = (
   const socketNames = new Set(Array.map(sockets, ({ name }) => name))
 
   // What a widget starts at when the workflow gives it nothing to hold: its
-  // default, or for a DynamicGroup, how many rows it holds. A save by name
-  // reads no position.
+  // default, or for a DynamicGroup, how many rows it holds, `min` at least, as
+  // the editor holds no fewer. A save by name reads no position.
   const startsAt = (slot: Option.Option<NodeSpec.InputSlot>): unknown =>
-    Option.getOrNull(Option.flatMap(slot, (each) => valueAt(saved, 0, each)))
+    Option.getOrNull(
+      Option.flatMap(slot, (each) =>
+        Option.map(valueAt(saved, 0, each), (start) =>
+          NodeSpec.InputSpec.guards.DynamicGroup(each.spec) && Predicate.isNumber(start)
+            ? Math.max(each.spec.min, start)
+            : start
+        )
+      )
+    )
   const widgets = Array.getSomes(widgetsOf(layout, saved))
   const entries = Array.flatMap(layout.widgets, (widget) => {
     const { name, slot } = widget
@@ -2498,15 +2516,31 @@ const draftNode = (
     if (linked && !socketNames.has(name)) {
       unplaceable(name, "its widget has no socket in the editor, so no link can reach it")
     }
+    if (linked && Option.exists(slot, (input) => NodeSpec.InputSpec.guards.DynamicCombo(input.spec))) {
+      unplaceable(name, "ComfyUI matches a link to none of its options, and the editor holds one of them")
+    }
+    const heldFor = (input: NodeSpec.InputSlot, given: unknown): unknown =>
+      Result.getOrElse(holdingFor(spec.classType, input, given), (reason) => {
+        problems.push(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason }))
+        return startsAt(slot)
+      })
     const holds = Sends.$match(widget.drawn.sends, {
       Held: () =>
-        Option.match(Option.all([value, slot]), {
-          onNone: () => startsAt(slot),
-          onSome: ([given, input]) =>
-            Result.getOrElse(holdingFor(spec.classType, input, given), (reason) => {
-              problems.push(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason }))
-              return startsAt(slot)
-            })
+        Option.match(slot, {
+          onNone: () => null,
+          onSome: (input) => {
+            if (Option.isSome(value)) {
+              return heldFor(input, value.value)
+            }
+            // Left out, it holds its default, written so that the editor sends
+            // that: it rewrites some text when it queues.
+            const start = startsAt(slot)
+            const kept =
+              linked ||
+              !Predicate.isString(start) ||
+              Option.contains(Result.getSuccess(queued(spec.classType, input, start)), start)
+            return kept ? start : heldFor(input, start)
+          }
         }),
       Fixed: ({ value: sent }) => {
         if (Option.exists(value, (given) => !Equal.equals(wrapList(sent), given))) {

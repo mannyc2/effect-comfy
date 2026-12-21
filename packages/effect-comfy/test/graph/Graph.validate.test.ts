@@ -424,6 +424,58 @@ describe("Graph.validate", () => {
     ])
   })
 
+  it("takes no value left undefined for an Autogrow's copy or a group's row", () => {
+    const Grown = Graph.node("Batch", {
+      inputs: {
+        images: Graph.autogrow(Graph.link("IMAGE"), { names: ["a", "b"], min: 1 }),
+        loras: Graph.dynamicGroup({ strength: Graph.float() }, { min: 1 })
+      },
+      outputs: []
+    })
+    const inputs = { "images.a": undefined, "loras.0.strength": undefined, "loras.x": undefined }
+    const at = { node: "1", classType: "Batch" }
+    assert.deepStrictEqual(Graph.validate({ "1": { class_type: "Batch", inputs } }, { Batch: Grown }), [
+      Graph.Problem.cases.TooFewCopies.make({ ...at, input: "images", min: 1, missing: ["images.a"] }),
+      Graph.Problem.cases.TooFewRows.make({ ...at, input: "loras", rows: 0, min: 1 })
+    ])
+  })
+
+  it("takes any link or value for an input that could not be read, and a link's type for a link of text", () => {
+    const Odd = Graph.node("Odd", {
+      inputs: { weird: Graph.opaque("WEIRD"), number: Graph.opaque("INT"), text: Graph.link("STRING") },
+      outputs: [["IMAGE", "IMAGE"]]
+    })
+    const odd = (inputs: Readonly<Record<string, unknown>>) =>
+      Graph.validate({ "1": { class_type: "Odd", inputs }, "2": { class_type: "Odd", inputs } }, { Odd })
+    const problems = odd({ weird: ["3", 0], number: "seven", text: 5 })
+    // No node 3, whatever the input takes; the values pass.
+    assert.deepStrictEqual(
+      problems,
+      Array.map(["1", "2"], (id) =>
+        Graph.Problem.cases.MissingSource.make({ node: id, classType: "Odd", input: "weird", source: "3" })
+      )
+    )
+    const fromImage = Graph.validate(
+      {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": { class_type: "Odd", inputs: { weird: ["1", 0], number: ["1", 0], text: ["1", 0] } }
+      },
+      { Odd, LoadImage: Nodes.LoadImage }
+    )
+    assert.deepStrictEqual(fromImage, [
+      Graph.Problem.cases.TypeMismatch.make({
+        node: "2",
+        classType: "Odd",
+        input: "text",
+        source: "1",
+        sourceClass: "LoadImage",
+        slot: 0,
+        received: "IMAGE",
+        expected: "STRING"
+      })
+    ])
+  })
+
   it("describes each problem and what to do about it", () => {
     const described = Array.map(validate(changed("5", { sampler_name: "eulr", model: ["1", 1] })), (problem) =>
       Graph.describeProblem(problem)

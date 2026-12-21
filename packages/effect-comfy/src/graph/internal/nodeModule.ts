@@ -72,9 +72,11 @@ export const metadataName = "generatedFrom"
 const keepsName = (name: string): boolean =>
   !hasInvisible(name) && new Codegen.Module([metadataName]).declare(name).name === name
 
-// The name Module.declare is asked for: it keeps an invisible character that
-// may stand in an identifier, so each becomes `_`, as other characters do.
-const declaredName = (name: string): string => String.replaceAll(name, invisible, "_")
+/**
+ * The name Module.declare is asked for: it keeps an invisible character that
+ * may stand in an identifier, so each becomes `_`, as other characters do.
+ */
+export const declaredName = (name: string): string => String.replaceAll(name, invisible, "_")
 
 // A module can export any string name except one with a lone surrogate, which
 // Python's strings allow and JavaScript's export names do not.

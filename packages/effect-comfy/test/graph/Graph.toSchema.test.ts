@@ -29,6 +29,19 @@ const SaveAdvanced = Graph.node("SaveImageAdvanced", {
   outputs: []
 })
 
+// Values with a default, or none, that only running the code tells.
+const settingsOf = (steps: number | undefined, options?: Graph.NumberOptions) =>
+  Graph.toSchema(
+    Graph.node("Settings", {
+      inputs: {
+        steps: Graph.int({ default: steps }),
+        cfg: Graph.float(options),
+        seed: Graph.int({ default: undefined, min: 0 })
+      },
+      outputs: []
+    })
+  )
+
 describe("Graph.toSchema", () => {
   it("takes a whole number within an int's bounds, of any size", () => {
     const seed = Graph.toSchema(Nodes.KSampler.inputs.seed)
@@ -127,6 +140,18 @@ describe("Graph.toSchema", () => {
     })
   )
 
+  it("makes a value whose default may be missing an optional key, and one known to have none a required one", () => {
+    const settings = settingsOf(20)
+    expectTypeOf(settings.Type).toEqualTypeOf<{
+      readonly steps?: number
+      readonly cfg?: number
+      readonly seed: number
+    }>()
+    assert.isTrue(takes(settings, { cfg: 7, seed: 1 }))
+    assert.isFalse(takes(settingsOf(undefined), { cfg: 7, seed: 1 }))
+    assert.isTrue(takes(settingsOf(20, { default: 7 }), { seed: 1 }))
+  })
+
   it("refuses every value for an input that takes links, or expands into other inputs", () => {
     const model = Graph.toSchema(Nodes.KSampler.inputs.model)
     expectTypeOf(model).toEqualTypeOf<Schema.Codec<never>>()
@@ -140,8 +165,25 @@ describe("Graph.toSchema", () => {
     assert.deepStrictEqual(problems(Graph.toSchema(Nodes.ExampleDynamic.inputs.anything), 1), [
       { path: [], message: "Expected a link to another node's output, not a value" }
     ])
-    // An input `opaque` describes cannot be told from a link.
-    assert.isFalse(takes(Graph.toSchema(Graph.opaque("UPSCALE_SETTINGS")), { scale: 2 }))
+    // What an input `opaque` describes takes, no schema can tell.
+    const settings = Graph.toSchema(Graph.opaque("UPSCALE_SETTINGS"))
+    expectTypeOf(settings).toEqualTypeOf<Schema.Codec<never>>()
+    assert.isFalse(takes(settings, { scale: 2 }))
+    // Nor does a link of a value type, or an unread one, take a value.
+    const text = Graph.toSchema(Graph.optional(Graph.link("STRING")))
+    expectTypeOf(text).toEqualTypeOf<Schema.Codec<never>>()
+    assert.deepStrictEqual(problems(text, "a cat"), [
+      { path: [], message: "Expected a link to another node's STRING output, not a value" }
+    ])
+    assert.isFalse(takes(Graph.toSchema(Graph.opaque("INT")), 3))
+    const Mixed = Graph.toSchema(
+      Graph.node("Mixed", {
+        inputs: { text: Graph.link("STRING"), odd: Graph.opaque("INT"), steps: Graph.int() },
+        outputs: []
+      })
+    )
+    expectTypeOf(Mixed.Type).toEqualTypeOf<{ readonly steps: number }>()
+    assert.deepStrictEqual(Record.keys(Mixed.fields), ["steps"])
 
     const images = Graph.toSchema(Graph.autogrow(Graph.link("IMAGE"), { names: { prefix: "image", max: 4 } }))
     expectTypeOf(images).toEqualTypeOf<Schema.Codec<never>>()

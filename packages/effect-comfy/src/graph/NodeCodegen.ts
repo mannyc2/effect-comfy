@@ -203,7 +203,13 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
           ]),
     DynamicCombo: ({ options }) =>
       call(graph, "dynamicCombo", [
-        block(Array.map(options, (option) => property(option.key, inputsCode(graph, fieldSlots(option)))))
+        // The first option of each key, which is the one ComfyUI reads.
+        block(
+          Array.map(
+            Array.dedupeWith(options, (option, other) => option.key === other.key),
+            (option) => property(option.key, inputsCode(graph, fieldSlots(option)))
+          )
+        )
       ]),
     DynamicGroup: (group) =>
       call(graph, "dynamicGroup", [
@@ -271,19 +277,19 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
 export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Options = {}): Generated => {
   const { classes, metadata, module } = declareClasses(specs)
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
-  const nodes = Array.map(classes, (declared) => {
-    const declaration = documented(
-      declared.spec.description,
-      code`export const ${declared.binding} = ${nodeCode(graph, declared.spec)}`
-    )
-    module.define(declared.binding, [declaration])
-    return { declared, declaration }
-  })
-  // The declarations as the module prints them, which is what each class's hash is of.
-  const { roots } = module.finalize(Array.map(nodes, ({ declaration }) => declaration))
+  const declarationOf = (spec: NodeSpec, name: Fragment): Fragment =>
+    documented(spec.description, code`export const ${name} = ${nodeCode(graph, spec)}`)
+  for (const declared of classes) {
+    module.define(declared.binding, [declarationOf(declared.spec, code`${declared.binding}`)])
+  }
+  // Each class's hash is of its declaration as a module that has no class named
+  // `Graph` prints it: the name the import takes beside one is not the class's.
+  const { roots } = new Codegen.Module().finalize(
+    Array.map(classes, (declared) => declarationOf(declared.spec, declared.binding.name))
+  )
   const hashes = Record.fromEntries(
     Array.sort(
-      Array.zipWith(nodes, roots, ({ declared }, text) => [declared.spec.classType, hashOf(text)] as const),
+      Array.zipWith(classes, roots, ({ spec }, text) => [spec.classType, hashOf(text)] as const),
       byClassType
     )
   )
