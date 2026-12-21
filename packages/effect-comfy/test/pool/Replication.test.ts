@@ -1,6 +1,20 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Formatter, Layer, Option, Record, Schema, Stream } from "effect"
+import {
+  Array,
+  Context,
+  Effect,
+  Fiber,
+  Formatter,
+  Latch,
+  Layer,
+  Option,
+  Predicate,
+  Record,
+  Ref,
+  Schema,
+  Stream
+} from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
@@ -58,6 +72,8 @@ interface PoolSetup {
   readonly writes: ReadonlyArray<PoolSchema.BackendId>
   /** Requests the network between the pool and its backends refuses. */
   readonly refuses?: ((sent: Sent) => boolean) | undefined
+  /** Runs before each request goes out. */
+  readonly before?: ((sent: Sent) => Effect.Effect<void>) | undefined
   readonly hooks?: Layer.Layer<PoolHooks.PoolHooks> | undefined
   readonly breaker?: Layer.Layer<CircuitBreaker.CircuitBreaker> | undefined
 }
@@ -80,9 +96,12 @@ const poolOf = (setup: PoolSetup) =>
           }
           const entry = { backend: backend.value[0], method: request.method, path: url.pathname }
           return Effect.andThen(
-            Effect.sync(() => {
-              sent.push(entry)
-            }),
+            Effect.andThen(
+              Effect.sync(() => {
+                sent.push(entry)
+              }),
+              setup.before?.(entry) ?? Effect.void
+            ),
             setup.refuses?.(entry) === true ? refused(request) : own
           )
         })
@@ -411,7 +430,8 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
       yield* put(gpu1, output("big_00001_.png"))
       yield* put(gpu1, output("small_00001_.png"))
       yield* directory.recordArtifact(output("big_00001_.png"), gpu0)
-      yield* directory.recordCopy(output("big_00001_.png"), gpu0, gpu1)
+      const big = yield* Effect.fromOption(yield* directory.getArtifact(output("big_00001_.png")))
+      yield* directory.recordCopy(output("big_00001_.png"), big.version, gpu1)
       yield* directory.recordArtifact(output("small_00001_.png"), gpu1)
 
       // gpu-1 alone holds both, so the router is offered it alone.
@@ -436,6 +456,95 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
         Array.filter(sent, (entry) => isUpload(entry) || isDownload(entry)),
         []
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves an upload in place when a copy of the file it replaces was on its way there", () =>
+    Effect.gen(function* () {
+      const copying = yield* Latch.make(false)
+      const goOn = yield* Latch.make(false)
+      const held = yield* Ref.make(true)
+      const { directory, fileOn, pool, sentTo } = yield* poolOf({
+        size: 2,
+        writes: [gpu1],
+        // The first upload to gpu-1 is the copy.
+        before: (sent) =>
+          sent.backend === gpu1 && isUpload(sent)
+            ? Effect.flatMap(Ref.getAndSet(held, false), (hold) =>
+                hold ? Effect.andThen(copying.open, goOn.await) : Effect.void
+              )
+            : Effect.void
+      })
+      const a = yield* pool("UploadImage", { image: first, filename: "a.png" }).pipe(PoolRouting.withBackend("gpu-0"))
+      const write = yield* Effect.forkChild(pool("QueuePrompt", { workflow: loading(a.filename) }))
+      yield* copying.await
+      const upload = yield* Effect.forkChild(
+        pool("UploadImage", { image: second, filename: "a.png", overwrite: true }).pipe(
+          PoolRouting.withBackend("gpu-1")
+        )
+      )
+      yield* Effect.forEach(Array.range(1, 50), () => Effect.yieldNow, { discard: true })
+      assert.strictEqual(sentTo(gpu1, "upload"), 1, "the upload waits for the copy")
+      yield* goOn.open
+      yield* Fiber.join(write)
+      yield* Fiber.join(upload)
+      assert.deepStrictEqual(yield* fileOn(gpu1, a), Array.fromIterable(second))
+      assert.deepStrictEqual(yield* directory.locateArtifact(a), [gpu1])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("copies a file again when it was replaced where the copy was read from", () =>
+    Effect.gen(function* () {
+      const copying = yield* Latch.make(false)
+      const goOn = yield* Latch.make(false)
+      const { directory, fileOn, pool } = yield* poolOf({
+        size: 2,
+        writes: [gpu1],
+        before: (sent) =>
+          sent.backend === gpu1 && isUpload(sent) ? Effect.andThen(copying.open, goOn.await) : Effect.void
+      })
+      const a = yield* pool("UploadImage", { image: first, filename: "a.png" }).pipe(PoolRouting.withBackend("gpu-0"))
+      const write = yield* Effect.forkChild(pool("QueuePrompt", { workflow: loading(a.filename) }))
+      yield* copying.await
+      yield* pool("UploadImage", { image: second, filename: "a.png", overwrite: true }).pipe(
+        PoolRouting.withBackend("gpu-0")
+      )
+      yield* goOn.open
+      yield* Fiber.join(write)
+      assert.deepStrictEqual(yield* directory.locateArtifact(a), [gpu0], "gpu-1 has the old file")
+      yield* pool("QueuePrompt", { workflow: loading(a.filename) })
+      assert.deepStrictEqual(yield* fileOn(gpu1, a), Array.fromIterable(second))
+      assert.deepStrictEqual(yield* directory.locateArtifact(a), [gpu0, gpu1])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reports a holder that cannot be reached rather than another's 404", () =>
+    Effect.gen(function* () {
+      const { directory, pool } = yield* poolOf({
+        size: 2,
+        writes: [gpu0],
+        refuses: (sent) => sent.backend === gpu1 && isDownload(sent)
+      })
+      const gone = output("gone_00001_.png")
+      yield* directory.recordArtifact(gone, gpu0)
+      const { version } = yield* Effect.fromOption(yield* directory.getArtifact(gone))
+      yield* directory.recordCopy(gone, version, gpu1)
+      const error = yield* Effect.flip(pool("GetImage", gone))
+      assert.isTrue(isRequestError(error) && Predicate.isTagged(error.reason, "ComfyUnreachable"))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("sends a mask to a backend with a copy of its original that takes work", () =>
+    Effect.gen(function* () {
+      const { backends, directory, pool } = yield* poolOf({ size: 2, writes: [gpu1] })
+      const a = yield* pool("UploadImage", { image: FakeComfy.imageBytes, filename: "a.png" }).pipe(
+        PoolRouting.withBackend("gpu-0")
+      )
+      yield* pool("QueuePrompt", { workflow: loading(a.filename) })
+      assert.deepStrictEqual(yield* directory.locateArtifact(a), [gpu0, gpu1])
+      yield* backends.drain(gpu0)
+      const mask = yield* pool("UploadMask", { image: FakeComfy.imageBytes, filename: "mask.png", originalRef: a })
+      assert.deepStrictEqual(yield* directory.locateArtifact(mask), [gpu1])
     }).pipe(Effect.scoped)
   )
 })

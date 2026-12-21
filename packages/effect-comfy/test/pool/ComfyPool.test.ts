@@ -1,7 +1,7 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Formatter, Layer, Option, Schema, Stream, String } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import {
   ComfyBackends,
@@ -234,7 +234,7 @@ interface Override {
   readonly path: string
   readonly answer: (
     request: HttpClientRequest.HttpClientRequest
-  ) => Effect.Effect<never, HttpClientError.HttpClientError>
+  ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
 }
 
 const overriding = (
@@ -326,8 +326,11 @@ class ClassDirectory {
   recordArtifact(ref: ComfySchema.ImageRef, backendId: PoolSchema.BackendId) {
     return this.#inner.recordArtifact(ref, backendId)
   }
-  recordCopy(ref: ComfySchema.ImageRef, from: PoolSchema.BackendId, to: PoolSchema.BackendId) {
-    return this.#inner.recordCopy(ref, from, to)
+  recordCopy(ref: ComfySchema.ImageRef, version: number, to: PoolSchema.BackendId) {
+    return this.#inner.recordCopy(ref, version, to)
+  }
+  getArtifact(ref: ComfySchema.ImageRef) {
+    return this.#inner.getArtifact(ref)
   }
   locateArtifact(ref: ComfySchema.ImageRef) {
     return this.#inner.locateArtifact(ref)
@@ -631,6 +634,42 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       assert.isTrue(Array.some(events, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
       assert.lengthOf(routed(seen, "DescribeTemplate"), 1)
       assert.deepStrictEqual(failovers, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keys a template on its model though the first backend asked lacks it", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { pool } = yield* twoBackendPool(
+        orderedRouter((procedure) => (procedure === "DescribeTemplate" ? [gpu0, gpu1] : [gpu1, gpu0]), seen, true),
+        undefined,
+        undefined,
+        // gpu-0 has another checkpoint, so it cannot describe the template.
+        {
+          backend: "gpu0",
+          path: "/object_info/CheckpointLoaderSimple",
+          answer: (request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  CheckpointLoaderSimple: {
+                    input: { required: { ckpt_name: [["other.safetensors"]] } },
+                    output: ["MODEL", "CLIP", "VAE"],
+                    name: "CheckpointLoaderSimple"
+                  }
+                })
+              )
+            )
+        }
+      )
+      yield* Stream.runDrain(
+        pool("RunTemplate", { source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }) })
+      )
+      assert.deepStrictEqual(
+        Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
+        ["model:v1-5-pruned-emaonly.safetensors"]
+      )
     }).pipe(Effect.scoped)
   )
 

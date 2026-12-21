@@ -3,7 +3,21 @@
  * according to `PoolRouting.RoutingContext`, `ComfyRouter`, `PromptDirectory`,
  * `CircuitBreaker`, `ExecutionPlan`, `PoolHooks`, and `StorageMode`.
  */
-import { Array, DateTime, Effect, Exit, Option, Record, Ref, Result, Scope, Stream, String, TxRef } from "effect"
+import {
+  Array,
+  DateTime,
+  Effect,
+  Exit,
+  Option,
+  Predicate,
+  Record,
+  Ref,
+  Result,
+  Scope,
+  Stream,
+  String,
+  TxRef
+} from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
@@ -59,7 +73,8 @@ import {
   withBackend,
   withGuardedBackend
 } from "./scatter.ts"
-import { makeCopier } from "./replicate.ts"
+import { isReadyBackend } from "./eligibility.ts"
+import { copyKey, makeCopier } from "./replicate.ts"
 import { canonicalRef, type FileSources, filesNamedBy } from "./uploads.ts"
 
 export { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams }
@@ -224,31 +239,24 @@ export const makeHandlers = (
       yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch), breaker)
     })
 
-  // `observed: false` keeps a read the pool makes for itself out of
-  // `PoolHooks`, which report the caller's calls.
   const runPooledRead = Effect.fnUntraced(function* <A, E>(
     procedure: string,
     ctx: RoutingMetadata,
-    run: (handle: BackendHandle) => Effect.Effect<A, E>,
-    observed = true
+    run: (handle: BackendHandle) => Effect.Effect<A, E>
   ): Effect.fn.Return<A, E | UnknownBackend | NoAvailableBackend> {
     if (Option.isSome(ctx.backendId)) {
       const id = ctx.backendId.value
-      if (observed) {
-        yield* notifyRoute(procedure, id, [id], true)
-      }
+      yield* notifyRoute(procedure, id, [id], true)
       return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     }
     const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
-    if (observed) {
-      yield* notifyRoute(procedure, candidates[0], candidates, false)
-    }
+    yield* notifyRoute(procedure, candidates[0], candidates, false)
     return yield* runEffectWithFailover(
       candidates,
       breaker,
       (id) => backends.circuitKeyFor(id),
       (error) => canFailoverRead(error),
-      observed ? hooks : Option.none(),
+      hooks,
       (id) => withBackend(backends, id, (handle) => run(handle))
     )
   })
@@ -416,8 +424,9 @@ export const makeHandlers = (
 
   // The affinity key of the workflow a `RunTemplate` will run, from its
   // template described on one backend; none in a pool of one, where there is
-  // nothing to choose. Best effort: when the description fails, the backend
-  // that runs the template reports the problem.
+  // nothing to choose. A backend without the template's model or uploaded
+  // image cannot describe it, so the others are asked in turn. Best effort:
+  // when none can, the backend that runs the template reports the problem.
   const describedAffinity = (
     payload: Rpc.Payload<typeof ComfyRpcs.RunTemplate>,
     ctx: RoutingMetadata
@@ -427,16 +436,25 @@ export const makeHandlers = (
       if (ids.length < 2) {
         return Option.none<string>()
       }
-      const description = yield* runPooledRead(
-        "DescribeTemplate",
-        ctx,
-        (handle) =>
-          handle.procedures.DescribeTemplate({
-            source: payload.source,
-            settings: payload.settings,
-            uploading: Record.keys(payload.uploads ?? {})
-          }),
-        false
+      const candidates = yield* router.route(
+        routingRequestOf("DescribeTemplate", "read", ctx),
+        yield* backends.snapshots
+      )
+      const description = yield* runEffectWithFailover(
+        candidates,
+        breaker,
+        (id) => backends.circuitKeyFor(id),
+        (error) => canFailoverRead(error) || Predicate.isTagged(error, "TemplateInvalid"),
+        // `PoolHooks` report the caller's calls, not a read the pool makes for itself.
+        Option.none(),
+        (id) =>
+          withBackend(backends, id, (handle) =>
+            handle.procedures.DescribeTemplate({
+              source: payload.source,
+              settings: payload.settings,
+              uploading: Record.keys(payload.uploads ?? {})
+            })
+          )
       )
       return extractTemplateAffinity(yield* PoolAffinity, description, payload.params ?? {})
     }).pipe(
@@ -676,16 +694,36 @@ export const makeHandlers = (
     })
   )
 
-  const fetchAndRecordUpload = Effect.fnUntraced(function* <U extends Rpc.Success<typeof ComfyRpcs.UploadImage>>(
+  // Uploads a file to one backend and records it, while no copy of a file of
+  // that name is written there: a copy of the file it replaces, landing after
+  // it, would replace it back.
+  const uploadAndRecord = <E>(
+    id: BackendId,
+    uploading: Pick<Rpc.Payload<typeof ComfyRpcs.UploadImage>, "filename" | "subfolder" | "type">,
+    upload: Effect.Effect<ImageRef, E>
+  ): Effect.Effect<ImageRef, E> => {
+    const file = canonicalRef({
+      filename: uploading.filename,
+      subfolder: uploading.subfolder ?? "",
+      type: uploading.type ?? "input"
+    })
+    return Effect.scoped(
+      Effect.andThen(
+        backends.copyGate(copyKey(file, id), Effect.succeed(false)),
+        Effect.tap(upload, (uploaded) => directory.recordArtifact(uploaded, id))
+      )
+    )
+  }
+
+  const uploadToBackend = Effect.fnUntraced(function* (
     procedure: string,
     id: BackendId,
     pinned: boolean,
-    upload: (handle: BackendHandle) => Effect.Effect<U, ComfyRequestError>
+    uploading: Pick<Rpc.Payload<typeof ComfyRpcs.UploadImage>, "filename" | "subfolder" | "type">,
+    upload: (handle: BackendHandle) => Effect.Effect<ImageRef, ComfyRequestError>
   ) {
     yield* notifyRoute(procedure, id, [id], pinned)
-    const uploaded = yield* withGuardedBackend(backends, breaker, id, (handle) => upload(handle))
-    yield* directory.recordArtifact(uploaded, id)
-    return uploaded
+    return yield* withGuardedBackend(backends, breaker, id, (handle) => uploadAndRecord(id, uploading, upload(handle)))
   })
 
   const runOnSingleAndIndex = Effect.fnUntraced(function* <A, E>(
@@ -1169,14 +1207,12 @@ export const makeHandlers = (
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
-          return yield* fetchAndRecordUpload("UploadImage", ctx.backendId.value, true, (handle) =>
+          return yield* uploadToBackend("UploadImage", ctx.backendId.value, true, uploading, (handle) =>
             handle.procedures.UploadImage(uploading)
           )
         }
         return yield* runPooledWrite("UploadImage", ctx, (handle, backendId) =>
-          Effect.tap(handle.procedures.UploadImage(uploading), (uploaded) =>
-            directory.recordArtifact(uploaded, backendId)
-          )
+          uploadAndRecord(backendId, uploading, handle.procedures.UploadImage(uploading))
         )
       }).pipe(mutates([ReactivityKeys.objectInfo])),
 
@@ -1187,7 +1223,7 @@ export const makeHandlers = (
         // than a direct client does.
         const direct = yield* pinnedOrSole(ctx)
         if (Option.isSome(direct)) {
-          return yield* fetchAndRecordUpload("UploadMask", direct.value, Option.isSome(ctx.backendId), (handle) =>
+          return yield* uploadToBackend("UploadMask", direct.value, Option.isSome(ctx.backendId), uploading, (handle) =>
             handle.procedures.UploadMask(uploading)
           )
         }
@@ -1197,20 +1233,25 @@ export const makeHandlers = (
         // has no record (a pool restarted, an image that came another way).
         // A record the backend no longer matches still sends it there.
         if (options.storage === "local") {
-          const known = yield* Effect.filter(yield* directory.locateArtifact(uploading.originalRef), (id) =>
-            backends.has(id)
+          // Of several backends with a copy, one that takes work comes first.
+          const snapshots = yield* backends.snapshots
+          const known = Array.getSomes(
+            Array.map(yield* directory.locateArtifact(uploading.originalRef), (id) =>
+              Array.findFirst(snapshots, (snapshot) => snapshot.id === id)
+            )
           )
           const owner = Array.isReadonlyArrayNonEmpty(known)
-            ? known[0]
+            ? Option.getOrElse(
+                Array.findFirst(known, (snapshot) => isReadyBackend(snapshot)),
+                () => known[0]
+              ).id
             : (yield* findImage(backends, directory, uploading.originalRef, breaker)).backendId
-          return yield* fetchAndRecordUpload("UploadMask", owner, false, (handle) =>
+          return yield* uploadToBackend("UploadMask", owner, false, uploading, (handle) =>
             handle.procedures.UploadMask(uploading)
           )
         }
         return yield* runPooledWrite("UploadMask", ctx, (handle, backendId) =>
-          Effect.tap(handle.procedures.UploadMask(uploading), (uploaded) =>
-            directory.recordArtifact(uploaded, backendId)
-          )
+          uploadAndRecord(backendId, uploading, handle.procedures.UploadMask(uploading))
         )
       }).pipe(mutates([ReactivityKeys.objectInfo])),
 

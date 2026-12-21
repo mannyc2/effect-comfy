@@ -216,7 +216,7 @@ export const executeWithCircuitStep = <A, E, R>(
 
 /** A stream pulled up to its first chunk, and how to let it go unread. */
 export interface OpenedStream<A, E> {
-  /** The stream from its first chunk; its end closes `close`'s scope. */
+  /** The stream from its first chunk; its end closes `close`'s scope, with how it ended. */
   readonly stream: Stream.Stream<A, E>
   /** Closes the request a stream that will not be read holds open. */
   readonly close: Effect.Effect<void>
@@ -226,7 +226,8 @@ export interface OpenedStream<A, E> {
  * Pulls `stream` up to its first chunk, in a scope forked from `scope`, so
  * whatever opened it (a request, a lease on a backend) lives as long as the
  * rest is read. A stream that fails or ends before its first chunk closes
- * that scope at once.
+ * that scope at once. The scope closes with how the stream ended, since a run
+ * reads there whether its caller went away (`Prompts.CallerGone`).
  */
 export const openStream = <A, E, R>(
   scope: Scope.Scope,
@@ -240,7 +241,7 @@ export const openStream = <A, E, R>(
           onSuccess: (chunk) =>
             Effect.succeed({
               stream: Stream.concat(Stream.fromArray(chunk), Stream.fromPull(Effect.succeed(pull))).pipe(
-                Stream.ensuring(close)
+                Stream.onExit((exit) => Scope.close(innerScope, exit))
               ),
               close
             }),
@@ -248,7 +249,7 @@ export const openStream = <A, E, R>(
           onFailure: (cause) => Effect.failCause(cause)
         })
       ),
-      Effect.onError(() => close)
+      Effect.onError((cause) => Scope.close(innerScope, Exit.failCause(cause)))
     )
   })
 

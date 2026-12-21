@@ -70,9 +70,13 @@ export interface MonitorHost {
   readonly get: (id: BackendId) => Effect.Effect<BackendHandle, UnknownBackend, Scope.Scope>
   readonly getBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
   readonly circuitKeyAndEpoch: (id: BackendId) => Effect.Effect<{ readonly key: string; readonly epoch: number }>
-  readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess) => Effect.Effect<void>
+  readonly onProbeSuccess: (id: BackendId, result: ProbeSuccess, expectedEpoch: number) => Effect.Effect<void>
   readonly onProbeFailure: (id: BackendId, expectedEpoch: number) => Effect.Effect<void>
-  readonly onCapabilities: (id: BackendId, nodeClasses: ReadonlyArray<string>) => Effect.Effect<void>
+  readonly onCapabilities: (
+    id: BackendId,
+    nodeClasses: ReadonlyArray<string>,
+    expectedEpoch: number
+  ) => Effect.Effect<void>
   readonly hasCapabilities: (id: BackendId) => Effect.Effect<boolean>
 }
 
@@ -136,7 +140,7 @@ export const probeBackend = (
     if (Result.isSuccess(result)) {
       const [queue, stats] = result.success
       const now = yield* DateTime.now
-      yield* host.onProbeSuccess(id, summarizeStats(queue, stats, now))
+      yield* host.onProbeSuccess(id, summarizeStats(queue, stats, now), epoch)
       if (probeCapabilities && !(yield* host.hasCapabilities(id))) {
         const capTimeout = Duration.max(timeout, minCapabilityTimeout)
         const info = yield* Effect.scoped(
@@ -150,7 +154,7 @@ export const probeBackend = (
         if (Option.isSome(info)) {
           const keys = Record.keys(info.value)
           if (Array.isReadonlyArrayNonEmpty(keys)) {
-            yield* host.onCapabilities(id, keys)
+            yield* host.onCapabilities(id, keys, epoch)
           }
         }
       }
