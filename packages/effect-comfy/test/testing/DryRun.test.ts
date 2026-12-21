@@ -431,34 +431,40 @@ for (const version of Recording.recorded) {
   layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(
     `DryRun of ComfyUI ${version}'s classes`,
     (it) => {
-      it.effect("refuses each prompt ComfyUI refused, with the report ComfyUI gave", () =>
-        Effect.gen(function* () {
-          const recording = yield* Recording.Recording
-          const dryRun = DryRun.layer({ objectInfo: yield* decodeObjectInfo(yield* recording.objectInfo) })
-          const refusals = Array.filter(
-            recording.http,
-            ({ request, response }) => request.method === "POST" && request.url === "/prompt" && response.status === 400
-          )
-          assert.isAbove(refusals.length, 3)
-          yield* Effect.forEach(refusals, ({ name, request, response }) =>
-            Effect.gen(function* () {
-              const sent = jsonOf(request.body)
-              const answered = jsonOf(response.body)
-              assert.isTrue(sent !== undefined && answered !== undefined, `${name}: not JSON`)
-              const expected = Wire.toRejection(yield* decodeRejected(answered), true)
-              const { prompt } = yield* decodePrompt(sent)
-              const error = yield* Effect.scoped(
-                Effect.flatMap(Layer.build(dryRun), (context) => Effect.provideContext(refusal(prompt), context))
-              )
-              // The library's check also reports a DynamicCombo option that
-              // is none of its options, which ComfyUI leaves unexpanded
-              // without a word (`source_stats: "nope"`).
-              const ignored =
-                name === "reject values out of range or not among the choices" ? "source_stats" : undefined
-              assert.deepStrictEqual(viewOf(error, ignored), viewOf(expected), name)
-            })
-          )
-        })
+      // It reads a whole ComfyUI's classes, which takes seconds on a busy machine.
+      it.effect(
+        "refuses each prompt ComfyUI refused, with the report ComfyUI gave",
+        () =>
+          Effect.gen(function* () {
+            const recording = yield* Recording.Recording
+            // One dry run for every refusal: a refused prompt changes nothing in it.
+            const dryRun = yield* Layer.build(
+              DryRun.layer({ objectInfo: yield* decodeObjectInfo(yield* recording.objectInfo) })
+            )
+            const refusals = Array.filter(
+              recording.http,
+              ({ request, response }) =>
+                request.method === "POST" && request.url === "/prompt" && response.status === 400
+            )
+            assert.isAbove(refusals.length, 3)
+            yield* Effect.forEach(refusals, ({ name, request, response }) =>
+              Effect.gen(function* () {
+                const sent = jsonOf(request.body)
+                const answered = jsonOf(response.body)
+                assert.isTrue(sent !== undefined && answered !== undefined, `${name}: not JSON`)
+                const expected = Wire.toRejection(yield* decodeRejected(answered), true)
+                const { prompt } = yield* decodePrompt(sent)
+                const error = yield* Effect.provideContext(refusal(prompt), dryRun)
+                // The library's check also reports a DynamicCombo option that
+                // is none of its options, which ComfyUI leaves unexpanded
+                // without a word (`source_stats: "nope"`).
+                const ignored =
+                  name === "reject values out of range or not among the choices" ? "source_stats" : undefined
+                assert.deepStrictEqual(viewOf(error, ignored), viewOf(expected), name)
+              })
+            )
+          }).pipe(Effect.scoped),
+        { timeout: 60_000 }
       )
     }
   )
