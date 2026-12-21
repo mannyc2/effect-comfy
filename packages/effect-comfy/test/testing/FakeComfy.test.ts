@@ -2162,3 +2162,115 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it)
     }).pipe(Effect.scoped)
   )
 })
+
+const RawLogs = Schema.Struct({
+  entries: Schema.Array(Schema.Struct({ t: Schema.String, m: Schema.String })),
+  size: Schema.Struct({ cols: Schema.Int, rows: Schema.Int })
+})
+
+const rawLogs = Effect.flatMap(jsonAt("/internal/logs/raw"), (body) => Schema.decodeUnknownEffect(RawLogs)(body))
+
+const subscribeLogs = (body: string) =>
+  Effect.map(
+    execute(HttpClientRequest.patch("/internal/logs/subscribe").pipe(HttpClientRequest.bodyText(body))),
+    (response) => response.status
+  )
+
+const LogsMessage = Schema.Struct({
+  type: Schema.Literal("logs"),
+  data: Schema.Struct({
+    entries: Schema.Array(Schema.Struct({ t: Schema.String, m: Schema.String })),
+    size: Schema.NullOr(Schema.Struct({ cols: Schema.Int, rows: Schema.Int }))
+  })
+})
+const isLogsMessage = Schema.is(LogsMessage)
+
+// The `logs` messages a socket gets, from now until it closes.
+const logsMessages = (reader: Socket.Reader) => Stream.filter(messagesOf(reader), (message) => isLogsMessage(message))
+
+layer(Env, { buildPerTest: true })("FakeComfy log", (it) => {
+  it.effect("keeps each write with Python's time, a carriage return's in place of an unended line, the last 300", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      yield* fake.log("loading\n")
+      yield* TestClock.adjust("1500 millis")
+      yield* fake.log("10%")
+      yield* fake.log("\r20%")
+      // A line that ended stays.
+      yield* fake.log("\n")
+      yield* fake.log("\rdone\n")
+      const { entries, size } = yield* rawLogs
+      assert.deepStrictEqual(entries, [
+        { t: "1970-01-01T00:00:00", m: "loading\n" },
+        { t: "1970-01-01T00:00:01.500000", m: "\r20%" },
+        { t: "1970-01-01T00:00:01.500000", m: "\n" },
+        { t: "1970-01-01T00:00:01.500000", m: "\rdone\n" }
+      ])
+      assert.deepStrictEqual(size, { cols: 80, rows: 24 })
+      yield* Effect.forEach(Array.range(1, 300), (n) => fake.log(`${n}\n`), { discard: true })
+      const kept = (yield* rawLogs).entries
+      assert.strictEqual(kept.length, 300)
+      assert.deepStrictEqual([kept[0]?.m, kept[299]?.m], ["1\n", "300\n"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("logs a prompt as POST /prompt starts, before it reads the body", () =>
+    Effect.gen(function* () {
+      yield* execute(HttpClientRequest.post("/prompt").pipe(HttpClientRequest.bodyText("not json")))
+      assert.deepStrictEqual(
+        Array.map((yield* rawLogs).entries, (entry) => entry.m),
+        ["\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "sends each write to the client ids subscribed, with the terminal's size once, and drops one with no socket",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeComfy.Fake
+        const { reader } = yield* greeted("?clientId=x")
+        const messages = yield* Stream.toQueue(logsMessages(reader), { capacity: "unbounded" })
+        assert.strictEqual(yield* subscribeLogs('{"clientId":"x","enabled":true}'), 200)
+        assert.strictEqual(yield* subscribeLogs('{"clientId":"gone","enabled":true}'), 200)
+        yield* fake.log("one\n")
+        yield* fake.log("two\n")
+        assert.deepStrictEqual(
+          Array.map(yield* Queue.takeN(messages, 2), (message) => message.data),
+          [
+            { entries: [{ t: "1970-01-01T00:00:00", m: "one\n" }], size: { cols: 80, rows: 24 } },
+            { entries: [{ t: "1970-01-01T00:00:00", m: "two\n" }], size: null }
+          ]
+        )
+        assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some(["x"]))
+        // `enabled` is read as Python takes truth.
+        assert.strictEqual(yield* subscribeLogs('{"clientId":"x","enabled":0}'), 200)
+        assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some([]))
+        yield* fake.log("three\n")
+        assert.strictEqual(yield* Queue.size(messages), 0)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("answers a subscription Python cannot read with a 500, and keeps no id that names no socket", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      for (const body of [
+        "not json",
+        "[]",
+        '{"enabled":true}',
+        '{"clientId":"x"}',
+        '{"clientId":["x"],"enabled":true}'
+      ]) {
+        assert.strictEqual(yield* subscribeLogs(body), 500, body)
+      }
+      assert.strictEqual(yield* subscribeLogs('{"clientId":1,"enabled":true}'), 200)
+      assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some([]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serves ComfyUI's own node replacements", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* jsonAt("/node_replacements"), FakeComfy.nodeReplacements)
+    }).pipe(Effect.scoped)
+  )
+})
