@@ -1852,6 +1852,16 @@ const unwrapList = (value: unknown): unknown =>
     ? Option.match(decodeWrapped(value), { onNone: () => value, onSome: ({ __value__: list }) => list })
     : value
 
+const decodeCurve = Schema.decodeUnknownOption(
+  Schema.Struct({ __type__: Schema.Literal("CURVE"), __value__: Schema.Unknown })
+)
+
+// The curve a prompt holds as `{ "__type__": "CURVE", "__value__": {...} }`,
+// as a widget holds it. The editor wraps a curve again when it queues, and
+// ComfyUI unwraps `__value__` once.
+const unwrapCurve = (value: unknown): unknown =>
+  Option.match(decodeCurve(value), { onNone: () => value, onSome: ({ __value__: curve }) => curve })
+
 const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
 const escapes = /\\([{}|])/g
 
@@ -2402,7 +2412,7 @@ const draftNode = (
   spec: NodeSpec.NodeSpec,
   control: NodeSpec.ControlMode
 ): Result.Result<Draft, Array.NonEmptyReadonlyArray<Problem>> => {
-  const inputs = Record.toEntries(node.inputs)
+  const inputs = Array.map(Record.toEntries(node.inputs), ([name, value]) => [name, unwrapCurve(value)] as const)
   const links = new Map(
     Array.filterMap(inputs, ([name, value]) =>
       ApiGraph.isLink(value) ? Result.succeed([name, value] as const) : Result.failVoid
@@ -2796,7 +2806,8 @@ const editorOf = (
  * - **Widgets.** `widgets_values` holds an entry for each widget, in the order
  *   the editor builds them: each "control after generate" choice saved as
  *   `controlMode` (`fixed` unless given), so the editor runs the seed it
- *   holds; a list unwrapped from `{ "__value__": [...] }`; a dynamic prompt
+ *   holds; a list unwrapped from `{ "__value__": [...] }`, and a curve from
+ *   `{ "__type__": "CURVE", "__value__": {...} }`; a dynamic prompt
  *   escaped so that the editor sends it as it is (`{`, `}`, `|` and `/`
  *   written so that it reads no choice and no comment); and the entries the
  *   prompt never sees, such as an upload button's, a DynamicGroup's row count

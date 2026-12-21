@@ -161,6 +161,10 @@ const specs = Effect.gen(function* () {
     }),
     // A combo with a "control after generate" choice, a list of choices, and
     // a widget the editor saves but never sends.
+    CurveEditor: definedAs("CurveEditor", {
+      output: ["CURVE"],
+      input: { required: { curve: ["CURVE", { socketless: true }] }, optional: { histogram: ["HISTOGRAM", {}] } }
+    }),
     Pick: definedAs("Pick", {
       output: ["STRING"],
       input: {
@@ -369,6 +373,25 @@ describe("EditorWorkflow.fromApi", () => {
       assert.deepStrictEqual(nodeOf(yield* fromApi(pick), 1).widgets_values, ["b", "fixed", "", ["red", "blue"]])
       // A list is held unwrapped, and sent wrapped again.
       assert.deepStrictEqual((yield* thereAndBack(pick))["1"]?.inputs, pick["1"].inputs)
+    })
+  )
+
+  it.effect("holds a curve unwrapped, however the prompt gives it, since the editor wraps it when it queues", () =>
+    Effect.gen(function* () {
+      const curve = {
+        points: [
+          [0, 0],
+          [0.5, 0.7],
+          [1, 1]
+        ],
+        interpolation: "monotone_cubic"
+      }
+      // ComfyUI 0.48's editor queues the first, and the second from a subgraph's own curve.
+      for (const given of [{ __type__: "CURVE", __value__: curve }, curve]) {
+        const workflow = { "1": { class_type: "CurveEditor", inputs: { curve: given } } }
+        assert.deepStrictEqual(nodeOf(yield* fromApi(workflow), 1).widgets_values, [curve])
+        assert.deepStrictEqual((yield* thereAndBack(workflow))["1"]?.inputs, { curve })
+      }
     })
   )
 
