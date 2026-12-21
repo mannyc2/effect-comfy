@@ -59,6 +59,27 @@ const saveImages = Effect.gen(function* () {
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 
+`PromptState.fold` turns a run's events into snapshots for a progress display: the status, the
+running node, `elapsedMs` and the running node's `stepsPerSecond`. Given the workflow, a snapshot
+also names the running node's class and title and has `overallProgress`, from 0 to 1, in which a
+node counts once, or by its steps once it reports them, and cached nodes count as done.
+`PromptState.reduce` takes one event at a time, with the time it arrived.
+
+```ts
+const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
+  Stream.runForEach((state) => Console.log(state.currentNodeTitle, state.overallProgress))
+)
+```
+
+Every procedure runs in a span named after it, which carries ids, counts and sizes as `comfy.*`
+attributes but never a workflow's values, a prompt's text or the name of a file. `ComfyTrace.run`
+adds spans for one run: `comfy.run`, `comfy.queue_wait` and one per node, with its steps, duration
+and step rate. Provide a `Tracer`, such as an Otlp layer from `effect/observability`, to export them:
+
+```ts
+const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
+```
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:

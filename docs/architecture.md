@@ -518,12 +518,28 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes.
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
-  queue updates.
+  queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
+  carries `startedAt`, `elapsedMs` and the running node's `stepsPerSecond`, counted from its first
+  step so that loading a model is not counted. Given the workflow, it carries `currentNodeClass`,
+  `currentNodeTitle` and `overallProgress`, the share of the workflow done: a node counts once
+  until it reports steps and then by its steps, a cached node counts as done, and the share never
+  moves back. `finishedNodes` lists the nodes that ran to the end.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
   `ComfyRpcs.ReactivityKeys` whenever `Reactivity` is provided. `QueuePrompt`
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
   connection's `client_id`. When the request fails in transit, they look the id up in `/queue`
-  and `/history/{id}` and post again only when the id is in neither.
+  and `/history/{id}` and post again only when the id is in neither. `RpcServer` opens a span
+  for each call, named after the procedure; the handlers add `comfy.*` attributes to it (ids,
+  counts, sizes, flags, a node class or model folder asked for), never a workflow's values, a
+  prompt's text, a file's bytes or the name of a file or saved workflow. Effect's HTTP client
+  spans under it redact `/view`'s `filename` and `subfolder` and are not made for `/userdata/`
+  requests, whose path names a saved workflow.
+- `src/ComfyTrace.ts`: `run`, an opt-in stream combinator that turns a run's `RunEvent`s into
+  spans: `comfy.run`, `comfy.queue_wait` until ComfyUI starts the prompt, and a
+  `comfy.node.<ClassType>` per node (`comfy.node` when no workflow names its class) with
+  `comfy.node_id`, `comfy.cached`, `comfy.steps`, `comfy.duration_ms` and
+  `comfy.steps_per_second`, timed by when each event arrives. A failure or interruption ends the
+  open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
   `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
