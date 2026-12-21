@@ -253,6 +253,33 @@ connection asks ComfyUI for its queue over HTTP, and opens a new socket when Com
 or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
 not stay `Connected`. `probeAfter: false` turns this off.
 
+To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
+`Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
+its data as `ComfySchema.RunEvent` encodes it, and a last `error` event when the run fails.
+`RunSse.fromStates` sends `PromptState` snapshots instead. A comment every 15 seconds keeps a proxy
+from closing a quiet response, and a client that goes away stops the run in ComfyUI. The events carry
+no ComfyUI error body or Python traceback:
+
+```ts
+const RunRoute = HttpRouter.add(
+  "POST",
+  "/run",
+  Effect.gen(function* () {
+    const { workflow } = yield* HttpServerRequest.schemaBodyJson(Schema.Struct({ workflow: ApiWorkflow.ApiWorkflow }))
+    const comfy = yield* ComfyClient.ComfyClient
+    return yield* RunSse.fromStates(PromptState.fold(comfy("Run", { workflow })))
+  })
+)
+```
+
+A ComfyUI that starts and stops with its machine (a rented GPU, an autoscaled pod) is waited for
+with `ComfyLifecycle`: `waitUntilReady` until it answers with the node classes you name, `warmup` to
+run small workflows that load the models, and `drainWhenIdle` until nothing runs or waits in its
+queue, each bounded and failing with what it last found. `ComfyLifecycle.layer` does the three around
+the layers built on it, which start once ComfyUI is ready and stop taking work before it drains. In a
+pool, `PoolLifecycle.join` (from `effect-comfy/pool`) adds a backend once it is ready and warm, and
+`PoolLifecycle.leave` removes it once it is idle.
+
 To test code that uses the client, give it `FakeComfy.layerClient` from `effect-comfy/testing`: a
 fake ComfyUI in memory, with no server or GPU, that sends ComfyUI's messages in ComfyUI's order.
 `FakeComfy.layerClientWith` decides what each prompt does, and `FakeComfy.Fake` tells the test what
@@ -293,16 +320,16 @@ layer(OutOfMemory)("paint", (it) => {
 
 ## Entry points
 
-| Import                  | What it holds                                                                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, ...                       |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity` |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                      |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                   |
-| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)         |
-| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                            |
-| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                       |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, and `Samples`, the data it serves                     |
+| Import                  | What it holds                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...            |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle` |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                       |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                    |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                          |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                             |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                        |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, and `Samples`, the data it serves                                      |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
