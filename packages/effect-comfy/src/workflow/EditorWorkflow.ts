@@ -25,9 +25,11 @@
  *   the widgets the editor's extensions add: an upload button, a 3D view,
  *   a CustomCombo's options. Values saved past the widgets of one of
  *   ComfyUI's classes are skipped, as the editor skips them; for a custom
- *   node's class, only `null`s are. A node whose values do not fit by
- *   position but saved `widgets_values_named`, or that saved an object keyed
- *   by name in place of the list, is read by name instead.
+ *   node's class, only `null`s are. A node that also saved
+ *   `widgets_values_named` is read by name instead, and a widget it does not
+ *   name starts at its default (`NamedValuesRestore` turns this off, for the
+ *   editor of ComfyUI 0.46), as is one that saved an object keyed by name in
+ *   place of the list.
  * - **Links.** A linked input becomes `[node, slot]` and replaces the
  *   widget's value. Inputs are matched by name, since an exported file
  *   drops the slots of unlinked widgets.
@@ -633,6 +635,31 @@ export const VirtualNodes = Context.Reference<Readonly<Record<string, VirtualNod
   { defaultValue: () => builtinVirtualNodes }
 )
 
+/**
+ * Whether `toApi` reads a node that saved its widgets' values both ways by
+ * name (`widgets_values_named`) rather than by position (`widgets_values`):
+ * the editor's setting `Comfy.Workflow.NamedValuesRestore`, on unless the
+ * user turns it off. The two can disagree, as in a file edited by hand.
+ *
+ * The editor of ComfyUI 0.48 (ComfyUI_frontend 1.61.13) reads by name. That
+ * of ComfyUI 0.46 (1.59.6) reads by position: provide `false` to convert as
+ * it does, where the names are used only when the positions do not fit.
+ *
+ * The client reads it once, when its layer is built, as it does
+ * `VirtualNodes`.
+ *
+ * @since 0.0.4
+ * @category conversion
+ */
+export const NamedValuesRestore = Context.Reference<boolean>("effect-comfy/EditorWorkflow/NamedValuesRestore", {
+  defaultValue: () => true
+})
+
+// The node as its editor-only class's handler reads it: the values it saved
+// by name, which the editor writes in the order of its widgets, as its list.
+const restoredByName = (node: Node): Node =>
+  node.widgets_values_named === undefined ? node : { ...node, widgets_values: Record.values(node.widgets_values_named) }
+
 // -----------------------------------------------------------------------------
 // Flattening into one graph
 // -----------------------------------------------------------------------------
@@ -922,13 +949,15 @@ const hasWidget = (input: InputSlot): boolean =>
 
 // The widget an instance of `definition` shows for each subgraph input that
 // feeds an inner widget (`SubgraphNode._resolveInputWidget`). The instance
-// saves one value per such input, in order (`_applyPromotedWidgetValues`).
+// saves one value per such input, in order (`_applyPromotedWidgetValues`),
+// and by the input's name, read first with `restoreNamed`.
 // `within` lists the definitions the instance is inside, and its own.
 const promotions = (
   definitions: Readonly<Record<string, Definition>>,
   { links, nodes, subgraph }: Definition,
   instance: Node,
-  within: ReadonlyArray<string>
+  within: ReadonlyArray<string>,
+  restoreNamed: boolean
 ): ReadonlyArray<Option.Option<Promoted>> => {
   const byId = new Map(Array.map(nodes, ({ node }) => [`${node.id}`, node] as const))
   // The first inner widget each subgraph input feeds, in the order of the links.
@@ -936,20 +965,27 @@ const promotions = (
   for (const link of links.values()) {
     const node = link.origin === SUBGRAPH_INPUT ? byId.get(link.target) : undefined
     if (node !== undefined && !widgets.has(link.originSlot)) {
-      const widget = widgetBehind(definitions, node, link.targetSlot, within)
+      const widget = widgetBehind(definitions, node, link.targetSlot, within, restoreNamed)
       if (Option.isSome(widget)) {
         widgets.set(link.originSlot, widget.value)
       }
     }
   }
   const values = isList(instance.widgets_values) ? instance.widgets_values : []
-  const [, promoted] = Array.mapAccum(subgraph.inputs ?? [], 0, (index, _, slot) => {
+  const named = restoreNamed ? instance.widgets_values_named : undefined
+  const [, promoted] = Array.mapAccum(subgraph.inputs ?? [], 0, (index, input, slot) => {
     const widget = widgets.get(slot)
     return widget === undefined
       ? ([index, Option.none<Promoted>()] as const)
       : ([
           index + 1,
-          Option.some({ saved: Option.orElse(Array.get(values, index), () => widget.saved), from: widget.from })
+          Option.some({
+            saved: Option.orElse(
+              named === undefined ? Array.get(values, index) : Record.get(named, input.name),
+              () => widget.saved
+            ),
+            from: widget.from
+          })
         ] as const)
   })
   return promoted
@@ -961,7 +997,8 @@ const widgetBehind = (
   definitions: Readonly<Record<string, Definition>>,
   node: Node,
   slot: number,
-  within: ReadonlyArray<string>
+  within: ReadonlyArray<string>,
+  restoreNamed: boolean
 ): Option.Option<Promoted> => {
   const nested = Option.getOrUndefined(Record.get(definitions, node.type))
   if (nested === undefined) {
@@ -973,7 +1010,7 @@ const widgetBehind = (
   if (Array.contains(within, nested.subgraph.id)) {
     return Option.none()
   }
-  const shown = promotions(definitions, nested, node, [...within, nested.subgraph.id])
+  const shown = promotions(definitions, nested, node, [...within, nested.subgraph.id], restoreNamed)
   return Option.flatMap(
     Array.findFirstIndex(instanceInputs(nested.subgraph, node), (input) => Option.contains(input, slot)),
     (each) => Option.flatten(Array.get(shown, each))
@@ -987,9 +1024,10 @@ const promotedWidgets = (
   definition: Definition,
   instance: Node,
   inputs: ReadonlyArray<Option.Option<number>>,
-  within: ReadonlyArray<string>
+  within: ReadonlyArray<string>,
+  restoreNamed: boolean
 ): ReadonlyArray<Option.Option<Promoted>> =>
-  Array.map(promotions(definitions, definition, instance, within), (widget, slot) =>
+  Array.map(promotions(definitions, definition, instance, within, restoreNamed), (widget, slot) =>
     Option.exists(Option.flatten(Array.get(inputs, slot)), (input) =>
       Option.exists(Array.get(instance.inputs ?? [], input), (each) => Predicate.isNotNullish(each.link))
     )
@@ -1024,7 +1062,8 @@ interface Scope {
 const addScope = (
   graph: Graph.MutableDirectedGraph<Vertex, Wire>,
   definitions: Readonly<Record<string, Definition>>,
-  { boundary, links, nodes, path, within }: Scope
+  { boundary, links, nodes, path, within }: Scope,
+  restoreNamed: boolean
 ): ReadonlyArray<Problem> => {
   // Where an edge from a node of this graph starts, and where one into it
   // ends. A muted or bypassed instance nested in a subgraph also passes
@@ -1032,7 +1071,10 @@ const addScope = (
   const sources = new Map<string, Graph.NodeIndex>()
   const targets = new Map<string, Graph.NodeIndex>()
   const alsoInto = new Map<string, Graph.NodeIndex>()
-  const siblings: Siblings = { nodes: Array.map(nodes, ({ node }) => node), vertices: targets }
+  const siblings: Siblings = {
+    nodes: Array.map(nodes, ({ node }) => (restoreNamed ? restoredByName(node) : node)),
+    vertices: targets
+  }
   const problems: Array<Problem> = []
   if (boundary !== undefined) {
     sources.set(SUBGRAPH_INPUT, boundary.inputs)
@@ -1057,19 +1099,18 @@ const addScope = (
           graph,
           Vertex.SubgraphInputs({
             inputs,
-            promoted: promotedWidgets(definitions, definition, node, inputs, inside)
+            promoted: promotedWidgets(definitions, definition, node, inputs, inside, restoreNamed)
           })
         ),
         outputs: Graph.addNode(graph, Vertex.SubgraphOutputs())
       }
       problems.push(
-        ...addScope(graph, definitions, {
-          nodes: definition.nodes,
-          links: definition.links,
-          path: at,
-          boundary: inner,
-          within: inside
-        })
+        ...addScope(
+          graph,
+          definitions,
+          { nodes: definition.nodes, links: definition.links, path: at, boundary: inner, within: inside },
+          restoreNamed
+        )
       )
       if (!off) {
         targets.set(saved, inner.inputs)
@@ -1125,16 +1166,22 @@ const orProblems = <A>(
  */
 const flatten = (
   editor: EditorWorkflow,
-  definitions: Readonly<Record<string, Definition>>
+  definitions: Readonly<Record<string, Definition>>,
+  restoreNamed: boolean
 ): Result.Result<Flat, Array.NonEmptyReadonlyArray<Problem>> => {
   const graph = Graph.beginMutation(Graph.directed<Vertex, Wire>())
-  const problems = addScope(graph, definitions, {
-    nodes: Array.map(editor.nodes, (node) => ({ id: `${node.id}`, node })),
-    links: linksById(editor.links),
-    path: [],
-    boundary: undefined,
-    within: []
-  })
+  const problems = addScope(
+    graph,
+    definitions,
+    {
+      nodes: Array.map(editor.nodes, (node) => ({ id: `${node.id}`, node })),
+      links: linksById(editor.links),
+      path: [],
+      boundary: undefined,
+      within: []
+    },
+    restoreNamed
+  )
   return orProblems(Graph.endMutation(graph), problems)
 }
 
@@ -1160,6 +1207,8 @@ const noSource: Source = Source.Nothing()
 interface Conversion {
   readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
   readonly virtual: Readonly<Record<string, VirtualNode>>
+  // `NamedValuesRestore`.
+  readonly restoreNamed: boolean
   readonly graph: Flat
   // The edge into each input of each vertex (`feedsOf`).
   readonly feeds: ReadonlyMap<Graph.NodeIndex, ReadonlyMap<number, Graph.Edge<Wire>>>
@@ -1266,8 +1315,9 @@ const following = (
 const promotedValue = (conversion: Conversion, { from, saved }: Promoted): Option.Option<unknown> =>
   Option.orElse(saved, () =>
     Option.flatMap(Record.get(conversion.specs, from.node.type), (spec) =>
-      Option.flatMap(Result.getSuccess(widgetValues(from.node, `${from.node.id}`, spec)), (widgets) =>
-        valueOf(widgets, from.widget)
+      Option.flatMap(
+        Result.getSuccess(widgetValues(from.node, `${from.node.id}`, spec, conversion.restoreNamed)),
+        (widgets) => valueOf(widgets, from.widget)
       )
     )
   )
@@ -1305,7 +1355,7 @@ const followingNode = (
     // A node of a class the server does not have is reported as unknown.
     onNone: () => (Record.has(conversion.specs, node.type) ? Source.Output({ node: id, slot }) : noSource),
     onSome: (handler) =>
-      Resolution.match(handler(node, slot, siblings.nodes), {
+      Resolution.match(handler(conversion.restoreNamed ? restoredByName(node) : node, slot, siblings.nodes), {
         Follow: (follow) =>
           Option.match(Option.fromUndefinedOr(siblings.vertices.get(`${follow.node}`)), {
             onNone: () => noSource,
@@ -1810,10 +1860,18 @@ const shipsWithComfyUI = (spec: NodeSpec.NodeSpec) =>
 // taken as the editor's own when empty (`null`), as for a display widget its
 // script adds: one that holds a value is a widget the converter does not
 // know, which can come before others and move their values.
-// The names it saves beside them are used only when the positions do not fit
-// the class: where the two disagree, the editor queues the positional value.
-const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.Result<ReadonlyArray<Widget>, Problem> =>
-  Result.match(positional(node.widgets_values), {
+// With `restoreNamed`, the values a node saved by name come first; without,
+// they are used only when the positions do not fit the class.
+const widgetValues = (
+  node: Node,
+  id: string,
+  spec: NodeSpec.NodeSpec,
+  restoreNamed: boolean
+): Result.Result<ReadonlyArray<Widget>, Problem> => {
+  if (restoreNamed && node.widgets_values_named !== undefined) {
+    return Result.succeed(byName(spec, node.widgets_values_named))
+  }
+  return Result.match(positional(node.widgets_values), {
     onFailure: (keyed) => Result.succeed(byName(spec, node.widgets_values_named ?? keyed)),
     onSuccess: (values) => {
       const saved = Saved.ByPosition({ values })
@@ -1835,6 +1893,7 @@ const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.R
         : Result.succeed(byName(spec, node.widgets_values_named))
     }
   })
+}
 
 // -----------------------------------------------------------------------------
 // Values
@@ -2074,7 +2133,7 @@ const convertNode = (
   { id, node }: Data.TaggedEnum.Value<Vertex, "Node">,
   spec: NodeSpec.NodeSpec
 ): Result.Result<readonly [string, ApiNode], Array.NonEmptyReadonlyArray<Problem>> => {
-  const widgets = widgetValues(node, id, spec)
+  const widgets = widgetValues(node, id, spec, conversion.restoreNamed)
   const saved = Result.getOrElse(widgets, (): ReadonlyArray<Widget> => [])
   const savedByName = Record.fromEntries(Array.map(saved, ([slot, raw]) => [slot.name, raw] as const))
   const drawn = drawnIn(spec)
@@ -2271,7 +2330,8 @@ const usesGroupNodes = (editor: EditorWorkflow): boolean =>
  * Converts a workflow in the editor's format to the API format, with the
  * `NodeSpec`s of its classes (`classTypes` lists them). Editor-only classes
  * are resolved by `VirtualNodes`, even where the server has a class of the
- * same name, as the editor's own class replaces the server's.
+ * same name, as the editor's own class replaces the server's. Widgets saved
+ * both by name and by position are read as `NamedValuesRestore` says.
  *
  * **Example** (Converting a workflow with a subgraph)
  *
@@ -2297,8 +2357,9 @@ export const toApi = Effect.fnUntraced(function* (
     return yield* new ConversionFailed({ problems: [Problem.cases.GroupNodes.make({})] })
   }
   const virtual = yield* VirtualNodes
-  const converted = Result.flatMap(flatten(editor, loadDefinitions(editor)), (graph) =>
-    convertGraph({ specs, virtual, graph, feeds: feedsOf(graph) })
+  const restoreNamed = yield* NamedValuesRestore
+  const converted = Result.flatMap(flatten(editor, loadDefinitions(editor), restoreNamed), (graph) =>
+    convertGraph({ specs, virtual, restoreNamed, graph, feeds: feedsOf(graph) })
   )
   return yield* Effect.mapError(Effect.fromResult(converted), (problems) => new ConversionFailed({ problems }))
 })

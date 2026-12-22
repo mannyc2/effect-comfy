@@ -91,6 +91,7 @@ export const normalization = [
   "Numbers under keys ending in time, timestamp, created or modified are fixed: 1764000000 for seconds since 1970, 1764000000000 for milliseconds, 1 for a duration (a fraction keeps .5).",
   "Node ids under current_outputs and executed are sorted: ComfyUI lists them from a set.",
   "Memory sizes in system_stats.json are fixed: 32 GiB total, 16 GiB free.",
+  "server_boot_id, which ComfyUI draws each time it starts, is all zeros.",
   "In the editor's conversions, inputs of type LOAD_3D hold a marker: the editor fills them from its live 3D viewer when it queues, so they depend on how far the viewer got.",
   "Transcripts are kept as read, so the number and order of progress and status messages can differ between recordings; --check compares the message types and their keys."
 ]
@@ -107,6 +108,9 @@ const fixedTime = (n: number): number => {
 
 /** `value`, with every time fixed. */
 export const normalize = (value: unknown, key = ""): unknown => {
+  if (key === "server_boot_id") {
+    return String.repeat("0", 32)
+  }
   if (Predicate.isNumber(value) && isTimeKey(key)) {
     return fixedTime(value)
   }

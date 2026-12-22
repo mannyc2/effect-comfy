@@ -177,7 +177,7 @@ for (const version of Recording.recorded) {
             classType: "ColorTransfer",
             inputName: "method",
             value: "nope",
-            choices: ["reinhard_lab", "mkl_lab", "histogram"]
+            choices: Recording.colorTransferMethods(version)
           }
         ])
         assert.deepStrictEqual(
@@ -190,7 +190,10 @@ for (const version of Recording.recorded) {
         assert.deepStrictEqual(String.split(ComfyError.formatValidationError(values), "\n"), [
           "Prompt outputs failed validation",
           "  Node 1 (EmptyImage)'s width: Value 0 smaller than min of 1",
-          "  Node 3 (ColorTransfer)'s method: Value not in list: 'nope' not in ['reinhard_lab', 'mkl_lab', 'histogram']"
+          `  Node 3 (ColorTransfer)'s method: Value not in list: 'nope' not in [${Array.join(
+            Array.map(Recording.colorTransferMethods(version), (method) => `'${method}'`),
+            ", "
+          )}]`
         ])
 
         const raised = yield* rejectionOf("reject a link to a node that is not there")

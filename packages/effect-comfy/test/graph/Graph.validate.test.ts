@@ -601,7 +601,7 @@ for (const version of Recording.recorded) {
                 classType: "ColorTransfer",
                 input: "method",
                 value: "nope",
-                choices: Template.Choices.cases.All.make({ choices: ["reinhard_lab", "mkl_lab", "histogram"] })
+                choices: Template.Choices.cases.All.make({ choices: Recording.colorTransferMethods(version) })
               }),
               Graph.Problem.cases.UnknownOption.make({
                 node: "3",

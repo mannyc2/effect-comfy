@@ -137,9 +137,10 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
     const { getJson } = yield* ComfyHttp
     const files = yield* Files
     const prompts = yield* Prompts
-    // Read once, when the layer is built: `load` provides this value to
-    // `toApi`, so providing `VirtualNodes` around a later call changes nothing.
+    // Read once, when the layer is built: `load` provides these values to
+    // `toApi`, so providing either around a later call changes nothing.
     const virtualNodes = yield* EditorWorkflow.VirtualNodes
+    const restoreNamed = yield* EditorWorkflow.NamedValuesRestore
 
     // A class the server does not have is absent, not an error: the template
     // check reports it with the rest. Failures are not kept.
@@ -226,7 +227,8 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
       const editor = yield* EditorWorkflow.decode(workflow)
       const specs = yield* specsFor(EditorWorkflow.classTypes(editor))
       const converted = yield* EditorWorkflow.toApi(editor, specs).pipe(
-        Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes)
+        Effect.provideService(EditorWorkflow.VirtualNodes, virtualNodes),
+        Effect.provideService(EditorWorkflow.NamedValuesRestore, restoreNamed)
       )
       yield* onApi(converted)
       const own = settings ?? Option.getOrUndefined(yield* EditorWorkflow.settings(editor))

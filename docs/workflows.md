@@ -135,8 +135,9 @@ What File → Save, the workflow browser, the template gallery and the `workflow
 - A node has `id` (a number), `type` (the class), `mode`, `inputs`, `outputs`, `properties` and
   `widgets_values`. `title` appears only when it differs from the class's display name.
 - `widgets_values` is **positional**: one entry per widget, in the order the editor built them.
-  The editor on `main` now also writes `widgets_values_named`, but older files only have the
-  array, and some custom nodes write an object instead.
+  Newer editors also write `widgets_values_named`, the same values by widget name. Older files
+  only have the array, and some custom nodes write an object instead. The two can disagree, as in
+  gallery templates whose array was edited by hand.
 - Subgraphs live in `definitions.subgraphs[]`. An instance node's `type` is the subgraph's UUID.
 - `mode` 2 is muted, 4 is bypassed.
 
@@ -952,9 +953,15 @@ It needs `NodeSpec`s for every class in the file, and:
    saves `["cat.png", "image"]`), the 3D view of `Preview3D` and `SaveGLB`, and a CustomCombo's
    index and options. Like the editor, the converter skips saved values past the widgets of one of
    ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
-   skips only `null`s, since its script can add widgets that hold values before others. Use
-   `widgets_values_named` when the positions do not fit, or when there is no list. A
-   `widgets_values` object is read by name too, as VideoHelperSuite's nodes save theirs, unless it
+   skips only `null`s, since its script can add widgets that hold values before others.
+   A node that saved `widgets_values_named` is read by name instead, and a widget it does not name
+   starts at its default; a subgraph instance's values go by its inputs' names, and a
+   PrimitiveNode's by `value`. This is the editor's setting `Comfy.Workflow.NamedValuesRestore`, on
+   by default in ComfyUI 0.48. The editor of 0.46 reads by position: provide `false` for
+   `EditorWorkflow.NamedValuesRestore` to convert as it does, using the names only when the
+   positions do not fit or there is no list. On the 0.48 gallery, reading by position differs from
+   the editor on 29 templates and reading by name on 2, where the editor drops a link the file has.
+   A `widgets_values` object is read by name too, as VideoHelperSuite's nodes save theirs, unless it
    holds only a list's indices and their `length` (a widget can be called `length`).
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
@@ -1060,7 +1067,8 @@ It writes widgets with the tables `toApi` reads them with, so the two cannot dri
    starts a comment. A DynamicCombo's option and the rows of a DynamicGroup decide which widgets
    follow, as when `toApi` reads them. A widget the prompt leaves out starts at the editor's
    default for it, which `toApi` then sends: `sharpen: false` comes back on an `ImageScaleBy`
-   built without it. `widgets_values_named` is not written; the editor reads the list by position.
+   built without it. `widgets_values_named` is not written: the editor reads the
+   list of a node without it by position.
 3. **Sockets and links.** A node has the sockets the editor gives a new node of its class
    (`litegraphService.addInputs`), in its order: those of the inputs without a widget, an
    Autogrow's copies among them, then each widget's, each followed by those of the inputs its
@@ -1114,8 +1122,8 @@ Not done:
 needs field by field. `test/recorded/RoundTrip.test.ts` converts every gallery template that
 `toApi` converts, back with `fromApi`, through `EditorWorkflow.decode` and `toApi` again, and
 reports in `__snapshots__/round-trip-<version>.txt` each template that does not come back the same,
-renumbered as above: on 0.46.4, 688 of 698 come back the same and the ten above are refused, each
-with its reason. `Properties.test.ts` checks that any workflow over the fixture's classes either
+renumbered as above: on 0.48.0, 729 of 739 come back the same and ten are refused, each with its
+reason (on 0.46.4, 688 of 698). `Properties.test.ts` checks that any workflow over the fixture's classes either
 converts, keeping every input, or is refused without dying, and that any dynamic prompt the editor
 can send comes back as it is.
 
