@@ -8,7 +8,8 @@
  * - `waitUntilReady` asks for the backend's node classes as the pool's
  *   capability discovery does (`ComfyBackends.refreshCapabilities`, outside
  *   the circuit breaker), until it answers with those a caller names, which
- *   also fills the cache `ComfyRouter.layerCapabilityFilter` reads. Then it
+ *   also fills the cache `ComfyRouter.layerCapabilityFilter` reads, and
+ *   answers what a health probe reads (its queue and its stats). Then it
  *   forgets the health probes that failed while the backend started
  *   (`resetCircuit`) and probes it once (`probe`), so its snapshot is
  *   `Healthy` with its queue and VRAM, rather than `Unhealthy` until the
@@ -100,8 +101,9 @@ export class BackendNotIdle extends Schema.TaggedError<BackendNotIdle, { readonl
 
 /**
  * Waits until backend `id` answers with its node classes, every class of
- * `nodes` among them: at once, then every `interval`, for at most `timeout`
- * in all, then fails with `BackendNotReady`. Once it is ready, its circuit
+ * `nodes` among them, and with the queue and stats a health probe reads: at
+ * once, then every `interval`, for at most `timeout` in all, then fails with
+ * `BackendNotReady`. Once it is ready, its circuit
  * is reset and it is probed, so the pool routes to it at once, unless it is
  * draining. It works on any pool, so a static pool's backends can be waited
  * for at startup too.
@@ -146,8 +148,22 @@ export const waitUntilReady = Effect.fnUntraced(function* (
 ): Effect.fn.Return<void, UnknownBackend | BackendNotReady, ComfyBackends> {
   const settings = yield* readySettings(options)
   const backends = yield* ComfyBackends
+  // `probe` keeps a failure to itself, and a draining backend's snapshot does
+  // not show one, so what it reads is asked for here, where a failure is
+  // tried again and named.
+  const healthy = Effect.scoped(
+    Effect.flatMap(backends.get(id), (handle) =>
+      Effect.all([handle.procedures.GetQueue(undefined), handle.procedures.GetSystemStats(undefined)], {
+        concurrency: 2,
+        discard: true
+      })
+    )
+  )
   yield* untilReady(
-    Effect.map(backends.refreshCapabilities(id), (classes) => (nodeClass: string) => HashSet.has(classes, nodeClass)),
+    Effect.map(
+      Effect.tap(backends.refreshCapabilities(id), () => healthy),
+      (classes) => (nodeClass: string) => HashSet.has(classes, nodeClass)
+    ),
     settings,
     (last) =>
       new BackendNotReady({

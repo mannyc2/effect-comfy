@@ -43,6 +43,7 @@ import {
   Order,
   type PlatformError,
   Predicate,
+  Random,
   Record,
   Result,
   Schema,
@@ -738,7 +739,10 @@ export const fetchClasses = <E, R>(
 /**
  * Writes the module `generate` writes for `specs` to `path`, unless the file
  * already holds exactly that, and says whether it wrote it. A file that is
- * not there is written, and so is one changed since, by a formatter too.
+ * not there is written, and so is one changed since, by a formatter too. The
+ * module is written beside the file and then takes its place, so a reader
+ * (a dev server, a type checker) never sees half of it, nor does a write cut
+ * short leave half behind.
  *
  * **Example** (Writing a module only when it changes)
  *
@@ -752,7 +756,8 @@ export const fetchClasses = <E, R>(
  * let file = ""
  * const disk = FileSystem.layerNoop({
  *   readFileString: () => Effect.succeed(file),
- *   writeFileString: (_, text) => Effect.sync(() => { file = text })
+ *   writeFileString: (_, text) => Effect.sync(() => { file = text }),
+ *   rename: () => Effect.void
  * })
  * const sync = NodeCodegen.sync("nodes.ts", specs, { comfyui: "0.46.4" }).pipe(Effect.provide(disk))
  *
@@ -779,7 +784,12 @@ export const sync = Effect.fnUntraced(function* (
   if (Option.contains(current, source)) {
     return false
   }
-  yield* fs.writeFileString(path, source)
+  // Renaming over a symbolic link would replace the link, not the file it names.
+  const target = yield* Effect.catchReason(fs.realPath(path), "PlatformError", "NotFound", () => Effect.succeed(path))
+  const written = `${target}.${yield* Random.nextIntBetween(0, 2 ** 32)}.tmp`
+  yield* Effect.andThen(fs.writeFileString(written, source), fs.rename(written, target)).pipe(
+    Effect.onError(() => Effect.ignore(fs.remove(written, { force: true })))
+  )
   return true
 })
 

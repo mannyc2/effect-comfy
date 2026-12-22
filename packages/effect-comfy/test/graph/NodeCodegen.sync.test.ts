@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Effect, FileSystem, Path, PlatformError, Record, Ref, Schema, String } from "effect"
+import { Array, Effect, FileSystem, Order, Path, PlatformError, Record, Ref, Schema, String } from "effect"
 import { NodeCodegen } from "../../src/graph/index.ts"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
@@ -30,7 +30,8 @@ const counting = (initial: string) =>
         Effect.andThen(
           Ref.set(text, written),
           Ref.update(writes, (n) => n + 1)
-        )
+        ),
+      rename: () => Effect.void
     })
     return { fs, text, writes }
   })
@@ -65,6 +66,39 @@ layer(NodeServices.layer)("NodeCodegen.sync and check", (it) => {
       assert.strictEqual(yield* Ref.get(disk.text), source)
       assert.strictEqual(yield* Ref.get(disk.writes), 1)
     })
+  )
+
+  it.effect("replaces the file a link names, and leaves the old one whole when the new one cannot take its place", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const all = yield* specs
+      const { directory, file } = yield* tempFile
+      const link = path.join(directory, "link.ts")
+      yield* fs.writeFileString(file, "old")
+      yield* fs.symlink(file, link)
+
+      const stuck = FileSystem.make({
+        ...fs,
+        rename: (from) =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "PermissionDenied",
+              module: "FileSystem",
+              method: "rename",
+              pathOrDescriptor: from
+            })
+          )
+      })
+      yield* Effect.flip(NodeCodegen.sync(link, all).pipe(Effect.provideService(FileSystem.FileSystem, stuck)))
+      assert.strictEqual(yield* fs.readFileString(file), "old")
+
+      assert.isTrue(yield* NodeCodegen.sync(link, all))
+      assert.strictEqual(yield* fs.readFileString(file), NodeCodegen.generate(all).source)
+      assert.strictEqual(yield* fs.readLink(link), file)
+      // Neither the write that failed nor the one that did not leaves its file behind.
+      assert.deepStrictEqual(Array.sort(yield* fs.readDirectory(directory), Order.String), ["link.ts", "nodes.ts"])
+    }).pipe(Effect.scoped)
   )
 
   it.effect("fails when the file cannot be read for another reason than not being there", () =>

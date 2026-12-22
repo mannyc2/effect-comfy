@@ -750,11 +750,12 @@ export const makeHandlers = (
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
         yield* notifyRoute("GetObjectInfo", id, [id], true)
+        const key = yield* backends.circuitKeyFor(id)
         const info = yield* withGuardedBackend(backends, breaker, id, (handle) =>
           handle.procedures.GetObjectInfo({ nodeClass })
         )
         if (nodeClass === undefined) {
-          yield* backends.reportCapabilities(id, Record.keys(info))
+          yield* backends.reportCapabilities(id, Record.keys(info), key)
         }
         return info
       }
@@ -767,12 +768,14 @@ export const makeHandlers = (
         (error) => canFailoverRead(error),
         hooks,
         (id) =>
-          withBackend(backends, id, (handle) =>
-            Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, info }))
+          Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+            withBackend(backends, id, (handle) =>
+              Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, key, info }))
+            )
           )
       )
       if (nodeClass === undefined) {
-        yield* backends.reportCapabilities(primary.id, Record.keys(primary.info))
+        yield* backends.reportCapabilities(primary.id, Record.keys(primary.info), primary.key)
       }
       if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary.info)) {
         return primary.info

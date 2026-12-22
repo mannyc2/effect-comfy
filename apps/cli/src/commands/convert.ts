@@ -10,7 +10,7 @@ import {
   Effect,
   FileSystem,
   Option,
-  type Path,
+  Path,
   type PlatformError,
   Record,
   Schema,
@@ -93,6 +93,7 @@ export const convert = <E, R, EH = never, RH = never>(
     Effect.fnUntraced(
       function* (input) {
         const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
         const workflow = yield* readWorkflowFile(input.workflow)
         const api = EditorWorkflow.isEditorFormat(workflow)
           ? yield* toApi(workflow, input.objectInfo, client, headers)
@@ -101,6 +102,7 @@ export const convert = <E, R, EH = never, RH = never>(
         if (Option.isNone(input.out)) {
           return yield* Console.log(json)
         }
+        yield* fs.makeDirectory(path.dirname(input.out.value), { recursive: true })
         yield* fs.writeFileString(input.out.value, json)
         return yield* Console.error(`wrote ${Record.size(api)} nodes to ${input.out.value}`)
       },

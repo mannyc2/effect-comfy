@@ -871,7 +871,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         "--object-info",
         file("object_info.json"),
         "--out",
-        file("txt2img.api.json")
+        file("made/for/it/txt2img.api.json")
       ])
 
       const fromServer = yield* fs.readFileString(file("live.ts"))
@@ -885,7 +885,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       )
       const converted = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
       assert.strictEqual(converted, live)
-      assert.strictEqual(yield* fs.readFileString(file("txt2img.api.json")), live)
+      assert.strictEqual(yield* fs.readFileString(file("made/for/it/txt2img.api.json")), live)
       const api = yield* Schema.decodeEffect(ApiJson)(live)
       assert.strictEqual(api["6"]?.inputs["text"], "a cat in a hat")
     }).pipe(Effect.scoped)

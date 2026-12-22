@@ -274,8 +274,17 @@ export class ComfyBackends extends Context.Service<
     readonly reportQueue: (id: BackendId, running: number, pending: number) => Effect.Effect<void>
     /** Cached node class capabilities per backend (populated by `refreshCapabilities`, `probeCapabilities`, or full `GetObjectInfo`). */
     readonly capabilities: Effect.Effect<HashMap.HashMap<BackendId, HashSet.HashSet<string>>>
-    /** Records the node classes advertised by `id` from a full `/object_info` response. */
-    readonly reportCapabilities: (id: BackendId, nodeClasses: ReadonlyArray<string>) => Effect.Effect<void>
+    /**
+     * Records the node classes advertised by `id` from a full `/object_info`
+     * response. With `askedUnder` (since 0.0.4), the `circuitKeyFor(id)` read
+     * before asking, the answer is dropped when `id` has come to name another
+     * server since.
+     */
+    readonly reportCapabilities: (
+      id: BackendId,
+      nodeClasses: ReadonlyArray<string>,
+      askedUnder?: string
+    ) => Effect.Effect<void>
     /** Fetches `/object_info` from `id` outside the health `CircuitBreaker` and updates its cached capability set. */
     readonly refreshCapabilities: (
       id: BackendId
@@ -424,17 +433,20 @@ const buildPool = Effect.fnUntraced(function* <R>(
   const circuitKeyFor = (id: BackendId): Effect.Effect<string> =>
     Effect.map(circuitKeyAndEpoch(id), (entry) => entry.key)
 
-  // `expectedEpoch` is the circuit epoch the classes were asked for in: an
+  // `askedUnder` is the circuit key the classes were asked for under: an
   // answer of a server the id named before is dropped.
   const reportCapabilities = (
     id: BackendId,
     nodeClasses: ReadonlyArray<string>,
-    expectedEpoch?: number
+    askedUnder?: string
   ): Effect.Effect<void> =>
     Effect.tx(
       Effect.gen(function* () {
         const record = HashMap.get(yield* TxSubscriptionRef.get(stateRef), id)
-        if (Option.isNone(record) || (expectedEpoch !== undefined && record.value.circuitEpoch !== expectedEpoch)) {
+        if (
+          Option.isNone(record) ||
+          (askedUnder !== undefined && circuitKey(id, record.value.circuitEpoch) !== askedUnder)
+        ) {
           return
         }
         yield* TxRef.update(capabilitiesRef, (map) => HashMap.set(map, id, HashSet.fromIterable(nodeClasses)))
@@ -839,11 +851,11 @@ const buildPool = Effect.fnUntraced(function* <R>(
   ): Effect.Effect<HashSet.HashSet<string>, UnknownBackend | ComfyRequestError> =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { epoch } = yield* circuitKeyAndEpoch(id)
+        const key = yield* circuitKeyFor(id)
         const handle = yield* get(id)
         const info = yield* handle.procedures.GetObjectInfo({})
         const classes = Record.keys(info)
-        yield* reportCapabilities(id, classes, epoch)
+        yield* reportCapabilities(id, classes, key)
         return HashSet.fromIterable(classes)
       })
     )
@@ -854,7 +866,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
     circuitKeyAndEpoch,
     onProbeSuccess,
     onProbeFailure,
-    onCapabilities: (id, nodeClasses, expectedEpoch) => reportCapabilities(id, nodeClasses, expectedEpoch),
+    onCapabilities: (id, nodeClasses, expectedEpoch) =>
+      reportCapabilities(id, nodeClasses, circuitKey(id, expectedEpoch)),
     hasCapabilities: (id: BackendId) => Effect.map(TxRef.get(capabilitiesRef), (map) => HashMap.has(map, id))
   }
 
@@ -894,7 +907,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
     probe,
     reportQueue,
     capabilities: TxRef.get(capabilitiesRef),
-    reportCapabilities: (id, nodeClasses) => reportCapabilities(id, nodeClasses),
+    reportCapabilities,
     refreshCapabilities,
     circuitBreaker: breakerEffect,
     circuitKeyFor,

@@ -24,7 +24,7 @@ import {
 import { HttpClient, HttpClientError } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError } from "../../src/index.ts"
-import { ComfyBackends, PoolError, PoolLifecycle, PoolSchema } from "../../src/pool/index.ts"
+import { ComfyBackends, ComfyPool, PoolError, PoolLifecycle, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 
@@ -96,6 +96,8 @@ const makePool = Effect.gen(function* () {
       Ref.update(down, (origins) =>
         isDown ? HashSet.add(origins, originOf(url)) : HashSet.remove(origins, originOf(url))
       ),
+    // Refuses the requests for `path` alone.
+    refuse: (url: URL, path: string) => Ref.update(down, (origins) => HashSet.add(origins, `${originOf(url)}${path}`)),
     // Keeps every request to `url` from going out until `letGo`.
     hold: (url: URL) => Ref.set(held, Option.some(originOf(url))),
     letGo: release.open,
@@ -325,6 +327,57 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       yield* Fiber.join(registering)
       assert.strictEqual(yield* healthOf(pool.backends, gpu0), "Unknown")
       assert.isFalse(HashMap.has(yield* pool.backends.capabilities, gpu0))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("drops the node classes a pooled GetObjectInfo reads once its id names another", () =>
+    Effect.gen(function* () {
+      const pool = yield* makePool
+      const client = Context.get(
+        yield* Layer.build(
+          ComfyPool.layerClient().pipe(Layer.provide(Layer.succeed(ComfyBackends.ComfyBackends, pool.backends)))
+        ),
+        ComfyPool.PoolClient
+      )
+      yield* pool.dynamic.register(gpu0, { connection: { baseUrl: pool.a.baseUrl } })
+      yield* pool.hold(pool.a.baseUrl)
+      const routed = yield* Effect.forkChild(client("GetObjectInfo", {}))
+      const pinned = yield* Effect.forkChild(client("GetObjectInfo", {}).pipe(PoolRouting.withBackend(gpu0)))
+      yield* pool.untilGets(pool.a.baseUrl, "/object_info", 2)
+      const registering = yield* Effect.forkChild(
+        pool.dynamic.register(gpu0, { connection: { baseUrl: pool.b.baseUrl } })
+      )
+      yield* Effect.forEach(Array.range(1, 20), () => Effect.yieldNow, { discard: true })
+      yield* pool.letGo
+      yield* Fiber.join(routed)
+      yield* Fiber.join(pinned)
+      yield* Fiber.join(registering)
+      assert.isFalse(HashMap.has(yield* pool.backends.capabilities, gpu0))
+
+      // What the server it names now answers is kept.
+      yield* client("GetObjectInfo", {})
+      assert.isTrue(HashMap.has(yield* pool.backends.capabilities, gpu0))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves the pool without a backend that lists its classes but fails its health probe", () =>
+    Effect.gen(function* () {
+      const pool = yield* makePool
+      yield* pool.refuse(pool.a.baseUrl, "/queue")
+      const joining = yield* Effect.forkChild(
+        Effect.flip(
+          PoolLifecycle.join(
+            gpu0,
+            { connection: { baseUrl: pool.a.baseUrl } },
+            { ready: { timeout: "1 minute", interval: "1 hour" } }
+          ).pipe(Effect.provide(pool.context))
+        )
+      )
+      yield* untilSleepBeyond(60_000)
+      yield* TestClock.adjust("1 minute")
+      const error = expectError(PoolLifecycle.BackendNotReady, yield* Fiber.join(joining))
+      assert.isTrue(Predicate.isTagged(error.lastError?.reason, "ComfyUnreachable"))
+      assert.deepStrictEqual(yield* pool.backends.ids, [])
     }).pipe(Effect.scoped)
   )
 
