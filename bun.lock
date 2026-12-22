@@ -25,7 +25,7 @@
     },
     "apps/cli": {
       "name": "effect-comfy-cli",
-      "version": "0.0.1",
+      "version": "0.0.4",
       "bin": {
         "comfy": "dist/main.js",
       },
@@ -91,7 +91,7 @@
     },
     "packages/effect-comfy": {
       "name": "effect-comfy",
-      "version": "0.0.1",
+      "version": "0.0.4",
       "peerDependencies": {
         "effect": "^4.2.0",
       },
