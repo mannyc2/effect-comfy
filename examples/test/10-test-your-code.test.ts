@@ -1,59 +1,51 @@
 /**
  * Testing your own code that calls ComfyUI, with no ComfyUI running.
  *
- * `FakeComfy.layer` serves a small ComfyUI in the test process: the same
- * routes and WebSocket events that effect-comfy uses, a few node classes,
- * a model in each folder, and a saved workflow, `txt2img.json`. The client
- * connects to it as it would to ComfyUI, so these tests run your service
- * exactly as production does, only against a different server.
+ * `FakeComfy.layerClient` is a `ComfyClient` connected to a small ComfyUI
+ * that lives in the test's memory: the same routes and WebSocket events that
+ * effect-comfy uses, a few node classes, a model in each folder, and a saved
+ * workflow, `txt2img.json`. It opens no server and no socket, and the client
+ * reports what it would report from ComfyUI, so these tests run your service
+ * as production does.
  *
- * What a prompt does there depends on the node classes in its workflow: a
- * `BadNode` is rejected, a `Waits` node stays queued until the test calls
- * `release`, an `Interrupted` node ends as interrupted, and anything else
- * succeeds with one image, `FakeComfy.imageBytes`.
+ * Left to itself, the fake decides what a prompt does from the node classes
+ * in its workflow: a `BadNode` is rejected, a `Waits` node stays queued until
+ * the test calls `release`, an `Interrupted` node ends as interrupted, and
+ * anything else succeeds with one image, `FakeComfy.imageBytes`. With
+ * `FakeComfy.layerClientWith`, the test decides instead, with `onPrompt`.
  */
-import { NodeHttpServer } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Layer, Ref, Schema } from "effect"
-import { ComfyClient } from "effect-comfy"
+import { Array, Effect, Layer, Schema } from "effect"
+import { type ComfyClient } from "effect-comfy"
 import { FakeComfy } from "effect-comfy/testing"
 import { ApiWorkflow } from "effect-comfy/workflow"
 import { CoverFailed, Covers, layer as coversLayer } from "../src/10-test-your-code.ts"
 
 /**
- * Your service on a client connected to the fake. Read from the bottom up:
- *
- * - `NodeHttpServer.layerTest` is an HTTP server on a free port of 127.0.0.1,
- *   with an `HttpClient` pointed at it.
- * - `FakeComfy.layer` serves ComfyUI on that server, and provides the
- *   `ComfyConnection` that reaches it, plus `FakeComfy.Fake`, the handle
- *   tests use to look inside.
- * - `ComfyClient.layerFromConnection` is the client on that connection,
- *   which is what your service asks for.
- *
- * `provideMerge` keeps each layer's services visible to the tests, so a test
- * can read `FakeComfy.Fake` as well as call `Covers`.
+ * Your service, saved workflow `workflow`, on a fake ComfyUI's client.
+ * `provideMerge` keeps the fake's services visible to the tests, so a test
+ * can read `FakeComfy.Fake`, the handle tests use to look inside, as well as
+ * call `Covers`.
  */
-const Env = coversLayer({ workflow: "txt2img.json" }).pipe(
-  Layer.provideMerge(ComfyClient.layerFromConnection),
-  Layer.provideMerge(FakeComfy.layer),
-  Layer.provideMerge(NodeHttpServer.layerTest)
-)
+const coversOn = (
+  workflow: string,
+  fake: Layer.Layer<FakeComfy.Fake | ComfyClient.ComfyClient>
+): Layer.Layer<Covers | FakeComfy.Fake | ComfyClient.ComfyClient> =>
+  coversLayer({ workflow }).pipe(Layer.provideMerge(fake))
 
-// The workflows the service queued with `POST /prompt`, oldest first, each
-// node read as an `ApiNode` so a test can look at its inputs.
-const PromptBody = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWorkflow.ApiNode) })
+// The workflows the service queued, oldest first, each node read as an
+// `ApiNode` so a test can look at its inputs.
+const Nodes = Schema.Record(Schema.String, ApiWorkflow.ApiNode)
 const queued = Effect.gen(function* () {
   const fake = yield* FakeComfy.Fake
-  const posts = Array.filter(yield* Ref.get(fake.posts), (post) => post.path === "/prompt")
-  return yield* Effect.forEach(posts, (post) =>
-    Effect.map(Schema.decodeUnknownEffect(PromptBody)(post.body), (body) => body.prompt)
+  return yield* Effect.forEach(yield* fake.submittedWorkflows, (workflow) =>
+    Schema.decodeUnknownEffect(Nodes)(workflow)
   )
 })
 
 // `buildPerTest` starts a fresh fake for each test, so no test sees
 // another's prompts.
-layer(Env, { buildPerTest: true })("10-test-your-code", (it) => {
+layer(coversOn("txt2img.json", FakeComfy.layerClient), { buildPerTest: true })("10-test-your-code", (it) => {
   it.effect("returns the image ComfyUI made", () =>
     Effect.gen(function* () {
       const covers = yield* Covers
@@ -86,22 +78,41 @@ layer(Env, { buildPerTest: true })("10-test-your-code", (it) => {
 
 // A layer built per test can be given other options: here, a workflow the
 // fake does not have, to check what your app is told when that happens.
-layer(
-  coversLayer({ workflow: "missing.json" }).pipe(
-    Layer.provideMerge(ComfyClient.layerFromConnection),
-    Layer.provideMerge(FakeComfy.layer),
-    Layer.provideMerge(NodeHttpServer.layerTest)
-  ),
-  { buildPerTest: true }
-)("10-test-your-code, without the workflow", (it) => {
-  it.effect("fails with its own error, saying why", () =>
+layer(coversOn("missing.json", FakeComfy.layerClient), { buildPerTest: true })(
+  "10-test-your-code, without the workflow",
+  (it) => {
+    it.effect("fails with its own error, saying why", () =>
+      Effect.gen(function* () {
+        const covers = yield* Covers
+        const error = yield* Effect.flip(covers.make("Night Drive"))
+        assert.instanceOf(error, CoverFailed)
+        assert.strictEqual(error.reason, 'ComfyUI has no saved workflow "missing.json"')
+        // Nothing was queued.
+        assert.deepStrictEqual(yield* queued, [])
+      })
+    )
+  }
+)
+
+// `onPrompt` decides what each prompt does: here, the sampler, node 3, runs
+// out of memory, as on a GPU too small for the workflow.
+const OutOfMemory = FakeComfy.layerClientWith({
+  onPrompt: () =>
+    Effect.succeed(
+      FakeComfy.Outcome.cases.Fail.make({
+        nodeId: "3",
+        exceptionType: "torch.OutOfMemoryError",
+        message: "CUDA out of memory"
+      })
+    )
+})
+
+layer(coversOn("txt2img.json", OutOfMemory), { buildPerTest: true })("10-test-your-code, out of memory", (it) => {
+  it.effect("says which node failed, and why", () =>
     Effect.gen(function* () {
       const covers = yield* Covers
       const error = yield* Effect.flip(covers.make("Night Drive"))
-      assert.instanceOf(error, CoverFailed)
-      assert.strictEqual(error.reason, 'ComfyUI has no saved workflow "missing.json"')
-      // Nothing was queued.
-      assert.deepStrictEqual(yield* queued, [])
+      assert.strictEqual(error.reason, "node 3 failed: CUDA out of memory")
     })
   )
 })

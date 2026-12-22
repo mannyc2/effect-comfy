@@ -14,11 +14,29 @@
  * fetches the latest bytes from the host's `/previews/{promptId}` route using
  * `previewCount` to bust browser caches.
  *
+ * `reduce` stays pure: what it knows besides the event comes as options. When
+ * each event arrived (`at`) gives `startedAt`, `elapsedMs` and
+ * `stepsPerSecond`; `fold` reads it from Effect's `Clock`. The workflow the
+ * prompt runs gives `currentNodeClass`, `currentNodeTitle` and
+ * `overallProgress`. Without them those fields stay out, as they do in a
+ * snapshot an older version wrote.
+ *
+ * `overallProgress` is the share of the prompt's work done, from 0 to 1. Each
+ * node of the workflow counts once, and a node that reports steps counts as
+ * many as its steps; cached nodes count as done. ComfyUI says how many steps
+ * a node takes only once the node starts, so when a node first reports them
+ * the share already done is kept and what is left of the bar is shared among
+ * the work left: the bar never moves back, and from then on it moves with the
+ * steps. A node that leads to no output never runs, so the bar reaches 1 when
+ * the prompt succeeds.
+ *
  * @since 0.0.2
  */
-import { Array, Effect, Match, Ref, Schema, Stream, Struct } from "effect"
+import { Array, Clock, Effect, Match, Option, Record, Ref, Schema, Stream, Struct } from "effect"
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
-import { HistoryEntry, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
+import { HistoryEntry, NodeErrors, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
+import { nodeOf } from "./internal/workflowNode.ts"
+import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 
 /**
  * The lifecycle phase of a tracked prompt.
@@ -35,7 +53,10 @@ export const Status = Schema.Literals(["idle", "queued", "running", "succeeded",
 export type Status = typeof Status.Type
 
 /**
- * Step progress reported by the currently executing node.
+ * Step progress reported by the currently executing node. A fold that knows
+ * when each event arrived also keeps the bar's first reading, `firstValue` at
+ * `firstAt` (milliseconds since the epoch), which the step rate is counted
+ * from.
  *
  * @since 0.0.2
  * @category models
@@ -43,7 +64,9 @@ export type Status = typeof Status.Type
 export const Progress = Schema.Struct({
   node: Schema.NullOr(Schema.String),
   value: Schema.Finite,
-  max: Schema.Finite
+  max: Schema.Finite,
+  firstValue: Schema.optional(Schema.Finite),
+  firstAt: Schema.optional(Schema.Finite)
 })
 
 /**
@@ -55,6 +78,21 @@ export type Progress = typeof Progress.Type
 /**
  * A snapshot of a prompt's state as it moves from queued to finished.
  *
+ * Besides what the events say:
+ *
+ * - `finishedNodes`: the nodes that ran to the end, in the order they did
+ *   (the cached ones are `cachedNodes`).
+ * - `currentNodeClass`, `currentNodeTitle`: the running node's class and
+ *   title, from the workflow.
+ * - `overallProgress`: the share of the prompt's work done, from 0 to 1, from
+ *   the workflow (the module doc says how it is weighed).
+ * - `startedAt`: when the prompt was first seen running, in milliseconds
+ *   since the epoch.
+ * - `elapsedMs`: from `startedAt` to the latest event, or to the end.
+ * - `stepsPerSecond`: the running node's steps per second, counted from the
+ *   first step it reported, so the time before it (a sampler loading its
+ *   model) does not count. It needs two readings at different times.
+ *
  * @since 0.0.2
  * @category models
  */
@@ -62,10 +100,17 @@ export const PromptState = Schema.Struct({
   status: Status,
   promptId: Schema.optional(PromptId),
   queueNumber: Schema.optional(Schema.Finite),
-  nodeErrors: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  nodeErrors: Schema.optional(NodeErrors),
   cachedNodes: Schema.Array(Schema.String),
+  finishedNodes: Schema.optional(Schema.Array(Schema.String)),
   currentNode: Schema.optional(Schema.String),
+  currentNodeClass: Schema.optional(Schema.String),
+  currentNodeTitle: Schema.optional(Schema.String),
   progress: Schema.optional(Progress),
+  stepsPerSecond: Schema.optional(Schema.Finite),
+  overallProgress: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  startedAt: Schema.optional(Schema.Finite),
+  elapsedMs: Schema.optional(Schema.Finite),
   nodes: Schema.Record(Schema.String, NodeProgress),
   previewCount: Schema.Int,
   outputs: Outputs,
@@ -78,6 +123,27 @@ export const PromptState = Schema.Struct({
  * @category models
  */
 export type PromptState = typeof PromptState.Type
+
+/**
+ * What `reduce` and `fail` know besides the event. Each one left out leaves
+ * out the fields it gives.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface ReduceOptions {
+  /**
+   * When the event arrived, in milliseconds since the epoch, as
+   * `Clock.currentTimeMillis` reads it: gives `startedAt`, `elapsedMs` and
+   * `stepsPerSecond`.
+   */
+  readonly at?: number | undefined
+  /**
+   * The workflow the prompt runs, in the API format: gives
+   * `currentNodeClass`, `currentNodeTitle` and `overallProgress`.
+   */
+  readonly workflow?: ApiWorkflow | undefined
+}
 
 /**
  * The snapshot before any event has arrived.
@@ -94,8 +160,13 @@ export const initial: PromptState = {
 }
 
 // Removes transient execution fields when moving to a new node or terminal state.
-const withoutProgress = (state: PromptState): PromptState => Struct.omit(state, ["progress"])
-const withoutRunning = (state: PromptState): PromptState => Struct.omit(state, ["currentNode", "progress"])
+const withoutProgress = (state: PromptState): PromptState => Struct.omit(state, ["progress", "stepsPerSecond"])
+const withoutRunning = (state: PromptState): PromptState =>
+  Struct.omit(state, ["currentNode", "currentNodeClass", "currentNodeTitle", "progress", "stepsPerSecond"])
+
+// `finishedNodes` with `nodes` added, each once; nothing when none is new.
+const finishing = (state: PromptState, nodes: ReadonlyArray<string>): Partial<PromptState> =>
+  Array.isReadonlyArrayNonEmpty(nodes) ? { finishedNodes: Array.union(state.finishedNodes ?? [], nodes) } : {}
 
 const toNodeFailure = ({
   exceptionType,
@@ -114,8 +185,183 @@ const toNodeFailure = ({
   message
 })
 
+// What the event itself says.
+const apply = (state: PromptState, event: RunEvent): PromptState =>
+  RunEvent.match(event, {
+    Queued: ({ nodeErrors, number, promptId }): PromptState => ({
+      ...state,
+      status: "queued",
+      promptId,
+      queueNumber: number,
+      ...(nodeErrors === undefined ? {} : { nodeErrors })
+    }),
+    Started: ({ promptId }): PromptState => ({
+      ...state,
+      status: "running",
+      promptId
+    }),
+    // ComfyUI sends it once the prompt has started, which a watch that began
+    // later did not see.
+    Cached: ({ nodes, promptId }): PromptState => ({
+      ...state,
+      status: "running",
+      promptId,
+      cachedNodes: Array.dedupe([...state.cachedNodes, ...nodes])
+    }),
+    // ComfyUI runs one node at a time: the one before has finished.
+    Executing: ({ node, promptId }): PromptState => ({
+      ...withoutProgress(state),
+      status: "running",
+      promptId,
+      currentNode: node,
+      ...finishing(state, state.currentNode === undefined || state.currentNode === node ? [] : [state.currentNode])
+    }),
+    // A watch that began while the node ran saw no `Executing` for it.
+    Progress: ({ max, node, promptId, value }): PromptState => ({
+      ...Struct.omit(state, ["stepsPerSecond"]),
+      status: "running",
+      promptId,
+      ...(state.currentNode === undefined && node !== null ? { currentNode: node } : {}),
+      progress: { node, value, max }
+    }),
+    // ComfyUI reports a cached node finished too.
+    ProgressState: ({ nodes, promptId }): PromptState => ({
+      ...state,
+      status: "running",
+      promptId,
+      nodes: { ...state.nodes, ...nodes },
+      ...finishing(
+        state,
+        Array.filter(
+          Record.keys(Record.filter(nodes, (node) => node.state === "finished")),
+          (id) => !Array.contains(state.cachedNodes, id)
+        )
+      )
+    }),
+    Preview: ({ promptId }): PromptState => ({
+      ...state,
+      status: "running",
+      promptId,
+      previewCount: state.previewCount + 1
+    }),
+    Executed: ({ node, output, promptId }): PromptState => ({
+      ...state,
+      status: "running",
+      promptId,
+      outputs: { ...state.outputs, [node]: output }
+    }),
+    Succeeded: ({ outputs, promptId }): PromptState => ({
+      ...withoutRunning(state),
+      status: "succeeded",
+      promptId,
+      outputs,
+      ...finishing(state, state.currentNode === undefined ? [] : [state.currentNode])
+    })
+  })
+
+// The running node's class and title, read again only when the node changes.
+const named = (before: PromptState, after: PromptState, workflow: ApiWorkflow | undefined): PromptState => {
+  const current = after.currentNode
+  if (current === undefined || (current === before.currentNode && after.currentNodeClass !== undefined)) {
+    return after
+  }
+  const unnamed = Struct.omit(after, ["currentNodeClass", "currentNodeTitle"])
+  return Option.match(workflow === undefined ? Option.none() : nodeOf(workflow, current), {
+    onNone: () => unnamed,
+    onSome: ({ _meta: meta, class_type: classType }): PromptState => ({
+      ...unnamed,
+      currentNodeClass: classType,
+      ...(meta?.title === undefined ? {} : { currentNodeTitle: meta.title })
+    })
+  })
+}
+
+// The bar of the running node, when it has one that counts.
+const barOf = (state: PromptState): Progress | undefined => {
+  const { currentNode, progress } = state
+  return progress !== undefined && progress.max > 0 && (progress.node === null || progress.node === currentNode)
+    ? progress
+    : undefined
+}
+
+// The work left in a state, in weights: one for each node of the workflow
+// that is not done, and a running node's steps left once it reports a bar.
+// `bar` is the running node's bar as the weights are measured, so that a
+// state before an event can be measured with what the event says.
+const workLeft = (state: PromptState, workflow: ApiWorkflow, bar: Progress | undefined): number => {
+  const done = Array.filter(Array.union(state.cachedNodes, state.finishedNodes ?? []), (id) => Record.has(workflow, id))
+  const current = state.currentNode
+  const running = current !== undefined && Record.has(workflow, current) && !Array.contains(done, current)
+  const pending = Math.max(0, Record.size(workflow) - done.length - (running ? 1 : 0))
+  if (!running) {
+    return pending
+  }
+  return pending + (bar === undefined ? 1 : Math.max(0, bar.max - bar.value))
+}
+
+// A bar that is not the one before: another node's, another length, or one
+// that started again. One that names no node is the running node's, as the one
+// before is.
+const isNewBar = (before: Progress | undefined, after: Progress): boolean =>
+  before === undefined ||
+  (before.node !== null && after.node !== null && before.node !== after.node) ||
+  before.max !== after.max ||
+  after.value < before.value
+
+// Each step takes its share of what was left of the bar, measured with what
+// the step tells: the work left before a bar's first reading counts that bar
+// whole, so that the reading moves the bar by its steps alone. When the bar
+// goes away while its node runs on, the work left before counts without it
+// too: the node's steps left are not done.
+const weighed = (before: PromptState, after: PromptState, workflow: ApiWorkflow): PromptState => {
+  if (after.status === "succeeded") {
+    return { ...after, overallProgress: 1 }
+  }
+  const share = before.overallProgress ?? 0
+  const bar = barOf(after)
+  // The first node seen was running before too, in a watch that began late.
+  const running = before.currentNode === undefined ? { ...before, currentNode: after.currentNode } : before
+  const barBefore = barOf(running)
+  const sameNode = running.currentNode === after.currentNode
+  const measured =
+    !sameNode || (bar !== undefined && !isNewBar(barBefore, bar))
+      ? barBefore
+      : bar === undefined
+        ? undefined
+        : { ...bar, value: 0 }
+  const leftBefore = workLeft(running, workflow, measured)
+  const leftAfter = workLeft(after, workflow, bar)
+  const doneNow = leftBefore - leftAfter
+  const overallProgress =
+    doneNow > 0 && leftBefore > 0 ? Math.min(1, share + ((1 - share) * doneNow) / leftBefore) : share
+  return { ...after, overallProgress }
+}
+
+const timed = (before: PromptState, after: PromptState, event: RunEvent, at: number): PromptState => {
+  const startedAt = after.startedAt ?? (after.status === "running" ? at : undefined)
+  const clock = startedAt === undefined ? {} : { startedAt, elapsedMs: Math.max(0, at - startedAt) }
+  const progress = after.progress
+  if (!RunEvent.guards.Progress(event) || progress === undefined) {
+    return { ...after, ...clock }
+  }
+  const earlier = before.progress
+  const first =
+    earlier !== undefined && !isNewBar(earlier, progress) && earlier.firstAt !== undefined
+      ? { firstValue: earlier.firstValue ?? earlier.value, firstAt: earlier.firstAt }
+      : { firstValue: progress.value, firstAt: at }
+  const steps = progress.value - first.firstValue
+  const seconds = (at - first.firstAt) / 1000
+  return {
+    ...after,
+    ...clock,
+    progress: { ...progress, ...first },
+    ...(steps > 0 && seconds > 0 ? { stepsPerSecond: steps / seconds } : {})
+  }
+}
+
 /**
- * Folds one `RunEvent` into a `PromptState` snapshot.
+ * Folds one `RunEvent` into a `PromptState` snapshot. `options` give what the
+ * event does not: when it arrived and the workflow the prompt runs.
  *
  * **Example** (Tracking progress across a prompt's events)
  *
@@ -137,68 +383,49 @@ const toNodeFailure = ({
  * final.outputs // => { "9": { text: ["done"] } }
  * ```
  *
+ * **Example** (Naming the running node, timing it, and weighing the whole prompt)
+ *
+ * ```ts import.meta.vitest
+ * import { Array } from "effect"
+ * import { ComfySchema, PromptState } from "effect-comfy"
+ *
+ * const promptId = ComfySchema.PromptId.make("p1")
+ * const workflow = {
+ *   "4": { class_type: "CheckpointLoaderSimple", inputs: {} },
+ *   "3": { class_type: "KSampler", inputs: {}, _meta: { title: "Sampler" } }
+ * }
+ * const events: ReadonlyArray<readonly [at: number, event: ComfySchema.RunEvent]> = [
+ *   [0, ComfySchema.RunEvent.cases.Started.make({ promptId })],
+ *   [0, ComfySchema.RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })],
+ *   [100, ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" })],
+ *   [2000, ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
+ *   [3000, ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })]
+ * ]
+ *
+ * const state = Array.reduce(events, PromptState.initial, (state, [at, event]) =>
+ *   PromptState.reduce(state, event, { at, workflow })
+ * )
+ * state.currentNodeTitle // => "Sampler"
+ * state.elapsedMs // => 3000
+ * state.stepsPerSecond // => 2
+ * // The cached loader is half the nodes; the sampler's 4 steps share the other half.
+ * state.overallProgress // => 0.875
+ * ```
+ *
  * @since 0.0.2
  * @category reducers
  */
-export const reduce = (state: PromptState, event: RunEvent): PromptState =>
-  RunEvent.match(event, {
-    Queued: ({ nodeErrors, number, promptId }): PromptState => ({
-      ...state,
-      status: "queued",
-      promptId,
-      queueNumber: number,
-      ...(nodeErrors === undefined ? {} : { nodeErrors })
-    }),
-    Started: ({ promptId }): PromptState => ({
-      ...state,
-      status: "running",
-      promptId
-    }),
-    Cached: ({ nodes, promptId }): PromptState => ({
-      ...state,
-      promptId,
-      cachedNodes: Array.dedupe([...state.cachedNodes, ...nodes])
-    }),
-    Executing: ({ node, promptId }): PromptState => ({
-      ...withoutProgress(state),
-      status: "running",
-      promptId,
-      currentNode: node
-    }),
-    Progress: ({ max, node, promptId, value }): PromptState => ({
-      ...state,
-      status: "running",
-      promptId,
-      progress: { node, value, max }
-    }),
-    ProgressState: ({ nodes, promptId }): PromptState => ({
-      ...state,
-      status: "running",
-      promptId,
-      nodes: { ...state.nodes, ...nodes }
-    }),
-    Preview: ({ promptId }): PromptState => ({
-      ...state,
-      status: "running",
-      promptId,
-      previewCount: state.previewCount + 1
-    }),
-    Executed: ({ node, output, promptId }): PromptState => ({
-      ...state,
-      status: "running",
-      promptId,
-      outputs: { ...state.outputs, [node]: output }
-    }),
-    Succeeded: ({ outputs, promptId }): PromptState => ({
-      ...withoutRunning(state),
-      status: "succeeded",
-      promptId,
-      outputs
-    })
-  })
+export const reduce = (state: PromptState, event: RunEvent, options?: ReduceOptions): PromptState => {
+  const workflow = options?.workflow
+  const at = options?.at
+  const after = named(state, apply(state, event), workflow)
+  const weighedAfter = workflow === undefined ? after : weighed(state, after, workflow)
+  return at === undefined ? weighedAfter : timed(state, weighedAfter, event, at)
+}
 
 /**
  * Records a terminal `RunFailed` or `RunInterrupted` error on a `PromptState`.
+ * Given when the error arrived (`at`), it ends `elapsedMs` there.
  *
  * **Example** (Recording a failed run)
  *
@@ -218,21 +445,31 @@ export const reduce = (state: PromptState, event: RunEvent): PromptState =>
  * @since 0.0.2
  * @category reducers
  */
-export const fail = (state: PromptState, error: RunFailed | RunInterrupted): PromptState =>
-  Match.valueTags(error, {
+export const fail = (
+  state: PromptState,
+  error: RunFailed | RunInterrupted,
+  options?: Pick<ReduceOptions, "at">
+): PromptState => {
+  const at = options?.at
+  const stopped =
+    at === undefined || state.startedAt === undefined
+      ? state
+      : { ...state, elapsedMs: Math.max(0, at - state.startedAt) }
+  return Match.valueTags(error, {
     RunFailed: (failed): PromptState => ({
-      ...withoutRunning(state),
+      ...withoutRunning(stopped),
       status: "failed",
       promptId: failed.promptId,
       failure: toNodeFailure(failed)
     }),
     RunInterrupted: (interrupted): PromptState => ({
-      ...withoutRunning(state),
+      ...withoutRunning(stopped),
       status: "interrupted",
       promptId: interrupted.promptId,
       ...(interrupted.nodeId === undefined ? {} : { interruptedAt: interrupted.nodeId })
     })
   })
+}
 
 /**
  * Builds a terminal `PromptState` from a `HistoryEntry`.
@@ -289,7 +526,9 @@ const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted
  * with `initial`, emitting the updated snapshot after each event, and folding
  * terminal `RunFailed` or `RunInterrupted` stream errors into a final
  * snapshot. Other errors (such as `ComfyRequestError` or `PromptNotFound`)
- * remain in the stream's error channel.
+ * remain in the stream's error channel. Each event is timed by Effect's
+ * `Clock` as it arrives; give the `workflow` the prompt runs to name its
+ * nodes and weigh its progress.
  *
  * **Example** (Folding a `RunEvent` stream into snapshots)
  *
@@ -313,22 +552,28 @@ const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted
  * @category streams
  */
 export const fold = <E, R>(
-  events: Stream.Stream<RunEvent, E | RunFailed | RunInterrupted, R>
-): Stream.Stream<PromptState, Exclude<E, RunFailed | RunInterrupted>, R> =>
-  Stream.unwrap(
+  events: Stream.Stream<RunEvent, E | RunFailed | RunInterrupted, R>,
+  options?: { readonly workflow?: ApiWorkflow | undefined }
+): Stream.Stream<PromptState, Exclude<E, RunFailed | RunInterrupted>, R> => {
+  const workflow = options?.workflow
+  return Stream.unwrap(
     Effect.map(Ref.make(initial), (latest) =>
       Stream.catchIf(
         Stream.tap(
-          Stream.scan(
+          Stream.scanEffect(
             events,
             () => initial,
-            (state, event) => reduce(state, event)
+            (state, event) => Effect.map(Clock.currentTimeMillis, (at) => reduce(state, event, { at, workflow }))
           ),
           (state) => Ref.set(latest, state)
         ),
         (error): error is RunFailed | RunInterrupted => isTerminalRunError(error),
-        (error) => Stream.fromEffect(Effect.map(Ref.get(latest), (state) => fail(state, error))),
+        (error) =>
+          Stream.fromEffect(
+            Effect.zipWith(Ref.get(latest), Clock.currentTimeMillis, (state, at) => fail(state, error, { at }))
+          ),
         (other) => Stream.fail(other)
       )
     )
   )
+}

@@ -59,6 +59,79 @@ const saveImages = Effect.gen(function* () {
 
 `ComfySchema.randomPromptId` makes a prompt id to pass to `Run` or `QueuePrompt` before queueing.
 
+A video is too large to hold whole. `GetImageStream` gives a file as it arrives, in chunks of at
+most 64 KiB, through a host or pool too; stopping the stream closes the request to ComfyUI.
+`UploadStream.direct` uploads a stream straight to ComfyUI over a `ComfyConnection`, holding a
+chunk at a time (in Node, Bun or Deno; a browser cannot stream a request to ComfyUI). Effect RPC
+sends a call as one message, so an upload through a host or pool is held whole:
+`UploadStream.buffered` collects a stream up to the `maxBytes` you give and sends it with
+`UploadImage`.
+
+```ts
+const saveVideo = (video: ComfySchema.ImageRef) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    const fs = yield* FileSystem.FileSystem
+    yield* comfy("GetImageStream", video).pipe(Stream.run(fs.sink("clip.mp4")))
+  })
+
+const uploadVideo = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  return yield* UploadStream.direct({ image: fs.stream("clip.mp4"), filename: "clip.mp4" })
+})
+```
+
+`ImageInfo` reads an image's format, width and height from its header, without decoding it: PNG,
+JPEG, WebP and GIF. The size is the one ComfyUI's `LoadImage` gives, turned upright as the
+image's EXIF orientation says. `ImageInfo.fromStream` reads a stream only as far as the header and
+then stops it, which closes a download's request:
+
+```ts
+const sizeOf = (image: ComfySchema.ImageRef) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    // { format: "png", width: 1024, height: 768, orientation: 1 }
+    return yield* ImageInfo.fromStream(comfy("GetImageStream", image))
+  })
+```
+
+`ListModels` lists the files of a model folder, and `GetModelMetadata` reads what a `.safetensors`
+file says of itself in its header (its base model, training tags, trigger words). When ComfyUI has
+none to give, it fails with `ModelMetadataNotFound`, whose `missing` says what is not there: the
+folder, the file, or its metadata.
+
+`GetFeatures` reads the server's feature flags (its upload limit, whether it sends preview
+metadata), every flag a custom node adds included. `GetNodeReplacements` lists, for each node class
+ComfyUI has replaced, the class it loads in its place and how the old node's widgets, inputs and
+outputs map onto it; a ComfyUI too old to have the list gives `{}`. `SubscribeLogs` follows the
+server's console log as ComfyUI writes it, from the lines it still holds when `backlog` is true, and
+unsubscribes when the stream ends:
+
+```ts
+comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Console.log(entry.time, entry.text)))
+```
+
+`PromptState.fold` turns a run's events into snapshots for a progress display: the status, the
+running node, `elapsedMs` and the running node's `stepsPerSecond`. Given the workflow, a snapshot
+also names the running node's class and title and has `overallProgress`, from 0 to 1, in which a
+node counts once, or by its steps once it reports them, and cached nodes count as done.
+`PromptState.reduce` takes one event at a time, with the time it arrived.
+
+```ts
+const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
+  Stream.runForEach((state) => Console.log(state.currentNodeTitle, state.overallProgress))
+)
+```
+
+Every procedure runs in a span named after it, which carries ids, counts and sizes as `comfy.*`
+attributes but never a workflow's values, a prompt's text or the name of a file. `ComfyTrace.run`
+adds spans for one run: `comfy.run`, `comfy.queue_wait` and one per node, with its steps, duration
+and step rate. Provide a `Tracer`, such as an Otlp layer from `effect/observability`, to export them:
+
+```ts
+const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
+```
+
 Every procedure fails with `ComfyRequestError` when ComfyUI cannot be reached or answers badly.
 Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), and no message
 names ComfyUI's address. Recover from one with `Effect.catchReason`:
@@ -68,6 +141,40 @@ comfy("GetSystemStats", undefined).pipe(
   Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () => Effect.succeed(undefined))
 )
 ```
+
+A workflow ComfyUI refuses fails with `PromptValidationError`, whose `nodeErrors` hold each node's
+issues as ComfyUI reported them (`type`, `message`, `details`, `extraInfo`), read without failing
+on a custom node's odd entry. `ComfyError` reads the common cases from it: `formatValidationError`
+writes a line per rejected input, `missingInputFiles` lists the files a loader node could not find
+(upload them and run again), `missingNodeClasses` the node classes ComfyUI does not have, and
+`invalidChoices` the inputs set to a value their list does not offer. `isOutOfMemory` tells a
+`RunFailed` that ran out of GPU memory from other failures.
+
+```ts
+comfy("Run", { workflow }).pipe(
+  Effect.tapErrorTag("PromptValidationError", (error) => Console.error(ComfyError.formatValidationError(error)))
+)
+```
+
+`ComfyUploads` names an upload by the SHA-256 of its bytes and sends it once, so an app that edits
+the same photo again and again, or an eval over a dataset, uploads each file one time. Its
+`retryStale` runs an effect once more when ComfyUI refused it for a file `upload` sent that ComfyUI
+no longer has (a restart, a cleaned input folder), so upload inside the effect:
+
+```ts
+const edit = Effect.gen(function* () {
+  const uploads = yield* ComfyUploads.ComfyUploads
+  const ref = yield* uploads.upload(photo)
+  const workflow = { ...img2img, "1": { class_type: "LoadImage", inputs: { image: ComfySchema.filePath(ref) } } }
+  return yield* ComfySchema.outputsOf(comfy("Run", { workflow }))
+})
+
+Effect.flatMap(ComfyUploads.ComfyUploads, (uploads) => uploads.retryStale(edit))
+```
+
+Provide `ComfyUploads.layer` over any client, a pool's included. Over a client built with
+`ComfyClient.layerFromConnection`, with the `ComfyConnection` provided too, it also forgets its
+uploads each time ComfyUI's socket connects again.
 
 `RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
@@ -83,11 +190,16 @@ comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in th
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
 inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
 never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)
-converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s.
+converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s,
+and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow built with
+`Graph.build` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
 
 `Graph.build` writes a new workflow in TypeScript, from node classes that `comfy codegen` generates
-from your server. The compiler checks every link and fixed choice; the server checks the rest when
-the workflow runs.
+from your server: all of them, or just those you name or your workflows use
+(`--classes`, `--from-workflows`), asked for one at a time. The compiler checks every link and
+fixed choice; `Graph.validate` and `ComfyPreflight` (below) check the rest before the workflow is
+queued. A build script can write the module itself with `NodeCodegen.fetchClasses` and
+`NodeCodegen.sync`, and fail in CI with `NodeCodegen.check` when the server's classes changed.
 
 ```ts
 import { Graph } from "effect-comfy/graph"
@@ -104,6 +216,52 @@ const workflow = Graph.build((graph) => {
 
 comfy("Run", { workflow })
 ```
+
+`Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
+out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
+one input's: for a form, command line flags or an HTTP API whose decoded values `graph.add` takes.
+
+`comfy to-ts workflow.json` goes the other way: it writes a workflow made in the editor (either
+format, or a PNG ComfyUI saved) as such a module, one `graph.add` per node, which builds the same
+workflow (`GraphCodegen.generate` in your own code).
+
+`ApiWorkflow` (from `effect-comfy/workflow`) reads and changes a workflow in the API format, one
+built or one decoded with `ApiWorkflow.Nodes`, without changing the one it is given. `findNodes`
+and `findSingle` find nodes by class, title or a function; `followLink` follows a link to the node
+it reads from; `prune` keeps only some nodes and what they read from; `patch` sets inputs and
+titles, writing a list as `Graph.build` does; and `diff` says what changed between two workflows,
+pairing their nodes by what they are, so a renumbered workflow is unchanged. Those that can fail
+give a `Result` (`Effect.fromResult` makes it an effect):
+
+````ts
+import { Result } from "effect"
+import { ApiWorkflow } from "effect-comfy/workflow"
+
+declare const workflow: ApiWorkflow.Nodes
+
+// Fails with SingleNodeNotFound when the workflow has no sampler, or several.
+const reseeded = Result.gen(function* () {
+  const [id] = yield* ApiWorkflow.findSingle(workflow, { classType: "KSampler" })
+  return yield* ApiWorkflow.patch(workflow, { [id]: { inputs: { seed: 5 } } })
+})
+
+Result.map(reseeded, (after) => ApiWorkflow.diff(workflow, after).changed) // the sampler, with its seed before and after
+
+Any API workflow, built or exported from the editor, can be checked before it costs a prompt.
+`Graph.validate(workflow, Nodes)` checks it against the generated classes with no server: classes,
+required inputs, kinds, ranges, fixed choices, link types, loops and ComfyUI's dynamic inputs.
+`ComfyPreflight.check` runs the same check against the server's own definitions, asking only for
+the classes the workflow uses, and also finds the classes, model files and input images the server
+lacks, each with the nearest it has. Both report every problem at once:
+
+```ts
+import { ComfyPreflight } from "effect-comfy"
+
+Graph.validate(workflow, Nodes) // [] when the classes take it
+
+yield * ComfyPreflight.checkOrFail(workflow) // or fails with PreflightFailed, holding every problem
+yield * comfy("QueuePrompt", { workflow })
+````
 
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
@@ -128,20 +286,104 @@ share one connection with a `ComfyHost` in the same process.
 To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
 `Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
 `ComfyConnection.ConnectionHooks` (`onConnect`, `onDisconnect`) to the connection's layer. A remote
-client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`.
+client observes its own socket to the host with Effect's `RpcClient.ConnectionHooks`. ComfyUI's
+socket has no heartbeat, so once it has been silent for `probeAfter` (30 seconds by default) the
+connection asks ComfyUI for its queue over HTTP, and opens a new socket when ComfyUI does not answer
+or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
+not stay `Connected`. `probeAfter: false` turns this off.
+
+To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
+`Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
+its data as `ComfySchema.RunEvent` encodes it, and a last `error` event when the run fails.
+`RunSse.fromStates` sends `PromptState` snapshots instead. A comment every 15 seconds keeps a proxy
+from closing a quiet response, and a client that goes away stops the run in ComfyUI. The events carry
+no ComfyUI error body or Python traceback:
+
+```ts
+const RunRoute = HttpRouter.add(
+  "POST",
+  "/run",
+  Effect.gen(function* () {
+    const { workflow } = yield* HttpServerRequest.schemaBodyJson(Schema.Struct({ workflow: ApiWorkflow.ApiWorkflow }))
+    const comfy = yield* ComfyClient.ComfyClient
+    return yield* RunSse.fromStates(PromptState.fold(comfy("Run", { workflow })))
+  })
+)
+```
+
+A ComfyUI that starts and stops with its machine (a rented GPU, an autoscaled pod) is waited for
+with `ComfyLifecycle`: `waitUntilReady` until it answers with the node classes you name, `warmup` to
+run small workflows that load the models, and `drainWhenIdle` until nothing runs or waits in its
+queue, each bounded and failing with what it last found. `ComfyLifecycle.layer` does the three around
+the layers built on it, which start once ComfyUI is ready and stop taking work before it drains. In a
+pool, `PoolLifecycle.join` (from `effect-comfy/pool`) adds a backend once it is ready and warm, and
+`PoolLifecycle.leave` removes it once it is idle.
+
+To test code that uses the client, give it `FakeComfy.layerClient` from `effect-comfy/testing`: a
+fake ComfyUI in memory, with no server or GPU, that sends ComfyUI's messages in ComfyUI's order.
+`FakeComfy.layerClientWith` decides what each prompt does, and `FakeComfy.Fake` tells the test what
+the code queued and uploaded:
+
+```ts
+import { assert, layer } from "@effect/vitest"
+import { Effect } from "effect"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
+import { FakeComfy, Samples } from "effect-comfy/testing"
+
+const OutOfMemory = FakeComfy.layerClientWith({
+  onPrompt: () =>
+    Effect.succeed(
+      FakeComfy.Outcome.cases.Fail.make({
+        nodeId: "3",
+        exceptionType: "torch.OutOfMemoryError",
+        message: "CUDA out of memory"
+      })
+    )
+})
+
+layer(OutOfMemory)("paint", (it) => {
+  it.effect("reports a prompt that runs out of memory", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const error = yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img })))
+      assert.instanceOf(error, ComfyError.RunFailed)
+      const fake = yield* FakeComfy.Fake
+      assert.deepStrictEqual(yield* fake.submittedWorkflows, [Samples.txt2img])
+    })
+  )
+})
+```
+
+`FakeComfy.layer` and `FakeComfy.layerWith` serve the same fake on your `HttpServer`, with a
+`ComfyHost` at `/rpc`, to test over a real network.
+
+To run your app's own code without a GPU, give it `DryRun.layer({ objectInfo })`, with your
+server's node classes, or `DryRun.layerFromClient`, which reads them once from a real
+`ComfyClient` and sends it nothing else. Each prompt is checked as ComfyUI checks it and refused
+with ComfyUI's `PromptValidationError`; one that passes runs to made-up outputs, a PNG for each
+image. `DryRun.DryRun` lists every call, the workflows queued and the files uploaded.
+
+To replay a real ComfyUI's answers in tests, record them with `Cassette.layerRecordFile(path)` over
+a `ComfyClient`, then provide `Cassette.layerReplayFile(path)`: each call gets the answer recorded
+for its procedure and payload, in order, and a call with none dies with `Cassette.NoRecording`.
+Streams replay their elements at once, or at their recorded times when you provide
+`Cassette.RecordedDelays` as `true`. A cassette never holds the partner nodes' API key or token,
+nor a Python traceback, but it holds the prompts, workflows and images that went through, and the
+server's error messages and log: they are your data, so read a
+cassette before you commit it.
 
 ## Entry points
 
-| Import                  | What it holds                                                                                                   |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, ...                       |
-| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting` |
-| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`      |
-| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`   |
-| `effect-comfy/graph`    | `Graph` (the typed builder) and `NodeCodegen` (what `comfy codegen` writes)                                     |
-| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                            |
-| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                       |
-| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, and `Samples`, the data it serves                                  |
+| Import                  | What it holds                                                                                                                                                                                             |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `effect-comfy`          | The client: `ComfyClient`, `ComfyConnection`, `ComfyRpcs`, `ComfyError`, `ComfyHost`, `ComfyUploads`, `RunSse`, `ComfyLifecycle`, ...                                                                     |
+| `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                          |
+| `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
+| `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                                                                   |
+| `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
+| `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
+| `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed |
 
 `effect-comfy/workflow` and `effect-comfy/graph` need no HTTP client or socket, so they suit a
 browser bundle or a build script.
@@ -150,22 +392,29 @@ browser bundle or a build script.
 
 Each promise a caller relies on, and the tests that check it. A row without a test is a gap to close.
 
-| Promise                                                                                                                                               | Checked by                                                                                                                                                                                                                                                    |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Retrying a call with the same prompt id never queues the prompt twice, however requests fail                                                          | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyRpcs.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyRpcs.test.ts)                 |
-| A server that is down, one that refused, and one whose answer changed are different errors, and none names the server's address                       | [http.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/http.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                   |
-| A host refuses calls without its token, and its errors never repeat a wrong one                                                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                  |
-| A host never sends a defect's message to its callers                                                                                                  | [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                                                                                                                                           |
-| Through a host, a run whose caller's connection drops leaves its prompt when the caller has its id; one the caller stops cancels it                   | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
-| An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it                         | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts) |
-| A run reports the end of its prompt, and stopping it early interrupts or dequeues a prompt it queued, never one it found under its id                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                |
-| MCP tools return a declared failure as an error result (`isError`) carrying the whole error, not only its message                                     | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                             |
-| A run still ends when its socket drops while the prompt finishes, and when the socket stays down                                                      | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
-| A run fails once ComfyUI has not answered for `unreachableAfter`, though the socket stays busy, and leaves its prompt only when the caller has its id | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
-| A run whose prompt leaves the queue without reaching the history fails with `PromptNotFound`                                                          | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
-| A run with the id of a prompt ComfyUI has follows it, queueing nothing and uploading nothing again; an interrupted one is queued again                | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
-| `QueueStatus` keeps reading the queue while its socket is down, and fails once ComfyUI has not answered for `unreachableAfter`                        | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
-| A connection reports each state of its socket, and runs its hooks as it connects and drops, though a hook fails                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                       |
+| Promise                                                                                                                                               | Checked by                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Retrying a call with the same prompt id never queues the prompt twice, however requests fail                                                          | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyRpcs.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyRpcs.test.ts)                      |
+| A server that is down, one that refused, and one whose answer changed are different errors, and none names the server's address                       | [http.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/http.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                        |
+| A host refuses calls without its token, and its errors never repeat a wrong one                                                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                       |
+| A host never sends a defect's message to its callers                                                                                                  | [RpcGuards.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/RpcGuards.test.ts)                                                                                                                                                |
+| Through a host, a run whose caller's connection drops leaves its prompt when the caller has its id; one the caller stops cancels it                   | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| An editor workflow converts to the API format as ComfyUI's Export (API) does, or every problem is reported with how to fix it                         | [EditorWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/EditorWorkflow.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)      |
+| A workflow renumbered, or built with other ids, diffs as unchanged, and one value changed in it as that one change                                    | [ApiWorkflow.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/ApiWorkflow.test.ts)                                                                                                                                   |
+| An API workflow converts to the editor's format and back to itself, gallery templates included, or every problem is reported with how to fix it       | [FromApi.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/workflow/FromApi.test.ts), [RoundTrip.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/recorded/RoundTrip.test.ts)             |
+| A run reports the end of its prompt, and stopping it early interrupts or dequeues a prompt it queued, never one it found under its id                 | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts), [Properties.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/Properties.test.ts)                     |
+| A validation report is read whatever a custom node puts in it, and a host drops every Python traceback from it                                        | [prompts.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/internal/prompts.test.ts), [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                  |
+| MCP tools return a declared failure as an error result (`isError`) carrying the whole error, not only its message                                     | [RpcMcp.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/mcp/RpcMcp.test.ts)                                                                                                                                                  |
+| A run still ends when its socket drops while the prompt finishes, and when the socket stays down                                                      | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| A run fails once ComfyUI has not answered for `unreachableAfter`, though the socket stays busy, and leaves its prompt only when the caller has its id | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| A run whose prompt leaves the queue without reaching the history fails with `PromptNotFound`                                                          | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| A run with the id of a prompt ComfyUI has follows it, queueing nothing and uploading nothing again; an interrupted one is queued again                | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| `QueueStatus` keeps reading the queue while its socket is down, and fails once ComfyUI has not answered for `unreachableAfter`                        | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| A connection reports each state of its socket, and runs its hooks as it connects and drops, though a hook fails                                       | [ComfyClient.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyClient.test.ts)                                                                                                                                            |
+| `FakeComfy.layerClient` gives a client the events, outputs, errors and history it gets from `FakeComfy.layer` over TCP                                | [FakeComfy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/FakeComfy.test.ts)                                                                                                                                        |
+| A dry run refuses each prompt a recorded ComfyUI refused with the report ComfyUI gave                                                                 | [DryRun.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/DryRun.test.ts)                                                                                                                                              |
+| A replayed cassette gives back the values, errors, stream elements and bytes it recorded, and holds no API key or token                               | [Cassette.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/Cassette.test.ts)                                                                                                                                          |
+| Every prompt a recorded ComfyUI ran passes `Graph.validate` and `ComfyPreflight`, and each one it refused fails with what ComfyUI refused             | [Graph.validate.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/graph/Graph.validate.test.ts), [ComfyPreflight.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyPreflight.test.ts) |
 
 ## Examples
 

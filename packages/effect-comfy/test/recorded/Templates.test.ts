@@ -17,7 +17,7 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Equal, Layer, Option, Order, Predicate, Random, Record, Result, Schema, String } from "effect"
 import { EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
-import * as ApiGraph from "../../src/workflow/internal/apiGraph.ts"
+import * as ApiGraph from "../../src/internal/apiGraph.ts"
 import * as Recording from "./Recording.ts"
 
 // Each `Class.input` once, sorted.
@@ -249,47 +249,46 @@ const offerSlot = (
       }
     }
   }
-  if (!NodeSpec.InputSpec.guards.Dynamic(spec)) {
-    return slot
-  }
-  return {
-    ...slot,
-    spec: {
-      ...spec,
-      options:
-        spec.options === undefined
-          ? undefined
-          : Array.map(spec.options, (option) => ({
-              ...option,
-              required: offerFields(
-                option.required,
-                (input) => stripCombo(slot.name, input),
-                (named) => lackedFor(named)
-              ),
-              optional: offerFields(
-                option.optional,
-                (input) => stripCombo(slot.name, input),
-                (named) => lackedFor(named)
-              )
-            })),
-      group:
-        spec.group === undefined
-          ? undefined
-          : {
-              ...spec.group,
-              required: offerFields(
-                spec.group.required,
-                (input) => stripGroup(slot.name, input),
-                (named) => lackedFor(named)
-              ),
-              optional: offerFields(
-                spec.group.optional,
-                (input) => stripGroup(slot.name, input),
-                (named) => lackedFor(named)
-              )
-            }
+  if (NodeSpec.InputSpec.guards.DynamicCombo(spec)) {
+    return {
+      ...slot,
+      spec: {
+        ...spec,
+        options: Array.map(spec.options, (option) => ({
+          ...option,
+          required: offerFields(
+            option.required,
+            (input) => stripCombo(slot.name, input),
+            (named) => lackedFor(named)
+          ),
+          optional: offerFields(
+            option.optional,
+            (input) => stripCombo(slot.name, input),
+            (named) => lackedFor(named)
+          )
+        }))
+      }
     }
   }
+  if (NodeSpec.InputSpec.guards.DynamicGroup(spec)) {
+    return {
+      ...slot,
+      spec: {
+        ...spec,
+        required: offerFields(
+          spec.required,
+          (input) => stripGroup(slot.name, input),
+          (named) => lackedFor(named)
+        ),
+        optional: offerFields(
+          spec.optional,
+          (input) => stripGroup(slot.name, input),
+          (named) => lackedFor(named)
+        )
+      }
+    }
+  }
+  return slot
 }
 
 // The node classes `workflow` uses, each combo also offering what the
@@ -326,7 +325,7 @@ const offering = (
 
 const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string, unknown>>): unknown => {
   const explicit = Option.getOrUndefined(Record.get(inputs, slot.name))
-  if (!NodeSpec.InputSpec.guards.Dynamic(slot.spec) || slot.spec.group === undefined) {
+  if (!NodeSpec.InputSpec.guards.DynamicGroup(slot.spec)) {
     return explicit
   }
   const indices = Array.filterMap(Record.keys(inputs), (key) =>
@@ -342,7 +341,7 @@ const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string
   if (!Array.isReadonlyArrayNonEmpty(indices)) {
     return explicit
   }
-  const fromRows = Math.max(slot.spec.group.min, Array.max(indices, Order.Number) + 1)
+  const fromRows = Math.max(slot.spec.min, Array.max(indices, Order.Number) + 1)
   return Predicate.isNumber(explicit) && Number.isFinite(explicit) ? Math.max(fromRows, Math.trunc(explicit)) : fromRows
 }
 
@@ -369,7 +368,7 @@ const unsettable = (
     return Array.filterMap(Record.toEntries(apiNode.inputs), ([input, value]) => {
       const choosing = Array.some(
         slots,
-        (slot) => slot.name === input && NodeSpec.InputSpec.guards.Dynamic(slot.spec) && slot.spec.options !== undefined
+        (slot) => slot.name === input && NodeSpec.InputSpec.guards.DynamicCombo(slot.spec)
       )
       const settable = Array.some(template.parameters, (parameter) => parameter.address === `${node}.${input}`)
       return ApiGraph.isLink(value) || choosing || settable

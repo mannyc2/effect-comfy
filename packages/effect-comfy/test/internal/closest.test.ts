@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Option } from "effect"
-import { closest, nearestText } from "../../../src/workflow/internal/closest.ts"
+import { Option, String } from "effect"
+import { closest, nearestText } from "../../src/internal/closest.ts"
 
 const near = (given: string, candidates: ReadonlyArray<string>) => closest(given, candidates, (each) => [each])
 
@@ -90,5 +90,16 @@ describe("closest", () => {
     assert.deepStrictEqual(near("abcdefghi", ["bcdefgh"]), ["bcdefgh"])
     assert.deepStrictEqual(near("abcdefghi", ["abcXdefghiYZ"]), ["abcXdefghiYZ"])
     assert.deepStrictEqual(near("abcdefghi", ["axcxexgxi", "abcde", ""]), [])
+  })
+})
+
+describe("closest with long text", () => {
+  it("compares text longer than a file name whole, not by its edits", () => {
+    const long = String.repeat("x", 300)
+    assert.deepStrictEqual(near(`${long}y`, [`${long}z`]), [])
+    assert.deepStrictEqual(near(`${long}y`, [`${long}Y`, "x"]), [`${long}Y`])
+    assert.deepStrictEqual(near(String.repeat("x", 255), [`${String.repeat("x", 254)}y`]), [
+      `${String.repeat("x", 254)}y`
+    ])
   })
 })

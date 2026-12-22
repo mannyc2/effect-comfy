@@ -1004,19 +1004,99 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
-  it.effect("reads widget values by position when they fit, as the editor does, whatever the names say", () =>
+  it.effect("reads widgets saved both ways by name, as the editor does, or by position when told to", () =>
     Effect.gen(function* () {
-      const api = yield* convert({
+      const both = convert({
         nodes: [
           {
             id: 1,
             type: "EmptyLatentImage",
             widgets_values: [640, 480, 2],
-            widgets_values_named: { width: 1, height: 1, batch_size: 1 }
-          }
+            // No name for `batch_size`, which starts at its default.
+            widgets_values_named: { width: 768, height: 1024 }
+          },
+          // One that saved no names is read by position.
+          { id: 2, type: "EmptyLatentImage", widgets_values: [640, 480, 2] }
         ]
       })
-      assert.deepStrictEqual(api["1"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+      const named = yield* both
+      assert.deepStrictEqual(named["1"]?.inputs, { width: 768, height: 1024, batch_size: 1 })
+      assert.deepStrictEqual(named["2"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+      const positional = yield* Effect.provideService(both, EditorWorkflow.NamedValuesRestore, false)
+      assert.deepStrictEqual(positional["1"]?.inputs, { width: 640, height: 480, batch_size: 2 })
+    })
+  )
+
+  it.effect("reads a PrimitiveNode's value by name too", () =>
+    Effect.gen(function* () {
+      const primitive = convert({
+        nodes: [
+          {
+            id: 1,
+            type: "PrimitiveNode",
+            outputs: [{ name: "INT", type: "INT", links: [1] }],
+            widgets_values: [640, "fixed"],
+            widgets_values_named: { value: 768, control_after_generate: "fixed" }
+          },
+          {
+            id: 2,
+            type: "EmptyLatentImage",
+            inputs: [{ name: "width", type: "INT", widget: { name: "width" }, link: 1 }],
+            widgets_values: [512, 480, 2]
+          }
+        ],
+        links: [[1, 1, 0, 2, 0, "INT"]]
+      })
+      assert.strictEqual((yield* primitive)["2"]?.inputs["width"], 768)
+      const positional = yield* Effect.provideService(primitive, EditorWorkflow.NamedValuesRestore, false)
+      assert.strictEqual(positional["2"]?.inputs["width"], 640)
+    })
+  )
+
+  it.effect("reads a subgraph instance's widgets by the names of its inputs, or else the inner widget's own", () =>
+    Effect.gen(function* () {
+      const size = {
+        id: "5f0c1a34-7a51-4b57-9f0a-6d5b8a3c2e10",
+        name: "Size",
+        inputs: [
+          { id: "a", name: "wide", type: "INT", linkIds: [1] },
+          { id: "b", name: "tall", type: "INT", linkIds: [2] }
+        ],
+        outputs: [],
+        nodes: [
+          {
+            id: 1,
+            type: "EmptyLatentImage",
+            inputs: [
+              { name: "width", type: "INT", widget: { name: "width" }, link: 1 },
+              { name: "height", type: "INT", widget: { name: "height" }, link: 2 }
+            ],
+            widgets_values: [512, 256, 2]
+          }
+        ],
+        links: [
+          { id: 1, origin_id: -10, origin_slot: 0, target_id: 1, target_slot: 0, type: "INT" },
+          { id: 2, origin_id: -10, origin_slot: 1, target_id: 1, target_slot: 1, type: "INT" }
+        ]
+      }
+      const instance = convert({
+        nodes: [
+          {
+            id: 9,
+            type: size.id,
+            inputs: [
+              { name: "wide", type: "INT", widget: { name: "wide" }, link: null },
+              { name: "tall", type: "INT", widget: { name: "tall" }, link: null }
+            ],
+            widgets_values: [640, 480],
+            widgets_values_named: { wide: 768 }
+          }
+        ],
+        definitions: { subgraphs: [size] }
+      })
+      assert.deepStrictEqual((yield* instance)["9:1"]?.inputs, { width: 768, height: 256, batch_size: 2 })
+      const positional = yield* Effect.provideService(instance, EditorWorkflow.NamedValuesRestore, false)
+      assert.deepStrictEqual(positional["9:1"]?.inputs, { width: 640, height: 480, batch_size: 2 })
     })
   )
 
@@ -1326,6 +1406,45 @@ describe("EditorWorkflow.describeProblem", () => {
         reason: 'no SetNode is named "missing"'
       }),
       'Node 6\'s images: no SetNode is named "missing". Reconnect it in ComfyUI and save the workflow again.'
+    ],
+    EditorOnlyClass: [
+      EditorWorkflow.Problem.cases.EditorOnlyClass.make({ node: "3", classType: "Reroute" }),
+      "Node 3 is a Reroute, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it."
+    ],
+    MalformedLink: [
+      EditorWorkflow.Problem.cases.MalformedLink.make({ node: "2", input: "image" }),
+      'Node 2\'s image holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
+    ],
+    MissingSource: [
+      EditorWorkflow.Problem.cases.MissingSource.make({ node: "2", input: "image", source: "7" }),
+      "Node 2's image is linked to node 7, which this workflow does not have. Link it to a node that is there."
+    ],
+    MissingOutput: [
+      EditorWorkflow.Problem.cases.MissingOutput.make({
+        node: "2",
+        input: "image",
+        source: "1",
+        classType: "LoadImage",
+        slot: 4,
+        outputs: 2
+      }),
+      "Node 2's image is linked to output 4 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
+    ],
+    Loop: [
+      EditorWorkflow.Problem.cases.Loop.make({ nodes: ["1", "2"] }),
+      "Nodes 1, 2 feed each other in a loop, which ComfyUI cannot run. Remove one of the links."
+    ],
+    UnknownInput: [
+      EditorWorkflow.Problem.cases.UnknownInput.make({ node: "3", classType: "KSampler", input: "seeds" }),
+      'Node 3 sets "seeds", which KSampler does not have in the editor, so the editor would not send it. Remove it, or update the node to the version that has it.'
+    ],
+    Unplaceable: [
+      EditorWorkflow.Problem.cases.Unplaceable.make({
+        node: "2",
+        input: "mask",
+        reason: "it is a socket in the editor, which takes a link, not a value"
+      }),
+      "Node 2's mask: it is a socket in the editor, which takes a link, not a value."
     ]
   }
 

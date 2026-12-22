@@ -39,15 +39,6 @@ export const EmptyLatentImage = Graph.node("EmptyLatentImage", {
   outputs: [["LATENT", "LATENT"]]
 })
 
-export const ExampleDynamic = Graph.node("ExampleDynamic", {
-  inputs: {
-    values: Graph.dynamic("COMFY_AUTOGROW_V3"),
-    either: Graph.link("IMAGE", "MASK"),
-    anything: Graph.link("*")
-  },
-  outputs: [["COMBO", "COMBO"]]
-})
-
 export const ImageScaleBy = Graph.node("ImageScaleBy", {
   title: "Upscale Image By",
   inputs: {
@@ -64,7 +55,7 @@ export const ImageScaleBy = Graph.node("ImageScaleBy", {
 export const KSampler = Graph.node("KSampler", {
   inputs: {
     model: Graph.link("MODEL"),
-    seed: Graph.int({ default: 0, min: 0, max: 18446744073709551616, control: true }),
+    seed: Graph.int({ default: 0, min: 0, max: 18446744073709549568, control: true }),
     steps: Graph.int({ default: 20, min: 1, max: 10000 }),
     cfg: Graph.float({ default: 8, min: 0, max: 100 }),
     sampler_name: Graph.combo(["euler", "euler_ancestral", "dpmpp_2m"], { default: "euler" }),
@@ -75,17 +66,6 @@ export const KSampler = Graph.node("KSampler", {
     denoise: Graph.float({ default: 1, min: 0, max: 1 })
   },
   outputs: [["LATENT", "LATENT"]]
-})
-
-export const LoadImage = Graph.node("LoadImage", {
-  title: "Load Image",
-  inputs: {
-    image: Graph.file({ upload: "image" })
-  },
-  outputs: [
-    ["IMAGE", "IMAGE"],
-    ["MASK", "MASK"]
-  ]
 })
 
 export const SaveImage = Graph.node("SaveImage", {
@@ -116,10 +96,8 @@ export const generatedFrom = {
     CLIPTextEncode: "305b58d7",
     CheckpointLoaderSimple: "2ed33873",
     EmptyLatentImage: "e0d4bcea",
-    ExampleDynamic: "f3530cc0",
     ImageScaleBy: "1dd42b45",
-    KSampler: "018f7e15",
-    LoadImage: "2f4940a4",
+    KSampler: "00cc6bd6",
     SaveImage: "1ba87cbe",
     VAEDecode: "eaab1962"
   }

@@ -39,9 +39,11 @@ import {
   Result,
   Schema,
   SemVer,
-  Stream
+  Stream,
+  String
 } from "effect"
 import { Zip } from "effect/encoding"
+import { EditorWorkflow } from "../../src/workflow/index.ts"
 
 /** The versions a recording was made from. */
 export const Manifest = Schema.Struct({
@@ -126,13 +128,27 @@ export interface Template {
  * The ComfyUI versions recorded, oldest first. Tests run once per version;
  * one checks that this lists every folder under `root`.
  */
-export const recorded: ReadonlyArray<string> = ["0.46.0", "0.46.4"]
+export const recorded: ReadonlyArray<string> = ["0.46.0", "0.46.4", "0.48.0"]
 
 /**
  * Whether the recording of `version` asked for jobs (`/api/jobs`), image
  * channels and masks: 0.46.0 was last recorded before the recorder did.
  */
 export const hasJobs = (version: string) => version !== "0.46.0"
+
+/**
+ * Whether the editor of `version` reads widgets saved both ways by name
+ * (`EditorWorkflow.NamedValuesRestore`): those of 0.46 read them by position.
+ */
+export const restoresByName = (version: string) => !String.startsWith(version, "0.46.")
+
+/** The choices of `ColorTransfer`'s `method`, which the recorder sends a wrong one: 0.48 added one. */
+export const colorTransferMethods = (version: string): ReadonlyArray<string> => [
+  "reinhard_lab",
+  "mkl_lab",
+  "histogram",
+  ...(String.startsWith(version, "0.46.") ? [] : ["wavelet"])
+]
 
 /** The folder every recording is in, one subfolder per ComfyUI version. */
 export const root = new URL("../fixtures/comfyui/", import.meta.url)
@@ -276,7 +292,7 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
         templates
       })
     })
-  )
+  ).pipe(Layer.merge(Layer.succeed(EditorWorkflow.NamedValuesRestore, restoresByName(version))))
 
 /** A text message's type, or `binary:<event>`. */
 export const frameType = (frame: Frame): string => ("binary" in frame ? `binary:${frame.binary.event}` : frame.type)

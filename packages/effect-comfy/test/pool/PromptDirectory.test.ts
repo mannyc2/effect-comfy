@@ -1,6 +1,21 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, Context, DateTime, Effect, Exit, FileSystem, Layer, Option, Ref, Scope, String } from "effect"
+import {
+  Array,
+  Cause,
+  Clock,
+  Context,
+  DateTime,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Scope,
+  String
+} from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfySchema } from "../../src/index.ts"
@@ -8,6 +23,19 @@ import { PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 
 const gpu0 = PoolSchema.BackendId.make("gpu-0")
 const gpu1 = PoolSchema.BackendId.make("gpu-1")
+const gpu2 = PoolSchema.BackendId.make("gpu-2")
+
+type Directory = PromptDirectory.PromptDirectory["Service"]
+
+// The version of the file the directory has at `ref`, or one no file has.
+const versionOf = (directory: Directory, ref: ComfySchema.ImageRef) =>
+  Effect.map(directory.getArtifact(ref), (found) =>
+    Option.match(found, { onNone: () => -1, onSome: ({ version }) => version })
+  )
+
+// Records a copy of the file as it is now.
+const recordCopy = (directory: Directory, ref: ComfySchema.ImageRef, to: PoolSchema.BackendId) =>
+  Effect.flatMap(versionOf(directory, ref), (version) => directory.recordCopy(ref, version, to))
 
 layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
   it.effect("dies with InvalidOption on invalid capacity or ttl", () =>
@@ -114,11 +142,11 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
       yield* directory.getOrReserve(promptId, Effect.succeed(gpu0))
       yield* directory.recordArtifact(ref, gpu1)
       assert.isTrue(Option.isSome(yield* directory.get(promptId)))
-      assert.deepStrictEqual(yield* directory.locateArtifact(ref), Option.some(gpu1))
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu1])
 
       yield* TestClock.adjust("11 seconds")
       assert.isTrue(Option.isNone(yield* directory.get(promptId)))
-      assert.isTrue(Option.isNone(yield* directory.locateArtifact(ref)))
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [])
     }).pipe(Effect.scoped)
   )
 
@@ -145,8 +173,55 @@ layer(Layer.empty)("PromptDirectory.layerMemory", (it) => {
       const outputRef: ComfySchema.ImageRef = { filename: "same.png", subfolder: "", type: "output" }
       yield* directory.recordArtifact(inputRef, gpu0)
       yield* directory.recordArtifact(outputRef, gpu1)
-      assert.deepStrictEqual(yield* directory.locateArtifact(inputRef), Option.some(gpu0))
-      assert.deepStrictEqual(yield* directory.locateArtifact(outputRef), Option.some(gpu1))
+      assert.deepStrictEqual(yield* directory.locateArtifact(inputRef), [gpu0])
+      assert.deepStrictEqual(yield* directory.locateArtifact(outputRef), [gpu1])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("adds a copy's backend only while the file is the one that was copied", () =>
+    Effect.gen(function* () {
+      const directory = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
+      const ref: ComfySchema.ImageRef = { filename: "cat.png", subfolder: "pets", type: "input" }
+
+      yield* recordCopy(directory, ref, gpu1)
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [], "a file the directory does not know")
+
+      yield* directory.recordArtifact(ref, gpu0)
+      yield* recordCopy(directory, ref, gpu1)
+      yield* recordCopy(directory, ref, gpu1)
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu0, gpu1])
+
+      // An upload under the same name replaces the file, so only its backend
+      // holds what the name now means, and a copy of the old file is no copy.
+      const old = yield* versionOf(directory, ref)
+      yield* directory.recordArtifact(ref, gpu1)
+      yield* directory.recordCopy(ref, old, gpu2)
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu1])
+
+      // Nor is one made while the file was replaced where it was read from.
+      const replaced = yield* versionOf(directory, ref)
+      yield* directory.recordArtifact(ref, gpu1)
+      yield* directory.recordCopy(ref, replaced, gpu2)
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu1])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a copied file's backends until the entry expires", () =>
+    Effect.gen(function* () {
+      const directory = Context.get(
+        yield* Layer.build(PromptDirectory.layerMemory({ ttl: "10 seconds" })),
+        PromptDirectory.PromptDirectory
+      )
+      const ref: ComfySchema.ImageRef = { filename: "cat.png", subfolder: "", type: "input" }
+
+      yield* directory.recordArtifact(ref, gpu0)
+      yield* TestClock.adjust("6 seconds")
+      yield* recordCopy(directory, ref, gpu1)
+      yield* TestClock.adjust("6 seconds")
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [gpu0, gpu1], "a copy renews the entry")
+
+      yield* TestClock.adjust("11 seconds")
+      assert.deepStrictEqual(yield* directory.locateArtifact(ref), [])
     }).pipe(Effect.scoped)
   )
 })
@@ -194,7 +269,48 @@ layer(NodeServices.layer)("PromptDirectory.layerKeyValueStore", (it) => {
       assert.strictEqual(Option.getOrThrow(loadedReserved).backendId, gpu1)
 
       assert.isTrue(Option.isNone(yield* dir2.get(releasedId)))
-      assert.deepStrictEqual(yield* dir2.locateArtifact(artifactRef), Option.some(gpu1))
+      assert.deepStrictEqual(yield* dir2.locateArtifact(artifactRef), [gpu1])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("persists every backend holding a file, and drops an entry stored with one backend", () =>
+    Effect.gen(function* () {
+      const kvs = Context.get(yield* Layer.build(KeyValueStore.layerMemory), KeyValueStore.KeyValueStore)
+      const sharedKvs = Layer.succeed(KeyValueStore.KeyValueStore, kvs)
+      const copied: ComfySchema.ImageRef = { filename: "cat.png", subfolder: "pets", type: "input" }
+      const old: ComfySchema.ImageRef = { filename: "old.png", subfolder: "", type: "input" }
+
+      const scope1 = yield* Scope.make()
+      const dir1 = Context.get(
+        yield* Scope.provide(
+          Layer.build(PromptDirectory.layerKeyValueStore({ ttl: "1 hour" }).pipe(Layer.provide(sharedKvs))),
+          scope1
+        ),
+        PromptDirectory.PromptDirectory
+      )
+      yield* dir1.recordArtifact(copied, gpu0)
+      yield* recordCopy(dir1, copied, gpu1)
+      yield* Scope.close(scope1, Exit.void)
+
+      // effect-comfy 0.0.3 stored one backend per file, as `backendId`.
+      const oneBackend = Schema.encodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({ artifactKey: Schema.String, backendId: Schema.String, expiresAtMs: Schema.Finite })
+        )
+      )
+      const now = yield* Clock.currentTimeMillis
+      yield* kvs.set(
+        "comfy-dir-a-old",
+        yield* oneBackend({ artifactKey: "input\u{0}\u{0}old.png", backendId: gpu0, expiresAtMs: now + 60_000 })
+      )
+
+      const dir2 = Context.get(
+        yield* Layer.build(PromptDirectory.layerKeyValueStore({ ttl: "1 hour" }).pipe(Layer.provide(sharedKvs))),
+        PromptDirectory.PromptDirectory
+      )
+      assert.deepStrictEqual(yield* dir2.locateArtifact(copied), [gpu0, gpu1])
+      assert.deepStrictEqual(yield* dir2.locateArtifact(old), [])
+      assert.isFalse(yield* kvs.has("comfy-dir-a-old"))
     }).pipe(Effect.scoped)
   )
 
@@ -291,9 +407,9 @@ layer(NodeServices.layer)("PromptDirectory.layerKeyValueStore", (it) => {
         assert.isTrue(Option.isNone(yield* dir2.get(p1)))
         assert.isTrue(Option.isNone(yield* dir2.get(p2)))
         assert.strictEqual(Option.getOrThrow(yield* dir2.get(p3)).backendId, gpu0)
-        assert.deepStrictEqual(yield* dir2.locateArtifact(upperRef), Option.some(gpu0))
-        assert.deepStrictEqual(yield* dir2.locateArtifact(lowerRef), Option.some(gpu1))
-        assert.deepStrictEqual(yield* dir2.locateArtifact(longRef), Option.some(gpu0))
+        assert.deepStrictEqual(yield* dir2.locateArtifact(upperRef), [gpu0])
+        assert.deepStrictEqual(yield* dir2.locateArtifact(lowerRef), [gpu1])
+        assert.deepStrictEqual(yield* dir2.locateArtifact(longRef), [gpu0])
 
         // Add a newer prompt p4 after advancing TestClock so p4 expires AFTER p3.
         yield* TestClock.adjust("5 seconds")

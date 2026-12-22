@@ -25,9 +25,11 @@
  *   the widgets the editor's extensions add: an upload button, a 3D view,
  *   a CustomCombo's options. Values saved past the widgets of one of
  *   ComfyUI's classes are skipped, as the editor skips them; for a custom
- *   node's class, only `null`s are. A node whose values do not fit by
- *   position but saved `widgets_values_named`, or that saved an object keyed
- *   by name in place of the list, is read by name instead.
+ *   node's class, only `null`s are. A node that also saved
+ *   `widgets_values_named` is read by name instead, and a widget it does not
+ *   name starts at its default (`NamedValuesRestore` turns this off, for the
+ *   editor of ComfyUI 0.46), as is one that saved an object keyed by name in
+ *   place of the list.
  * - **Links.** A linked input becomes `[node, slot]` and replaces the
  *   widget's value. Inputs are matched by name, since an exported file
  *   drops the slots of unlinked widgets.
@@ -78,9 +80,11 @@ import {
   Context,
   Data,
   Effect,
+  Equal,
   Graph,
   HashSet,
   Option,
+  Order,
   pipe,
   Predicate,
   Record,
@@ -89,6 +93,7 @@ import {
   String
 } from "effect"
 import type { ApiNode } from "./ApiWorkflow.ts"
+import * as ApiGraph from "../internal/apiGraph.ts"
 import * as EditorInputs from "./internal/editorInputs.ts"
 import * as Format from "./internal/format.ts"
 import * as NodeSpec from "./NodeSpec.ts"
@@ -297,8 +302,10 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
 // -----------------------------------------------------------------------------
 
 /**
- * One reason a workflow cannot be converted. `node` is the id the node
- * would have in the API format (`"12:5"` inside a subgraph).
+ * One reason a workflow cannot be converted. `node` is the id the node has in
+ * the API format (`"12:5"` inside a subgraph).
+ *
+ * From the editor's format (`toApi`):
  *
  * - `Malformed`: the file is not a readable editor-format workflow, or a
  *   subgraph in it contains itself.
@@ -317,6 +324,27 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
  *   the workflow, so sending it as saved would run something else.
  * - `Unresolved`: a linked input could not be followed to its source.
  *
+ * From the API format (`fromApi`, since 0.0.4), besides `UnknownNodeClass`
+ * and `QueueTimeValue`:
+ *
+ * - `EditorOnlyClass`: the class has the name of one of `VirtualNodes`', an
+ *   editor-only class that replaces the server's in the editor and is never
+ *   queued.
+ * - `MalformedLink`: an input holds a list that is not a link, the id of a
+ *   node and the number of one of its outputs. ComfyUI reads every list as
+ *   a link.
+ * - `MissingSource`: an input is linked to a node the workflow does not have.
+ * - `MissingOutput`: an input is linked to an output that its source node's
+ *   class does not have; `outputs` is how many it has.
+ * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
+ * - `UnknownInput`: the node sets an input that it does not have in the
+ *   editor: one its class does not declare, or that the option its
+ *   DynamicCombo holds or the rows of its DynamicGroup do not add.
+ * - `Unplaceable`: the editor cannot hold the input as the workflow gives
+ *   it, for `reason`: a value for an input that is only a socket, a link to
+ *   a widget that has no socket, or a value other than the one the editor
+ *   sends for a widget of its own.
+ *
  * @since 0.0.0
  * @category errors
  */
@@ -326,7 +354,21 @@ export const Problem = Schema.TaggedUnion({
   UnknownNodeClass: { node: Schema.String, classType: Schema.String },
   WidgetsMismatch: { node: Schema.String, classType: Schema.String, expected: Schema.Int, actual: Schema.Int },
   QueueTimeValue: { node: Schema.String, input: Schema.String, reason: Schema.String },
-  Unresolved: { node: Schema.String, input: Schema.String, reason: Schema.String }
+  Unresolved: { node: Schema.String, input: Schema.String, reason: Schema.String },
+  EditorOnlyClass: { node: Schema.String, classType: Schema.String },
+  MalformedLink: { node: Schema.String, input: Schema.String },
+  MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  MissingOutput: {
+    node: Schema.String,
+    input: Schema.String,
+    source: Schema.String,
+    classType: Schema.String,
+    slot: Schema.Int,
+    outputs: Schema.Int
+  },
+  Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
+  UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  Unplaceable: { node: Schema.String, input: Schema.String, reason: Schema.String }
 })
 
 /**
@@ -366,12 +408,22 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
     `Node ${node} (${classType}) saved ${actual} widget values where its class has ${expected}. Open it in ComfyUI and save it again.`,
   QueueTimeValue: ({ input, node, reason }) => `Node ${node}'s ${input}: ${reason}.`,
   Unresolved: ({ input, node, reason }) =>
-    `Node ${node}'s ${input}: ${reason}. Reconnect it in ComfyUI and save the workflow again.`
+    `Node ${node}'s ${input}: ${reason}. Reconnect it in ComfyUI and save the workflow again.`,
+  EditorOnlyClass: ({ classType, node }) =>
+    `Node ${node} is a ${classType}, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it.`,
+  MalformedLink: ({ input, node }) => Format.malformedLink(node, input),
+  MissingSource: ({ input, node, source }) => Format.missingSource(node, input, source),
+  MissingOutput: (link) => Format.missingOutput(link),
+  Loop: ({ nodes }) => Format.loop(nodes),
+  UnknownInput: ({ classType, input, node }) =>
+    `Node ${node} sets "${input}", which ${classType} does not have in the editor, so the editor would not send it. Remove it, or update the node to the version that has it.`,
+  Unplaceable: ({ input, node, reason }) => `Node ${node}'s ${input}: ${reason}.`
 })
 
 /**
- * A workflow in the editor's format cannot be converted to the API format.
- * `problems` lists every reason, so they can all be fixed in one pass.
+ * A workflow cannot be converted from the editor's format to the API format,
+ * or back. `problems` lists every reason, so they can all be fixed in one
+ * pass.
  *
  * @since 0.0.0
  * @category errors
@@ -582,6 +634,31 @@ export const VirtualNodes = Context.Reference<Readonly<Record<string, VirtualNod
   "effect-comfy/EditorWorkflow/VirtualNodes",
   { defaultValue: () => builtinVirtualNodes }
 )
+
+/**
+ * Whether `toApi` reads a node that saved its widgets' values both ways by
+ * name (`widgets_values_named`) rather than by position (`widgets_values`):
+ * the editor's setting `Comfy.Workflow.NamedValuesRestore`, on unless the
+ * user turns it off. The two can disagree, as in a file edited by hand.
+ *
+ * The editor of ComfyUI 0.48 (ComfyUI_frontend 1.61.13) reads by name. That
+ * of ComfyUI 0.46 (1.59.6) reads by position: provide `false` to convert as
+ * it does, where the names are used only when the positions do not fit.
+ *
+ * The client reads it once, when its layer is built, as it does
+ * `VirtualNodes`.
+ *
+ * @since 0.0.4
+ * @category conversion
+ */
+export const NamedValuesRestore = Context.Reference<boolean>("effect-comfy/EditorWorkflow/NamedValuesRestore", {
+  defaultValue: () => true
+})
+
+// The node as its editor-only class's handler reads it: the values it saved
+// by name, which the editor writes in the order of its widgets, as its list.
+const restoredByName = (node: Node): Node =>
+  node.widgets_values_named === undefined ? node : { ...node, widgets_values: Record.values(node.widgets_values_named) }
 
 // -----------------------------------------------------------------------------
 // Flattening into one graph
@@ -872,13 +949,15 @@ const hasWidget = (input: InputSlot): boolean =>
 
 // The widget an instance of `definition` shows for each subgraph input that
 // feeds an inner widget (`SubgraphNode._resolveInputWidget`). The instance
-// saves one value per such input, in order (`_applyPromotedWidgetValues`).
+// saves one value per such input, in order (`_applyPromotedWidgetValues`),
+// and by the input's name, read first with `restoreNamed`.
 // `within` lists the definitions the instance is inside, and its own.
 const promotions = (
   definitions: Readonly<Record<string, Definition>>,
   { links, nodes, subgraph }: Definition,
   instance: Node,
-  within: ReadonlyArray<string>
+  within: ReadonlyArray<string>,
+  restoreNamed: boolean
 ): ReadonlyArray<Option.Option<Promoted>> => {
   const byId = new Map(Array.map(nodes, ({ node }) => [`${node.id}`, node] as const))
   // The first inner widget each subgraph input feeds, in the order of the links.
@@ -886,20 +965,27 @@ const promotions = (
   for (const link of links.values()) {
     const node = link.origin === SUBGRAPH_INPUT ? byId.get(link.target) : undefined
     if (node !== undefined && !widgets.has(link.originSlot)) {
-      const widget = widgetBehind(definitions, node, link.targetSlot, within)
+      const widget = widgetBehind(definitions, node, link.targetSlot, within, restoreNamed)
       if (Option.isSome(widget)) {
         widgets.set(link.originSlot, widget.value)
       }
     }
   }
   const values = isList(instance.widgets_values) ? instance.widgets_values : []
-  const [, promoted] = Array.mapAccum(subgraph.inputs ?? [], 0, (index, _, slot) => {
+  const named = restoreNamed ? instance.widgets_values_named : undefined
+  const [, promoted] = Array.mapAccum(subgraph.inputs ?? [], 0, (index, input, slot) => {
     const widget = widgets.get(slot)
     return widget === undefined
       ? ([index, Option.none<Promoted>()] as const)
       : ([
           index + 1,
-          Option.some({ saved: Option.orElse(Array.get(values, index), () => widget.saved), from: widget.from })
+          Option.some({
+            saved: Option.orElse(
+              named === undefined ? Array.get(values, index) : Record.get(named, input.name),
+              () => widget.saved
+            ),
+            from: widget.from
+          })
         ] as const)
   })
   return promoted
@@ -911,7 +997,8 @@ const widgetBehind = (
   definitions: Readonly<Record<string, Definition>>,
   node: Node,
   slot: number,
-  within: ReadonlyArray<string>
+  within: ReadonlyArray<string>,
+  restoreNamed: boolean
 ): Option.Option<Promoted> => {
   const nested = Option.getOrUndefined(Record.get(definitions, node.type))
   if (nested === undefined) {
@@ -923,7 +1010,7 @@ const widgetBehind = (
   if (Array.contains(within, nested.subgraph.id)) {
     return Option.none()
   }
-  const shown = promotions(definitions, nested, node, [...within, nested.subgraph.id])
+  const shown = promotions(definitions, nested, node, [...within, nested.subgraph.id], restoreNamed)
   return Option.flatMap(
     Array.findFirstIndex(instanceInputs(nested.subgraph, node), (input) => Option.contains(input, slot)),
     (each) => Option.flatten(Array.get(shown, each))
@@ -937,9 +1024,10 @@ const promotedWidgets = (
   definition: Definition,
   instance: Node,
   inputs: ReadonlyArray<Option.Option<number>>,
-  within: ReadonlyArray<string>
+  within: ReadonlyArray<string>,
+  restoreNamed: boolean
 ): ReadonlyArray<Option.Option<Promoted>> =>
-  Array.map(promotions(definitions, definition, instance, within), (widget, slot) =>
+  Array.map(promotions(definitions, definition, instance, within, restoreNamed), (widget, slot) =>
     Option.exists(Option.flatten(Array.get(inputs, slot)), (input) =>
       Option.exists(Array.get(instance.inputs ?? [], input), (each) => Predicate.isNotNullish(each.link))
     )
@@ -974,7 +1062,8 @@ interface Scope {
 const addScope = (
   graph: Graph.MutableDirectedGraph<Vertex, Wire>,
   definitions: Readonly<Record<string, Definition>>,
-  { boundary, links, nodes, path, within }: Scope
+  { boundary, links, nodes, path, within }: Scope,
+  restoreNamed: boolean
 ): ReadonlyArray<Problem> => {
   // Where an edge from a node of this graph starts, and where one into it
   // ends. A muted or bypassed instance nested in a subgraph also passes
@@ -982,7 +1071,10 @@ const addScope = (
   const sources = new Map<string, Graph.NodeIndex>()
   const targets = new Map<string, Graph.NodeIndex>()
   const alsoInto = new Map<string, Graph.NodeIndex>()
-  const siblings: Siblings = { nodes: Array.map(nodes, ({ node }) => node), vertices: targets }
+  const siblings: Siblings = {
+    nodes: Array.map(nodes, ({ node }) => (restoreNamed ? restoredByName(node) : node)),
+    vertices: targets
+  }
   const problems: Array<Problem> = []
   if (boundary !== undefined) {
     sources.set(SUBGRAPH_INPUT, boundary.inputs)
@@ -1007,19 +1099,18 @@ const addScope = (
           graph,
           Vertex.SubgraphInputs({
             inputs,
-            promoted: promotedWidgets(definitions, definition, node, inputs, inside)
+            promoted: promotedWidgets(definitions, definition, node, inputs, inside, restoreNamed)
           })
         ),
         outputs: Graph.addNode(graph, Vertex.SubgraphOutputs())
       }
       problems.push(
-        ...addScope(graph, definitions, {
-          nodes: definition.nodes,
-          links: definition.links,
-          path: at,
-          boundary: inner,
-          within: inside
-        })
+        ...addScope(
+          graph,
+          definitions,
+          { nodes: definition.nodes, links: definition.links, path: at, boundary: inner, within: inside },
+          restoreNamed
+        )
       )
       if (!off) {
         targets.set(saved, inner.inputs)
@@ -1075,16 +1166,22 @@ const orProblems = <A>(
  */
 const flatten = (
   editor: EditorWorkflow,
-  definitions: Readonly<Record<string, Definition>>
+  definitions: Readonly<Record<string, Definition>>,
+  restoreNamed: boolean
 ): Result.Result<Flat, Array.NonEmptyReadonlyArray<Problem>> => {
   const graph = Graph.beginMutation(Graph.directed<Vertex, Wire>())
-  const problems = addScope(graph, definitions, {
-    nodes: Array.map(editor.nodes, (node) => ({ id: `${node.id}`, node })),
-    links: linksById(editor.links),
-    path: [],
-    boundary: undefined,
-    within: []
-  })
+  const problems = addScope(
+    graph,
+    definitions,
+    {
+      nodes: Array.map(editor.nodes, (node) => ({ id: `${node.id}`, node })),
+      links: linksById(editor.links),
+      path: [],
+      boundary: undefined,
+      within: []
+    },
+    restoreNamed
+  )
   return orProblems(Graph.endMutation(graph), problems)
 }
 
@@ -1110,6 +1207,8 @@ const noSource: Source = Source.Nothing()
 interface Conversion {
   readonly specs: Readonly<Record<string, NodeSpec.NodeSpec>>
   readonly virtual: Readonly<Record<string, VirtualNode>>
+  // `NamedValuesRestore`.
+  readonly restoreNamed: boolean
   readonly graph: Flat
   // The edge into each input of each vertex (`feedsOf`).
   readonly feeds: ReadonlyMap<Graph.NodeIndex, ReadonlyMap<number, Graph.Edge<Wire>>>
@@ -1216,8 +1315,9 @@ const following = (
 const promotedValue = (conversion: Conversion, { from, saved }: Promoted): Option.Option<unknown> =>
   Option.orElse(saved, () =>
     Option.flatMap(Record.get(conversion.specs, from.node.type), (spec) =>
-      Option.flatMap(Result.getSuccess(widgetValues(from.node, `${from.node.id}`, spec)), (widgets) =>
-        valueOf(widgets, from.widget)
+      Option.flatMap(
+        Result.getSuccess(widgetValues(from.node, `${from.node.id}`, spec, conversion.restoreNamed)),
+        (widgets) => valueOf(widgets, from.widget)
       )
     )
   )
@@ -1255,7 +1355,7 @@ const followingNode = (
     // A node of a class the server does not have is reported as unknown.
     onNone: () => (Record.has(conversion.specs, node.type) ? Source.Output({ node: id, slot }) : noSource),
     onSome: (handler) =>
-      Resolution.match(handler(node, slot, siblings.nodes), {
+      Resolution.match(handler(conversion.restoreNamed ? restoredByName(node) : node, slot, siblings.nodes), {
         Follow: (follow) =>
           Option.match(Option.fromUndefinedOr(siblings.vertices.get(`${follow.node}`)), {
             onNone: () => noSource,
@@ -1300,66 +1400,108 @@ type Sends = Data.TaggedEnum<{
 
 const Sends = Data.taggedEnum<Sends>()
 
-// The widgets the editor draws for an input: the values they save (the
-// input's own first, for widgets that send what they hold) and what they send.
+// One entry a widget saves, as `fromApi` writes it: the value the widget
+// holds, a value of its own, the mode a "control after generate" choice is
+// saved in, or one of a bounding box's fields, which the editor saves after
+// the box: the box's own, or else its default's
+// (`{ x: 0, y: 0, width: 512, height: 512 }`).
+type Fill = Data.TaggedEnum<{
+  Holding: {}
+  Always: { readonly value: unknown }
+  Control: {}
+  BoxField: { readonly field: "x" | "y" | "width" | "height"; readonly otherwise: number }
+}>
+
+const Fill = Data.taggedEnum<Fill>()
+
+const holding = Fill.Holding()
+const always = (value: unknown): Fill => Fill.Always({ value })
+const controlMode = Fill.Control()
+const boxField = (field: "x" | "y" | "width" | "height", otherwise: number): Fill => Fill.BoxField({ field, otherwise })
+
+// The entry `fill` saves for a widget that holds `holds`.
+const filled = (fill: Fill, holds: unknown, control: NodeSpec.ControlMode): unknown =>
+  Fill.$match(fill, {
+    Holding: () => holds,
+    Always: ({ value }) => value,
+    Control: () => control,
+    BoxField: ({ field, otherwise }) =>
+      Predicate.isObject(holds) && Predicate.hasProperty(holds, field) && Predicate.isNumber(holds[field])
+        ? holds[field]
+        : otherwise
+  })
+
+// The widgets the editor draws for an input: the entries they save, which
+// `toApi` reads as many of and `fromApi` writes each of (the input's own value
+// first, for widgets that send what they hold), and what they send.
+// `socketless` when the editor gives the input no socket although its spec
+// does not say so.
 interface Drawn {
-  readonly saves: number
+  readonly saves: ReadonlyArray<Fill>
   readonly sends: Sends
+  readonly socketless?: true
 }
 
-const held = (saves: number): Drawn => ({ saves, sends: Sends.Held() })
-const unsent = (saves: number): Drawn => ({ saves, sends: Sends.Nothing() })
-const fixed = (saves: number, value: unknown): Drawn => ({ saves, sends: Sends.Fixed({ value }) })
-const atQueue = (saves: number, reason: string): Drawn => ({ saves, sends: Sends.QueueTime({ reason }) })
+const held = (...after: ReadonlyArray<Fill>): Drawn => ({ saves: [holding, ...after], sends: Sends.Held() })
+const unsent = (...saves: ReadonlyArray<Fill>): Drawn => ({ saves, sends: Sends.Nothing() })
+const fixed = (value: unknown, ...saves: ReadonlyArray<Fill>): Drawn => ({ saves, sends: Sends.Fixed({ value }) })
+const atQueue = (reason: string, ...saves: ReadonlyArray<Fill>): Drawn => ({
+  saves,
+  sends: Sends.QueueTime({ reason })
+})
 
 // A 3D view: its own value is always empty. For a viewer, the editor sends
 // its camera instead, which ComfyUI's 3D preview and save nodes do without:
 // they start from a view of their own.
-const view3d = fixed(1, "")
+const view3d = fixed("", always(""))
+
+// The upload buttons of Comfy.UploadImage (for images and videos) and
+// Comfy.UploadAudio, which save `"image"` and `""`.
+const imageUpload = unsent(always("image"))
+const audioUpload = unsent(always(""))
 
 // The widgets the editor draws for types of its own (ComfyUI_frontend
 // 1.59.6), by type. The value types' widgets are `valueWidget`'s.
 const editorWidgets: Readonly<Record<string, Drawn>> = {
-  COLOR: held(1),
-  COLORS: held(1),
-  BOUNDING_BOXES: held(1),
-  CURVE: held(1),
-  COMPOSITOR: held(1),
-  VIDEO_EDIT: held(1),
-  PAINTER: held(1),
-  RANGE: held(1),
-  TEXTAREA: held(1),
-  MARKDOWN: held(1),
-  CHART: held(1),
-  GALLERIA: held(1),
-  LIGHT_INFO_PREVIEW: held(1),
-  COMFY_BRANCH_SELECTOR: held(1),
-  COMFY_BRANCH_INPUT_NAMES: held(1),
+  COLOR: held(),
+  COLORS: held(),
+  BOUNDING_BOXES: held(),
+  CURVE: held(),
+  COMPOSITOR: held(),
+  VIDEO_EDIT: held(),
+  PAINTER: held(),
+  RANGE: held(),
+  TEXTAREA: held(),
+  MARKDOWN: held(),
+  CHART: held(),
+  GALLERIA: held(),
+  LIGHT_INFO_PREVIEW: held(),
+  COMFY_BRANCH_SELECTOR: held(),
+  COMFY_BRANCH_INPUT_NAMES: held(),
   // The box, then its x, y, width and height fields, saved but not sent.
-  BOUNDING_BOX: held(5),
+  BOUNDING_BOX: held(boxField("x", 0), boxField("y", 0), boxField("width", 512), boxField("height", 512)),
   // Filled in only when the node runs.
-  IMAGECOMPARE: fixed(0, ["", ""]),
-  RESOLUTION_PREVIEW: unsent(0),
-  CAMERA_INFO_STATE: unsent(0),
-  AUDIO_UI: unsent(0),
-  CAMERA_ANGLE_VIEW: unsent(1),
+  IMAGECOMPARE: fixed(["", ""]),
+  RESOLUTION_PREVIEW: unsent(),
+  CAMERA_INFO_STATE: unsent(),
+  AUDIO_UI: unsent(),
+  CAMERA_ANGLE_VIEW: unsent(holding),
   // How many rows a DynamicGroup holds, followed by the rows' fields
-  // (`NodeSpec.optionInputs`).
-  COMFY_DYNAMICGROUP_V3: unsent(1),
-  // The upload buttons of Comfy.UploadImage and Comfy.UploadAudio.
-  IMAGEUPLOAD: unsent(1),
-  AUDIOUPLOAD: unsent(1),
+  // (`NodeSpec.optionInputs`), in a hidden widget (`dynamicGroupWidget.ts`).
+  COMFY_DYNAMICGROUP_V3: { ...unsent(holding), socketless: true },
+  IMAGEUPLOAD: imageUpload,
+  AUDIOUPLOAD: audioUpload,
   PREVIEW_3D: view3d,
   LOAD_3D: view3d,
   LOAD_3D_ADVANCED: view3d,
   WEBCAM: atQueue(
-    1,
-    "the editor takes a picture with the webcam for this when it queues; load one with LoadImage instead"
+    "the editor takes a picture with the webcam for this when it queues; load one with LoadImage instead",
+    holding
   ),
   // The recording, then its record button. A recording is never saved, so
   // the editor sends no file name, which ComfyUI fails on only if the node
   // runs.
-  AUDIO_RECORD: fixed(2, "")
+  AUDIO_RECORD: fixed("", always(""), always(""))
 }
 
 const valueOf = (widgets: ReadonlyArray<Widget>, name: string): Option.Option<unknown> =>
@@ -1410,13 +1552,21 @@ const classWidgets: {
   // Load3D's viewer: its upload, extra resources and clear buttons, then the
   // scene, which the editor renders and uploads when it queues (load3d.ts).
   Load3D: {
-    image: atQueue(4, "the editor renders the scene in its 3D viewer for this when it queues, which only it can do")
+    image: atQueue(
+      "the editor renders the scene in its 3D viewer for this when it queues, which only it can do",
+      always("upload3dmodel"),
+      always("uploadExtraResources"),
+      always("clear"),
+      always("")
+    )
   },
   // A 3D preview (load3dLazy.ts).
   Preview3D: { image: view3d },
   SaveGLB: { image: view3d },
   // Followed by its options, `comboOptions`.
-  CustomCombo: { index: { saves: 1, sends: Sends.Computed({ value: (sent, widgets) => comboIndex(sent, widgets) }) } }
+  CustomCombo: {
+    index: { saves: [holding], sends: Sends.Computed({ value: (sent, widgets) => comboIndex(sent, widgets) }) }
+  }
 }
 
 const widgetsByClass: Readonly<Record<string, Readonly<Record<string, Drawn>>>> = classWidgets
@@ -1430,6 +1580,9 @@ const specType = (spec: NodeSpec.InputSpec): string =>
     String: () => "STRING",
     Boolean: () => "BOOLEAN",
     Combo: () => "COMBO",
+    DynamicCombo: () => "COMFY_DYNAMICCOMBO_V3",
+    DynamicGroup: () => "COMFY_DYNAMICGROUP_V3",
+    Autogrow: () => "COMFY_AUTOGROW_V3",
     Dynamic: ({ type }) => type,
     Opaque: ({ type }) => type
   })
@@ -1438,14 +1591,17 @@ const specType = (spec: NodeSpec.InputSpec): string =>
 // choice, and a choice list's filter after that.
 const valueWidget = (spec: NodeSpec.InputSpec): Drawn =>
   NodeSpec.InputSpec.match(spec, {
-    Int: ({ control }) => held(control ? 2 : 1),
-    Float: ({ control }) => held(control ? 2 : 1),
-    Combo: ({ control }) => held(control ? 3 : 1),
-    String: () => held(1),
-    Boolean: () => held(1),
-    Link: () => held(1),
-    Dynamic: () => held(1),
-    Opaque: () => held(1)
+    Int: ({ control }) => (control ? held(controlMode) : held()),
+    Float: ({ control }) => (control ? held(controlMode) : held()),
+    Combo: ({ control }) => (control ? held(controlMode, always("")) : held()),
+    String: () => held(),
+    Boolean: () => held(),
+    Link: () => held(),
+    DynamicCombo: () => held(),
+    DynamicGroup: () => held(),
+    Autogrow: () => held(),
+    Dynamic: () => held(),
+    Opaque: () => held()
   })
 
 // The widgets the editor draws for an input, by the type it looks them up by:
@@ -1463,7 +1619,7 @@ const drawnAs = (slot: NodeSpec.InputSlot): Option.Option<Drawn> => {
     if (type === own && NodeSpec.takesValue(slot.spec)) {
       return Option.some(valueWidget(slot.spec))
     }
-    return type !== own || slot.socketless === true ? Option.some(held(1)) : Option.none()
+    return type !== own || slot.socketless === true ? Option.some(held()) : Option.none()
   })
 }
 
@@ -1477,16 +1633,21 @@ const drawnIn = (spec: NodeSpec.NodeSpec): ((slot: NodeSpec.InputSlot) => Option
   return (slot) => Option.orElse(Record.get(patched, slot.name), () => drawnAs(slot))
 }
 
-// The editor adds an `upload` button to a class with a required choice list
+// The upload button the editor adds to a class with a required choice list
 // that uploads an image or a video (Comfy.UploadImage), or a required `audio`
 // that uploads audio (Comfy.UploadAudio). A 3D model's buttons are Load3D's
 // own.
-const addsUploadButton = (slot: NodeSpec.InputSlot): boolean =>
-  slot.required &&
-  NodeSpec.InputSpec.guards.Combo(slot.spec) &&
-  (slot.spec.upload === "image" ||
-    slot.spec.upload === "video" ||
-    (slot.spec.upload === "audio" && slot.name === "audio"))
+const uploadButton = (slot: NodeSpec.InputSlot): Option.Option<Drawn> => {
+  if (!slot.required || !NodeSpec.InputSpec.guards.Combo(slot.spec)) {
+    return Option.none()
+  }
+  const { upload } = slot.spec
+  return upload === "image" || upload === "video"
+    ? Option.some(imageUpload)
+    : upload === "audio" && slot.name === "audio"
+      ? Option.some(audioUpload)
+      : Option.none()
+}
 
 // The widgets the editor adds after the inputs of a class, which `input_order`
 // does not list: a 3D preview, and an upload button.
@@ -1495,10 +1656,15 @@ const addedWidgets = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [name: st
     Record.toEntries(Option.getOrElse(Record.get(widgetsByClass, spec.classType), () => ({}))),
     ([name]) => !Array.some(spec.inputs, (slot) => slot.name === name)
   ),
-  ...(!Array.some(spec.inputs, (slot) => slot.name === "upload") &&
-  Array.some(spec.inputs, (slot) => addsUploadButton(slot))
-    ? [["upload", unsent(1)] as const]
-    : [])
+  ...(Array.some(spec.inputs, (slot) => slot.name === "upload")
+    ? []
+    : Array.map(
+        Array.take(
+          Array.filterMap(spec.inputs, (slot) => Result.fromOption(uploadButton(slot), () => undefined)),
+          1
+        ),
+        (button) => ["upload", button] as const
+      ))
 ]
 
 // The input each saved widget value belongs to, or none for the entries the
@@ -1520,8 +1686,10 @@ const widgetDefault = (slot: NodeSpec.InputSlot): Option.Option<unknown> =>
     // A MultiCombo starts with nothing chosen, whatever its default.
     Combo: ({ default: value, multiselect, options }) =>
       multiselect === true ? Option.some([]) : Option.fromNullishOr(value ?? options[0]),
-    Dynamic: ({ group, options }) =>
-      group === undefined ? Option.fromNullishOr(options?.[0]?.key) : Option.some(group.min),
+    DynamicCombo: ({ options }) => Option.map(Array.head(options), (option) => option.key),
+    DynamicGroup: ({ min }) => Option.some(min),
+    Autogrow: () => Option.none(),
+    Dynamic: () => Option.none(),
     Link: ({ default: value }) => Option.fromUndefinedOr(value),
     Opaque: () => Option.none()
   })
@@ -1545,63 +1713,101 @@ const savedValue = (saved: Saved, index: number, name: string): Option.Option<un
 const valueAt = (saved: Saved, index: number, slot: NodeSpec.InputSlot): Option.Option<unknown> =>
   Option.orElse(savedValue(saved, index, slot.name), () => widgetDefault(slot))
 
-// The entries the editor saves for the widgets of `slots`, from position
+// A widget the editor draws, in the order it saves their values: an input's
+// (`slot`), or one that its extensions add after the class's inputs (`name`
+// alone, such as an upload button).
+interface Placed {
+  readonly name: string
+  readonly slot: Option.Option<NodeSpec.InputSlot>
+  readonly drawn: Drawn
+}
+
+/**
+ * A node as the editor builds it for the values it holds: `inputs`, its
+ * class's, each followed by those its DynamicCombo option or DynamicGroup rows
+ * add, and `widgets`, whose values it saves, in order. `entries` is the
+ * input each saved value belongs to.
+ */
+interface Layout {
+  readonly inputs: ReadonlyArray<NodeSpec.InputSlot>
+  readonly widgets: ReadonlyArray<Placed>
+  readonly entries: ReadonlyArray<Entry>
+}
+
+const entriesOf = ({ drawn, slot }: Placed): ReadonlyArray<Entry> =>
+  Sends.$is("Held")(drawn.sends) && Option.isSome(slot)
+    ? [slot, ...unused(drawn.saves.length - 1)]
+    : unused(drawn.saves.length)
+
+// The inputs `slots` stand for, and the widgets they draw, from position
 // `start`. A DynamicCombo's value is followed by the widgets of the option it
 // holds, named under it (`format.codec`), and a DynamicGroup's count by those
 // of its rows (`loras.0.strength`), so the layout depends on the values.
-const widgetEntries = (
+const placeInputs = (
   drawn: (slot: NodeSpec.InputSlot) => Option.Option<Drawn>,
   slots: ReadonlyArray<NodeSpec.InputSlot>,
   saved: Saved,
   start: number
-): ReadonlyArray<Entry> => {
-  const [, entries] = Array.mapAccum(slots, start, (at, slot) => {
+): Pick<Layout, "inputs" | "widgets"> => {
+  const [, placed] = Array.mapAccum(slots, start, (at, slot) => {
     const own = Option.match(drawn(slot), {
-      onNone: () => [],
-      onSome: ({ saves, sends }): ReadonlyArray<Entry> =>
-        Sends.$is("Held")(sends) ? [Option.some(slot), ...unused(saves - 1)] : unused(saves)
+      onNone: (): ReadonlyArray<Placed> => [],
+      onSome: (each) => [{ name: slot.name, slot: Option.some(slot), drawn: each }]
     })
-    const chosen = Array.isReadonlyArrayNonEmpty(own)
-      ? Option.match(valueAt(saved, at, slot), {
-          onNone: () => [],
-          onSome: (value) => NodeSpec.optionInputs(slot, value)
-        })
-      : []
-    const all = [...own, ...widgetEntries(drawn, chosen, saved, at + own.length)]
-    return [at + all.length, all] as const
+    const saves = Array.reduce(own, 0, (count, widget) => count + widget.drawn.saves.length)
+    const chosen =
+      saves > 0
+        ? Option.match(valueAt(saved, at, slot), {
+            onNone: () => [],
+            onSome: (value) => NodeSpec.optionInputs(slot, value)
+          })
+        : []
+    const nested = placeInputs(drawn, chosen, saved, at + saves)
+    const widgets = [...own, ...nested.widgets]
+    const next = at + Array.reduce(widgets, 0, (count, widget) => count + widget.drawn.saves.length)
+    return [next, { inputs: [slot, ...nested.inputs], widgets }] as const
   })
-  return Array.flatten(entries)
+  return {
+    inputs: Array.flatMap(placed, ({ inputs }) => inputs),
+    widgets: Array.flatMap(placed, ({ widgets }) => widgets)
+  }
 }
 
 // The options of a CustomCombo, saved from position `start` on. As the editor
 // loads the node, its extension adds an option each time the last one is
 // given a value, so they run to the first empty one, or else end with a new
 // empty one.
-const comboOptions = (saved: Saved, start: number): ReadonlyArray<Entry> => {
+const comboOptions = (saved: Saved, start: number): ReadonlyArray<Placed> => {
   let count = 0
   while (
     Option.exists(savedValue(saved, start + count, comboOption(count).name), (value) => Predicate.isTruthy(value))
   ) {
     count++
   }
-  return Array.makeBy(count + 1, (index) => Option.some(comboOption(index)))
+  return Array.makeBy(count + 1, (index): Placed => {
+    const slot = comboOption(index)
+    return { name: slot.name, slot: Option.some(slot), drawn: held() }
+  })
 }
 
-// The entries the editor saves for a node: its inputs' widgets, then those it
-// adds after them.
-const widgetLayout = (spec: NodeSpec.NodeSpec, saved: Saved): ReadonlyArray<Entry> => {
-  const entries = [
-    ...widgetEntries(drawnIn(spec), spec.inputs, saved, 0),
-    ...Array.flatMap(addedWidgets(spec), ([, { saves }]) => unused(saves))
+// A node of class `spec` as the editor builds it: its inputs' widgets, then
+// those it adds after them.
+const widgetLayout = (spec: NodeSpec.NodeSpec, saved: Saved): Layout => {
+  const own = placeInputs(drawnIn(spec), spec.inputs, saved, 0)
+  const placed = [
+    ...own.widgets,
+    ...Array.map(addedWidgets(spec), ([name, drawn]): Placed => ({ name, slot: Option.none(), drawn }))
   ]
-  return spec.classType === "CustomCombo" ? [...entries, ...comboOptions(saved, entries.length)] : entries
+  const before = Array.flatMap(placed, (widget) => entriesOf(widget))
+  const widgets = spec.classType === "CustomCombo" ? [...placed, ...comboOptions(saved, before.length)] : placed
+  return { inputs: own.inputs, widgets, entries: Array.flatMap(widgets, (widget) => entriesOf(widget)) }
 }
 
 // Each widget of the layout with the value it starts at, or none when it has
 // neither a saved value nor a default.
-const widgetsOf = (layout: ReadonlyArray<Entry>, saved: Saved): ReadonlyArray<Option.Option<Widget>> =>
+const widgetsOf = ({ entries }: Layout, saved: Saved): ReadonlyArray<Option.Option<Widget>> =>
   Array.getSomes(
-    Array.map(layout, (entry, index) =>
+    Array.map(entries, (entry, index) =>
       Option.map(entry, (slot) => Option.map(valueAt(saved, index, slot), (value): Widget => [slot, value]))
     )
   )
@@ -1654,16 +1860,24 @@ const shipsWithComfyUI = (spec: NodeSpec.NodeSpec) =>
 // taken as the editor's own when empty (`null`), as for a display widget its
 // script adds: one that holds a value is a widget the converter does not
 // know, which can come before others and move their values.
-// The names it saves beside them are used only when the positions do not fit
-// the class: where the two disagree, the editor queues the positional value.
-const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.Result<ReadonlyArray<Widget>, Problem> =>
-  Result.match(positional(node.widgets_values), {
+// With `restoreNamed`, the values a node saved by name come first; without,
+// they are used only when the positions do not fit the class.
+const widgetValues = (
+  node: Node,
+  id: string,
+  spec: NodeSpec.NodeSpec,
+  restoreNamed: boolean
+): Result.Result<ReadonlyArray<Widget>, Problem> => {
+  if (restoreNamed && node.widgets_values_named !== undefined) {
+    return Result.succeed(byName(spec, node.widgets_values_named))
+  }
+  return Result.match(positional(node.widgets_values), {
     onFailure: (keyed) => Result.succeed(byName(spec, node.widgets_values_named ?? keyed)),
     onSuccess: (values) => {
       const saved = Saved.ByPosition({ values })
       const layout = widgetLayout(spec, saved)
       const widgets = Option.all(widgetsOf(layout, saved))
-      const past = Array.drop(values, layout.length)
+      const past = Array.drop(values, layout.entries.length)
       if (Option.isSome(widgets) && (shipsWithComfyUI(spec) || Array.every(past, (value) => value === null))) {
         return Result.succeed(widgets.value)
       }
@@ -1672,13 +1886,14 @@ const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.R
             Problem.cases.WidgetsMismatch.make({
               node: id,
               classType: spec.classType,
-              expected: layout.length,
+              expected: layout.entries.length,
               actual: values.length
             })
           )
         : Result.succeed(byName(spec, node.widgets_values_named))
     }
   })
+}
 
 // -----------------------------------------------------------------------------
 // Values
@@ -1686,6 +1901,25 @@ const widgetValues = (node: Node, id: string, spec: NodeSpec.NodeSpec): Result.R
 
 // A list would read as a link; ComfyUI unwraps `__value__`.
 const wrapList = (value: unknown): unknown => (Array.isArray(value) ? { __value__: value } : value)
+
+const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ __value__: Schema.Array(Schema.Unknown) }))
+
+// The list a prompt holds as `{ "__value__": [...] }`, as a widget holds it.
+// An object with other keys as well is no wrapped list, and is held as it is.
+const unwrapList = (value: unknown): unknown =>
+  Predicate.isObject(value) && Record.size(value) === 1
+    ? Option.match(decodeWrapped(value), { onNone: () => value, onSome: ({ __value__: list }) => list })
+    : value
+
+const decodeCurve = Schema.decodeUnknownOption(
+  Schema.Struct({ __type__: Schema.Literal("CURVE"), __value__: Schema.Unknown })
+)
+
+// The curve a prompt holds as `{ "__type__": "CURVE", "__value__": {...} }`,
+// as a widget holds it. The editor wraps a curve again when it queues, and
+// ComfyUI unwraps `__value__` once.
+const unwrapCurve = (value: unknown): unknown =>
+  Option.match(decodeCurve(value), { onNone: () => value, onSome: ({ __value__: curve }) => curve })
 
 const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
 const escapes = /\\([{}|])/g
@@ -1758,6 +1992,41 @@ const expandPrompt = (text: string): Option.Option<string> => {
 const dynamicPrompt = (input: string): Option.Option<string> =>
   Option.map(expandPrompt(String.replace(input, comments, "")), (text) => String.replace(text, escapes, "$1"))
 
+const promptSyntax: ReadonlyArray<string> = ["{", "}", "|"]
+
+// The dynamic prompt the editor sends as `text`, the reverse of
+// `dynamicPrompt`: `{`, `}` and `|` escaped, and each `/` written as the
+// one-option choice `{/}` (`{\/}` after a backslash), so that no `//` or `/*`
+// starts a comment. The editor keeps a backslash with the character after it,
+// then unescapes `\{`, `\}` and `\|`: it sends `\}` for `\\}`, and `\|` for
+// `\\|`, but `\\{` starts a choice, so it can send no backslash before a `{`,
+// nor one at the end: none for such a text.
+const escapePrompt = (text: string): Option.Option<string> => {
+  const chars = String.split(text, "")
+  let escaped = ""
+  let at = 0
+  while (at < chars.length) {
+    const char = Option.getOrElse(Array.get(chars, at), () => "")
+    if (char === "\\") {
+      const next = Array.get(chars, at + 1)
+      if (Option.isNone(next) || next.value === "{") {
+        return Option.none()
+      }
+      escaped +=
+        next.value === "/"
+          ? "{\\/}"
+          : Array.contains(promptSyntax, next.value)
+            ? `\\\\${next.value}`
+            : `\\${next.value}`
+      at += 2
+    } else {
+      escaped += Array.contains(promptSyntax, char) ? `\\${char}` : char === "/" ? "{/}" : char
+      at++
+    }
+  }
+  return Option.some(escaped)
+}
+
 // The classes whose `filename_prefix` the editor fills patterns in when it
 // queues (`saveImageExtraOutput.ts`).
 const fillsPrefix: ReadonlyArray<string> = [
@@ -1822,14 +2091,40 @@ const queued = (classType: string, slot: NodeSpec.InputSlot, value: unknown): Re
   return Result.succeed(value)
 }
 
+// The value the widget of input `slot` holds for the editor to send `value`
+// (as a prompt holds it, a list wrapped), the reverse of `queued`: a list
+// unwrapped, and a dynamic prompt escaped. Or why the editor cannot send it.
+const holdingFor = (classType: string, slot: NodeSpec.InputSlot, value: unknown): Result.Result<unknown, string> => {
+  const unwrapped = unwrapList(value)
+  const saved =
+    Predicate.isString(unwrapped) && NodeSpec.InputSpec.guards.String(slot.spec) && slot.spec.dynamicPrompts
+      ? Result.fromOption(
+          escapePrompt(unwrapped),
+          () =>
+            "the editor rewrites dynamic prompts when it queues, and cannot send a backslash before {, nor one at the end"
+        )
+      : Result.succeed(unwrapped)
+  return Result.flatMap(saved, (holds) =>
+    Result.flatMap(queued(classType, slot, holds), (sent) =>
+      Equal.equals(wrapList(sent), value)
+        ? Result.succeed(holds)
+        : Result.fail("the editor would send something else for any value its widget can hold")
+    )
+  )
+}
+
 // -----------------------------------------------------------------------------
 // Converting
 // -----------------------------------------------------------------------------
 
 type ApiInput = readonly [name: string, value: unknown]
 
+// The type of an input's socket: every type it takes, though its widget is of
+// one (`FLOAT,INT` shown as `FLOAT`).
+const socketType = (slot: NodeSpec.InputSlot): string => slot.socketType ?? specType(slot.spec)
+
 const slotType = (input: InputSlot, slot: NodeSpec.InputSlot): string =>
-  Predicate.isString(input.type) ? input.type : specType(slot.spec)
+  Predicate.isString(input.type) ? input.type : socketType(slot)
 
 // One real node, with its inputs resolved.
 const convertNode = (
@@ -1838,7 +2133,7 @@ const convertNode = (
   { id, node }: Data.TaggedEnum.Value<Vertex, "Node">,
   spec: NodeSpec.NodeSpec
 ): Result.Result<readonly [string, ApiNode], Array.NonEmptyReadonlyArray<Problem>> => {
-  const widgets = widgetValues(node, id, spec)
+  const widgets = widgetValues(node, id, spec, conversion.restoreNamed)
   const saved = Result.getOrElse(widgets, (): ReadonlyArray<Widget> => [])
   const savedByName = Record.fromEntries(Array.map(saved, ([slot, raw]) => [slot.name, raw] as const))
   const drawn = drawnIn(spec)
@@ -2035,7 +2330,8 @@ const usesGroupNodes = (editor: EditorWorkflow): boolean =>
  * Converts a workflow in the editor's format to the API format, with the
  * `NodeSpec`s of its classes (`classTypes` lists them). Editor-only classes
  * are resolved by `VirtualNodes`, even where the server has a class of the
- * same name, as the editor's own class replaces the server's.
+ * same name, as the editor's own class replaces the server's. Widgets saved
+ * both by name and by position are read as `NamedValuesRestore` says.
  *
  * **Example** (Converting a workflow with a subgraph)
  *
@@ -2061,8 +2357,586 @@ export const toApi = Effect.fnUntraced(function* (
     return yield* new ConversionFailed({ problems: [Problem.cases.GroupNodes.make({})] })
   }
   const virtual = yield* VirtualNodes
-  const converted = Result.flatMap(flatten(editor, loadDefinitions(editor)), (graph) =>
-    convertGraph({ specs, virtual, graph, feeds: feedsOf(graph) })
+  const restoreNamed = yield* NamedValuesRestore
+  const converted = Result.flatMap(flatten(editor, loadDefinitions(editor), restoreNamed), (graph) =>
+    convertGraph({ specs, virtual, restoreNamed, graph, feeds: feedsOf(graph) })
   )
+  return yield* Effect.mapError(Effect.fromResult(converted), (problems) => new ConversionFailed({ problems }))
+})
+
+// -----------------------------------------------------------------------------
+// Converting from the API format
+// -----------------------------------------------------------------------------
+
+/**
+ * Options for `fromApi`.
+ *
+ * @since 0.0.4
+ * @category conversion
+ */
+export interface FromApiOptions {
+  /**
+   * The mode every "control after generate" choice is saved in, such as the
+   * one after a seed. `fixed` unless given, so that the workflow, opened in
+   * the editor, runs with the values it holds, as the API workflow does.
+   */
+  readonly controlMode?: NodeSpec.ControlMode | undefined
+}
+
+// The layout, in the editor's canvas units: a column for each depth, `COLUMN`
+// apart, each node `NODE_WIDTH` wide and `GAP` below the one above it, which
+// leaves room for the 30 of the title bar the editor draws above a node's
+// position. A node is as tall as `LGraphNode.computeSize` makes it: `SLOT` for
+// each row of sockets, `WIDGET` for each value its widgets save, but `TEXT`
+// for a text box, and 6 more, or 14 with widgets.
+const COLUMN = 400
+const NODE_WIDTH = 320
+const GAP = 60
+const SLOT = 20
+const WIDGET = 24
+const TEXT = 96
+
+// The editor's id for each node: its API id when that is a whole number the
+// editor counts, else the next free one after the largest of those, in the
+// workflow's order, as the editor gives a node a new id (`freeAfter`).
+const editorIds = (ids: ReadonlyArray<string>): ReadonlyMap<string, number> => {
+  const kept = Array.filterMap(ids, (id) =>
+    Result.fromOption(
+      Option.map(decodeCountedId(id), (number) => [id, number] as const),
+      () => undefined
+    )
+  )
+  const keeps = new Set(Array.map(kept, ([id]) => id))
+  const [, minted] = Array.mapAccum(
+    Array.filter(ids, (id) => !keeps.has(id)),
+    {
+      ids: HashSet.fromIterable(keeps),
+      last: Array.reduce(kept, 0, (last, [, number]) => Math.max(last, number))
+    },
+    (taken: Taken, id) => {
+      const number = freeAfter(taken)
+      return [{ ids: HashSet.add(taken.ids, `${number}`), last: number }, [id, number] as const] as const
+    }
+  )
+  return new Map([...kept, ...minted])
+}
+
+// How many rows each DynamicGroup holds, by name, read from the inputs a
+// prompt gives its rows (`loras.1.strength` is in the second row of `loras`),
+// since the editor never sends the count. A group inside an option or a row
+// is named by its path (`format.loras`, `loras.0.inner`).
+const rowCounts = (inputs: ReadonlyArray<string>): Readonly<Record<string, number>> => {
+  const counts = new Map<string, number>()
+  for (const input of inputs) {
+    const parts = String.split(input, ".")
+    for (let at = 1; at < parts.length - 1; at++) {
+      const row = Option.flatMap(Array.get(parts, at), (part) => decodeCountedId(part))
+      if (Option.isSome(row)) {
+        const group = Array.join(Array.take(parts, at), ".")
+        counts.set(group, Math.max(counts.get(group) ?? 0, row.value + 1))
+      }
+    }
+  }
+  return Record.fromEntries(counts)
+}
+
+// One socket of a node, as the editor saves it: the label it shows in place
+// of the name, `widget` when it belongs to a widget, and the output that
+// feeds it, by API id.
+interface Socket {
+  readonly name: string
+  readonly label: Option.Option<string>
+  readonly type: string
+  readonly widget: boolean
+  readonly from: Option.Option<readonly [node: string, slot: number]>
+}
+
+// A node of the API workflow as the editor holds it, before it is placed and
+// its links are numbered.
+interface Draft {
+  readonly id: string
+  readonly node: ApiNode
+  readonly spec: NodeSpec.NodeSpec
+  readonly sockets: ReadonlyArray<Socket>
+  readonly values: ReadonlyArray<unknown>
+  readonly height: number
+}
+
+const isText = ({ slot }: Placed): boolean =>
+  Option.exists(slot, ({ spec }) => NodeSpec.InputSpec.guards.String(spec) && spec.multiline)
+
+// One node as the editor holds it, with the widgets its class draws for the
+// values it is given, or every input it cannot hold.
+const draftNode = (
+  id: string,
+  node: ApiNode,
+  spec: NodeSpec.NodeSpec,
+  control: NodeSpec.ControlMode
+): Result.Result<Draft, Array.NonEmptyReadonlyArray<Problem>> => {
+  const inputs = Array.map(Record.toEntries(node.inputs), ([name, value]) => [name, unwrapCurve(value)] as const)
+  const links = new Map(
+    Array.filterMap(inputs, ([name, value]) =>
+      ApiGraph.isLink(value) ? Result.succeed([name, value] as const) : Result.failVoid
+    )
+  )
+  // A list that is no link is a `MalformedLink`, which `editorOf` reports.
+  const values = new Map(Array.filter(inputs, ([, value]) => !Array.isArray(value)))
+  const saved = Saved.ByName({
+    values: {
+      ...rowCounts(Array.map(inputs, ([name]) => name)),
+      ...Record.fromEntries(
+        Array.map(Array.fromIterable(values), ([name, value]) => [name, unwrapList(value)] as const)
+      )
+    }
+  })
+  const drawn = drawnIn(spec)
+  const layout = widgetLayout(spec, saved)
+  const problems: Array<Problem> = []
+  const unplaceable = (input: string, reason: string) => {
+    problems.push(Problem.cases.Unplaceable.make({ node: id, input, reason }))
+  }
+
+  const socket = (name: string, type: string, widget: boolean, label = Option.none<string>()): Socket => ({
+    name,
+    label,
+    type,
+    widget,
+    from: Option.fromUndefinedOr(links.get(name))
+  })
+  // Inputs that take only a link: those without a widget, an Autogrow's
+  // copies, and the inputs a `Dynamic` input expands into, under its name.
+  const linkOnly = (name: string): boolean =>
+    Array.some(layout.inputs, (slot) =>
+      NodeSpec.InputSpec.guards.Autogrow(slot.spec)
+        ? Array.some(NodeSpec.optionInputs(slot, undefined), (copy) => copy.name === name)
+        : NodeSpec.InputSpec.guards.Dynamic(slot.spec)
+          ? String.startsWith(name, `${slot.name}.`)
+          : slot.name === name && Option.isNone(drawn(slot))
+    )
+  // The sockets of one input: an Autogrow's, one for each copy up to the one
+  // after the last linked, or to its `min`, as the editor shows them; a
+  // `Dynamic` input's, one for each of its inputs that is linked; a widget's,
+  // unless it has none; or the input's own.
+  const socketsOf = (slot: NodeSpec.InputSlot): ReadonlyArray<Socket> => {
+    if (NodeSpec.InputSpec.guards.Autogrow(slot.spec)) {
+      const copies = NodeSpec.optionInputs(slot, undefined)
+      const last = Array.reduce(copies, -1, (found, copy, index) => (links.has(copy.name) ? index : found))
+      // Each copy shows the name it has in the Autogrow (`a`, `image0`).
+      return Array.map(Array.take(copies, Math.max(last + 1, slot.spec.min - 1) + 1), (copy) =>
+        socket(copy.name, specType(copy.spec), false, Option.some(String.slice(copy.name, slot.name.length + 1)))
+      )
+    }
+    if (NodeSpec.InputSpec.guards.Dynamic(slot.spec)) {
+      return Array.filterMap(Array.fromIterable(links.keys()), (name) =>
+        String.startsWith(name, `${slot.name}.`) ? Result.succeed(socket(name, "*", false)) : Result.failVoid
+      )
+    }
+    return Option.match(drawn(slot), {
+      onNone: () => [socket(slot.name, socketType(slot), false)],
+      onSome: (widget) =>
+        slot.socketless === true || widget.socketless === true ? [] : [socket(slot.name, socketType(slot), true)]
+    })
+  }
+  // The class's inputs, each with those its DynamicCombo option or
+  // DynamicGroup rows add, which follow it in the layout.
+  const own = new Set(Array.map(spec.inputs, ({ name }) => name))
+  const groups = Array.reduce(
+    layout.inputs,
+    Array.empty<readonly [input: NodeSpec.InputSlot, added: ReadonlyArray<NodeSpec.InputSlot>]>(),
+    (found, slot) =>
+      Option.match(Array.last(found), {
+        onSome: ([input, added]) =>
+          own.has(slot.name) ? [...found, [slot, []]] : [...Array.dropRight(found, 1), [input, [...added, slot]]],
+        onNone: () => [[slot, []]]
+      })
+  )
+  const widgetless = (slot: NodeSpec.InputSlot): boolean =>
+    NodeSpec.InputSpec.guards.Autogrow(slot.spec) ||
+    NodeSpec.InputSpec.guards.Dynamic(slot.spec) ||
+    Option.isNone(drawn(slot))
+  // As the editor adds them when it makes the node
+  // (`litegraphService.addInputs`): the sockets of the class's inputs without
+  // a widget, in order, then each widget's, followed by those of the inputs
+  // its option or rows add, which it inserts there (`dynamicWidgets.ts`).
+  const sockets = [
+    ...Array.flatMap(groups, ([input]) => (widgetless(input) ? socketsOf(input) : [])),
+    ...Array.flatMap(groups, ([input, added]) =>
+      widgetless(input) ? [] : [...socketsOf(input), ...Array.flatMap(added, (slot) => socketsOf(slot))]
+    )
+  ]
+  const socketNames = new Set(Array.map(sockets, ({ name }) => name))
+
+  // What a widget starts at when the workflow gives it nothing to hold: its
+  // default, or for a DynamicGroup, how many rows it holds, `min` at least, as
+  // the editor holds no fewer. A save by name reads no position.
+  const startsAt = (slot: Option.Option<NodeSpec.InputSlot>): unknown =>
+    Option.getOrNull(
+      Option.flatMap(slot, (each) =>
+        Option.map(valueAt(saved, 0, each), (start) =>
+          NodeSpec.InputSpec.guards.DynamicGroup(each.spec) && Predicate.isNumber(start)
+            ? Math.max(each.spec.min, start)
+            : start
+        )
+      )
+    )
+  const widgets = Array.getSomes(widgetsOf(layout, saved))
+  const entries = Array.flatMap(layout.widgets, (widget) => {
+    const { name, slot } = widget
+    const linked = links.has(name)
+    const value = values.has(name) ? Option.some(values.get(name)) : Option.none()
+    if (linked && !socketNames.has(name)) {
+      unplaceable(name, "its widget has no socket in the editor, so no link can reach it")
+    }
+    if (linked && Option.exists(slot, (input) => NodeSpec.InputSpec.guards.DynamicCombo(input.spec))) {
+      unplaceable(name, "ComfyUI matches a link to none of its options, and the editor holds one of them")
+    }
+    const heldFor = (input: NodeSpec.InputSlot, given: unknown): unknown =>
+      Result.getOrElse(holdingFor(spec.classType, input, given), (reason) => {
+        problems.push(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason }))
+        return startsAt(slot)
+      })
+    const holds = Sends.$match(widget.drawn.sends, {
+      Held: () =>
+        Option.match(slot, {
+          onNone: () => null,
+          onSome: (input) => {
+            if (Option.isSome(value)) {
+              return heldFor(input, value.value)
+            }
+            // Left out, it holds its default, written so that the editor sends
+            // that: it rewrites some text when it queues.
+            const start = startsAt(slot)
+            const kept =
+              linked ||
+              !Predicate.isString(start) ||
+              Option.contains(Result.getSuccess(queued(spec.classType, input, start)), start)
+            return kept ? start : heldFor(input, start)
+          }
+        }),
+      Fixed: ({ value: sent }) => {
+        if (Option.exists(value, (given) => !Equal.equals(wrapList(sent), given))) {
+          unplaceable(name, "the editor sends a value of its own for this widget")
+        }
+        return startsAt(slot)
+      },
+      Computed: ({ value: compute }) => {
+        const computed = compute(node.inputs, widgets)
+        if (Option.exists(value, (given) => !Equal.equals(wrapList(computed), given))) {
+          unplaceable(
+            name,
+            "the editor works this out from the node's other widgets when it queues, and sends another value"
+          )
+        }
+        return computed
+      },
+      Nothing: () => {
+        if (Option.isSome(value)) {
+          unplaceable(name, "the editor saves this widget's value but never sends it")
+        }
+        return startsAt(slot)
+      },
+      QueueTime: ({ reason }) => {
+        if (!linked) {
+          problems.push(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason }))
+        }
+        return startsAt(slot)
+      }
+    })
+    return Array.map(widget.drawn.saves, (fill) => filled(fill, holds, control) ?? null)
+  })
+
+  const widgetNames = new Set(Array.map(layout.widgets, ({ name }) => name))
+  for (const [name, value] of inputs) {
+    const link = links.has(name)
+    if (widgetNames.has(name) || (link && socketNames.has(name)) || (Array.isArray(value) && !link)) {
+      continue
+    }
+    // The editor sends a value for such a socket only from a subgraph's
+    // widget, which `fromApi` does not make.
+    if (!link && (socketNames.has(name) || linkOnly(name))) {
+      unplaceable(
+        name,
+        "it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt"
+      )
+    } else {
+      problems.push(Problem.cases.UnknownInput.make({ node: id, classType: spec.classType, input: name }))
+    }
+  }
+
+  const widgetHeight = Array.reduce(
+    layout.widgets,
+    0,
+    (height, widget) => height + (isText(widget) ? TEXT : WIDGET * widget.drawn.saves.length)
+  )
+  const rows = Math.max(
+    1,
+    Array.countBy(sockets, ({ widget }) => !widget),
+    spec.outputs.length
+  )
+  return orProblems(
+    {
+      id,
+      node,
+      spec,
+      sockets,
+      values: entries,
+      height: SLOT * rows + (widgetHeight > 0 ? widgetHeight + 8 : 0) + 6
+    },
+    problems
+  )
+}
+
+// What ComfyUI refuses in a workflow's links: lists that are no link, links
+// to a node or an output that is not there, and loops.
+const linkProblems = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  links: ApiGraph.ApiGraph
+): ReadonlyArray<Problem> => [
+  ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
+  ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
+  ...Array.filterMap(links.links, (link) =>
+    Option.match(
+      Option.flatMap(Record.get(workflow, link.source), (source) =>
+        Option.map(Record.get(specs, source.class_type), (spec) => [source, spec] as const)
+      ),
+      {
+        onNone: () => Result.failVoid,
+        onSome: ([source, spec]) =>
+          link.slot < spec.outputs.length
+            ? Result.failVoid
+            : Result.succeed(
+                Problem.cases.MissingOutput.make({
+                  ...link,
+                  classType: source.class_type,
+                  outputs: spec.outputs.length
+                })
+              )
+      }
+    )
+  ),
+  ...Array.map(ApiGraph.loops(links.graph), (nodes) => Problem.cases.Loop.make({ nodes }))
+]
+
+// How far each node is from a node that reads no other: the longest path of
+// links to it, by API id. The links form no loop.
+const depths = (graph: Graph.DirectedGraph<string, ApiGraph.Wire>): ReadonlyMap<string, number> => {
+  const byIndex = new Map<Graph.NodeIndex, number>()
+  const byId = new Map<string, number>()
+  for (const [index, id] of Graph.entries(Graph.topo(graph))) {
+    const depth = Array.reduce(Graph.neighborsDirected(graph, index, "incoming"), 0, (deepest, before) =>
+      Math.max(deepest, (byIndex.get(before) ?? 0) + 1)
+    )
+    byIndex.set(index, depth)
+    byId.set(id, depth)
+  }
+  return byId
+}
+
+const packKeys = ["cnr_id", "aux_id", "ver"] as const
+
+// The node pack a node comes from, which the editor sends in `_meta` from
+// the node's properties (`graphToPrompt`).
+const packOf = ({ _meta: meta }: ApiNode): Readonly<Record<string, string>> =>
+  Record.fromEntries(
+    Array.filterMap(packKeys, (key) =>
+      Result.fromOption(
+        Option.map(
+          Option.filter(Record.get(meta ?? {}, key), (value) => Predicate.isString(value)),
+          (value) => [key, value] as const
+        ),
+        () => undefined
+      )
+    )
+  )
+
+// The workflow in the editor's format: each node placed by depth, its links
+// numbered in the order of the nodes and their sockets.
+const assemble = (drafts: ReadonlyArray<Draft>, graph: Graph.DirectedGraph<string, ApiGraph.Wire>): EditorWorkflow => {
+  const ids = editorIds(Array.map(drafts, ({ id }) => id))
+  const editorId = (id: string): number => ids.get(id) ?? 0
+  const specOf = new Map(Array.map(drafts, ({ id, spec }) => [id, spec] as const))
+  const depth = depths(graph)
+  const tops = new Map<number, number>()
+  const placed = Array.map(drafts, (draft) => {
+    const column = depth.get(draft.id) ?? 0
+    const y = tops.get(column) ?? 0
+    tops.set(column, y + draft.height + GAP)
+    return { draft, column, y }
+  })
+  const order = new Map(
+    Array.map(
+      Array.sort(
+        Array.map(placed, ({ column }, index) => [column, index] as const),
+        Order.Tuple([Order.Number, Order.Number])
+      ),
+      ([, index], at) => [index, at] as const
+    )
+  )
+  const links: Array<Link> = []
+  const outputLinks = new Map<string, Array<number>>()
+  const inputs = Array.map(drafts, ({ id, sockets }) =>
+    Array.map(sockets, ({ from, label, name, type, widget }, slot): InputSlot => {
+      const link = Option.map(from, ([source, output]) => {
+        const linkId = links.length + 1
+        const linkType = Option.match(
+          Option.flatMap(Option.fromUndefinedOr(specOf.get(source)), (spec) => Array.get(spec.outputs, output)),
+          { onNone: () => "*", onSome: (each) => each.type }
+        )
+        links.push([linkId, editorId(source), output, editorId(id), slot, linkType])
+        const key = `${source}:${output}`
+        outputLinks.set(key, [...(outputLinks.get(key) ?? []), linkId])
+        return linkId
+      })
+      return {
+        name,
+        ...Option.match(label, { onNone: () => ({}), onSome: (shown) => ({ label: shown }) }),
+        type,
+        ...(widget ? { widget: { name } } : {}),
+        link: Option.getOrNull(link)
+      }
+    })
+  )
+  const nodes = Array.map(placed, ({ column, draft, y }, index): Node => {
+    const { id, node, spec } = draft
+    const { _meta: meta } = node
+    const title = meta?.title
+    return {
+      id: editorId(id),
+      type: spec.classType,
+      pos: [column * COLUMN, y],
+      size: [NODE_WIDTH, draft.height],
+      flags: {},
+      order: order.get(index) ?? index,
+      mode: 0,
+      inputs: Option.getOrElse(Array.get(inputs, index), () => []),
+      outputs: Array.map(spec.outputs, (output, slot) => {
+        const linked = outputLinks.get(`${id}:${slot}`) ?? []
+        return { name: output.name, type: output.type, links: Array.isReadonlyArrayNonEmpty(linked) ? linked : null }
+      }),
+      ...(title === undefined || title === spec.displayName ? {} : { title }),
+      properties: { "Node name for S&R": spec.classType, ...packOf(node) },
+      widgets_values: draft.values
+    }
+  })
+  return {
+    last_node_id: Array.reduce(Array.fromIterable(ids.values()), 0, (last, each) => Math.max(last, each)),
+    last_link_id: links.length,
+    nodes,
+    links,
+    groups: [],
+    config: {},
+    extra: {},
+    version: 0.4
+  }
+}
+
+const editorOf = (
+  workflow: Readonly<Record<string, ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  virtual: Readonly<Record<string, VirtualNode>>,
+  control: NodeSpec.ControlMode
+): Result.Result<EditorWorkflow, Array.NonEmptyReadonlyArray<Problem>> => {
+  const links = ApiGraph.fromNodes(workflow)
+  const [drafts, nodeProblems] = Array.separate(
+    Array.map(Record.toEntries(workflow), ([id, node]) =>
+      Record.has(virtual, node.class_type)
+        ? Result.fail(Array.of(Problem.cases.EditorOnlyClass.make({ node: id, classType: node.class_type })))
+        : Option.match(Record.get(specs, node.class_type), {
+            onNone: () =>
+              Result.fail(Array.of(Problem.cases.UnknownNodeClass.make({ node: id, classType: node.class_type }))),
+            onSome: (spec) => draftNode(id, node, spec, control)
+          })
+    )
+  )
+  const problems = [...Array.flatten(nodeProblems), ...linkProblems(workflow, specs, links)]
+  return Array.isReadonlyArrayNonEmpty(problems) ? Result.fail(problems) : Result.succeed(assemble(drafts, links.graph))
+}
+
+/**
+ * Converts a workflow in the API format, such as one `Graph.build` makes or
+ * a prompt ComfyUI ran, to the editor's format, with the `NodeSpec`s of its
+ * classes, so that it can be opened and changed in ComfyUI's editor or saved
+ * with `SaveWorkflow`. `toApi` gives the workflow back, but for the changes
+ * below.
+ *
+ * - **Node ids.** The editor's are numbers. A node keeps an id that is a whole
+ *   number (`"12"`); any other (`"sampler"`, a subgraph's `"12:5"`) gets the
+ *   next free number after the largest kept, in the workflow's order, and
+ *   `toApi` gives the node back under it.
+ * - **Widgets.** `widgets_values` holds an entry for each widget, in the order
+ *   the editor builds them: each "control after generate" choice saved as
+ *   `controlMode` (`fixed` unless given), so the editor runs the seed it
+ *   holds; a list unwrapped from `{ "__value__": [...] }`, and a curve from
+ *   `{ "__type__": "CURVE", "__value__": {...} }`; a dynamic prompt
+ *   escaped so that the editor sends it as it is (`{`, `}`, `|` and `/`
+ *   written so that it reads no choice and no comment); and the entries the
+ *   prompt never sees, such as an upload button's, a DynamicGroup's row count
+ *   (from the rows the prompt gives) and the values the editor works out
+ *   itself (CustomCombo's index). A widget the workflow leaves out starts at
+ *   its default, which `toApi` then sends, as the editor sends every widget.
+ *   So does an input the editor gives the class itself (a 3D view's `image`).
+ * - **Links.** A linked input is a socket, a widget's with a `widget` entry,
+ *   with the link in `links` and in its source's output. An Autogrow's copies
+ *   are sockets named under it (`images.image0`).
+ * - **Titles and packs.** `_meta.title` is the node's title, unless it is the
+ *   class's display name; `_meta`'s `cnr_id`, `aux_id` and `ver` go to the
+ *   node's properties, where the editor reads them. Other keys of a node or
+ *   its `_meta` are not kept.
+ * - **Layout.** Nodes are laid out left to right in columns by depth (the
+ *   longest chain of links from a node that reads none), top to bottom in
+ *   the workflow's order within a column, sized as the editor sizes them.
+ *   With no saved view (`extra.ds`), the editor fits the view to them.
+ *
+ * It refuses what the editor cannot hold as given, listing every case in one
+ * `ConversionFailed`: classes the specs lack or that the editor takes for its
+ * own (`VirtualNodes`), broken links and loops, inputs the node does not have,
+ * values for inputs that are only sockets, links to widgets without a
+ * socket, values other than the editor's own for its widgets, and values the
+ * editor makes when it queues, which `toApi` refuses too.
+ *
+ * **Example** (Opening an API-format workflow in the editor)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const editor = Effect.runSync(EditorWorkflow.fromApi(Samples.txt2img, specs))
+ * const sampler = editor.nodes.find((node) => node.type === "KSampler")
+ *
+ * sampler?.widgets_values // => [156680208700286, "fixed", 20, 8, "euler", "normal", 1]
+ * Effect.runSync(EditorWorkflow.toApi(editor, specs))["3"] // => Samples.txt2img["3"]
+ * ```
+ *
+ * **Example** (Numbering a node whose id is not a number)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const workflow = {
+ *   photo: { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Photo" } },
+ *   "2": { class_type: "SaveImage", inputs: { images: ["photo", 0], filename_prefix: "cat" }, _meta: { title: "Save Image" } }
+ * }
+ * const editor = Effect.runSync(EditorWorkflow.fromApi(workflow, specs))
+ *
+ * editor.nodes.map((node) => node.id) // => [2, 3]
+ * Effect.runSync(EditorWorkflow.toApi(editor, specs))["2"]?.inputs // => { images: ["3", 0], filename_prefix: "cat" }
+ * ```
+ *
+ * @since 0.0.4
+ * @category conversion
+ */
+export const fromApi = Effect.fnUntraced(function* (
+  workflow: Readonly<Record<string, ApiNode>>,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  options?: FromApiOptions
+): Effect.fn.Return<EditorWorkflow, ConversionFailed> {
+  const virtual = yield* VirtualNodes
+  const converted = editorOf(workflow, specs, virtual, options?.controlMode ?? "fixed")
   return yield* Effect.mapError(Effect.fromResult(converted), (problems) => new ConversionFailed({ problems }))
 })

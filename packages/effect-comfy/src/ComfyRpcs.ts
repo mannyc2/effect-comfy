@@ -25,12 +25,16 @@ import {
   JobSortBy,
   JobsPage,
   JobStatus,
+  LogEntry,
+  ModelMetadata,
   NewPromptId,
+  NodeReplacements,
   NodeSearchResult,
   PromptId,
   Queue,
   Queued,
   RunEvent,
+  ServerFeatures,
   SortOrder,
   SystemStats,
   TemplateSource,
@@ -40,6 +44,7 @@ import {
 } from "./ComfySchema.ts"
 import {
   ComfyRequestError,
+  ModelMetadataNotFound,
   PromptNotFound,
   PromptValidationError,
   RunFailed,
@@ -76,6 +81,20 @@ const WatchErrors = Schema.Union([ComfyRequestError, PromptNotFound, RunFailed, 
  */
 export const GetSystemStats = Rpc.make("GetSystemStats", { success: SystemStats, error: ComfyRequestError })
   .annotate(OpenRpc.Description, "Show the ComfyUI server's version, OS and GPU memory.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /features`: the server's feature flags, which differ from one server
+ * to the next, so a pool of several asks for a backend to be named.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetFeatures = Rpc.make("GetFeatures", { success: ServerFeatures, error: ComfyRequestError })
+  .annotate(
+    OpenRpc.Description,
+    "Show the ComfyUI server's feature flags: what it supports (supports_preview_metadata, node_replacements, ...) and how it is set up (max_upload_size in bytes, ...), under ComfyUI's names."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -129,6 +148,25 @@ export const SearchNodes = Rpc.make("SearchNodes", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * `GET /node_replacements`: the classes ComfyUI renamed or retired, and what
+ * to use instead. A server without the route, older than node replacements,
+ * replaces no class, so its answer is empty, not an error; its feature flags
+ * (`GetFeatures`) say which it is (`node_replacements`).
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetNodeReplacements = Rpc.make("GetNodeReplacements", {
+  success: NodeReplacements,
+  error: ComfyRequestError
+})
+  .annotate(
+    OpenRpc.Description,
+    "List the node classes ComfyUI renamed or retired, by old class, each with the class to use instead and how its inputs, widget values and outputs carry over. ComfyUI itself applies the first one to a queued workflow that uses an old class it lacks, when it has the new class. Empty on servers too old to replace nodes."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * `GET /models`.
  *
  * @since 0.0.0
@@ -153,6 +191,30 @@ export const ListModels = Rpc.make("ListModels", {
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "List the model files in one folder.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /view_metadata/{folder}?filename=`: the `__metadata__` of a
+ * `.safetensors` model file's header. ComfyUI answers 404 for every reason it
+ * has none; `ModelMetadataNotFound` says which.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetModelMetadata = Rpc.make("GetModelMetadata", {
+  payload: {
+    folder: Schema.String.annotate({ description: "A folder from ListModelFolders, such as loras" }),
+    filename: Schema.String.annotate({
+      description: "A .safetensors file from ListModels for that folder, such as styles/ink.safetensors"
+    })
+  },
+  success: ModelMetadata,
+  error: Schema.Union([ModelMetadataNotFound, ComfyRequestError])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Read the metadata a .safetensors model file carries in its header (__metadata__): its base model, training notes, tags and trigger words, as strings. Fails with ModelMetadataNotFound, saying whether the folder, the file or its metadata is missing."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -386,6 +448,15 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
   .annotate(OpenRpc.Description, "Delete the whole history. Output files stay on disk.")
   .annotate(Tool.Destructive, true)
 
+// What `GET /view` is asked for, the same whether it is read whole or as a stream.
+const viewing = {
+  ...ImageRef.fields,
+  channel: Schema.optional(ImageChannel).annotate({
+    description:
+      'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
+  })
+}
+
 /**
  * `GET /view`.
  *
@@ -393,17 +464,34 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
  * @category rpcs
  */
 export const GetImage = Rpc.make("GetImage", {
-  payload: {
-    ...ImageRef.fields,
-    channel: Schema.optional(ImageChannel).annotate({
-      description:
-        'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'
-    })
-  },
+  payload: viewing,
   success: Schema.Uint8Array,
   error: ComfyRequestError
 })
   .annotate(OpenRpc.Description, "Download an image (or other file) that ComfyUI stored.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /view`, as the bytes arrive, for a file too large to hold whole, such
+ * as a video. Each chunk holds at most 64 KiB, whatever the transport gave,
+ * so through a host each is one small message, and a host reads from ComfyUI
+ * only a few chunks ahead of the caller. Stopping the stream closes the
+ * request to ComfyUI. A failure before the first chunk is ComfyUI's answer, as
+ * `GetImage` gives it; one after it is a download cut short.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const GetImageStream = Rpc.make("GetImageStream", {
+  payload: viewing,
+  success: Schema.Uint8Array,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Download a file that ComfyUI stored as a stream of chunks of at most 64 KiB, for files too large to hold whole."
+  )
   .annotate(Tool.Readonly, true)
 
 /**
@@ -750,6 +838,40 @@ export const Events = Rpc.make("Events", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * What ComfyUI writes to its console, from now on: the stream subscribes
+ * this connection to ComfyUI's log as it starts (`PATCH
+ * /internal/logs/subscribe`), and unsubscribes when the last such stream on
+ * the connection ends or is interrupted. With `backlog`, it starts with the
+ * writes ComfyUI still holds (`GET /internal/logs/raw`, its last 300 by
+ * default). What ComfyUI writes while the WebSocket is down is lost.
+ *
+ * The log holds what ComfyUI prints: the prompts it runs, the paths of its
+ * files and models, the errors of custom nodes. A `MultiHost` guards this
+ * procedure with `HostGuards.AdminBearerToken`, so with `cluster.adminToken`
+ * set only that token reads the log, and a pool of several backends asks for
+ * one to be named, as each has a log of its own. A `ComfyHost` has one token,
+ * which gives its callers every procedure.
+ *
+ * @since 0.0.4
+ * @category rpcs
+ */
+export const SubscribeLogs = Rpc.make("SubscribeLogs", {
+  payload: {
+    backlog: Schema.optional(Schema.Boolean).annotate({
+      description: "Start with the writes ComfyUI still holds (its last 300 by default), then follow"
+    })
+  },
+  success: LogEntry,
+  error: ComfyRequestError,
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Stream what ComfyUI writes to its console, as it writes it, in pieces: each with ComfyUI's local time and the text, ANSI colors and newlines included. The log can hold prompts and file paths, so a MultiHost serves it only with its admin token."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * Keys invalidated through Effect's `Reactivity` service when write procedures
  * succeed. Frontends (`AtomRpc`, Effect UI queries) can subscribe to these keys
  * to refresh automatically after mutations.
@@ -771,10 +893,13 @@ export const ReactivityKeys = {
  */
 export class ComfyRpcs extends RpcGroup.make(
   GetSystemStats,
+  GetFeatures,
   GetObjectInfo,
   SearchNodes,
+  GetNodeReplacements,
   ListModelFolders,
   ListModels,
+  GetModelMetadata,
   ListEmbeddings,
   QueuePrompt,
   GetQueue,
@@ -788,12 +913,14 @@ export class ComfyRpcs extends RpcGroup.make(
   DeleteHistory,
   ClearHistory,
   GetImage,
+  GetImageStream,
   UploadImage,
   UploadMask,
   Run,
   WatchPrompt,
   QueueStatus,
   Events,
+  SubscribeLogs,
   DescribeTemplate,
   RunTemplate,
   ListWorkflows,

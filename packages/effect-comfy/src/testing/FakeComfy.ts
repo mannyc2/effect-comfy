@@ -1,5 +1,6 @@
 /**
- * A fake ComfyUI on a real HTTP server, for tests.
+ * A fake ComfyUI for tests, on a real HTTP server (`layer`) or in memory
+ * (`layerClient`).
  *
  * It answers the REST endpoints the handlers use and runs queued prompts one
  * at a time, sending the WebSocket messages ComfyUI sends, in ComfyUI's order
@@ -34,7 +35,9 @@
  * closes, ComfyUI forgets the client id, so that the later socket gets
  * nothing more either; the fake forgets only the socket that closed.
  *
- * What a prompt does depends on the class types in its workflow:
+ * What a prompt does is what `Options.onPrompt` decides (an `Outcome`), as
+ * `layerWith` and `layerClientWith` take it. Left to the fake, as `layer` and
+ * `layerClient` leave it, it depends on the class types in its workflow:
  *
  * - `Fails`: a node raises (`execution_error`).
  * - `Interrupted`: the prompt is interrupted (`execution_interrupted`).
@@ -44,12 +47,13 @@
  * - `Busy`: the prompt starts, then runs until the test calls `release`
  *   (and succeeds) or ComfyUI is asked to interrupt it, at any time after it
  *   started.
- * - `BadNode`: `POST /prompt` rejects the workflow with a 400. The fake
- *   checks nothing else about a workflow; of the rest of the body, it checks
- *   what ComfyUI does before it validates the workflow: that `float()` takes
- *   its `number`, when it sends one, that there is a workflow, and that a
- *   `prompt_id`, when sent, is a UUID in lowercase.
- * - `DropsRequest`: the `ComfyConnection` that `layer` provides loses the
+ * - `BadNode`: `POST /prompt` rejects the workflow with a 400. Of the rest
+ *   of the workflow the fake checks only the files its loaders name
+ *   (below); of the rest of the body, it checks what ComfyUI does before it
+ *   validates the workflow: that `float()` takes its `number`, when it sends
+ *   one, that there is a workflow, and that a `prompt_id`, when sent, is a
+ *   UUID in lowercase.
+ * - `DropsRequest`: the `ComfyConnection` the fake provides loses the
  *   `POST /prompt` request, as a dropped connection does, the first time it
  *   sends each prompt: once per `prompt_id`, or per body when the request
  *   names none. Sent again, the request goes through.
@@ -60,6 +64,22 @@
  * Only a node's `class_type` counts: the same words in an input, a title or a
  * file name change nothing.
  *
+ * `POST /prompt` first replaces the nodes of each class the fake lacks and has
+ * a replacement for (`nodeReplacements`), as ComfyUI does. Then, unless it
+ * rejects the prompt otherwise (`BadNode`, or a `Reject` from
+ * `Options.onPrompt`), it checks the file each `LoadImage`, `LoadImageMask`,
+ * `LoadImageOutput`, `LoadAudio`, `LoadVideo`, `LoadLatent`, `Load3D` and
+ * `Load3DAdvanced` names, as ComfyUI 0.46.4's
+ * `VALIDATE_INPUTS` and `validate_prompt` do, in the nodes the output nodes
+ * run (those `partial_execution_targets` names, when sent): a file that is
+ * not in its annotation's folder (`[output]`), or else the input folder, is a
+ * `custom_validation_failed` error of that node, `image - Invalid image file:
+ * <name>`. When no output node is left valid, the answer is ComfyUI's 400
+ * (`prompt_outputs_failed_validation`, with every failed node in
+ * `node_errors`); otherwise the prompt is queued, with those reports in the
+ * answer's `node_errors`. So a workflow loads a file only once it is uploaded
+ * (`clearUploads` takes it away again), or one the fake starts with.
+ *
  * `POST /interrupt` interrupts the running prompt (only the one it names,
  * when its `prompt_id` is one Python takes as true, as ComfyUI does), and
  * `POST /queue` deletes pending prompts (one for each id it is sent) or
@@ -67,15 +87,18 @@
  * Every query parameter is read as aiohttp's `query.get` reads it: the first
  * of a repeated one.
  *
- * Its node classes are those of `Samples.objectInfo`, and its model folders
- * are `checkpoints`, which holds the checkpoints `CheckpointLoaderSimple`
- * offers, and `loras` and `vae`, which are empty.
+ * Unless `Options` give others, its node classes are those of
+ * `Samples.objectInfo`, and its model folders are `checkpoints`, which holds
+ * the checkpoints `CheckpointLoaderSimple` offers, and `loras` and `vae`,
+ * which are empty. `GET /view_metadata/{folder}` serves `modelMetadata` for
+ * those files.
  *
  * It also keeps the user's saved workflows (starting with `savedWorkflows`),
  * which the user data routes read and write as ComfyUI's do, keeps uploaded
  * images, which `GET /view` serves and, once in the input folder itself,
  * `LoadImage` offers (as it offers `cat.png` and `dog.png`, there from the
- * start), and serves a template gallery (`gallery`). Its folders sit where a
+ * start unless `files` names others), and serves a template gallery
+ * (`gallery`). Its folders sit where a
  * ComfyUI started in `/ComfyUI` keeps them (`output`, `input`, `temp`, and
  * `user/default` for the user's data), and it resolves the paths it is sent
  * as ComfyUI does, with Python's
@@ -101,12 +124,30 @@
  * the time it was queued, and without the API keys ComfyUI keeps apart), and
  * `/queue`, `/history` and `/api/jobs/{id}` give that back.
  *
- * The same server also serves `ComfyHost` at `/rpc`, with the token `token`,
- * backed by a `ComfyConnection` to the fake itself.
+ * `GET /node_replacements` answers `nodeReplacements`, ComfyUI's replacements
+ * for some of its own nodes. The fake keeps a log as ComfyUI's `app/logger.py`
+ * does: each write to ComfyUI's output (the `got prompt` line `POST /prompt`
+ * starts with, or what a test writes with `Fake.log`), with its time, the last
+ * 300 of them, which `GET /internal/logs/raw` answers. `PATCH
+ * /internal/logs/subscribe` subscribes a client id to it, as ComfyUI's
+ * `TerminalService` does: its socket then gets each write in a `logs` message,
+ * with the terminal's size (80 by 24) the first time ComfyUI reads it, and
+ * nothing more once the client id unsubscribes, or has no socket open as the
+ * log is written, which unsubscribes it.
  *
- * It runs on any platform: `layer` needs an `HttpServer`, such as Node's
- * `NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })`, and
- * connects with the global `fetch` and `WebSocket`.
+ * A test reads what clients sent it from the `Fake` service: the workflows it
+ * queued (`submittedWorkflows`), the files uploaded (`uploads`) and the client
+ * ids subscribed to the log (`logSubscribers`).
+ *
+ * It runs on any platform. `layer` needs an `HttpServer`, such as Node's
+ * `NodeHttpServer.layer(createServer, { port: 0, host: "127.0.0.1" })`,
+ * connects with the global `fetch` and `WebSocket`, and also serves
+ * `ComfyHost` at `/rpc`, with the token `token`, backed by a
+ * `ComfyConnection` to the fake itself. `layerClient` needs nothing: its
+ * client's requests go straight to the same routes and its sockets are pairs
+ * of objects, with no port, `fetch` or `WebSocket`, and no `/rpc`. Both send
+ * the same messages in the same order, and both lose requests and sockets
+ * the same way (`DropsRequest`, `dropSockets`).
  *
  * @since 0.0.0
  */
@@ -114,7 +155,9 @@ import {
   Array,
   Bytes,
   Context,
+  DateTime,
   Effect,
+  FiberSet,
   Formatter,
   HashSet,
   Latch,
@@ -128,7 +171,9 @@ import {
   Record,
   Ref,
   Result,
+  Scheduler,
   Schema,
+  type Scope,
   Stream,
   String,
   SubscriptionRef
@@ -139,22 +184,30 @@ import {
   HttpClient,
   HttpClientError,
   type HttpClientRequest,
+  HttpEffect,
   type Headers,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
+  Mime,
   Multipart,
+  Url,
   UrlParams
 } from "effect/http"
 import { Socket } from "effect/socket"
+import * as ComfyClient from "../ComfyClient.ts"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
+import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
+import * as FileLoaders from "./internal/fileLoaders.ts"
 import * as Jobs from "./internal/jobs.ts"
+import * as MemorySocket from "./internal/memorySocket.ts"
 import * as Optimistic from "./internal/optimistic.ts"
 import * as Png from "./internal/png.ts"
 import * as Python from "./internal/python.ts"
+import * as ReplaceNodes from "./internal/replaceNodes.ts"
 import { objectInfo, subgraphEditor, txt2imgEditor, upscale } from "./Samples.ts"
 
 /**
@@ -249,6 +302,81 @@ export const serverFeatures = {
 }
 
 /**
+ * What `GET /node_replacements` sends: four of the replacements ComfyUI
+ * 0.46.4 registers for its own nodes (`comfy_extras/nodes_replacements.py`),
+ * as its `NodeReplace.as_dict` writes them.
+ *
+ * @since 0.0.4
+ * @category fixtures
+ */
+export const nodeReplacements = {
+  ResizeImagesByLongerEdge: [
+    {
+      new_node_id: "ImageScaleToMaxDimension",
+      old_node_id: "ResizeImagesByLongerEdge",
+      old_widget_ids: ["longer_edge"],
+      input_mapping: [
+        { new_id: "image", old_id: "images" },
+        { new_id: "largest_size", old_id: "longer_edge" },
+        { new_id: "upscale_method", set_value: "lanczos" }
+      ],
+      output_mapping: [{ new_idx: 0, old_idx: 0 }]
+    }
+  ],
+  ImageBatch: [
+    {
+      new_node_id: "BatchImagesNode",
+      old_node_id: "ImageBatch",
+      old_widget_ids: null,
+      input_mapping: [
+        { new_id: "images.image0", old_id: "image1" },
+        { new_id: "images.image1", old_id: "image2" }
+      ],
+      output_mapping: null
+    }
+  ],
+  T2IAdapterLoader: [
+    {
+      new_node_id: "ControlNetLoader",
+      old_node_id: "T2IAdapterLoader",
+      old_widget_ids: null,
+      input_mapping: [{ new_id: "control_net_name", old_id: "t2i_adapter_name" }],
+      output_mapping: null
+    }
+  ],
+  Load3DAnimation: [
+    {
+      new_node_id: "Load3D",
+      old_node_id: "Load3DAnimation",
+      old_widget_ids: null,
+      input_mapping: null,
+      output_mapping: null
+    }
+  ]
+}
+
+/**
+ * The metadata `GET /view_metadata/{folder}` sends for the fake's own model
+ * files, by folder and file: sample `modelspec.*` keys for the checkpoint
+ * `sd_xl_base_1.0.safetensors`. The other checkpoint,
+ * `v1-5-pruned-emaonly.safetensors`, has none, as a file whose header holds
+ * no `__metadata__`.
+ *
+ * @since 0.0.4
+ * @category fixtures
+ */
+export const modelMetadata: Readonly<Record<string, Readonly<Record<string, ComfySchema.ModelMetadata>>>> = {
+  checkpoints: {
+    "sd_xl_base_1.0.safetensors": {
+      "modelspec.sai_model_spec": "1.0.0",
+      "modelspec.architecture": "stable-diffusion-xl-v1-base",
+      "modelspec.title": "SDXL 1.0 Base",
+      "modelspec.resolution": "1024x1024"
+    }
+  }
+}
+
+/**
  * The settings `txt2img.json` carries under `extra`.
  *
  * @since 0.0.0
@@ -301,6 +429,181 @@ export const gallery: {
   workflows: { "default.json": txt2imgEditor, "comfyui-scaler/scale-photo.json": subgraphEditor }
 }
 
+/**
+ * A file in one of ComfyUI's folders, and its bytes: one a client uploaded
+ * (`Fake.uploads`), or one a prompt writes as it runs (`Outcome`).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const StoredFile = Schema.Struct({ file: ComfySchema.ImageRef, bytes: Schema.Uint8Array })
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type StoredFile = typeof StoredFile.Type
+
+// One update of a node's progress bar: `value` of `max`, and the live preview
+// ComfyUI sends with it, if any.
+const Step = Schema.Struct({
+  value: Schema.Finite,
+  max: Schema.Finite,
+  preview: Schema.optional(Schema.Struct({ format: Schema.Literals(["jpeg", "png"]), image: Schema.Uint8Array }))
+})
+
+// What a prompt that runs shows, however it ends.
+const runFields = {
+  outputs: Schema.optional(ComfySchema.Outputs),
+  progress: Schema.optional(Schema.Record(Schema.String, Schema.Array(Step))),
+  files: Schema.optional(Schema.Array(StoredFile))
+}
+
+/**
+ * What the fake does with a prompt, as `Options.onPrompt` decides when
+ * `POST /prompt` sends it:
+ *
+ * - `Succeed`: the prompt runs, and every node finishes.
+ * - `Fail`: the prompt runs until node `nodeId`, which raises: ComfyUI's
+ *   `execution_error`, with `exceptionType` (such as
+ *   `torch.OutOfMemoryError`), `message` and `traceback`, and the class type
+ *   the workflow gives the node.
+ * - `Interrupt`: the prompt runs until node `nodeId`, where it is interrupted
+ *   (`execution_interrupted`).
+ * - `Reject`: `POST /prompt` refuses the workflow with a 400 and ComfyUI's
+ *   validation report: `{ error: { type, message, details, extra_info },
+ *   node_errors }`, from `errorType`, `message`, `details` (`""` when left
+ *   out), `extraInfo` (`{}`) and `nodeErrors` (`{}`), which go on the wire as
+ *   they are. Nothing is queued.
+ * - `Default`: what the class types in the workflow say (the module doc).
+ *
+ * A prompt that runs runs the nodes ComfyUI would, each once and after those
+ * its inputs link to: its output nodes (those the request names, when it
+ * names some, but none whose loader lacks its file) and what they read from,
+ * or every node when it has no output node. A node the outcome names runs
+ * too, whether the workflow has it or not. ComfyUI caches none of them. While a node runs, its
+ * `progress` steps play (each with its preview, if any); when it finishes,
+ * the client hears its `outputs`, if any. The history keeps the outputs of the
+ * nodes that finished. As the prompt starts, the fake writes `files`; as a
+ * node finishes, `imageBytes` for each file its outputs name that the fake
+ * holds no file for, so `GET /view` serves every one.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const Outcome = Schema.TaggedUnion({
+  Succeed: runFields,
+  Fail: {
+    ...runFields,
+    nodeId: Schema.String,
+    exceptionType: Schema.String,
+    message: Schema.String,
+    traceback: Schema.optional(Schema.Array(Schema.String))
+  },
+  Interrupt: { ...runFields, nodeId: Schema.String },
+  Reject: {
+    errorType: Schema.String,
+    message: Schema.String,
+    details: Schema.optional(Schema.String),
+    extraInfo: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    nodeErrors: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+  },
+  Default: {}
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type Outcome = typeof Outcome.Type
+
+// The outcomes that run the prompt, which a queued prompt keeps.
+type Played = Exclude<Outcome, { readonly _tag: "Reject" | "Default" }>
+
+/**
+ * A prompt as `POST /prompt` sent it, for `Options.onPrompt` to look at.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface Prompt {
+  /** The id the request named, or the one ComfyUI made for it. */
+  readonly promptId: ComfySchema.PromptId
+  /** The workflow ComfyUI checks: with each class it renamed replaced (`Options.nodeReplacements`). */
+  readonly workflow: ApiWorkflow.ApiWorkflow
+  /** The client the request named, whose socket hears how the prompt runs. */
+  readonly clientId: string | undefined
+  /** The `extra_data` ComfyUI keeps with the prompt, as `/queue` and `/history` give it back. */
+  readonly extraData: Readonly<Record<string, unknown>>
+  /**
+   * The output nodes the request asked ComfyUI to run (its
+   * `partial_execution_targets`), or `undefined` when it named none, so
+   * that every output node runs.
+   */
+  readonly outputs: ReadonlyArray<string> | undefined
+  /**
+   * The output nodes, among those to run, that a loader leaves without its
+   * file: ComfyUI does not run them, and refuses the prompt when they are all.
+   */
+  readonly missingFiles: ReadonlyArray<string>
+}
+
+/**
+ * What `layerWith` and `layerClientWith` answer in place of the fake's own.
+ * Each is optional: left out, the fake answers as `layer` does.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface Options {
+  /**
+   * What `GET /object_info` answers, and the classes
+   * `GET /object_info/{class}` answers one of. It replaces
+   * `Samples.objectInfo`, whose `LoadImage` offers the images in the input
+   * folder; this one offers what it says, and, in each input that uploads to
+   * the input folder, the files of its kind uploaded since.
+   */
+  readonly objectInfo?: Readonly<Record<string, unknown>> | undefined
+  /** The model folders `GET /models` lists, and the files `GET /models/{folder}` lists in each. */
+  readonly models?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  /**
+   * The metadata `GET /view_metadata/{folder}` sends, by folder and file, in
+   * place of `modelMetadata`. Only a file `models` (or the fake's own
+   * folders) lists has any; a listed file without an entry here has none.
+   */
+  readonly modelMetadata?:
+    | Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>>
+    | undefined
+  /** What `GET /system_stats` answers, in place of `systemStats`. */
+  readonly systemStats?: Readonly<Record<string, unknown>> | undefined
+  /**
+   * What `GET /features` answers, and the `feature_flags` message a client
+   * gets for its own, in place of `serverFeatures`.
+   */
+  readonly features?: Readonly<Record<string, unknown>> | undefined
+  /**
+   * The files the fake's folders hold as it starts, in place of `cat.png` and
+   * `dog.png` in the input folder: `GET /view` serves them, and the loaders'
+   * check finds them. `outputImage` is there either way.
+   */
+  readonly files?: ReadonlyArray<StoredFile> | undefined
+  /**
+   * What `GET /node_replacements` answers, as ComfyUI writes it, in place of
+   * `nodeReplacements`.
+   */
+  readonly nodeReplacements?: Readonly<Record<string, unknown>> | undefined
+  /**
+   * Decides what each prompt does. The fake calls it in `POST /prompt`, as
+   * ComfyUI validates a prompt: after the checks the module doc lists for
+   * every body, and before it queues the prompt, so a `Reject` is the
+   * answer to that request. Any other outcome plays when the prompt runs,
+   * in its turn, and `POST /interrupt` stops it as ComfyUI would: as the next
+   * node starts, or after the step that is running. Left out, or for a body
+   * whose `prompt` is not an object, every prompt is `Default`.
+   */
+  readonly onPrompt?: ((prompt: Prompt) => Effect.Effect<Outcome, never, Fake>) | undefined
+}
+
 const toJson = (value: unknown): string => Formatter.formatJson(value)
 
 /** A text frame `{ type, data }`. */
@@ -312,8 +615,15 @@ const statusFrame = (queueRemaining: number, sid?: string) =>
     ...(sid === undefined ? {} : { sid })
   })
 
+type Preview = NonNullable<typeof Step.Type.preview>
+
 // Binary frame type 4: u32 type, u32 metadata length, metadata JSON, image.
-const previewFrame = (promptId: string, node: string, workflow: Readonly<Record<string, unknown>>): Uint8Array => {
+const previewFrame = (
+  promptId: string,
+  node: string,
+  workflow: Readonly<Record<string, unknown>>,
+  preview: Preview
+): Uint8Array => {
   const metadata = new TextEncoder().encode(
     toJson({
       ...workflow,
@@ -322,14 +632,14 @@ const previewFrame = (promptId: string, node: string, workflow: Readonly<Record<
       display_node_id: node,
       parent_node_id: null,
       real_node_id: node,
-      image_type: "image/jpeg"
+      image_type: `image/${preview.format}`
     })
   )
   const header = new Uint8Array(8)
   const view = new DataView(header.buffer)
   view.setUint32(0, 4)
   view.setUint32(4, metadata.length)
-  return Bytes.concat([header, metadata, previewBytes])
+  return Bytes.concat([header, metadata, preview.image])
 }
 
 interface Job {
@@ -338,13 +648,21 @@ interface Job {
   readonly promptId: string
   readonly clientId: string | undefined
   readonly prompt: unknown
-  /** The scenarios the prompt's nodes pick, which say what the prompt does. */
+  /**
+   * The scenarios the prompt's nodes pick, which say what a `Default` prompt
+   * does. A prompt that `onPrompt` gave another outcome picks none.
+   */
   readonly scenarios: HashSet.HashSet<Scenario>
+  /** What `onPrompt` said the prompt does as it runs, unless that was `Default`. */
+  readonly played: Option.Option<Played>
   /** What ComfyUI adds to the data of each of the prompt's messages. */
   readonly workflow: Readonly<Record<string, unknown>>
   /** What ComfyUI keeps with the prompt, made by `promptExtraData`. */
   readonly extraData: Readonly<Record<string, unknown>>
-  readonly outputsToExecute: ReadonlyArray<string> | undefined
+  /** The output nodes ComfyUI runs: none when the fake queued a prompt that has none. */
+  readonly outputsToExecute: ReadonlyArray<string>
+  /** The output nodes it does not run, since they failed its check. */
+  readonly failedOutputs: ReadonlyArray<string>
   readonly createTime: number
 }
 
@@ -391,6 +709,7 @@ const PromptBody = Schema.Struct({
 })
 
 const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
+const decodeWorkflow = Schema.decodeUnknownOption(ApiWorkflow.ApiWorkflow)
 
 // The class types that change what a prompt does, listed in the module doc.
 const Scenario = Schema.Literals(["Fails", "Interrupted", "Waits", "Busy", "BadNode", "DropsRequest", "DropsReply"])
@@ -530,6 +849,30 @@ export class Fake extends Context.Service<
      * socket closes is in it twice, though ComfyUI sends only to the later one.
      */
     readonly clients: Stream.Stream<ReadonlyArray<string>>
+    /**
+     * The workflow of each prompt the fake queued, in the order it queued
+     * them. A prompt `POST /prompt` refused is not among them; `posts` holds
+     * every body.
+     */
+    readonly submittedWorkflows: Effect.Effect<ReadonlyArray<ApiWorkflow.ApiWorkflow>>
+    /**
+     * The files `POST /upload/image` and `/upload/mask` wrote that are still
+     * there, in the order they were first written, each with its bytes now.
+     */
+    readonly uploads: Effect.Effect<ReadonlyArray<StoredFile>>
+    /**
+     * Removes every file `uploads` lists, as when ComfyUI's input folder is
+     * cleaned, so a workflow that names one names a file that is gone.
+     */
+    readonly clearUploads: Effect.Effect<void>
+    /**
+     * Writes `text` to ComfyUI's output, as one write of its own: Python's
+     * `logging` writes an `INFO` line as `"\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"`.
+     * The fake keeps it in its log and sends it to the client ids subscribed.
+     */
+    readonly log: (text: string) => Effect.Effect<void>
+    /** The client ids subscribed to ComfyUI's log: now, then after each change. */
+    readonly logSubscribers: Stream.Stream<ReadonlyArray<string>>
   }
 >()("effect-comfy/testing/FakeComfy/Fake") {}
 
@@ -596,11 +939,22 @@ interface State {
   readonly folders: Ref.Ref<HashSet.HashSet<string>>
   /** Each prompt that succeeded, as JSON, whose outputs ComfyUI would have cached. */
   readonly succeeded: Ref.Ref<HashSet.HashSet<string>>
+  /** The paths of the files uploads wrote, in the order first written. */
+  readonly uploaded: Ref.Ref<ReadonlyArray<string>>
+  /** The workflow of each prompt queued, in order. */
+  readonly queued: Ref.Ref<ReadonlyArray<ApiWorkflow.ApiWorkflow>>
+  /** ComfyUI's log: its last `logCapacity` writes, oldest first. */
+  readonly logs: Ref.Ref<ReadonlyArray<LogWrite>>
+  /** The client ids subscribed to the log, in the order they subscribed. */
+  readonly logSubscribers: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** Whether ComfyUI has read its terminal's size, which a `logs` message sends only when it changes. */
+  readonly terminalSized: Ref.Ref<boolean>
+  readonly options: Options
 }
 
 class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testing/FakeComfy/FakeState") {}
 
-const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, job.extraData, ["9"]]
+const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, job.extraData, job.outputsToExecute]
 
 // Sends a message to the socket of one client, or to every client's.
 const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | undefined, message: string | Uint8Array) {
@@ -608,6 +962,67 @@ const sendTo = Effect.fnUntraced(function* (state: State, clientId: string | und
   yield* Effect.forEach(
     Array.filter(sockets, (socket) => socket.current && (clientId === undefined || socket.clientId === clientId)),
     (socket) => Effect.andThen(socket.greeted.await, Effect.ignore(socket.writer.write(message))),
+    { discard: true }
+  )
+})
+
+// A write to ComfyUI's output, as `app/logger.py` keeps it: its time and text.
+interface LogWrite {
+  readonly t: string
+  readonly m: string
+}
+
+const logCapacity = 300
+
+// What Python's `logging` writes for `logging.info("got prompt")`, colored by
+// ComfyUI's `ColoredFormatter`.
+const gotPrompt = "\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"
+
+// What ComfyUI reads when it has no terminal, as in a container.
+const terminalSize = { cols: 80, rows: 24 }
+
+// A time as Python's `datetime.now().isoformat()` writes it: with no zone (the
+// fake's is UTC), and with microseconds unless they are 0.
+const isoformat = (time: DateTime.Utc): string => {
+  const iso = DateTime.formatIso(time)
+  const millis = String.slice(iso, 20, 23)
+  return millis === "000" ? String.slice(iso, 0, 19) : `${String.slice(iso, 0, 19)}.${millis}000`
+}
+
+// ComfyUI writes to its output: `LogInterceptor` keeps the write (in place of
+// the last, when it starts with a carriage return and the last did not end
+// its line), then, as the stream flushes, `TerminalService` sends it to each
+// client id subscribed, unsubscribing those with no socket.
+const writeLog = Effect.fnUntraced(function* (state: State, text: string) {
+  const write: LogWrite = { t: isoformat(yield* DateTime.now), m: text }
+  yield* Ref.update(state.logs, (logs) =>
+    Array.takeRight(
+      Array.append(
+        String.startsWith(text, "\r") && Option.exists(Array.last(logs), (last) => !String.endsWith(last.m, "\n"))
+          ? Array.dropRight(logs, 1)
+          : logs,
+        write
+      ),
+      logCapacity
+    )
+  )
+  const subscribers = yield* SubscriptionRef.get(state.logSubscribers)
+  if (!Array.isReadonlyArrayNonEmpty(subscribers)) {
+    return
+  }
+  const sized = yield* Ref.getAndSet(state.terminalSized, true)
+  const sockets = yield* SubscriptionRef.get(state.sockets)
+  const gone = Array.filter(
+    subscribers,
+    (id) => !Array.some(sockets, (socket) => socket.current && socket.clientId === id)
+  )
+  if (Array.isReadonlyArrayNonEmpty(gone)) {
+    yield* SubscriptionRef.update(state.logSubscribers, (ids) => Array.filter(ids, (id) => !Array.contains(gone, id)))
+  }
+  const message = frame("logs", { entries: [write], size: sized ? null : terminalSize })
+  yield* Effect.forEach(
+    Array.filter(subscribers, (id) => !Array.contains(gone, id)),
+    (id) => sendTo(state, id, message),
     { discard: true }
   )
 })
@@ -642,238 +1057,503 @@ const userFolder = ["ComfyUI", "user", "default"]
 
 const pathOf = (parts: ReadonlyArray<string>) => `/${Array.join(parts, "/")}`
 
-const FakeLayer = Layer.effectContext(
-  Effect.gen(function* () {
-    const state: State = {
-      prompts: yield* SubscriptionRef.make<Prompts>({
-        running: [],
-        pending: { items: [], lessThan: runsBefore },
-        history: [],
-        released: false,
-        interrupted: false,
-        lastNode: Option.none()
-      }),
-      sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
-      counter: yield* Ref.make(0),
-      images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
-        [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
-        // The images the samples' `LoadImage` offers.
-        [pathOf([...inputFolder, "cat.png"])]: imageBytes,
-        [pathOf([...inputFolder, "dog.png"])]: imageBytes
-      }),
-      folders: yield* Ref.make(HashSet.empty<string>()),
-      succeeded: yield* Ref.make(HashSet.empty<string>())
-    }
+const nameOf = (path: string) => Option.getOrElse(Array.last(String.split(path, "/")), () => path)
 
-    const broadcastStatus = Effect.flatMap(SubscriptionRef.get(state.prompts), (prompts) =>
-      sendTo(state, undefined, statusFrame(remainingIn(prompts)))
-    )
-
-    // Whether the running prompt ends interrupted (true) or released (false):
-    // it waits for either, and an interrupt asked for since it started counts
-    // however early it came. When both have come, the interrupt wins, as a
-    // node that checks for one before it finishes would see it.
-    const busy = SubscriptionRef.changes(state.prompts).pipe(
-      Stream.filter((prompts) => prompts.interrupted || prompts.released),
-      Stream.runHead,
-      Effect.map((found) => Option.exists(found, (prompts) => prompts.interrupted))
-    )
-
-    // `PromptQueue.get`: the worker takes the least pending prompt, first in
-    // the heap, and runs it, unless it is a `Waits` prompt the test has not
-    // released. As the prompt starts, ComfyUI forgets any interrupt asked for
-    // before (`execute_async`).
-    const take = SubscriptionRef.modify(state.prompts, (prompts): readonly [Option.Option<Job>, Prompts] => {
-      const held = Option.exists(
-        Array.head(prompts.pending.items),
-        (job) => !prompts.released && picks(job.scenarios, "Waits")
-      )
-      return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
-        onNone: () => [Option.none(), prompts],
-        onSome: ([job, pending]) => [
-          Option.some(job),
-          { ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() }
-        ]
-      })
-    })
-
-    // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
-    const runJob = Effect.fnUntraced(function* (job: Job) {
-      const { promptId } = job
-      const timestamp = 1_764_000_000_000
-      // As ComfyUI's `send_sync` does while the prompt runs, every message
-      // carries the prompt's workflow metadata; the history keeps the data
-      // without it. Its progress, previews and interrupt go to the prompt's
-      // client, or to every client when it has none (`sid=None`). The rest
-      // ComfyUI sends only to a client the prompt names.
-      const sendOrBroadcast = (type: string, data: Record<string, unknown>) =>
-        sendTo(state, job.clientId, frame(type, { ...job.workflow, ...data }))
-      const send = (type: string, data: Record<string, unknown>) =>
-        job.clientId === undefined ? Effect.void : sendOrBroadcast(type, data)
-      const messages = yield* Ref.make<ReadonlyArray<readonly [string, unknown]>>([])
-      // ComfyUI's `add_message`: kept for the history, and sent.
-      const record = (type: string, data: Record<string, unknown>, deliver = send) =>
-        Effect.andThen(
-          Ref.update(messages, (all) => [...all, [type, data] as const]),
-          deliver(type, data)
-        )
-      const nodeState = (value: number, max: number) =>
-        sendOrBroadcast("progress_state", {
-          prompt_id: promptId,
-          nodes: {
-            "3": {
-              value,
-              max,
-              state: "running",
-              node_id: "3",
-              prompt_id: promptId,
-              display_node_id: "3",
-              parent_node_id: null,
-              real_node_id: "3"
-            }
-          }
-        })
-      // A node starts: ComfyUI tells the prompt's client, and keeps the node to
-      // tell that client again should it reconnect.
-      const executing = (node: string) =>
-        job.clientId === undefined
-          ? Effect.void
-          : Effect.andThen(
-              SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, lastNode: Option.some(node) })),
-              send("executing", { node, display_node: node, prompt_id: promptId })
-            )
-      const output = { images: [outputImage] }
-
-      // `execute_async` forgets the node as it ends, then `task_done` writes
-      // the history and updates the queue, then the worker tells the client
-      // the prompt is over.
-      const finish = Effect.fnUntraced(function* (
-        outputs: Record<string, unknown>,
-        status: { readonly status_str: string; readonly completed: boolean }
-      ) {
-        const sent = yield* Ref.get(messages)
-        yield* SubscriptionRef.update(state.prompts, (prompts) => ({
-          ...prompts,
-          running: [],
-          lastNode: Option.none(),
-          history: addToHistory(prompts.history, promptId, {
-            job,
-            outputs,
-            status: { ...status, messages: sent },
-            meta: {}
-          })
-        }))
-        yield* broadcastStatus
-        yield* send("executing", { node: null, prompt_id: promptId })
-      })
-
-      yield* record("execution_start", { prompt_id: promptId, timestamp })
-      // A prompt that ran before is cached whole: ComfyUI runs nothing and
-      // sends the outputs it kept.
-      const key = toJson(job.prompt)
-      if (HashSet.has(yield* Ref.get(state.succeeded), key)) {
-        const nodes = Option.match(decodeObject(job.prompt), { onNone: () => [], onSome: (all) => Record.keys(all) })
-        yield* record("execution_cached", { nodes, prompt_id: promptId, timestamp })
-        yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
-        yield* sendOrBroadcast("progress_state", {
-          prompt_id: promptId,
-          nodes: {
-            "9": {
-              value: 1,
-              max: 1,
-              state: "finished",
-              node_id: "9",
-              prompt_id: promptId,
-              display_node_id: "9",
-              parent_node_id: null,
-              real_node_id: "9"
-            }
-          }
-        })
-        yield* record("execution_success", { prompt_id: promptId, timestamp })
-        yield* finish({ "9": output }, succeededStatus)
-        return
-      }
-      yield* record("execution_cached", { nodes: ["4"], prompt_id: promptId, timestamp })
-      yield* executing("3")
-      yield* nodeState(0, 1)
-
-      if (picks(job.scenarios, "Fails")) {
-        const err: StoredError = {
-          node_id: "3",
-          node_type: "KSampler",
-          exception_message: "CUDA out of memory",
-          exception_type: "torch.OutOfMemoryError",
-          traceback: ["  File ...\n"],
-          current_inputs: {},
-          current_outputs: {}
-        }
-        yield* record("execution_error", {
-          prompt_id: promptId,
-          ...err,
-          executed: ["4"],
-          timestamp
-        })
-        yield* finish({}, failedStatus)
-        return
-      }
-      yield* sendOrBroadcast("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
-      yield* nodeState(1, 2)
-
-      if (picks(job.scenarios, "Interrupted") || (picks(job.scenarios, "Busy") && (yield* busy))) {
-        yield* record(
-          "execution_interrupted",
-          { prompt_id: promptId, node_id: "3", node_type: "KSampler", executed: ["4"], timestamp },
-          (type, data) => sendOrBroadcast(type, data)
-        )
-        yield* finish({}, failedStatus)
-        return
-      }
-      yield* sendTo(state, job.clientId, previewFrame(promptId, "3", job.workflow))
-      yield* sendOrBroadcast("progress", { value: 2, max: 2, prompt_id: promptId, node: "3" })
-      yield* executing("9")
-      yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
-      yield* record("execution_success", { prompt_id: promptId, timestamp })
-      yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
-      yield* finish({ "9": output }, succeededStatus)
-    })
-
-    // The worker tries to take a prompt each time the queue changes, so one
-    // that is queued, deleted or released starts when the worker is free.
-    // Changes while a prompt runs wait their turn, then find the queue as it is.
-    yield* Effect.forkScoped(
-      Stream.runForEach(SubscriptionRef.changes(state.prompts), () =>
-        Effect.flatMap(take, (job) =>
-          Option.match(job, {
-            onNone: () => Effect.void,
-            // `get` tells every client the queue changed, as `put` did.
-            onSome: (next) => Effect.andThen(broadcastStatus, runJob(next))
-          })
-        )
-      )
-    )
-
-    const fake = Fake.of({
-      posts: yield* Ref.make<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>([]),
-      hellos: yield* Queue.unbounded<string>(),
-      classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
-      files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
-      users: yield* Ref.make<ReadonlyArray<string>>([]),
-      upload: yield* Ref.make(""),
-      release: SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, released: true })),
-      dropSockets: Effect.gen(function* () {
-        const sockets = yield* SubscriptionRef.getAndSet(state.sockets, [])
-        yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(new Socket.CloseEvent(1001))), {
-          discard: true
-        })
-      }),
-      clients: Stream.map(SubscriptionRef.changes(state.sockets), (sockets) =>
-        Array.map(sockets, (socket) => socket.clientId)
-      )
-    })
-    return Context.make(Fake, fake).pipe(Context.add(FakeState, state))
+// Where `GET /view` looks for the file an `ImageRef` names: none for a name
+// or a subfolder it refuses.
+const refPath = (ref: ComfySchema.ImageRef): Option.Option<string> => {
+  if (ref.filename === "" || String.startsWith(ref.filename, "/") || String.includes(ref.filename, "..")) {
+    return Option.none()
+  }
+  return Option.flatMap(Record.get(comfyFolders, ref.type), (folder) => {
+    const parts = Python.resolve(folder, ref.subfolder)
+    return Option.as(Python.within(folder, parts), pathOf([...parts, nameOf(ref.filename)]))
   })
-)
+}
+
+const isFolderType = Schema.is(ComfySchema.FolderType)
+
+// The `ImageRef` of a file in one of ComfyUI's folders, by its path.
+const refOf = (path: string): Option.Option<ComfySchema.ImageRef> =>
+  Array.findFirst(Record.toEntries(comfyFolders), ([type, folder]) => {
+    const prefix = `${pathOf(folder)}/`
+    if (!isFolderType(type) || !String.startsWith(path, prefix)) {
+      return Option.none()
+    }
+    const parts = String.split(String.slice(path, prefix.length), "/")
+    return Option.map(Array.last(parts), (filename) => ({
+      filename,
+      subfolder: Array.join(Array.dropRight(parts, 1), "/"),
+      type
+    }))
+  })
+
+const decodeClassType = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
+const decodeInputs = Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Unknown) }))
+// An input linked to another node's output, as the API format writes it:
+// `[node id, output index]`.
+const decodeLink = Schema.decodeUnknownOption(Schema.Tuple([Schema.String, Schema.Finite]))
+
+const classTypeOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): string =>
+  Option.getOrElse(
+    Option.flatMap(Record.get(workflow, node), (fields) =>
+      Option.map(decodeClassType(fields), (decoded) => decoded.class_type)
+    ),
+    () => ""
+  )
+
+const inputsOf = (workflow: ApiWorkflow.ApiWorkflow, node: string): Readonly<Record<string, unknown>> =>
+  Option.getOrElse(
+    Option.flatMap(Record.get(workflow, node), (fields) =>
+      Option.map(decodeInputs(fields), (decoded) => decoded.inputs)
+    ),
+    () => ({})
+  )
+
+// The order the fake runs the nodes of a prompt that `onPrompt` plays: each
+// after the nodes its inputs link to, and otherwise in the workflow's order;
+// or only the nodes `from`, and those they link to.
+// A cycle, which ComfyUI refuses, runs in some order all the same.
+const runOrder = (
+  workflow: ApiWorkflow.ApiWorkflow,
+  from: ReadonlyArray<string> = Record.keys(workflow)
+): ReadonlyArray<string> => {
+  const visit = (done: ReadonlyArray<string>, node: string, path: HashSet.HashSet<string>): ReadonlyArray<string> =>
+    Array.contains(done, node) || HashSet.has(path, node) || !Record.has(workflow, node)
+      ? done
+      : Array.append(
+          Array.reduce(
+            Array.getSomes(
+              Array.map(Record.values(inputsOf(workflow, node)), (value) =>
+                Option.map(decodeLink(value), ([upstream]) => upstream)
+              )
+            ),
+            done,
+            (before, upstream) => visit(before, upstream, HashSet.add(path, node))
+          ),
+          node
+        )
+  const none: ReadonlyArray<string> = []
+  return Array.reduce(from, none, (done, node) => visit(done, node, HashSet.empty()))
+}
+
+// What ComfyUI's `execution_error` reports as a node's `current_inputs`: each
+// input as a list of its values. The fake has the values of the inputs the
+// workflow sets; the others come from nodes it does not run for real.
+const currentInputs = (workflow: ApiWorkflow.ApiWorkflow, node: string): Readonly<Record<string, unknown>> =>
+  Record.filterMap(inputsOf(workflow, node), (value) =>
+    Option.isSome(decodeLink(value)) ? Result.failVoid : Result.succeed([value])
+  )
+
+// A node's entry in ComfyUI's `progress_state` message.
+const progressEntry = (
+  promptId: string,
+  node: string,
+  value: number,
+  max: number,
+  nodeState: "running" | "finished"
+) => ({
+  value,
+  max,
+  state: nodeState,
+  node_id: node,
+  prompt_id: promptId,
+  display_node_id: node,
+  parent_node_id: null,
+  real_node_id: node
+})
+
+// What a played prompt writes as it starts: its files.
+const writeFiles = (state: State, files: ReadonlyArray<StoredFile>) =>
+  Ref.update(state.images, (images) =>
+    Array.reduce(files, images, (all, stored) =>
+      Option.match(refPath(stored.file), { onNone: () => all, onSome: (path) => Record.set(all, path, stored.bytes) })
+    )
+  )
+
+// What a node of a played prompt writes as it runs: `imageBytes` for each file
+// its output names that the fake has none for.
+const writeOutput = (state: State, node: string, output: ComfySchema.NodeOutput) =>
+  Ref.update(state.images, (images) =>
+    Array.reduce(ComfySchema.filesOf({ [node]: output }), images, (all, ref) =>
+      Option.match(
+        Option.filter(refPath(ref), (path) => !Record.has(all, path)),
+        { onNone: () => all, onSome: (path) => Record.set(all, path, imageBytes) }
+      )
+    )
+  )
+
+const fakeLayer = (options: Options) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const state: State = {
+        prompts: yield* SubscriptionRef.make<Prompts>({
+          running: [],
+          pending: { items: [], lessThan: runsBefore },
+          history: [],
+          released: false,
+          interrupted: false,
+          lastNode: Option.none()
+        }),
+        sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
+        counter: yield* Ref.make(0),
+        images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
+          [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
+          ...(options.files === undefined
+            ? {
+                // The images the samples' `LoadImage` offers.
+                [pathOf([...inputFolder, "cat.png"])]: imageBytes,
+                [pathOf([...inputFolder, "dog.png"])]: imageBytes
+              }
+            : Record.fromEntries(
+                Array.getSomes(
+                  Array.map(options.files, (stored) =>
+                    Option.map(refPath(stored.file), (path) => [path, stored.bytes] as const)
+                  )
+                )
+              ))
+        }),
+        folders: yield* Ref.make(HashSet.empty<string>()),
+        succeeded: yield* Ref.make(HashSet.empty<string>()),
+        uploaded: yield* Ref.make<ReadonlyArray<string>>([]),
+        queued: yield* Ref.make<ReadonlyArray<ApiWorkflow.ApiWorkflow>>([]),
+        logs: yield* Ref.make<ReadonlyArray<LogWrite>>([]),
+        logSubscribers: yield* SubscriptionRef.make<ReadonlyArray<string>>([]),
+        terminalSized: yield* Ref.make(false),
+        options
+      }
+
+      const broadcastStatus = Effect.flatMap(SubscriptionRef.get(state.prompts), (prompts) =>
+        sendTo(state, undefined, statusFrame(remainingIn(prompts)))
+      )
+
+      // Whether the running prompt ends interrupted (true) or released (false):
+      // it waits for either, and an interrupt asked for since it started counts
+      // however early it came. When both have come, the interrupt wins, as a
+      // node that checks for one before it finishes would see it.
+      const busy = SubscriptionRef.changes(state.prompts).pipe(
+        Stream.filter((prompts) => prompts.interrupted || prompts.released),
+        Stream.runHead,
+        Effect.map((found) => Option.exists(found, (prompts) => prompts.interrupted))
+      )
+
+      // `PromptQueue.get`: the worker takes the least pending prompt, first in
+      // the heap, and runs it, unless it is a `Waits` prompt the test has not
+      // released. As the prompt starts, ComfyUI forgets any interrupt asked for
+      // before (`execute_async`).
+      const take = SubscriptionRef.modify(state.prompts, (prompts): readonly [Option.Option<Job>, Prompts] => {
+        const held = Option.exists(
+          Array.head(prompts.pending.items),
+          (job) => !prompts.released && picks(job.scenarios, "Waits")
+        )
+        return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
+          onNone: () => [Option.none(), prompts],
+          onSome: ([job, pending]) => [
+            Option.some(job),
+            { ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() }
+          ]
+        })
+      })
+
+      // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
+      const runJob = Effect.fnUntraced(function* (job: Job) {
+        const { promptId } = job
+        const timestamp = 1_764_000_000_000
+        // As ComfyUI's `send_sync` does while the prompt runs, every message
+        // carries the prompt's workflow metadata; the history keeps the data
+        // without it. Its progress, previews and interrupt go to the prompt's
+        // client, or to every client when it has none (`sid=None`). The rest
+        // ComfyUI sends only to a client the prompt names.
+        const sendOrBroadcast = (type: string, data: Record<string, unknown>) =>
+          sendTo(state, job.clientId, frame(type, { ...job.workflow, ...data }))
+        const send = (type: string, data: Record<string, unknown>) =>
+          job.clientId === undefined ? Effect.void : sendOrBroadcast(type, data)
+        const messages = yield* Ref.make<ReadonlyArray<readonly [string, unknown]>>([])
+        // ComfyUI's `add_message`: kept for the history, and sent.
+        const record = (type: string, data: Record<string, unknown>, deliver = send) =>
+          Effect.andThen(
+            Ref.update(messages, (all) => [...all, [type, data] as const]),
+            deliver(type, data)
+          )
+        const nodeState = (value: number, max: number) =>
+          sendOrBroadcast("progress_state", {
+            prompt_id: promptId,
+            nodes: { "3": progressEntry(promptId, "3", value, max, "running") }
+          })
+        // A node starts: ComfyUI tells the prompt's client, and keeps the node to
+        // tell that client again should it reconnect.
+        const executing = (node: string) =>
+          job.clientId === undefined
+            ? Effect.void
+            : Effect.andThen(
+                SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, lastNode: Option.some(node) })),
+                send("executing", { node, display_node: node, prompt_id: promptId })
+              )
+        const output = { images: [outputImage] }
+
+        // `execute_async` forgets the node as it ends, then `task_done` writes
+        // the history and updates the queue, then the worker tells the client
+        // the prompt is over.
+        const finish = Effect.fnUntraced(function* (
+          outputs: Record<string, unknown>,
+          status: { readonly status_str: string; readonly completed: boolean },
+          meta: Record<string, unknown> = {}
+        ) {
+          const sent = yield* Ref.get(messages)
+          yield* SubscriptionRef.update(state.prompts, (prompts) => ({
+            ...prompts,
+            running: [],
+            lastNode: Option.none(),
+            history: addToHistory(prompts.history, promptId, {
+              job,
+              outputs,
+              status: { ...status, messages: sent },
+              meta
+            })
+          }))
+          yield* broadcastStatus
+          yield* send("executing", { node: null, prompt_id: promptId })
+        })
+
+        // A prompt `onPrompt` gave an outcome: its nodes run one at a time, as
+        // ComfyUI's `execute_async` runs them, until one fails or the prompt is
+        // interrupted. ComfyUI checks for an interrupt as a node starts and at
+        // each step of its progress.
+        const play = Effect.fnUntraced(function* (outcome: Played) {
+          const workflow = Option.getOrElse(decodeObject(job.prompt), () => ({}))
+          const outputs = outcome.outputs ?? {}
+          const progress = outcome.progress ?? {}
+          const stopsAt = Outcome.guards.Succeed(outcome) ? Option.none<string>() : Option.some(outcome.nodeId)
+          const named = [...Record.keys(progress), ...Record.keys(outputs), ...Option.toArray(stopsAt)]
+          // The nodes ComfyUI runs, and those the outcome names; a prompt with
+          // no output node, which ComfyUI refuses, runs them all.
+          const needed = HashSet.fromIterable([
+            ...(Array.isReadonlyArrayNonEmpty(job.outputsToExecute)
+              ? runOrder(workflow, job.outputsToExecute)
+              : Record.keys(workflow)),
+            ...named
+          ])
+          const nodes = Array.filter(
+            Array.dedupe([...Array.filter(runOrder(workflow), (node) => HashSet.has(needed, node)), ...named]),
+            (node) => !Array.contains(job.failedOutputs, node)
+          )
+          // ComfyUI's progress registry: each node that started, as it stands.
+          const started = yield* Ref.make<Readonly<Record<string, unknown>>>({})
+          const ran = yield* Ref.make<ReadonlyArray<string>>([])
+          const showProgress = (node: string, value: number, max: number, phase: "running" | "finished") =>
+            Effect.flatMap(
+              Ref.updateAndGet(started, (all) =>
+                Record.set(all, node, progressEntry(promptId, node, value, max, phase))
+              ),
+              (all) => sendOrBroadcast("progress_state", { prompt_id: promptId, nodes: all })
+            )
+          const interrupted = Effect.map(SubscriptionRef.get(state.prompts), (prompts) => prompts.interrupted)
+          // The history keeps the outputs of the nodes that finished, and where each came from.
+          const end = (status: { readonly status_str: string; readonly completed: boolean }) =>
+            Effect.flatMap(Ref.get(ran), (finished) => {
+              const kept = Record.filter(outputs, (_, node) => Array.contains(finished, node))
+              return finish(
+                kept,
+                status,
+                Record.map(kept, (_, node) => ({
+                  node_id: node,
+                  display_node: node,
+                  parent_node: null,
+                  real_node_id: node
+                }))
+              )
+            })
+          const interrupt = (node: string) =>
+            Effect.gen(function* () {
+              yield* record(
+                "execution_interrupted",
+                {
+                  prompt_id: promptId,
+                  node_id: node,
+                  node_type: classTypeOf(workflow, node),
+                  executed: yield* Ref.get(ran),
+                  timestamp
+                },
+                (type, data) => sendOrBroadcast(type, data)
+              )
+              yield* end(failedStatus)
+            })
+
+          yield* writeFiles(state, outcome.files ?? [])
+          yield* record("execution_start", { prompt_id: promptId, timestamp })
+          yield* record("execution_cached", { nodes: [], prompt_id: promptId, timestamp })
+          for (const node of nodes) {
+            yield* showProgress(node, 0, 1, "running")
+            yield* executing(node)
+            if (yield* interrupted) {
+              yield* interrupt(node)
+              return
+            }
+            const steps = Option.getOrElse(Record.get(progress, node), () => [])
+            for (const step of steps) {
+              yield* showProgress(node, step.value, step.max, "running")
+              if (step.preview !== undefined) {
+                yield* sendTo(state, job.clientId, previewFrame(promptId, node, job.workflow, step.preview))
+              }
+              yield* sendOrBroadcast("progress", { value: step.value, max: step.max, prompt_id: promptId, node })
+              if (yield* interrupted) {
+                yield* interrupt(node)
+                return
+              }
+            }
+            if (Outcome.guards.Interrupt(outcome) && outcome.nodeId === node) {
+              yield* interrupt(node)
+              return
+            }
+            if (Outcome.guards.Fail(outcome) && outcome.nodeId === node) {
+              yield* record("execution_error", {
+                prompt_id: promptId,
+                node_id: node,
+                node_type: classTypeOf(workflow, node),
+                executed: yield* Ref.get(ran),
+                exception_message: outcome.message,
+                exception_type: outcome.exceptionType,
+                traceback: outcome.traceback ?? [],
+                current_inputs: currentInputs(workflow, node),
+                current_outputs: Record.keys(workflow),
+                timestamp
+              })
+              yield* end(failedStatus)
+              return
+            }
+            const shown = Record.get(outputs, node)
+            if (Option.isSome(shown)) {
+              yield* writeOutput(state, node, shown.value)
+              yield* send("executed", { node, display_node: node, output: shown.value, prompt_id: promptId })
+            }
+            // ComfyUI finishes a node's progress at its `max`.
+            const max = Option.match(Array.last(steps), { onNone: () => 1, onSome: (step) => step.max })
+            yield* showProgress(node, max, max, "finished")
+            yield* Ref.update(ran, (before) => [...before, node])
+          }
+          yield* record("execution_success", { prompt_id: promptId, timestamp })
+          yield* end(succeededStatus)
+        })
+
+        if (Option.isSome(job.played)) {
+          yield* play(job.played.value)
+          return
+        }
+        yield* record("execution_start", { prompt_id: promptId, timestamp })
+        // A prompt that ran before is cached whole: ComfyUI runs nothing and
+        // sends the outputs it kept.
+        const key = toJson(job.prompt)
+        if (HashSet.has(yield* Ref.get(state.succeeded), key)) {
+          const nodes = Option.match(decodeObject(job.prompt), { onNone: () => [], onSome: (all) => Record.keys(all) })
+          yield* record("execution_cached", { nodes, prompt_id: promptId, timestamp })
+          yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
+          yield* sendOrBroadcast("progress_state", {
+            prompt_id: promptId,
+            nodes: { "9": progressEntry(promptId, "9", 1, 1, "finished") }
+          })
+          yield* record("execution_success", { prompt_id: promptId, timestamp })
+          yield* finish({ "9": output }, succeededStatus)
+          return
+        }
+        yield* record("execution_cached", { nodes: ["4"], prompt_id: promptId, timestamp })
+        yield* executing("3")
+        yield* nodeState(0, 1)
+
+        if (picks(job.scenarios, "Fails")) {
+          const err: StoredError = {
+            node_id: "3",
+            node_type: "KSampler",
+            exception_message: "CUDA out of memory",
+            exception_type: "torch.OutOfMemoryError",
+            traceback: ["  File ...\n"],
+            current_inputs: {},
+            current_outputs: {}
+          }
+          yield* record("execution_error", {
+            prompt_id: promptId,
+            ...err,
+            executed: ["4"],
+            timestamp
+          })
+          yield* finish({}, failedStatus)
+          return
+        }
+        yield* sendOrBroadcast("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
+        yield* nodeState(1, 2)
+
+        if (picks(job.scenarios, "Interrupted") || (picks(job.scenarios, "Busy") && (yield* busy))) {
+          yield* record(
+            "execution_interrupted",
+            { prompt_id: promptId, node_id: "3", node_type: "KSampler", executed: ["4"], timestamp },
+            (type, data) => sendOrBroadcast(type, data)
+          )
+          yield* finish({}, failedStatus)
+          return
+        }
+        yield* sendTo(
+          state,
+          job.clientId,
+          previewFrame(promptId, "3", job.workflow, { format: "jpeg", image: previewBytes })
+        )
+        yield* sendOrBroadcast("progress", { value: 2, max: 2, prompt_id: promptId, node: "3" })
+        yield* executing("9")
+        yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
+        yield* record("execution_success", { prompt_id: promptId, timestamp })
+        yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
+        yield* finish({ "9": output }, succeededStatus)
+      })
+
+      // The worker tries to take a prompt each time the queue changes, so one
+      // that is queued, deleted or released starts when the worker is free.
+      // Changes while a prompt runs wait their turn, then find the queue as it is.
+      yield* Effect.forkScoped(
+        Stream.runForEach(SubscriptionRef.changes(state.prompts), () =>
+          Effect.flatMap(take, (job) =>
+            Option.match(job, {
+              onNone: () => Effect.void,
+              // `get` tells every client the queue changed, as `put` did.
+              onSome: (next) => Effect.andThen(broadcastStatus, runJob(next))
+            })
+          )
+        )
+      )
+
+      const fake = Fake.of({
+        posts: yield* Ref.make<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>([]),
+        hellos: yield* Queue.unbounded<string>(),
+        classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
+        files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
+        users: yield* Ref.make<ReadonlyArray<string>>([]),
+        upload: yield* Ref.make(""),
+        release: SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, released: true })),
+        dropSockets: Effect.gen(function* () {
+          const sockets = yield* SubscriptionRef.getAndSet(state.sockets, [])
+          yield* Effect.forEach(sockets, (socket) => Effect.ignore(socket.writer.write(new Socket.CloseEvent(1001))), {
+            discard: true
+          })
+        }),
+        clients: Stream.map(SubscriptionRef.changes(state.sockets), (sockets) =>
+          Array.map(sockets, (socket) => socket.clientId)
+        ),
+        submittedWorkflows: Ref.get(state.queued),
+        uploads: Effect.gen(function* () {
+          const images = yield* Ref.get(state.images)
+          const paths = yield* Ref.get(state.uploaded)
+          return Array.getSomes(
+            Array.map(paths, (path) =>
+              Option.flatMap(Record.get(images, path), (bytes) => Option.map(refOf(path), (file) => ({ file, bytes })))
+            )
+          )
+        }),
+        clearUploads: Effect.flatMap(Ref.getAndSet(state.uploaded, []), (paths) =>
+          Ref.update(state.images, (images) => Record.filter(images, (_, path) => !Array.contains(paths, path)))
+        ),
+        log: (text) => writeLog(state, text),
+        logSubscribers: SubscriptionRef.changes(state.logSubscribers)
+      })
+      return Context.make(Fake, fake).pipe(Context.add(FakeState, state))
+    })
+  )
 
 // A value as Python's `json.dumps` writes it, as ComfyUI answers: JSON, but
 // for the floats JSON has no words for, which it writes as `NaN`, `Infinity`
@@ -1052,8 +1732,6 @@ const foldersOf = (path: string): ReadonlyArray<string> => {
   const parts = Array.dropRight(String.split(path, "/"), 1)
   return Array.map(parts, (_, i) => Array.join(Array.take(parts, i + 1), "/"))
 }
-
-const nameOf = (path: string) => Option.getOrElse(Array.last(String.split(path, "/")), () => path)
 
 // The user's data as the routes see it: the files, and the folders, both
 // those ComfyUI made and those the files are in.
@@ -1243,6 +1921,157 @@ const annotatedFilepath = (name: string): readonly [name: string, folder: Option
     () => [name, Option.none()] as const
   )
 
+// ComfyUI's `folder_paths.exists_annotated_filepath`: whether a value names a
+// file or folder the fake holds, in the folder its annotation names or else
+// in the input folder. A path that climbs out of that folder names none.
+const existsAnnotated = (images: Readonly<Record<string, Uint8Array>>, name: string): boolean => {
+  const [filename, annotated] = annotatedFilepath(name)
+  const folder = Option.getOrElse(annotated, () => inputFolder)
+  const parts = Python.resolve(folder, filename)
+  const inside = Python.within(folder, parts)
+  if (Option.isNone(inside)) {
+    return false
+  }
+  // The folder itself, which ComfyUI always has.
+  if (Array.isReadonlyArrayEmpty(inside.value)) {
+    return true
+  }
+  const path = pathOf(parts)
+  return Record.has(images, path) || Array.some(Record.keys(images), (stored) => String.startsWith(stored, `${path}/`))
+}
+
+// One issue of a node in ComfyUI's validation report, as it sends it.
+interface Issue {
+  readonly type: string
+  readonly message: string
+  readonly details: string
+  readonly extra_info: Readonly<Record<string, unknown>>
+}
+
+// A node's entry in the report's `node_errors`.
+interface NodeReport {
+  readonly errors: ReadonlyArray<Issue>
+  readonly dependent_outputs: ReadonlyArray<string>
+  readonly class_type: string
+}
+
+// What the fake's check of a prompt's files found, as ComfyUI's
+// `validate_prompt` reports it: whether every output failed, so that
+// `POST /prompt` refuses the prompt, the `details` of that refusal, and the
+// report on each node that failed.
+interface FileCheck {
+  /** The output nodes that passed, which ComfyUI runs. */
+  readonly good: ReadonlyArray<string>
+  /** The output nodes that failed, which it does not. */
+  readonly failed: ReadonlyArray<string>
+  readonly refused: boolean
+  readonly details: string
+  readonly nodeErrors: Readonly<Record<string, NodeReport>>
+}
+
+const decodeOutputNode = Schema.decodeUnknownOption(Schema.Struct({ output_node: Schema.Literal(true) }))
+
+// The issues of a node's own check: a loader's whose file is not there, as
+// `validate_inputs` reports the reason its `VALIDATE_INPUTS` gives.
+const ownIssues = (
+  images: Readonly<Record<string, Uint8Array>>,
+  workflow: ApiWorkflow.ApiWorkflow,
+  node: string
+): ReadonlyArray<Issue> =>
+  Option.match(FileLoaders.fileOf(classTypeOf(workflow, node), inputsOf(workflow, node)), {
+    onNone: () => [],
+    onSome: ({ file, input, kind }) =>
+      existsAnnotated(images, file)
+        ? []
+        : [
+            {
+              type: "custom_validation_failed",
+              message: "Custom validation failed for node",
+              details: `${input} - Invalid ${kind} file: ${file}`,
+              extra_info: { input_name: input }
+            }
+          ]
+  })
+
+/**
+ * ComfyUI's `validate_prompt`, for the one check the fake makes of a node: a
+ * loader's file. It checks each output node (each whose class the node
+ * classes call one, among `targets` when the body names them), and every node
+ * it links to before it; a node fails when its own check does or a node it
+ * links to fails. As in ComfyUI, an output that fails adds itself to the
+ * `dependent_outputs` of every node checked so far whose own check failed,
+ * and the refusal's `details` give the issues of the outputs themselves. A
+ * prompt with no output node is not refused here: the fake queues it, where
+ * ComfyUI answers `prompt_no_outputs`.
+ */
+const checkFiles = (
+  classes: Readonly<Record<string, unknown>>,
+  images: Readonly<Record<string, Uint8Array>>,
+  workflow: ApiWorkflow.ApiWorkflow,
+  targets: ReadonlyArray<string> | undefined
+): FileCheck => {
+  const isOutput = (node: string) =>
+    Option.exists(Record.get(classes, classTypeOf(workflow, node)), (definition) =>
+      Option.isSome(decodeOutputNode(definition))
+    ) &&
+    (targets === undefined || Array.contains(targets, node))
+  const outputs = Array.filter(Record.keys(workflow), (node) => isOutput(node))
+  // Each node checked, in the order its check ended, as ComfyUI's `validated` dict.
+  const validated = new Map<string, { readonly valid: boolean; readonly issues: ReadonlyArray<Issue> }>()
+  const validate = (node: string, visiting: ReadonlyArray<string>): boolean => {
+    const done = validated.get(node)
+    if (done !== undefined) {
+      return done.valid
+    }
+    // A cycle, which ComfyUI refuses and the fake does not check for.
+    if (Array.contains(visiting, node)) {
+      return true
+    }
+    const upstream = Array.filter(
+      Array.getSomes(Array.map(Record.values(inputsOf(workflow, node)), (value) => decodeLink(value))),
+      ([id]) => Record.has(workflow, id)
+    )
+    // Every link is checked, as ComfyUI checks every input, before the node's own check.
+    const linked = Array.map(upstream, ([id]) => validate(id, [...visiting, node]))
+    const issues = ownIssues(images, workflow, node)
+    const valid = Array.every(linked, (passed) => passed) && Array.isReadonlyArrayEmpty(issues)
+    validated.set(node, { valid, issues })
+    return valid
+  }
+  const reports = new Map<string, NodeReport>()
+  const refusedFor: Array<Issue> = []
+  const good: Array<string> = []
+  const failed: Array<string> = []
+  for (const output of outputs) {
+    if (validate(output, [])) {
+      good.push(output)
+      continue
+    }
+    failed.push(output)
+    refusedFor.push(...(validated.get(output)?.issues ?? []))
+    for (const [node, result] of validated) {
+      if (!result.valid && Array.isReadonlyArrayNonEmpty(result.issues)) {
+        const report = reports.get(node)
+        reports.set(node, {
+          errors: result.issues,
+          dependent_outputs: [...(report?.dependent_outputs ?? []), output],
+          class_type: classTypeOf(workflow, node)
+        })
+      }
+    }
+  }
+  return {
+    good,
+    failed,
+    refused: Array.isReadonlyArrayNonEmpty(outputs) && !Array.isReadonlyArrayNonEmpty(good),
+    details: Array.join(
+      Array.map(refusedFor, (issue) => `${issue.message}: ${issue.details}`),
+      "\n"
+    ),
+    nodeErrors: Record.fromEntries(reports)
+  }
+}
+
 const OriginalRef = Schema.fromJsonString(
   Schema.Struct({
     filename: Schema.String,
@@ -1341,6 +2170,20 @@ const uploadName = (
   )
 }
 
+// The type `GET /view` gives a file, by its name, as Python's `mimetypes`
+// does: `application/octet-stream` for a name that says none, and for a type
+// that can carry a script (HTML, SVG, ...), so that no browser runs one.
+const viewType = (filename: string): string =>
+  Option.getOrElse(
+    Option.filter(Mime.getType(filename), (type) => !/html|javascript|css|xml/u.test(type)),
+    () => "application/octet-stream"
+  )
+
+// Notes a file an upload wrote, for `Fake.uploads`, which reads it while it
+// is there.
+const noteUpload = (state: State, path: string) =>
+  Ref.update(state.uploaded, (paths) => (Array.contains(paths, path) ? paths : [...paths, path]))
+
 // The extensions Python's `mimetypes` takes for an image's from its own
 // table (`guess_type` with `strict=False`, in Python 3.12, with no system
 // `mime.types`), with `webp`, which ComfyUI's `extension_mimetypes_cache`
@@ -1352,6 +2195,9 @@ const imageExtensions = HashSet.fromIterable(
   )
 )
 
+const extensionOf = (name: string): string =>
+  String.includes(name, ".") ? String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => "")) : ""
+
 // The choices of `LoadImage`, which ComfyUI lists each time it lists the
 // node classes: the files in the input folder itself, not in a folder below
 // it, that `filter_files_content_types` takes for images, by the text after
@@ -1360,11 +2206,9 @@ const inputImages = (stored: Readonly<Record<string, Uint8Array>>): ReadonlyArra
   const folder = `${pathOf(inputFolder)}/`
   const names = Array.filterMap(Record.keys(stored), (path) => {
     const name = String.slice(path, folder.length)
-    const extension = String.toLowerCase(Option.getOrElse(Array.last(String.split(name, ".")), () => ""))
     return String.startsWith(path, folder) &&
       !String.includes(name, "/") &&
-      String.includes(name, ".") &&
-      HashSet.has(imageExtensions, extension)
+      HashSet.has(imageExtensions, extensionOf(name))
       ? Result.succeed(name)
       : Result.failVoid
   })
@@ -1391,11 +2235,91 @@ const decodeFeatureFlags = Schema.decodeUnknownOption(
 )
 const isFeatureFlags = (message: string) => Option.isSome(decodeFeatureFlags(message))
 
-// The node classes as `GET /object_info` sends them: the samples', with
-// `LoadImage` offering the images in the input folder now, as ComfyUI calls
-// `LoadImage.INPUT_TYPES` on each request.
+// The uploads an input offers, by the flag that has the editor upload to it:
+// what kind of file ComfyUI's own loaders list for each.
+const uploadFlags: Readonly<Record<string, (name: string) => boolean>> = {
+  image_upload: (name) => HashSet.has(imageExtensions, extensionOf(name)),
+  audio_upload: (name) => Option.exists(Mime.getType(name), (type) => /^(audio|video)\//u.test(type)),
+  video_upload: (name) => Option.exists(Mime.getType(name), (type) => String.startsWith(type, "video/")),
+  file_upload: (name) => /\.(gltf|glb|obj|fbx|stl|spz|splat|ply|ksplat)$/iu.test(name)
+}
+
+// An input's definition with the files in `uploads` it would list by now: one
+// that uploads to the input folder, whose choices are its type (`[choices,
+// options]`) or its `options` (`["COMBO", { options }]`).
+const offering = (uploads: ReadonlyArray<string>, raw: unknown): unknown => {
+  if (!Array.isArray(raw)) {
+    return raw
+  }
+  const [type, settings] = raw
+  const fields = Option.getOrElse(decodeObject(settings), () => ({}))
+  const takes = Array.findFirst(Record.toEntries(uploadFlags), ([name, isKind]) =>
+    Option.contains(Record.get(fields, name), true) ? Option.some(isKind) : Option.none()
+  )
+  const folder = Option.getOrElse(Record.get(fields, "image_folder"), () => "input")
+  if (Option.isNone(takes) || folder !== "input") {
+    return raw
+  }
+  const isKind = takes.value
+  const more = (choices: ReadonlyArray<unknown>) => [
+    ...choices,
+    ...Array.filter(uploads, (name) => isKind(name) && !Array.contains(choices, name))
+  ]
+  if (Array.isArray(type)) {
+    return [more(type), settings]
+  }
+  const options = Record.get(fields, "options")
+  return Option.isSome(options) && Array.isArray(options.value)
+    ? [type, { ...fields, options: more(options.value) }]
+    : raw
+}
+
+// The given node classes as they list the uploads in the input folder: those
+// in it, and the 3D models, which the editor puts in its `3d`.
+const withUploads = Effect.fnUntraced(function* (state: State, classes: Readonly<Record<string, unknown>>) {
+  const stored = yield* Ref.get(state.images)
+  const folder = `${pathOf(inputFolder)}/`
+  const uploads = Array.filterMap(yield* Ref.get(state.uploaded), (path) => {
+    const name = String.slice(path, folder.length)
+    return String.startsWith(path, folder) &&
+      Record.has(stored, path) &&
+      (!String.includes(name, "/") || String.startsWith(name, "3d/"))
+      ? Result.succeed(name)
+      : Result.failVoid
+  })
+  if (!Array.isReadonlyArrayNonEmpty(uploads)) {
+    return classes
+  }
+  return Record.map(classes, (definition) =>
+    Option.getOrElse(
+      Option.flatMap(decodeObject(definition), (fields) =>
+        Option.map(
+          Option.flatMap(Record.get(fields, "input"), (input) => decodeObject(input)),
+          (input) => ({
+            ...fields,
+            input: Record.map(input, (group) =>
+              Option.match(decodeObject(group), {
+                onNone: () => group,
+                onSome: (inputs) => Record.map(inputs, (raw) => offering(uploads, raw))
+              })
+            )
+          })
+        )
+      ),
+      () => definition
+    )
+  )
+})
+
+// The node classes as `GET /object_info` sends them: those the options give,
+// with the files uploaded, or else the samples', with `LoadImage` offering the
+// images in the input folder now, as ComfyUI calls `LoadImage.INPUT_TYPES` on
+// each request.
 const nodeClasses = Effect.gen(function* () {
   const state = yield* FakeState
+  if (state.options.objectInfo !== undefined) {
+    return yield* withUploads(state, state.options.objectInfo)
+  }
   const choices = inputImages(yield* Ref.get(state.images))
   return Option.match(
     Option.flatMap(Record.get(objectInfo, "LoadImage"), (definition) => decodeObject(definition)),
@@ -1410,16 +2334,84 @@ const nodeClasses = Effect.gen(function* () {
 })
 
 // The model folders ComfyUI knows, with the files in each, which
-// `GET /models/{folder}` lists. The checkpoints are those the samples'
-// `CheckpointLoaderSimple` offers, as ComfyUI lists the same folder for both.
+// `GET /models/{folder}` lists, unless the options give others. The
+// checkpoints are those the samples' `CheckpointLoaderSimple` offers, as
+// ComfyUI lists the same folder for both.
 const modelFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
   checkpoints: ["sd_xl_base_1.0.safetensors", "v1-5-pruned-emaonly.safetensors"],
   loras: [],
   vae: []
 }
 
+const models = Effect.map(FakeState, (state) => state.options.models ?? modelFolders)
+
+const metadataByFolder = Effect.map(FakeState, (state) => state.options.modelMetadata ?? modelMetadata)
+
+// ComfyUI's `folder_paths.map_legacy`, which `/view_metadata` applies and
+// `/models/{folder}` does not.
+const legacyFolders: Readonly<Record<string, string>> = { unet: "diffusion_models", clip: "text_encoders" }
+
+const features = Effect.map(FakeState, (state) => state.options.features ?? serverFeatures)
+
+// ComfyUI makes a client id, `uuid.uuid4().hex`, for a socket that sends none.
+const clientIdOf = (sent: Option.Option<string>) =>
+  Option.match(
+    Option.filter(sent, (id) => id !== ""),
+    {
+      onNone: () => Effect.map(randomUuid, (id) => String.replaceAll(id, "-", "")),
+      onSome: (id) => Effect.succeed(id)
+    }
+  )
+
+// ComfyUI's side of one WebSocket, until it closes.
+const serveSocket = Effect.fnUntraced(function* (clientId: string, socket: Socket.Socket) {
+  const state = yield* FakeState
+  const fake = yield* Fake
+  const writer = yield* socket.writer
+  // A socket that closed before the fake could read it has nothing to serve.
+  const reader = yield* Effect.option(socket.reader)
+  if (Option.isNone(reader)) {
+    return
+  }
+  const greeted = yield* Latch.make(false)
+  // ComfyUI sends nothing more to an earlier socket with the same client
+  // id, which it leaves open, then greets the new one. Broadcasts wait for
+  // `greeted` so they cannot overtake the initial `status` and reconnect
+  // `executing` frames.
+  yield* Effect.acquireRelease(
+    SubscriptionRef.update(state.sockets, (sockets) => [
+      ...Array.map(sockets, (s) => (s.clientId === clientId ? { ...s, current: false } : s)),
+      { clientId, writer, greeted, current: true }
+    ]),
+    // When the socket closes, it is forgotten, and only it: ComfyUI forgets
+    // whichever socket has its client id by then.
+    () =>
+      Effect.andThen(
+        SubscriptionRef.update(state.sockets, (sockets) => Array.filter(sockets, (s) => s.writer !== writer)),
+        greeted.open
+      )
+  )
+  yield* Effect.ensuring(greet(state, writer, clientId), greeted.open)
+  const hello = Option.filter(
+    Option.flatMap(yield* Effect.option(reader.value.pull), (chunk) => Array.head(chunk)),
+    (message) => Predicate.isString(message)
+  )
+  if (Option.isSome(hello)) {
+    yield* Queue.offer(fake.hellos, hello.value)
+    // ComfyUI answers a client's first message, its feature flags, with its own.
+    if (isFeatureFlags(hello.value)) {
+      yield* writer.write(frame("feature_flags", yield* features))
+    }
+  }
+  yield* Effect.ignore(Effect.forever(reader.value.pull))
+})
+
 const Routes = Layer.mergeAll(
-  HttpRouter.add("GET", "/system_stats", json(systemStats)),
+  HttpRouter.add(
+    "GET",
+    "/system_stats",
+    Effect.map(FakeState, (state) => json(state.options.systemStats ?? systemStats))
+  ),
   HttpRouter.add(
     "GET",
     "/object_info",
@@ -1449,19 +2441,95 @@ const Routes = Layer.mergeAll(
       return json({ exec_info: { queue_remaining: remainingIn(yield* SubscriptionRef.get(state.prompts)) } })
     })
   ),
-  HttpRouter.add("GET", "/features", json(serverFeatures)),
+  HttpRouter.add(
+    "GET",
+    "/features",
+    Effect.map(features, (flags) => json(flags))
+  ),
+  HttpRouter.add(
+    "GET",
+    "/node_replacements",
+    Effect.map(FakeState, (state) => json(state.options.nodeReplacements ?? nodeReplacements))
+  ),
+  // ComfyUI serves these under `/internal` alone, with no `/api` copy.
+  HttpRouter.add(
+    "GET",
+    "/internal/logs/raw",
+    Effect.gen(function* () {
+      const state = yield* FakeState
+      yield* Ref.set(state.terminalSized, true)
+      return json({ entries: yield* Ref.get(state.logs), size: terminalSize })
+    })
+  ),
+  HttpRouter.add(
+    "PATCH",
+    "/internal/logs/subscribe",
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest
+      const state = yield* FakeState
+      const fields = Option.flatMap(yield* Effect.option(decodeJson(yield* Effect.orDie(request.text))), (body) =>
+        decodeObject(body)
+      )
+      const clientId = Option.flatMap(fields, (body) => Record.get(body, "clientId"))
+      const enabled = Option.flatMap(fields, (body) => Record.get(body, "enabled"))
+      // Python raises on a body that is not JSON or not an object, on a
+      // missing key, and on an id a set cannot hold (a list or a dict).
+      if (Option.isNone(clientId) || Option.isNone(enabled) || Predicate.isObjectOrArray(clientId.value)) {
+        return serverError
+      }
+      // Only a string names a socket: ComfyUI keeps any other id until it
+      // next writes its log, and then drops it.
+      if (Predicate.isString(clientId.value)) {
+        const id = clientId.value
+        const subscribe = Python.truthy(enabled.value)
+        yield* SubscriptionRef.update(state.logSubscribers, (ids) =>
+          subscribe
+            ? Array.contains(ids, id)
+              ? ids
+              : Array.append(ids, id)
+            : Array.filter(ids, (other) => other !== id)
+        )
+      }
+      return empty()
+    })
+  ),
   HttpRouter.add("GET", "/users", json({ storage: "server", migrated: true })),
   HttpRouter.add("GET", "/settings", json({ "Comfy.TutorialCompleted": true })),
-  HttpRouter.add("GET", "/models", json(Record.keys(modelFolders))),
+  HttpRouter.add(
+    "GET",
+    "/models",
+    Effect.map(models, (folders) => json(Record.keys(folders)))
+  ),
   HttpRouter.add(
     "GET",
     "/models/:folder",
-    Effect.map(HttpRouter.params, ({ folder = "" }) =>
-      Option.match(Record.get(modelFolders, folder), {
+    Effect.gen(function* () {
+      const { folder = "" } = yield* HttpRouter.params
+      return Option.match(Record.get(yield* models, folder), {
         onNone: () => empty(404),
         onSome: (files) => json(files)
       })
-    )
+    })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/view_metadata/:folder",
+    Effect.gen(function* () {
+      const { folder = "" } = yield* HttpRouter.params
+      const filename = yield* queryParam("filename")
+      // ComfyUI answers an empty 404 for each reason it has no metadata: no
+      // file named, a file not named `.safetensors`, a folder or file it does
+      // not have, or a header without `__metadata__`.
+      if (Option.isNone(filename) || !String.endsWith(filename.value, ".safetensors")) {
+        return empty(404)
+      }
+      const named = Option.getOrElse(Record.get(legacyFolders, folder), () => folder)
+      const listed = Option.exists(Record.get(yield* models, named), (files) => Array.contains(files, filename.value))
+      const metadata = Option.flatMap(Record.get(yield* metadataByFolder, named), (files) =>
+        Record.get(files, filename.value)
+      )
+      return listed && Option.isSome(metadata) ? json(metadata.value) : empty(404)
+    })
   ),
   HttpRouter.add("GET", "/embeddings", json(["easynegative"])),
   HttpRouter.add(
@@ -1633,6 +2701,8 @@ const Routes = Layer.mergeAll(
       const request = yield* HttpServerRequest.HttpServerRequest
       const state = yield* FakeState
       const fake = yield* Fake
+      // ComfyUI logs the request before it reads the body.
+      yield* writeLog(state, gotPrompt)
       const text = yield* Effect.orDie(request.text)
       const posted = yield* Effect.orDie(decodeJson(text))
       const body = yield* Effect.orDie(Schema.decodeUnknownEffect(PromptBody)(posted))
@@ -1663,7 +2733,55 @@ const Routes = Layer.mergeAll(
           "prompt_id must be a UUID string in canonical lowercase hyphenated form; omit it to let the server generate one"
         )
       }
-      const picked = scenarios(body.prompt)
+      // ComfyUI makes an id for a prompt whose body names none before it
+      // validates the prompt, which is when the fake asks `onPrompt`.
+      const promptId = isJobId(body.prompt_id) ? body.prompt_id : ComfySchema.PromptId.make(yield* randomUuid)
+      const createdSeq = yield* Ref.get(state.counter)
+      const createTime = 1_700_000_000_000 + createdSeq * 1000
+      const extraData = promptExtraData(
+        body,
+        Option.filter(Option.fromNullishOr(request.headers["comfy-usage-source"]), (source) => source !== ""),
+        createTime
+      )
+      const sent = decodeWorkflow(body.prompt)
+      const classes = yield* nodeClasses
+      // ComfyUI replaces the classes it renamed before it checks the prompt.
+      const workflow = Option.map(sent, (each) =>
+        ReplaceNodes.replaceNodes(each, state.options.nodeReplacements ?? nodeReplacements, classes)
+      )
+      const stored = yield* Ref.get(state.images)
+      const files = Option.map(workflow, (each) => checkFiles(classes, stored, each, body.partial_execution_targets))
+      const outcome = yield* Option.match(
+        Option.all([workflow, files, Option.fromUndefinedOr(state.options.onPrompt)]),
+        {
+          onNone: () => Effect.succeed(Outcome.cases.Default.make({})),
+          onSome: ([submitted, { failed }, onPrompt]) =>
+            onPrompt({
+              promptId,
+              workflow: submitted,
+              clientId: body.client_id,
+              extraData,
+              outputs: body.partial_execution_targets,
+              missingFiles: failed
+            })
+        }
+      )
+      if (Outcome.guards.Reject(outcome)) {
+        return json(
+          {
+            error: {
+              type: outcome.errorType,
+              message: outcome.message,
+              details: outcome.details ?? "",
+              extra_info: outcome.extraInfo ?? {}
+            },
+            node_errors: outcome.nodeErrors ?? {}
+          },
+          400
+        )
+      }
+      const played = Outcome.guards.Default(outcome) ? Option.none() : Option.some(outcome)
+      const picked = Option.isNone(played) ? scenarios(body.prompt) : HashSet.empty<Scenario>()
       if (picks(picked, "BadNode")) {
         return json(
           {
@@ -1684,22 +2802,35 @@ const Routes = Layer.mergeAll(
           400
         )
       }
-      const createdSeq = yield* Ref.get(state.counter)
-      const createTime = 1_700_000_000_000 + createdSeq * 1000
+      if (Option.isSome(files) && files.value.refused) {
+        return json(
+          {
+            error: {
+              type: "prompt_outputs_failed_validation",
+              message: "Prompt outputs failed validation",
+              details: files.value.details,
+              extra_info: {}
+            },
+            node_errors: files.value.nodeErrors
+          },
+          400
+        )
+      }
       const job: Job = {
         number: number.value,
-        promptId: isJobId(body.prompt_id) ? body.prompt_id : yield* randomUuid,
+        promptId,
         clientId: body.client_id,
-        prompt: body.prompt,
+        prompt: Option.getOrElse(workflow, () => body.prompt),
         scenarios: picked,
+        played,
         workflow: Option.getOrElse(workflowMetadata(body), () => ({})),
-        extraData: promptExtraData(
-          body,
-          Option.filter(Option.fromNullishOr(request.headers["comfy-usage-source"]), (source) => source !== ""),
-          createTime
-        ),
-        outputsToExecute: body.partial_execution_targets,
+        extraData,
+        outputsToExecute: Option.match(files, { onNone: () => [], onSome: (each) => each.good }),
+        failedOutputs: Option.match(files, { onNone: () => [], onSome: (each) => each.failed }),
         createTime
+      }
+      if (Option.isSome(sent)) {
+        yield* Ref.update(state.queued, (all) => [...all, sent.value])
       }
       const remaining = remainingIn(
         yield* SubscriptionRef.updateAndGet(state.prompts, (prompts) => ({
@@ -1708,7 +2839,12 @@ const Routes = Layer.mergeAll(
         }))
       )
       yield* sendTo(state, undefined, statusFrame(remaining))
-      return json({ prompt_id: job.promptId, number: job.number, node_errors: {} })
+      // A prompt some of whose outputs failed is queued with the report on them.
+      return json({
+        prompt_id: job.promptId,
+        number: job.number,
+        node_errors: Option.match(files, { onNone: () => ({}), onSome: (each) => each.nodeErrors })
+      })
     })
   ),
   HttpRouter.add(
@@ -1995,7 +3131,7 @@ const Routes = Layer.mergeAll(
             : Option.none()
       )
       if (Option.isNone(remake)) {
-        return HttpServerResponse.uint8Array(stored.value, { contentType: "image/png" })
+        return HttpServerResponse.uint8Array(stored.value, { contentType: viewType(filename) })
       }
       const image = yield* Png.decode(stored.value)
       if (Option.isNone(image)) {
@@ -2039,10 +3175,19 @@ const Routes = Layer.mergeAll(
         return empty(400)
       }
       const overwrite = Option.exists(field("overwrite"), (value) => value === "true" || value === "1")
-      const name = yield* Ref.modify(state.images, (stored) => {
+      const { name, wrote } = yield* Ref.modify(state.images, (stored) => {
         const kept = overwrite ? filename : uploadName(stored, folder, filename, content)
-        return [kept, Record.set(stored, pathOf(Python.resolve(folder, kept)), content)] as const
+        const path = pathOf(Python.resolve(folder, kept))
+        // Not overwriting, ComfyUI settles on a taken name only for the file
+        // already there with the same bytes, which it leaves as it is.
+        return [
+          { name: kept, wrote: overwrite || !Record.has(stored, path) },
+          Record.set(stored, path, content)
+        ] as const
       })
+      if (wrote) {
+        yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+      }
       return json({ name, subfolder, type })
     })
   ),
@@ -2085,7 +3230,7 @@ const Routes = Layer.mergeAll(
       // takes effects here, so it runs first, on the original the fake holds,
       // and the step that names and writes starts over if that original
       // changed meanwhile.
-      const name = yield* Optimistic.modifyAfter(
+      const written = yield* Optimistic.modifyAfter(
         state.images,
         (images) => Option.flatMap(originalFile, (file) => Record.get(images, file)),
         (read) => Effect.transposeOption(Option.map(read, (bytes) => withMaskAlpha(bytes, content))),
@@ -2093,7 +3238,7 @@ const Routes = Layer.mergeAll(
           images,
           masked
         ): readonly [
-          Result.Result<string, HttpServerResponse.HttpServerResponse>,
+          Result.Result<{ readonly name: string; readonly wrote: boolean }, HttpServerResponse.HttpServerResponse>,
           Readonly<Record<string, Uint8Array>>
         ] => {
           const stored = overwrite ? filename : uploadName(images, folder, filename, content)
@@ -2103,25 +3248,29 @@ const Routes = Layer.mergeAll(
           const duplicate =
             !overwrite && Option.exists(Record.get(images, target), (bytes) => Bytes.Equivalence(bytes, content))
           if (duplicate) {
-            return [Result.succeed(stored), images]
+            return [Result.succeed({ name: stored, wrote: false }), images]
           }
           if (Result.isFailure(original)) {
             return [Result.fail(original.failure), images]
           }
           if (Option.isNone(masked)) {
-            return [Result.succeed(stored), images]
+            return [Result.succeed({ name: stored, wrote: false }), images]
           }
           // Pillow writes the format the mask's name ends in; the fake writes only PNG.
           if (Option.isNone(masked.value) || !String.endsWith(String.toLowerCase(stored), ".png")) {
             return [Result.fail(serverError), images]
           }
-          return [Result.succeed(stored), Record.set(images, target, masked.value.value)]
+          return [Result.succeed({ name: stored, wrote: true }), Record.set(images, target, masked.value.value)]
         }
       )
-      if (Result.isFailure(name)) {
-        return name.failure
+      if (Result.isFailure(written)) {
+        return written.failure
       }
-      return json({ name: name.success, subfolder, type })
+      const { name, wrote } = written.success
+      if (wrote) {
+        yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+      }
+      return json({ name, subfolder, type })
     })
   ),
   HttpRouter.add(
@@ -2129,50 +3278,8 @@ const Routes = Layer.mergeAll(
     "/ws",
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const state = yield* FakeState
-      const fake = yield* Fake
-      // ComfyUI makes a client id, `uuid.uuid4().hex`, for a socket that sends none.
-      const clientId = yield* Option.match(
-        Option.filter(yield* queryParam("clientId"), (id) => id !== ""),
-        {
-          onNone: () => Effect.map(randomUuid, (id) => String.replaceAll(id, "-", "")),
-          onSome: (id) => Effect.succeed(id)
-        }
-      )
-      const socket = yield* Effect.orDie(request.upgrade)
-      const writer = yield* socket.writer
-      const reader = yield* Effect.orDie(socket.reader)
-      const greeted = yield* Latch.make(false)
-      // ComfyUI sends nothing more to an earlier socket with the same client
-      // id, which it leaves open, then greets the new one. Broadcasts wait for
-      // `greeted` so they cannot overtake the initial `status` and reconnect
-      // `executing` frames.
-      yield* Effect.acquireRelease(
-        SubscriptionRef.update(state.sockets, (sockets) => [
-          ...Array.map(sockets, (s) => (s.clientId === clientId ? { ...s, current: false } : s)),
-          { clientId, writer, greeted, current: true }
-        ]),
-        // When the socket closes, it is forgotten, and only it: ComfyUI forgets
-        // whichever socket has its client id by then.
-        () =>
-          Effect.andThen(
-            SubscriptionRef.update(state.sockets, (sockets) => Array.filter(sockets, (s) => s.writer !== writer)),
-            greeted.open
-          )
-      )
-      yield* Effect.ensuring(greet(state, writer, clientId), greeted.open)
-      const hello = Option.filter(
-        Option.flatMap(yield* Effect.option(reader.pull), (chunk) => Array.head(chunk)),
-        (message) => Predicate.isString(message)
-      )
-      if (Option.isSome(hello)) {
-        yield* Queue.offer(fake.hellos, hello.value)
-        // ComfyUI answers a client's first message, its feature flags, with its own.
-        if (isFeatureFlags(hello.value)) {
-          yield* writer.write(frame("feature_flags", serverFeatures))
-        }
-      }
-      yield* Effect.ignore(Effect.forever(reader.pull))
+      const clientId = yield* clientIdOf(yield* queryParam("clientId"))
+      yield* serveSocket(clientId, yield* Effect.orDie(request.upgrade))
       return HttpServerResponse.empty()
     })
   )
@@ -2184,42 +3291,46 @@ const parseUrl = Option.liftThrowable((url: string) => new URL(url, "http://127.
 const queuesPrompt = (request: HttpClientRequest.HttpClientRequest) =>
   request.method === "POST" && Option.exists(parseUrl(request.url), (url) => String.endsWith(url.pathname, "/prompt"))
 
-// Fails the way a dropped connection does, for a request that queues a prompt
-// with a `DropsRequest` node before it reaches the server (the first time for
-// each prompt), or with a `DropsReply` node after it was queued.
+// Wraps a client so that it fails the way a dropped connection does, for a
+// request that queues a prompt with a `DropsRequest` node before it reaches
+// the server (the first time for each prompt), or with a `DropsReply` node
+// after it was queued.
+const losing = Effect.fnUntraced(function* (client: HttpClient.HttpClient) {
+  // The prompts whose request was lost once: by prompt id, or by the whole
+  // body when it names none, since a client's retry sends the same body.
+  const dropped = yield* Ref.make(HashSet.empty<string>())
+  const dropsFirstTime = (key: string) =>
+    Ref.modify(dropped, (keys) => [!HashSet.has(keys, key), HashSet.add(keys, key)] as const)
+  return HttpClient.make((request) =>
+    Effect.gen(function* () {
+      const body = request.body
+      const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
+      const queued = queuesPrompt(request) ? decodePromptRequest(text) : Option.none()
+      const picked = Option.match(queued, {
+        onNone: () => HashSet.empty<Scenario>(),
+        onSome: (prompt) => scenarios(prompt.prompt)
+      })
+      const transportError = new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request, description: "connection reset" })
+      })
+      const key = Option.match(queued, { onNone: () => text, onSome: (prompt) => prompt.prompt_id ?? text })
+      if (picks(picked, "DropsRequest") && (yield* dropsFirstTime(key))) {
+        return yield* transportError
+      }
+      const response = yield* client.execute(request)
+      if (picks(picked, "DropsReply")) {
+        return yield* transportError
+      }
+      return response
+    })
+  )
+})
+
+// The connection's own client, over TCP with the global `fetch`: the
+// caller's `HttpClient`, if any, stays as it is.
 const FaultyHttpClient = Layer.effect(
   HttpClient.HttpClient,
-  Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient
-    // The prompts whose request was lost once: by prompt id, or by the whole
-    // body when it names none, since a client's retry sends the same body.
-    const dropped = yield* Ref.make(HashSet.empty<string>())
-    const dropsFirstTime = (key: string) =>
-      Ref.modify(dropped, (keys) => [!HashSet.has(keys, key), HashSet.add(keys, key)] as const)
-    return HttpClient.make((request) =>
-      Effect.gen(function* () {
-        const body = request.body
-        const text = body instanceof HttpBody.Uint8Array ? new TextDecoder().decode(body.body) : ""
-        const queued = queuesPrompt(request) ? decodePromptRequest(text) : Option.none()
-        const picked = Option.match(queued, {
-          onNone: () => HashSet.empty<Scenario>(),
-          onSome: (prompt) => scenarios(prompt.prompt)
-        })
-        const transportError = new HttpClientError.HttpClientError({
-          reason: new HttpClientError.TransportError({ request, description: "connection reset" })
-        })
-        const key = Option.match(queued, { onNone: () => text, onSome: (prompt) => prompt.prompt_id ?? text })
-        if (picks(picked, "DropsRequest") && (yield* dropsFirstTime(key))) {
-          return yield* transportError
-        }
-        const response = yield* client.execute(request)
-        if (picks(picked, "DropsReply")) {
-          return yield* transportError
-        }
-        return response
-      })
-    )
-  })
+  Effect.flatMap(HttpClient.HttpClient, (client) => losing(client))
 ).pipe(Layer.provide(Layer.fresh(FetchHttpClient.layer)))
 
 const baseUrl = Effect.gen(function* () {
@@ -2232,15 +3343,138 @@ const baseUrl = Effect.gen(function* () {
 
 // A `ComfyConnection` to the fake, through the client that loses requests as
 // the `DropsRequest` and `DropsReply` scenarios say. That client is the
-// connection's own: the caller's `HttpClient`, if any, stays as it is.
-const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url }))).pipe(
-  Layer.provide(FaultyHttpClient)
+// connection's own: the caller's `HttpClient`, if any, stays as it is. It
+// does not probe a silent socket: the fake's sockets cannot go half-open, and
+// a test that moves a TestClock past `probeAfter` would also pass the probe's
+// timeout before the fake could answer, and reconnect for nothing.
+const Connection = Layer.unwrap(
+  Effect.map(baseUrl, (url) => ComfyConnection.layer({ baseUrl: url, probeAfter: false }))
+).pipe(Layer.provide(FaultyHttpClient))
+
+// The address of the fake that runs in memory. No request leaves for it:
+// `.invalid` names no host.
+const memoryUrl = new URL("http://comfyui.invalid")
+
+// The connection's client when the fake runs in memory: Effect's fetch
+// client, with a `fetch` that hands each request to the fake's routes as a
+// web handler, so a request and its answer are encoded as over TCP (a
+// multipart upload too), and losing requests as over TCP.
+const MemoryHttpClient = Layer.effect(
+  HttpClient.HttpClient,
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient
+    const routes = yield* HttpRouter.toHttpEffect(Routes)
+    const handler = HttpEffect.toWebHandlerWith<
+      Fake | FakeState,
+      Fake | FakeState | HttpServerRequest.HttpServerRequest | Scope.Scope
+    >(yield* Effect.context<Fake | FakeState>())(routes)
+    return yield* losing(
+      HttpClient.transformResponse(client, (response) =>
+        Effect.provideService(response, FetchHttpClient.Fetch, (input, init) => handler(new Request(input, init)))
+      )
+    )
+  })
+).pipe(Layer.provide(Layer.fresh(FetchHttpClient.layer)))
+
+// The connection's `WebSocketConstructor` when the fake runs in memory: each
+// socket it makes is one end of a pair, whose other end the fake serves as
+// `GET /ws` serves a socket, in a fiber that ends when the socket closes or
+// the layer does. A socket to any other path closes before it opens, as one
+// whose handshake ComfyUI refuses.
+const MemorySockets = Layer.effect(
+  Socket.WebSocketConstructor,
+  Effect.gen(function* () {
+    const runFork = yield* FiberSet.makeRuntime<Fake | FakeState>()
+    const scheduler = yield* Scheduler.Scheduler
+    return Socket.WebSocketConstructor.of((url) => {
+      const [client, server] = MemorySocket.pair(scheduler.makeDispatcher())
+      const target = Option.filter(Result.getSuccess(Url.fromString(url)), (parsed) => parsed.pathname === "/ws")
+      if (Option.isNone(target)) {
+        server.close(1006)
+        return client
+      }
+      const sentId = UrlParams.getFirst(UrlParams.fromInput(target.value.searchParams), "clientId")
+      runFork(
+        Effect.scoped(
+          Effect.gen(function* () {
+            // The fake hears of the socket after the client has it, as over a network.
+            yield* Effect.yieldNow
+            const clientId = yield* clientIdOf(sentId)
+            // The pair is made already, so the fake closes its end as it stops serving it.
+            yield* Effect.addFinalizer(() => Effect.sync(() => server.close(1000)))
+            const socket = yield* Socket.fromWebSocket(Effect.succeed(server), { disableReconnects: true })
+            yield* Effect.ignore(serveSocket(clientId, socket))
+          })
+        )
+      )
+      return client
+    })
+  })
 )
+
+// Not probing a silent socket either, for the reason `Connection` gives.
+const MemoryConnection = ComfyConnection.layer({ baseUrl: memoryUrl, probeAfter: false }).pipe(
+  Layer.provide(Layer.mergeAll(MemoryHttpClient, MemorySockets))
+)
+
+/**
+ * The fake ComfyUI and the host, as `layer` serves them, answering as
+ * `options` say: with other node classes, model folders, system stats or
+ * feature flags, and with `onPrompt` deciding what each prompt does.
+ *
+ * **Example** (A prompt that runs out of memory)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeHttpServer } from "@effect/platform-node"
+ * import { Effect, Layer } from "effect"
+ * import { ComfyClient, ComfySchema } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const Fake = FakeComfy.layerWith({
+ *   onPrompt: () =>
+ *     Effect.succeed(
+ *       FakeComfy.Outcome.cases.Fail.make({
+ *         nodeId: "3",
+ *         exceptionType: "torch.OutOfMemoryError",
+ *         message: "CUDA out of memory"
+ *       })
+ *     )
+ * })
+ *
+ * const Env = ComfyClient.layerFromConnection.pipe(
+ *   Layer.provideMerge(Fake),
+ *   Layer.provide(NodeHttpServer.layerTest)
+ * )
+ *
+ * const failure = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img })))
+ * })
+ *
+ * const error = await Effect.runPromise(Effect.provide(failure, Env))
+ * error._tag // => "RunFailed"
+ * ```
+ *
+ * @since 0.0.4
+ * @category layers
+ */
+export const layerWith = (
+  options: Options
+): Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, HttpServer.HttpServer> =>
+  HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ token })), {
+    disableListenLog: true,
+    disableLogger: true
+  }).pipe(
+    Layer.provideMerge(Connection),
+    Layer.provideMerge(fakeLayer(options)),
+    Layer.provide(Socket.layerWebSocketConstructorGlobal)
+  )
 
 /**
  * The fake ComfyUI and the host, served by the `HttpServer` the caller
  * provides, plus a `ComfyConnection` to the fake and `Fake`, to look inside
- * it. The server must listen on TCP at 127.0.0.1.
+ * it. The server must listen on TCP at 127.0.0.1. `layerClient` needs no
+ * server.
  *
  * **Example** (Testing code that runs a workflow, with no ComfyUI running)
  *
@@ -2267,15 +3501,74 @@ const Connection = Layer.unwrap(Effect.map(baseUrl, (url) => ComfyConnection.lay
  * @since 0.0.0
  * @category layers
  */
-export const layer: Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, HttpServer.HttpServer> =
-  HttpRouter.serve(Layer.mergeAll(Routes, ComfyHost.layer({ token })), {
-    disableListenLog: true,
-    disableLogger: true
-  }).pipe(
-    Layer.provideMerge(Connection),
-    Layer.provideMerge(FakeLayer),
-    Layer.provide(Socket.layerWebSocketConstructorGlobal)
-  )
+export const layer: Layer.Layer<Fake | ComfyConnection.ComfyConnection, never, HttpServer.HttpServer> = layerWith({})
+
+/**
+ * A `ComfyClient` of the fake ComfyUI, answering as `options` say, with no
+ * server: the fake runs in memory, and the client reaches it through a
+ * `fetch` that calls its routes and WebSockets whose other end it holds. It
+ * reports what it reports over TCP: the same events, outputs and errors. The
+ * host is not served, since nothing listens.
+ *
+ * **Example** (A prompt that shows its progress, then succeeds)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { ComfyClient, ComfySchema } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const upscaled = { filename: "upscaled.png", subfolder: "", type: "output" } as const
+ *
+ * const Fake = FakeComfy.layerClientWith({
+ *   onPrompt: () =>
+ *     Effect.succeed(
+ *       FakeComfy.Outcome.cases.Succeed.make({
+ *         progress: { "3": [{ value: 1, max: 2 }, { value: 2, max: 2 }] },
+ *         outputs: { "9": { images: [upscaled] } }
+ *       })
+ *     )
+ * })
+ *
+ * const paint = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img })))
+ * })
+ *
+ * await Effect.runPromise(Effect.provide(paint, Fake)) // => [{ filename: "upscaled.png", subfolder: "", type: "output" }]
+ * ```
+ *
+ * @since 0.0.4
+ * @category layers
+ */
+export const layerClientWith = (
+  options: Options
+): Layer.Layer<Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient> =>
+  ComfyClient.layerFromConnection.pipe(Layer.provideMerge(MemoryConnection), Layer.provideMerge(fakeLayer(options)))
+
+/**
+ * A `ComfyClient` of the fake ComfyUI as `layer` serves it, with no server:
+ * `layerClientWith` with no options.
+ *
+ * **Example** (Testing code that runs a workflow, with no server at all)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { ComfyClient, ComfySchema } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const paint = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return ComfySchema.imagesOf(yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img })))
+ * })
+ *
+ * await Effect.runPromise(Effect.provide(paint, FakeComfy.layerClient)) // => [FakeComfy.outputImage]
+ * ```
+ *
+ * @since 0.0.4
+ * @category layers
+ */
+export const layerClient: Layer.Layer<Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient> =
+  layerClientWith({})
 
 /**
  * The host's RPC WebSocket URL. It reads the fake's address from its

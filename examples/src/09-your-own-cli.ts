@@ -23,7 +23,7 @@ import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Config, Console, Effect, Layer, Option, Stdio, Stream } from "effect"
 import { Argument, Command, Flag } from "effect/cli"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfyRpcs, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { Template } from "effect-comfy/workflow"
 
@@ -88,7 +88,8 @@ const paint = Command.make(
         Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
           discard: true
         }),
-      PromptValidationError: (error) => Console.error("ComfyUI rejected the workflow:", error.nodeErrors),
+      PromptValidationError: (error) =>
+        Console.error(`ComfyUI rejected the workflow: ${ComfyError.formatValidationError(error)}`),
       RunFailed: (error) => Console.error(`Node ${error.nodeId ?? "?"} failed: ${error.message}`),
       RunInterrupted: () => Console.error("Interrupted")
     })

@@ -5,8 +5,8 @@
  * - `layerHandlers` implements `PooledRpcs` (`ComfyRpcs` wrapped with
  *   `PoolRouting.Routing`).
  * - `layerClient` provides `PoolClient` in-process, preserving typed
- *   `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`)
- *   for `Effect.catchTag`.
+ *   `PoolError`s (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
+ *   `UploadNotCopied`) for `Effect.catchTag`.
  * - `layerComfyClient` (and `toComfyClient`) adapts `PoolClient` into a
  *   location-transparent `ComfyClient` so programs written against
  *   `ComfyClient` move from 1 GPU to N GPUs simply by swapping the layer.
@@ -47,8 +47,9 @@ export interface Options extends PoolDispatchConfig {}
 
 /**
  * Flat in-process RPC client for `PooledRpcs`, keeping every `PoolError`
- * (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`) typed directly
- * in each procedure's error channel for `Effect.catchTag`.
+ * (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
+ * `UploadNotCopied`) typed directly in each procedure's error channel for
+ * `Effect.catchTag`.
  *
  * @since 0.0.3
  * @category services
@@ -66,7 +67,8 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
     Match.tags({
       UnknownBackend: (err) => Effect.fail(toComfyRequestError(err)),
       BackendRequired: (err) => Effect.fail(toComfyRequestError(err)),
-      NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err))
+      NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err)),
+      UploadNotCopied: (err) => Effect.fail(toComfyRequestError(err))
     }),
     Match.orElse((rest) => Effect.fail(rest))
   )
@@ -92,19 +94,32 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  *
  * A write that runs a prompt (`QueuePrompt`, `Run`, `RunTemplate`) goes to the
  * first of: the backend `x-comfy-backend` names; under `storage: "local"`, the
- * backend holding the saved template it runs, then the one backend holding
- * every file it loads that was uploaded through the pool; else the backend
- * `ComfyRouter` ranks first. A backend chosen for its template or files still
- * goes past the router alone, which can refuse it (`x-comfy-tags`, health,
- * capabilities): a new prompt then fails with the router's
- * `NoAvailableBackend`, since no other backend has what it needs. A prompt id
- * the pool already placed goes back to its backend without asking. The files are the values of the
- * workflow's node inputs (an editor workflow's widget values) and of a
- * template's params, read as ComfyUI reads a file name; a request with more
- * than 10,000 values is left to the router. When the router ranks by affinity
- * (`ComfyRouter.layerConsistentHash`) and the call carries no
- * `x-comfy-affinity`, a `RunTemplate` is described on one backend first, so it
- * gets the key its model loaders make, as `Run` gets one from its workflow.
+ * backend holding the saved template it runs; else the backend `ComfyRouter`
+ * ranks first, failing over down its ranking. A backend chosen for its
+ * template still goes past the router alone, which can refuse it
+ * (`x-comfy-tags`, health, capabilities): a new prompt then fails with the
+ * router's `NoAvailableBackend`, since no other backend has the template. A
+ * prompt id the pool already placed goes back to its backend without asking.
+ *
+ * Under `storage: "local"`, the files a write loads that were uploaded
+ * through the pool go with it: before the write is queued on a backend, each
+ * one that backend lacks is copied there from a backend holding it (`GET
+ * /view`, then `POST /upload/image` under the same subfolder and name), and
+ * the pool records that both hold it. Two writes needing one file on one
+ * backend copy it once. A copy that fails moves the write to the router's
+ * next backend; when none is left the write fails with `UploadNotCopied`. A
+ * file no backend in the pool holds, or one the pool did not upload, is left
+ * to ComfyUI. Outputs are not copied, since a backend's own outputs could
+ * share their names: a write loading outputs the pool knows of is offered to
+ * the router only among the backends holding all of them. The files are the
+ * values of the workflow's node inputs (an editor workflow's widget values)
+ * and of a template's params, read as ComfyUI reads a file name; a request
+ * with more than 10,000 values copies nothing.
+ *
+ * When the router ranks by affinity (`ComfyRouter.layerConsistentHash`) and
+ * the call carries no `x-comfy-affinity`, a `RunTemplate` is described on one
+ * backend first, so it gets the key its model loaders make
+ * (`PoolAffinity`), as `Run` gets one from its workflow.
  *
  * Under `storage: "local"`, `UploadMask` goes to the backend holding its
  * original. When the pool has no record of it, the backends are asked for it
@@ -155,7 +170,8 @@ export const layerClient = (options?: Options): Layer.Layer<PoolClient, never, C
 /**
  * Adapts a `PoolClient` into a location-transparent `ComfyClient`, mapping
  * pool errors (`UnknownBackend` → 404, `BackendRequired` → 400,
- * `NoAvailableBackend` → 503) into `ComfyRequestError`.
+ * `NoAvailableBackend` → 503, `UploadNotCopied` → 502) into
+ * `ComfyRequestError`.
  *
  * @since 0.0.3
  * @category layers

@@ -16,7 +16,7 @@
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Stdio, String } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { PngMetadata, Template } from "effect-comfy/workflow"
 
 /**
@@ -84,7 +84,8 @@ export const program = Effect.gen(function* () {
       Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
         discard: true
       }),
-    PromptValidationError: (error) => Console.error("ComfyUI rejected the workflow:", error.nodeErrors),
+    PromptValidationError: (error) =>
+      Console.error(`ComfyUI rejected the workflow: ${ComfyError.formatValidationError(error)}`),
     RunFailed: (error) => Console.error(`Node ${error.nodeId ?? "?"} failed: ${error.message}`)
   })
 )

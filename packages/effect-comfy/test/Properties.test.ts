@@ -7,7 +7,7 @@ import { Arbitrary, Array, Effect, Exit, Match, Option, Order, Record, Result, S
 import { ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { NodeCodegen } from "../src/graph/index.ts"
 import { EditorWorkflow, NodeSpec, Template } from "../src/workflow/index.ts"
-import { closest } from "../src/workflow/internal/closest.ts"
+import { closest } from "../src/internal/closest.ts"
 import { callStream, erase, procedures } from "../src/internal/erasedRpc.ts"
 import { Reaction, react } from "../src/internal/follow.ts"
 import * as Wire from "../src/internal/wire.ts"
@@ -475,6 +475,112 @@ describe("EditorWorkflow.toApi", () => {
     // 3000 misses the planted bug now and then. The runs take under a second alone, and more than
     // the default five seconds beside the hook's typecheck and lint on a busy machine.
     { arbitrary: { runs: 3000 }, timeout: 60_000 }
+  )
+})
+
+// API-format nodes over the fixture's classes and an editor-only one, with
+// inputs named as the classes' are (and one that none has), holding values
+// or links among the same few ids.
+const apiId = Schema.Literals(["1", "2", "3", "x"])
+const ApiNodeList = Schema.Array(
+  Schema.Tuple([
+    apiId,
+    Schema.Literals([...Record.keys(objectInfo), "Reroute"]),
+    Schema.Array(
+      Schema.Tuple([
+        Schema.Literals([
+          "image",
+          "images",
+          "filename_prefix",
+          "seed",
+          "steps",
+          "text",
+          "clip",
+          "samples",
+          "vae",
+          "width",
+          "scale_by",
+          "mask",
+          "upload",
+          "nope"
+        ]),
+        Schema.Union([
+          Schema.String,
+          Schema.Finite,
+          Schema.Boolean,
+          Schema.Tuple([apiId, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 }))])
+        ])
+      ])
+    ).check(Schema.isMaxLength(4))
+  ])
+).check(Schema.isMaxLength(5))
+
+// Prompts made of the characters the editor reads in a dynamic prompt.
+const PromptText = Schema.Array(Schema.Literals(["a", " ", "{", "}", "|", "/", "*", "\\", "\n"])).check(
+  Schema.isMaxLength(12)
+)
+
+describe("EditorWorkflow.fromApi", () => {
+  // Planted bug: a value for an input that is only a socket was dropped, so toApi sent the workflow without it.
+  it.effect.prop(
+    "converts any API workflow or reports why, keeping every input, and makes the same workflow from what toApi gives back",
+    { nodes: ApiNodeList },
+    ({ nodes }) =>
+      Effect.gen(function* () {
+        const specs = yield* nodeSpecs
+        const workflow = Record.fromEntries(
+          Array.map(nodes, ([id, classType, inputs]) => [
+            id,
+            { class_type: classType, inputs: Record.fromEntries(inputs) }
+          ])
+        )
+        const exit = yield* Effect.exit(EditorWorkflow.fromApi(workflow, specs))
+        assert.isFalse(Exit.hasDies(exit))
+        if (Exit.isSuccess(exit)) {
+          const api = yield* EditorWorkflow.toApi(yield* EditorWorkflow.decode(exit.value), specs)
+          // "x" is the one id that is no whole number, so it is numbered after the others.
+          const kept = Array.filter(Record.keys(workflow), (id) => id !== "x")
+          const renamed = (id: string) =>
+            id === "x" ? `${Array.reduce(kept, 0, (last, each) => Math.max(last, Number(each))) + 1}` : id
+          for (const [id, node] of Record.toEntries(workflow)) {
+            for (const [input, value] of Record.toEntries(node.inputs)) {
+              const sent = Record.get(api, renamed(id)).pipe(Option.flatMap((back) => Record.get(back.inputs, input)))
+              assert.deepStrictEqual(sent, Option.some(isLink(value) ? [renamed(value[0]), value[1]] : value))
+            }
+          }
+          assert.deepStrictEqual(yield* EditorWorkflow.fromApi(api, specs), exit.value)
+        }
+      }),
+    { arbitrary: { runs: 1000 }, timeout: 60_000 }
+  )
+
+  // Planted bug: `/` was left as it is, so `//` began a comment the editor cut from the prompt.
+  it.effect.prop(
+    "holds any dynamic prompt so that the editor sends it as it is, or says it cannot",
+    { characters: PromptText },
+    ({ characters }) =>
+      Effect.gen(function* () {
+        const text = Array.join(characters, "")
+        const specs = yield* nodeSpecs
+        const workflow = {
+          "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "base.safetensors" } },
+          "2": { class_type: "CLIPTextEncode", inputs: { text, clip: ["1", 1] } }
+        }
+        const back = yield* Effect.result(
+          EditorWorkflow.fromApi(workflow, specs).pipe(
+            Effect.flatMap((editor) => EditorWorkflow.toApi(editor, specs)),
+            Effect.map((api) => Option.flatMap(Record.get(api, "2"), (node) => Record.get(node.inputs, "text")))
+          )
+        )
+        // What no saved prompt can make the editor send: a backslash that no
+        // backslash before it pairs with, before `{` or at the end.
+        const unsendable = /(?:^|[^\\])(?:\\\\)*\\(?:\{|$)/u.test(text)
+        assert.deepStrictEqual(Result.isSuccess(back), !unsendable)
+        if (Result.isSuccess(back)) {
+          assert.deepStrictEqual(back.success, Option.some(text))
+        }
+      }),
+    { arbitrary: { runs: 1000 } }
   )
 })
 

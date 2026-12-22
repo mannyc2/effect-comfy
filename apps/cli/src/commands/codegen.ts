@@ -3,18 +3,37 @@
  * of `Graph` nodes; `--check` fails when the file is out of date. With
  * `--object-info` the classes come from a saved node list, so no ComfyUI needs
  * to be running.
+ *
+ * `--classes` and `--from-workflows` name the classes to write, and the
+ * server is asked for each of them alone rather than for its whole node list;
+ * `--module` then keeps those of the modules it names.
  */
-import { Console, Effect, FileSystem, Option, type PlatformError, Record, type Schema, type Scope } from "effect"
+import {
+  Array,
+  Console,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  type PlatformError,
+  Record,
+  Schema,
+  type Scope,
+  String
+} from "effect"
 import { Command, Flag } from "effect/cli"
 import type { Headers } from "effect/http"
 import { RpcClient } from "effect/rpc"
 import type { ComfyClient } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { NodeCodegen } from "effect-comfy/graph"
-import { NodeSpec } from "effect-comfy/workflow"
+import { ApiWorkflow, EditorWorkflow, NodeSpec, type PngMetadata, Template } from "effect-comfy/workflow"
 import { objectInfoFlag } from "../internal/objectInfo.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
+import { readWorkflowFile } from "../internal/workflows.ts"
+
+const decodeApi = Schema.decodeUnknownEffect(Schema.Record(Schema.String, ApiWorkflow.ApiNode))
 
 // The library's errors say to generate the file again; the CLI says how.
 const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | NodeCodegen.Unreadable) {
@@ -23,18 +42,43 @@ const reportStale = Effect.fnUntraced(function* (error: NodeCodegen.Outdated | N
   return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
 })
 
+const reportMissing = Effect.fnUntraced(function* (error: NodeCodegen.MissingNodeClasses) {
+  yield* Console.error(error.message)
+  yield* Console.error("leave them out of --classes and --from-workflows, or generate from a server that has them")
+  return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+})
+
+// `--classes a,b --classes c`: each name once, around any spaces.
+const classNames = (given: ReadonlyArray<string>): ReadonlyArray<string> =>
+  Array.filter(
+    Array.flatMap(given, (each) => Array.map(String.split(each, ","), (name) => String.trim(name))),
+    (name) => String.isNonEmpty(name)
+  )
+
+// The classes a workflow file uses: every node's in the API format; in the
+// editor's, those of its nodes and subgraphs, but the editor-only classes,
+// which the editor replaces and never queues.
+const workflowClasses = Effect.fnUntraced(function* (file: string) {
+  const workflow = yield* readWorkflowFile(file)
+  if (EditorWorkflow.isEditorFormat(workflow)) {
+    const virtual = yield* EditorWorkflow.VirtualNodes
+    return Array.difference(EditorWorkflow.classTypes(yield* EditorWorkflow.decode(workflow)), Record.keys(virtual))
+  }
+  return Template.classTypes(yield* decodeApi(workflow))
+})
+
 /**
  * The command, which builds `client` only to ask the server for its node
- * classes, in a scope that closes once it has them. A declared error is
- * printed as JSON.
+ * classes, in a scope that closes once it has them. A declared error, and a
+ * workflow in the editor's format it cannot read, are printed as JSON.
  */
 export const codegen = <E, R, EH = never, RH = never>(
   client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
   headers?: Effect.Effect<Headers.Headers, EH, RH>
 ): Subcommand<
   "codegen",
-  Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
-  FileSystem.FileSystem | Exclude<R, Scope.Scope> | RH
+  PngMetadata.InvalidPng | Schema.SchemaError | PlatformError.PlatformError | RpcCli.ProcedureFailed | E | EH,
+  FileSystem.FileSystem | Path.Path | Exclude<R, Scope.Scope> | RH
 > =>
   Command.make(
     "codegen",
@@ -43,6 +87,18 @@ export const codegen = <E, R, EH = never, RH = never>(
       check: Flag.Boolean("check").pipe(
         Flag.withDescription("Write nothing; fail if the node classes no longer match the file"),
         Flag.withDefault(false)
+      ),
+      classes: Flag.String("classes").pipe(
+        Flag.withDescription(
+          "Only these node classes, comma separated, such as KSampler,SaveImage; repeat for more. The server is asked for each alone"
+        ),
+        Flag.atLeast(0)
+      ),
+      fromWorkflows: Flag.File("from-workflows", { mustExist: true }).pipe(
+        Flag.withDescription(
+          "Only the node classes this workflow uses: JSON in either format, or a PNG that ComfyUI saved; repeat for more"
+        ),
+        Flag.atLeast(0)
       ),
       module: Flag.String("module").pipe(
         Flag.withDescription(
@@ -58,45 +114,70 @@ export const codegen = <E, R, EH = never, RH = never>(
     },
     Effect.fnUntraced(
       function* (input) {
-        const fs = yield* FileSystem.FileSystem
+        const picked =
+          Array.isReadonlyArrayNonEmpty(input.classes) || Array.isReadonlyArrayNonEmpty(input.fromWorkflows)
+        const wanted = Array.dedupe([
+          ...classNames(input.classes),
+          ...Array.flatten(yield* Effect.forEach(input.fromWorkflows, (file) => workflowClasses(file)))
+        ])
+        if (picked && Array.isReadonlyArrayEmpty(wanted)) {
+          yield* Console.error("--classes and --from-workflows name no node class")
+          return yield* new RpcCli.ProcedureFailed({ tag: "codegen" })
+        }
+        const fromServer = Effect.scoped(
+          Effect.gen(function* () {
+            const comfy = yield* client
+            const specs = picked
+              ? yield* Effect.catchTag(
+                  NodeCodegen.fetchClasses(wanted, (nodeClass) => comfy("GetObjectInfo", { nodeClass })),
+                  "MissingNodeClasses",
+                  (error) => reportMissing(error)
+                )
+              : NodeSpec.fromObjectInfo(yield* comfy("GetObjectInfo", {}))
+            // Only a file that is written records the version. A host of
+            // several backends has none of its own to give.
+            const comfyui = input.check ? undefined : (yield* comfy("GetSystemStats", undefined)).system.comfyui_version
+            return { specs, comfyui }
+          })
+        )
         // A saved node list does not say which ComfyUI it came from, so the
         // file records no version.
-        const { definitions, comfyui_version } = yield* Option.match(input.objectInfo, {
-          onSome: (saved) => Effect.succeed({ definitions: saved, comfyui_version: undefined }),
-          onNone: () => {
-            const fetchFromServer = Effect.scoped(
-              Effect.gen(function* () {
-                const comfy = yield* client
-                const all = yield* comfy("GetObjectInfo", {})
-                const stats = yield* comfy("GetSystemStats", undefined)
-                return { definitions: all, comfyui_version: stats.system.comfyui_version }
-              })
-            )
-            return headers === undefined
-              ? fetchFromServer
-              : Effect.provideServiceEffect(fetchFromServer, RpcClient.CurrentHeaders, headers)
-          }
+        const { specs, comfyui } = yield* Option.match(input.objectInfo, {
+          onSome: (saved) =>
+            Effect.map(
+              picked
+                ? Effect.catchTag(
+                    NodeCodegen.selectClasses(NodeSpec.fromObjectInfo(saved), wanted),
+                    "MissingNodeClasses",
+                    (error) => reportMissing(error)
+                  )
+                : Effect.succeed(NodeSpec.fromObjectInfo(saved)),
+              (all) => ({ specs: all, comfyui: undefined })
+            ),
+          onNone: () =>
+            headers === undefined
+              ? fromServer
+              : Effect.provideServiceEffect(fromServer, RpcClient.CurrentHeaders, headers)
         })
-        const generated = NodeCodegen.generate(
-          NodeCodegen.selectModules(NodeSpec.fromObjectInfo(definitions), input.module),
-          {
-            importFrom: input.importFrom,
-            ...(comfyui_version === undefined ? {} : { comfyui: comfyui_version })
-          }
-        )
-        const classes = Record.size(generated.hashes)
+        const selected = NodeCodegen.selectModules(specs, input.module)
+        const classes = Record.size(selected)
         if (!input.check) {
-          yield* fs.writeFileString(input.out, generated.source)
-          return yield* Console.error(`wrote ${classes} node classes to ${input.out}`)
+          const fs = yield* FileSystem.FileSystem
+          const path = yield* Path.Path
+          yield* fs.makeDirectory(path.dirname(input.out), { recursive: true })
+          const written = yield* NodeCodegen.sync(input.out, selected, {
+            importFrom: input.importFrom,
+            ...(comfyui === undefined ? {} : { comfyui })
+          })
+          return yield* Console.error(
+            written
+              ? `wrote ${classes} node classes to ${input.out}`
+              : `${input.out} already holds the ${classes} node classes`
+          )
         }
-        const recorded = NodeCodegen.recordedHashes(yield* fs.readFileString(input.out))
-        if (Option.isNone(recorded)) {
-          return yield* reportStale(new NodeCodegen.Unreadable({ file: input.out }))
-        }
-        const changes = NodeCodegen.drift(recorded.value, generated.hashes)
-        if (!NodeCodegen.isUpToDate(changes)) {
-          return yield* reportStale(new NodeCodegen.Outdated({ file: input.out, ...changes }))
-        }
+        yield* Effect.catchTag(NodeCodegen.check(input.out, selected), ["Outdated", "Unreadable"], (error) =>
+          reportStale(error)
+        )
         const source = Option.match(input.objectInfo, {
           onSome: () => `the ${classes} node classes in the saved node list`,
           onNone: () => `the server's ${classes} node classes`

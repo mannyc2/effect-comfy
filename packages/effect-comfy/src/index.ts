@@ -42,9 +42,31 @@ export * as ComfyHandlers from "./ComfyHandlers.ts"
 export * as ComfyHost from "./ComfyHost.ts"
 
 /**
+ * A ComfyUI that starts and stops: waits until it is ready, warms it up, and
+ * drains it.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyLifecycle from "./ComfyLifecycle.ts"
+
+/**
+ * Checks workflows against a ComfyUI before they are queued.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyPreflight from "./ComfyPreflight.ts"
+
+/**
  * @since 0.0.0
  */
 export * as ComfyRpcs from "./ComfyRpcs.ts"
+
+/**
+ * Spans for a run, made from its events.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyTrace from "./ComfyTrace.ts"
 
 /**
  * The values ComfyUI operations take and return.
@@ -52,6 +74,20 @@ export * as ComfyRpcs from "./ComfyRpcs.ts"
  * @since 0.0.0
  */
 export * as ComfySchema from "./ComfySchema.ts"
+
+/**
+ * Uploads named by their content: sent once, and again when ComfyUI lost them.
+ *
+ * @since 0.0.4
+ */
+export * as ComfyUploads from "./ComfyUploads.ts"
+
+/**
+ * An image's format and size, read from its header.
+ *
+ * @since 0.0.4
+ */
+export * as ImageInfo from "./ImageInfo.ts"
 
 /**
  * @since 0.0.3
@@ -67,3 +103,17 @@ export * as QueueState from "./QueueState.ts"
  * @since 0.0.0
  */
 export * as RpcGuards from "./RpcGuards.ts"
+
+/**
+ * A run's progress as server-sent events.
+ *
+ * @since 0.0.4
+ */
+export * as RunSse from "./RunSse.ts"
+
+/**
+ * Uploads whose bytes come as a `Stream`.
+ *
+ * @since 0.0.4
+ */
+export * as UploadStream from "./UploadStream.ts"

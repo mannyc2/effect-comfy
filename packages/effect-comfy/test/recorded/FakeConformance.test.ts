@@ -274,6 +274,15 @@ const known: Readonly<Record<string, string>> = {
   success: "the fake sends a preview while a prompt runs; ComfyUI on a CPU sent none"
 }
 
+const olderFlags = "the fake announces the feature flags of ComfyUI 0.46; 0.48 has two more"
+
+// What the fake answers otherwise than ComfyUI `version`: also the scenarios
+// that differ only by what ComfyUI added since the version the fake follows.
+const knownFor = (version: string): Readonly<Record<string, string>> =>
+  String.startsWith(version, "0.46.")
+    ? known
+    : { ...known, cached: olderFlags, error: olderFlags, interrupt: olderFlags }
+
 // How many of the lines are the same, as the report's header says it.
 const same = (lines: ReadonlyArray<readonly [boolean, unknown]>) =>
   `${Array.countBy(lines, ([alike]) => alike)} of ${lines.length} the same`
@@ -322,7 +331,7 @@ for (const version of Recording.recorded) {
               )
             ]
             assert.deepStrictEqual(
-              Array.filter(differing, (name) => !Record.has(known, name)),
+              Array.filter(differing, (name) => !Record.has(knownFor(version), name)),
               [],
               "the fake answers these otherwise than ComfyUI, and `known` does not say why"
             )
@@ -330,7 +339,7 @@ for (const version of Recording.recorded) {
             const asked = [...Array.map(recording.http, (exchange) => exchange.name), ...recording.manifest.scenarios]
             assert.deepStrictEqual(
               Array.filter(
-                Record.keys(known),
+                Record.keys(knownFor(version)),
                 (name) => Array.contains(asked, name) && !Array.contains(differing, name)
               ),
               [],

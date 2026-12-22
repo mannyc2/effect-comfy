@@ -4,12 +4,12 @@
  *
  * - `layerRemote` / `layerRemoteHttp` provide `ClusterClient`, keeping every
  *   pool and guard error (`UnknownBackend`, `NoAvailableBackend`,
- *   `BackendRequired`, `RateLimited`, `Unauthorized`) typed directly in the
- *   error channel for `Effect.catchTag`.
+ *   `BackendRequired`, `UploadNotCopied`, `RateLimited`, `Unauthorized`)
+ *   typed directly in the error channel for `Effect.catchTag`.
  * - `layerComfyClient` / `layerComfyClientHttp` (and `toComfyClient`) adapt
  *   `ClusterClient` into a location-transparent `ComfyClient`, mapping pool
  *   and guard errors to `ComfyRequestError` (`ErrorStatus` 400 / 401 / 404 /
- *   429 / 503) so apps written against `ComfyClient` work unchanged across
+ *   429 / 502 / 503) so apps written against `ComfyClient` work unchanged across
  *   direct, single-host, in-process pooled, and remote multi-GPU deployments.
  * - `layerControl` / `layerControlRemote` / `layerControlRemoteHttp` provide
  *   `ClusterControl` for cluster observability and admin control-plane RPCs.
@@ -44,7 +44,8 @@ import type { CallError } from "../internal/erasedRpc.ts"
 /**
  * Flat RPC client for `MultiHostRpcs` exposing the full typed pool and guard
  * error union (`UnknownBackend`, `NoAvailableBackend`, `BackendRequired`,
- * `RateLimited`, `Unauthorized`) directly in each procedure's error channel.
+ * `UploadNotCopied`, `RateLimited`, `Unauthorized`) directly in each
+ * procedure's error channel.
  *
  * @since 0.0.3
  * @category services
@@ -93,7 +94,8 @@ const toComfyError = (error: MultiHostDeclared): Effect.Effect<never, ComfyDecla
       RateLimited: (err) => Effect.fail(errorStatus(429, err.message)),
       UnknownBackend: (err) => Effect.fail(toComfyRequestError(err)),
       BackendRequired: (err) => Effect.fail(toComfyRequestError(err)),
-      NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err))
+      NoAvailableBackend: (err) => Effect.fail(toComfyRequestError(err)),
+      UploadNotCopied: (err) => Effect.fail(toComfyRequestError(err))
     }),
     Match.orElse((rest) => Effect.fail(rest))
   )
@@ -120,7 +122,8 @@ const makeControlLayer = <R>(
 /**
  * Connects to a `MultiHost` over its WebSocket and exposes the full typed
  * `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
- * `BackendRequired`, `RateLimited`, `Unauthorized`) directly for
+ * `BackendRequired`, `UploadNotCopied`, `RateLimited`, `Unauthorized`)
+ * directly for
  * `Effect.catchTag`. Transport failures become `ComfyUnreachable`; protocol
  * defects remain defects. The host refuses the WebSocket of a caller without
  * the token before any call: provide an `HttpClient` as well to tell a refused
@@ -138,7 +141,7 @@ export const layerRemote = (
 /**
  * Connects to a `MultiHost` served with `protocol: "http"` and exposes the
  * full typed `MultiHostRpcs` error union (`UnknownBackend`, `NoAvailableBackend`,
- * `BackendRequired`, `RateLimited`, `Unauthorized`). A call the host answers
+ * `BackendRequired`, `UploadNotCopied`, `RateLimited`, `Unauthorized`). A call the host answers
  * with a bare status (401 before a large body is read, 413 past `maxBodySize`)
  * fails with `ComfyRequestError`'s `ErrorStatus` and that status.
  *
@@ -152,7 +155,8 @@ export const layerRemoteHttp = (
 /**
  * Adapts a `ClusterClient` into a location-transparent `ComfyClient`,
  * translating multi-host errors (`UnknownBackend` → 404, `BackendRequired` →
- * 400, `NoAvailableBackend` → 503, `RateLimited` → 429, `Unauthorized` → 401)
+ * 400, `NoAvailableBackend` → 503, `UploadNotCopied` → 502, `RateLimited` →
+ * 429, `Unauthorized` → 401)
  * into `ComfyRequestError` at the client boundary.
  *
  * @since 0.0.3

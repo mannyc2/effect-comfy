@@ -167,6 +167,166 @@ export const SystemStats = Schema.Struct({
 export type SystemStats = typeof SystemStats.Type
 
 /**
+ * The metadata a `.safetensors` model file carries in its header, under
+ * `__metadata__`, as `GET /view_metadata/{folder}` sends it: the training
+ * tool's notes (kohya's `ss_*` keys, such as `ss_base_model_version` and
+ * `ss_tag_frequency`), a model spec's `modelspec.*` keys, trigger words, and
+ * whatever else its writer chose. The format holds strings only, so a nested
+ * value, such as a tag count, is JSON in a string.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ModelMetadata = Schema.Record(Schema.String, Schema.String)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ModelMetadata = typeof ModelMetadata.Type
+
+/**
+ * The server's feature flags, as `GET /features` sends them: what it
+ * supports, for a client to adapt to. Of ComfyUI 0.46.4's flags, these are
+ * read with their types:
+ *
+ * - `supports_preview_metadata`: it sends a preview with the prompt and node
+ *   it belongs to, to a client that asks for that, as `ComfyConnection` does.
+ * - `max_upload_size`: the largest upload it takes, in bytes
+ *   (`--max-upload-size`).
+ * - `node_replacements`: it lists the classes it replaces
+ *   (`GetNodeReplacements`) and replaces them in the prompts it is sent.
+ *
+ * Every other flag is kept under ComfyUI's name, as sent: those its
+ * frontend reads (`show_signin_button`, `extension`, ...), those set with
+ * `--feature-flag` (a string, unless ComfyUI knows the flag's type), and
+ * those custom nodes set. A flag above sent with a value of another type is
+ * left out. ComfyUI answers a WebSocket's `feature_flags` message with the
+ * same flags, less those `--comfy-api-base` adds for a staging server.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ServerFeatures = Schema.StructWithRest(
+  Schema.Struct({
+    supports_preview_metadata: Schema.optional(Schema.Boolean),
+    max_upload_size: Schema.optional(Schema.Finite),
+    node_replacements: Schema.optional(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ServerFeatures = typeof ServerFeatures.Type
+
+/**
+ * What a replacement gives one input of the new node:
+ *
+ * - `FromOld`: the value or link the old node's `oldInput` had, when it had
+ *   one.
+ * - `SetValue`: `value`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const InputMapping = Schema.TaggedUnion({
+  FromOld: { input: Schema.String, oldInput: Schema.String },
+  SetValue: { input: Schema.String, value: Schema.Unknown }
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type InputMapping = typeof InputMapping.Type
+
+/**
+ * Which output of the new node takes the links from output `oldIndex` of the
+ * old one.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const OutputMapping = Schema.Struct({ oldIndex: Schema.Int, newIndex: Schema.Int })
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type OutputMapping = typeof OutputMapping.Type
+
+/**
+ * What ComfyUI says to use in place of a node class it renamed or retired
+ * (ComfyUI's `NodeReplace`):
+ *
+ * - `newClass`: the class to use instead.
+ * - `oldWidgets`: the old class's widget inputs, in the order an editor
+ *   workflow's `widgets_values` holds their values, so that each value can be
+ *   named.
+ * - `inputs`: what the new node's inputs get. An input the list leaves out
+ *   is left unset, whatever the old node had.
+ * - `outputs`: where the links from the old node's outputs go. A link from an
+ *   output the list leaves out keeps its index.
+ *
+ * Given a prompt that uses a class it lacks, ComfyUI applies the class's
+ * first replacement, when it has the new class.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeReplacement = Schema.Struct({
+  newClass: Schema.String,
+  oldWidgets: Schema.Array(Schema.String),
+  inputs: Schema.Array(InputMapping),
+  outputs: Schema.Array(OutputMapping)
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeReplacement = typeof NodeReplacement.Type
+
+/**
+ * The replacements `GET /node_replacements` lists, by the class each
+ * replaces, in the order they were registered: ComfyUI's own, then those of
+ * custom nodes.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeReplacements = Schema.Record(Schema.String, Schema.Array(NodeReplacement))
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeReplacements = typeof NodeReplacements.Type
+
+/**
+ * One write to ComfyUI's console, as its log keeps it. `text` is what was
+ * written, in the pieces it was written in: a logging call writes its line
+ * at once, starting with its level in ANSI colors (`[INFO]`), while a
+ * `print` writes its text and its newline apart, and a progress bar writes
+ * a line that starts with `\r` each time it moves. `time` is when, in the
+ * server's local time without a zone, as Python's `datetime.isoformat` writes
+ * it (`2026-12-20T19:06:00.123456`).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const LogEntry = Schema.Struct({ time: Schema.String, text: Schema.String })
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type LogEntry = typeof LogEntry.Type
+
+/**
  * One of ComfyUI's file folders: where uploads go (`input`), where outputs
  * go (`output`), or scratch space (`temp`).
  *
@@ -198,6 +358,30 @@ export const ImageRef = Schema.Struct({
  * @category models
  */
 export type ImageRef = typeof ImageRef.Type
+
+/**
+ * The value a file input, such as LoadImage's `image`, takes for a file on
+ * the server: its path in its folder (`masks/cat.png`), followed by the
+ * folder when that is not `input` (`ComfyUI_00001_.png [output]`), as
+ * ComfyUI's `annotated_filepath` reads it. So a run's output can be the input
+ * of the next run without being uploaded again.
+ *
+ * **Example** (Loading an uploaded file and a run's output)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * ComfySchema.filePath({ filename: "cat.png", subfolder: "masks", type: "input" }) // => "masks/cat.png"
+ * ComfySchema.filePath({ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }) // => "ComfyUI_00001_.png [output]"
+ * ```
+ *
+ * @since 0.0.4
+ * @category utils
+ */
+export const filePath = (ref: ImageRef): string => {
+  const path = ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
+  return ref.type === "input" ? path : `${path} [${ref.type}]`
+}
 
 /**
  * What ComfyUI's `GET /view?channel=` makes of an image, which it writes anew
@@ -271,8 +455,29 @@ const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> 
   Array.isArray(value) ? Array.getSomes(Array.map(value, (entry) => decodeImage(entry))) : []
 
 /**
+ * Which files `imagesOf` and `filesOf` give: those of one node (by id, such
+ * as `Graph.nodeId` reads), and those in one folder (`output` for the files a
+ * node saved, `temp` for previews). Left out, either gives all.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export interface FileFilter {
+  readonly nodeId?: string | undefined
+  readonly type?: FolderType | undefined
+}
+
+// The outputs the filter's node gave, or every node's.
+const outputsFor = (outputs: Outputs, filter: FileFilter | undefined): ReadonlyArray<NodeOutput> =>
+  filter?.nodeId === undefined ? Record.values(outputs) : Option.toArray(Record.get(outputs, filter.nodeId))
+
+const ofFolder = (refs: ReadonlyArray<ImageRef>, filter: FileFilter | undefined): ReadonlyArray<ImageRef> =>
+  filter?.type === undefined ? refs : Array.filter(refs, (ref) => ref.type === filter.type)
+
+/**
  * Every image in a prompt's outputs, in node order: the `images` entries
- * that are `ImageRef`s. Fetch one with `GetImage`.
+ * that are `ImageRef`s, of one node or folder when `filter` says so. Fetch
+ * one with `GetImage`.
  *
  * **Example** (Finding the images among a prompt's outputs)
  *
@@ -285,21 +490,26 @@ const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> 
  * }
  *
  * ComfySchema.imagesOf(outputs) // => [{ filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }]
+ * ComfySchema.imagesOf(outputs, { nodeId: "12" }) // => []
+ * ComfySchema.imagesOf(outputs, { type: "temp" }) // => []
  * ```
  *
  * @since 0.0.0
  * @category utils
  */
-export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) => refsIn(output["images"]))
+export const imagesOf = (outputs: Outputs, filter?: FileFilter): ReadonlyArray<ImageRef> =>
+  ofFolder(
+    Array.flatMap(outputsFor(outputs, filter), (output) => refsIn(output["images"])),
+    filter
+  )
 
 /**
  * Every file in a prompt's outputs, in node order: the entries of any kind
  * that are `ImageRef`s. ComfyUI lists a video under `images` (with
  * `animated`), a sound under `audio` and a 3D model under `3d`;
  * VideoHelperSuite lists its videos under `gifs`. A file a node saved is in
- * the `output` folder, a preview (`PreviewImage`'s) in `temp`. Fetch one with
- * `GetImage`.
+ * the `output` folder, a preview (`PreviewImage`'s) in `temp`; `filter` keeps
+ * those of one node or folder. Fetch one with `GetImage`.
  *
  * **Example** (Finding every file among a prompt's outputs)
  *
@@ -313,13 +523,19 @@ export const imagesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
  * }
  *
  * ComfySchema.filesOf(outputs).map((file) => file.filename) // => ["ComfyUI_00001_.png", "ComfyUI_00001_.flac"]
+ * ComfySchema.filesOf(outputs, { nodeId: "12" }).map((file) => file.filename) // => ["ComfyUI_00001_.flac"]
  * ```
  *
  * @since 0.0.2
  * @category utils
  */
-export const filesOf = (outputs: Outputs): ReadonlyArray<ImageRef> =>
-  Array.flatMap(Record.values(outputs), (output) => Array.flatMap(Record.values(output), (value) => refsIn(value)))
+export const filesOf = (outputs: Outputs, filter?: FileFilter): ReadonlyArray<ImageRef> =>
+  ofFolder(
+    Array.flatMap(outputsFor(outputs, filter), (output) =>
+      Array.flatMap(Record.values(output), (value) => refsIn(value))
+    ),
+    filter
+  )
 
 /**
  * One prompt in the queue: its id, and the number that orders it.
@@ -339,10 +555,122 @@ export const QueueEntry = Schema.Struct({
 export type QueueEntry = typeof QueueEntry.Type
 
 /**
+ * What ComfyUI adds to a validation issue, or to the rejection of a whole
+ * workflow: its `extra_info`. The keys it is known to send are read under
+ * camelCase names:
+ *
+ * - `inputName`: the input the issue is about.
+ * - `inputConfig`: that input's definition, as `GET /object_info` gives it
+ *   (`["INT", { "min": 1 }]`), which `NodeSpec.inputSlot` reads. ComfyUI
+ *   sends `null` for a choice list of over 20 entries, to keep long lists of
+ *   model files out of its answer.
+ * - `receivedValue`: the value the workflow gave the input.
+ * - `exceptionType`, `exceptionMessage`, `traceback`: the Python exception a
+ *   check raised. A `ComfyHost` drops `traceback`, which names server paths.
+ * - `nodeId`, `classType`, `nodeTitle`: the node a rejection is about, such
+ *   as the one whose class ComfyUI lacks (`missing_node_type`).
+ *
+ * Every other key is kept under the name ComfyUI or a custom node sent it
+ * with, such as `linked_node` or `cycle_nodes`. A known key sent as `null`,
+ * or with a value of another type, is left out (`inputConfig` and
+ * `receivedValue` take any value).
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ExtraInfo = Schema.StructWithRest(
+  Schema.Struct({
+    inputName: Schema.optional(Schema.String),
+    inputConfig: Schema.optional(Schema.Unknown),
+    receivedValue: Schema.optional(Schema.Unknown),
+    exceptionType: Schema.optional(Schema.String),
+    exceptionMessage: Schema.optional(Schema.String),
+    traceback: Schema.optional(Schema.Array(Schema.String)),
+    nodeId: Schema.optional(Schema.String),
+    classType: Schema.optional(Schema.String),
+    nodeTitle: Schema.optional(Schema.String)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ExtraInfo = typeof ExtraInfo.Type
+
+/**
+ * One problem ComfyUI found when it validated a node. `type` is ComfyUI's
+ * code for it (`required_input_missing`, `value_not_in_list`,
+ * `value_smaller_than_min`, `custom_validation_failed`,
+ * `exception_during_validation`, ...), `message` says what it is, and
+ * `details` adds what ComfyUI knows, such as the input's name, the choices,
+ * or the reason a node's own check gave, or is "".
+ *
+ * ComfyUI writes these itself, but a custom node or another server may send
+ * something else: a field that is missing or of another type is read as "",
+ * and `extraInfo` as `{}`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const ValidationIssue = Schema.Struct({
+  type: Schema.String,
+  message: Schema.String,
+  details: Schema.String,
+  extraInfo: ExtraInfo
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type ValidationIssue = typeof ValidationIssue.Type
+
+/**
+ * ComfyUI's report on one node that failed validation: its class, the output
+ * nodes it kept from running (`dependentOutputs`), and its issues. ComfyUI
+ * lists only the nodes with issues of their own, not those that merely
+ * depend on one. Read leniently, as `ValidationIssue` is: a class that is
+ * missing is "", and an entry of a list that cannot be read is left out.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeError = Schema.Struct({
+  classType: Schema.String,
+  dependentOutputs: Schema.Array(Schema.String),
+  errors: Schema.Array(ValidationIssue)
+})
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeError = typeof NodeError.Type
+
+/**
+ * ComfyUI's validation report on a workflow: each node that failed, by node
+ * id. `PromptValidationError` carries it, and `Queued` when ComfyUI left
+ * outputs out. `ComfyError` reads it: `validationIssues`,
+ * `missingInputFiles`, `invalidChoices`, `formatValidationError`.
+ *
+ * @since 0.0.4
+ * @category models
+ */
+export const NodeErrors = Schema.Record(Schema.String, NodeError)
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export type NodeErrors = typeof NodeErrors.Type
+
+/**
  * A workflow ComfyUI queued: its place in the queue, and what ComfyUI left
  * out. ComfyUI queues a workflow while any of its output nodes passes
  * validation, and runs only those; `nodeErrors`, there only when it left
- * some out, is its report on the nodes that failed, keyed by node id, as
+ * some out, is its report on the nodes that failed, as
  * `PromptValidationError` has it.
  *
  * @since 0.0.2
@@ -350,7 +678,7 @@ export type QueueEntry = typeof QueueEntry.Type
  */
 export const Queued = Schema.Struct({
   ...QueueEntry.fields,
-  nodeErrors: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
+  nodeErrors: Schema.optional(NodeErrors)
 })
 
 /**

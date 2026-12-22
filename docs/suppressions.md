@@ -9,8 +9,8 @@ The list should only shrink.
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
+- `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
-- `packages/effect-comfy/src/internal/remoteClient.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: every procedure declares the target error channel; the rest of the result is the underlying client's own
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: not one of the upscale methods
@@ -21,9 +21,24 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: options that may be undefined give no default, so seed must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gpu" is not one of the choices
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the option decides which inputs follow, so it must be given
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the inputs an option adds are given with it, not by dotted name
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "gif" is not one of the options
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: avif needs its save mode, so it cannot be given by its key alone
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "8-bit" is not one of exr's bit depths
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: one option at a time
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: ComfyUI matches a link against no key, so it takes none, even one of any type
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: hollow needs its fill
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "open" is not one of the options
-- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a growing input takes nothing under its own name
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: the first two images are required
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a mask is not an image
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: its copies are given in a list, not by dotted name
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: it names three
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: "d" is not one of its names
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: at least one row
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a row's lora_name has no default
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: strength is a number
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
+- `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
+- `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `scripts/lint/fixtures/live.ts`, `oxlint-disable-next-line effect/noModuleLevelMutableState`: a binding that changes is what the test reads
 - `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule reads the files a module imports from

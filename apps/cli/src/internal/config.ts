@@ -100,7 +100,7 @@ const comfyUrl = Config.schema(HttpUrl, "COMFYUI_URL").pipe(Config.withDefault(n
 /** `COMFY_HOST_TOKEN`: the host's token, for both sides; unset when empty. */
 export const hostToken = Config.option(Config.schema(HostToken, "COMFY_HOST_TOKEN"))
 
-/** `COMFY_HOST_ADMIN_TOKEN`: optional separate token for admin cluster RPCs. */
+/** `COMFY_HOST_ADMIN_TOKEN`: optional separate token for admin cluster RPCs and ComfyUI's log. */
 export const adminToken = Config.option(Config.schema(HostToken, "COMFY_HOST_ADMIN_TOKEN"))
 
 /** `COMFY_BACKEND`: optional default `x-comfy-backend` target for client commands. */
@@ -118,8 +118,12 @@ export const comfyEndpoint = Config.all({
 /** `COMFY_HOST_URL`: optional WebSocket URL of a `comfy serve` host. */
 export const hostUrl = Config.option(Config.schema(WsUrl, "COMFY_HOST_URL"))
 
-/** The `comfy serve` host the calls go to instead, when one is set, and its token. */
-export const hostEndpoint = Config.all({
-  host: hostUrl,
-  token: hostToken
+/**
+ * The token `backends` and `subscribe-logs` send to the host: one of the two, or the other
+ * when that is unset. The second is read only then, so a malformed
+ * `COMFY_HOST_ADMIN_TOKEN` does not break a command that has no use for it.
+ */
+export const clientToken = Effect.fnUntraced(function* (options: { readonly preferAdmin: boolean }) {
+  const primary = yield* options.preferAdmin ? adminToken : hostToken
+  return Option.isSome(primary) ? primary : yield* options.preferAdmin ? hostToken : adminToken
 })

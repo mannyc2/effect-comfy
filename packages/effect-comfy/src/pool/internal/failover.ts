@@ -7,16 +7,17 @@
  *   races (`NoAvailableBackend`, `UnknownBackend`).
  * - Prompt-owning writes fail over ONLY on definitely pre-dispatch failures
  *   (`CircuitOpen`, `CircuitHalfOpen`, admission `NoAvailableBackend` /
- *   `UnknownBackend`, or pre-queue `missing_node_type` / `UnknownNodeClass`
+ *   `UnknownBackend`, an upload not copied to the candidate
+ *   (`UploadNotCopied`), or pre-queue `missing_node_type` / `UnknownNodeClass`
  *   validation rejections) — NEVER after an outcome-unknown `POST /prompt`
  *   `ComfyUnreachable` transport failure!
  */
 import { Array, Cause, Context, Effect, ExecutionPlan, Match, Option, Predicate, Ref, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError, isTransient, PromptValidationError } from "../../ComfyError.ts"
+import { ComfyRequestError, isMissingNodeClass, isTransient, PromptValidationError } from "../../ComfyError.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
-import type { NoAvailableBackend } from "../PoolError.ts"
+import { type NoAvailableBackend, UploadNotCopied } from "../PoolError.ts"
 import { type PoolHooks, runHook } from "../PoolHooks.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import {
@@ -32,6 +33,7 @@ const isComfyRequestError = Schema.is(ComfyRequestError)
 const isPromptValidationError = Schema.is(PromptValidationError)
 const isTemplateInvalid = Schema.is(Template.TemplateInvalid)
 const isConversionFailed = Schema.is(EditorWorkflow.ConversionFailed)
+const isUploadNotCopied = Schema.is(UploadNotCopied)
 
 class SelectedBackend extends Context.Service<SelectedBackend, BackendId>()(
   "effect-comfy/pool/internal/SelectedBackend"
@@ -72,11 +74,15 @@ export const canFailoverWrite = (error: unknown): boolean => {
   if (isCircuitRejection(error)) {
     return true
   }
-  if (Predicate.isTagged(error, "NoAvailableBackend") || Predicate.isTagged(error, "UnknownBackend")) {
+  if (
+    Predicate.isTagged(error, "NoAvailableBackend") ||
+    Predicate.isTagged(error, "UnknownBackend") ||
+    Predicate.isTagged(error, "UploadNotCopied")
+  ) {
     return true
   }
   if (isPromptValidationError(error)) {
-    return error.errorType === "missing_node_type"
+    return isMissingNodeClass(error)
   }
   return hasUnknownNodeClass(error)
 }
@@ -107,6 +113,9 @@ const failoverReasonLabel = (error: unknown): string => {
   }
   if (Predicate.isTagged(error, "UnknownBackend")) {
     return "UnknownBackend"
+  }
+  if (isUploadNotCopied(error)) {
+    return `UploadNotCopied(${error.step})`
   }
   return "Unknown"
 }

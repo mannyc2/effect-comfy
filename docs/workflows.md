@@ -5,7 +5,7 @@ work" says what there was to start from):
 
 1. **Templates:** take a workflow someone already made, set some of its inputs, run it.
 2. **A typed builder:** write a new workflow in TypeScript, with types generated from a server's
-   `/object_info` (`comfy codegen`).
+   `/object_info` (`comfy codegen`), or write one made in the editor as such code (`comfy to-ts`).
 3. **Saved workflows:** list, read and write the workflows ComfyUI keeps in its user data, and
    run them, which needs a converter from the editor's format to the API format.
 
@@ -72,26 +72,28 @@ not a 404.
 
 An input spec is `[TYPE]` or `[TYPE, options]`:
 
-| Type                                | Options that matter                                                                 |
-| ----------------------------------- | ----------------------------------------------------------------------------------- |
-| `INT`                               | `default`, `min`, `max`, `step`, `control_after_generate`                           |
-| `FLOAT`                             | `default`, `min`, `max`, `step`, `round`                                            |
-| `STRING`                            | `default`, `multiline`, `dynamicPrompts`                                            |
-| `BOOLEAN`                           | `default`                                                                           |
-| `["a", "b", ...]` (old combo form)  | `default`, `image_upload`, `control_after_generate`                                 |
-| `COMBO` (V3 form)                   | `options: [...]`, `multiselect`, `control_after_generate`, `image_upload`, `remote` |
-| `MODEL`, `IMAGE`, `CLIP`, ...       | a link from another node's output of that type                                      |
-| `IMAGE,MASK`                        | a link from either type                                                             |
-| `*`                                 | a link from any type                                                                |
-| `COMFY_MATCHTYPE_V3`                | a link of the types `template.allowed_types` lists; its outputs are `*`             |
-| `COMFY_DYNAMICCOMBO_V3`             | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
-| `COMFY_DYNAMICGROUP_V3`             | `template`: the fields of each row, named `group.0.field`; `min`, the fewest rows   |
-| `COMFY_AUTOGROW_V3` and other `_V3` | dynamic inputs, expanded into dotted names such as `group.field`                    |
+| Type                                 | Options that matter                                                                 |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `INT`                                | `default`, `min`, `max`, `step`, `control_after_generate`                           |
+| `FLOAT`                              | `default`, `min`, `max`, `step`, `round`                                            |
+| `STRING`                             | `default`, `multiline`, `dynamicPrompts`                                            |
+| `BOOLEAN`                            | `default`                                                                           |
+| `["a", "b", ...]` (old combo form)   | `default`, `image_upload`, `control_after_generate`                                 |
+| `COMBO` (V3 form)                    | `options: [...]`, `multiselect`, `control_after_generate`, `image_upload`, `remote` |
+| `MODEL`, `IMAGE`, `CLIP`, ...        | a link from another node's output of that type                                      |
+| `IMAGE,MASK`                         | a link from either type                                                             |
+| `*`                                  | a link from any type                                                                |
+| `COMFY_MATCHTYPE_V3`                 | a link of the types `template.allowed_types` lists; its outputs are `*`             |
+| `COMFY_DYNAMICCOMBO_V3`              | `options`: each a `key` and the `inputs` it adds, named `combo.input`               |
+| `COMFY_DYNAMICGROUP_V3`              | `template`: the fields of each row, named `group.0.field`; `min` and `max` rows     |
+| `COMFY_AUTOGROW_V3`                  | `template`: one `input` copied under `names` or `prefix` + index; `min` required    |
+| other `_V3` (`COMFY_DYNAMICSLOT_V3`) | dynamic inputs, expanded into dotted names such as `slot.field`                     |
 
 Any input can also carry `forceInput` (it is a socket, never a widget), `tooltip` and
 `display_name`. `widgetType` names the widget the editor draws when it is not the type's own: the
 `FLOAT` widget for a `FLOAT,INT`, or one of the editor's own for a `STRING` (`PAINTER`,
-`CAMERA_ANGLE_VIEW`), which still sends a string. `socketless` means a widget with no socket. The
+`CAMERA_ANGLE_VIEW`), which still sends a string. An input
+shown as the widget of another type keeps the types it links to in `socketType`. `socketless` means a widget with no socket. The
 editor draws its own widgets for types such as `COLOR`, `CURVE` or `BOUNDING_BOX`, which look like
 link types, so their `default` is the widget's. Hidden inputs are strings in V1
 (`"prompt": "PROMPT"`) and one-element arrays in V3.
@@ -133,10 +135,14 @@ What File → Save, the workflow browser, the template gallery and the `workflow
 - A node has `id` (a number), `type` (the class), `mode`, `inputs`, `outputs`, `properties` and
   `widgets_values`. `title` appears only when it differs from the class's display name.
 - `widgets_values` is **positional**: one entry per widget, in the order the editor built them.
-  The editor on `main` now also writes `widgets_values_named`, but older files only have the
-  array, and some custom nodes write an object instead.
+  Newer editors also write `widgets_values_named`, the same values by widget name. Older files
+  only have the array, and some custom nodes write an object instead. The two can disagree, as in
+  gallery templates whose array was edited by hand.
 - Subgraphs live in `definitions.subgraphs[]`. An instance node's `type` is the subgraph's UUID.
 - `mode` 2 is muted, 4 is bypassed.
+
+`EditorWorkflow.toApi` converts it to the API format and `EditorWorkflow.fromApi` back, under
+"Layer 3: saved workflows".
 
 ## One foundation: `NodeSpec`
 
@@ -181,12 +187,22 @@ export type InputSpec =
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
     }
+  | { readonly _tag: "DynamicCombo"; readonly options: ReadonlyArray<DynamicOption> } // takes one key
   | {
-      readonly _tag: "Dynamic" // COMFY_*_V3; of these, only a DynamicCombo takes a value, one of its keys
-      readonly type: string
-      readonly options?: ReadonlyArray<DynamicOption> // a DynamicCombo's keys and the inputs each adds
-      readonly group?: DynamicGroup // a DynamicGroup's fields, and the fewest rows it holds
+      readonly _tag: "DynamicGroup" // rows of its fields, `group.0.field`; takes no value of its own
+      readonly min: number
+      readonly max: number
+      readonly required: Readonly<Record<string, unknown>>
+      readonly optional: Readonly<Record<string, unknown>>
     }
+  | {
+      readonly _tag: "Autogrow" // copies of `template`, `images.image0`; takes no value of its own
+      readonly names: AutogrowNames // `{ _tag: "Prefix", prefix, max }` or `{ _tag: "Names", names }`
+      readonly min: number // how many copies are required, when the template is
+      readonly template: unknown
+      readonly required: boolean // whether the template is in `required`
+    }
+  | { readonly _tag: "Dynamic"; readonly type: string } // another COMFY_*_V3, or one it cannot read
   | { readonly _tag: "Opaque"; readonly type: string } // a definition this module cannot read: no value
 
 export interface NodeSpec {
@@ -208,11 +224,14 @@ export interface NodeSpec {
   `python_module`, `output_is_list` and nullable fields), accepting both combo forms and both
   hidden-input forms.
 - `NodeSpec.valueSchema(spec)` gives the Effect `Schema` a value for one `InputSpec` must pass:
-  `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1),
+  `Int` becomes an integer with range checks (of any size, as a seed goes to 2^64 - 1; a bound
+  past 2^53, which JSON gives only to the nearest number JavaScript holds, is read as the nearest
+  one within it, so the largest seed's `max` reads as 2^64 - 2048 rather than 2^64, which ComfyUI
+  refuses),
   `Float` becomes `Schema.Finite` with range checks, `Combo` becomes `Schema.Literals(options)`
   (with `multiselect`, also a list of them, decoded as the `{ "__value__": [...] }` a prompt holds),
-  and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup and `Opaque` take no value, so
-  it gives none.
+  and a DynamicCombo takes one of its keys. A `Link`, a DynamicGroup, an Autogrow, another dynamic
+  input and `Opaque` take no value, so it gives none.
   `Schema.toJsonSchemaDocument` then gives the JSON Schema that MCP and the CLI need.
 - It is pure, tested with a committed `/object_info` fixture that we export from a stock ComfyUI
   ourselves.
@@ -490,6 +509,8 @@ applies to its output unchanged.
 COMFYUI_URL=http://gpu:8188 comfy codegen --out src/comfy-nodes.ts
 comfy codegen --out src/comfy-nodes.ts --check        # fail if the server's nodes changed
 comfy codegen --out src/comfy-nodes.ts --module nodes --module comfyui-kjnodes
+comfy codegen --out src/comfy-nodes.ts --classes KSampler,SaveImage --classes LoadImage   # just these
+comfy codegen --out src/comfy-nodes.ts --from-workflows txt2img.json --from-workflows fox.png  # what they use
 comfy codegen --out test/nodes.ts --import ../src/graph/index.ts   # where `Graph` comes from
 comfy get-object-info > object_info.json                   # save the node list once
 comfy codegen --out src/comfy-nodes.ts --check --object-info object_info.json   # then no server
@@ -498,14 +519,43 @@ comfy codegen --out src/comfy-nodes.ts --check --object-info object_info.json   
 It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
 the classes with `NodeSpec`, and writes one module (`NodeCodegen.generate`): one `Graph.node` per
 class, in plain data, with the class's description and each input's tooltip as doc comments so
-an editor shows them on hover. The module is generated code the caller commits. `--module` keeps the classes
-of the `python_module`s named: an exact name (`nodes`), a dotted prefix (`comfy_extras`), or a
-custom node package's folder (`comfyui-kjnodes` for `custom_nodes.comfyui-kjnodes`).
-With `--object-info <file>` it reads a saved `/object_info` body instead and calls no server, so CI
-can check the module against a node list committed beside it; the module then records no ComfyUI
-version. `comfy convert <workflow> [--object-info <file>] [--out <file>]` does the same for editor
-conversion: `EditorWorkflow.toApi` with the classes from the file, or from `GetObjectInfo` for just
-the classes the workflow uses.
+an editor shows them on hover. The module is generated code the caller commits, and the command
+writes it only when it changes (`NodeCodegen.sync`), so a watcher does not rebuild for nothing.
+`--module` keeps the classes of the `python_module`s named: an exact name (`nodes`), a dotted
+prefix (`comfy_extras`), or a custom node package's folder (`comfyui-kjnodes` for
+`custom_nodes.comfyui-kjnodes`). With `--object-info <file>` it reads a saved `/object_info` body
+instead and calls no server, so CI can check the module against a node list committed beside it;
+the module then records no ComfyUI version. `comfy convert <workflow> [--object-info <file>]
+[--out <file>]` does the same for editor conversion: `EditorWorkflow.toApi` with the classes from
+the file, or from `GetObjectInfo` for just the classes the workflow uses.
+
+A project that uses a few dozen classes need not write the hundreds a server has, nor download its
+whole node list (several megabytes with many custom nodes). `--classes` names classes, comma
+separated or one flag each, and `--from-workflows` takes the classes of a workflow file: JSON in
+either format, or a PNG ComfyUI saved, read as `run` reads one. Of an editor workflow it takes the
+classes of its nodes and subgraphs (`EditorWorkflow.classTypes`), but not the editor-only ones
+(`EditorWorkflow.VirtualNodes`: `Note`, `MarkdownNote`, `Reroute`, `PrimitiveNode`, KJNodes'
+`SetNode` and `GetNode`), which the editor replaces and never queues. Either flag, or both, makes
+the command ask the server for each of those classes alone, four at a time
+(`NodeCodegen.fetchClasses`), rather than for the whole list, or with `--object-info` pick them
+from the saved one (`NodeCodegen.selectClasses`). `--module` then keeps those of its modules, so
+`--from-workflows` with `--module comfyui-kjnodes` writes the KJNodes classes the workflows use.
+Only the classes named are written: an input links by type, never by the class of the node it
+reads, so no class needs another. `--check` with the same flags compares just those classes.
+
+ComfyUI answers `GET /object_info/{class}` for a class it lacks with `{}`, so a misspelled class
+would otherwise give an empty module. A class the server or the list lacks fails the command with
+`MissingNodeClasses` before anything is written, naming each with the nearest classes by name or
+display name. A saved list offers every class it has; asked one class at a time, the server names
+no others, so there the nearest are among the classes asked for.
+
+The command's steps are library functions, for a build script that writes the module itself, as
+`examples/src/codegen.ts` does. `NodeCodegen.fetchClasses(classes, (nodeClass) =>
+comfy("GetObjectInfo", { nodeClass }))` gets the specs (`effect-comfy/graph` does not depend on
+the client, so the fetch is passed in), `NodeCodegen.sync(file, specs, options)` writes the module
+when it changed and says whether it did, and `NodeCodegen.check(file, specs)` fails with
+`Outdated` or `Unreadable` as `--check` does. Both take Effect's `FileSystem`, so they run on any
+platform that provides one.
 
 ```ts
 // generated
@@ -551,9 +601,10 @@ const workflow = Graph.build((graph) => {
   can be passed directly; a node with several is not itself an output.
 - **Values are typed loosely and checked at run time.** `int` and `float` are `number` in the
   types; ranges are checked by the same schemas as templates when the workflow is run (or
-  described) against the live server. Combos with a fixed list (samplers, schedulers) become
+  described) against the live server, and by `Graph.validate` and `ComfyPreflight` before it is
+  queued (below). Combos with a fixed list (samplers, schedulers) become
   string-literal unions, and their `options` keep the list as literal types, also through
-  `Graph.optional`: `Schema.Literals(Nodes.KSampler.inputs.sampler_name.options)` takes exactly
+  `Graph.optional`: `Graph.toSchema(Nodes.KSampler.inputs.sampler_name)` (below) takes exactly
   the names `graph.add` does. Combos that list server files (`Graph.file`: anything with an upload
   option, an empty list, or values that look like file names) become `string`, because baking a
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
@@ -578,15 +629,41 @@ const workflow = Graph.build((graph) => {
   really has and also by their real name (`Nodes["Image Save|pysssss"]`). Class names are unique
   in ComfyUI, so a flat namespace is enough. A repeated output name gets its slot (`IMAGE_1`),
   added again when another output is already called that.
-- **Dynamic inputs.** A V3 dynamic input (`COMFY_AUTOGROW_V3` and friends) takes any keys under its
-  name, as `"values.value0"`, each a value or an output, not checked. A DynamicCombo
-  (`Graph.dynamicCombo`) also takes its option under its own name, one of its keys
-  (`format: "png"`), and the inputs that option adds follow as `"format.bit_depth"`. It has no
-  default and takes no output: ComfyUI selects no option for one left out or linked, and then reads
-  none of the inputs under it.
+- **Dynamic inputs.** ComfyUI's V3 dynamic inputs are typed by what they expand into, and `build`
+  writes the dotted names ComfyUI reads:
+  - An Autogrow (`Graph.autogrow(template, { names, min })`) takes a list of what its template
+    takes, `images: [a, b]`, sent as `"images.image0"`, `"images.image1"`; one named from a list
+    (`names: ["a", "b"]`) takes at most that many, or the values by name (`values: { b: x }`). It
+    can be left out when `min` is 0 or its template is optional, as ComfyUI requires the first
+    `min` copies only of a required template.
+  - A DynamicCombo (`Graph.dynamicCombo({ png: { ... }, exr: { ... } })`) takes one option with the
+    inputs it adds, `format: { exr: { bit_depth: "32-bit float" } }`, or its key alone,
+    `format: "png"`, when the option needs no input; the option's inputs get their defaults and
+    follow as `"format.bit_depth"`, an option within one as `"format.save_mode.fps"`. It has no
+    default and takes no output: ComfyUI selects no option for one left out or linked, and then
+    reads none of the inputs under it.
+  - A DynamicGroup (`Graph.dynamicGroup(fields, { min, max })`) takes a list of rows of its
+    fields, each with its defaults, sent as `"loras.0.lora_name"`. It can be left out when `min` is
+    0: ComfyUI counts the rows against `min` and `max` whether the input is optional or not.
+  - Any other (`Graph.dynamic`, such as `COMFY_DYNAMICSLOT_V3`) takes any keys under its name, as
+    `"slot.value0"`, each a value or an output, not checked.
+
+  The counts (`min`, `max`, a list's length) are not in the types; ComfyUI checks them.
+
 - **Ids.** `Graph.build` numbers nodes in the order they were added, as strings, and puts the
   `title` option, or the class's display name, in `_meta.title`, so the result is also a good
-  template.
+  template. `Graph.nodeId` reads a node's id from what `add` or `node` returned, or from one of its
+  outputs, also for a node with no output (a `SaveImage`), and `Graph.buildWith` returns what the
+  function given to it returns beside the workflow, to find a run's outputs by node. The `ids`
+  option names nodes otherwise: `"semantic"` by their titles (`upscale/KSampler`, a `.` written
+  `_`, a repeat numbered `_2`), and `"content"` by a hash of the class, title and inputs, whose
+  links name the nodes they read by their hashes, so a node keeps its id when another it does not
+  read is added or moved.
+- **Parts.** `graph.scope(name, (graph) => ...)` puts the titles of the nodes added in it under
+  `name` (`upscale/KSampler`), so a part added twice gives its nodes titles of their own, which a
+  template names their inputs by. `graph.memo(Class, inputs)` adds a node as `add` does, unless the
+  workflow already has one of that class with the same inputs (links that read the same output),
+  which it returns: two parts that each load the same model load it once.
 
 ### Versioning
 
@@ -602,11 +679,214 @@ not generated, one with a line added to `generatedFrom` by hand, or one with a q
 cannot decode (a hand-written `\x41`), since that key's text is unknown. Either way the command
 prints the message, says to run it again without `--check`, and fails with
 `RpcCli.ProcedureFailed` (tag `codegen`), so the process exits non-zero. A program that checks the
-file itself, as `examples/src/codegen.ts` does, reads it with
+file itself, as `examples/src/codegen.ts` does, runs `NodeCodegen.check`, which reads it with
 `NodeCodegen.recordedHashes` and `NodeCodegen.drift`, and fails with `NodeCodegen.Outdated` or
 `NodeCodegen.Unreadable`, whose messages only say to generate the file again. At run time a
 mismatch shows up anyway as a `TemplateInvalid` from the layer 1 check, naming the node and input,
 so the generated types never become the only check.
+
+### From a workflow to code: `comfy to-ts`
+
+```sh
+comfy to-ts workflow.json --out src/workflow.ts           # beside the src/nodes.ts codegen wrote
+comfy to-ts output.png --nodes ../nodes.ts --out src/workflows/fox.ts
+comfy to-ts workflow.json --omit-defaults                 # shorter: leaves out values equal to defaults
+comfy to-ts workflow.json --object-info object_info.json  # then no server
+```
+
+A workflow made in the editor becomes a module that builds it with `Graph`, to change it and give
+it parameters in code. The command reads the file as `run` does (the API format, the editor's
+format, or a PNG ComfyUI saved), converts the editor's format with `EditorWorkflow.toApi` as
+`convert` does, takes the classes from `--object-info` or from `GetObjectInfo` for just the classes
+the workflow uses, and prints the module (`GraphCodegen.generate`) or writes it to `--out`.
+`--nodes` is where the module imports the node module `comfy codegen` wrote, as an import names it
+(default `./nodes.ts`), and `--import`, as for `codegen`, where it imports `Graph` from.
+
+```ts
+import { Graph } from "effect-comfy/graph"
+import * as Nodes from "./nodes.ts"
+
+export const { workflow, result: outputs } = Graph.buildWith((graph) => {
+  const checkpointLoaderSimple = graph.add(Nodes.CheckpointLoaderSimple, {
+    ckpt_name: "v1-5-pruned-emaonly.safetensors"
+  })
+  const positive = graph.add(
+    Nodes.CLIPTextEncode,
+    { text: "a cat in a hat", clip: checkpointLoaderSimple.CLIP },
+    { title: "Positive" }
+  )
+  // ...
+  const saveImage = graph.add(Nodes.SaveImage, { images: vaeDecode, filename_prefix: "ComfyUI" })
+  return { saveImage }
+})
+```
+
+- **Order and names.** One statement per node, after the nodes it reads from and otherwise in the
+  workflow's order. A constant is named after the node's title when it has its own, else its
+  class, in camelCase (`kSampler`, `positive`), cut to 40 characters, and numbered when taken
+  (`loadImage2`) or when it would be a reserved word or one of the module's own names. A class
+  whose name is no identifier is read by its real name (`Nodes["Image Save|pysssss"]`), as the
+  node module exports it.
+- **Inputs.** A link reads its source's output by name (`checkpointLoaderSimple.CLIP`), or the
+  source itself when it has one output. A list is written as the list, which `Graph` sends as
+  `{ "__value__": [...] }`, and a whole number past 2^53 as all the digits of the value it holds
+  (the shortest text that reads back as it has digits it does not hold).
+  Dynamic inputs are written as `Graph` takes them: an Autogrow's copies as a list (a hole for a
+  copy the workflow skips) or by name, a DynamicCombo's option as `{ key: { ...its inputs } }` or
+  the key alone, a DynamicGroup's rows as a list of objects.
+- **The same workflow.** The module builds the workflow it was written from, up to the ids,
+  which `Graph.build` numbers from 1 in statement order: the same classes, inputs and titles. A
+  title the class would give is left out. `GraphCodegen.test.ts` checks this against every
+  template in the recorded galleries (`test/recorded/GalleryCode.test.ts`), whose modules also
+  type-check against the full node module and are as oxfmt lays them out.
+- **Nodes it cannot check.** A node is written with `graph.add` only when `add` takes and sends
+  exactly what the node holds. Otherwise it is written with `graph.node("Class", { ... })`, which
+  checks nothing, under a comment saying why, and the command prints a line for it on stderr: a
+  class the node list lacks, an input the class does not declare (kept, since a node of a class
+  that accepts any input, or an older version of the class, may read it), a value or link its type does not take, a required
+  input left out, or an input with a default the node leaves out, since `add` would send the
+  default. `--omit-defaults` writes those with `add`, and leaves out every value equal to its
+  default: the code is shorter, and the workflow it builds holds every default.
+- **What it does not keep.** `_meta` keys other than the title, and the node ids. `Graph` always
+  writes a title, so a node without one gets its class's display name.
+- **What it refuses.** A link to a node or output the workflow lacks, a list that is not a link
+  (ComfyUI reads every list as one) and nodes that read from each other in a loop:
+  `GraphCodegen.InvalidWorkflow` lists them all (`GraphCodegen.describeProblem` words each), and
+  the command prints it as JSON and fails with `RpcCli.ProcedureFailed` (tag `to-ts`).
+
+### A node's values as a Schema: `Graph.toSchema`
+
+A form that sets a node's values, or a tool an agent calls with them, needs their schema, and the
+generated class already holds it: `Graph.toSchema(Nodes.KSampler.inputs.steps)` is an Effect Schema
+of what `steps` takes (an integer from 1 to 10000, its default in the annotations), and
+`Graph.toSchema(Nodes.KSampler)` the struct of every value the node takes, keyed by input name,
+titled with the class's display name. Decoding with `{ errors: "all" }` gives an issue per field,
+each with the input's path, for a form to show beside it. The schema says what the inputs say:
+
+| Input                                                   | Schema                                                                                                            |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `int`, `float`                                          | a number, an integer for `int`, between `min` and `max` (each optional)                                           |
+| `string`, `boolean`                                     | a string, a boolean                                                                                               |
+| `combo`                                                 | one of its choices; a `Graph.file()` input (choices the server lists) any string                                  |
+| `dynamicCombo`                                          | `{ [key]: values }` for one of its options, or the key alone when none of the values that option adds is required |
+| `link`, `autogrow`, `dynamicGroup`, `dynamic`, `opaque` | `Schema.Never`, with a message saying a link or code sets it; the struct leaves it out                            |
+
+An input that is optional, has a default, or may have one (its type is `number | undefined`), is an
+optional key. A default is an annotation
+(`Schema.toJsonSchemaDocument` writes it as `default`), not filled in on decoding: `Graph.build`
+sends a missing value's default, as ComfyUI's editor does. A key the struct does not name is
+dropped, not refused (Effect's default), so a form's own fields do not fail it. A decoded struct is
+what `graph.add` takes for those inputs, links left to the caller, but for a DynamicCombo option
+that adds a required link: the schema takes its key alone, where `add` wants the link too. An
+`opaque` input takes no value either, as no schema can tell what it would be. Numbers are checked as `NodeSpec.valueSchema` checks them (both use
+`src/internal/numbers.ts`), but from the generated classes rather than the server's definitions,
+so it runs offline.
+
+### Validating a workflow, offline and live
+
+Two checks find what ComfyUI would refuse before a workflow is queued, each reporting every
+problem at once, node by node, as a tagged union with a sentence for each (`describeProblem`):
+
+- **Offline.** `Graph.validate(workflow, Nodes)` checks any API workflow (one `Graph.build` made,
+  or one exported from the editor) against node classes: the module `comfy codegen` wrote, as
+  imported (`generatedFrom` is skipped), or any record of `Graph.node` classes. It is pure: no
+  server, no effect, so a test or a build step can run it. It returns `Graph.Problem`s.
+- **Live.** `ComfyPreflight.check(workflow)`, or `check([a, b])` for one report per workflow,
+  asks the server through `ComfyClient` for the classes the workflows use, once each
+  (`GetObjectInfo` per class, four at a time, as `comfy convert` does), and runs the same check
+  over the server's definitions. It asks for the server's class list (`SearchNodes`) only when a
+  class is missing, to suggest the nearest by name or title, and for its model folders
+  (`ListModelFolders`, `ListModels`) only when a model file is missing, to name the folder it goes
+  in. `checkOrFail` fails with `PreflightFailed`, which holds every report, to `yield*` before
+  `QueuePrompt`. Through a pool's `ComfyClient` a class counts when any backend has it; under
+  `PoolRouting.withBackend` it checks one backend.
+
+Both find:
+
+| Problem                                        | What is wrong                                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `UnknownClass`                                 | a class the classes (offline) or the server (live) lack, with the nearest ones        |
+| `MissingInput`                                 | a required input neither linked nor given, a default notwithstanding                  |
+| `WrongKind`, `NotInteger`                      | a value not of its input's kind (`INT`, `FLOAT`, `STRING`, `BOOLEAN`, a combo)        |
+| `BelowMin`, `AboveMax`                         | a number past its bounds                                                              |
+| `NotInList`                                    | a value not among a combo's choices, with the nearest, or all when there are few      |
+| `MalformedLink`, `MissingSource`               | a list that is no `[node id, output]`, or a link to a node the workflow lacks         |
+| `MissingOutput`, `TypeMismatch`                | a link to an output the class lacks, or of a type the input does not take             |
+| `Loop`                                         | nodes that feed each other                                                            |
+| `TooFewCopies`                                 | an Autogrow given fewer copies than the first `min` of a required template            |
+| `UnknownOption`                                | a DynamicCombo key none of its options has                                            |
+| `TooFewRows`, `TooManyRows`, `UnknownRowInput` | a DynamicGroup short of `min` rows, a row at or past `max`, a name no row's field has |
+
+Only the live check finds `MalformedNode` (an entry with no `class_type` or `inputs`),
+`NoOutputNode` (ComfyUI's `prompt_no_outputs`; not reported while a class is unknown, since it may
+be the output node), `MissingModel` (a loader's file the server's list lacks, with the nearest and,
+when one folder's files are exactly what the list holds, the folder) and `MissingInputFile` (an
+input the editor uploads to, `LoadImage`'s image, naming a file not in the input folder). Offline,
+a `Graph.file()` input's choices are the server's, so any name passes.
+
+**One check, two descriptions.** `src/internal/validation.ts` describes each input once, as a
+`Field`: a link and the types it takes, a number with its bounds, a string, a boolean, a combo
+with its choices (when known) and whether they are files, or one of the V3 dynamic inputs with
+the fields it expands into. `Graph.validate` makes `Field`s from `Graph.Input`s, `ComfyPreflight`
+from `NodeSpec`s, and both call the one `check`, which walks the workflow, expands the dynamic
+inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which `Template`
+uses too). The one thing the two decide differently is what a value missing from a combo's list
+means, so `check` takes it as a function: offline it is always `NotInList`; live it is a
+`MissingInputFile` for an upload input, a `MissingModel` for a list of files (or a name that reads
+as a file), and otherwise `NotInList`. `Graph.Problem` holds the cases both find and
+`ComfyPreflight.Problem` adds the live ones, so a `Graph.Problem` is a `ComfyPreflight.Problem`. A
+test checks that the two report the same over the fixture classes, generated from the same
+definitions the fake server serves.
+
+**Against ComfyUI.** Checked against ComfyUI 0.46.4 (`execution.py`: `validate_inputs`,
+`validate_prompt`; `comfy_execution/validation.py`: `validate_node_input`; `comfy_api/latest/_io.py`:
+the dynamic inputs). Every prompt the recorded scenarios ran passes both checks, and each prompt
+ComfyUI refused fails with what ComfyUI said (`test/graph/Graph.validate.test.ts`,
+`test/ComfyPreflight.test.ts`). The checks follow ComfyUI's rules where they can see them:
+link types match as `validate_node_input` decides without `strict` (the same type, `*` on either
+side, or two comma-separated lists sharing a type), bounds and choices as `validate_inputs` checks
+them, a value under `{ "__value__": ... }` unwrapped first, a list of choices taken for a combo,
+a DynamicGroup's rows counted and indexed as `_io.py` does, and a name the class does not declare,
+or a value given to an input that takes links, not checked. They differ here:
+
+- **Stricter: every node.** ComfyUI checks only the nodes its output nodes read from, and queues a
+  workflow when one output node passes, reporting the others. These check every node, so a node
+  left unconnected beside the graph is reported (`Template.make` follows ComfyUI here).
+- **Stricter: kinds.** ComfyUI converts a value with Python's `int`, `float`, `str` or `bool`
+  before its checks, so `"20"` passes as an `INT` and `2.5` becomes `2`. These take only a value
+  of the input's kind.
+- **Stricter: a DynamicCombo's key.** ComfyUI expands an option only when it finds its key, and
+  otherwise checks none of its inputs and queues the node, which then fails when it runs (the
+  recording's `source_stats: "nope"`). These report the key.
+- **Stricter: MatchType.** `NodeSpec` reads a `COMFY_MATCHTYPE_V3` input as a link of the types its
+  template allows, as the editor does; ComfyUI takes any link there and leaves it to the editor.
+- **Narrowed types: stricter offline.** `NodeSpec` reads an input of several types shown as one
+  widget (`FLOAT,INT` drawn as `FLOAT`) as that widget's kind, and `comfy codegen` writes it so.
+  Offline, then, an `INT` link to `LTXVEmptyLatentAudio`'s `frame_rate` is refused. Live, the
+  input's `socketType` keeps every type, and a link is checked against them, as ComfyUI does.
+- **Looser offline: what the classes leave out.** Whether a class is an output node, a file
+  input's choices and whether a combo takes several choices (`multiselect`) are not in the
+  generated classes, so offline a workflow with no output node, a missing file and a list given to
+  a single-choice combo pass.
+- **Either way: a class's own check.** A class whose `VALIDATE_INPUTS` (V1) or `validate_inputs`
+  (V3) takes an input skips ComfyUI's checks of it, and one that takes `input_types` skips its link
+  types. The server's definitions do not say which, so these check such an input as any other and
+  may refuse what the class takes. For an upload input they do as `LoadImage` does: a name in a
+  folder under the input folder (`pets/cat.png`) or annotated as another folder's
+  (`ComfyUI_00001_.png [output]`, `[temp]`) passes, since the input folder's list holds only its
+  own files.
+- **Either way: a custom `*`.** A custom node's type that matches others by overriding Python's
+  `__ne__` (the old "any type" trick) matches only itself and `*` here.
+
+`test/graph/__snapshots__/validate-<version>.txt` records what the offline check finds in each
+gallery template, as the editor converts it, against that version's generated classes: mostly
+model files and backends a CPU-only server without models does not list, the narrowed
+`frame_rate`, nodes no output reads from, and widget values the editor gave to the next widget
+when a template was out of step with its class.
+
+`Template.make` is the third check, of a workflow as a template: it reads the names and settings
+a template adds, finds a misspelled input name (which ComfyUI and these checks ignore), and does
+not check link types.
 
 ### Not built yet: `effect-comfy/nodes`
 
@@ -673,9 +953,15 @@ It needs `NodeSpec`s for every class in the file, and:
    saves `["cat.png", "image"]`), the 3D view of `Preview3D` and `SaveGLB`, and a CustomCombo's
    index and options. Like the editor, the converter skips saved values past the widgets of one of
    ComfyUI's classes, such as those of widgets an older editor drew; for a custom node's class it
-   skips only `null`s, since its script can add widgets that hold values before others. Use
-   `widgets_values_named` when the positions do not fit, or when there is no list. A
-   `widgets_values` object is read by name too, as VideoHelperSuite's nodes save theirs, unless it
+   skips only `null`s, since its script can add widgets that hold values before others.
+   A node that saved `widgets_values_named` is read by name instead, and a widget it does not name
+   starts at its default; a subgraph instance's values go by its inputs' names, and a
+   PrimitiveNode's by `value`. This is the editor's setting `Comfy.Workflow.NamedValuesRestore`, on
+   by default in ComfyUI 0.48. The editor of 0.46 reads by position: provide `false` for
+   `EditorWorkflow.NamedValuesRestore` to convert as it does, using the names only when the
+   positions do not fit or there is no list. On the 0.48 gallery, reading by position differs from
+   the editor on 29 templates and reading by name on 2, where the editor drops a link the file has.
+   A `widgets_values` object is read by name too, as VideoHelperSuite's nodes save theirs, unless it
    holds only a list's indices and their `length` (a widget can be called `length`).
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
@@ -752,11 +1038,146 @@ accepts editor-format files. The gallery is `GET /templates/index.json` and `/te
 (custom nodes' examples), all in the editor format. A `ListTemplates` procedure lists both; a
 server without the templates package has an empty gallery.
 
+### Converting the API format to the editor format
+
+The reverse, for a workflow built with `Graph.build`, taken from a prompt ComfyUI ran or read from
+a PNG's `prompt` chunk, to open in the editor or save with `SaveWorkflow`:
+
+```ts
+EditorWorkflow.fromApi(workflow, specs, { controlMode? }): Effect<EditorWorkflow, ConversionFailed>
+```
+
+It writes widgets with the tables `toApi` reads them with, so the two cannot drift, and
+`toApi(fromApi(api))` gives `api` back but for the changes below.
+
+1. **Node ids.** A node keeps an id that is a whole number written plainly (`"12"`). Any other
+   (`"sampler"`, `"012"`, a subgraph's `"12:5"`) gets the next free number after the largest kept,
+   in the workflow's key order, which puts the keys that are whole numbers first; links follow.
+   `toApi` gives such a node back under its new number. `last_node_id` is the largest id.
+2. **Widgets.** `widgets_values` holds an entry for each widget the editor draws for the node's
+   class and the values it holds, in the order the editor builds them (1 in the conversion
+   above), with the entries the prompt never contains: each "control after generate" choice saved
+   as `controlMode` (`fixed` unless given, so the editor runs the seed it holds) and a combo's
+   filter (`""`) after it, an upload button's `"image"` (or `""` for audio), a bounding box's four
+   fields, a 3D view's `""`, Load3D's buttons, a CustomCombo's index, worked out from its choice
+   and options, and a DynamicGroup's row count, read from the rows the prompt names
+   (`loras.1.strength` makes two). A list goes in unwrapped from `{ "__value__": [...] }`. A
+   `dynamicPrompts` string is escaped so that `processDynamicPrompt` gives it back: `{`, `}` and
+   `|` with a backslash, and each `/` as the one-option choice `{/}`, so that no `//` or `/*`
+   starts a comment. A DynamicCombo's option and the rows of a DynamicGroup decide which widgets
+   follow, as when `toApi` reads them. A widget the prompt leaves out starts at the editor's
+   default for it, which `toApi` then sends: `sharpen: false` comes back on an `ImageScaleBy`
+   built without it. `widgets_values_named` is not written: the editor reads the
+   list of a node without it by position.
+3. **Sockets and links.** A node has the sockets the editor gives a new node of its class
+   (`litegraphService.addInputs`), in its order: those of the inputs without a widget, an
+   Autogrow's copies among them, then each widget's, each followed by those of the inputs its
+   DynamicCombo option or DynamicGroup rows add, where `dynamicWidgets.ts` inserts them. An Autogrow
+   shows its copies up to the one after the last linked, or up to `min`, each labelled with its
+   name in the Autogrow (`image0`, `a`). A linked input's socket holds the link; a widget's socket
+   names its widget. Files the editor saved often lack the unlinked widgets' sockets (2 in the
+   conversion above), and the editor reads both. Each link is in `links` as
+   `[id, origin, originSlot, target, targetSlot, type]`, numbered in the order of the nodes and
+   their sockets, and in its origin's `outputs[slot].links`; an output with no link has
+   `links: null`.
+4. **Titles and packs.** `_meta.title` is the node's title unless it is the class's display name.
+   `_meta`'s `cnr_id`, `aux_id` and `ver` go to the node's `properties`, where the editor keeps
+   them and `graphToPrompt` reads them, beside `"Node name for S&R"`. Other keys of a node or its
+   `_meta` are not kept.
+5. **Layout.** A node at depth _d_ (the longest chain of links from a node that reads none) is in
+   column _d_, at `x = 400 d`; down a column, nodes follow the workflow's order, each 60 below the one
+   above, which leaves room for the 30 of the title bar the editor draws above a node's position.
+   Each is 320 wide and as tall as `LGraphNode.computeSize` makes it: 20 for each row of sockets
+   (the larger of the sockets without a widget and the outputs, at least one), 24 for each widget
+   entry, 96 for a text box, and 6 more, or 14 with widgets. `order` follows the columns. There is
+   no saved view (`extra.ds`), so the editor fits its view to the nodes. The same workflow always
+   gives the same file.
+
+It refuses what the editor cannot hold as given, every case at once in one `ConversionFailed`: a
+class the specs lack (`UnknownNodeClass`) or that is one of `VirtualNodes`', which the editor
+replaces with its own (`EditorOnlyClass`); a list that is no link, a link to a node or output that
+is not there, and a loop (`MalformedLink`, `MissingSource`, `MissingOutput`, `Loop`, which
+`Template.make` reports too); an input the node does not have, or that its option or rows do not add
+(`UnknownInput`); and `Unplaceable`: a value for an input that is only a socket, a link to a widget
+without a socket (an upload button, a DynamicGroup's count) or to a DynamicCombo, whose options
+ComfyUI matches no link to, or a value other than the one the
+editor sends for a widget of its own (a 3D view's `image`, a CustomCombo's `index`) or for one it
+never sends. Like `toApi`, it refuses values the editor makes when it queues (`QueueTimeValue`):
+`%date:…%` and `%Node.widget%` in a save class's `filename_prefix`, a dynamic prompt with a
+backslash before `{`, or at its end, which the editor cannot send, and an unlinked webcam or Load3D
+scene. A default it would rewrite is saved so that it sends it, or refused the same way.
+
+Not done:
+
+- A value for an input that is only a socket (a `*` input, a Switch's lazy input, an Autogrow
+  copy) is refused. The editor sends one only from a widget a subgraph shows on its instance, and
+  `fromApi` makes no subgraphs or groups. Link the input to a node that outputs the value, such as
+  `PrimitiveInt`, instead. Ten templates of the gallery do this, in both recorded versions.
+- The editor's own Load of an API-format file (`app.loadApiJson`) differs: it keeps an id that is
+  not a number as a string (and `12:5` as `12_5`), sets each widget to the value as sent, so a
+  dynamic prompt's `{`, `}` or `//` is read again as syntax when it queues, leaves each control at
+  the editor's default (usually `randomize`), and lays the nodes out with LiteGraph's `arrange`.
+
+**Testing.** `test/workflow/FromApi.test.ts` checks each case above, and the file the editor
+needs field by field. `test/recorded/RoundTrip.test.ts` converts every gallery template that
+`toApi` converts, back with `fromApi`, through `EditorWorkflow.decode` and `toApi` again, and
+reports in `__snapshots__/round-trip-<version>.txt` each template that does not come back the same,
+renumbered as above: on 0.48.0, 729 of 739 come back the same and ten are refused, each with its
+reason (on 0.46.4, 688 of 698). `Properties.test.ts` checks that any workflow over the fixture's classes either
+converts, keeping every input, or is refused without dying, and that any dynamic prompt the editor
+can send comes back as it is.
+
 ### Template settings in saved workflows
 
 The editor keeps unknown keys under `extra`, so a saved workflow carries its settings as
 `extra["effect-comfy"]` and needs no file beside it. Whether the editor keeps that key through a load
 and save needs checking in a real editor **(inferred from the schema's `passthrough`)**.
+
+## Reading and editing an API workflow
+
+Code that builds a workflow, or receives one, reads and changes it before it runs: the test that
+checks a built graph, the tool that sets a seed, the console that shows what changed between two
+runs. `ApiWorkflow` holds that next to the format's schemas, as pure functions over `Nodes` (a
+workflow whose every entry is an `ApiNode`, which `Graph.build` gives and `ApiWorkflow.Nodes`
+decodes). None changes the workflow it is given, and each keeps the workflow's order.
+
+```ts
+ApiWorkflow.findNodes(workflow, { classType: "KSampler" }) // [id, node] pairs; a title, or a function, works too
+ApiWorkflow.findSingle(workflow, { title: "Positive" }) // Result<[id, node], SingleNodeNotFound>
+ApiWorkflow.followLink(workflow, node.inputs["model"]) // Option<{ id, node, slot }>
+ApiWorkflow.prune(workflow, [Graph.nodeId(save)]) // Result<Nodes, UnknownNodes>
+ApiWorkflow.patch(workflow, { "3": { inputs: { seed: 5, denoise: undefined }, title: "Sampler" } })
+ApiWorkflow.diff(before, after) // { paired, changed, added, removed }
+```
+
+- **Failures a caller causes are typed.** `findSingle` fails with the ids its filter kept when it
+  keeps none or several, so "the sampler" of a workflow is never a guess. `prune` and `patch` fail
+  with `UnknownNodes` when they name a node the workflow lacks, rather than keeping less than asked
+  or changing nothing. They return a `Result`, which `Result.gen` composes and `Effect.fromResult`
+  makes an effect.
+- **`prune` keeps what ComfyUI would run** for the nodes kept: the nodes they read from, through any
+  number of links (`partial_execution_targets` does the same on the server). Build one large
+  workflow, then keep the outputs a run wants.
+- **`patch` writes values as `Graph.build` does.** ComfyUI reads any list as a link, so an
+  `[id, slot]` pair is set as a link and any other list is sent as `{ "__value__": [...] }`. An
+  input given as `undefined` is removed, and a set input keeps its place.
+- **`diff` pairs nodes by what they are, not by id,** so a workflow renumbered, or built with
+  `ids: "semantic"` or `"content"`, is unchanged. Each node gets two signatures, computed in the
+  order links run: its class, title and values with what it reads from (`up`), and with what reads
+  it (`down`). Nodes equal both ways pair first, then nodes equal upstream, in order; then nodes
+  whose title is unique in both workflows; then each node left, the nodes it reads from first, with
+  the node of its class whose links differ least, then its values, then what reads it. A link is
+  unchanged when it reads the same output of the paired node, whatever its id. A loop, which
+  ComfyUI refuses, is paired by the classes of the nodes in it, so it cannot hang the diff, and a
+  link to one of its nodes is unchanged only when it reads the node paired with.
+  `Diff` is a `Schema`, so a diff crosses an RPC as it is.
+
+The test against the recorded template gallery checks the promise that matters: every template the
+editor converts is unchanged when renumbered, and changing any one number in it, then renumbering
+it, gives exactly that one change. The pairing is a heuristic past that: nodes that are alike in
+every way the diff reads (two identical loaders read by identical nodes) pair in order, so which of
+them a change is reported on can differ from which one was edited, though the number of changes
+does not.
 
 ## Recommended build order
 

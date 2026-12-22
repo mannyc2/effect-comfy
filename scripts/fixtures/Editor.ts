@@ -6,12 +6,14 @@
  * returns what the editor would queue (`app.graphToPrompt().output`). Each
  * page is one editor; `layer` keeps a pool of them, so conversions run side
  * by side. `Math.random` and `crypto.randomUUID` are reseeded before each
- * conversion, so a node or a workflow id drawn on load is the same every time.
+ * conversion, so a node or a workflow id drawn on load is the same every time,
+ * and another for each workflow: the editor keeps widgets' values and links by
+ * workflow id, and mixes up two that share one.
  *
  * `fromApi` goes the other way, as dropping an API-format file on the editor
  * does (`app.loadApiJson`), and returns the workflow the editor would save.
  */
-import { Context, Duration, Effect, Layer, Pool, Schedule, Schema } from "effect"
+import { Context, Duration, Effect, Hash, Layer, Pool, Schedule, Schema, String } from "effect"
 import { Conversion } from "../../packages/effect-comfy/test/recorded/Recording.ts"
 import { DevTools, DevToolsError, type Page } from "./DevTools.ts"
 
@@ -30,9 +32,9 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 // How long a cold editor takes to load its scripts and the node definitions.
 const loadTimeout = Duration.minutes(3)
 
-// A small seeded generator (mulberry32) in place of `Math.random`, and
-// numbered ids in place of `crypto.randomUUID`.
-const seedRandom = `
+// A small seeded generator (mulberry32) in place of `Math.random`, and ids
+// numbered under the workflow's hash in place of `crypto.randomUUID`.
+const seedRandom = (json: string) => `
   let seed = 0x9e3779b9;
   Math.random = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -41,13 +43,13 @@ const seedRandom = `
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   let uuids = 0;
-  crypto.randomUUID = () => "00000000-0000-4000-9000-" + String(++uuids).padStart(12, "0");`
+  crypto.randomUUID = () => "${String.padStart((Hash.string(json) >>> 0).toString(16), 8, "0")}-0000-4000-9000-" + String(++uuids).padStart(12, "0");`
 
 // The output goes through JSON in the page, as the editor sends it when it
 // queues (`api.queuePrompt`): DevTools would copy a widget's reactive value,
 // a Proxy, as a plain object, a list's items keyed "0", "1", ...
 const convert = (json: string) => `(async () => {
-  ${seedRandom}
+  ${seedRandom(json)}
   try {
     await window.app.loadGraphData(${json}, true, false, null);
     const prompt = await window.app.graphToPrompt();
@@ -58,7 +60,7 @@ const convert = (json: string) => `(async () => {
 })()`
 
 const open = (json: string) => `(async () => {
-  ${seedRandom}
+  ${seedRandom(json)}
   await window.app.loadApiJson(${json}, "fixture.json");
   return (window.app.rootGraph ?? window.app.graph).serialize();
 })()`

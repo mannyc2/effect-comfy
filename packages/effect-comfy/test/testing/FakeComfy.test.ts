@@ -9,20 +9,24 @@ import {
   Option,
   Order,
   Predicate,
+  PubSub,
+  Queue,
   Record,
   Ref,
   References,
+  Result,
   Schema,
   Scope,
   Stream,
   String
 } from "effect"
-import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
+import { HttpClient, HttpClientError, HttpClientRequest, type HttpServerError } from "effect/http"
 import { Socket } from "effect/socket"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyHandlers, ComfySchema } from "../../src/index.ts"
+import { TestClock } from "effect/testing"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../../src/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import * as Png from "../../src/testing/internal/png.ts"
-import { FakeComfyNode } from "../FakeComfyNode.ts"
+import { FakeComfyNode, fakeComfyNodeWith } from "../FakeComfyNode.ts"
 
 const Env = Layer.mergeAll(ComfyHandlers.layer, ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
 
@@ -355,6 +359,135 @@ layer(Env, { buildPerTest: true })("FakeComfy scenarios", (it) => {
         Option.some({ prompt: scenario("DropsReply") })
       )
       assert.isTrue(Record.has(files, "workflows/DropsRequest.json"))
+    }).pipe(Effect.scoped)
+  )
+})
+
+// ComfyUI's issue for an image loader whose file is not there: what
+// `LoadImage.VALIDATE_INPUTS` returns, as `validate_inputs` reports it.
+const invalidImage = (image: string) => ({
+  type: "custom_validation_failed",
+  message: "Custom validation failed for node",
+  details: `image - Invalid image file: ${image}`,
+  extra_info: { input_name: "image" }
+})
+
+const refusedForFiles = (nodeErrors: Readonly<Record<string, unknown>>) => ({
+  status: 400,
+  body: {
+    error: {
+      type: "prompt_outputs_failed_validation",
+      message: "Prompt outputs failed validation",
+      // The issues of the outputs themselves, and a `SaveImage` has none.
+      details: "",
+      extra_info: {}
+    },
+    node_errors: nodeErrors
+  }
+})
+
+// Two images loaded and saved apart, as two edits in one prompt.
+const twoLoads = (first: string, second: string) => ({
+  "1": { class_type: "LoadImage", inputs: { image: first } },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "first" } },
+  "5": { class_type: "LoadImage", inputs: { image: second } },
+  "6": { class_type: "SaveImage", inputs: { images: ["5", 0], filename_prefix: "second" } }
+})
+
+const nodeErrorsOf = (body: unknown) =>
+  Option.getOrUndefined(
+    Schema.decodeUnknownOption(Schema.Struct({ node_errors: Schema.Record(Schema.String, Schema.Unknown) }))(body)
+  )?.node_errors
+
+layer(Env, { buildPerTest: true })("FakeComfy file checks, as ComfyUI 0.46.4's LoadImage", (it) => {
+  it.effect("refuses a prompt whose every output loads a file the server lacks, with ComfyUI's report", () =>
+    Effect.gen(function* () {
+      const refused = yield* answer(
+        postPrompt({
+          "1": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+          "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "a" } },
+          "3": { class_type: "LoadImageMask", inputs: { image: "mask.png", channel: "alpha" } },
+          "4": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "b" } }
+        })
+      )
+      // As in ComfyUI, an output that fails is added to every node checked
+      // so far that failed, not only to those it loads.
+      assert.deepStrictEqual(
+        refused,
+        refusedForFiles({
+          "1": { errors: [invalidImage("gone.png")], dependent_outputs: ["2", "4"], class_type: "LoadImage" },
+          "3": { errors: [invalidImage("mask.png")], dependent_outputs: ["4"], class_type: "LoadImageMask" }
+        })
+      )
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).submittedWorkflows, [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("queues a prompt one of whose outputs passes, with the report on those that failed", () =>
+    Effect.gen(function* () {
+      const queued = yield* answer(postPrompt(twoLoads("gone.png", "cat.png")))
+      assert.strictEqual(queued.status, 200)
+      assert.deepStrictEqual(nodeErrorsOf(queued.body), {
+        "1": { errors: [invalidImage("gone.png")], dependent_outputs: ["2"], class_type: "LoadImage" }
+      })
+      const comfy = yield* ComfyClient.ComfyClient
+      const accepted = yield* comfy("QueuePrompt", { workflow: twoLoads("gone.png", "cat.png") })
+      assert.deepStrictEqual(Record.keys(accepted.nodeErrors ?? {}), ["1"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("finds a file as exists_annotated_filepath does: in its annotation's folder, never outside it", () =>
+    Effect.gen(function* () {
+      const cases: ReadonlyArray<readonly [image: string, status: number]> = [
+        ["cat.png", 200],
+        ["pets/../cat.png", 200],
+        // Out of the input folder and back in.
+        ["../input/cat.png", 200],
+        [`${FakeComfy.outputImage.filename} [output]`, 200],
+        ["cat.png [output]", 400],
+        ["../input/cat.png [output]", 400],
+        ["/ComfyUI/input/cat.png [output]", 400],
+        // The input folder itself, which exists.
+        ["", 200]
+      ]
+      const statuses = yield* Effect.forEach(cases, ([image]) =>
+        Effect.map(postPrompt(twoLoads(image, image)), (response) => response.status)
+      )
+      assert.deepStrictEqual(
+        statuses,
+        Array.map(cases, ([, status]) => status)
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("checks only the loaders an output depends on, among the outputs the body names", () =>
+    Effect.gen(function* () {
+      const statuses = yield* Effect.forEach(
+        [
+          // No output node, which ComfyUI refuses for that and the fake queues.
+          { prompt: { "1": { class_type: "LoadImage", inputs: { image: "gone.png" } } } },
+          // A loader no output depends on.
+          {
+            prompt: {
+              "1": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+              "2": { class_type: "SaveImage", inputs: { filename_prefix: "alone" } }
+            }
+          },
+          // An output left out of the targets is not checked.
+          { prompt: twoLoads("gone.png", "cat.png"), partial_execution_targets: ["6"] },
+          { prompt: twoLoads("gone.png", "cat.png"), partial_execution_targets: ["2"] }
+        ],
+        (body) => answer(postJson("/prompt", body))
+      )
+      assert.deepStrictEqual(
+        Array.map(statuses, (response) => [response.status, nodeErrorsOf(response.body)]),
+        [
+          [200, {}],
+          [200, {}],
+          [200, {}],
+          [400, { "1": { errors: [invalidImage("gone.png")], dependent_outputs: ["2"], class_type: "LoadImage" } }]
+        ]
+      )
     }).pipe(Effect.scoped)
   )
 })
@@ -1411,6 +1544,1023 @@ layer(Env, { buildPerTest: true })("FakeComfy images and jobs, as ComfyUI 0.46.4
         status: 404,
         body: { error: "Job not found" }
       })
+    }).pipe(Effect.scoped)
+  )
+})
+
+const { cases } = FakeComfy.Outcome
+
+// Options whose `onPrompt` gives every prompt this outcome.
+const always = (decided: FakeComfy.Outcome): FakeComfy.Options => ({ onPrompt: () => Effect.succeed(decided) })
+
+const loads = (classType: string, inputs: Readonly<Record<string, unknown>>) => ({
+  "1": { class_type: classType, inputs },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "x" } }
+})
+
+const save = (source: string) => ({
+  class_type: "SaveImage",
+  inputs: { images: [source, 0], filename_prefix: "x" }
+})
+
+type FakeClient = FakeComfy.Fake | ComfyConnection.ComfyConnection | ComfyClient.ComfyClient
+
+// The fake's client over TCP, and in memory, answering as `options` say.
+const transports: ReadonlyArray<
+  readonly [name: string, env: (options: FakeComfy.Options) => Layer.Layer<FakeClient, HttpServerError.ServeError>]
+> = [
+  ["over TCP", (options) => ComfyClient.layerFromConnection.pipe(Layer.provideMerge(fakeComfyNodeWith(options)))],
+  ["in memory", (options) => FakeComfy.layerClientWith(options)]
+]
+
+// Runs `effect` against a fake of its own, which shuts down after it.
+const withFake = <A, E>(
+  env: Layer.Layer<FakeClient, HttpServerError.ServeError>,
+  effect: Effect.Effect<A, E, FakeClient>
+) => Effect.scoped(Effect.flatMap(Layer.build(env), (context) => Effect.provideContext(effect, context)))
+
+interface Ran {
+  readonly events: ReadonlyArray<ComfySchema.RunEvent>
+  readonly error: Option.Option<unknown>
+}
+
+// A run to its end, with previews: every event, then what it failed with, if it did.
+const runOf = (workflow: Readonly<Record<string, unknown>>, promptId: ComfySchema.PromptId) =>
+  Effect.gen(function* () {
+    const comfy = yield* ComfyClient.ComfyClient
+    const seen = yield* Ref.make<ReadonlyArray<ComfySchema.RunEvent>>([])
+    const ended = yield* Effect.result(
+      Stream.runForEach(comfy("Run", { workflow, promptId, previews: true }), (event) =>
+        Ref.update(seen, (all) => [...all, event])
+      )
+    )
+    const ran: Ran = { events: yield* Ref.get(seen), error: Result.getFailure(ended) }
+    return ran
+  })
+
+const { guards } = ComfySchema.RunEvent
+
+const executingOf = (ran: Ran) =>
+  Array.filterMap(ran.events, (event) => (guards.Executing(event) ? Result.succeed(event.node) : Result.failVoid))
+
+const progressOf = (ran: Ran) =>
+  Array.filterMap(ran.events, (event) =>
+    guards.Progress(event) ? Result.succeed([event.node, event.value, event.max] as const) : Result.failVoid
+  )
+
+const executedOf = (ran: Ran) =>
+  Array.filterMap(ran.events, (event) =>
+    guards.Executed(event) ? Result.succeed([event.node, event.output] as const) : Result.failVoid
+  )
+
+const outputsOfRun = (ran: Ran) =>
+  Option.map(
+    Array.findLast(ran.events, (event) => guards.Succeeded(event)),
+    (succeeded) => succeeded.outputs
+  )
+
+// What a prompt's history entry holds: its outputs, its meta, and the data of
+// the messages it kept, by type.
+const HistoryEntry = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    outputs: Schema.Record(Schema.String, Schema.Unknown),
+    meta: Schema.Record(Schema.String, Schema.Unknown),
+    status: Schema.Struct({ messages: Schema.Array(Schema.Tuple([Schema.String, Schema.Unknown])) })
+  })
+)
+
+const historyOf = (promptId: string) =>
+  Effect.gen(function* () {
+    const entries = yield* Schema.decodeUnknownEffect(HistoryEntry)(yield* jsonAt(`/history/${promptId}`))
+    return yield* Effect.fromOption(Record.get(entries, promptId))
+  })
+
+// The data of the message of this type a history entry kept, as a record.
+const keptMessage = (messages: ReadonlyArray<readonly [string, unknown]>, type: string) =>
+  Option.flatMap(
+    Array.findFirst(messages, ([kept]) => kept === type),
+    ([, data]) => Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))(data)
+  )
+
+const upscaled: ComfySchema.ImageRef = { filename: "upscaled.png", subfolder: "big", type: "output" }
+const upscaledBytes = new Uint8Array([1, 2, 3, 4])
+const thumbnail: ComfySchema.ImageRef = { filename: "thumb.png", subfolder: "", type: "temp" }
+const caption = { text: ["a cat in a hat"] }
+
+// The nodes of `Samples.txt2img` in the order the fake runs them: each after
+// those its inputs link to.
+const txt2imgOrder = ["4", "6", "7", "5", "3", "8", "9"]
+
+// ComfyUI 0.46.4's answer to a workflow with a value out of range, as recorded.
+const outOfRange = {
+  errorType: "prompt_outputs_failed_validation",
+  message: "Prompt outputs failed validation",
+  nodeErrors: {
+    "5": {
+      errors: [
+        {
+          type: "value_smaller_than_min",
+          message: "Value 0 smaller than min of 16",
+          details: "width",
+          extra_info: { input_name: "width", received_value: 0 }
+        }
+      ],
+      dependent_outputs: ["9"],
+      class_type: "EmptyLatentImage"
+    }
+  }
+}
+
+interface RunCase {
+  readonly name: string
+  readonly options: FakeComfy.Options
+  readonly workflow: Readonly<Record<string, unknown>>
+  readonly check: (ran: Ran, promptId: ComfySchema.PromptId) => Effect.Effect<void, never, FakeClient>
+}
+
+const runCases: ReadonlyArray<RunCase> = [
+  {
+    name: "runs a prompt by its class types when no onPrompt is given",
+    options: {},
+    workflow: Samples.txt2img,
+    check: (ran) =>
+      Effect.sync(() => {
+        assert.isTrue(Option.isNone(ran.error))
+        assert.deepStrictEqual(outputsOfRun(ran), Option.some({ "9": { images: [FakeComfy.outputImage] } }))
+      })
+  },
+  {
+    name: "fails a prompt by its class types when no onPrompt is given",
+    options: {},
+    workflow: scenario("Fails"),
+    check: (ran, promptId) =>
+      Effect.sync(() => {
+        assert.deepStrictEqual(
+          ran.error,
+          Option.some(
+            new ComfyError.RunFailed({
+              promptId,
+              nodeId: "3",
+              nodeType: "KSampler",
+              exceptionType: "torch.OutOfMemoryError",
+              message: "CUDA out of memory"
+            })
+          )
+        )
+      })
+  },
+  {
+    name: "falls back to the class types when onPrompt says Default",
+    options: always(cases.Default.make({})),
+    workflow: scenario("Interrupted"),
+    check: (ran, promptId) =>
+      Effect.sync(() => {
+        assert.deepStrictEqual(ran.error, Option.some(new ComfyError.RunInterrupted({ promptId, nodeId: "3" })))
+      })
+  },
+  {
+    name: "plays a Succeed: every node in turn, its steps, previews and outputs, and serves its files",
+    options: always(
+      cases.Succeed.make({
+        progress: {
+          "3": [
+            { value: 1, max: 2, preview: { format: "png", image: FakeComfy.imageBytes } },
+            { value: 2, max: 2 }
+          ]
+        },
+        outputs: { "6": caption, "9": { images: [upscaled, thumbnail] } },
+        files: [{ file: upscaled, bytes: upscaledBytes }]
+      })
+    ),
+    workflow: Samples.txt2img,
+    check: (ran, promptId) =>
+      Effect.orDie(
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          assert.isTrue(Option.isNone(ran.error))
+          // Nothing came from the cache, so the client reports no `Cached`.
+          const [queued, started] = ran.events
+          assert.isTrue(Predicate.isNotUndefined(queued) && guards.Queued(queued))
+          assert.isTrue(Predicate.isNotUndefined(started) && guards.Started(started))
+          assert.isFalse(Array.some(ran.events, (event) => guards.Cached(event)))
+          assert.deepStrictEqual(executingOf(ran), txt2imgOrder)
+          assert.deepStrictEqual(progressOf(ran), [
+            ["3", 1, 2],
+            ["3", 2, 2]
+          ])
+          assert.deepStrictEqual(
+            Array.filter(ran.events, (event) => guards.Preview(event)),
+            [
+              ComfySchema.RunEvent.cases.Preview.make({
+                promptId,
+                node: "3",
+                format: "png",
+                image: FakeComfy.imageBytes
+              })
+            ]
+          )
+          assert.deepStrictEqual(executedOf(ran), [
+            ["6", caption],
+            ["9", { images: [upscaled, thumbnail] }]
+          ])
+          // ComfyUI finishes every node's progress at its max.
+          const states = Array.filterMap(ran.events, (event) =>
+            guards.ProgressState(event) ? Result.succeed(event.nodes) : Result.failVoid
+          )
+          assert.deepStrictEqual(
+            Option.map(Array.last(states), (nodes) =>
+              Record.map(nodes, (node) => `${node.state} ${node.value}/${node.max}`)
+            ),
+            Option.some(
+              Record.fromEntries(
+                Array.map(txt2imgOrder, (node) => [node, node === "3" ? "finished 2/2" : "finished 1/1"] as const)
+              )
+            )
+          )
+          assert.deepStrictEqual(
+            outputsOfRun(ran),
+            Option.some({ "6": caption, "9": { images: [upscaled, thumbnail] } })
+          )
+          assert.deepStrictEqual(yield* comfy("GetImage", upscaled), upscaledBytes)
+          assert.deepStrictEqual(yield* comfy("GetImage", thumbnail), FakeComfy.imageBytes)
+          const history = yield* historyOf(promptId)
+          assert.deepStrictEqual(history.meta, {
+            "6": { node_id: "6", display_node: "6", parent_node: null, real_node_id: "6" },
+            "9": { node_id: "9", display_node: "9", parent_node: null, real_node_id: "9" }
+          })
+        })
+      )
+  },
+  {
+    name: "plays a Fail: the nodes before it run, then it raises, as ComfyUI reports",
+    options: always(
+      cases.Fail.make({
+        nodeId: "3",
+        exceptionType: "torch.OutOfMemoryError",
+        message: "CUDA out of memory. Tried to allocate 2.00 GiB",
+        traceback: ['  File "/comfyui/execution.py", line 568, in execute\n'],
+        outputs: { "6": caption, "9": { images: [upscaled] } }
+      })
+    ),
+    workflow: Samples.txt2img,
+    check: (ran, promptId) =>
+      Effect.orDie(
+        Effect.gen(function* () {
+          assert.deepStrictEqual(
+            ran.error,
+            Option.some(
+              new ComfyError.RunFailed({
+                promptId,
+                nodeId: "3",
+                nodeType: "KSampler",
+                exceptionType: "torch.OutOfMemoryError",
+                message: "CUDA out of memory. Tried to allocate 2.00 GiB"
+              })
+            )
+          )
+          assert.deepStrictEqual(executingOf(ran), ["4", "6", "7", "5", "3"])
+          assert.deepStrictEqual(executedOf(ran), [["6", caption]])
+          const history = yield* historyOf(promptId)
+          assert.deepStrictEqual(history.outputs, { "6": caption })
+          assert.deepStrictEqual(
+            Array.map(history.status.messages, ([type]) => type),
+            ["execution_start", "execution_cached", "execution_error"]
+          )
+          assert.deepStrictEqual(
+            keptMessage(history.status.messages, "execution_error"),
+            Option.some({
+              prompt_id: promptId,
+              node_id: "3",
+              node_type: "KSampler",
+              executed: ["4", "6", "7", "5"],
+              exception_message: "CUDA out of memory. Tried to allocate 2.00 GiB",
+              exception_type: "torch.OutOfMemoryError",
+              traceback: ['  File "/comfyui/execution.py", line 568, in execute\n'],
+              current_inputs: {
+                seed: [156680208700286],
+                steps: [20],
+                cfg: [8],
+                sampler_name: ["euler"],
+                scheduler: ["normal"],
+                denoise: [1]
+              },
+              current_outputs: ["3", "4", "5", "6", "7", "8", "9"],
+              timestamp: 1_764_000_000_000
+            })
+          )
+        })
+      )
+  },
+  {
+    name: "plays an Interrupt: the prompt stops at its node, after the node's steps",
+    options: always(cases.Interrupt.make({ nodeId: "3", progress: { "3": [{ value: 1, max: 20 }] } })),
+    workflow: Samples.txt2img,
+    check: (ran, promptId) =>
+      Effect.orDie(
+        Effect.gen(function* () {
+          assert.deepStrictEqual(ran.error, Option.some(new ComfyError.RunInterrupted({ promptId, nodeId: "3" })))
+          assert.deepStrictEqual(progressOf(ran), [["3", 1, 20]])
+          const history = yield* historyOf(promptId)
+          assert.deepStrictEqual(
+            keptMessage(history.status.messages, "execution_interrupted"),
+            Option.some({
+              prompt_id: promptId,
+              node_id: "3",
+              node_type: "KSampler",
+              executed: ["4", "6", "7", "5"],
+              timestamp: 1_764_000_000_000
+            })
+          )
+        })
+      )
+  },
+  {
+    name: "plays a Reject: POST /prompt refuses the workflow, and nothing is queued",
+    options: always(cases.Reject.make(outOfRange)),
+    workflow: Samples.txt2img,
+    check: (ran) =>
+      Effect.orDie(
+        Effect.gen(function* () {
+          const error = Option.getOrUndefined(ran.error)
+          assert.instanceOf(error, ComfyError.PromptValidationError)
+          assert.strictEqual(error.errorType, "prompt_outputs_failed_validation")
+          assert.strictEqual(error.message, "Prompt outputs failed validation")
+          assert.deepStrictEqual(ran.events, [])
+          assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).submittedWorkflows, [])
+          assert.deepStrictEqual(yield* jsonAt("/history"), {})
+        })
+      )
+  }
+]
+
+layer(Layer.empty)("FakeComfy outcomes, over TCP and in memory alike", (it) => {
+  for (const { check, name, options, workflow } of runCases) {
+    it.effect(name, () =>
+      Effect.gen(function* () {
+        const promptId = yield* ComfySchema.randomPromptId
+        const runs = yield* Effect.forEach(transports, ([, env]) =>
+          withFake(
+            env(options),
+            Effect.tap(runOf(workflow, promptId), (ran) => check(ran, promptId))
+          )
+        )
+        // The client in memory hears what the one over TCP hears, and fails as it does.
+        assert.deepStrictEqual(runs[1], runs[0])
+      })
+    )
+  }
+})
+
+const customClasses = {
+  Upscaler: {
+    name: "Upscaler",
+    display_name: "Upscaler",
+    category: "image",
+    python_module: "custom_nodes.upscaler",
+    output_node: false,
+    input: { required: { image: ["IMAGE"], scale: ["FLOAT", { default: 2, min: 1, max: 8 }] } },
+    input_order: { required: ["image", "scale"] },
+    output: ["IMAGE"],
+    output_is_list: [false],
+    output_name: ["IMAGE"]
+  }
+}
+
+const customModels = { unet: ["flux1-dev.safetensors"], upscale_models: [] }
+
+const customStats = { system: { os: "nt", comfyui_version: "0.46.4" }, devices: [] }
+
+const customFeatures = { supports_preview_metadata: false, max_upload_size: 1024 }
+
+// Uploads an image under this name, as the client does: the name ComfyUI kept.
+const uploadImage = (filename: string, image: Uint8Array) =>
+  Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("UploadImage", { image, filename }))
+
+// A workflow that loads an uploaded image, and saves it.
+const loading = (image: string) => ({
+  "1": { class_type: "LoadImage", inputs: { image } },
+  "2": { class_type: "SaveImage", inputs: { images: ["1", 0], filename_prefix: "loaded" } }
+})
+
+for (const [transport, env] of transports) {
+  layer(Layer.empty)(`FakeComfy options, ${transport}`, (it) => {
+    it.effect("serves the node classes, model folders, system stats and feature flags it is given", () =>
+      withFake(
+        env({ objectInfo: customClasses, models: customModels, systemStats: customStats, features: customFeatures }),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          assert.deepStrictEqual(yield* jsonAt("/object_info"), customClasses)
+          assert.deepStrictEqual(yield* jsonAt("/object_info/Upscaler"), customClasses)
+          // A class it was not given is one ComfyUI does not have.
+          assert.deepStrictEqual(yield* jsonAt("/object_info/LoadImage"), {})
+          assert.deepStrictEqual(yield* comfy("ListModelFolders", undefined), ["unet", "upscale_models"])
+          assert.deepStrictEqual(yield* comfy("ListModels", { folder: "unet" }), ["flux1-dev.safetensors"])
+          assert.strictEqual(yield* statusAt("/models/checkpoints"), 404)
+          assert.deepStrictEqual(yield* jsonAt("/system_stats"), customStats)
+          assert.deepStrictEqual(yield* jsonAt("/features"), customFeatures)
+        })
+      )
+    )
+
+    it.effect("asks onPrompt once for each prompt, as POST /prompt sends it, and queues none it refuses", () =>
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<ReadonlyArray<FakeComfy.Prompt>>([])
+        const options: FakeComfy.Options = {
+          onPrompt: (prompt) =>
+            Effect.as(
+              Ref.update(seen, (all) => [...all, prompt]),
+              Record.has(prompt.workflow, "bad") ? cases.Reject.make(outOfRange) : cases.Default.make({})
+            )
+        }
+        yield* withFake(
+          env(options),
+          Effect.gen(function* () {
+            const connection = yield* ComfyConnection.ComfyConnection
+            const fake = yield* FakeComfy.Fake
+            const promptId = yield* ComfySchema.randomPromptId
+            yield* finished(yield* queuedId(Samples.txt2img, promptId))
+            const refused = yield* answer(postJson("/prompt", { prompt: { bad: {} }, client_id: connection.clientId }))
+            assert.deepStrictEqual(refused, {
+              status: 400,
+              body: {
+                error: {
+                  type: "prompt_outputs_failed_validation",
+                  message: "Prompt outputs failed validation",
+                  details: "",
+                  extra_info: {}
+                },
+                node_errors: outOfRange.nodeErrors
+              }
+            })
+            // A body without a prompt is refused before onPrompt is asked.
+            assert.strictEqual((yield* answer(postJson("/prompt", {}))).status, 400)
+            const asked = yield* Ref.get(seen)
+            assert.strictEqual(asked.length, 2)
+            const [first, second] = asked
+            assert.strictEqual(first?.promptId, promptId)
+            assert.deepStrictEqual(first?.workflow, Samples.txt2img)
+            assert.strictEqual(first?.clientId, undefined)
+            assert.isTrue(Schema.is(ComfySchema.NewPromptId)(second?.promptId))
+            assert.deepStrictEqual(second?.workflow, { bad: {} })
+            assert.strictEqual(second?.clientId, connection.clientId)
+            assert.deepStrictEqual(
+              Option.flatMap(Option.fromUndefinedOr(second), (prompt) => Record.get(prompt.extraData, "client_id")),
+              Option.some(connection.clientId)
+            )
+            assert.deepStrictEqual(yield* fake.submittedWorkflows, [Samples.txt2img])
+          })
+        )
+      })
+    )
+
+    it.effect("tells onPrompt the output nodes a request names, if it names any", () =>
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<ReadonlyArray<FakeComfy.Prompt>>([])
+        const options: FakeComfy.Options = {
+          onPrompt: (prompt) =>
+            Effect.as(
+              Ref.update(seen, (all) => [...all, prompt]),
+              cases.Default.make({})
+            )
+        }
+        yield* withFake(
+          env(options),
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient.ComfyClient
+            yield* comfy("QueuePrompt", { workflow: Samples.txt2img })
+            yield* comfy("QueuePrompt", { workflow: Samples.txt2img, outputs: ["9"] })
+            assert.deepStrictEqual(
+              Array.map(yield* Ref.get(seen), ({ outputs }) => outputs),
+              [undefined, ["9"]]
+            )
+          })
+        )
+      })
+    )
+
+    it.effect("starts with the files it is given in place of the samples' images", () =>
+      withFake(
+        env({
+          files: [{ file: { filename: "mine.png", subfolder: "a", type: "input" }, bytes: new Uint8Array([1, 2]) }]
+        }),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          assert.deepStrictEqual(
+            yield* comfy("GetImage", { filename: "mine.png", subfolder: "a", type: "input" }),
+            new Uint8Array([1, 2])
+          )
+          assert.deepStrictEqual(yield* comfy("GetImage", FakeComfy.outputImage), FakeComfy.imageBytes)
+          assert.strictEqual(yield* view("cat.png&type=input"), 404)
+          // The image loaders' check finds them too.
+          yield* ComfySchema.outputsOf(comfy("Run", { workflow: loading("a/mine.png") }))
+          assert.instanceOf(
+            yield* Effect.flip(comfy("QueuePrompt", { workflow: loading("cat.png") })),
+            ComfyError.PromptValidationError
+          )
+        })
+      )
+    )
+
+    it.effect("lists the workflow of each prompt it queued, in order, and none it refused", () =>
+      withFake(
+        env({}),
+        Effect.gen(function* () {
+          const fake = yield* FakeComfy.Fake
+          const comfy = yield* ComfyClient.ComfyClient
+          yield* finished(yield* queuedId(plain("first")))
+          assert.strictEqual((yield* postPrompt(scenario("BadNode"))).status, 400)
+          yield* ComfySchema.outputsOf(comfy("Run", { workflow: plain("second") }))
+          assert.deepStrictEqual(yield* fake.submittedWorkflows, [plain("first"), plain("second")])
+        })
+      )
+    )
+
+    it.effect("lists the files uploads wrote, then clears them as a cleaned input folder", () =>
+      withFake(
+        env({}),
+        Effect.gen(function* () {
+          const fake = yield* FakeComfy.Fake
+          const comfy = yield* ComfyClient.ComfyClient
+          const photo = new Uint8Array([7, 7, 7])
+          const other = new Uint8Array([8, 8])
+          assert.deepStrictEqual(yield* fake.uploads, [])
+          yield* uploadImage("photo.png", photo)
+          // Another file under the same name is kept under a name of its own.
+          const renamed = yield* uploadImage("photo.png", other)
+          assert.strictEqual(renamed.filename, "photo (1).png")
+          yield* comfy("UploadImage", { image: other, filename: "a.png", subfolder: "x/../masks", type: "temp" })
+          yield* comfy("UploadMask", {
+            image: FakeComfy.imageBytes,
+            filename: "mask.png",
+            originalRef: { filename: "cat.png", subfolder: "", type: "input" }
+          })
+          const uploads = yield* fake.uploads
+          assert.deepStrictEqual(
+            Array.map(uploads, (stored) => stored.file),
+            [
+              { filename: "photo.png", subfolder: "", type: "input" },
+              { filename: "photo (1).png", subfolder: "", type: "input" },
+              { filename: "a.png", subfolder: "masks", type: "temp" },
+              { filename: "mask.png", subfolder: "", type: "input" }
+            ]
+          )
+          assert.deepStrictEqual(
+            Array.map(Array.take(uploads, 3), (stored) => stored.bytes),
+            [photo, other, other]
+          )
+          assert.deepStrictEqual(yield* choicesAt("/object_info", "LoadImage", "image"), [
+            "cat.png",
+            "dog.png",
+            "mask.png",
+            "photo (1).png",
+            "photo.png"
+          ])
+          yield* fake.clearUploads
+          assert.deepStrictEqual(yield* fake.uploads, [])
+          assert.strictEqual(yield* view("photo.png&type=input"), 404)
+          assert.strictEqual(yield* view("a.png&type=temp&subfolder=masks"), 404)
+          // What the fake had before any upload stays.
+          assert.strictEqual(yield* view("cat.png&type=input"), 200)
+          assert.deepStrictEqual(yield* choicesAt("/object_info", "LoadImage", "image"), ["cat.png", "dog.png"])
+        })
+      )
+    )
+
+    it.effect("leaves a file it started with out of the uploads when one with the same bytes is sent", () =>
+      withFake(
+        env({}),
+        Effect.gen(function* () {
+          const fake = yield* FakeComfy.Fake
+          const comfy = yield* ComfyClient.ComfyClient
+          assert.strictEqual((yield* uploadImage("cat.png", FakeComfy.imageBytes)).filename, "cat.png")
+          yield* comfy("UploadMask", {
+            image: FakeComfy.imageBytes,
+            filename: "dog.png",
+            originalRef: { filename: "cat.png", subfolder: "", type: "input" }
+          })
+          assert.deepStrictEqual(yield* fake.uploads, [])
+          yield* fake.clearUploads
+          assert.strictEqual(yield* view("cat.png&type=input"), 200)
+          assert.strictEqual(yield* view("dog.png&type=input"), 200)
+        })
+      )
+    )
+
+    it.effect("offers an upload in the inputs of the given node classes that upload files of its kind", () =>
+      withFake(
+        env({
+          objectInfo: {
+            LoadImage: {
+              name: "LoadImage",
+              input: { required: { image: [["a.png"], { image_upload: true }] } },
+              output: ["IMAGE"]
+            },
+            LoadImageOutput: {
+              name: "LoadImageOutput",
+              input: { required: { image: ["COMBO", { image_upload: true, image_folder: "output" }] } },
+              output: ["IMAGE"]
+            },
+            LoadVideo: {
+              name: "LoadVideo",
+              input: { required: { file: ["COMBO", { options: [], video_upload: true }] } },
+              output: []
+            },
+            Pick: { name: "Pick", input: { required: { name: [["a.png"], {}] } }, output: [] }
+          }
+        }),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          const inputs = Effect.map(comfy("GetObjectInfo", {}), (info) =>
+            Record.map(info, (definition) => definition.input.required)
+          )
+          const before = yield* inputs
+          yield* uploadImage("b.png", FakeComfy.imageBytes)
+          yield* uploadImage("c.mp4", new Uint8Array([1]))
+          assert.deepStrictEqual(yield* inputs, {
+            ...before,
+            LoadImage: { image: [["a.png", "b.png"], { image_upload: true }] },
+            LoadVideo: { file: ["COMBO", { options: ["c.mp4"], video_upload: true }] }
+          })
+        })
+      )
+    )
+
+    it.effect("refuses a missing file of each of ComfyUI's loaders, with the loader's own reason", () =>
+      withFake(
+        env({}),
+        Effect.gen(function* () {
+          const comfy = yield* ComfyClient.ComfyClient
+          const details = yield* Effect.forEach(
+            [
+              loads("LoadAudio", { audio: "a.wav" }),
+              loads("LoadVideo", { file: "a.mp4" }),
+              loads("LoadLatent", { latent: "a.latent" }),
+              loads("Load3D", { model_file: "3d/a.glb" })
+            ],
+            (workflow) =>
+              Effect.map(Effect.flip(comfy("QueuePrompt", { workflow })), (error) =>
+                Schema.is(ComfyError.PromptValidationError)(error)
+                  ? error.nodeErrors["1"]?.errors[0]?.details
+                  : error.message
+              )
+          )
+          assert.deepStrictEqual(details, [
+            "audio - Invalid audio file: a.wav",
+            "file - Invalid video file: a.mp4",
+            "latent - Invalid latent file: a.latent",
+            "model_file - Invalid 3D model file: 3d/a.glb"
+          ])
+          // `none` is no file.
+          yield* comfy("QueuePrompt", { workflow: loads("Load3D", { model_file: "none" }) })
+        })
+      )
+    )
+
+    it.effect("runs only the output nodes that pass and what they read from, and queues those", () =>
+      Effect.gen(function* () {
+        const missing = yield* Ref.make<ReadonlyArray<string>>([])
+        yield* withFake(
+          env({
+            onPrompt: (prompt) =>
+              Effect.as(
+                Ref.set(missing, prompt.missingFiles),
+                cases.Succeed.make({ outputs: { "2": caption, "4": caption } })
+              )
+          }),
+          Effect.gen(function* () {
+            const workflow = {
+              "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+              "2": save("1"),
+              "3": { class_type: "LoadImage", inputs: { image: "gone.png" } },
+              "4": save("3"),
+              "5": { class_type: "LoadImage", inputs: { image: "dog.png" } }
+            }
+            const promptId = ComfySchema.PromptId.make("7d1f7c52-0a43-4f2e-9b7e-0a5f6d0c1e2b")
+            const ran = yield* runOf(workflow, promptId)
+            assert.deepStrictEqual(executingOf(ran), ["1", "2"])
+            assert.deepStrictEqual(outputsOfRun(ran), Option.some({ "2": caption }))
+            assert.deepStrictEqual(yield* Ref.get(missing), ["4"])
+            const entries = yield* Schema.decodeUnknownEffect(Entries)(yield* jsonAt(`/history/${promptId}`))
+            assert.deepStrictEqual(entries[promptId]?.prompt[4], ["2"])
+          })
+        )
+      })
+    )
+
+    it.effect("writes the files a node's outputs name once the node finishes", () =>
+      withFake(
+        env({
+          onPrompt: () =>
+            Effect.succeed(
+              cases.Fail.make({
+                nodeId: "3",
+                exceptionType: "ValueError",
+                message: "boom",
+                outputs: { "4": { images: [thumbnail] }, "9": { images: [upscaled] } }
+              })
+            )
+        }),
+        Effect.gen(function* () {
+          yield* runOf(Samples.txt2img, ComfySchema.PromptId.make("2f3f7c52-0a43-4f2e-9b7e-0a5f6d0c1e2b"))
+          assert.strictEqual(yield* view("thumb.png&type=temp"), 200)
+          assert.strictEqual(yield* view("upscaled.png&type=output&subfolder=big"), 404)
+        })
+      )
+    )
+
+    it.effect("gives a file the type its name says, and none that can carry a script", () =>
+      withFake(
+        env({
+          files: Array.map(["a.png", "a.webp", "a.mp4", "a.svg", "a.latent"], (filename) => ({
+            file: { filename, subfolder: "", type: "input" as const },
+            bytes: new Uint8Array([1])
+          }))
+        }),
+        Effect.gen(function* () {
+          const types = yield* Effect.forEach(["a.png", "a.webp", "a.mp4", "a.svg", "a.latent"], (name) =>
+            Effect.map(get(`/view?filename=${name}&type=input`), (response) => response.headers["content-type"])
+          )
+          assert.deepStrictEqual(types, [
+            "image/png",
+            "image/webp",
+            "video/mp4",
+            "application/octet-stream",
+            "application/octet-stream"
+          ])
+        })
+      )
+    )
+
+    it.effect("replaces a class it lacks as ComfyUI does before it checks the prompt", () =>
+      Effect.gen(function* () {
+        const seen = yield* Ref.make<ReadonlyArray<unknown>>([])
+        yield* withFake(
+          env({
+            nodeReplacements: {
+              OldLoader: [
+                {
+                  new_node_id: "LoadImage",
+                  old_node_id: "OldLoader",
+                  old_widget_ids: null,
+                  input_mapping: [
+                    { new_id: "image", old_id: "file" },
+                    { new_id: "upload", set_value: "image" }
+                  ],
+                  output_mapping: [
+                    { new_idx: 1, old_idx: 0 },
+                    { new_idx: 0, old_idx: 1 }
+                  ]
+                }
+              ],
+              // The fake lacks the new class too, so the node stays.
+              OldOther: [{ new_node_id: "NewOther", old_node_id: "OldOther", old_widget_ids: null }]
+            },
+            onPrompt: (prompt) =>
+              Effect.as(
+                Ref.update(seen, (all) => [...all, prompt.workflow]),
+                cases.Succeed.make({})
+              )
+          }),
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient.ComfyClient
+            const saved = { class_type: "SaveImage", inputs: { images: ["1", 1], filename_prefix: "x" } }
+            const other = { class_type: "OldOther", inputs: { a: 1 } }
+            const old = { class_type: "OldLoader", inputs: { file: "cat.png", extra: 1 }, _meta: { title: "Mine" } }
+            yield* comfy("QueuePrompt", { workflow: { "1": old, "2": saved, "3": other } })
+            assert.deepStrictEqual(yield* Ref.get(seen), [
+              {
+                "1": {
+                  class_type: "LoadImage",
+                  inputs: { image: "cat.png", upload: "image" },
+                  _meta: { title: "Mine" }
+                },
+                "2": { ...saved, inputs: { ...saved.inputs, images: ["1", 0] } },
+                "3": other
+              }
+            ])
+          })
+        )
+      })
+    )
+
+    it.effect(
+      "refuses a workflow whose upload is gone, as ComfyUI's LoadImage check does, until it is uploaded again",
+      () =>
+        withFake(
+          env({}),
+          Effect.gen(function* () {
+            const fake = yield* FakeComfy.Fake
+            const comfy = yield* ComfyClient.ComfyClient
+            const run = Effect.flatMap(uploadImage("photo.png", FakeComfy.imageBytes), (stored) =>
+              ComfySchema.outputsOf(comfy("Run", { workflow: loading(stored.filename) }))
+            )
+            yield* run
+            yield* fake.clearUploads
+            const stale = yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: loading("photo.png") })))
+            assert.instanceOf(stale, ComfyError.PromptValidationError)
+            assert.deepStrictEqual(ComfyError.missingInputFiles(stale), [
+              { nodeId: "1", classType: "LoadImage", inputName: "image", file: "photo.png" }
+            ])
+            // Uploaded again, the same workflow runs.
+            yield* run
+            assert.deepStrictEqual(yield* fake.submittedWorkflows, [loading("photo.png"), loading("photo.png")])
+          })
+        )
+    )
+  })
+}
+
+layer(fakeComfyNodeWith({ features: customFeatures }))("FakeComfy options over a socket", (it) => {
+  it.effect("answers a client's feature flags with those it is given", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const url = new URL("/ws?clientId=flags", baseUrl)
+      url.protocol = "ws:"
+      const socket = yield* Socket.makeWebSocket(url.href)
+      const writer = yield* socket.writer
+      const reader = yield* socket.reader
+      yield* reader.pull
+      yield* writer.write(ComfyEvents.featureFlags)
+      const [reply] = yield* reader.pull
+      assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(reply), {
+        type: "feature_flags",
+        data: customFeatures
+      })
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it) => {
+  it.effect("connects, asks for previews with metadata and hears the queue, as over TCP", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const events = yield* connection.events
+      assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.deepStrictEqual(
+        yield* PubSub.take(events),
+        ComfyEvents.ServerEvent.cases.Status.make({ queueRemaining: 0 })
+      )
+      assert.strictEqual(yield* Queue.take((yield* FakeComfy.Fake).hellos), ComfyEvents.featureFlags)
+      assert.isTrue(connection.baseUrl.hostname === "comfyui.invalid")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("connects again when the fake drops its socket", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const connection = yield* ComfyConnection.ComfyConnection
+      const events = yield* connection.events
+      yield* PubSub.take(events)
+      yield* PubSub.take(events)
+      // Up for a second, so the socket is opened again as soon as it closes.
+      yield* TestClock.adjust("1 second")
+      yield* fake.dropSockets
+      assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.strictEqual(yield* connection.connects, 2)
+      assert.deepStrictEqual(
+        yield* Stream.runHead(Stream.filter(fake.clients, (clients) => clients.length === 1)),
+        Option.some([connection.clientId])
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("runs a prompt queued without a client by its class types, and interrupts it when asked", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const busy = yield* ComfySchema.randomPromptId
+      yield* comfy("QueuePrompt", { workflow: scenario("Busy"), promptId: busy })
+      yield* Stream.runHead(Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1))
+      yield* comfy("Interrupt", {})
+      const ended = yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId: busy })))
+      assert.instanceOf(ended, ComfyError.RunInterrupted)
+    }).pipe(Effect.scoped)
+  )
+})
+
+const RawLogs = Schema.Struct({
+  entries: Schema.Array(Schema.Struct({ t: Schema.String, m: Schema.String })),
+  size: Schema.Struct({ cols: Schema.Int, rows: Schema.Int })
+})
+
+const rawLogs = Effect.flatMap(jsonAt("/internal/logs/raw"), (body) => Schema.decodeUnknownEffect(RawLogs)(body))
+
+const subscribeLogs = (body: string) =>
+  Effect.map(
+    execute(HttpClientRequest.patch("/internal/logs/subscribe").pipe(HttpClientRequest.bodyText(body))),
+    (response) => response.status
+  )
+
+const LogsMessage = Schema.Struct({
+  type: Schema.Literal("logs"),
+  data: Schema.Struct({
+    entries: Schema.Array(Schema.Struct({ t: Schema.String, m: Schema.String })),
+    size: Schema.NullOr(Schema.Struct({ cols: Schema.Int, rows: Schema.Int }))
+  })
+})
+const isLogsMessage = Schema.is(LogsMessage)
+
+// The `logs` messages a socket gets, from now until it closes.
+const logsMessages = (reader: Socket.Reader) => Stream.filter(messagesOf(reader), (message) => isLogsMessage(message))
+
+layer(Env, { buildPerTest: true })("FakeComfy log", (it) => {
+  it.effect("keeps each write with Python's time, a carriage return's in place of an unended line, the last 300", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      yield* fake.log("loading\n")
+      yield* TestClock.adjust("1500 millis")
+      yield* fake.log("10%")
+      yield* fake.log("\r20%")
+      // A line that ended stays.
+      yield* fake.log("\n")
+      yield* fake.log("\rdone\n")
+      const { entries, size } = yield* rawLogs
+      assert.deepStrictEqual(entries, [
+        { t: "1970-01-01T00:00:00", m: "loading\n" },
+        { t: "1970-01-01T00:00:01.500000", m: "\r20%" },
+        { t: "1970-01-01T00:00:01.500000", m: "\n" },
+        { t: "1970-01-01T00:00:01.500000", m: "\rdone\n" }
+      ])
+      assert.deepStrictEqual(size, { cols: 80, rows: 24 })
+      yield* Effect.forEach(Array.range(1, 300), (n) => fake.log(`${n}\n`), { discard: true })
+      const kept = (yield* rawLogs).entries
+      assert.strictEqual(kept.length, 300)
+      assert.deepStrictEqual([kept[0]?.m, kept[299]?.m], ["1\n", "300\n"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("logs a prompt as POST /prompt starts, before it reads the body", () =>
+    Effect.gen(function* () {
+      yield* execute(HttpClientRequest.post("/prompt").pipe(HttpClientRequest.bodyText("not json")))
+      assert.deepStrictEqual(
+        Array.map((yield* rawLogs).entries, (entry) => entry.m),
+        ["\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "sends each write to the client ids subscribed, with the terminal's size once, and drops one with no socket",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeComfy.Fake
+        const { reader } = yield* greeted("?clientId=x")
+        const messages = yield* Stream.toQueue(logsMessages(reader), { capacity: "unbounded" })
+        assert.strictEqual(yield* subscribeLogs('{"clientId":"x","enabled":true}'), 200)
+        assert.strictEqual(yield* subscribeLogs('{"clientId":"gone","enabled":true}'), 200)
+        yield* fake.log("one\n")
+        yield* fake.log("two\n")
+        assert.deepStrictEqual(
+          Array.map(yield* Queue.takeN(messages, 2), (message) => message.data),
+          [
+            { entries: [{ t: "1970-01-01T00:00:00", m: "one\n" }], size: { cols: 80, rows: 24 } },
+            { entries: [{ t: "1970-01-01T00:00:00", m: "two\n" }], size: null }
+          ]
+        )
+        assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some(["x"]))
+        // `enabled` is read as Python takes truth.
+        assert.strictEqual(yield* subscribeLogs('{"clientId":"x","enabled":0}'), 200)
+        assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some([]))
+        yield* fake.log("three\n")
+        assert.strictEqual(yield* Queue.size(messages), 0)
+      }).pipe(Effect.scoped)
+  )
+
+  it.effect("drops a client id whose later socket closed, though an earlier one with that id is open", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      yield* greeted("?clientId=x")
+      yield* Effect.scoped(greeted("?clientId=x"))
+      yield* fake.clients.pipe(
+        Stream.filter((ids) => Array.length(Array.filter(ids, (id) => id === "x")) === 1),
+        Stream.runHead
+      )
+      assert.strictEqual(yield* subscribeLogs('{"clientId":"x","enabled":true}'), 200)
+      yield* fake.log("one\n")
+      assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some([]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("answers a subscription Python cannot read with a 500, and keeps no id that names no socket", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      for (const body of [
+        "not json",
+        "[]",
+        '{"enabled":true}',
+        '{"clientId":"x"}',
+        '{"clientId":["x"],"enabled":true}'
+      ]) {
+        assert.strictEqual(yield* subscribeLogs(body), 500, body)
+      }
+      assert.strictEqual(yield* subscribeLogs('{"clientId":1,"enabled":true}'), 200)
+      assert.deepStrictEqual(yield* Stream.runHead(fake.logSubscribers), Option.some([]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serves ComfyUI's own node replacements", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* jsonAt("/node_replacements"), FakeComfy.nodeReplacements)
     }).pipe(Effect.scoped)
   )
 })

@@ -12,7 +12,7 @@
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, FileSystem, Layer, Path, Record, Schema, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import type { ApiWorkflow } from "effect-comfy/workflow"
 
 // ComfyUI's default text-to-image workflow in the API format, which is what
@@ -131,8 +131,9 @@ export const program = generateImage({ prompt: "a lighthouse on a cliff at dawn,
     NoCheckpoint: (error) => Console.error(error.message),
     PromptValidationError: (error) =>
       // ComfyUI checked the workflow before queueing it. `nodeErrors` says
-      // which node and input it rejected, such as a model it does not have.
-      Console.error(`ComfyUI rejected the workflow (${error.errorType}):`, error.nodeErrors),
+      // which node and input it rejected, such as a model it does not have,
+      // and `formatValidationError` puts that in a line per input.
+      Console.error(`ComfyUI rejected the workflow: ${ComfyError.formatValidationError(error)}`),
     RunFailed: (error) =>
       Console.error(`Node ${error.nodeId ?? "?"} (${error.nodeType ?? "?"}) failed: ${error.message}`)
   })

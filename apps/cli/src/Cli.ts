@@ -23,12 +23,18 @@
  *   for a multi-backend `comfy serve` host (`list-backends`, `drain-backend`,
  *   `undrain-backend`, `reset-circuit`, `locate-prompt`, etc.).
  * - `comfy codegen --out <file>`: writes the server's node classes as a
- *   module of `Graph` nodes; `--check` fails when the file is out of date.
+ *   module of `Graph` nodes, or with `--classes` and `--from-workflows` just
+ *   those, asked for one at a time; `--check` fails when the file is out of
+ *   date.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
  *   the API format, printed or written to `--out`.
+ * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
+ *   TypeScript that builds it with `Graph`, against the module `codegen`
+ *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
  *
- * `codegen` and `convert` take `--object-info <file>`, a node list saved with
- * `comfy get-object-info > object_info.json`, and then call no server at all.
+ * `codegen`, `convert` and `to-ts` take `--object-info <file>`, a node list
+ * saved with `comfy get-object-info > object_info.json`, and then call no
+ * server at all.
  *
  * Client commands accept `--backend <id>` (or `COMFY_BACKEND`), `--tags <a,b>`,
  * and `--affinity <key>` to route calls on a multi-backend host.
@@ -43,7 +49,8 @@
  * - `COMFY_HOST_TOKEN`: the host's token, for both sides, with no whitespace
  *   at either end. `serve` needs it, and never prints it.
  * - `COMFY_HOST_ADMIN_TOKEN`: optional separate admin token for mutating
- *   `comfy backends` procedures.
+ *   `comfy backends` procedures and `comfy subscribe-logs`, for both sides.
+ *   The other commands never send it: they need `COMFY_HOST_TOKEN`.
  * - `COMFY_BACKENDS`: optional comma-separated `id=url` backend list for
  *   multi-backend `comfy serve`.
  * - `COMFY_BACKEND`: optional default `x-comfy-backend` header for client
@@ -52,7 +59,7 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, and `codegen` or `convert` with
+ * it: `--help`, `--version`, and `codegen`, `convert` or `to-ts` with
  * `--object-info` need neither.
  *
  * @since 0.0.0
@@ -66,6 +73,7 @@ import {
   Layer,
   Option,
   type PlatformError,
+  type Redacted,
   Schema,
   SchemaGetter,
   SchemaIssue,
@@ -87,7 +95,8 @@ import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
-import { comfyBackend, comfyEndpoint, hostEndpoint } from "./internal/config.ts"
+import { toTs } from "./commands/toTs.ts"
+import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
 
@@ -95,18 +104,22 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
 /**
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
- * `RunTemplate` are behind the hand-written `run`; `GetImage`, `UploadImage`
- * and `UploadMask` are behind `get-image`, `upload-image` and `upload-mask`.
+ * `RunTemplate` are behind the hand-written `run`; `GetImageStream`,
+ * `UploadImage` and `UploadMask` are behind `get-image`, `upload-image` and
+ * `upload-mask`, which write and read local files rather than JSON.
  *
  * @since 0.0.0
  * @category constants
  */
 export const commands = [
   "GetSystemStats",
+  "GetFeatures",
   "GetObjectInfo",
   "SearchNodes",
+  "GetNodeReplacements",
   "ListModelFolders",
   "ListModels",
+  "GetModelMetadata",
   "ListEmbeddings",
   "QueuePrompt",
   "GetQueue",
@@ -122,6 +135,7 @@ export const commands = [
   "WatchPrompt",
   "QueueStatus",
   "Events",
+  "SubscribeLogs",
   "ListWorkflows",
   "GetWorkflow",
   "SaveWorkflow",
@@ -131,19 +145,23 @@ export const commands = [
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
- * The procedures an MCP client sees. `QueueStatus` and `Events` never end, so
- * they are not tools. `GetImage` returns an MCP image content block, and
- * `UploadImage` and `UploadMask` take base64-encoded image bytes.
+ * The procedures an MCP client sees. `QueueStatus`, `Events` and
+ * `SubscribeLogs` never end, so they are not tools. `GetImage` returns an MCP image content block, and
+ * `UploadImage` and `UploadMask` take base64-encoded image bytes;
+ * `GetImageStream` is not one, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants
  */
 export const tools = [
   "GetSystemStats",
+  "GetFeatures",
   "GetObjectInfo",
   "SearchNodes",
+  "GetNodeReplacements",
   "ListModelFolders",
   "ListModels",
+  "GetModelMetadata",
   "ListEmbeddings",
   "QueuePrompt",
   "GetQueue",
@@ -197,11 +215,25 @@ export const layerConnection: Layer.Layer<
   )
 )
 
+const clientLayer = (
+  token: Effect.Effect<Option.Option<Redacted.Redacted>, Config.ConfigError>
+): Layer.Layer<ComfyClient.ComfyClient, Config.ConfigError, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const host = yield* hostUrl
+      if (Option.isNone(host)) {
+        return ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection))
+      }
+      return ClusterClient.layerComfyClient({ url: host.value.href, token: Option.getOrUndefined(yield* token) })
+    })
+  )
+
 /**
- * The client of every command but `serve` and `backends`: the host at
- * `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
+ * The client of every command but `serve`, `backends` and `subscribe-logs`:
+ * the host at `COMFY_HOST_URL` (supporting both single-backend `ComfyHost` and
  * multi-backend `MultiHost` via `ClusterClient.layerComfyClient`), with
  * `COMFY_HOST_TOKEN`, when set, and ComfyUI over `layerConnection` otherwise.
+ * It never sends `COMFY_HOST_ADMIN_TOKEN`, which these commands do not need.
  *
  * @since 0.0.2
  * @category layers
@@ -210,14 +242,21 @@ export const layerClient: Layer.Layer<
   ComfyClient.ComfyClient,
   Config.ConfigError,
   HttpClient.HttpClient | Socket.WebSocketConstructor
-> = Layer.unwrap(
-  Effect.map(hostEndpoint, ({ host, token }) =>
-    Option.match(host, {
-      onNone: () => ComfyClient.layerFromConnection.pipe(Layer.provide(layerConnection)),
-      onSome: (url) => ClusterClient.layerComfyClient({ url: url.href, token: Option.getOrUndefined(token) })
-    })
-  )
-)
+> = clientLayer(hostToken)
+
+/**
+ * The client of `subscribe-logs`: `layerClient`, but with
+ * `COMFY_HOST_ADMIN_TOKEN` first, since a host with an admin token serves
+ * ComfyUI's log to that token alone.
+ *
+ * @since 0.0.4
+ * @category layers
+ */
+export const layerLogClient: Layer.Layer<
+  ComfyClient.ComfyClient,
+  Config.ConfigError,
+  HttpClient.HttpClient | Socket.WebSocketConstructor
+> = clientLayer(clientToken({ preferAdmin: true }))
 
 const decodeBackendTag = Schema.decodeUnknownOption(PoolSchema.BackendTag)
 
@@ -354,6 +393,8 @@ export interface Options<E, EC, RC, EN, RN> {
    * command when it runs and only when it calls ComfyUI.
    */
   readonly client: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
+  /** The client of `subscribe-logs` (`layerLogClient`), built only by it. */
+  readonly logClient: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
   /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
 }
@@ -368,8 +409,22 @@ export interface Options<E, EC, RC, EN, RN> {
 export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
   // Built by each command that calls ComfyUI, in a scope of that command's.
   const client = Effect.map(Layer.build(options.client), (context) => Context.get(context, ComfyClient.ComfyClient))
+  const logClient = Effect.map(Layer.build(options.logClient), (context) =>
+    Context.get(context, ComfyClient.ComfyClient)
+  )
   const derived = Array.map(
-    RpcCli.subcommands(ComfyRpcs.ComfyRpcs, { client, expose: commands, headers: routingHeaders }),
+    [
+      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, {
+        client,
+        expose: Array.filter(commands, (tag) => tag !== "SubscribeLogs"),
+        headers: routingHeaders
+      }),
+      ...RpcCli.subcommands(ComfyRpcs.ComfyRpcs, {
+        client: logClient,
+        expose: ["SubscribeLogs"],
+        headers: routingHeaders
+      })
+    ],
     (sub) => Command.withGlobalFlags(sub, clientRoutingFlags)
   )
   const comfy = Command.make("comfy").pipe(
@@ -387,7 +442,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       Serve.serve({ server: options.server, connection: options.connection }),
       Backends.backends,
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
-      Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags)
+      Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags)
     ])
   )
   return (

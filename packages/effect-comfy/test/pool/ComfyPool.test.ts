@@ -1,7 +1,7 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Context, Effect, Formatter, Layer, Option, Schema, Stream, String } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import {
   ComfyBackends,
@@ -234,7 +234,7 @@ interface Override {
   readonly path: string
   readonly answer: (
     request: HttpClientRequest.HttpClientRequest
-  ) => Effect.Effect<never, HttpClientError.HttpClientError>
+  ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
 }
 
 const overriding = (
@@ -326,6 +326,12 @@ class ClassDirectory {
   recordArtifact(ref: ComfySchema.ImageRef, backendId: PoolSchema.BackendId) {
     return this.#inner.recordArtifact(ref, backendId)
   }
+  recordCopy(ref: ComfySchema.ImageRef, version: number, to: PoolSchema.BackendId) {
+    return this.#inner.recordCopy(ref, version, to)
+  }
+  getArtifact(ref: ComfySchema.ImageRef) {
+    return this.#inner.getArtifact(ref)
+  }
   locateArtifact(ref: ComfySchema.ImageRef) {
     return this.#inner.locateArtifact(ref)
   }
@@ -361,85 +367,94 @@ const loading = (image: string) => ({
 const routed = (seen: ReadonlyArray<ComfyRouter.RoutingRequest>, procedure: string) =>
   Array.filter(seen, (request) => request.procedure === procedure)
 
-// Uploads prefer gpu-0, everything else gpu-1, so only the upload's location
-// can bring a run to gpu-0.
+// Uploads prefer gpu-0, everything else gpu-1, so a run goes where its
+// uploads are not.
 const uploadsFirstOnGpu0 = (procedure: string) => (procedure === "UploadImage" ? [gpu0, gpu1] : [gpu1, gpu0])
 
+// What `client` (a backend's own) gives for `ref`: its bytes, or the status it
+// fails with.
+const fileOn = (client: ComfyClient.ComfyClient["Service"], ref: ComfySchema.ImageRef) =>
+  Effect.match(client("GetImage", ref), {
+    onSuccess: (bytes) => Array.fromIterable(bytes),
+    onFailure: (error) => (isRequestError(error) ? `status ${error.status}` : Formatter.format(error))
+  })
+
 layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run needs", (it) => {
-  it.effect("sends a run to the backend holding the files it loads", () =>
+  it.effect("runs a write where the router puts it, copying there the files it loads", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
-      const { directory, pool } = yield* twoBackendPool(
+      const { directory, gpu1Url, pool } = yield* twoBackendPool(
         orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), seen)
       )
+      const gpu1Own = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu1Url })), ComfyClient.ComfyClient)
       const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" })
       const image = uploaded.filename
       // ComfyUI echoes the subfolder as sent, slash and all, where the run
       // names the file `pets/photo.png`.
       const nested = yield* pool("UploadImage", { image: photo, filename: "photo.png", subfolder: "pets/" })
       assert.strictEqual(nested.subfolder, "pets/")
+      const nestedRef = { ...nested, subfolder: "pets" }
 
       const events = yield* Stream.runCollect(pool("Run", { workflow: loading(`pets/${nested.filename}`) }))
-      assert.deepStrictEqual(yield* ownerOf(directory, events), Option.some(gpu0))
+      assert.deepStrictEqual(yield* ownerOf(directory, events), Option.some(gpu1))
+      assert.deepStrictEqual(yield* fileOn(gpu1Own, nestedRef), Array.fromIterable(photo))
+      assert.deepStrictEqual(yield* directory.locateArtifact(nestedRef), [gpu0, gpu1])
+      assert.strictEqual(yield* fileOn(gpu1Own, uploaded), "status 404", "only what a run loads is copied")
 
       const queued = yield* pool("QueuePrompt", { workflow: loading(image) })
       const owner = yield* directory.get(queued.promptId)
-      assert.isTrue(Option.exists(owner, (entry) => entry.backendId === gpu0))
+      assert.isTrue(Option.exists(owner, (entry) => entry.backendId === gpu1))
+      assert.deepStrictEqual(yield* fileOn(gpu1Own, uploaded), Array.fromIterable(photo))
 
-      const templated = yield* Stream.runCollect(
+      const template = (photoName: string) =>
         pool("RunTemplate", {
           source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.upscale }),
-          params: { "Photo.image": image }
+          params: { "Photo.image": photoName }
         })
-      )
-      assert.deepStrictEqual(yield* ownerOf(directory, templated), Option.some(gpu0))
+      assert.deepStrictEqual(yield* ownerOf(directory, yield* Stream.runCollect(template(image))), Option.some(gpu1))
+      // gpu-1 checked the first template against its own file choices; it
+      // finds a file copied since among them.
+      const fresh = yield* pool("UploadImage", { image: photo, filename: "fresh.png" })
+      const templated = yield* Stream.runCollect(template(fresh.filename))
+      assert.deepStrictEqual(yield* ownerOf(directory, templated), Option.some(gpu1))
+      assert.deepStrictEqual(yield* fileOn(gpu1Own, fresh), Array.fromIterable(photo))
 
-      // gpu-1 would refuse the template: only gpu-0 offers the upload as a
-      // choice. The router was asked only where to put the uploads.
       assert.deepStrictEqual(
         Array.map(seen, (request) => request.procedure),
-        ["UploadImage", "UploadImage"]
+        ["UploadImage", "UploadImage", "Run", "QueuePrompt", "RunTemplate", "UploadImage", "RunTemplate"]
       )
     }).pipe(Effect.scoped)
   )
 
-  it.effect("leaves a run to the router when its uploads are on several backends, or storage is shared", () =>
+  it.effect("copies nothing when storage is shared", () =>
     Effect.gen(function* () {
-      const seen: Array<ComfyRouter.RoutingRequest> = []
-      const { directory, pool } = yield* twoBackendPool(
-        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), seen)
-      )
-      const first = yield* pool("UploadImage", { image: photo, filename: "a.png" }).pipe(
-        PoolRouting.withBackend("gpu-0")
-      )
-      const second = yield* pool("UploadImage", { image: photo, filename: "b.png" }).pipe(
-        PoolRouting.withBackend("gpu-1")
-      )
-      const both = { ...loading(first.filename), "5": { class_type: "LoadImage", inputs: { image: second.filename } } }
-      const queued = yield* pool("QueuePrompt", { workflow: both })
-      const owner = yield* directory.get(queued.promptId)
-      assert.isTrue(Option.exists(owner, (entry) => entry.backendId === gpu1))
-      assert.lengthOf(routed(seen, "QueuePrompt"), 1)
-
-      const sharedSeen: Array<ComfyRouter.RoutingRequest> = []
-      const shared = yield* twoBackendPool(
-        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), sharedSeen),
+      const { directory, gpu1Url, pool } = yield* twoBackendPool(
+        orderedRouter((procedure) => uploadsFirstOnGpu0(procedure), []),
         { storage: "shared" }
       )
-      const uploaded = yield* shared.pool("UploadImage", { image: photo, filename: "photo.png" })
-      const sharedQueued = yield* shared.pool("QueuePrompt", { workflow: loading(uploaded.filename) })
-      const sharedOwner = yield* shared.directory.get(sharedQueued.promptId)
-      assert.isTrue(Option.exists(sharedOwner, (entry) => entry.backendId === gpu1))
+      const gpu1Own = Context.get(yield* Layer.build(ComfyClient.layer({ baseUrl: gpu1Url })), ComfyClient.ComfyClient)
+      const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" })
+      const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000031")
+      // Two fakes share no disk, so a file shared storage would hold is not on
+      // gpu-1, and gpu-1, where the write goes, refuses it for that file.
+      const refused = yield* Effect.flip(pool("QueuePrompt", { workflow: loading(uploaded.filename), promptId }))
+      assert.instanceOf(refused, ComfyError.PromptValidationError)
+      assert.deepStrictEqual(
+        Array.map(ComfyError.missingInputFiles(refused), (missing) => missing.file),
+        [uploaded.filename]
+      )
+      assert.strictEqual(yield* fileOn(gpu1Own, uploaded), "status 404")
+      assert.isTrue(Option.isNone(yield* directory.get(promptId)))
     }).pipe(Effect.scoped)
   )
 
-  it.effect("keeps a run off the backend holding its uploads when that backend lacks the tags asked for", () =>
+  it.effect("runs a write on a backend with the tags asked for, copying its uploads there", () =>
     Effect.gen(function* () {
       const a = yield* makeFakeBackend
       const b = yield* makeFakeBackend
       const ctx = yield* Layer.build(
         ComfyPool.layerClient().pipe(
-          Layer.provide(
+          Layer.provideMerge(
             ComfyBackends.layer(
               {
                 "gpu-0": { connection: { baseUrl: a.connection.baseUrl }, tags: ["small"] },
@@ -451,16 +466,20 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         )
       )
       const pool = Context.get(ctx, ComfyPool.PoolClient)
+      const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
       const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png" }).pipe(
         PoolRouting.withBackend("gpu-0")
       )
 
-      const refused = yield* Effect.flip(
-        pool("QueuePrompt", { workflow: loading(uploaded.filename) }).pipe(PoolRouting.withTags(["big"]))
+      const queued = yield* pool("QueuePrompt", { workflow: loading(uploaded.filename) }).pipe(
+        PoolRouting.withTags(["big"])
       )
-      assert.instanceOf(refused, PoolError.NoAvailableBackend)
-      assert.isTrue(PoolError.NoBackendReason.guards.NoMatchingTags(refused.reason))
-      yield* pool("QueuePrompt", { workflow: loading(uploaded.filename) }).pipe(PoolRouting.withTags(["small"]))
+      assert.isTrue(Option.exists(yield* backends.directory.get(queued.promptId), (entry) => entry.backendId === gpu1))
+      const gpu1Own = Context.get(
+        yield* Layer.build(ComfyClient.layer({ baseUrl: b.connection.baseUrl })),
+        ComfyClient.ComfyClient
+      )
+      assert.deepStrictEqual(yield* fileOn(gpu1Own, uploaded), Array.fromIterable(photo))
     }).pipe(Effect.scoped)
   )
 
@@ -478,7 +497,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         filename: "mask.png",
         originalRef: original
       })
-      assert.deepStrictEqual(yield* directory.locateArtifact(mask), Option.some(gpu1))
+      assert.deepStrictEqual(yield* directory.locateArtifact(mask), [gpu1])
       assert.lengthOf(routed(seen, "UploadMask"), 0)
 
       // ComfyUI would store nothing and answer 200 on a backend without the
@@ -495,7 +514,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
-  it.effect("sends a prompt id placed by its uploads back to its backend after that backend stops taking work", () =>
+  it.effect("sends a prompt id back to its backend after that backend stops taking work", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
       const { backends, directory, pool } = yield* twoBackendPool(
@@ -506,18 +525,19 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         workflow: loading(uploaded.filename),
         promptId: ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000011")
       }
-      assert.deepStrictEqual(yield* ownerOf(directory, yield* Stream.runCollect(pool("Run", run))), Option.some(gpu0))
+      assert.deepStrictEqual(yield* ownerOf(directory, yield* Stream.runCollect(pool("Run", run))), Option.some(gpu1))
 
-      // A draining gpu-0 takes no new prompt, but this one is already its own.
-      yield* backends.drain(gpu0)
+      // A draining gpu-1 takes no new prompt, but this one is already its own.
+      yield* backends.drain(gpu1)
       // The run follows the prompt where it is.
       const again = yield* Stream.runCollect(pool("Run", run))
       assert.isTrue(Array.some(again, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
-      assert.isTrue(Option.exists(yield* directory.get(run.promptId), (owner) => owner.backendId === gpu0))
+      assert.isTrue(Option.exists(yield* directory.get(run.promptId), (owner) => owner.backendId === gpu1))
+      assert.lengthOf(routed(seen, "Run"), 1)
     }).pipe(Effect.scoped)
   )
 
-  it.effect("asks the router about the backend holding a re-sent prompt's files when its first backend left", () =>
+  it.effect("asks the router where a re-sent prompt goes when its first backend left", () =>
     Effect.gen(function* () {
       const seen: Array<ComfyRouter.RoutingRequest> = []
       const { directory, pool } = yield* twoBackendPool(
@@ -555,7 +575,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         filename: "mask.png",
         originalRef: original
       })
-      assert.deepStrictEqual(yield* directory.locateArtifact(mask), Option.some(gpu0))
+      assert.deepStrictEqual(yield* directory.locateArtifact(mask), [gpu0])
     }).pipe(Effect.scoped)
   )
 
@@ -617,6 +637,42 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
     }).pipe(Effect.scoped)
   )
 
+  it.effect("keys a template on its model though the first backend asked lacks it", () =>
+    Effect.gen(function* () {
+      const seen: Array<ComfyRouter.RoutingRequest> = []
+      const { pool } = yield* twoBackendPool(
+        orderedRouter((procedure) => (procedure === "DescribeTemplate" ? [gpu0, gpu1] : [gpu1, gpu0]), seen, true),
+        undefined,
+        undefined,
+        // gpu-0 has another checkpoint, so it cannot describe the template.
+        {
+          backend: "gpu0",
+          path: "/object_info/CheckpointLoaderSimple",
+          answer: (request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  CheckpointLoaderSimple: {
+                    input: { required: { ckpt_name: [["other.safetensors"]] } },
+                    output: ["MODEL", "CLIP", "VAE"],
+                    name: "CheckpointLoaderSimple"
+                  }
+                })
+              )
+            )
+        }
+      )
+      yield* Stream.runDrain(
+        pool("RunTemplate", { source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: Samples.txt2img }) })
+      )
+      assert.deepStrictEqual(
+        Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
+        ["model:v1-5-pruned-emaonly.safetensors"]
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("works with a PromptDirectory written as a class", () =>
     Effect.gen(function* () {
       const inner = Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory)
@@ -624,7 +680,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         Layer.succeed(PromptDirectory.PromptDirectory, PromptDirectory.PromptDirectory.of(new ClassDirectory(inner)))
       )
       const uploaded = yield* pool("UploadImage", { image: photo, filename: "photo.png", subfolder: "pets/" })
-      assert.deepStrictEqual(yield* inner.locateArtifact({ ...uploaded, subfolder: "pets" }), Option.some(gpu0))
+      assert.deepStrictEqual(yield* inner.locateArtifact({ ...uploaded, subfolder: "pets" }), [gpu0])
       const promptId = ComfySchema.PromptId.make("4f9a2c1e-0000-4000-8000-000000000012")
       yield* pool("QueuePrompt", { workflow, promptId })
       assert.isTrue(Option.exists(yield* inner.get(promptId), (owner) => owner.backendId === gpu0))
@@ -660,7 +716,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       assert.lengthOf(routed(seen, "DescribeTemplate"), 1)
       assert.deepStrictEqual(
         Array.map(routed(seen, "RunTemplate"), (request) => request.affinityKey),
-        [`CheckpointLoaderSimple:ckpt_name=${sdxl}`]
+        [`model:${sdxl}`]
       )
       // The description is the pool's own call, not the caller's.
       assert.deepStrictEqual(decided, ["RunTemplate"])

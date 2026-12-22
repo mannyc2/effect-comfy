@@ -2,9 +2,11 @@ import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
+  Config,
   ConfigProvider,
   Context,
   Effect,
+  Exit,
   Fiber,
   FileSystem,
   Layer,
@@ -18,10 +20,11 @@ import {
 } from "effect"
 import { CliError } from "effect/cli"
 import { SecureRandom } from "effect/crypto"
-import { FetchHttpClient, HttpClient } from "effect/http"
+import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { TestClock, TestConsole } from "effect/testing"
-import { ComfyConnection } from "effect-comfy"
+import { ComfyClient, ComfyConnection } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
+import { ClusterClient } from "effect-comfy/host"
 import { PoolSchema } from "effect-comfy/pool"
 import { FakeComfy } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
@@ -45,6 +48,7 @@ const configured = Cli.run({
   version: "0.0.0",
   server,
   client: Cli.layerClient,
+  logClient: Cli.layerLogClient,
   connection: Cli.layerConnection
 })
 
@@ -220,6 +224,37 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       const partialReady = yield* http.get(`${httpBase}/readyz`)
       assert.deepStrictEqual(yield* partialReady.json, { status: "ready", ready: 1, total: 2 })
 
+      // `subscribe-logs` sends the admin token, which alone opens ComfyUI's log.
+      yield* b.fake.log("held\n")
+      const readLog = ["subscribe-logs", "--backlog", "--backend", "gpu-1"]
+      const logRefused = yield* Effect.flip(
+        configured(readLog).pipe(withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_TOKEN: "user-tok" }))
+      )
+      assert.instanceOf(logRefused, RpcCli.ProcedureFailed)
+      for (const tokens of [
+        { COMFY_HOST_TOKEN: "user-tok", COMFY_HOST_ADMIN_TOKEN: "admin-tok" },
+        { COMFY_HOST_ADMIN_TOKEN: "admin-tok" }
+      ]) {
+        const logLines = (yield* stdoutLines).length
+        const following = yield* Effect.forkChild(
+          configured(readLog).pipe(withConfig({ COMFY_HOST_URL: rpcUrl, ...tokens }))
+        )
+        while ((yield* stdoutLines).length === logLines) {
+          yield* Effect.yieldNow
+        }
+        assert.include(
+          Option.getOrElse(Array.get(yield* stdoutLines, logLines), () => ""),
+          "held"
+        )
+        yield* Fiber.interrupt(following)
+      }
+
+      // Any other command keeps the admin token to itself, and is refused without the host's.
+      const listFolders = (tokens: Record<string, string>) =>
+        configured(["list-model-folders"]).pipe(withConfig({ COMFY_HOST_URL: rpcUrl, ...tokens }))
+      yield* listFolders({ COMFY_HOST_TOKEN: "user-tok", COMFY_HOST_ADMIN_TOKEN: "admin-tok" })
+      yield* Effect.flip(listFolders({ COMFY_HOST_ADMIN_TOKEN: "admin-tok" }))
+
       // `undrain-backend --yes` restores readiness to 2/2.
       yield* configured(["backends", "undrain-backend", "--backend-id", "gpu-1", "--yes"]).pipe(
         withConfig({ COMFY_HOST_URL: rpcUrl, COMFY_HOST_ADMIN_TOKEN: "admin-tok" })
@@ -294,6 +329,69 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
       assert.isTrue(objLine.length > 2)
 
       yield* Fiber.interrupt(serveFiber)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("serve --config takes the browser settings, and --allowed-origin replaces the file's origins", () =>
+    Effect.gen(function* () {
+      const backend = yield* makeFakeBackend
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const http = yield* HttpClient.HttpClient
+      const configPath = path.join(yield* fs.makeTempDirectoryScoped(), "host.toml")
+      yield* fs.writeFileString(
+        configPath,
+        Array.join(
+          [
+            "cookieAuth = true",
+            'sessionPath = "/session"',
+            'allowedOrigins = ["https://studio.example"]',
+            "healthCheckIntervalSeconds = false",
+            "",
+            "[backends.gpu-0]",
+            `url = "${backend.connection.baseUrl.href}"`
+          ],
+          "\n"
+        )
+      )
+      // Which pages' origins the host lets call /rpc with the session cookie alone.
+      const callableFrom = (args: ReadonlyArray<string>, pages: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const before = (yield* stderrLines).length
+          const serving = yield* Effect.forkScoped(
+            configured(["serve", "--config", configPath, ...args]).pipe(withConfig({ COMFY_HOST_TOKEN: "file-tok" }))
+          )
+          const url = yield* awaitRpcUrl(before)
+          const origin = new URL(String.replace(url, /^ws/, "http")).origin
+          const login = yield* http.execute(
+            HttpClientRequest.post(`${origin}/session`).pipe(
+              HttpClientRequest.setHeader("origin", origin),
+              HttpClientRequest.setHeader("authorization", "Bearer file-tok")
+            )
+          )
+          assert.strictEqual(login.status, 204)
+          const cookie = Cookies.toCookieHeader(login.cookies)
+          const callable = yield* Effect.filter(
+            [origin, ...pages],
+            Effect.fnUntraced(function* (page) {
+              const browser = yield* Layer.build(
+                ClusterClient.layerComfyClient({ url, headers: { cookie, origin: page } })
+              )
+              const answer = yield* Effect.exit(
+                Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+              )
+              return Exit.isSuccess(answer)
+            })
+          )
+          yield* Fiber.interrupt(serving)
+          return Array.map(callable, (page) => (page === origin ? "own" : page))
+        })
+      const pages = ["https://studio.example", "https://other.example"]
+      assert.deepStrictEqual(yield* callableFrom([], pages), ["own", "https://studio.example"])
+      assert.deepStrictEqual(yield* callableFrom(["--allowed-origin", "https://other.example"], pages), [
+        "own",
+        "https://other.example"
+      ])
     }).pipe(Effect.scoped)
   )
 
@@ -488,7 +586,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
   )
 
   it.effect(
-    "skips COMFY_HOST_ADMIN_TOKEN when cluster is disabled, composes backend-less --config with env/CLI + initialProbe, and supports client --affinity",
+    "reads COMFY_HOST_ADMIN_TOKEN when cluster is disabled too, composes backend-less --config with env/CLI + initialProbe, and supports client --affinity",
     () =>
       Effect.gen(function* () {
         const a = yield* makeFakeBackend
@@ -497,13 +595,19 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
         const path = yield* Path.Path
         const dir = yield* fs.makeTempDirectoryScoped()
 
-        // 1) --no-cluster ignores a malformed COMFY_HOST_ADMIN_TOKEN.
+        // 1) A malformed COMFY_HOST_ADMIN_TOKEN fails with --no-cluster too: ignored, ComfyUI's log would be open.
+        const malformed = yield* Effect.flip(
+          configured(["serve", "--backend", `gpu-0=${a.connection.baseUrl.href}`, "--no-cluster"]).pipe(
+            withConfig({ COMFY_HOST_TOKEN: "nocluster-tok", COMFY_HOST_ADMIN_TOKEN: " bad admin token " })
+          )
+        )
+        assert.instanceOf(malformed, Config.ConfigError)
         const beforeNoCluster = (yield* stderrLines).length
         const noClusterFiber = yield* Effect.forkScoped(
           configured(["serve", "--backend", `gpu-0=${a.connection.baseUrl.href}`, "--no-cluster"]).pipe(
             withConfig({
               COMFY_HOST_TOKEN: "nocluster-tok",
-              COMFY_HOST_ADMIN_TOKEN: " bad admin token "
+              COMFY_HOST_ADMIN_TOKEN: "nocluster-admin"
             })
           )
         )
@@ -552,7 +656,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
 
         yield* Fiber.interrupt(envConfigFiber)
 
-        // 4) --config with cluster = false + no [backends] combines with --backend and ignores malformed admin token.
+        // 4) --config with cluster = false + no [backends] combines with --backend.
         const noClusterCfgPath = path.join(dir, "no-cluster.toml")
         yield* fs.writeFileString(
           noClusterCfgPath,
@@ -563,7 +667,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
           configured(["serve", "--config", noClusterCfgPath, "--backend", `gpu-0=${a.connection.baseUrl.href}`]).pipe(
             withConfig({
               COMFY_HOST_TOKEN: "cfg-cli-tok",
-              COMFY_HOST_ADMIN_TOKEN: " also invalid "
+              COMFY_HOST_ADMIN_TOKEN: "cfg-cli-admin"
             })
           )
         )

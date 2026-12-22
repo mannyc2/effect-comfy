@@ -21,7 +21,7 @@
 import { NodeRuntime, NodeServices, NodeSocket } from "@effect/platform-node"
 import { Array, Config, Console, Effect, Formatter, Layer, Option, Record, Schema, Stdio, Stream, String } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfySchema } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
 import { NodeSpec, Template } from "effect-comfy/workflow"
 
 // What `RunTemplate` and `DescribeTemplate` take: a workflow saved in
@@ -42,6 +42,9 @@ const describeSpec = NodeSpec.InputSpec.match({
   String: () => "text",
   Boolean: () => "true or false",
   Combo: ({ options }) => `one of ${options.length} choices`,
+  DynamicCombo: ({ options }) => `one of ${options.length} options, each with inputs of its own`,
+  DynamicGroup: ({ max, min }) => `from ${min} to ${max} rows of inputs`,
+  Autogrow: ({ min }) => `a growing list of inputs, at least ${min}`,
   Dynamic: ({ type }) => `a group of ${type} inputs`,
   Opaque: ({ type }) => `a ${type}`
 })
@@ -154,7 +157,8 @@ export const program = Effect.gen(function* () {
       Effect.forEach(error.problems, (problem) => Console.error(`- ${Template.describeProblem(problem)}`), {
         discard: true
       }),
-    PromptValidationError: (error) => Console.error(`ComfyUI rejected the workflow:`, error.nodeErrors),
+    PromptValidationError: (error) =>
+      Console.error(`ComfyUI rejected the workflow: ${ComfyError.formatValidationError(error)}`),
     RunFailed: (error) => Console.error(`Node ${error.nodeId ?? "?"} failed: ${error.message}`)
   })
 )

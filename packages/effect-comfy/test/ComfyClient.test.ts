@@ -136,6 +136,40 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("gives no one a socket that closed, while the onDisconnect hook runs", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const made = yield* Deferred.make<ComfyConnection.ComfyConnection["Service"]>()
+      const found = yield* Queue.unbounded<boolean>()
+      const context = yield* Layer.build(
+        ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") }).pipe(
+          Layer.provide(
+            Layer.succeed(ComfyConnection.ConnectionHooks, {
+              onConnect: Effect.void,
+              onDisconnect: Deferred.await(made).pipe(
+                Effect.flatMap((connection) => Effect.scoped(connection.events)),
+                Effect.timeoutOption("1 second"),
+                Effect.option,
+                Effect.flatMap((events) => Queue.offer(found, Option.isSome(Option.flatten(events)))),
+                Effect.asVoid
+              )
+            })
+          )
+        )
+      )
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      yield* Deferred.succeed(made, connection)
+      yield* connection.events
+      yield* TestClock.adjust("1 second")
+      const states = yield* Stream.toQueue(connection.state, { capacity: "unbounded" })
+      yield* Queue.take(states)
+      yield* (yield* FakeComfy.Fake).dropSockets
+      assert.deepStrictEqual(yield* Queue.take(states), ComfyConnection.ConnectionState.cases.Reconnecting.make({}))
+      yield* TestClock.adjust("1 second")
+      assert.isFalse(yield* Queue.take(found))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("reports its state, and runs its hooks, as the socket connects, drops, comes back and closes", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
@@ -426,6 +460,23 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("refuses a probeAfter that is neither a finite duration longer than zero nor false", () =>
+    Effect.gen(function* () {
+      const expected = "a finite duration longer than zero, or false"
+      assert.deepStrictEqual(yield* defectOf({ probeAfter: 0 }), invalidOption("probeAfter", "0", expected))
+      assert.deepStrictEqual(
+        yield* defectOf({ probeAfter: "-1 second" }),
+        invalidOption("probeAfter", '"-1 second"', expected)
+      )
+      assert.deepStrictEqual(
+        yield* defectOf({ probeAfter: Duration.infinity }),
+        invalidOption("probeAfter", Formatter.format(Duration.infinity), expected)
+      )
+      assert.isUndefined(yield* defectOf({ probeAfter: false }))
+      assert.isUndefined(yield* defectOf({ probeAfter: "1 second" }))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("waits as long as the connect timeout for a socket to open", () =>
     Effect.gen(function* () {
       const server = yield* socketServer(() => unopenedSocket, {
@@ -543,6 +594,368 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
   )
 })
 
+// What ComfyUI does with a probe, `GET /prompt`: answers with its "queue";
+// "refused" fails as a refused connection does; "silent" never answers; a
+// `status` or a `body` is answered instead of the queue; `queueAfter` answers
+// with the queue once the effect is done.
+type ProbeAnswer =
+  | "queue"
+  | "refused"
+  | "silent"
+  | { readonly status: number; readonly cutShort?: boolean }
+  | { readonly body: string }
+  | { readonly queueAfter: Effect.Effect<unknown> }
+
+// A body whose connection is reset before its end.
+const brokenBody = () => new ReadableStream({ pull: (controller) => controller.error("ECONNRESET") })
+
+const respond = (request: HttpClientRequest.HttpClientRequest, response: Response) =>
+  Effect.succeed(HttpClientResponse.fromWeb(request, response))
+
+// ComfyUI in process, as a connection's socket and probes see it, so the test
+// clock moves through every probe. Each socket is greeted with the queue's
+// length and told of every change, until `cutOff`: the sockets open then hear
+// nothing more, and nothing reports them closed, as when a NAT forgets them.
+// `POST /prompt` queues a prompt; `GET /prompt` answers as `answerProbes`
+// says.
+const scriptedComfy = (options: Partial<ComfyConnection.Options>) =>
+  Effect.gen(function* () {
+    const queue = MutableRef.make(0)
+    const answer = MutableRef.make<ProbeAnswer>("queue")
+    const probes = MutableRef.make(0)
+    const opened = MutableRef.make(0)
+    const hearing = MutableRef.make<ReadonlyArray<(frame: string) => void>>([])
+    const status = () =>
+      `{"type":"status","data":{"status":{"exec_info":{"queue_remaining":${MutableRef.get(queue)}}}}}`
+    const tellAll = (frame: string) => {
+      for (const say of MutableRef.get(hearing)) {
+        say(frame)
+      }
+    }
+    const socket = (): Socket.WebSocketLike => {
+      const listeners = new Map<string, (event: Socket.WebSocketEvent) => void>()
+      const say = (data: string) => listeners.get("message")?.({ data })
+      return {
+        readyState: 1,
+        addEventListener: (type, listener) => {
+          listeners.set(type, listener)
+        },
+        removeEventListener: (type) => {
+          listeners.delete(type)
+        },
+        close: () => MutableRef.update(hearing, (all) => Array.filter(all, (other) => other !== say)),
+        // The connection's first message; ComfyUI greets a socket with its queue.
+        send: () => {
+          MutableRef.update(hearing, (all) => [...all, say])
+          say(status())
+        }
+      }
+    }
+    const queueInfo = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.suspend(() => respond(request, new Response(`{"exec_info":{"queue_remaining":${MutableRef.get(queue)}}}`)))
+    const http = HttpClient.make((request, url) =>
+      Effect.suspend(() => {
+        if (url.pathname !== "/prompt") {
+          return Effect.die(`this ComfyUI has no ${url.pathname}`)
+        }
+        if (request.method === "POST") {
+          MutableRef.update(queue, (length) => length + 1)
+          tellAll(status())
+          return respond(request, new Response('{"prompt_id":"p","number":1,"node_errors":{}}'))
+        }
+        MutableRef.increment(probes)
+        const route = MutableRef.get(answer)
+        if (route === "queue") {
+          return queueInfo(request)
+        }
+        if (route === "refused") {
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ request, description: "connect ECONNREFUSED" })
+            })
+          )
+        }
+        if (route === "silent") {
+          return Effect.never
+        }
+        if ("status" in route) {
+          const body = route.cutShort === true ? brokenBody() : "proxy error"
+          return respond(request, new Response(body, { status: route.status }))
+        }
+        if ("body" in route) {
+          return respond(request, new Response(route.body))
+        }
+        return Effect.andThen(route.queueAfter, queueInfo(request))
+      })
+    )
+    const services = yield* Layer.build(
+      ComfyConnection.layer({ baseUrl: new URL("http://comfy.test"), ...options }).pipe(
+        Layer.provide([
+          Layer.succeed(HttpClient.HttpClient, http),
+          Layer.succeed(Socket.WebSocketConstructor, () => {
+            MutableRef.increment(opened)
+            return socket()
+          })
+        ])
+      )
+    )
+    const connection = Context.get(services, ComfyConnection.ComfyConnection)
+    return {
+      connection,
+      // Subscribes, and reads the greeting: `Connected`, then the queue.
+      greeted: Effect.tap(connection.events, (events) => PubSub.takeBetween(events, 2, 2)),
+      // Another client changes the queue, and ComfyUI tells every socket.
+      setQueue: (length: number) =>
+        Effect.sync(() => {
+          MutableRef.set(queue, length)
+          tellAll(status())
+        }),
+      // The queue changes, and ComfyUI has yet to tell the sockets.
+      setQueueUntold: (length: number) => Effect.sync(() => MutableRef.set(queue, length)),
+      tell: Effect.sync(() => tellAll(status())),
+      // A custom node's message, which the connection does not read.
+      chatter: Effect.sync(() => tellAll('{"type":"crystools.monitor","data":{}}')),
+      cutOff: Effect.sync(() => MutableRef.set(hearing, [])),
+      answerProbes: (next: ProbeAnswer) => Effect.sync(() => MutableRef.set(answer, next)),
+      probes: Effect.sync(() => MutableRef.get(probes)),
+      opened: Effect.sync(() => MutableRef.get(opened))
+    }
+  })
+
+// Waits until the connection is set to probe again in `seconds`, on the test
+// clock: once it has read a probe's answer, it sleeps until the next probe.
+// The answer comes over the network, or, from a web `Response`, through a
+// promise, and the test clock waits for neither. Any fiber sleeping as long
+// passes for the connection.
+const probesAgainIn = (seconds: number) =>
+  TestClock.testClockWith((clock) => {
+    const at = clock.stateUnsafe().timestamp + seconds * 1000
+    return Effect.suspend(() =>
+      Effect.fromOption(Array.findFirst(clock.stateUnsafe().sleeps, ([wakesAt]) => wakesAt === at))
+    ).pipe(Effect.retry({ times: 400, schedule: Schedule.spaced("5 millis") }), TestClock.withLive)
+  })
+
+layer(Layer.empty)("ComfyConnection probes", (it) => {
+  it.effect("probes a socket silent for probeAfter, again every probeAfter, and keeps it while the queue agrees", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      yield* comfy.greeted
+      yield* TestClock.adjust("29 seconds")
+      assert.strictEqual(yield* comfy.probes, 0)
+      yield* TestClock.adjust("1 second")
+      assert.strictEqual(yield* comfy.probes, 1)
+      yield* probesAgainIn(30)
+      yield* TestClock.adjust("30 seconds")
+      assert.strictEqual(yield* comfy.probes, 2)
+      yield* probesAgainIn(30)
+      // A prompt queued through the connection, then done, the socket hearing
+      // of both: it missed nothing, and the next probe is 30 seconds after it
+      // last spoke.
+      yield* comfy.connection.http.post("/prompt")
+      yield* TestClock.adjust("10 seconds")
+      yield* comfy.setQueue(0)
+      yield* TestClock.adjust("29 seconds")
+      assert.strictEqual(yield* comfy.probes, 2)
+      yield* TestClock.adjust("1 second")
+      assert.strictEqual(yield* comfy.probes, 3)
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.opened, 1)
+      assert.strictEqual(yield* comfy.connection.connects, 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("does not probe a socket that speaks, though it says only what the connection does not read", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      yield* comfy.greeted
+      for (const _ of [1, 2, 3, 4]) {
+        yield* TestClock.adjust("20 seconds")
+        yield* comfy.chatter
+      }
+      assert.strictEqual(yield* comfy.probes, 0)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("opens a new socket when two probes in a row find that the socket missed a change of the queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      const states = yield* Stream.toQueue(comfy.connection.state, { capacity: "unbounded" })
+      const { cases } = ComfyConnection.ConnectionState
+      assert.deepStrictEqual(yield* Queue.take(states), cases.Idle.make({}))
+      const events = yield* comfy.greeted
+      yield* comfy.cutOff
+      // Another client queues a prompt, and the socket does not hear of it.
+      yield* comfy.setQueue(1)
+      yield* TestClock.adjust("30 seconds")
+      assert.strictEqual(yield* comfy.probes, 1)
+      // One probe is not enough: the status message may be on its way.
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.opened, 1)
+      yield* TestClock.adjust("30 seconds")
+      assert.strictEqual(yield* comfy.probes, 2)
+      assert.deepStrictEqual(yield* PubSub.takeBetween(events, 2, 2), [
+        ComfyEvents.ServerEvent.cases.Connected.make({}),
+        ComfyEvents.ServerEvent.cases.Status.make({ queueRemaining: 1 })
+      ])
+      assert.strictEqual(yield* comfy.opened, 2)
+      assert.strictEqual(yield* comfy.connection.connects, 2)
+      assert.deepStrictEqual(yield* Queue.takeN(states, 4), [
+        cases.Connecting.make({}),
+        cases.Connected.make({}),
+        cases.Reconnecting.make({}),
+        cases.Connected.make({})
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a socket whose status message comes after a probe found it behind", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      yield* comfy.greeted
+      yield* comfy.setQueueUntold(1)
+      yield* TestClock.adjust("30 seconds")
+      yield* probesAgainIn(30)
+      yield* comfy.tell
+      yield* TestClock.adjust("30 seconds")
+      yield* probesAgainIn(30)
+      yield* TestClock.adjust("30 seconds")
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.probes, 3)
+      assert.strictEqual(yield* comfy.opened, 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("counts two probes that find the socket behind as in a row only when it said nothing between them", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      const events = yield* comfy.greeted
+      yield* comfy.setQueueUntold(1)
+      yield* TestClock.adjust("30 seconds")
+      yield* probesAgainIn(30)
+      yield* TestClock.adjust("10 seconds")
+      yield* comfy.chatter
+      yield* TestClock.adjust("30 seconds")
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.probes, 2)
+      assert.strictEqual(yield* comfy.opened, 1)
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.strictEqual(yield* comfy.probes, 3)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("opens a new socket when it missed a prompt queued through the connection, though the queue is back", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      const events = yield* comfy.greeted
+      yield* TestClock.adjust("10 seconds")
+      yield* comfy.cutOff
+      // The prompt runs and ends while the socket hears nothing, so the
+      // queue's length at each probe is the one the socket knows.
+      yield* comfy.connection.http.post("/prompt")
+      yield* comfy.setQueue(0)
+      yield* TestClock.adjust("20 seconds")
+      assert.strictEqual(yield* comfy.probes, 1)
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.opened, 1)
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.strictEqual(yield* comfy.opened, 2)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("opens a new socket at once when ComfyUI does not answer a probe, or answers that it cannot yet", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({ connectTimeout: "5 seconds" })
+      const events = yield* comfy.greeted
+      const reconnected = Effect.map(PubSub.takeBetween(events, 2, 2), (greeting) => greeting[0])
+      yield* comfy.answerProbes("refused")
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      yield* comfy.answerProbes({ status: 502 })
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      yield* comfy.answerProbes({ status: 502, cutShort: true })
+      yield* TestClock.adjust("30 seconds")
+      assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      // A probe left without an answer gets `connectTimeout`.
+      yield* comfy.answerProbes("silent")
+      yield* TestClock.adjust("30 seconds")
+      assert.strictEqual(yield* comfy.probes, 4)
+      yield* TestClock.adjust("4 seconds")
+      assert.strictEqual(yield* comfy.opened, 4)
+      yield* TestClock.adjust("1 second")
+      assert.deepStrictEqual(yield* reconnected, ComfyEvents.ServerEvent.cases.Connected.make({}))
+      assert.strictEqual(yield* comfy.opened, 5)
+      assert.strictEqual(yield* comfy.connection.connects, 5)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps the socket when ComfyUI's answer says nothing of the queue", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      yield* comfy.greeted
+      yield* comfy.cutOff
+      yield* comfy.setQueue(1)
+      // A server without `GET /prompt`, one that refuses the request, and one
+      // that answers with a page.
+      for (const answer of [{ status: 404 }, { status: 401 }, { body: "<html></html>" }]) {
+        yield* comfy.answerProbes(answer)
+        yield* TestClock.adjust("30 seconds")
+        yield* probesAgainIn(30)
+      }
+      assert.strictEqual(yield* comfy.probes, 3)
+      assert.strictEqual(yield* comfy.opened, 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a socket that speaks while a probe runs, whatever the probe finds", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({})
+      yield* comfy.greeted
+      // ComfyUI does not answer the probe, and the socket speaks meanwhile.
+      yield* comfy.answerProbes("silent")
+      yield* TestClock.adjust("30 seconds")
+      yield* comfy.chatter
+      yield* TestClock.adjust("10 seconds")
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.opened, 1)
+      // The queue moves without the socket hearing, and a status message
+      // that reports it comes while the probe runs, which finds the queue
+      // moved again.
+      const answered = yield* Deferred.make<void>()
+      yield* comfy.answerProbes({ queueAfter: Deferred.await(answered) })
+      yield* comfy.setQueueUntold(2)
+      yield* TestClock.adjust("30 seconds")
+      yield* comfy.setQueueUntold(3)
+      yield* comfy.tell
+      yield* comfy.setQueueUntold(4)
+      yield* Deferred.succeed(answered, undefined)
+      yield* probesAgainIn(30)
+      // That probe did not count: this one, which finds the socket behind,
+      // would be the second in a row.
+      yield* comfy.answerProbes("queue")
+      yield* comfy.cutOff
+      yield* TestClock.adjust("30 seconds")
+      yield* probesAgainIn(30)
+      assert.strictEqual(yield* comfy.probes, 3)
+      assert.strictEqual(yield* comfy.opened, 1)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("never probes with probeAfter false", () =>
+    Effect.gen(function* () {
+      const comfy = yield* scriptedComfy({ probeAfter: false })
+      yield* comfy.greeted
+      yield* comfy.cutOff
+      yield* comfy.setQueue(1)
+      yield* TestClock.adjust("10 minutes")
+      assert.strictEqual(yield* comfy.probes, 0)
+      assert.strictEqual(yield* comfy.opened, 1)
+    }).pipe(Effect.scoped)
+  )
+})
+
 // What the network between a client and the fake does with one request:
 // "passes" it to the fake; "refused" fails it as a refused connection does,
 // before it reaches the fake; "silent" never answers it; "lost" passes it,
@@ -618,7 +1031,9 @@ const diesOn = (path: string, http: HttpClient.HttpClient): HttpClient.HttpClien
 // A client of the fake over a network the test cuts and restores, with its
 // connection. The path of every request the network keeps from the fake or
 // its answer is kept; while the sockets are cut, every WebSocket is refused.
-// The socket tries again every second.
+// The socket tries again every second. It does not probe a silent socket, so
+// the requests kept are the checks of streams following prompts; probes have
+// tests of their own.
 const cuttable = Effect.gen(function* () {
   const network = MutableRef.make(up)
   const failed = MutableRef.make<ReadonlyArray<string>>([])
@@ -628,7 +1043,7 @@ const cuttable = Effect.gen(function* () {
   const gated = gate(http, () => MutableRef.get(network).http, failed)
   const context = yield* Layer.build(
     Layer.fresh(ComfyClient.layerFromConnection).pipe(
-      Layer.provideMerge(ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second") })),
+      Layer.provideMerge(ComfyConnection.layer({ baseUrl, reconnect: Schedule.spaced("1 second"), probeAfter: false })),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, gated)),
       Layer.provide(
         Layer.succeed(Socket.WebSocketConstructor, (url, options) =>
@@ -851,7 +1266,16 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       const error = yield* comfy("QueuePrompt", { workflow: workflow("BadNode") }).pipe(Effect.flip)
       const failed = expectError(ComfyError.PromptValidationError, error)
       assert.strictEqual(failed.errorType, "prompt_outputs_failed_validation")
-      assert.deepStrictEqual(Record.keys(failed.nodeErrors), ["9"])
+      // The fake leaves out the issue's `extra_info`, which is read as `{}`.
+      assert.deepStrictEqual(failed.nodeErrors, {
+        "9": {
+          classType: "BadNode",
+          dependentOutputs: ["9"],
+          errors: [
+            { type: "required_input_missing", message: "Required input is missing", details: "images", extraInfo: {} }
+          ]
+        }
+      })
     }).pipe(Effect.scoped)
   )
 
@@ -926,8 +1350,11 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       assert.strictEqual(failed.nodeType, "KSampler")
       assert.strictEqual(failed.exceptionType, "torch.OutOfMemoryError")
       assert.strictEqual(failed.message, "CUDA out of memory")
+      assert.isTrue(ComfyError.isOutOfMemory(failed))
       const [entry] = yield* comfy("GetHistory", { promptId: failed.promptId })
-      assert.strictEqual(expectError(ComfySchema.HistoryEntry.cases.Failed, entry).message, "CUDA out of memory")
+      const recorded = expectError(ComfySchema.HistoryEntry.cases.Failed, entry)
+      assert.strictEqual(recorded.message, "CUDA out of memory")
+      assert.isTrue(ComfyError.isOutOfMemory(recorded))
     }).pipe(Effect.scoped)
   )
 
@@ -1084,6 +1511,48 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       assert.lengthOf(yield* posted("/prompt"), 3)
     }).pipe(Effect.scoped)
   )
+})
+
+// The platform's WebSockets, which `cutOff` cuts off: the sockets open then
+// hear nothing more, and nothing reports them closed, as when a NAT forgets
+// them. Sockets opened after work.
+const cuttableSockets = Effect.gen(function* () {
+  const webSocket = yield* Socket.WebSocketConstructor
+  const deaf = MutableRef.make<ReadonlyArray<MutableRef.MutableRef<boolean>>>([])
+  const constructor: Socket.WebSocketConstructor["Service"] = (url, options) => {
+    const socket = webSocket(url, options)
+    const cut = MutableRef.make(false)
+    MutableRef.update(deaf, (all) => [...all, cut])
+    const heard = new Map<(event: Socket.WebSocketEvent) => void, (event: Socket.WebSocketEvent) => void>()
+    return {
+      get readyState() {
+        return socket.readyState
+      },
+      addEventListener: (type, listener, listenerOptions) => {
+        const filtered =
+          type === "message"
+            ? (event: Socket.WebSocketEvent) => {
+                if (!MutableRef.get(cut)) {
+                  listener(event)
+                }
+              }
+            : listener
+        heard.set(listener, filtered)
+        socket.addEventListener(type, filtered, listenerOptions)
+      },
+      removeEventListener: (type, listener) => socket.removeEventListener(type, heard.get(listener) ?? listener),
+      close: (code, reason) => socket.close(code, reason),
+      send: (data) => socket.send(data)
+    }
+  }
+  return {
+    constructor,
+    cutOff: Effect.sync(() => {
+      for (const cut of MutableRef.get(deaf)) {
+        MutableRef.set(cut, true)
+      }
+    })
+  }
 })
 
 // The client in `Env` watches the prompts from its own connection, which the
@@ -1356,6 +1825,38 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
         Array.map((yield* comfy("GetQueue", undefined)).pending, (entry) => entry.promptId),
         [promptId]
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ends a run whose socket a NAT forgot, once probes find the socket behind and it opens a new one", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const fake = yield* FakeComfy.Fake
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const sockets = yield* cuttableSockets
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provideMerge(ComfyConnection.layer({ baseUrl, probeAfter: "2 seconds" })),
+          Layer.provide(Layer.succeed(Socket.WebSocketConstructor, sockets.constructor))
+        )
+      )
+      const probing = Context.get(context, ComfyClient.ComfyClient)
+      const connection = Context.get(context, ComfyConnection.ComfyConnection)
+      const seen = yield* connection.events
+      const promptId = yield* ComfySchema.randomPromptId
+      const run = yield* inBackground(probing("Run", { workflow: workflow("Waits"), promptId }))
+      assert.deepStrictEqual(tags([yield* Queue.take(run)]), ["Queued"])
+      yield* waitFor(seen, (event) => ComfyEvents.ServerEvent.guards.Status(event) && event.queueRemaining === 1)
+      // The prompt runs and ends while the socket hears nothing: the socket
+      // still says one prompt is queued.
+      yield* sockets.cutOff
+      yield* fake.release
+      yield* Stream.runDrain(comfy("WatchPrompt", { promptId }))
+      yield* TestClock.adjust("2 seconds")
+      yield* probesAgainIn(2)
+      yield* TestClock.adjust("2 seconds")
+      assert.deepStrictEqual(tags(yield* Queue.collect(run)), ["Succeeded"])
+      assert.strictEqual(yield* connection.connects, 2)
     }).pipe(Effect.scoped)
   )
 })
@@ -1770,17 +2271,22 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection
       const http = yield* HttpClient.HttpClient
+      const traceback = ['  File "/srv/comfyui/nodes.py", line 42, in validate\n']
+      // As ComfyUI sends it, with a traceback where ComfyUI puts one, and one
+      // a custom node might put under a key of its own.
       const tracedErrors = {
         "4": {
           errors: [
             {
-              type: "custom_validation_failed",
-              message: "Custom validation failed",
+              type: "exception_during_inner_validation",
+              message: "Exception when validating inner node",
               details: "ckpt_name: invalid",
               extra_info: {
                 input_name: "ckpt_name",
                 exception_type: "ValueError",
-                traceback: ['  File "/srv/comfyui/nodes.py", line 42, in validate\n']
+                traceback,
+                linked_node: ["2", 0],
+                cause: { kind: "lookup", traceback }
               }
             }
           ],
@@ -1788,21 +2294,43 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
           class_type: "CheckpointLoaderSimple"
         }
       }
-      const strippedErrors = {
+      const tracedReport: ComfySchema.NodeErrors = {
         "4": {
+          classType: "CheckpointLoaderSimple",
+          dependentOutputs: ["9"],
           errors: [
             {
-              type: "custom_validation_failed",
-              message: "Custom validation failed",
+              type: "exception_during_inner_validation",
+              message: "Exception when validating inner node",
               details: "ckpt_name: invalid",
-              extra_info: {
-                input_name: "ckpt_name",
-                exception_type: "ValueError"
+              extraInfo: {
+                inputName: "ckpt_name",
+                exceptionType: "ValueError",
+                traceback,
+                linked_node: ["2", 0],
+                cause: { kind: "lookup", traceback }
               }
             }
-          ],
-          dependent_outputs: ["9"],
-          class_type: "CheckpointLoaderSimple"
+          ]
+        }
+      }
+      const strippedReport: ComfySchema.NodeErrors = {
+        "4": {
+          classType: "CheckpointLoaderSimple",
+          dependentOutputs: ["9"],
+          errors: [
+            {
+              type: "exception_during_inner_validation",
+              message: "Exception when validating inner node",
+              details: "ckpt_name: invalid",
+              extraInfo: {
+                inputName: "ckpt_name",
+                exceptionType: "ValueError",
+                linked_node: ["2", 0],
+                cause: { kind: "lookup" }
+              }
+            }
+          ]
         }
       }
       const Accepted = Schema.Struct({ prompt_id: Schema.String, number: Schema.Finite })
@@ -1821,7 +2349,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
                     type: "prompt_outputs_failed_validation",
                     message: "Prompt outputs failed validation",
                     details: null,
-                    extra_info: {}
+                    extra_info: { exception_type: "ValueError", traceback }
                   },
                   node_errors: tracedErrors
                 },
@@ -1853,30 +2381,32 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
         yield* Effect.flip(direct("QueuePrompt", { workflow: workflow("TracedReject") }))
       )
       assert.isUndefined(localRejected.details)
-      assert.deepStrictEqual(localRejected.nodeErrors, tracedErrors)
+      assert.deepStrictEqual(localRejected.extraInfo, { exceptionType: "ValueError", traceback })
+      assert.deepStrictEqual(localRejected.nodeErrors, tracedReport)
       const hostedRejected = expectError(
         ComfyError.PromptValidationError,
         yield* Effect.flip(hosted("QueuePrompt", { workflow: workflow("TracedReject") }))
       )
       assert.isUndefined(hostedRejected.details)
-      assert.deepStrictEqual(hostedRejected.nodeErrors, strippedErrors)
+      assert.deepStrictEqual(hostedRejected.extraInfo, { exceptionType: "ValueError" })
+      assert.deepStrictEqual(hostedRejected.nodeErrors, strippedReport)
 
       // 200 partial-output Queued from QueuePrompt.
       const localQueued = yield* direct("QueuePrompt", { workflow: workflow("Waits") })
-      assert.deepStrictEqual(localQueued.nodeErrors, tracedErrors)
+      assert.deepStrictEqual(localQueued.nodeErrors, tracedReport)
       const hostedQueued = yield* hosted("QueuePrompt", { workflow: workflow("Waits") })
-      assert.deepStrictEqual(hostedQueued.nodeErrors, strippedErrors)
+      assert.deepStrictEqual(hostedQueued.nodeErrors, strippedReport)
 
       // 200 partial-output RunEvent.Queued from Run.
       const [localFirst] = yield* Stream.runCollect(Stream.take(direct("Run", { workflow: workflow("KSampler") }), 1))
       assert.deepStrictEqual(
         ComfySchema.RunEvent.guards.Queued(localFirst) ? localFirst.nodeErrors : undefined,
-        tracedErrors
+        tracedReport
       )
       const [hostedFirst] = yield* Stream.runCollect(Stream.take(hosted("Run", { workflow: workflow("KSampler") }), 1))
       assert.deepStrictEqual(
         ComfySchema.RunEvent.guards.Queued(hostedFirst) ? hostedFirst.nodeErrors : undefined,
-        strippedErrors
+        strippedReport
       )
     }).pipe(Effect.scoped)
   )
@@ -2305,6 +2835,8 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       }
       yield* comfy("DescribeTemplate", { source: inline(elsewhere) })
       assert.strictEqual(MutableRef.get(asked), 2)
+      // On the server too, so ComfyUI finds the file the run loads.
+      yield* comfy("UploadImage", { image: new Uint8Array([1, 2, 3]), filename: "bird.png" })
       MutableRef.set(images, ["cat.png", "dog.png", "bird.png"])
       const events = yield* Stream.runCollect(
         comfy("RunTemplate", { source: inline(upscale), params: { "Photo.image": "bird.png" } })

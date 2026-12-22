@@ -64,4 +64,26 @@ describe("NodeOutput", () => {
       image
     ])
   })
+
+  it("keeps the files of one node and of one folder", () => {
+    const preview = { filename: "p.png", subfolder: "", type: "temp" } as const
+    const outputs: ComfySchema.Outputs = { "9": output, "12": { images: [preview], audio: [image] } }
+    assert.deepStrictEqual(ComfySchema.imagesOf(outputs, { nodeId: "12" }), [preview])
+    assert.deepStrictEqual(ComfySchema.imagesOf(outputs, { type: "output" }), [image])
+    assert.deepStrictEqual(ComfySchema.filesOf(outputs, { nodeId: "12", type: "output" }), [image])
+    assert.deepStrictEqual(ComfySchema.filesOf(outputs, { nodeId: "4" }), [])
+    // A node id is read as data, not as one of an object's own keys.
+    assert.deepStrictEqual(ComfySchema.filesOf(outputs, { nodeId: "toString" }), [])
+  })
+})
+
+describe("filePath", () => {
+  it("names a file in its folder, as an input that loads it takes it", () => {
+    assert.strictEqual(ComfySchema.filePath({ filename: "a.png", subfolder: "", type: "input" }), "a.png")
+    assert.strictEqual(
+      ComfySchema.filePath({ filename: "b.mp4", subfolder: "clips/2", type: "output" }),
+      "clips/2/b.mp4 [output]"
+    )
+    assert.strictEqual(ComfySchema.filePath({ filename: "p.png", subfolder: "", type: "temp" }), "p.png [temp]")
+  })
 })

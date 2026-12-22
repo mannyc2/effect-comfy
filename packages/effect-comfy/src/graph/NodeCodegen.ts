@@ -23,14 +23,59 @@
  * holds its escape, a doc comment the escape's text, and a name that holds
  * one is quoted or made an identifier without it.
  *
- * Everything here is pure: `generate` builds its `Codegen.Module` and
- * prints it in one call.
+ * A project that uses a few dozen classes writes only those: `selectClasses`
+ * picks them from a node list, and `fetchClasses` asks a server for each,
+ * one at a time, rather than for the whole node list, which is several
+ * megabytes on a server with many custom nodes.
+ *
+ * `generate` is pure: it builds its `Codegen.Module` and prints it in one
+ * call. `sync` and `check` are the steps `comfy codegen` takes with the file,
+ * over Effect's `FileSystem`, so a build script can take them too.
  *
  * @since 0.0.0
  */
-import { Array, Codegen, Option, Order, pipe, Predicate, Record, Result, Schema, String, Tuple } from "effect"
-import { escapeInvisible, hasInvisible, invisible } from "../internal/invisible.ts"
-import { type Choice, InputSpec, type InputSlot, type NodeSpec } from "../workflow/NodeSpec.ts"
+import {
+  Array,
+  Codegen,
+  Effect,
+  FileSystem,
+  Option,
+  Order,
+  type PlatformError,
+  Predicate,
+  Random,
+  Record,
+  Result,
+  Schema,
+  String,
+  Tuple
+} from "effect"
+import * as Closest from "../internal/closest.ts"
+import { hashOf } from "./internal/fingerprint.ts"
+import {
+  commentText,
+  declareClasses,
+  exportsRealName,
+  fieldSlots,
+  isFileList,
+  literal,
+  metadataName,
+  nodeSlots,
+  outputNames,
+  ownRequirement,
+  propertyKey,
+  sentDefault,
+  templateSlot,
+  valueLiteral
+} from "./internal/nodeModule.ts"
+import {
+  AutogrowNames,
+  fromDefinition,
+  InputSpec,
+  type InputSlot,
+  type NodeSpec,
+  type ObjectInfo
+} from "../workflow/NodeSpec.ts"
 
 // -----------------------------------------------------------------------------
 // Writing
@@ -58,36 +103,7 @@ export interface Generated {
   readonly hashes: Readonly<Record<string, string>>
 }
 
-const metadataName = "generatedFrom"
-
-// Whether the module declares a class under its own name: an identifier that
-// Codegen does not reserve (`delete` is a keyword) and that is not the
-// metadata's. Codegen answers, in a module of its own, so the grammar and the
-// reserved words stay Effect's. A name with an invisible character in it (a
-// joiner, a Hangul filler, a variation selector) is an identifier to
-// JavaScript, but is not written bare here.
-const keepsName = (name: string): boolean =>
-  !hasInvisible(name) && new Codegen.Module([metadataName]).declare(name).name === name
-
-// The name Module.declare is asked for: it keeps an invisible character that
-// may stand in an identifier, so each becomes `_`, as other characters do.
-const declaredName = (name: string): string => String.replaceAll(name, invisible, "_")
-
-// A module can export any string name except one with a lone surrogate, which
-// Python's strings allow and JavaScript's export names do not.
-const isExportName = (name: string): boolean => String.isWellFormed(name)
-
 const { code, docComment, indent, join } = Codegen
-
-// Codegen.literal writes a string as JSON does, with invisible characters raw.
-// Their escapes keep its value, and keep it JSON, which `recordedHashes` reads
-// a quoted key as: a tag character is two `\u` escapes, not one `\u{...}`,
-// which JSON does not read.
-const literal = (value: string | number | boolean): string => escapeInvisible(Codegen.literal(value))
-
-// Codegen.propertyKey writes a name with an invisible character in it bare when
-// it is an identifier, and raw between quotes when it is not.
-const propertyKey = (name: string): string => (hasInvisible(name) ? literal(name) : Codegen.propertyKey(name))
 
 type Fragment = Codegen.Fragment
 
@@ -107,60 +123,10 @@ const block = (items: ReadonlyArray<Fragment | undefined>): Fragment => lines("{
 
 const property = (name: string, value: Fragment): Fragment => code`${propertyKey(name)}: ${value}`
 
-// The whitespace that lint's core no-irregular-whitespace reports in a comment,
-// other than the invisible characters: the line and paragraph separators, and
-// spaces other than U+0020.
-const lineSeparator = /[\u2028\u2029]/gu
-const otherSpace = /[\f\v\u0085\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/gu
-
 // The server's text as a doc comment above `fragment`, or nothing when there is
-// none. `docComment` escapes `*/`, so no text can end the comment early. A lone
-// surrogate, which Python's strings allow and UTF-8 cannot hold, becomes U+FFFD.
-// A comment reads no escapes, so an invisible character is written as its
-// escape's text, `\u200B`; a line separator ends the line, and another space is
-// written as a plain one.
+// none. `docComment` escapes `*/`, so no text can end the comment early.
 const documented = (text: string | undefined, fragment: Fragment): Fragment =>
-  code`${docComment(
-    pipe(
-      text ?? "",
-      String.toWellFormed,
-      escapeInvisible,
-      String.replaceAll(lineSeparator, "\n"),
-      String.replaceAll(otherSpace, " ")
-    )
-  )}${fragment}`
-
-// A file name ends in an extension that starts with a letter (`.safetensors`,
-// `.png`), in a folder or not; sampler and scheduler names do not. A slash
-// alone says nothing: ComfyUI's own fixed lists hold choices such as
-// `hed/pidi/scribble/ted` and `pro mode / 5s duration / kling-v2-5-turbo`.
-const looksLikeFile = (choice: string | number): boolean =>
-  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{0,11}$/.test(choice)
-
-type ComboSpec = Extract<InputSpec, { readonly _tag: "Combo" }>
-
-const isFileList = (combo: ComboSpec): boolean =>
-  combo.upload !== undefined ||
-  !Array.isReadonlyArrayNonEmpty(combo.options) ||
-  Array.some(combo.options, (choice) => looksLikeFile(choice))
-
-// The choice the editor starts a combo at: its default, unless that is empty
-// (`""` or `0`), which the editor skips for the first choice. A default that is
-// not one of the choices is none: the server refuses a value not in the list,
-// and `Graph.combo` would not compile with it, so `build` asks for a choice.
-const startingChoice = (combo: ComboSpec): Choice | undefined => {
-  const start = Predicate.isTruthy(combo.default) ? combo.default : combo.options[0]
-  return start !== undefined && Array.contains(combo.options, start) ? start : undefined
-}
-
-// A whole number past 2^53 is written as the exact value it holds. The
-// shortest text that reads back as it, which is what `literal` writes, has
-// digits it does not hold: ComfyUI's largest seed, 2^64 - 1, arrives from
-// JSON as 2^64, which `literal` writes as 18446744073709552000.
-const valueLiteral = (value: string | number | boolean): string =>
-  Predicate.isNumber(value) && Number.isInteger(value) && !Number.isSafeInteger(value)
-    ? BigInt(value).toString()
-    : literal(value)
+  code`${docComment(commentText(text ?? ""))}${fragment}`
 
 type Field = readonly [name: string, value: string | number | boolean | undefined]
 
@@ -192,21 +158,29 @@ const numberCall = (graph: GraphImport, name: string, slot: InputSlot, spec: Num
     graph,
     name,
     optionsArgument([
-      // A value input shown as a socket has no widget, so the editor sends no default.
-      ["default", slot.forceInput ? undefined : spec.default],
+      ["default", sentDefault(slot)],
       ["min", spec.min],
       ["max", spec.max],
       ["control", spec.control || undefined]
     ])
   )
 
-// A dynamic input that takes no value of its own (`Graph.dynamic`), which can
-// already be left out.
-const takesNothing = (spec: InputSpec): boolean => InputSpec.guards.Dynamic(spec) && spec.options === undefined
+// Inputs as an object of `Graph` constructor calls, each with its tooltip.
+const inputsCode = (graph: GraphImport, slots: ReadonlyArray<InputSlot>): Fragment =>
+  block(Array.map(slots, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
+
+const autogrowNamesCode = (names: AutogrowNames): string =>
+  AutogrowNames.match(names, {
+    Prefix: ({ max, prefix }) => `{ prefix: ${literal(prefix)}, max: ${valueLiteral(max)} }`,
+    Names: ({ names: listed }) =>
+      `[${Array.join(
+        Array.map(listed, (name) => literal(name)),
+        ", "
+      )}]`
+  })
 
 // One input, as the `Graph` constructor call that describes it.
 const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
-  const fallback = <A>(value: A | undefined) => (slot.forceInput ? undefined : value)
   const value = InputSpec.match(slot.spec, {
     Link: ({ types }) =>
       call(
@@ -216,8 +190,8 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
       ),
     Int: (int) => numberCall(graph, "int", slot, int),
     Float: (float) => numberCall(graph, "float", slot, float),
-    String: (text) => call(graph, "string", optionsArgument([["default", fallback(text.default)]])),
-    Boolean: (flag) => call(graph, "boolean", optionsArgument([["default", fallback(flag.default)]])),
+    String: () => call(graph, "string", optionsArgument([["default", sentDefault(slot)]])),
+    Boolean: () => call(graph, "boolean", optionsArgument([["default", sentDefault(slot)]])),
     Combo: (combo) =>
       isFileList(combo)
         ? call(graph, "file", optionsArgument([["upload", combo.upload]]))
@@ -226,44 +200,33 @@ const inputCode = (graph: GraphImport, slot: InputSlot): Fragment => {
               Array.map(combo.options, (choice) => valueLiteral(choice)),
               ", "
             )}]`,
-            ...optionsArgument([["default", fallback(startingChoice(combo))]])
+            ...optionsArgument([["default", sentDefault(slot)]])
           ]),
-    // A DynamicCombo is the dynamic input with options, as `NodeSpec.valueSchema` reads it.
-    Dynamic: ({ type, options }) =>
-      options === undefined
-        ? call(graph, "dynamic", [literal(type)])
-        : call(graph, "dynamicCombo", [
-            `[${Array.join(
-              Array.map(options, (option) => literal(option.key)),
-              ", "
-            )}]`
-          ]),
+    DynamicCombo: ({ options }) =>
+      call(graph, "dynamicCombo", [
+        // The first option of each key, which is the one ComfyUI reads.
+        block(
+          Array.map(
+            Array.dedupeWith(options, (option, other) => option.key === other.key),
+            (option) => property(option.key, inputsCode(graph, fieldSlots(option)))
+          )
+        )
+      ]),
+    DynamicGroup: (group) =>
+      call(graph, "dynamicGroup", [
+        inputsCode(graph, fieldSlots(group)),
+        `{ min: ${valueLiteral(group.min)}, max: ${valueLiteral(group.max)} }`
+      ]),
+    // The copies' own name is not sent: each is named under the Autogrow.
+    Autogrow: (grow) =>
+      call(graph, "autogrow", [
+        inputCode(graph, templateSlot(grow)),
+        `{ names: ${autogrowNamesCode(grow.names)}, min: ${valueLiteral(grow.min)} }`
+      ]),
+    Dynamic: ({ type }) => call(graph, "dynamic", [literal(type)]),
     Opaque: ({ type }) => call(graph, "opaque", [literal(type)])
   })
-  return slot.required || takesNothing(slot.spec) ? value : call(graph, "optional", [value])
-}
-
-const outputName = (output: NodeSpec["outputs"][number]) => (String.isNonEmpty(output.name) ? output.name : output.type)
-
-// `name` with `_<slot>` added until it is not taken.
-const freeName = (name: string, slot: number, taken: (name: string) => boolean): string =>
-  taken(name) ? freeName(`${name}_${slot}`, slot, taken) : name
-
-// Output names, all different, since `build` hands each output back under its
-// name: the first output with a name keeps it, and a later one gets its slot
-// added (`IMAGE_1`), more than once when another output is called that.
-const outputNames = (spec: NodeSpec): ReadonlyArray<string> => {
-  const own = Array.map(spec.outputs, (output) => outputName(output))
-  return Array.reduce(own, Array.empty<string>(), (given, name, slot) => [
-    ...given,
-    Array.contains(Array.take(own, slot), name)
-      ? freeName(
-          `${name}_${slot}`,
-          slot,
-          (candidate) => Array.contains(own, candidate) || Array.contains(given, candidate)
-        )
-      : name
-  ])
+  return slot.required || ownRequirement(slot.spec) ? value : call(graph, "optional", [value])
 }
 
 const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
@@ -272,36 +235,13 @@ const nodeCode = (graph: GraphImport, spec: NodeSpec): Fragment => {
     spec.outputs,
     (name, output) => `[${literal(name)}, ${literal(output.type)}]`
   )
-  // An input in both the required and the optional group is written once, as
-  // the required one, which comes first and is the one ComfyUI reads: an
-  // object literal with a key twice does not compile.
-  const inputs = Array.dedupeWith(spec.inputs, (slot, other) => slot.name === other.name)
   return code`${graph}.node(${literal(spec.classType)}, ${block([
     spec.displayName === spec.classType ? undefined : property("title", literal(spec.displayName)),
-    property(
-      "inputs",
-      block(Array.map(inputs, (slot) => documented(slot.tooltip, property(slot.name, inputCode(graph, slot)))))
-    ),
+    property("inputs", inputsCode(graph, nodeSlots(spec))),
     // One output stays on its line; several get one each, as formatters lay out an array of arrays.
     property("outputs", outputs.length === 1 ? `[${Array.join(outputs, "")}]` : lines("[", "]", outputs))
   ])})`
 }
-
-// Effect's `Hash.string` as of 4.1 (djb2 over UTF-16 units, last to first,
-// then `Hash.optimize`), kept here because generated files record it: a
-// change in Effect's in-memory hash must not mark every file out of date.
-const fingerprint = (text: string): number => {
-  const hash = Array.reduceRight(
-    Array.getSomes(Array.makeBy(text.length, (i) => String.charCodeAt(text, i))),
-    5381,
-    (h, unit) => Math.imul(h, 33) ^ unit
-  )
-  return (hash & 0xbfffffff) | ((hash >>> 1) & 0x40000000)
-}
-
-const hashOf = (text: string): string => String.padStart((fingerprint(text) >>> 0).toString(16), 8, "0")
-
-const byName = Order.mapInput(Order.String, (spec: NodeSpec) => spec.classType)
 
 const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string, string]) => classType)
 
@@ -336,37 +276,29 @@ const byClassType = Order.mapInput(Order.String, ([classType]: readonly [string,
  * @category writing
  */
 export const generate = (specs: Readonly<Record<string, NodeSpec>>, options: Options = {}): Generated => {
-  const module = new Codegen.Module()
+  const { classes, metadata, module } = declareClasses(specs)
   const graph = Codegen.importNamed(options.importFrom ?? "effect-comfy/graph", "Graph")
-  const metadata = module.declare(metadataName, { exact: true })
-  // The classes that keep their names are declared first, each by name, so a
-  // name made up for another class (`delete1` for `delete`) is never one a
-  // class really has, which the module would export twice.
-  const [keeping, renaming] = Array.partition(Array.sort(Record.values(specs), byName), (spec) =>
-    keepsName(spec.classType) ? Result.succeed(spec) : Result.fail(spec)
+  const declarationOf = (spec: NodeSpec, name: Fragment): Fragment =>
+    documented(spec.description, code`export const ${name} = ${nodeCode(graph, spec)}`)
+  for (const declared of classes) {
+    module.define(declared.binding, [declarationOf(declared.spec, code`${declared.binding}`)])
+  }
+  // Each class's hash is of its declaration as a module that has no class named
+  // `Graph` prints it: the name the import takes beside one is not the class's.
+  const { roots } = new Codegen.Module().finalize(
+    Array.map(classes, (declared) => declarationOf(declared.spec, declared.binding.name))
   )
-  const nodes = Array.map([...keeping, ...renaming], (spec) => {
-    const binding = module.declare(declaredName(spec.classType))
-    const declaration = documented(spec.description, code`export const ${binding} = ${nodeCode(graph, spec)}`)
-    module.define(binding, [declaration])
-    return { classType: spec.classType, binding, declaration }
-  })
-  // The declarations as the module prints them, which is what each class's hash is of.
-  const { roots } = module.finalize(Array.map(nodes, ({ declaration }) => declaration))
   const hashes = Record.fromEntries(
     Array.sort(
-      Array.zipWith(nodes, roots, ({ classType }, text) => [classType, hashOf(text)] as const),
+      Array.zipWith(classes, roots, ({ spec }, text) => [spec.classType, hashOf(text)] as const),
       byClassType
     )
   )
-  const renamed = Array.filter(
-    nodes,
-    ({ binding, classType }) => binding.name !== classType && classType !== metadataName && isExportName(classType)
-  )
+  const renamed = Array.filter(classes, (declared) => exportsRealName(declared))
   if (Array.isReadonlyArrayNonEmpty(renamed)) {
     module.add(
       code`// The classes exported above under another name, under their real names.\nexport ${block(
-        Array.map(renamed, ({ binding, classType }) => code`${binding} as ${literal(classType)}`)
+        Array.map(renamed, ({ binding, spec }) => code`${binding} as ${literal(spec.classType)}`)
       )}`
     )
   }
@@ -632,3 +564,273 @@ export const selectModules = (
       )
     : { ...specs }
 }
+
+// -----------------------------------------------------------------------------
+// Selecting
+// -----------------------------------------------------------------------------
+
+// `a`, `a or b`, `a, b or c`.
+const listed = (items: ReadonlyArray<string>): string =>
+  Array.match(items, {
+    onEmpty: () => "",
+    onNonEmpty: (all) =>
+      all.length === 1
+        ? Array.headNonEmpty(all)
+        : `${Array.join(Array.initNonEmpty(all), ", ")} or ${Array.lastNonEmpty(all)}`
+  })
+
+/**
+ * Node classes asked for that the node classes they were picked from lack:
+ * a name mistyped, a custom node that is not installed, or a class an older
+ * ComfyUI does not have. Each is named with the classes nearest to it, by
+ * class name or display name (`closest`), or none when no class is near.
+ *
+ * @since 0.0.4
+ * @category errors
+ */
+export class MissingNodeClasses extends Schema.TaggedError<MissingNodeClasses, { readonly brand: unique symbol }>()(
+  "MissingNodeClasses",
+  {
+    missing: Schema.Array(Schema.Struct({ classType: Schema.String, closest: Schema.Array(Schema.String) }))
+  }
+) {
+  /**
+   * @since 0.0.4
+   */
+  override get message(): string {
+    return `the node classes have no ${listed(
+      Array.map(this.missing, ({ classType, closest }) =>
+        Array.match(closest, {
+          onEmpty: () => classType,
+          onNonEmpty: (nearest) => `${classType} (did you mean ${listed(nearest)}?)`
+        })
+      )
+    )}`
+  }
+}
+
+/**
+ * The specs of exactly `classes`, each once, or `MissingNodeClasses` naming
+ * every one of them `specs` lacks. No other class comes along: an input
+ * takes links by their type, never by the class that makes them, so a class
+ * is written without the classes it is used with.
+ *
+ * **Example** (Writing only the classes a project uses)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Record, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const used = Effect.runSync(NodeCodegen.selectClasses(specs, ["KSampler", "SaveImage"]))
+ *
+ * Record.keys(used) // => ["KSampler", "SaveImage"]
+ * ```
+ *
+ * **Example** (Telling which classes a node list lacks)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const error = Effect.runSync(Effect.flip(NodeCodegen.selectClasses(specs, ["KSamplr", "SaveImage", "MadeUp"])))
+ *
+ * error.message // => "the node classes have no KSamplr (did you mean KSampler?) or MadeUp"
+ * ```
+ *
+ * @since 0.0.4
+ * @category selecting
+ */
+export const selectClasses = (
+  specs: Readonly<Record<string, NodeSpec>>,
+  classes: ReadonlyArray<string>
+): Effect.Effect<Record<string, NodeSpec>, MissingNodeClasses> => {
+  const [found, missing] = Array.partition(Array.dedupe(classes), (classType) =>
+    Result.fromOption(
+      Option.map(Record.get(specs, classType), (spec) => Tuple.make(classType, spec)),
+      () => classType
+    )
+  )
+  if (!Array.isReadonlyArrayNonEmpty(missing)) {
+    return Effect.succeed(Record.fromEntries(found))
+  }
+  const known = Record.values(specs)
+  return Effect.fail(
+    new MissingNodeClasses({
+      missing: Array.map(missing, (classType) => ({
+        classType,
+        closest: Array.map(
+          Closest.closest(classType, known, (spec) => [spec.classType, spec.displayName]),
+          (spec) => spec.classType
+        )
+      }))
+    })
+  )
+}
+
+/**
+ * @since 0.0.4
+ * @category models
+ */
+export interface FetchOptions {
+  /** How many classes to ask for at once. Defaults to 4. */
+  readonly concurrency?: number | undefined
+}
+
+/**
+ * The specs of exactly `classes`, each asked for on its own with `fetch`, a
+ * few at a time, rather than the whole node list: pass it
+ * `(nodeClass) => comfy("GetObjectInfo", { nodeClass })`. ComfyUI answers a
+ * class it lacks with `{}`, which fails with `MissingNodeClasses` naming
+ * every class it lacked, so a module is never written without them. Its
+ * suggestions come from the classes asked for, as the server names no
+ * others. A failure of `fetch` fails the whole, and stops the rest.
+ *
+ * **Example** (Asking a server for the classes a project uses)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Record } from "effect"
+ * import { ComfyClient } from "effect-comfy"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { FakeComfy } from "effect-comfy/testing"
+ *
+ * const program = Effect.gen(function* () {
+ *   const comfy = yield* ComfyClient.ComfyClient
+ *   return yield* NodeCodegen.fetchClasses(["KSampler", "SaveImage"], (nodeClass) =>
+ *     comfy("GetObjectInfo", { nodeClass })
+ *   )
+ * })
+ * const specs = await Effect.runPromise(program.pipe(Effect.provide(FakeComfy.layerClient)))
+ *
+ * Record.keys(specs) // => ["KSampler", "SaveImage"]
+ * ```
+ *
+ * @since 0.0.4
+ * @category selecting
+ */
+export const fetchClasses = <E, R>(
+  classes: ReadonlyArray<string>,
+  fetch: (nodeClass: string) => Effect.Effect<ObjectInfo, E, R>,
+  options?: FetchOptions
+): Effect.Effect<Record<string, NodeSpec>, MissingNodeClasses | E, R> =>
+  Effect.flatMap(
+    Effect.forEach(
+      Array.dedupe(classes),
+      (classType) =>
+        Effect.map(fetch(classType), (found) =>
+          Option.map(Record.get(found, classType), (definition) =>
+            Tuple.make(classType, fromDefinition(classType, definition))
+          )
+        ),
+      { concurrency: options?.concurrency ?? 4 }
+    ),
+    (fetched) => selectClasses(Record.fromEntries(Array.getSomes(fetched)), classes)
+  )
+
+// -----------------------------------------------------------------------------
+// Files
+// -----------------------------------------------------------------------------
+
+/**
+ * Writes the module `generate` writes for `specs` to `path`, unless the file
+ * already holds exactly that, and says whether it wrote it. A file that is
+ * not there is written, and so is one changed since, by a formatter too. The
+ * module is written beside the file and then takes its place, so a reader
+ * (a dev server, a type checker) never sees half of it, nor does a write cut
+ * short leave half behind.
+ *
+ * **Example** (Writing a module only when it changes)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, FileSystem, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * let file = ""
+ * const disk = FileSystem.layerNoop({
+ *   readFileString: () => Effect.succeed(file),
+ *   writeFileString: (_, text) => Effect.sync(() => { file = text }),
+ *   rename: () => Effect.void
+ * })
+ * const sync = NodeCodegen.sync("nodes.ts", specs, { comfyui: "0.46.4" }).pipe(Effect.provide(disk))
+ *
+ * Effect.runSync(sync) // => true
+ * Effect.runSync(sync) // => false
+ * ```
+ *
+ * @since 0.0.4
+ * @category files
+ */
+export const sync = Effect.fnUntraced(function* (
+  path: string,
+  specs: Readonly<Record<string, NodeSpec>>,
+  options?: Options
+): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
+  const { source } = generate(specs, options)
+  const current = yield* Effect.catchReason(
+    Effect.asSome(fs.readFileString(path)),
+    "PlatformError",
+    "NotFound",
+    () => Effect.succeedNone
+  )
+  if (Option.contains(current, source)) {
+    return false
+  }
+  // Renaming over a symbolic link would replace the link, not the file it names.
+  const target = yield* Effect.catchReason(fs.realPath(path), "PlatformError", "NotFound", () => Effect.succeed(path))
+  const written = `${target}.${yield* Random.nextIntBetween(0, 2 ** 32)}.tmp`
+  yield* Effect.andThen(fs.writeFileString(written, source), fs.rename(written, target)).pipe(
+    Effect.onError(() => Effect.ignore(fs.remove(written, { force: true })))
+  )
+  return true
+})
+
+/**
+ * Fails when the module at `path` no longer matches `specs`: with
+ * `Outdated`, naming the classes that changed, are new or are gone, or with
+ * `Unreadable` when it holds no hashes `recordedHashes` can read. It compares
+ * the hashes the file records with those `generate` writes now, so a
+ * formatter's changes, the `Graph` import and the ComfyUI version recorded
+ * are not compared.
+ *
+ * **Example** (Checking a module against the classes it was written from)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, FileSystem, Record, Schema } from "effect"
+ * import { NodeCodegen } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * const written = NodeCodegen.generate(specs).source
+ * const disk = FileSystem.layerNoop({ readFileString: () => Effect.succeed(written) })
+ * const check = (now: typeof specs) => NodeCodegen.check("nodes.ts", now).pipe(Effect.provide(disk))
+ *
+ * Effect.runSync(check(specs)) // => undefined
+ * Effect.runSync(Effect.flip(check(Record.remove(specs, "SaveImage")))).message // => "nodes.ts is out of date (gone from the server: SaveImage); generate it again"
+ * ```
+ *
+ * @since 0.0.4
+ * @category files
+ */
+export const check = Effect.fnUntraced(function* (
+  path: string,
+  specs: Readonly<Record<string, NodeSpec>>
+): Effect.fn.Return<void, Outdated | Unreadable | PlatformError.PlatformError, FileSystem.FileSystem> {
+  const fs = yield* FileSystem.FileSystem
+  const recorded = recordedHashes(yield* fs.readFileString(path))
+  // Comparing a file whose hashes cannot be read would call every class new.
+  if (Option.isNone(recorded)) {
+    return yield* new Unreadable({ file: path })
+  }
+  const changes = drift(recorded.value, generate(specs).hashes)
+  return yield* isUpToDate(changes) ? Effect.void : Effect.fail(new Outdated({ file: path, ...changes }))
+})

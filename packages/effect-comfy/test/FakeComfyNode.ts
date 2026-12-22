@@ -22,10 +22,11 @@ export const nodeHttpServer = Layer.fresh(
 
 const NodeServer = Layer.merge(nodeHttpServer, NodeSocket.layerWebSocketConstructor)
 
-export const FakeComfyNode = FakeComfy.layer.pipe(
-  Layer.provideMerge(NodeServer),
-  Layer.provideMerge(FetchHttpClient.layer)
-)
+/** `FakeComfyNode`, answering as `options` say. */
+export const fakeComfyNodeWith = (options: FakeComfy.Options) =>
+  FakeComfy.layerWith(options).pipe(Layer.provideMerge(NodeServer), Layer.provideMerge(FetchHttpClient.layer))
+
+export const FakeComfyNode = fakeComfyNodeWith({})
 
 /** Where the unreachable ComfyUI is, as only its host knows. */
 export const refusedAddress = "10.1.2.3:8188"

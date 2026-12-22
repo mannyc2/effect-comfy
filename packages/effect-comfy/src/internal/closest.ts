@@ -23,32 +23,38 @@ const MIN_CONTAINED = 4
 
 const separators = [".", "/", "\\"]
 
-// One row of the edit distance table: the distances from the first `row`
-// characters of one text, the last of them `char`, to each start of `others`,
-// given the row before it.
-const nextRow = (
-  previous: Array.NonEmptyReadonlyArray<number>,
-  char: string,
-  row: number,
-  others: ReadonlyArray<string>
-): Array.NonEmptyReadonlyArray<number> =>
-  Array.scan(
-    Array.zip(Array.zip(previous, Array.tailNonEmpty(previous)), others),
-    row,
-    (left, [[diagonal, up], other]) => Math.min(up + 1, left + 1, diagonal + (char === other ? 0 : 1))
-  )
-
-// The characters of `text` (`String.split` gives `[""]` for no text).
-const charsOf = (text: string): ReadonlyArray<string> => (String.isEmpty(text) ? [] : String.split(text, ""))
+// Longer text is compared whole and by what it contains, not by its edits,
+// whose count takes time that grows with the product of both lengths. No file
+// name is longer.
+const MAX_EDITED = 255
 
 // The fewest single-character insertions, deletions and substitutions that
-// turn `a` into `b` (Levenshtein distance), one row of the table at a time.
-const editDistance = (a: string, b: string): number => {
-  const others = charsOf(b)
-  const first: Array.NonEmptyReadonlyArray<number> = Array.makeBy(b.length + 1, (j) => j)
-  return Array.lastNonEmpty(
-    Array.reduce(charsOf(a), first, (previous, char, i) => nextRow(previous, char, i + 1, others))
-  )
+// turn `a` into `b` (Levenshtein distance), or `None` when it takes more than
+// `limit`: a row of the table at a time, until every distance in one is over.
+const editDistance = (a: string, b: string, limit: number): Option.Option<number> => {
+  const from = String.split(a, "")
+  const to = String.split(b, "")
+  // The distances from the characters of `a` read so far to each start of `b`.
+  const row = Uint32Array.from({ length: b.length + 1 }, (_, j) => j)
+  let last = b.length
+  for (let i = 1; i <= a.length; i++) {
+    let diagonal = i - 1
+    let left = i
+    let lowest = i
+    row[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const up = row.at(j) ?? 0
+      left = Math.min(up + 1, left + 1, diagonal + (from[i - 1] === to[j - 1] ? 0 : 1))
+      row[j] = left
+      diagonal = up
+      lowest = Math.min(lowest, left)
+    }
+    if (lowest > limit) {
+      return Option.none()
+    }
+    last = left
+  }
+  return last <= limit ? Option.some(last) : Option.none()
 }
 
 // How far `candidate` is from `given` (both lower case), or `None` when it is
@@ -66,10 +72,10 @@ const scoreOf = (given: string, candidate: string, limit: number): Option.Option
   ) {
     return Option.some(1)
   }
-  if (Math.abs(candidate.length - given.length) <= limit) {
-    const distance = editDistance(given, candidate)
-    if (distance <= limit && distance < given.length) {
-      return Option.some(1 + distance)
+  if (Math.abs(candidate.length - given.length) <= limit && Math.max(candidate.length, given.length) <= MAX_EDITED) {
+    const distance = Option.filter(editDistance(given, candidate, limit), (edits) => edits < given.length)
+    if (Option.isSome(distance)) {
+      return Option.some(1 + distance.value)
     }
   }
   return given.length >= MIN_CONTAINED && String.includes(candidate, given) ? Option.some(limit + 2) : Option.none()

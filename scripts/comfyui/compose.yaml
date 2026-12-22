@@ -16,7 +16,7 @@ services:
       args:
         - COMFYUI_VERSION
         - COMFYUI_COMMIT
-    image: effect-comfy-fixtures/comfyui:${COMFYUI_VERSION:-0.46.4}
+    image: effect-comfy-fixtures/comfyui:${COMFYUI_VERSION:-0.48.0}
     ports:
       - "127.0.0.1:18288:8188"
     tmpfs:

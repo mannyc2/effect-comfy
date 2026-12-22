@@ -2,24 +2,44 @@
  * ComfyUI's HTTP shapes, and how they become the contract's values. Pure:
  * `ComfyHandlers` does the requests, this module reads their bodies.
  */
-import { Array, DateTime, Effect, Equivalence, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import {
+  Array,
+  DateTime,
+  Effect,
+  Equivalence,
+  Option,
+  Order,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  SchemaGetter,
+  String
+} from "effect"
+import {
+  type ExtraInfo,
   GalleryEntry,
   type GalleryName,
   HistoryEntry,
   ImageRef,
+  InputMapping,
   type JobDetail,
   type JobEntry,
   type JobError,
   type JobsPage,
   JobStatus,
+  type NodeError,
+  type NodeErrors,
   NodeOutput,
+  type NodeReplacement,
+  type NodeReplacements,
   type NodeSearchResult,
   type NodeSummary,
   PromptId,
   type Queue,
   type QueueEntry,
-  Queued,
+  type Queued,
+  type ValidationIssue,
   type WorkflowEntry,
   WorkflowPath
 } from "../ComfySchema.ts"
@@ -42,18 +62,21 @@ export const AnyWorkflow = Schema.Record(Schema.String, Schema.Unknown)
  * `POST /prompt` queued the workflow. `node_errors` is `{}` unless ComfyUI
  * left out outputs that failed validation.
  */
-export const PromptAccepted = Queued.pipe(Schema.encodeKeys({ promptId: "prompt_id", nodeErrors: "node_errors" }))
-
-/** What `PromptAccepted` read, with `nodeErrors` only when ComfyUI left outputs out. */
-export const toQueued = (accepted: Queued): Queued =>
-  accepted.nodeErrors === undefined || Record.isEmptyReadonlyRecord(accepted.nodeErrors)
-    ? { promptId: accepted.promptId, number: accepted.number }
-    : accepted
+export const PromptAccepted = Schema.Struct({
+  prompt_id: PromptId,
+  number: Schema.Finite,
+  node_errors: Schema.optional(Schema.Unknown)
+})
 
 /** `POST /prompt` refused the workflow (HTTP 400). */
 export const PromptRejected = Schema.Struct({
-  error: Schema.Struct({ type: Schema.String, message: Schema.String, details: NullAsMissing(Schema.String) }),
-  node_errors: Schema.Record(Schema.String, Schema.Unknown)
+  error: Schema.Struct({
+    type: Schema.String,
+    message: Schema.String,
+    details: NullAsMissing(Schema.String),
+    extra_info: Schema.optional(Schema.Unknown)
+  }),
+  node_errors: Schema.optional(Schema.Unknown)
 })
 
 const isJsonObject = Schema.is(AnyWorkflow)
@@ -69,23 +92,140 @@ const scrubTraceback = (value: unknown): unknown => {
 }
 
 /**
- * Drops every `traceback` entry from ComfyUI's `node_errors`, at any depth:
- * Python tracebacks carry server file paths that a host must not send its
- * callers, while error types, messages, details and input names stay.
+ * Drops every `traceback` entry from a ComfyUI answer, at any depth: Python
+ * tracebacks carry server file paths that a host must not send its callers,
+ * while error types, messages, details and input names stay.
  */
-export const withoutTracebacks = (nodeErrors: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
-  Record.filterMap(nodeErrors, (value, key) =>
+export const withoutTracebacks = (record: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> =>
+  Record.filterMap(record, (value, key) =>
     key === "traceback" ? Result.failVoid : Result.succeed(scrubTraceback(value))
   )
 
-/** The error a rejection stands for. ComfyUI sends `details` as "" when it has nothing to add. */
-export const toRejection = ({ error, node_errors }: typeof PromptRejected.Type): PromptValidationError =>
-  new PromptValidationError({
+// ComfyUI writes a validation report itself, but a custom node or another
+// server may answer with anything, so each part is read on its own: one that
+// cannot be read gives "" or nothing, and the rest of the report stays.
+const decodeObject = Schema.decodeUnknownOption(AnyWorkflow)
+const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown))
+const decodeText = Schema.decodeUnknownOption(Schema.String)
+const decodeTexts = Schema.decodeUnknownOption(Schema.Array(Schema.String))
+
+const objectOf = (value: unknown): Readonly<Record<string, unknown>> =>
+  Option.getOrElse(decodeObject(value), () => ({}))
+
+const objectAt = (record: Readonly<Record<string, unknown>>, key: string): Readonly<Record<string, unknown>> =>
+  Option.getOrElse(
+    Option.flatMap(Record.get(record, key), (value) => decodeObject(value)),
+    () => ({})
+  )
+
+const listAt = (record: Readonly<Record<string, unknown>>, key: string): ReadonlyArray<unknown> =>
+  Option.getOrElse(
+    Option.flatMap(Record.get(record, key), (value) => decodeList(value)),
+    () => []
+  )
+
+const textAt = (record: Readonly<Record<string, unknown>>, key: string): Option.Option<string> =>
+  Option.flatMap(Record.get(record, key), (value) => decodeText(value))
+
+// The `extra_info` keys `ExtraInfo` reads under camelCase names, with those
+// names: a key a custom node sends under one of them is dropped, so it cannot
+// stand for a value of another type.
+const extraInfoKeys: ReadonlyArray<string> = [
+  "input_name",
+  "inputName",
+  "input_config",
+  "inputConfig",
+  "received_value",
+  "receivedValue",
+  "exception_type",
+  "exceptionType",
+  "exception_message",
+  "exceptionMessage",
+  "traceback",
+  "node_id",
+  "nodeId",
+  "class_type",
+  "classType",
+  "node_title",
+  "nodeTitle"
+]
+
+const toExtraInfo = (raw: Readonly<Record<string, unknown>>): ExtraInfo => {
+  const text = (key: string) => Option.getOrUndefined(textAt(raw, key))
+  const inputName = text("input_name")
+  const exceptionType = text("exception_type")
+  const exceptionMessage = text("exception_message")
+  const nodeId = text("node_id")
+  const classType = text("class_type")
+  const nodeTitle = text("node_title")
+  const traceback = Option.getOrUndefined(Option.flatMap(Record.get(raw, "traceback"), (value) => decodeTexts(value)))
+  const inputConfig = Record.get(raw, "input_config")
+  const receivedValue = Record.get(raw, "received_value")
+  return {
+    ...Record.filter(raw, (_, key) => !Array.contains(extraInfoKeys, key)),
+    ...(inputName === undefined ? {} : { inputName }),
+    ...(Option.isSome(inputConfig) ? { inputConfig: inputConfig.value } : {}),
+    ...(Option.isSome(receivedValue) ? { receivedValue: receivedValue.value } : {}),
+    ...(exceptionType === undefined ? {} : { exceptionType }),
+    ...(exceptionMessage === undefined ? {} : { exceptionMessage }),
+    ...(traceback === undefined ? {} : { traceback }),
+    ...(nodeId === undefined ? {} : { nodeId }),
+    ...(classType === undefined ? {} : { classType }),
+    ...(nodeTitle === undefined ? {} : { nodeTitle })
+  }
+}
+
+const toIssue = (raw: Readonly<Record<string, unknown>>): ValidationIssue => ({
+  type: Option.getOrElse(textAt(raw, "type"), () => ""),
+  message: Option.getOrElse(textAt(raw, "message"), () => ""),
+  details: Option.getOrElse(textAt(raw, "details"), () => ""),
+  extraInfo: toExtraInfo(objectAt(raw, "extra_info"))
+})
+
+const toNodeError = (raw: Readonly<Record<string, unknown>>): NodeError => ({
+  classType: Option.getOrElse(textAt(raw, "class_type"), () => ""),
+  dependentOutputs: Array.getSomes(Array.map(listAt(raw, "dependent_outputs"), (id) => decodeText(id))),
+  errors: Array.getSomes(
+    Array.map(listAt(raw, "errors"), (issue) => Option.map(decodeObject(issue), (read) => toIssue(read)))
+  )
+})
+
+// An answer as a host passes it on: without tracebacks, unless they are kept.
+const scrubbed = (value: unknown, keepTracebacks: boolean): unknown => (keepTracebacks ? value : scrubTraceback(value))
+
+/**
+ * ComfyUI's `node_errors`, without tracebacks unless `keepTracebacks`. A
+ * node's entry that is not an object still names a node that failed, so it
+ * stays, with nothing read from it.
+ */
+export const toNodeErrors = (raw: unknown, keepTracebacks: boolean): NodeErrors =>
+  Record.map(objectOf(scrubbed(raw, keepTracebacks)), (node) => toNodeError(objectOf(node)))
+
+/** What `PromptAccepted` read, with `nodeErrors` only when ComfyUI left outputs out. */
+export const toQueued = (accepted: typeof PromptAccepted.Type, keepTracebacks: boolean): Queued => {
+  const nodeErrors = toNodeErrors(accepted.node_errors, keepTracebacks)
+  return Record.isEmptyReadonlyRecord(nodeErrors)
+    ? { promptId: accepted.prompt_id, number: accepted.number }
+    : { promptId: accepted.prompt_id, number: accepted.number, nodeErrors }
+}
+
+/**
+ * The error a rejection stands for. ComfyUI sends `details` as "", and
+ * `extra_info` as `{}`, when it has nothing to add.
+ */
+export const toRejection = (
+  { error, node_errors }: typeof PromptRejected.Type,
+  keepTracebacks: boolean
+): PromptValidationError => {
+  const extraInfo = toExtraInfo(objectOf(scrubbed(error.extra_info, keepTracebacks)))
+  return new PromptValidationError({
     message: error.message,
     errorType: error.type,
     ...(error.details === undefined || error.details === "" ? {} : { details: error.details }),
-    nodeErrors: node_errors
+    ...(Record.isEmptyReadonlyRecord(extraInfo) ? {} : { extraInfo }),
+    nodeErrors: toNodeErrors(node_errors, keepTracebacks)
   })
+}
 
 /** A queue entry, or a history entry's `prompt`: `[number, prompt id, prompt, extra_data, outputs]`. */
 export const QueueItem = Schema.TupleWithRest(Schema.Tuple([Schema.Finite, PromptId]), [Schema.Unknown])
@@ -389,10 +529,6 @@ export const searchNodes = (
 /** `POST /upload/image`: where the file was stored, under the name ComfyUI chose. */
 export const Uploaded = ImageRef.pipe(Schema.encodeKeys({ filename: "name" }))
 
-/** The value an input takes for an uploaded file: its path in the input folder. */
-export const uploadedName = (ref: ImageRef): string =>
-  ref.subfolder === "" ? ref.filename : `${ref.subfolder}/${ref.filename}`
-
 // -----------------------------------------------------------------------------
 // Saved workflows
 // -----------------------------------------------------------------------------
@@ -502,3 +638,92 @@ export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): 
   module === undefined
     ? `/templates/${pathPart(name)}.json`
     : `/api/workflow_templates/${pathPart(module)}/${pathPart(name)}.json`
+
+// -----------------------------------------------------------------------------
+// Feature flags
+// -----------------------------------------------------------------------------
+
+// A flag `ServerFeatures` reads with a type: one sent with a value of another
+// type is left out, rather than failing every flag with it.
+const flagOf = <S extends Schema.Top>(schema: S) => {
+  const isFlag = Schema.is(schema)
+  return Schema.optional(Schema.Unknown).pipe(
+    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
+      decode: SchemaGetter.transformOptional((value) => Option.filter(value, (flag) => isFlag(flag))),
+      encode: SchemaGetter.passthroughSubtype()
+    })
+  )
+}
+
+/** What `GET /features` sends, as `ServerFeatures`. */
+export const RawServerFeatures = Schema.StructWithRest(
+  Schema.Struct({
+    supports_preview_metadata: flagOf(Schema.Boolean),
+    max_upload_size: flagOf(Schema.Finite),
+    node_replacements: flagOf(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+// -----------------------------------------------------------------------------
+// Node replacements
+// -----------------------------------------------------------------------------
+
+/** What `GET /node_replacements` sends: lists of ComfyUI's `NodeReplace.as_dict()`, by the class each replaces. */
+export const RawNodeReplacements = Schema.Record(Schema.String, Schema.Unknown)
+
+// Custom nodes register replacements too, writing their mappings by hand,
+// so each replacement and each mapping is read on its own, and one that
+// cannot be read is left out.
+const decodeReplacement = Schema.decodeUnknownOption(
+  Schema.Struct({
+    new_node_id: Schema.String,
+    old_widget_ids: Schema.optional(Schema.Unknown),
+    input_mapping: Schema.optional(Schema.Unknown),
+    output_mapping: Schema.optional(Schema.Unknown)
+  })
+)
+const decodeInputMap = Schema.decodeUnknownOption(
+  Schema.Struct({
+    new_id: Schema.String,
+    old_id: Schema.optional(Schema.Unknown),
+    set_value: Schema.optional(Schema.Unknown)
+  })
+)
+const decodeOutputMap = Schema.decodeUnknownOption(Schema.Struct({ old_idx: Schema.Int, new_idx: Schema.Int }))
+
+const listOf = (value: unknown): ReadonlyArray<unknown> => Option.getOrElse(decodeList(value), () => [])
+
+// As ComfyUI applies a mapping: a `set_value` key, whatever its value (`null`
+// too), sets the input; otherwise `old_id` names the old input to take. One
+// with neither changes nothing, so it is left out.
+const toInputMapping = (raw: unknown): Option.Option<InputMapping> =>
+  Option.flatMap(decodeInputMap(raw), (map) => {
+    if (map.set_value !== undefined) {
+      return Option.some(InputMapping.cases.SetValue.make({ input: map.new_id, value: map.set_value }))
+    }
+    return Predicate.isString(map.old_id)
+      ? Option.some(InputMapping.cases.FromOld.make({ input: map.new_id, oldInput: map.old_id }))
+      : Option.none()
+  })
+
+const toNodeReplacement = (raw: unknown): Option.Option<NodeReplacement> =>
+  Option.map(decodeReplacement(raw), (replacement) => ({
+    newClass: replacement.new_node_id,
+    // The names stand for positions, so a list with one that is not a name
+    // names none.
+    oldWidgets: Option.getOrElse(decodeTexts(replacement.old_widget_ids), () => []),
+    inputs: Array.getSomes(Array.map(listOf(replacement.input_mapping), (map) => toInputMapping(map))),
+    outputs: Array.getSomes(
+      Array.map(listOf(replacement.output_mapping), (map) =>
+        Option.map(decodeOutputMap(map), (output) => ({ oldIndex: output.old_idx, newIndex: output.new_idx }))
+      )
+    )
+  }))
+
+/** The replacements ComfyUI lists, each class with at least one. */
+export const toNodeReplacements = (raw: typeof RawNodeReplacements.Type): NodeReplacements =>
+  Record.filter(
+    Record.map(raw, (list) => Array.getSomes(Array.map(listOf(list), (item) => toNodeReplacement(item)))),
+    (replacements) => replacements.length > 0
+  )

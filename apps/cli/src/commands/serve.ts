@@ -24,10 +24,13 @@ import { type ComfyConnection, ComfyHost } from "effect-comfy"
 import { PoolSchema } from "effect-comfy/pool"
 import { adminToken, comfyBackends, hostToken, parseBackendEntries } from "../internal/config.ts"
 import {
+  browserAccess,
+  BrowserOrigin,
   buildMultiHostLayer,
   HostFileConfig,
   InvalidHostConfig,
   RoutingStrategy,
+  SessionPath,
   UserdataTargetSchema
 } from "../internal/hostConfig.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
@@ -184,6 +187,27 @@ export const serve = <E, EN, RN>(options: {
         Flag.withSchema(Schema.NonEmptyString),
         Flag.withDescription('Persist prompt ownership in a directory (or "auto" for platform state dir)'),
         Flag.optional
+      ),
+      sessionPath: Flag.String("session-path").pipe(
+        Flag.withSchema(SessionPath),
+        Flag.withDescription(
+          "Route where a browser logs in (POST, with the token) for an HttpOnly session cookie, and out (DELETE), such as /session"
+        ),
+        Flag.optional
+      ),
+      cookieAuth: Flag.Boolean("cookie-auth").pipe(
+        Flag.withDescription(
+          "Let /rpc accept the session cookie in place of the token, for browser pages (default false)"
+        ),
+        Flag.optional
+      ),
+      allowedOrigin: Flag.String("allowed-origin").pipe(
+        Flag.withSchema(BrowserOrigin),
+        Flag.withMetavar("origin"),
+        Flag.withDescription(
+          "A browser origin besides the host's own, such as https://app.example.com, that may call /rpc and log in (repeatable)"
+        ),
+        Flag.atLeast(0)
       )
     },
     Effect.fnUntraced(function* ({
@@ -201,7 +225,10 @@ export const serve = <E, EN, RN>(options: {
       cluster,
       metrics,
       capabilityFilter,
-      promptDirectory
+      promptDirectory,
+      sessionPath,
+      cookieAuth,
+      allowedOrigin
     }) {
       const token = yield* hostToken
       if (Option.isNone(token)) {
@@ -211,6 +238,7 @@ export const serve = <E, EN, RN>(options: {
         yield* Console.error(exposed(listen))
       }
 
+      const browser = { cookieAuth, sessionPath, allowedOrigins: allowedOrigin }
       const envBackends = yield* comfyBackends
       const hasCliBackends = Array.isReadonlyArrayNonEmpty(backend)
       const isMulti = hasCliBackends || Option.isSome(config) || Option.isSome(envBackends)
@@ -243,7 +271,8 @@ export const serve = <E, EN, RN>(options: {
               HttpRouter.serve(
                 ComfyHost.layer({
                   token: token.value,
-                  healthEndpoints: Option.getOrUndefined(healthEndpoints)
+                  healthEndpoints: Option.getOrUndefined(healthEndpoints),
+                  ...browserAccess(browser, undefined)
                 }),
                 { disableListenLog: true }
               )
@@ -262,8 +291,8 @@ export const serve = <E, EN, RN>(options: {
             })
           )
         : Option.none()
-      const clusterEnabled = Option.getOrElse(cluster, () => Option.getOrUndefined(config)?.cluster ?? true)
-      const admin = clusterEnabled ? yield* adminToken : Option.none()
+      // Read even with --no-cluster: it also keeps ComfyUI's log to the admin.
+      const admin = yield* adminToken
       const multiLayer = yield* buildMultiHostLayer({
         fileConfig: config,
         cliBackends,
@@ -278,6 +307,7 @@ export const serve = <E, EN, RN>(options: {
         metrics,
         capabilityFilter,
         promptDirectory,
+        ...browser,
         token: token.value,
         adminToken: admin
       })
