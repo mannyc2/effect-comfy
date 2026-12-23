@@ -189,7 +189,8 @@ comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in th
 ```
 
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
-inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
+inputs and output nodes; `Template.outputNodes` finds one of those by its title in that answer, for
+`ComfySchema.imagesOf` to read the images of. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
 never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)
 converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s,
 and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow built with
@@ -217,6 +218,12 @@ const workflow = Graph.build((graph) => {
 
 comfy("Run", { workflow })
 ```
+
+`Graph.buildWith` also returns what its function returns, such as the nodes that save the images, and
+`Graph.nodeId` finds them in a run's outputs. A workflow is then an ordinary function with typed
+inputs and results. Declared with Effect's `Rpc.make`, with `ComfyRpcs.RunErrors` as its error, the
+same function is an MCP tool through `RpcMcp` or a command through `RpcCli`
+([example](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/14-workflow-as-a-function.ts)).
 
 With `onto`, `Graph.build` adds nodes to a workflow that exists, such as one saved in the editor, whose
 nodes keep their ids. `Graph.findSingle` gives one of them with typed outputs, and

@@ -58,7 +58,20 @@ import { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "./workflow/EditorWorkflow.ts"
 import * as Template from "./workflow/Template.ts"
 
-const RunErrors = Schema.Union([ComfyRequestError, PromptValidationError, PromptNotFound, RunFailed, RunInterrupted])
+/**
+ * How a run can fail, as `Run` declares it: the `error` of a procedure of
+ * your own that runs a workflow.
+ *
+ * @since 0.0.5
+ * @category errors
+ */
+export const RunErrors = Schema.Union([
+  ComfyRequestError,
+  PromptValidationError,
+  PromptNotFound,
+  RunFailed,
+  RunInterrupted
+])
 
 const TemplateErrors = [
   Template.TemplateInvalid,

@@ -1485,8 +1485,9 @@ export const valuesFromText = (
 
 /**
  * The node ids of the output nodes named by id or by title, for running only
- * those outputs and what they depend on. It fails with every name that
- * matches no output node, or several.
+ * those outputs and what they depend on, or for reading their results out of a
+ * run's outputs. It takes a template, or what `DescribeTemplate` answers. It
+ * fails with every name that matches no output node, or several.
  *
  * **Example** (Picking output nodes by title or id)
  *
@@ -1506,7 +1507,7 @@ export const valuesFromText = (
  * @category applying
  */
 export const outputNodes = (
-  template: Template,
+  template: Pick<Template, "outputs">,
   names: ReadonlyArray<string>
 ): Effect.Effect<ReadonlyArray<string>, TemplateInvalid> => {
   const { ids, problems } = resolveOutputs(template.outputs, names)

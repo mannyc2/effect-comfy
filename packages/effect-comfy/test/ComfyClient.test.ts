@@ -2678,6 +2678,17 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("gives what Template.outputNodes reads, to find a run's images by their node's title", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const description = yield* comfy("DescribeTemplate", { source: inline(txt2img) })
+      const [nodeId] = yield* Template.outputNodes(description, ["Save Image"])
+      assert.strictEqual(nodeId, "9")
+      const outputs = yield* ComfySchema.outputsOf(comfy("RunTemplate", { source: inline(txt2img) }))
+      assert.strictEqual(ComfySchema.imagesOf(outputs, { nodeId }).length, 1)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("reports classes the server does not have with the other problems", () =>
     Effect.gen(function* () {
       const comfy = yield* client
