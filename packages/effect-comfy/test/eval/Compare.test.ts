@@ -65,6 +65,12 @@ describe("Compare.scores", () => {
     assert.deepStrictEqual([difference, leftOut, failed.candidate], [-0.5, [], 1])
   })
 
+  it("calls a failed cell that the other arm has no match for missing, whatever a failure is worth", () => {
+    const { leftOut, pairs } = Compare.scores(arm({ a: [1] }), arm({ a: ["failed"], b: ["failed"] }), { onFailure: 0 })
+    assert.deepStrictEqual(leftOut, [{ caseId: "b", trialId: "1", reason: "missing" }])
+    assert.strictEqual(pairs, 1)
+  })
+
   it("compares how often each arm fails", () => {
     const { failed, verdict } = Compare.scores(same(8, [1, 1]), same(8, [1, "failed"]))
     assert.strictEqual(verdict, "tooFewCases")

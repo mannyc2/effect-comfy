@@ -209,11 +209,12 @@ export const scores = (
       (): LeftOut => ({
         caseId: pair.caseId,
         trialId: pair.trialId,
-        reason: either(pair, (outcome) => failed(outcome))
-          ? "failed"
-          : either(pair, (outcome) => skipped(outcome))
-            ? "skipped"
-            : "missing"
+        // Missing first: a failed cell that the other arm has no match for is left out whatever a failure is worth.
+        reason: either(pair, (outcome) => Option.isNone(outcome))
+          ? "missing"
+          : either(pair, (outcome) => failed(outcome))
+            ? "failed"
+            : "skipped"
       })
     )
   )
