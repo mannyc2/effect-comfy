@@ -25,9 +25,9 @@
  *
  * `Other` is a JSON message of a type this module does not know, as it came: one a
  * custom node sends with `PromptServer.instance.send_sync(type, data)`, or one
- * a newer ComfyUI added. A message without data has `null`. Read its `data` with a `Schema` of your own. The
- * `Events` procedure gives it when asked for `other`. A message of a type
- * this module knows, in a shape it does not, is skipped, not an `Other`.
+ * a newer ComfyUI added. A message without data has `null`. Read its `data`
+ * with a `Schema` of your own. A message of a type this module knows, in a
+ * shape it does not, is skipped, not an `Other`.
  *
  * @since 0.0.0
  */

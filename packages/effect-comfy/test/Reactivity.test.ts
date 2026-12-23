@@ -103,28 +103,22 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("gives a custom node's own messages through Events only when asked for other", () =>
+  it.effect("gives a custom node's own messages through Events, in order with the others", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       const fake = yield* FakeComfy.Fake
       const { cases, guards } = ComfyEvents.ServerEvent
+      const events = yield* Stream.toQueue(comfy("Events", {}), { capacity: "unbounded" })
+      // The connection's first events, `Connected` and `Status`.
+      yield* Stream.fromQueue(events).pipe(
+        Stream.takeUntil((event) => guards.Status(event)),
+        Stream.runDrain
+      )
       const monitor = { cpu_utilization: 12.5, gpus: [{ vram_used: 1024 }] }
-      // The events after the connection's first ones, `Connected` and `Status`.
-      const watch = Effect.fnUntraced(function* (payload: { readonly other?: boolean }) {
-        const events = yield* Stream.toQueue(comfy("Events", payload), { capacity: "unbounded" })
-        yield* Stream.fromQueue(events).pipe(
-          Stream.takeUntil((event) => guards.Status(event)),
-          Stream.runDrain
-        )
-        return events
-      })
-      const [all, usual] = yield* Effect.all([watch({ other: true }), watch({})], { concurrency: 2 })
       yield* fake.send("crystools.monitor", monitor)
       yield* fake.send("status", { status: { exec_info: { queue_remaining: 7 } } })
-      const status = cases.Status.make({ queueRemaining: 7 })
-      assert.deepStrictEqual(yield* Queue.take(all), cases.Other.make({ type: "crystools.monitor", data: monitor }))
-      assert.deepStrictEqual(yield* Queue.take(all), status)
-      assert.deepStrictEqual(yield* Queue.take(usual), status)
+      assert.deepStrictEqual(yield* Queue.take(events), cases.Other.make({ type: "crystools.monitor", data: monitor }))
+      assert.deepStrictEqual(yield* Queue.take(events), cases.Status.make({ queueRemaining: 7 }))
     }).pipe(Effect.scoped)
   )
 })

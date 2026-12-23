@@ -834,22 +834,16 @@ export const QueueStatus = Rpc.make("QueueStatus", {
   .annotate(Tool.Readonly, true)
 
 /**
- * Every decoded WebSocket event ComfyUI sends to this connection, but for its
- * log, which `SubscribeLogs` gives. Preview images come when `previews` is
- * true, and messages of types this client does not know, such as a custom
- * node's own, as `ServerEvent.Other` when `other` is: they can be many, hold
- * anything, and a client older than 0.0.5 behind a newer host cannot read
- * them.
+ * Every decoded WebSocket event ComfyUI sends to this connection, a custom
+ * node's own messages included (`ServerEvent.Other`), but for its log, which
+ * `SubscribeLogs` gives, and preview images, unless `previews` is true.
  *
  * @since 0.0.2
  * @category rpcs
  */
 export const Events = Rpc.make("Events", {
   payload: {
-    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" }),
-    other: Schema.optional(Schema.Boolean).annotate({
-      description: "Also send messages of types this client does not know, such as a custom node's own"
-    })
+    previews: Schema.optional(Schema.Boolean).annotate({ description: "Also send live preview images" })
   },
   success: ServerEvent,
   error: ComfyRequestError,

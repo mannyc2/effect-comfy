@@ -111,14 +111,14 @@ unsubscribes when the stream ends:
 comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Console.log(entry.time, entry.text)))
 ```
 
-`Events` streams what ComfyUI sends over its WebSocket. With `other`, it includes the messages custom
-nodes send of their own (`PromptServer.instance.send_sync`), as `ServerEvent.Other`, with the type
-and the data as they came. Read the data with a `Schema`:
+`Events` streams what ComfyUI sends over its WebSocket. The messages custom nodes send of their own
+(`PromptServer.instance.send_sync`) come as `ServerEvent.Other`, with the type and the data as they
+came. Read the data with a `Schema`:
 
 ```ts
 const Monitor = Schema.Struct({ cpu_utilization: Schema.Finite })
 
-const cpu = comfy("Events", { other: true }).pipe(
+const cpu = comfy("Events", {}).pipe(
   Stream.filter((event) => ComfyEvents.ServerEvent.guards.Other(event)),
   Stream.filter((event) => event.type === "crystools.monitor"),
   Stream.mapEffect((event) => Schema.decodeUnknownEffect(Monitor)(event.data))

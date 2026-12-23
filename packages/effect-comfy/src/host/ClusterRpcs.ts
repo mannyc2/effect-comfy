@@ -155,14 +155,13 @@ export const GetClusterSystemStats = Rpc.make("GetClusterSystemStats", {
 
 /**
  * Live WebSocket `ServerEvent` stream merged across all backends, with each
- * event attributed to its originating `BackendId`. `previews` and `other` are
- * `ComfyRpcs.Events`'s.
+ * event attributed to its originating `BackendId`.
  *
  * @since 0.0.3
  * @category rpcs
  */
 export const ClusterEvents = Rpc.make("ClusterEvents", {
-  payload: { previews: Schema.optional(Schema.Boolean), other: Schema.optional(Schema.Boolean) },
+  payload: { previews: Schema.optional(Schema.Boolean) },
   success: ClusterEvent,
   error: ComfyRequestError,
   stream: true
