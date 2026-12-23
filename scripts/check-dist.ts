@@ -23,7 +23,20 @@
  *   node scripts/check-dist.ts
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Array, Console, Effect, FileSystem, Option, Path, Record, Result, Schema, Stream, String } from "effect"
+import {
+  Array,
+  Console,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  Predicate,
+  Record,
+  Result,
+  Schema,
+  Stream,
+  String
+} from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 class CheckError extends Schema.TaggedError<CheckError, { readonly brand: unique symbol }>()("CheckError", {
@@ -253,10 +266,11 @@ const link = Effect.fnUntraced(function* (
   yield* fs.symlink(copy, linked)
 })
 
-// The specifiers of a package's entry points, from its `exports`.
+// The specifiers of a package's entry points, from its `exports`. One with no
+// `default` is for this workspace alone, such as a subpath not yet published.
 const entryPoints = (manifest: Manifest): ReadonlyArray<string> =>
-  Array.filterMap(Record.keys(manifest.exports ?? {}), (key) =>
-    key === "./package.json" || String.includes(key, "*")
+  Array.filterMap(Record.toEntries(manifest.exports ?? {}), ([key, target]) =>
+    key === "./package.json" || String.includes(key, "*") || !Predicate.hasProperty(target, "default")
       ? Result.failVoid
       : Result.succeed(key === "." ? manifest.name : `${manifest.name}${String.slice(key, 1)}`)
   )

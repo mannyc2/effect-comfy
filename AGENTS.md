@@ -72,6 +72,8 @@ packages/
       pool/          "effect-comfy/pool": several ComfyUI servers as one client, in process
       host/          "effect-comfy/host": a pool served over HTTP and WebSocket (MultiHost)
       cli/  mcp/     "effect-comfy/cli", "effect-comfy/mcp": any RpcGroup as commands or tools
+      eval/          "effect-comfy/eval": compare prompts, workflows and models (docs/evals.md; not
+                     published yet: its entry in `exports` has only the source condition)
       testing/       "effect-comfy/testing": a fake ComfyUI and sample data for tests
     test/            vitest tests, `<Module>.test.ts`, mirroring src/ (`test/workflow/...`)
       recorded/      the library and FakeComfy against recordings of a real ComfyUI
@@ -80,7 +82,7 @@ apps/
   cli/               the `comfy` binary, published to npm as `effect-comfy-cli`
     src/             main.ts (platform), Cli.ts (the command tree), commands/, internal/
 examples/            runnable examples for library users, each tested against FakeComfy (README.md)
-docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, fixtures.md, repo-layout.md, workflows.md)
+docs/                design notes (architecture.md, effect-audit.md, effect-ui-plan.md, evals.md, fixtures.md, repo-layout.md, workflows.md)
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
   check-dist.ts      `bun run check:dist`: the built packages as npm users get them
@@ -109,7 +111,8 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
   `pool/internal/` (the dispatcher, the runtime, the scatter reads) rather than a public copy of them.
 - Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it but
   the root's pure helpers (`internal/nullAsMissing.ts`); `graph` and the root (the client) use `workflow`; `pool` uses the root and `workflow`; `host`
-  uses `pool` too; `cli`, `mcp` and `testing` sit on top, `cli` and `mcp` without `pool` or `host`. No
+  uses `pool` too; `cli`, `mcp`, `eval` and `testing` sit on top, `cli`, `mcp` and `eval` without `pool` or
+  `host`. In `eval`, only `ComfyEval.ts` uses the client and `workflow`. No
   other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
   use `effect-comfy/testing`. Apps import a package by its entry points
   (`effect-comfy/workflow`), never by a path into it.

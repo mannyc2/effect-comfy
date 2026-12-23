@@ -162,8 +162,8 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**"],
-                "message": "The client does not depend on effect-comfy/graph, /pool, /host, /cli or /mcp."
+                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "**/eval/**"],
+                "message": "The client does not depend on effect-comfy/graph, /pool, /host, /cli, /mcp or /eval."
               }
             ]
           }
@@ -190,6 +190,7 @@
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
                   "**/cli/**",
+                  "**/eval/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
@@ -237,6 +238,7 @@
                   "**/Comfy*.ts",
                   "**/Rpc*.ts",
                   "**/cli/**",
+                  "**/eval/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
@@ -310,6 +312,7 @@
                   "**/graph/**",
                   "**/cli/**",
                   "**/mcp/**",
+                  "**/eval/**",
                   "effect/observability",
                   "@effect/platform-*"
                 ],
@@ -352,7 +355,7 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
                 "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
               }
             ]
@@ -376,8 +379,88 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/pool/**", "**/host/**"],
-                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/pool or effect-comfy/host."
+                "group": ["**/pool/**", "**/host/**", "**/eval/**"],
+                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/pool, /host or /eval."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/eval/internal/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
+              },
+              {
+                "regex": "^\\.\\./\\.\\./",
+                "message": "Only ComfyEval.ts knows ComfyUI: the rest of effect-comfy/eval could leave this package."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/eval/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
+              },
+              {
+                "regex": "^\\.\\./",
+                "message": "Only ComfyEval.ts knows ComfyUI: the rest of effect-comfy/eval could leave this package."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/eval/ComfyEval.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
               }
             ]
           }
