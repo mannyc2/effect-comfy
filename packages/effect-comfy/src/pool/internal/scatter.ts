@@ -2,14 +2,28 @@
  * Bounded-concurrency fan-out and scatter-probe helpers for `MultiHost` and
  * `ClusterRpcs`.
  */
-import { Array, Effect, HashMap, HashSet, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
+import { Array, Effect, HashMap, HashSet, Match, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError, type ModelMetadataNotFound } from "../../ComfyError.ts"
-import { filesOf, type HistoryEntry, type ImageRef, type ModelMetadata, type PromptId } from "../../ComfySchema.ts"
+import {
+  type AssetNotFound,
+  type AssetRefused,
+  type AssetsDisabled,
+  ComfyRequestError,
+  type ModelMetadataNotFound
+} from "../../ComfyError.ts"
+import {
+  type Asset,
+  type AssetId,
+  filesOf,
+  type HistoryEntry,
+  type ImageRef,
+  type ModelMetadata,
+  type PromptId
+} from "../../ComfySchema.ts"
 import type { ImageRequest } from "../../internal/files.ts"
 import { isNotFound } from "../../internal/http.ts"
 import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
-import { NoAvailableBackend, NoBackendReason, type UnknownBackend } from "../PoolError.ts"
+import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import {
@@ -26,6 +40,8 @@ export const SCATTER_CONCURRENCY = 8
 type BackendsService = ComfyBackends["Service"]
 type DirectoryService = PromptDirectory["Service"]
 type MaybeBreaker = Option.Option<CircuitBreaker.CircuitBreaker>
+
+const isUnknownBackend = Schema.is(UnknownBackend)
 
 /** Typed error returned by per-backend circuit-guarded probes. */
 export type ProbeError = ComfyRequestError | CircuitBreaker.CircuitBreakerError
@@ -56,31 +72,43 @@ export const withGuardedBackend = <A, E, R>(
 
 /**
  * Runs a single backend read through `breaker` using `backends.circuitKeyFor(id)`,
- * collapsing `UnknownBackend` to `Option.none()` while keeping `ComfyRequestError`
- * and `CircuitBreakerError` in the error channel.
+ * collapsing `UnknownBackend` to `Option.none()` while keeping the read's own
+ * errors and `CircuitBreakerError` in the error channel.
  */
-export const withCircuitBackend = <A>(
+export const withCircuitBackend = <A, E>(
   backends: BackendsService,
   breaker: MaybeBreaker,
   id: BackendId,
-  f: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>
-): Effect.Effect<Option.Option<A>, ProbeError> =>
+  f: (handle: BackendHandle) => Effect.Effect<A, E>
+): Effect.Effect<Option.Option<A>, E | CircuitBreaker.CircuitBreakerError> =>
   Effect.flatMap(backends.circuitKeyFor(id), (key) =>
     executeWithCircuit(breaker, key, withBackend(backends, id, f))
   ).pipe(
     Effect.asSome,
-    Effect.catchTag("UnknownBackend", () => Effect.succeedNone)
+    Effect.catchIf(
+      (error) => isUnknownBackend(error),
+      () => Effect.succeedNone
+    )
   )
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
 
-const toScatterFailure = (error: ProbeError): ComfyRequestError | NoAvailableBackend =>
+const toScatterFailure = <E>(error: E | CircuitBreaker.CircuitBreakerError): E | NoAvailableBackend =>
   isCircuitBreakerError(error) ? circuitErrorToNoAvailableBackend(error) : error
 
-const firstScatterFailure = (errors: Array.NonEmptyReadonlyArray<ProbeError>): ComfyRequestError | NoAvailableBackend =>
-  Option.getOrElse(
-    Array.findFirst(errors, (error) => isComfyRequestError(error)),
-    () => toScatterFailure(errors[0])
+// Of the reasons no backend answered: a request that failed, then an open
+// circuit, which both may pass, then what a backend refused for good.
+const firstScatterFailure = <E>(
+  errors: Array.NonEmptyReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
+): E | NoAvailableBackend =>
+  toScatterFailure(
+    Option.getOrElse(
+      Option.orElse(
+        Array.findFirst(errors, (error) => isComfyRequestError(error)),
+        () => Array.findFirst(errors, (error) => isCircuitBreakerError(error))
+      ),
+      () => errors[0]
+    )
   )
 
 /** Records every output `ImageRef` of `entries` under `backendId` in `directory`. */
@@ -382,19 +410,20 @@ export const locateImageStream = (
 // metadata, then the folder without the file.
 const foundRank: Readonly<Record<ModelMetadataNotFound["missing"], number>> = { metadata: 0, file: 1, folder: 2 }
 
-/**
- * Reads a model file's metadata from a backend that has the file. Each
- * backend keeps models of its own, whatever the pool's storage, so this asks
- * them all, at most `SCATTER_CONCURRENCY` at a time, up to the first that
- * answers with metadata. When none does, it fails with the request error or
- * open circuit that kept a backend from answering, if any (as `findImage`
- * does), and otherwise with the `ModelMetadataNotFound` that found the most.
- */
-export const findModelMetadata = Effect.fnUntraced(function* (
+// Asks every backend, at most `SCATTER_CONCURRENCY` at a time, up to the first
+// that has what `ask` looks for; `ask` succeeds with why a backend has it not.
+// When none has it, it fails with the request error or open circuit that kept
+// a backend from answering, if any (as `findImage` does), and otherwise with
+// the first of the misses by `missOrder`.
+const findFirst = Effect.fnUntraced(function* <A, Miss>(
   backends: BackendsService,
-  model: { readonly folder: string; readonly filename: string },
-  breaker: MaybeBreaker
-): Effect.fn.Return<ModelMetadata, ModelMetadataNotFound | ComfyRequestError | NoAvailableBackend> {
+  breaker: MaybeBreaker,
+  ask: (handle: BackendHandle) => Effect.Effect<Result.Result<A, Miss>, ComfyRequestError>,
+  missOrder: Order.Order<Miss>
+): Effect.fn.Return<
+  { readonly backendId: BackendId; readonly value: A },
+  Miss | ComfyRequestError | NoAvailableBackend
+> {
   const ids = yield* backends.ids
   if (!Array.isReadonlyArrayNonEmpty(ids)) {
     return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
@@ -403,10 +432,7 @@ export const findModelMetadata = Effect.fnUntraced(function* (
     Stream.mapEffect(
       (id) =>
         withCircuitBackend(backends, breaker, id, (handle) =>
-          handle.procedures.GetModelMetadata(model).pipe(
-            Effect.map((metadata) => Result.succeed(metadata)),
-            Effect.catchTag("ModelMetadataNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
-          )
+          Effect.map(ask(handle), (answer) => Result.map(answer, (value) => ({ backendId: id, value })))
         ).pipe(Effect.result),
       { concurrency: SCATTER_CONCURRENCY, unordered: true }
     ),
@@ -417,22 +443,82 @@ export const findModelMetadata = Effect.fnUntraced(function* (
   )
 
   const [answered, errors] = Array.separate(probes)
-  const [found, notFound] = Array.separate(Array.getSomes(answered))
+  const [found, misses] = Array.separate(Array.getSomes(answered))
   if (Array.isReadonlyArrayNonEmpty(found)) {
     return found[0]
   }
   if (Array.isReadonlyArrayNonEmpty(errors)) {
     return yield* firstScatterFailure(errors)
   }
-  if (Array.isReadonlyArrayNonEmpty(notFound)) {
-    return yield* Array.min(
-      notFound,
-      Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
-    )
+  if (Array.isReadonlyArrayNonEmpty(misses)) {
+    return yield* Effect.fail(Array.min(misses, missOrder))
   }
   // Every backend left the pool while it was asked.
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
+
+/**
+ * Reads a model file's metadata from a backend that has the file. Each
+ * backend keeps models of its own, whatever the pool's storage, so this asks
+ * them all. When none answers with metadata, it fails with the
+ * `ModelMetadataNotFound` that found the most.
+ */
+export const findModelMetadata = (
+  backends: BackendsService,
+  model: { readonly folder: string; readonly filename: string },
+  breaker: MaybeBreaker
+): Effect.Effect<ModelMetadata, ModelMetadataNotFound | ComfyRequestError | NoAvailableBackend> =>
+  Effect.map(
+    findFirst(
+      backends,
+      breaker,
+      (handle) =>
+        handle.procedures.GetModelMetadata(model).pipe(
+          Effect.map((metadata) => Result.succeed(metadata)),
+          Effect.catchTag("ModelMetadataNotFound", (notFound) => Effect.succeed(Result.fail(notFound)))
+        ),
+      Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
+    ),
+    ({ value }) => value
+  )
+
+type AssetMiss = AssetNotFound | AssetRefused | AssetsDisabled | ComfyRequestError
+
+// How much an answer says about an asset, most first. The request error is the
+// 404 of a ComfyUI older than its Assets API.
+const missRank = (miss: AssetMiss): number =>
+  Match.valueTags(miss, {
+    AssetRefused: () => 0,
+    AssetNotFound: () => 1,
+    AssetsDisabled: () => 2,
+    ComfyRequestError: () => 3
+  })
+
+/**
+ * Finds the backend with an asset's record, and the record. Each backend has
+ * a database of its own, whatever the pool's storage, so this asks them all;
+ * one without the Assets API has no asset.
+ */
+export const findAsset = (
+  backends: BackendsService,
+  id: AssetId,
+  breaker: MaybeBreaker
+): Effect.Effect<{ readonly backendId: BackendId; readonly value: Asset }, AssetMiss | NoAvailableBackend> =>
+  findFirst(
+    backends,
+    breaker,
+    (handle) =>
+      handle.procedures.GetAsset({ id }).pipe(
+        Effect.map((asset) => Result.succeed(asset)),
+        Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], (miss) =>
+          Effect.succeed(Result.fail<AssetMiss>(miss))
+        ),
+        Effect.catchTag("ComfyRequestError", (error) =>
+          isNotFound(error) ? Effect.succeed(Result.fail<AssetMiss>(error)) : Effect.fail(error)
+        )
+      ),
+    Order.mapInput(Number.Order, (miss: AssetMiss) => missRank(miss))
+  )
 
 /** Downloads `ref` in `storage: "local"` mode from whichever backend holds it (`findImage`). */
 export const locateImage = (
@@ -446,17 +532,14 @@ export const locateImage = (
 /**
  * Fans out a read across all registered backends with bounded concurrency.
  * Succeeds if at least one backend answers; fails with the first
- * `ComfyRequestError` or `NoAvailableBackend` when every backend fails or has
- * an open circuit.
+ * `ComfyRequestError`, `NoAvailableBackend` or other error of the read when
+ * every backend fails or has an open circuit.
  */
-export const fanOutRead = Effect.fnUntraced(function* <A>(
+export const fanOutRead = Effect.fnUntraced(function* <A, E>(
   backends: BackendsService,
-  run: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>,
+  run: (handle: BackendHandle) => Effect.Effect<A, E>,
   breaker: MaybeBreaker
-): Effect.fn.Return<
-  ReadonlyArray<{ readonly id: BackendId; readonly value: A }>,
-  ComfyRequestError | NoAvailableBackend
-> {
+): Effect.fn.Return<ReadonlyArray<{ readonly id: BackendId; readonly value: A }>, E | NoAvailableBackend> {
   const ids = yield* backends.ids
   if (!Array.isReadonlyArrayNonEmpty(ids)) {
     return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
@@ -475,7 +558,7 @@ export const fanOutRead = Effect.fnUntraced(function* <A>(
     return present
   }
   if (Array.isReadonlyArrayNonEmpty(errors)) {
-    return yield* firstScatterFailure(errors)
+    return yield* Effect.fail(firstScatterFailure(errors))
   }
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })

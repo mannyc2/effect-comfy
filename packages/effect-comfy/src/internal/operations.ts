@@ -4,16 +4,17 @@
  * (per-backend handles with no inner RPC hop so `Prompts.CallerGone` and fiber
  * context propagate directly).
  */
-import { Effect, Option, Schema, Stream } from "effect"
+import { Array, Effect, Schema, Stream } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "../ComfyConnection.ts"
 import { ServerEvent } from "../ComfyEvents.ts"
 import { type ComfyRpcs, ReactivityKeys } from "../ComfyRpcs.ts"
-import { type NodeReplacements, RunEvent, SystemStats } from "../ComfySchema.ts"
+import { type AssetId, type NodeReplacements, RunEvent, SystemStats } from "../ComfySchema.ts"
 import * as EditorWorkflow from "../workflow/EditorWorkflow.ts"
 import { ObjectInfo } from "../workflow/NodeSpec.ts"
 import * as Template from "../workflow/Template.ts"
+import type * as Assets from "./assets.ts"
 import type * as Files from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import type * as Logs from "./logs.ts"
@@ -47,48 +48,61 @@ export interface BackendServices {
   readonly http: ComfyHttp.ComfyHttp["Service"]
   readonly prompts: Prompts.Prompts["Service"]
   readonly files: Files.Files["Service"]
+  readonly assets: Assets.Assets["Service"]
   readonly templates: Templates.Templates["Service"]
   readonly logs: Logs.Logs["Service"]
 }
 
-/** Builds optional `Reactivity` invalidation helpers shared across single- and multi-host handlers. */
-export const makeReactivity = (reactivity: Option.Option<Reactivity.Reactivity>) => {
-  const invalidate = (keys: ReadonlyArray<string>): Effect.Effect<void> =>
-    Option.match(reactivity, {
-      onNone: () => Effect.void,
-      onSome: (service) => service.invalidate(keys)
-    })
+/** What an invalidation takes: keys, or each key with the ids under it that changed. */
+type Changed = ReadonlyArray<string> | Readonly<Record<string, ReadonlyArray<string>>>
 
-  const mutates =
-    (keys: ReadonlyArray<string>) =>
-    <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-      Option.match(reactivity, {
-        onNone: () => effect,
-        onSome: (service) => service.mutation(keys, effect)
-      })
+/** `Reactivity.mutation`, last in a pipe: invalidates `changed` when the effect succeeds. */
+export const mutates =
+  (reactivity: Reactivity.Reactivity, changed: Changed) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    reactivity.mutation(changed, effect)
 
-  return { invalidate, mutates }
-}
+// A new asset can be a file `LoadImage` and its like list, and a model.
+const createdWith = (tags: ReadonlyArray<string> | undefined): ReadonlyArray<string> => [
+  ReactivityKeys.assets,
+  ReactivityKeys.assetTags,
+  ReactivityKeys.objectInfo,
+  ...(tags !== undefined && Array.contains(tags, "models") ? [ReactivityKeys.models] : [])
+]
+
+// One asset changed. Queries keyed on `assets` hear of it, and those keyed on
+// `comfy/assets:<id>` with this id, but not with another.
+const changedAsset = (id: AssetId): Changed => ({ [ReactivityKeys.assets]: [id], [ReactivityKeys.assetTags]: [] })
 
 /**
  * Builds direct in-fiber procedure functions over one ComfyUI server's
- * services, optionally invalidating `ReactivityKeys` on writes.
+ * services. Every write invalidates the `ReactivityKeys` of what it changes
+ * in the connection's `Reactivity`, so a pool's handles need nothing more.
  */
-export const makeProcedures = (
-  services: BackendServices,
-  reactivity: Option.Option<Reactivity.Reactivity> = Option.none()
-): BackendProcedures => {
-  const { connection, files, http, logs, prompts, templates } = services
+export const makeProcedures = (services: BackendServices): BackendProcedures => {
+  const { assets, connection, files, http, logs, prompts, templates } = services
   const { getJson, postJson } = http
-  const { invalidate, mutates } = makeReactivity(reactivity)
+  const { reactivity } = connection
+  const mutating = (changed: Changed) => mutates(reactivity, changed)
 
+  // A run's outputs become assets when ComfyUI's Assets API is on.
   const notifyRun = <E, R>(stream: Stream.Stream<RunEvent, E, R>): Stream.Stream<RunEvent, E, R> =>
-    Option.isNone(reactivity)
-      ? stream
-      : stream.pipe(
-          Stream.tap((event) => (RunEvent.guards.Queued(event) ? invalidate([ReactivityKeys.queue]) : Effect.void)),
-          Stream.ensuring(invalidate([ReactivityKeys.queue, ReactivityKeys.history]))
-        )
+    stream.pipe(
+      Stream.tap((event) =>
+        RunEvent.guards.Queued(event) ? reactivity.invalidate([ReactivityKeys.queue]) : Effect.void
+      ),
+      Stream.ensuring(
+        reactivity.invalidate([
+          ReactivityKeys.queue,
+          ReactivityKeys.history,
+          ReactivityKeys.assets,
+          ReactivityKeys.assetTags
+        ])
+      )
+    )
+
+  // `/upload/image` and `/upload/mask` record an asset too.
+  const storing = mutating([ReactivityKeys.objectInfo, ReactivityKeys.assets, ReactivityKeys.assetTags])
 
   return {
     GetSystemStats: () => getJson("/system_stats", SystemStats),
@@ -118,26 +132,26 @@ export const makeProcedures = (
       ),
     GetModelMetadata: (model) => files.modelMetadata(model),
     ListEmbeddings: () => getJson("/embeddings", Names),
-    QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutates([ReactivityKeys.queue])),
+    QueuePrompt: (queueing) => prompts.queuePrompt(queueing).pipe(mutating([ReactivityKeys.queue])),
     GetQueue: () => prompts.queue,
-    CancelQueued: ({ promptIds }) => postJson("/queue", { delete: promptIds }).pipe(mutates([ReactivityKeys.queue])),
-    ClearQueue: () => postJson("/queue", { clear: true }).pipe(mutates([ReactivityKeys.queue])),
+    CancelQueued: ({ promptIds }) => postJson("/queue", { delete: promptIds }).pipe(mutating([ReactivityKeys.queue])),
+    ClearQueue: () => postJson("/queue", { clear: true }).pipe(mutating([ReactivityKeys.queue])),
     Interrupt: ({ promptId }) =>
-      postJson("/interrupt", { prompt_id: promptId }).pipe(mutates([ReactivityKeys.queue, ReactivityKeys.history])),
+      postJson("/interrupt", { prompt_id: promptId }).pipe(mutating([ReactivityKeys.queue, ReactivityKeys.history])),
     FreeMemory: ({ freeMemory, unloadModels }) =>
       postJson("/free", { unload_models: unloadModels ?? true, free_memory: freeMemory ?? true }).pipe(
-        mutates([ReactivityKeys.systemStats])
+        mutating([ReactivityKeys.systemStats, ReactivityKeys.vram])
       ),
     GetHistory: (options) => prompts.history(options),
     ListJobs: (options) => prompts.listJobs(options),
     GetJob: ({ jobId }) => prompts.getJob(jobId),
     DeleteHistory: ({ promptIds }) =>
-      postJson("/history", { delete: promptIds }).pipe(mutates([ReactivityKeys.history])),
-    ClearHistory: () => postJson("/history", { clear: true }).pipe(mutates([ReactivityKeys.history])),
+      postJson("/history", { delete: promptIds }).pipe(mutating([ReactivityKeys.history])),
+    ClearHistory: () => postJson("/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),
     GetImage: (ref) => files.image(ref),
     GetImageStream: (ref) => files.imageStream(ref),
-    UploadImage: (uploading) => files.upload(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
-    UploadMask: (uploading) => files.uploadMask(uploading).pipe(mutates([ReactivityKeys.objectInfo])),
+    UploadImage: (uploading) => files.upload(uploading).pipe(storing),
+    UploadMask: (uploading) => files.uploadMask(uploading).pipe(storing),
     Run: ({ workflow, ...queueing }) => notifyRun(prompts.run({ ...queueing, workflow: Effect.succeed(workflow) })),
     WatchPrompt: (watching) => prompts.watch(watching),
     QueueStatus: () => prompts.queueStatus,
@@ -158,9 +172,21 @@ export const makeProcedures = (
     RunTemplate: (input) => notifyRun(templates.run(input)),
     ListWorkflows: () => files.listWorkflows,
     GetWorkflow: ({ path }) => files.readWorkflow(path, EditorWorkflow.EditorWorkflow),
-    SaveWorkflow: (saving) => files.saveWorkflow(saving).pipe(mutates([ReactivityKeys.workflows])),
-    MoveWorkflow: (moving) => files.moveWorkflow(moving).pipe(mutates([ReactivityKeys.workflows])),
-    DeleteWorkflow: ({ path }) => files.deleteWorkflow(path).pipe(mutates([ReactivityKeys.workflows])),
-    ListTemplates: () => files.listGallery
+    SaveWorkflow: (saving) => files.saveWorkflow(saving).pipe(mutating([ReactivityKeys.workflows])),
+    MoveWorkflow: (moving) => files.moveWorkflow(moving).pipe(mutating([ReactivityKeys.workflows])),
+    DeleteWorkflow: ({ path }) => files.deleteWorkflow(path).pipe(mutating([ReactivityKeys.workflows])),
+    ListTemplates: () => files.listGallery,
+    ListAssets: (query) => assets.list(query),
+    GetAsset: ({ id }) => assets.get(id),
+    GetAssetContent: ({ id }) => assets.content(id),
+    GetAssetContentStream: ({ id }) => assets.contentStream(id),
+    HasAssetHash: ({ hash }) => assets.hasHash(hash),
+    UploadAsset: (upload) => assets.upload(upload).pipe(mutating(createdWith(upload.tags))),
+    CreateAssetFromHash: (options) => assets.fromHash(options).pipe(mutating(createdWith(options.tags))),
+    UpdateAsset: (update) => assets.update(update).pipe(mutating(changedAsset(update.id))),
+    DeleteAsset: ({ id }) => assets.remove(id).pipe(mutating(changedAsset(id))),
+    ListAssetTags: (query) => assets.tags(query),
+    AddAssetTags: ({ id, tags }) => assets.addTags(id, tags).pipe(mutating(changedAsset(id))),
+    RemoveAssetTags: ({ id, tags }) => assets.removeTags(id, tags).pipe(mutating(changedAsset(id)))
   }
 }

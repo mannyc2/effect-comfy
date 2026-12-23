@@ -124,6 +124,20 @@
  * the time it was queued, and without the API keys ComfyUI keeps apart), and
  * `/queue`, `/history` and `/api/jobs/{id}` give that back.
  *
+ * With `Options.assets`, it serves ComfyUI 0.48.0's Assets API, off by default
+ * as `--enable-assets` is: the records of uploads and of what each run writes,
+ * under the BLAKE3 digests of their bytes, with ComfyUI's filters, sorting,
+ * cursors, tags and refusals. `Options.assetHashing` is
+ * `--enable-asset-hashing`. The fake differs from ComfyUI in that it:
+ *
+ * - makes no assets of the files that are there from the start, as it has no
+ *   scan of the folders and the models;
+ * - reads no `metadata` from a file, such as an image's size;
+ * - hashes what a run writes at once, where ComfyUI does so in the background;
+ * - words a refusal of a body or a query more briefly, under the same code;
+ * - has no `GET /api/assets/tags/refine`, no EXR previews, and not the
+ *   filters' older names, `include_tags` and `exclude_tags`.
+ *
  * `GET /node_replacements` answers `nodeReplacements`, ComfyUI's replacements
  * for some of its own nodes. The fake keeps a log as ComfyUI's `app/logger.py`
  * does: each write to ComfyUI's output (the `got prompt` line `POST /prompt`
@@ -154,11 +168,10 @@
 import {
   Array,
   Bytes,
+  Clock,
   Context,
-  DateTime,
   Effect,
   FiberSet,
-  Formatter,
   HashSet,
   Latch,
   Layer,
@@ -166,7 +179,6 @@ import {
   Order,
   Predicate,
   Queue,
-  Random,
   Redacted,
   Record,
   Ref,
@@ -185,12 +197,10 @@ import {
   HttpClientError,
   type HttpClientRequest,
   HttpEffect,
-  type Headers,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
-  Mime,
   Multipart,
   Url,
   UrlParams
@@ -201,7 +211,22 @@ import * as ComfyConnection from "../ComfyConnection.ts"
 import * as ComfyHost from "../ComfyHost.ts"
 import * as ComfySchema from "../ComfySchema.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
+import {
+  decodeJson,
+  empty,
+  guessType,
+  json,
+  multipartParts,
+  queryParam,
+  requestJson,
+  servedType,
+  serverError,
+  toJson
+} from "./internal/answers.ts"
+import * as AssetRoutes from "./internal/assetRoutes.ts"
+import * as AssetStore from "./internal/assetStore.ts"
 import * as FileLoaders from "./internal/fileLoaders.ts"
+import { comfyFolders, inputFolder, outputFolder, pathOf, refOf, refPath } from "./internal/folders.ts"
 import * as Jobs from "./internal/jobs.ts"
 import * as MemorySocket from "./internal/memorySocket.ts"
 import * as Optimistic from "./internal/optimistic.ts"
@@ -582,6 +607,19 @@ export interface Options {
    */
   readonly features?: Readonly<Record<string, unknown>> | undefined
   /**
+   * Whether ComfyUI runs with `--enable-assets`: whether the Assets API
+   * answers, and whether uploads and runs make assets of their files. Left
+   * out, it is what `features` says of `assets`, and so false without it, as
+   * ComfyUI starts by default.
+   */
+  readonly assets?: boolean | undefined
+  /**
+   * Whether ComfyUI runs with `--enable-asset-hashing` too, which it needs to
+   * make an asset from a hash (`CreateAssetFromHash`), and to hash what a run
+   * writes. False when left out, as ComfyUI starts by default.
+   */
+  readonly assetHashing?: boolean | undefined
+  /**
    * The files the fake's folders hold as it starts, in place of `cat.png` and
    * `dog.png` in the input folder: `GET /view` serves them, and the loaders'
    * check finds them. `outputImage` is there either way.
@@ -603,8 +641,6 @@ export interface Options {
    */
   readonly onPrompt?: ((prompt: Prompt) => Effect.Effect<Outcome, never, Fake>) | undefined
 }
-
-const toJson = (value: unknown): string => Formatter.formatJson(value)
 
 /** A text frame `{ type, data }`. */
 const frame = (type: string, data: unknown) => toJson({ type, data })
@@ -687,8 +723,6 @@ interface HistoryRecord {
   readonly meta: Record<string, unknown>
 }
 
-const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))
-
 // A `POST /queue` or `POST /history` body: ids to delete, or everything.
 const Deletion = Schema.Struct({
   delete: Schema.optional(Schema.Array(Schema.String)),
@@ -743,24 +777,6 @@ const decodePromptRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({ prompt: Schema.Unknown, prompt_id: Schema.optional(Schema.NullOr(Schema.String)) })
   )
-)
-
-const hexDigits = (count: number) =>
-  Effect.map(
-    Effect.forEach(Array.range(1, count), () => Random.nextIntBetween(0, 15)),
-    (digits) =>
-      Array.join(
-        Array.map(digits, (digit) => digit.toString(16)),
-        ""
-      )
-  )
-
-// A random UUID, as Python's `uuid.uuid4()` makes the ids ComfyUI gives a
-// prompt or a socket sent without one: random hex digits, but for the
-// version (4) and the variant (8 to b).
-const randomUuid = Effect.map(
-  Effect.all([hexDigits(8), hexDigits(4), hexDigits(3), Random.nextIntBetween(8, 11), hexDigits(3), hexDigits(12)]),
-  ([a, b, c, variant, d, e]) => `${a}-${b}-4${c}-${variant.toString(16)}${d}-${e}`
 )
 
 const decodeWorkflowId = Schema.decodeUnknownOption(
@@ -856,13 +872,16 @@ export class Fake extends Context.Service<
      */
     readonly submittedWorkflows: Effect.Effect<ReadonlyArray<ApiWorkflow.ApiWorkflow>>
     /**
-     * The files `POST /upload/image` and `/upload/mask` wrote that are still
-     * there, in the order they were first written, each with its bytes now.
+     * The files `POST /upload/image`, `/upload/mask` and `/api/assets` wrote
+     * that are still there, in the order they were first written, each with
+     * its bytes now. An asset uploaded with bytes ComfyUI already has writes
+     * none.
      */
     readonly uploads: Effect.Effect<ReadonlyArray<StoredFile>>
     /**
      * Removes every file `uploads` lists, as when ComfyUI's input folder is
-     * cleaned, so a workflow that names one names a file that is gone.
+     * cleaned, so a workflow that names one names a file that is gone. The
+     * assets of those files stay, as missing.
      */
     readonly clearUploads: Effect.Effect<void>
     /**
@@ -949,10 +968,14 @@ interface State {
   readonly logSubscribers: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
   /** Whether ComfyUI has read its terminal's size, which a `logs` message sends only when it changes. */
   readonly terminalSized: Ref.Ref<boolean>
+  /** ComfyUI's asset database, and what the Assets API's routes need of the rest. */
+  readonly assets: AssetRoutes.FakeAssets["Service"]
   readonly options: Options
 }
 
 class FakeState extends Context.Service<FakeState, State>()("effect-comfy/testing/FakeComfy/FakeState") {}
+
+type FakeServices = Fake | FakeState | AssetRoutes.FakeAssets
 
 const queueItem = (job: Job) => [job.number, job.promptId, job.prompt, job.extraData, job.outputsToExecute]
 
@@ -981,20 +1004,12 @@ const gotPrompt = "\u{1b}[32m[INFO]\u{1b}[0m got prompt\n"
 // What ComfyUI reads when it has no terminal, as in a container.
 const terminalSize = { cols: 80, rows: 24 }
 
-// A time as Python's `datetime.now().isoformat()` writes it: with no zone (the
-// fake's is UTC), and with microseconds unless they are 0.
-const isoformat = (time: DateTime.Utc): string => {
-  const iso = DateTime.formatIso(time)
-  const millis = String.slice(iso, 20, 23)
-  return millis === "000" ? String.slice(iso, 0, 19) : `${String.slice(iso, 0, 19)}.${millis}000`
-}
-
 // ComfyUI writes to its output: `LogInterceptor` keeps the write (in place of
 // the last, when it starts with a carriage return and the last did not end
 // its line), then, as the stream flushes, `TerminalService` sends it to each
 // client id subscribed, unsubscribing those with no socket.
 const writeLog = Effect.fnUntraced(function* (state: State, text: string) {
-  const write: LogWrite = { t: isoformat(yield* DateTime.now), m: text }
+  const write: LogWrite = { t: Python.isoformat((yield* Clock.currentTimeMillis) * 1000), m: text }
   yield* Ref.update(state.logs, (logs) =>
     Array.takeRight(
       Array.append(
@@ -1042,51 +1057,8 @@ const greet = Effect.fnUntraced(function* (state: State, writer: Socket.Writer, 
 const succeededStatus = { status_str: "success", completed: true }
 const failedStatus = { status_str: "error", completed: false }
 
-// The parts of the paths of ComfyUI's folders, as if it were started in
-// `/ComfyUI`, by the `type` that names them.
-const outputFolder = ["ComfyUI", "output"]
-const inputFolder = ["ComfyUI", "input"]
-const comfyFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
-  output: outputFolder,
-  input: inputFolder,
-  temp: ["ComfyUI", "temp"]
-}
-
 // The user's data folder: `default`'s, as ComfyUI without `--multi-user` uses.
 const userFolder = ["ComfyUI", "user", "default"]
-
-const pathOf = (parts: ReadonlyArray<string>) => `/${Array.join(parts, "/")}`
-
-const nameOf = (path: string) => Option.getOrElse(Array.last(String.split(path, "/")), () => path)
-
-// Where `GET /view` looks for the file an `ImageRef` names: none for a name
-// or a subfolder it refuses.
-const refPath = (ref: ComfySchema.ImageRef): Option.Option<string> => {
-  if (ref.filename === "" || String.startsWith(ref.filename, "/") || String.includes(ref.filename, "..")) {
-    return Option.none()
-  }
-  return Option.flatMap(Record.get(comfyFolders, ref.type), (folder) => {
-    const parts = Python.resolve(folder, ref.subfolder)
-    return Option.as(Python.within(folder, parts), pathOf([...parts, nameOf(ref.filename)]))
-  })
-}
-
-const isFolderType = Schema.is(ComfySchema.FolderType)
-
-// The `ImageRef` of a file in one of ComfyUI's folders, by its path.
-const refOf = (path: string): Option.Option<ComfySchema.ImageRef> =>
-  Array.findFirst(Record.toEntries(comfyFolders), ([type, folder]) => {
-    const prefix = `${pathOf(folder)}/`
-    if (!isFolderType(type) || !String.startsWith(path, prefix)) {
-      return Option.none()
-    }
-    const parts = String.split(String.slice(path, prefix.length), "/")
-    return Option.map(Array.last(parts), (filename) => ({
-      filename,
-      subfolder: Array.join(Array.dropRight(parts, 1), "/"),
-      type
-    }))
-  })
 
 const decodeClassType = Schema.decodeUnknownOption(Schema.Struct({ class_type: Schema.String }))
 const decodeInputs = Schema.decodeUnknownOption(Schema.Struct({ inputs: Schema.Record(Schema.String, Schema.Unknown) }))
@@ -1183,9 +1155,31 @@ const writeOutput = (state: State, node: string, output: ComfySchema.NodeOutput)
     )
   )
 
+const assetsEnabled = (options: Options): boolean =>
+  options.assets ?? Option.contains(Record.get(options.features ?? serverFeatures, "assets"), true)
+
 const fakeLayer = (options: Options) =>
   Layer.effectContext(
     Effect.gen(function* () {
+      const images = yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
+        [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
+        ...(options.files === undefined
+          ? {
+              // The images the samples' `LoadImage` offers.
+              [pathOf([...inputFolder, "cat.png"])]: imageBytes,
+              [pathOf([...inputFolder, "dog.png"])]: imageBytes
+            }
+          : Record.fromEntries(
+              Array.getSomes(
+                Array.map(options.files, (stored) =>
+                  Option.map(refPath(stored.file), (path) => [path, stored.bytes] as const)
+                )
+              )
+            ))
+      })
+      const uploaded = yield* Ref.make<ReadonlyArray<string>>([])
+      const posts = yield* Ref.make<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>([])
+      const upload = yield* Ref.make("")
       const state: State = {
         prompts: yield* SubscriptionRef.make<Prompts>({
           running: [],
@@ -1197,29 +1191,24 @@ const fakeLayer = (options: Options) =>
         }),
         sockets: yield* SubscriptionRef.make<ReadonlyArray<Client>>([]),
         counter: yield* Ref.make(0),
-        images: yield* Ref.make<Readonly<Record<string, Uint8Array>>>({
-          [pathOf([...outputFolder, outputImage.filename])]: imageBytes,
-          ...(options.files === undefined
-            ? {
-                // The images the samples' `LoadImage` offers.
-                [pathOf([...inputFolder, "cat.png"])]: imageBytes,
-                [pathOf([...inputFolder, "dog.png"])]: imageBytes
-              }
-            : Record.fromEntries(
-                Array.getSomes(
-                  Array.map(options.files, (stored) =>
-                    Option.map(refPath(stored.file), (path) => [path, stored.bytes] as const)
-                  )
-                )
-              ))
-        }),
+        images,
         folders: yield* Ref.make(HashSet.empty<string>()),
         succeeded: yield* Ref.make(HashSet.empty<string>()),
-        uploaded: yield* Ref.make<ReadonlyArray<string>>([]),
+        uploaded,
         queued: yield* Ref.make<ReadonlyArray<ApiWorkflow.ApiWorkflow>>([]),
         logs: yield* Ref.make<ReadonlyArray<LogWrite>>([]),
         logSubscribers: yield* SubscriptionRef.make<ReadonlyArray<string>>([]),
         terminalSized: yield* Ref.make(false),
+        assets: {
+          enabled: assetsEnabled(options),
+          hashing: options.assetHashing === true,
+          modelFolders: Record.keys(options.models ?? modelFolders),
+          store: yield* Ref.make(AssetStore.empty),
+          files: images,
+          uploaded,
+          posts,
+          upload
+        },
         options
       }
 
@@ -1289,7 +1278,7 @@ const fakeLayer = (options: Options) =>
                 SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, lastNode: Option.some(node) })),
                 send("executing", { node, display_node: node, prompt_id: promptId })
               )
-        const output = { images: [outputImage] }
+        const save = AssetRoutes.registerOutput(state.assets, { images: [outputImage] }, promptId)
 
         // `execute_async` forgets the node as it ends, then `task_done` writes
         // the history and updates the queue, then the worker tells the client
@@ -1340,6 +1329,7 @@ const fakeLayer = (options: Options) =>
           // ComfyUI's progress registry: each node that started, as it stands.
           const started = yield* Ref.make<Readonly<Record<string, unknown>>>({})
           const ran = yield* Ref.make<ReadonlyArray<string>>([])
+          const shown = yield* Ref.make<Readonly<Record<string, ComfySchema.NodeOutput>>>({})
           const showProgress = (node: string, value: number, max: number, phase: "running" | "finished") =>
             Effect.flatMap(
               Ref.updateAndGet(started, (all) =>
@@ -1350,8 +1340,8 @@ const fakeLayer = (options: Options) =>
           const interrupted = Effect.map(SubscriptionRef.get(state.prompts), (prompts) => prompts.interrupted)
           // The history keeps the outputs of the nodes that finished, and where each came from.
           const end = (status: { readonly status_str: string; readonly completed: boolean }) =>
-            Effect.flatMap(Ref.get(ran), (finished) => {
-              const kept = Record.filter(outputs, (_, node) => Array.contains(finished, node))
+            Effect.flatMap(Ref.get(shown), (sent) => {
+              const kept = Record.filterMap(outputs, (_, node) => Result.fromOption(Record.get(sent, node), () => node))
               return finish(
                 kept,
                 status,
@@ -1421,10 +1411,12 @@ const fakeLayer = (options: Options) =>
               yield* end(failedStatus)
               return
             }
-            const shown = Record.get(outputs, node)
-            if (Option.isSome(shown)) {
-              yield* writeOutput(state, node, shown.value)
-              yield* send("executed", { node, display_node: node, output: shown.value, prompt_id: promptId })
+            const written = Record.get(outputs, node)
+            if (Option.isSome(written)) {
+              yield* writeOutput(state, node, written.value)
+              const output = yield* AssetRoutes.registerOutput(state.assets, written.value, promptId)
+              yield* Ref.update(shown, (all) => Record.set(all, node, output))
+              yield* send("executed", { node, display_node: node, output, prompt_id: promptId })
             }
             // ComfyUI finishes a node's progress at its `max`.
             const max = Option.match(Array.last(steps), { onNone: () => 1, onSome: (step) => step.max })
@@ -1446,6 +1438,7 @@ const fakeLayer = (options: Options) =>
         if (HashSet.has(yield* Ref.get(state.succeeded), key)) {
           const nodes = Option.match(decodeObject(job.prompt), { onNone: () => [], onSome: (all) => Record.keys(all) })
           yield* record("execution_cached", { nodes, prompt_id: promptId, timestamp })
+          const output = yield* save
           yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
           yield* sendOrBroadcast("progress_state", {
             prompt_id: promptId,
@@ -1497,6 +1490,7 @@ const fakeLayer = (options: Options) =>
         )
         yield* sendOrBroadcast("progress", { value: 2, max: 2, prompt_id: promptId, node: "3" })
         yield* executing("9")
+        const output = yield* save
         yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
         yield* record("execution_success", { prompt_id: promptId, timestamp })
         yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
@@ -1519,12 +1513,12 @@ const fakeLayer = (options: Options) =>
       )
 
       const fake = Fake.of({
-        posts: yield* Ref.make<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>([]),
+        posts,
         hellos: yield* Queue.unbounded<string>(),
         classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
         files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
         users: yield* Ref.make<ReadonlyArray<string>>([]),
-        upload: yield* Ref.make(""),
+        upload,
         release: SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, released: true })),
         dropSockets: Effect.gen(function* () {
           const sockets = yield* SubscriptionRef.getAndSet(state.sockets, [])
@@ -1537,55 +1531,28 @@ const fakeLayer = (options: Options) =>
         ),
         submittedWorkflows: Ref.get(state.queued),
         uploads: Effect.gen(function* () {
-          const images = yield* Ref.get(state.images)
+          const files = yield* Ref.get(state.images)
           const paths = yield* Ref.get(state.uploaded)
           return Array.getSomes(
             Array.map(paths, (path) =>
-              Option.flatMap(Record.get(images, path), (bytes) => Option.map(refOf(path), (file) => ({ file, bytes })))
+              Option.flatMap(Record.get(files, path), (bytes) => Option.map(refOf(path), (file) => ({ file, bytes })))
             )
           )
         }),
-        clearUploads: Effect.flatMap(Ref.getAndSet(state.uploaded, []), (paths) =>
-          Ref.update(state.images, (images) => Record.filter(images, (_, path) => !Array.contains(paths, path)))
-        ),
+        clearUploads: Effect.gen(function* () {
+          const paths = yield* Ref.getAndSet(state.uploaded, [])
+          yield* Ref.update(state.images, (files) => Record.filter(files, (_, path) => !Array.contains(paths, path)))
+          yield* Ref.update(state.assets.store, (store) => AssetStore.retire(store, paths))
+        }),
         log: (text) => writeLog(state, text),
         logSubscribers: SubscriptionRef.changes(state.logSubscribers)
       })
-      return Context.make(Fake, fake).pipe(Context.add(FakeState, state))
+      return Context.make(Fake, fake).pipe(
+        Context.add(FakeState, state),
+        Context.add(AssetRoutes.FakeAssets, state.assets)
+      )
     })
   )
-
-// A value as Python's `json.dumps` writes it, as ComfyUI answers: JSON, but
-// for the floats JSON has no words for, which it writes as `NaN`, `Infinity`
-// and `-Infinity` (so a strict parser fails on them, as on ComfyUI's), and
-// for -0.0, which it keeps.
-const dumps = (value: unknown): string =>
-  Predicate.isNumber(value)
-    ? Number.isNaN(value)
-      ? "NaN"
-      : value === Infinity
-        ? "Infinity"
-        : value === -Infinity
-          ? "-Infinity"
-          : Object.is(value, -0)
-            ? "-0.0"
-            : toJson(value)
-    : Array.isArray(value)
-      ? `[${Array.join(
-          Array.map(value, (item) => (item === undefined ? "null" : dumps(item))),
-          ","
-        )}]`
-      : Predicate.isObject(value)
-        ? `{${Array.join(
-            Array.filterMap(Record.toEntries(value), ([key, item]) =>
-              item === undefined ? Result.failVoid : Result.succeed(`${toJson(key)}:${dumps(item)}`)
-            ),
-            ","
-          )}}`
-        : toJson(value)
-
-const json = (body: unknown, status = 200) =>
-  HttpServerResponse.text(dumps(body), { status, contentType: "application/json" })
 
 // Prompt ids are UUIDs, never integer-like, so an object keeps their order.
 const toLegacyHistory = (record: HistoryRecord) => ({
@@ -1699,18 +1666,6 @@ const jobSortKey = (sortBy: string, job: Readonly<Record<string, unknown>>): num
   const end = number("execution_end_time")
   return start !== 0 && end !== 0 ? end - start : 0
 }
-
-// ComfyUI answers a missing thing, and what only changes its state, with no body.
-const empty = (status = 200) => HttpServerResponse.empty({ status })
-
-// What aiohttp answers when a handler raises.
-const serverError = HttpServerResponse.text("500 Internal Server Error\n\nServer got itself in trouble", {
-  status: 500
-})
-
-const requestJson = Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-  Effect.flatMap(request.text, (text) => decodeJson(text))
-)
 
 // Notes a POSTed JSON body in `posts`, then decodes it.
 const recordPost = <A>(path: string, schema: Schema.Decoder<A>) =>
@@ -1841,13 +1796,13 @@ const walk = (data: UserData, folder: string): ReadonlyArray<Listed> => {
   const byName = (paths: Iterable<string>) =>
     Array.sort(
       Array.filter(Array.fromIterable(paths), (path) => isIn(folder, path)),
-      Order.mapInput(Python.strOrder, (path: string) => nameOf(path))
+      Order.mapInput(Python.strOrder, (path: string) => Python.basename(path))
     )
   const folders = byName(data.folders)
   return [
-    ...Array.map(folders, (path): Listed => ({ name: nameOf(path), path, type: "directory" })),
+    ...Array.map(folders, (path): Listed => ({ name: Python.basename(path), path, type: "directory" })),
     ...Array.map(byName(Record.keys(data.files)), (path): Listed => ({
-      name: nameOf(path),
+      name: Python.basename(path),
       path,
       type: "file",
       size: 100,
@@ -1866,15 +1821,6 @@ const listingOrder: Order.Order<Listed> = Order.combine(
 
 // A file's details, as `full_info=true` asks for, `modified` in milliseconds.
 const fileInfo = (path: string) => ({ path, size: 100, modified: savedAt * 1000, created: savedAt * 1000 })
-
-// A query parameter, as aiohttp's `request.query.get` reads it: the first
-// value of a repeated one.
-const queryParam = (name: string) =>
-  Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
-    Option.flatMap(HttpServerRequest.toURL(request), (url) =>
-      UrlParams.getFirst(UrlParams.fromInput(url.searchParams), name)
-    )
-  )
 
 // A flag ComfyUI reads with `.lower() == "true"`.
 const flag = (name: string) =>
@@ -2134,20 +2080,6 @@ const withMaskAlpha = Effect.fnUntraced(function* (
   return Option.some(yield* Png.encode(masked.value))
 })
 
-// Python's `os.path.splitext` of a file name: the part before its last `.`,
-// and the rest, but no extension when only dots come before that `.`.
-const splitext = (name: string): readonly [root: string, extension: string] =>
-  Option.match(
-    Option.filter(
-      String.lastIndexOf(name, "."),
-      (dot) => !String.includes(String.slice(name, dot), "/") && !/^\.*$/u.test(nameOf(String.slice(name, 0, dot)))
-    ),
-    {
-      onNone: () => [name, ""] as const,
-      onSome: (dot) => [String.slice(name, 0, dot), String.slice(name, dot)] as const
-    }
-  )
-
 // As ComfyUI's `image_upload` names a file it is not told to overwrite: the
 // name it was sent, or `name (1).png` and so on past the files already in the
 // folder, stopping at a file with the same bytes, which it keeps.
@@ -2157,7 +2089,7 @@ const uploadName = (
   filename: string,
   content: Uint8Array
 ): string => {
-  const [root, extension] = splitext(filename)
+  const [root, extension] = Python.splitext(filename)
   const candidates = [filename, ...Array.makeBy(Record.size(stored) + 1, (i) => `${root} (${i + 1})${extension}`)]
   return Option.getOrElse(
     Array.findFirst(candidates, (name) =>
@@ -2169,20 +2101,6 @@ const uploadName = (
     () => filename
   )
 }
-
-// The type `GET /view` gives a file, by its name, as Python's `mimetypes`
-// does: `application/octet-stream` for a name that says none, and for a type
-// that can carry a script (HTML, SVG, ...), so that no browser runs one.
-const viewType = (filename: string): string =>
-  Option.getOrElse(
-    Option.filter(Mime.getType(filename), (type) => !/html|javascript|css|xml/u.test(type)),
-    () => "application/octet-stream"
-  )
-
-// Notes a file an upload wrote, for `Fake.uploads`, which reads it while it
-// is there.
-const noteUpload = (state: State, path: string) =>
-  Ref.update(state.uploaded, (paths) => (Array.contains(paths, path) ? paths : [...paths, path]))
 
 // The extensions Python's `mimetypes` takes for an image's from its own
 // table (`guess_type` with `strict=False`, in Python 3.12, with no system
@@ -2215,20 +2133,16 @@ const inputImages = (stored: Readonly<Record<string, Uint8Array>>): ReadonlyArra
   return Array.sort(names, Python.strOrder)
 }
 
-// The parts of a multipart body, each with its bytes when it is a file. As
-// in ComfyUI, a part with a file name is a file, whatever its type.
-const multipartParts = (raw: Uint8Array, headers: Headers.Headers) =>
-  Stream.succeed(raw).pipe(
-    Stream.pipeThroughChannel(Multipart.makeChannel(headers)),
-    Stream.mapEffect((part) =>
-      Effect.map(Multipart.isFile(part) ? part.contentEffect : Effect.succeed(new Uint8Array()), (content) => ({
-        part,
-        content
-      }))
-    ),
-    Stream.runCollect,
-    Effect.provideService(Multipart.FieldMimeTypes, [])
-  )
+// What `/upload/image` and `/upload/mask` answer of the file they settled on.
+const uploadAnswer = Effect.fnUntraced(function* (
+  state: State,
+  folder: ReadonlyArray<string>,
+  file: { readonly name: string; readonly subfolder: string; readonly type: string }
+) {
+  const path = pathOf(Python.resolve(folder, file.name))
+  const asset = yield* AssetRoutes.registerUpload(state.assets, { path, subfolder: file.subfolder, type: file.type })
+  return json({ ...file, asset: Option.getOrUndefined(asset) })
+})
 
 const decodeFeatureFlags = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ type: Schema.Literal("feature_flags") }))
@@ -2239,8 +2153,8 @@ const isFeatureFlags = (message: string) => Option.isSome(decodeFeatureFlags(mes
 // what kind of file ComfyUI's own loaders list for each.
 const uploadFlags: Readonly<Record<string, (name: string) => boolean>> = {
   image_upload: (name) => HashSet.has(imageExtensions, extensionOf(name)),
-  audio_upload: (name) => Option.exists(Mime.getType(name), (type) => /^(audio|video)\//u.test(type)),
-  video_upload: (name) => Option.exists(Mime.getType(name), (type) => String.startsWith(type, "video/")),
+  audio_upload: (name) => Option.exists(guessType(name), (type) => /^(audio|video)\//u.test(type)),
+  video_upload: (name) => Option.exists(guessType(name), (type) => String.startsWith(type, "video/")),
   file_upload: (name) => /\.(gltf|glb|obj|fbx|stl|spz|splat|ply|ksplat)$/iu.test(name)
 }
 
@@ -2343,7 +2257,15 @@ const modelFolders: Readonly<Record<string, ReadonlyArray<string>>> = {
   vae: []
 }
 
-const models = Effect.map(FakeState, (state) => state.options.models ?? modelFolders)
+// Those uploaded through the Assets API are listed after the others.
+const models = Effect.gen(function* () {
+  const { images, options } = yield* FakeState
+  const paths = Record.keys(yield* Ref.get(images))
+  return Record.map(options.models ?? modelFolders, (files, folder) => [
+    ...files,
+    ...Array.getSomes(Array.map(paths, (path) => AssetStore.modelIn(folder, path)))
+  ])
+})
 
 const metadataByFolder = Effect.map(FakeState, (state) => state.options.modelMetadata ?? modelMetadata)
 
@@ -2351,14 +2273,17 @@ const metadataByFolder = Effect.map(FakeState, (state) => state.options.modelMet
 // `/models/{folder}` does not.
 const legacyFolders: Readonly<Record<string, string>> = { unet: "diffusion_models", clip: "text_encoders" }
 
-const features = Effect.map(FakeState, (state) => state.options.features ?? serverFeatures)
+const features = Effect.map(
+  FakeState,
+  ({ assets, options }) => options.features ?? { ...serverFeatures, assets: assets.enabled }
+)
 
 // ComfyUI makes a client id, `uuid.uuid4().hex`, for a socket that sends none.
 const clientIdOf = (sent: Option.Option<string>) =>
   Option.match(
     Option.filter(sent, (id) => id !== ""),
     {
-      onNone: () => Effect.map(randomUuid, (id) => String.replaceAll(id, "-", "")),
+      onNone: () => Effect.map(Python.uuid4, (id) => String.replaceAll(id, "-", "")),
       onSome: (id) => Effect.succeed(id)
     }
   )
@@ -2406,7 +2331,75 @@ const serveSocket = Effect.fnUntraced(function* (clientId: string, socket: Socke
   yield* Effect.ignore(Effect.forever(reader.value.pull))
 })
 
+// `GET /view`: a file of ComfyUI's folders.
+const view = Effect.gen(function* () {
+  const state = yield* FakeState
+  const requested = yield* queryParam("filename")
+  // ComfyUI answers a request that names no file with a 404.
+  if (Option.isNone(requested)) {
+    return empty(404)
+  }
+  if (String.startsWith(requested.value, "blake3:")) {
+    return Option.match(yield* AssetRoutes.viewHash(state.assets, requested.value), {
+      onNone: () => empty(404),
+      onSome: ({ bytes, contentType }) => HttpServerResponse.uint8Array(bytes, { contentType })
+    })
+  }
+  const [filename, annotated] = annotatedFilepath(requested.value)
+  // As ComfyUI does: an empty name, or one that could climb out of its
+  // folder, or a folder type it does not have, is a bad request.
+  if (filename === "" || String.startsWith(filename, "/") || String.includes(filename, "..")) {
+    return empty(400)
+  }
+  const folder = Option.isSome(annotated)
+    ? annotated
+    : Record.get(
+        comfyFolders,
+        Option.getOrElse(yield* queryParam("type"), () => "output")
+      )
+  if (Option.isNone(folder)) {
+    return empty(400)
+  }
+  // A subfolder that leaves the folder is forbidden.
+  const subfolder = yield* queryParam("subfolder")
+  const directory = Option.match(subfolder, {
+    onNone: () => Option.some(folder.value),
+    onSome: (path) => {
+      const parts = Python.resolve(folder.value, path)
+      return Option.as(Python.within(folder.value, parts), parts)
+    }
+  })
+  if (Option.isNone(directory)) {
+    return empty(403)
+  }
+  // ComfyUI serves the name after the last `/`, from that folder.
+  const file = pathOf([...directory.value, Python.basename(filename)])
+  const stored = Record.get(yield* Ref.get(state.images), file)
+  if (Option.isNone(stored)) {
+    return empty(404)
+  }
+  // `rgb` and `a` have Pillow write the image anew, as a PNG, and fail on
+  // a file it cannot read; any other channel serves the file as it is.
+  const channel = yield* queryParam("channel")
+  const remake = Option.flatMap(channel, (name) =>
+    name === "rgb"
+      ? Option.some((image: Png.Image) => Png.rgbChannels(image))
+      : name === "a"
+        ? Option.some((image: Png.Image) => Png.alphaChannel(image))
+        : Option.none()
+  )
+  if (Option.isNone(remake)) {
+    return HttpServerResponse.uint8Array(stored.value, { contentType: servedType(guessType(filename)) })
+  }
+  const image = yield* Png.decode(stored.value)
+  if (Option.isNone(image)) {
+    return serverError
+  }
+  return HttpServerResponse.uint8Array(yield* Png.encode(remake.value(image.value)), { contentType: "image/png" })
+})
+
 const Routes = Layer.mergeAll(
+  AssetRoutes.Routes,
   HttpRouter.add(
     "GET",
     "/system_stats",
@@ -2650,8 +2643,8 @@ const Routes = Layer.mergeAll(
       const target = !isFolder(data, to.success)
         ? to.success
         : to.success === ""
-          ? nameOf(from.success)
-          : `${to.success}/${nameOf(from.success)}`
+          ? Python.basename(from.success)
+          : `${to.success}/${Python.basename(from.success)}`
       if (target !== to.success && exists(data, target)) {
         return serverError
       }
@@ -2735,7 +2728,7 @@ const Routes = Layer.mergeAll(
       }
       // ComfyUI makes an id for a prompt whose body names none before it
       // validates the prompt, which is when the fake asks `onPrompt`.
-      const promptId = isJobId(body.prompt_id) ? body.prompt_id : ComfySchema.PromptId.make(yield* randomUuid)
+      const promptId = isJobId(body.prompt_id) ? body.prompt_id : ComfySchema.PromptId.make(yield* Python.uuid4)
       const createdSeq = yield* Ref.get(state.counter)
       const createTime = 1_700_000_000_000 + createdSeq * 1000
       const extraData = promptExtraData(
@@ -3072,74 +3065,9 @@ const Routes = Layer.mergeAll(
       })
     })
   ),
-  HttpRouter.add(
-    "GET",
-    "/view",
-    Effect.gen(function* () {
-      const state = yield* FakeState
-      const requested = yield* queryParam("filename")
-      // ComfyUI answers a request that names no file with a 404.
-      if (Option.isNone(requested)) {
-        return empty(404)
-      }
-      // A name that is a hash: the fake has no assets, as ComfyUI without
-      // `--enable-assets`, which then finds no file by its hash.
-      if (String.startsWith(requested.value, "blake3:")) {
-        return empty(404)
-      }
-      const [filename, annotated] = annotatedFilepath(requested.value)
-      // As ComfyUI does: an empty name, or one that could climb out of its
-      // folder, or a folder type it does not have, is a bad request.
-      if (filename === "" || String.startsWith(filename, "/") || String.includes(filename, "..")) {
-        return empty(400)
-      }
-      const folder = Option.isSome(annotated)
-        ? annotated
-        : Record.get(
-            comfyFolders,
-            Option.getOrElse(yield* queryParam("type"), () => "output")
-          )
-      if (Option.isNone(folder)) {
-        return empty(400)
-      }
-      // A subfolder that leaves the folder is forbidden.
-      const subfolder = yield* queryParam("subfolder")
-      const directory = Option.match(subfolder, {
-        onNone: () => Option.some(folder.value),
-        onSome: (path) => {
-          const parts = Python.resolve(folder.value, path)
-          return Option.as(Python.within(folder.value, parts), parts)
-        }
-      })
-      if (Option.isNone(directory)) {
-        return empty(403)
-      }
-      // ComfyUI serves the name after the last `/`, from that folder.
-      const file = pathOf([...directory.value, nameOf(filename)])
-      const stored = Record.get(yield* Ref.get(state.images), file)
-      if (Option.isNone(stored)) {
-        return empty(404)
-      }
-      // `rgb` and `a` have Pillow write the image anew, as a PNG, and fail on
-      // a file it cannot read; any other channel serves the file as it is.
-      const channel = yield* queryParam("channel")
-      const remake = Option.flatMap(channel, (name) =>
-        name === "rgb"
-          ? Option.some((image: Png.Image) => Png.rgbChannels(image))
-          : name === "a"
-            ? Option.some((image: Png.Image) => Png.alphaChannel(image))
-            : Option.none()
-      )
-      if (Option.isNone(remake)) {
-        return HttpServerResponse.uint8Array(stored.value, { contentType: viewType(filename) })
-      }
-      const image = yield* Png.decode(stored.value)
-      if (Option.isNone(image)) {
-        return serverError
-      }
-      return HttpServerResponse.uint8Array(yield* Png.encode(remake.value(image.value)), { contentType: "image/png" })
-    })
-  ),
+  HttpRouter.add("GET", "/view", view),
+  // ComfyUI has a copy of most routes under `/api`. An asset's `preview_url` names this one.
+  HttpRouter.add("GET", "/api/view", view),
   HttpRouter.add(
     "POST",
     "/upload/image",
@@ -3186,9 +3114,9 @@ const Routes = Layer.mergeAll(
         ] as const
       })
       if (wrote) {
-        yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+        yield* AssetRoutes.noteUpload(state.uploaded, pathOf(Python.resolve(folder, name)))
       }
-      return json({ name, subfolder, type })
+      return yield* uploadAnswer(state, folder, { name, subfolder, type })
     })
   ),
   HttpRouter.add(
@@ -3268,9 +3196,9 @@ const Routes = Layer.mergeAll(
       }
       const { name, wrote } = written.success
       if (wrote) {
-        yield* noteUpload(state, pathOf(Python.resolve(folder, name)))
+        yield* AssetRoutes.noteUpload(state.uploaded, pathOf(Python.resolve(folder, name)))
       }
-      return json({ name, subfolder, type })
+      return yield* uploadAnswer(state, folder, { name, subfolder, type })
     })
   ),
   HttpRouter.add(
@@ -3365,9 +3293,9 @@ const MemoryHttpClient = Layer.effect(
     const client = yield* HttpClient.HttpClient
     const routes = yield* HttpRouter.toHttpEffect(Routes)
     const handler = HttpEffect.toWebHandlerWith<
-      Fake | FakeState,
-      Fake | FakeState | HttpServerRequest.HttpServerRequest | Scope.Scope
-    >(yield* Effect.context<Fake | FakeState>())(routes)
+      FakeServices,
+      FakeServices | HttpServerRequest.HttpServerRequest | Scope.Scope
+    >(yield* Effect.context<FakeServices>())(routes)
     return yield* losing(
       HttpClient.transformResponse(client, (response) =>
         Effect.provideService(response, FetchHttpClient.Fetch, (input, init) => handler(new Request(input, init)))

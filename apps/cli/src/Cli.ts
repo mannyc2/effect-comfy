@@ -11,6 +11,10 @@
  *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
  *   template, checking every value against the server first; `--params`
  *   lists what can be set.
+ * - `comfy upload-asset <file> --tag input`, `create-asset-from-hash`,
+ *   `add-asset-tags` and `remove-asset-tags`: the asset procedures that take
+ *   tags, and `get-asset-content <id> --out <file>`, for a ComfyUI started
+ *   with `--enable-assets`.
  * - `comfy mcp [--readonly] [templates...]`: the procedures in `tools` as an
  *   MCP server over stdio, plus one tool per workflow given (as `run` takes
  *   them), named after its file. With `--readonly`, exposes only the
@@ -88,6 +92,7 @@ import { RpcCli } from "effect-comfy/cli"
 import { ClusterClient } from "effect-comfy/host"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
@@ -106,7 +111,11 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
  * `RunTemplate` are behind the hand-written `run`; `GetImageStream`,
  * `UploadImage` and `UploadMask` are behind `get-image`, `upload-image` and
- * `upload-mask`, which write and read local files rather than JSON.
+ * `upload-mask`, which write and read local files rather than JSON, as
+ * `GetAssetContentStream` and `UploadAsset` are behind `get-asset-content` and
+ * `upload-asset`. `CreateAssetFromHash`, `AddAssetTags` and `RemoveAssetTags`
+ * are hand-written because `--tags`, the flag their `tags` would be, already
+ * picks a backend on every client command.
  *
  * @since 0.0.0
  * @category constants
@@ -141,14 +150,22 @@ export const commands = [
   "SaveWorkflow",
   "MoveWorkflow",
   "DeleteWorkflow",
-  "ListTemplates"
+  "ListTemplates",
+  "ListAssets",
+  "GetAsset",
+  "HasAssetHash",
+  "UpdateAsset",
+  "DeleteAsset",
+  "ListAssetTags"
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
  * The procedures an MCP client sees. `QueueStatus`, `Events` and
- * `SubscribeLogs` never end, so they are not tools. `GetImage` returns an MCP image content block, and
- * `UploadImage` and `UploadMask` take base64-encoded image bytes;
- * `GetImageStream` is not one, since a tool's answer is read whole.
+ * `SubscribeLogs` never end, so they are not tools. `GetImage` and
+ * `GetAssetContent` return an MCP image content block, or the size of a file
+ * that is not an image; `UploadImage`, `UploadMask` and `UploadAsset` take
+ * base64-encoded bytes. `GetImageStream` and `GetAssetContentStream` are not
+ * tools, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants
@@ -186,7 +203,18 @@ export const tools = [
   "SaveWorkflow",
   "MoveWorkflow",
   "DeleteWorkflow",
-  "ListTemplates"
+  "ListTemplates",
+  "ListAssets",
+  "GetAsset",
+  "GetAssetContent",
+  "HasAssetHash",
+  "UploadAsset",
+  "CreateAssetFromHash",
+  "UpdateAsset",
+  "DeleteAsset",
+  "ListAssetTags",
+  "AddAssetTags",
+  "RemoveAssetTags"
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
@@ -435,6 +463,11 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
       withRoutingFlags(Command.provide(uploadMask, options.client)),
+      withRoutingFlags(Command.provide(getAssetContent, options.client)),
+      withRoutingFlags(Command.provide(uploadAsset, options.client)),
+      withRoutingFlags(Command.provide(createAssetFromHash, options.client)),
+      withRoutingFlags(Command.provide(addAssetTags, options.client)),
+      withRoutingFlags(Command.provide(removeAssetTags, options.client)),
       Command.withGlobalFlags(
         Mcp.mcp({ version: options.version, tools, client, headers: routingHeaders }),
         clientRoutingFlags

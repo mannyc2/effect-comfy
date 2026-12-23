@@ -293,6 +293,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
     })
   )
 
+  // A routing flag is read before a command's own, so a field of the same name could not be given.
+  it.effect("gives no derived command a flag that already routes the call", () =>
+    Effect.gen(function* () {
+      for (const name of Array.map(Cli.commands, (tag) => String.kebabCase(tag))) {
+        yield* comfy([name, "--help"])
+        const help = (yield* stdoutLines).at(-1) ?? ""
+        for (const flag of ["--backend", "--tags", "--affinity"]) {
+          const listed = Array.filter(String.split(help, /\s+/), (word) => word === flag)
+          assert.lengthOf(listed, 1, `${name} ${flag}`)
+        }
+      }
+    })
+  )
+
   it.effect("run prints the events of a workflow file and saves its images with --out", () =>
     Effect.gen(function* () {
       const { directory, file } = yield* workflowFile("KSampler")
@@ -1155,7 +1169,12 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "DescribeTemplate",
           "ListWorkflows",
           "GetWorkflow",
-          "ListTemplates"
+          "ListTemplates",
+          "ListAssets",
+          "GetAsset",
+          "GetAssetContent",
+          "HasAssetHash",
+          "ListAssetTags"
         ])
       )
       assert.isTrue(Option.exists(tools, (all) => Array.every(all, (tool) => tool.annotations?.readOnlyHint === true)))

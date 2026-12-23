@@ -12,10 +12,20 @@
  *
  * @since 0.0.0
  */
-import { Schema } from "effect"
+import { Record, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc"
 import {
+  Asset,
+  AssetHash,
+  AssetId,
+  AssetSortBy,
+  AssetsPage,
+  AssetTag,
+  AssetTagsAdded,
+  AssetTagsPage,
+  AssetTagsRemoved,
+  CreatedAsset,
   FolderType,
   GalleryEntry,
   HistoryEntry,
@@ -37,12 +47,18 @@ import {
   ServerFeatures,
   SortOrder,
   SystemStats,
+  TagSortBy,
   TemplateSource,
   Upload,
   WorkflowEntry,
   WorkflowPath
 } from "./ComfySchema.ts"
 import {
+  AssetBlobNotFound,
+  AssetFileMissing,
+  AssetNotFound,
+  AssetRefused,
+  AssetsDisabled,
   ComfyRequestError,
   ModelMetadataNotFound,
   PromptNotFound,
@@ -546,6 +562,313 @@ export const UploadMask = Rpc.make("UploadMask", {
   )
   .annotate(Tool.Destructive, true)
 
+// What every asset procedure can fail with, whatever it asks about.
+const AssetErrors = [AssetsDisabled, AssetRefused, ComfyRequestError] as const
+
+const offset = Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
+
+// ComfyUI splits these lists at the commas, so it cannot look for a tag with
+// one, and takes at most 100 tags in each.
+const filterTags = Schema.optional(
+  Schema.Array(
+    AssetTag.check(
+      Schema.makeFilter((tag) => !String.includes(tag, ","), {
+        expected: "a tag without a comma, which ComfyUI cannot filter by"
+      })
+    )
+  ).check(Schema.isMaxLength(100))
+)
+
+const assetId = AssetId.annotate({ description: "An asset's id, from ListAssets" })
+
+const changedTags = Schema.NonEmptyArray(AssetTag)
+
+// How a caller describes an asset it makes or changes.
+const describing = {
+  userMetadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
+    description: "A JSON object of your own to keep with the asset"
+  }),
+  previewId: Schema.optional(AssetId).annotate({ description: "The asset to show as this one's preview" })
+}
+
+/**
+ * `GET /api/assets`: a page of ComfyUI's records of the files it has. Its
+ * Assets API is off unless ComfyUI was started with `--enable-assets`, and
+ * every asset procedure then fails with `AssetsDisabled`.
+ *
+ * Page with `after`, given the last page's `nextCursor`, so an asset added or
+ * deleted meanwhile neither repeats nor hides another; with `offset` it can,
+ * but only `offset` pages a list sorted by `last_access_time`.
+ *
+ * Each backend of a pool has records of its own. Over several, the first page
+ * is merged and has no cursor; past it, name a backend.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const ListAssets = Rpc.make("ListAssets", {
+  payload: {
+    tagsAll: filterTags.annotate({ description: "Only assets with every one of these tags, such as input" }),
+    tagsAny: filterTags.annotate({ description: "Only assets with at least one of these tags" }),
+    tagsNone: filterTags.annotate({ description: "Only assets with none of these tags" }),
+    nameContains: Schema.optional(Schema.String).annotate({
+      description: "Only assets whose name contains this text, in any case"
+    }),
+    sortBy: Schema.optional(AssetSortBy).annotate({ description: "Sort by created_at (the default) or another field" }),
+    sortOrder: Schema.optional(SortOrder).annotate({ description: "Sort direction: desc (the default) or asc" }),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))).annotate({
+      description: "The most assets to return, up to 500 (20 by default)"
+    }),
+    offset: offset.annotate({
+      description: "How many of the sorted assets to skip (0 by default); ignored when after is given"
+    }),
+    after: Schema.optional(Schema.String).annotate({
+      description: "The nextCursor of the page before, asked with the same sortBy and sortOrder"
+    })
+  },
+  success: AssetsPage,
+  error: Schema.Union(AssetErrors)
+})
+  .annotate(
+    OpenRpc.Description,
+    "List ComfyUI's assets: its records of the inputs, outputs and models it has, newest first, filtered by tag and name. Needs a ComfyUI started with --enable-assets."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /api/assets/{id}`.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const GetAsset = Rpc.make("GetAsset", {
+  payload: { id: assetId },
+  success: Asset,
+  error: Schema.Union([AssetNotFound, ...AssetErrors])
+})
+  .annotate(OpenRpc.Description, "Read one asset's record: its name, tags, hash, size, MIME type and metadata.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /api/assets/{id}/content`, held whole. For a large file, use
+ * `GetAssetContentStream`.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const GetAssetContent = Rpc.make("GetAssetContent", {
+  payload: { id: assetId },
+  success: Schema.Uint8Array,
+  error: Schema.Union([AssetNotFound, AssetFileMissing, ...AssetErrors])
+})
+  .annotate(OpenRpc.Description, "Download an asset's file.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `GET /api/assets/{id}/content` as chunks of at most 64 KiB, in order, as
+ * `GetImageStream` sends a file: ComfyUI's answer is never held whole, and
+ * stopping the stream aborts the request. An error before the first chunk is
+ * the one `GetAssetContent` gives; one after it is a download cut short.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const GetAssetContentStream = Rpc.make("GetAssetContentStream", {
+  payload: { id: assetId },
+  success: Schema.Uint8Array,
+  error: Schema.Union([AssetNotFound, AssetFileMissing, ...AssetErrors]),
+  stream: true
+})
+  .annotate(
+    OpenRpc.Description,
+    "Download an asset's file as a stream of chunks of at most 64 KiB, for files too large to hold whole."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `HEAD /api/assets/hash/{hash}`: whether ComfyUI has a file with these bytes,
+ * so an upload can be spared. A file it has not hashed yet counts as not
+ * there. `CreateAssetFromHash` then makes an asset of it, on a ComfyUI that
+ * also has `--enable-asset-hashing`.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const HasAssetHash = Rpc.make("HasAssetHash", {
+  payload: { hash: AssetHash.annotate({ description: "blake3: and the file's BLAKE3 digest in lowercase hex" }) },
+  success: Schema.Boolean,
+  error: Schema.Union(AssetErrors)
+})
+  .annotate(OpenRpc.Description, "Check whether ComfyUI already has a file with this BLAKE3 hash.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /api/assets` with a file. ComfyUI stores new bytes once, under their
+ * hash, in the folder the tags name; bytes it already has stay where they
+ * are, and the new asset is that file. `ComfySchema.assetFile` says where.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const UploadAsset = Rpc.make("UploadAsset", {
+  payload: {
+    content: Schema.Uint8Array,
+    filename: Schema.String.annotate({ description: "The file's name; ComfyUI keeps its extension" }),
+    tags: Schema.Array(AssetTag).annotate({
+      description:
+        "Exactly one of input, output and models, the folder to store it in, and any tags of your own. models also needs one model_type:<folder>, such as model_type:loras"
+    }),
+    name: Schema.optional(Schema.String).annotate({
+      description: "The asset's name, up to 512 characters; the filename when left out"
+    }),
+    hash: Schema.optional(AssetHash).annotate({
+      description: "The hash the bytes must have; ComfyUI refuses the upload when they do not"
+    }),
+    mimeType: Schema.optional(Schema.String).annotate({
+      description:
+        "The file's MIME type. When left out, ComfyUI guesses it from the file's name, but gives none to bytes it already had"
+    }),
+    ...describing
+  },
+  success: CreatedAsset,
+  error: Schema.Union(AssetErrors)
+})
+  .annotate(
+    OpenRpc.Description,
+    "Upload a file and record it as an asset, with a name, tags and metadata. ComfyUI stores the same bytes only once, and never replaces a file."
+  )
+  .annotate(Tool.Destructive, false)
+
+/**
+ * `POST /api/assets/from-hash`: a new asset of a file ComfyUI already has,
+ * without sending its bytes. ComfyUI does this only when it was started with
+ * `--enable-asset-hashing` too, and fails with `AssetsDisabled` otherwise;
+ * `UploadAsset` works either way.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const CreateAssetFromHash = Rpc.make("CreateAssetFromHash", {
+  payload: {
+    hash: AssetHash.annotate({ description: "blake3: and the file's BLAKE3 digest in lowercase hex" }),
+    name: Schema.optional(Schema.String).annotate({ description: "The asset's name; the digest when left out" }),
+    tags: Schema.optional(Schema.Array(AssetTag)).annotate({
+      description: "Tags of your own. They do not move the file, so they need not name a folder"
+    }),
+    mimeType: Schema.optional(Schema.String).annotate({
+      description: "The file's MIME type; the asset has none when it is left out"
+    }),
+    ...describing
+  },
+  success: CreatedAsset,
+  error: Schema.Union([AssetBlobNotFound, ...AssetErrors])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Make a new asset of a file ComfyUI already has, by its BLAKE3 hash, without uploading it. Fails with AssetBlobNotFound when ComfyUI has no such file. Needs a ComfyUI started with --enable-assets and --enable-asset-hashing."
+  )
+  .annotate(Tool.Destructive, false)
+
+/**
+ * `PUT /api/assets/{id}`. It changes only what it is given, but replaces
+ * `userMetadata` whole. ComfyUI has no way to clear a preview, and tags are
+ * changed with `AddAssetTags` and `RemoveAssetTags`.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const UpdateAsset = Rpc.make("UpdateAsset", {
+  payload: {
+    id: assetId,
+    name: Schema.optional(Schema.String).annotate({
+      description: "A new name for the record; the file keeps its own"
+    }),
+    ...describing
+  },
+  success: Asset,
+  error: Schema.Union([AssetNotFound, ...AssetErrors])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Change an asset's name, user metadata or preview. Give at least one; userMetadata replaces what was there."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `DELETE /api/assets/{id}`: the record only. The file stays on ComfyUI's
+ * disk, where `CreateAssetFromHash` still finds it.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const DeleteAsset = Rpc.make("DeleteAsset", {
+  payload: { id: assetId },
+  error: Schema.Union([AssetNotFound, ...AssetErrors])
+})
+  .annotate(
+    OpenRpc.Description,
+    "Delete an asset's record, with its name, tags and metadata. It cannot be undone. The file itself stays on ComfyUI's disk."
+  )
+  .annotate(Tool.Destructive, true)
+
+/**
+ * `GET /api/tags`. Over several backends of a pool, a tag's count is the sum
+ * of theirs.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const ListAssetTags = Rpc.make("ListAssetTags", {
+  payload: {
+    prefix: Schema.optional(AssetTag.check(Schema.isMaxLength(256))).annotate({
+      description: "Only tags that start with this text; case counts"
+    }),
+    includeUnused: Schema.optional(Schema.Boolean).annotate({
+      description: "Also list the tags no asset has (true by default)"
+    }),
+    sortBy: Schema.optional(TagSortBy).annotate({
+      description: "count_desc (the default), the most used first, or name_asc"
+    }),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
+      description: "The most tags to return, up to 1000 (100 by default)"
+    }),
+    offset: offset.annotate({ description: "How many of the sorted tags to skip (0 by default)" })
+  },
+  success: AssetTagsPage,
+  error: Schema.Union(AssetErrors)
+})
+  .annotate(OpenRpc.Description, "List the tags of ComfyUI's assets, and how many assets have each.")
+  .annotate(Tool.Readonly, true)
+
+/**
+ * `POST /api/assets/{id}/tags`.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const AddAssetTags = Rpc.make("AddAssetTags", {
+  payload: { id: assetId, tags: changedTags.annotate({ description: "The tags to add" }) },
+  success: AssetTagsAdded,
+  error: Schema.Union([AssetNotFound, ...AssetErrors])
+})
+  .annotate(OpenRpc.Description, "Add tags to an asset. Tags it already has stay as they are.")
+  .annotate(Tool.Destructive, false)
+
+/**
+ * `DELETE /api/assets/{id}/tags`. Tags ComfyUI has as its own stay, listed as
+ * `protected`; those for where a file is (`output`) can go like any other.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const RemoveAssetTags = Rpc.make("RemoveAssetTags", {
+  payload: { id: assetId, tags: changedTags.annotate({ description: "The tags to remove" }) },
+  success: AssetTagsRemoved,
+  error: Schema.Union([AssetNotFound, ...AssetErrors])
+})
+  .annotate(OpenRpc.Description, "Remove tags from an asset. Tags that ComfyUI protects stay.")
+  .annotate(Tool.Destructive, true)
+
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
   front: Schema.optional(Schema.Boolean).annotate({
@@ -872,9 +1195,26 @@ export const SubscribeLogs = Rpc.make("SubscribeLogs", {
   .annotate(Tool.Readonly, true)
 
 /**
- * Keys invalidated through Effect's `Reactivity` service when write procedures
- * succeed. Frontends (`AtomRpc`, Effect UI queries) can subscribe to these keys
- * to refresh automatically after mutations.
+ * The keys `effect-comfy` invalidates in Effect's `Reactivity`, for queries
+ * (`AtomRpc`, Effect UI) to refresh by. A write invalidates the keys of what
+ * it changes when it succeeds, and a run `queue`, `history` and `assets` when
+ * it ends.
+ *
+ * All of them are invalidated each time the WebSocket to ComfyUI connects:
+ * what a query read before then can be out of date, as ComfyUI may have
+ * restarted, or changed while nothing listened. The first stream of events
+ * (`Events`, `QueueStatus`, `Run`, `WatchPrompt`) opens the socket, which then
+ * stays open, or reconnects, for as long as the connection's layer lives; an
+ * app that opens none hears only of its own writes.
+ *
+ * - `connection`: the connection changed, connected or not.
+ * - `assets` and `assetTags`: `UpdateAsset`, `DeleteAsset` and the tag
+ *   procedures invalidate `{ [assets]: [id] }`. Key a query of one asset the
+ *   same way: like one keyed on `assets`, it hears of every asset and of a
+ *   new connection. One keyed on `comfy/assets:<id>` alone hears only of
+ *   those four on that asset, so it stays as it was when ComfyUI restarts.
+ * - `models`: the model files; also when a model is uploaded.
+ * - `vram`: the memory models take.
  *
  * @since 0.0.2
  * @category constants
@@ -884,8 +1224,23 @@ export const ReactivityKeys = {
   history: "comfy/history",
   workflows: "comfy/workflows",
   systemStats: "comfy/systemStats",
-  objectInfo: "comfy/objectInfo"
+  objectInfo: "comfy/objectInfo",
+  connection: "comfy/connection",
+  assets: "comfy/assets",
+  assetTags: "comfy/assetTags",
+  models: "comfy/models",
+  vram: "comfy/vram"
 } as const
+
+/**
+ * Every key of `ReactivityKeys`: what a new connection to ComfyUI
+ * invalidates.
+ *
+ * @since 0.0.5
+ * @category constants
+ */
+export const allReactivityKeys: ReadonlyArray<(typeof ReactivityKeys)[keyof typeof ReactivityKeys]> =
+  Record.values(ReactivityKeys)
 
 /**
  * @since 0.0.0
@@ -928,5 +1283,17 @@ export class ComfyRpcs extends RpcGroup.make(
   SaveWorkflow,
   MoveWorkflow,
   DeleteWorkflow,
-  ListTemplates
+  ListTemplates,
+  ListAssets,
+  GetAsset,
+  GetAssetContent,
+  GetAssetContentStream,
+  HasAssetHash,
+  UploadAsset,
+  CreateAssetFromHash,
+  UpdateAsset,
+  DeleteAsset,
+  ListAssetTags,
+  AddAssetTags,
+  RemoveAssetTags
 ) {}

@@ -17,6 +17,14 @@ import {
   String
 } from "effect"
 import {
+  type Asset,
+  AssetHash,
+  AssetId,
+  type AssetsPage,
+  type AssetTagsAdded,
+  type AssetTagsPage,
+  type AssetTagsRemoved,
+  type CreatedAsset,
   type ExtraInfo,
   GalleryEntry,
   type GalleryName,
@@ -39,6 +47,7 @@ import {
   type Queue,
   type QueueEntry,
   type Queued,
+  TagCount,
   type ValidationIssue,
   type WorkflowEntry,
   WorkflowPath
@@ -727,3 +736,128 @@ export const toNodeReplacements = (raw: typeof RawNodeReplacements.Type): NodeRe
     Record.map(raw, (list) => Array.getSomes(Array.map(listOf(list), (item) => toNodeReplacement(item)))),
     (replacements) => replacements.length > 0
   )
+
+// -----------------------------------------------------------------------------
+// Assets
+// -----------------------------------------------------------------------------
+
+const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/u
+
+// ComfyUI writes its times in UTC but does not say so (`2026-12-23T10:00:00`),
+// and a `Date` reads a time without a zone as local.
+const ComfyTime = Schema.String.pipe(
+  Schema.decode({
+    decode: SchemaGetter.transform((time) => (zoned.test(time) ? time : `${time}Z`)),
+    encode: SchemaGetter.passthrough()
+  }),
+  Schema.decodeTo(Schema.DateTimeUtcFromString)
+)
+
+const Metadata = Schema.Record(Schema.String, Schema.Unknown)
+const Names = Schema.Array(Schema.String)
+
+/** An asset as ComfyUI answers with it, fields without a value left out. */
+export const RawAsset = Schema.Struct({
+  id: AssetId,
+  name: Schema.String,
+  hash: NullAsMissing(AssetHash),
+  loader_path: NullAsMissing(Schema.String),
+  display_name: NullAsMissing(Schema.String),
+  is_immutable: Schema.Boolean,
+  size: NullAsMissing(Schema.Int),
+  mime_type: NullAsMissing(Schema.String),
+  tags: Names,
+  preview_url: NullAsMissing(Schema.String),
+  preview_id: NullAsMissing(AssetId),
+  user_metadata: Metadata,
+  metadata: NullAsMissing(Metadata),
+  job_id: NullAsMissing(PromptId),
+  created_at: ComfyTime,
+  updated_at: ComfyTime,
+  last_access_time: NullAsMissing(ComfyTime)
+})
+
+/** What an upload and `from-hash` answer. */
+export const RawCreatedAsset = Schema.Struct({ ...RawAsset.fields, created_new: Schema.Boolean })
+
+/** `GET /api/assets`. */
+export const RawAssetsPage = Schema.Struct({
+  assets: Schema.Array(RawAsset),
+  total: Schema.Int,
+  has_more: Schema.Boolean,
+  next_cursor: NullAsMissing(Schema.String)
+})
+
+/** `GET /api/tags`. */
+export const RawAssetTagsPage = Schema.Struct({
+  tags: Schema.Array(TagCount),
+  total: Schema.Int,
+  has_more: Schema.Boolean
+})
+
+/** `POST /api/assets/{id}/tags`. */
+export const RawTagsAdded = Schema.Struct({ added: Names, already_present: Names, total_tags: Names })
+
+/** `DELETE /api/assets/{id}/tags`. */
+export const RawTagsRemoved = Schema.Struct({
+  removed: Names,
+  not_present: Names,
+  total_tags: Names,
+  protected: Names
+})
+
+/** How the Assets API says why it refused a request. */
+export const AssetRefusal = Schema.Struct({
+  error: Schema.Struct({ code: Schema.String, message: Schema.String })
+})
+
+export const toAsset = (raw: typeof RawAsset.Type): Asset => ({
+  id: raw.id,
+  name: raw.name,
+  hash: raw.hash,
+  loaderPath: raw.loader_path,
+  displayName: raw.display_name,
+  isImmutable: raw.is_immutable,
+  size: raw.size,
+  mimeType: raw.mime_type,
+  tags: raw.tags,
+  previewUrl: raw.preview_url,
+  previewId: raw.preview_id,
+  userMetadata: raw.user_metadata,
+  metadata: raw.metadata,
+  jobId: raw.job_id,
+  createdAt: raw.created_at,
+  updatedAt: raw.updated_at,
+  lastAccessTime: raw.last_access_time
+})
+
+export const toCreatedAsset = (raw: typeof RawCreatedAsset.Type): CreatedAsset => ({
+  ...toAsset(raw),
+  createdNew: raw.created_new
+})
+
+export const toAssetsPage = (raw: typeof RawAssetsPage.Type): AssetsPage => ({
+  assets: Array.map(raw.assets, (asset) => toAsset(asset)),
+  total: raw.total,
+  hasMore: raw.has_more,
+  nextCursor: raw.next_cursor
+})
+
+export const toAssetTagsPage = (raw: typeof RawAssetTagsPage.Type): AssetTagsPage => ({
+  tags: raw.tags,
+  total: raw.total,
+  hasMore: raw.has_more
+})
+
+export const toTagsAdded = (raw: typeof RawTagsAdded.Type): AssetTagsAdded => ({
+  added: raw.added,
+  alreadyPresent: raw.already_present,
+  totalTags: raw.total_tags
+})
+
+export const toTagsRemoved = (raw: typeof RawTagsRemoved.Type): AssetTagsRemoved => ({
+  removed: raw.removed,
+  notPresent: raw.not_present,
+  totalTags: raw.total_tags,
+  protected: raw.protected
+})

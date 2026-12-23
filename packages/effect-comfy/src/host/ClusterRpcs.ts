@@ -34,8 +34,10 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 /**
  * Reactivity invalidation keys emitted by cluster and prompt mutations.
  * `clusterQueue` and `clusterHistory` alias `ComfyRpcs.ReactivityKeys.queue`
- * and `ComfyRpcs.ReactivityKeys.history` so prompt writes invalidate cluster
- * views automatically.
+ * and `ComfyRpcs.ReactivityKeys.history` so prompt writes, and a backend whose
+ * WebSocket connects, invalidate cluster views automatically. `backends` is
+ * for the changes an admin makes; a view of the backends that should follow
+ * their connections too also keys on `ComfyRpcs.ReactivityKeys.connection`.
  *
  * @since 0.0.3
  * @category constants

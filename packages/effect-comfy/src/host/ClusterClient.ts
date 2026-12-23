@@ -228,8 +228,8 @@ export const layerControlRemoteHttp = (
 ): Layer.Layer<ClusterControl, never, HttpClient.HttpClient> => makeControlLayer(httpProtocolLayer(options))
 
 /**
- * In-process `ClusterControl` wired directly to `ComfyBackends` (plus optional
- * `PromptDirectory` and `Reactivity`) with no network hop or bearer token.
+ * In-process `ClusterControl` wired directly to `ComfyBackends` (plus an
+ * optional `PromptDirectory`) with no network hop or bearer token.
  * Without a `PromptDirectory` it reads the one `ComfyBackends` holds, where
  * the pool's other clients (`ComfyPool.layerClient`, `MultiHost.layer`)
  * record prompts too.
@@ -238,7 +238,7 @@ export const layerControlRemoteHttp = (
  * @category layers
  */
 export const layerControl: Layer.Layer<ClusterControl, never, ComfyBackends> = Layer.unwrap(
-  Effect.map(resolvePoolRuntime(), ({ backends, breaker, directory, reactivity }) =>
+  Effect.map(resolvePoolRuntime(), ({ backends, breaker, directory }) =>
     Layer.effect(
       ClusterControl,
       Effect.map(InProcess.makeClient(AllClusterRpcs), (client) =>
@@ -249,10 +249,6 @@ export const layerControl: Layer.Layer<ClusterControl, never, ComfyBackends> = L
           RpcClientError.RpcClientError
         >(client, (error) => Effect.fail(error))
       )
-    ).pipe(
-      Layer.provide(
-        AllClusterRpcs.toLayer(AllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker)))
-      )
-    )
+    ).pipe(Layer.provide(AllClusterRpcs.toLayer(AllClusterRpcs.of(makeClusterHandlers(backends, directory, breaker)))))
   )
 )

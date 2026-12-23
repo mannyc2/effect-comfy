@@ -1,0 +1,278 @@
+/** The Assets API over several backends, each with an asset database of its own. */
+import { NodeSocket } from "@effect/platform-node"
+import { assert, layer } from "@effect/vitest"
+import { Array, Bytes, Context, Effect, Layer, Option, Queue, Record, Stream } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { Reactivity } from "effect/reactivity"
+import { TestClock } from "effect/testing"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyRpcs, ComfySchema } from "../../src/index.ts"
+import {
+  ComfyBackends,
+  ComfyPool,
+  ComfyRouter,
+  PoolError,
+  PoolRouting,
+  PoolSchema,
+  PromptDirectory
+} from "../../src/pool/index.ts"
+import { FakeComfy } from "../../src/testing/index.ts"
+import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { listen } from "../listen.ts"
+
+const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
+
+const { allReactivityKeys, ReactivityKeys } = ComfyRpcs
+const { assets, assetTags, connection, history, objectInfo, queue, systemStats, vram } = ReactivityKeys
+
+const bytesOf = (text: string) => new TextEncoder().encode(text)
+const nobody = ComfySchema.AssetId.make("00000000-0000-4000-8000-000000000000")
+const gpu1 = PoolSchema.BackendId.make("gpu-1")
+
+// Ranks the backends as the pool lists them, so gpu-0 is asked first.
+const inOrder = Layer.succeed(
+  ComfyRouter.ComfyRouter,
+  ComfyRouter.ComfyRouter.of({
+    usesAffinity: false,
+    route: (request, candidates) =>
+      Effect.map(ComfyRouter.filterEligible(request, candidates), (eligible) =>
+        Array.map(eligible, (snapshot) => snapshot.id)
+      )
+  })
+)
+
+const fakeBackend = (options: FakeComfy.Options) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(FakeComfy.layerWith(options).pipe(Layer.provide(nodeHttpServer)))
+    const { baseUrl } = Context.get(context, ComfyConnection.ComfyConnection)
+    const own = yield* Layer.build(ComfyClient.layer({ baseUrl }))
+    // `own` is a client past the pool, which the pool hears nothing of.
+    return { baseUrl, fake: Context.get(context, FakeComfy.Fake), own: Context.get(own, ComfyClient.ComfyClient) }
+  })
+
+const withAssets: FakeComfy.Options = { assets: true, assetHashing: true }
+
+const poolOf = Effect.fnUntraced(function* (gpu0Options: FakeComfy.Options, gpu1Options: FakeComfy.Options) {
+  const first = yield* fakeBackend(gpu0Options)
+  const second = yield* fakeBackend(gpu1Options)
+  const backends = ComfyBackends.layer(
+    { "gpu-0": { connection: { baseUrl: first.baseUrl } }, "gpu-1": { connection: { baseUrl: second.baseUrl } } },
+    { healthCheckInterval: false }
+  )
+  const context = yield* Layer.build(
+    Layer.mergeAll(ComfyPool.layerClient(), ComfyPool.layerComfyClient(), Reactivity.layer).pipe(
+      Layer.provideMerge(Layer.mergeAll(backends, PromptDirectory.layerMemory(), inOrder))
+    )
+  )
+  return {
+    pool: Context.get(context, ComfyPool.PoolClient),
+    comfy: Context.get(context, ComfyClient.ComfyClient),
+    reactivity: Context.get(context, Reactivity.Reactivity),
+    first,
+    second
+  }
+})
+
+// An upload whose bytes are its name, so different names are different files.
+const uploading = (filename: string) => ({ content: bytesOf(filename), filename, tags: ["input"] })
+
+const names = (page: ComfySchema.AssetsPage) => Array.map(page.assets, (asset) => asset.name)
+
+layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
+  it.effect("finds the backend that has an asset, for each procedure that names one", () =>
+    Effect.gen(function* () {
+      const { comfy, pool, second } = yield* poolOf(withAssets, withAssets)
+      const { createdNew, ...made } = yield* second.own("UploadAsset", uploading("cat.txt"))
+      assert.isTrue(createdNew)
+      const { id } = made
+      assert.deepStrictEqual(yield* pool("GetAsset", { id }), made)
+      assert.deepStrictEqual(yield* comfy("GetAsset", { id }), made)
+      assert.deepStrictEqual(yield* pool("GetAssetContent", { id }), bytesOf("cat.txt"))
+      const chunks = yield* Stream.runCollect(comfy("GetAssetContentStream", { id }))
+      assert.deepStrictEqual(Bytes.concat(chunks), bytesOf("cat.txt"))
+      assert.strictEqual((yield* pool("UpdateAsset", { id, name: "renamed.txt" })).name, "renamed.txt")
+      assert.deepStrictEqual((yield* pool("AddAssetTags", { id, tags: ["pet"] })).added, ["pet"])
+      assert.deepStrictEqual((yield* pool("RemoveAssetTags", { id, tags: ["pet"] })).removed, ["pet"])
+
+      // A backend named is the only one asked.
+      const elsewhere = yield* Effect.flip(pool("GetAsset", { id }).pipe(PoolRouting.withBackend("gpu-0")))
+      assert.deepStrictEqual<unknown>(elsewhere, new ComfyError.AssetNotFound({ id }))
+
+      yield* pool("DeleteAsset", { id })
+      for (const missing of [id, nobody]) {
+        const error = yield* Effect.flip(pool("DeleteAsset", { id: missing }))
+        assert.deepStrictEqual<unknown>(error, new ComfyError.AssetNotFound({ id: missing }))
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("lists the assets and tags of every backend as one", () =>
+    Effect.gen(function* () {
+      const { comfy, first, pool, second } = yield* poolOf(withAssets, withAssets)
+      for (const [backend, filename] of [
+        [first, "a"],
+        [second, "bb"],
+        [first, "ccc"],
+        [second, "dddd"]
+      ] as const) {
+        yield* backend.own("UploadAsset", { ...uploading(filename), tags: ["input", `of-${filename}`] })
+      }
+      const bySize = yield* pool("ListAssets", { sortBy: "size", sortOrder: "asc" })
+      assert.deepStrictEqual([names(bySize), bySize.total, bySize.hasMore], [["a", "bb", "ccc", "dddd"], 4, false])
+      const largest = yield* comfy("ListAssets", { sortBy: "size", limit: 3 })
+      assert.deepStrictEqual(
+        [names(largest), largest.total, largest.hasMore, largest.nextCursor],
+        [["dddd", "ccc", "bb"], 4, true, undefined]
+      )
+
+      // What comes after the first page is one backend's to say.
+      const second2 = yield* Effect.flip(pool("ListAssets", { offset: 2 }))
+      assert.instanceOf(second2, PoolError.BackendRequired)
+      const page = yield* pool("ListAssets", { limit: 1 }).pipe(PoolRouting.withBackend("gpu-1"))
+      assert.isDefined(page.nextCursor)
+      const rest = yield* pool("ListAssets", { limit: 1, after: page.nextCursor }).pipe(
+        PoolRouting.withBackend("gpu-1")
+      )
+      assert.strictEqual(rest.total, 2)
+
+      const tags = yield* pool("ListAssetTags", { limit: 3 })
+      assert.deepStrictEqual(tags, {
+        tags: [
+          { name: "input", count: 4 },
+          { name: "uploaded", count: 4 },
+          { name: "of-a", count: 1 }
+        ],
+        total: 6,
+        hasMore: true
+      })
+      const named = yield* comfy("ListAssetTags", { prefix: "of-", sortBy: "name_asc", offset: 2 })
+      assert.deepStrictEqual([Array.map(named.tags, (tag) => tag.name), named.total], [["of-ccc", "of-dddd"], 4])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("makes an asset from a hash on a backend that has the bytes", () =>
+    Effect.gen(function* () {
+      const { pool, second } = yield* poolOf(withAssets, withAssets)
+      const made = yield* second.own("UploadAsset", uploading("cat.txt"))
+      const hash = Option.getOrThrow(Option.fromUndefinedOr(made.hash))
+      assert.isTrue(yield* pool("HasAssetHash", { hash }))
+      const again = yield* pool("CreateAssetFromHash", { hash, name: "again" })
+      assert.strictEqual((yield* second.own("GetAsset", { id: again.id })).name, "again")
+
+      // One backend asked for by name says it does not have them.
+      const miss = new ComfyError.AssetBlobNotFound({ hash })
+      const pinned = pool("CreateAssetFromHash", { hash }).pipe(PoolRouting.withBackend("gpu-0"))
+      assert.deepStrictEqual<unknown>(yield* Effect.flip(pinned), miss)
+      yield* second.fake.clearUploads
+      assert.isFalse(yield* pool("HasAssetHash", { hash }))
+      assert.deepStrictEqual<unknown>(yield* Effect.flip(pool("CreateAssetFromHash", { hash })), miss)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("uploads to one backend, that of the preview when there is one", () =>
+    Effect.gen(function* () {
+      const { first, pool, second } = yield* poolOf(withAssets, withAssets)
+      const cover = yield* second.own("UploadAsset", uploading("cover.png"))
+      const plain = yield* pool("UploadAsset", uploading("plain.txt"))
+      const covered = yield* pool("UploadAsset", { ...uploading("covered.bin"), previewId: cover.id })
+      assert.strictEqual(covered.previewId, cover.id)
+      assert.deepStrictEqual(names(yield* first.own("ListAssets", {})), [plain.name])
+      assert.deepStrictEqual(names(yield* second.own("ListAssets", {})), [covered.name, cover.name])
+      const refused = yield* Effect.flip(pool("UploadAsset", { ...uploading("x.txt"), previewId: nobody }))
+      assert.instanceOf(refused, ComfyError.AssetRefused)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("passes over a backend whose Assets API is off", () =>
+    Effect.gen(function* () {
+      const { pool, second } = yield* poolOf({}, withAssets)
+      const made = yield* pool("UploadAsset", uploading("cat.txt"))
+      const hash = Option.getOrThrow(Option.fromUndefinedOr(made.hash))
+      assert.strictEqual((yield* second.own("GetAsset", { id: made.id })).name, "cat.txt")
+      assert.strictEqual((yield* pool("GetAsset", { id: made.id })).name, "cat.txt")
+      assert.deepStrictEqual(names(yield* pool("ListAssets", {})), ["cat.txt"])
+      assert.strictEqual((yield* pool("ListAssetTags", {})).total, 2)
+      assert.isTrue(yield* pool("HasAssetHash", { hash }))
+      assert.strictEqual((yield* pool("CreateAssetFromHash", { hash, name: "b" })).name, "b")
+      const missing = yield* Effect.flip(pool("GetAsset", { id: nobody }))
+      assert.deepStrictEqual<unknown>(missing, new ComfyError.AssetNotFound({ id: nobody }))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says the Assets API is off when no backend has it", () =>
+    Effect.gen(function* () {
+      const { comfy, pool } = yield* poolOf({}, {})
+      const off = new ComfyError.AssetsDisabled({ feature: "assets" })
+      const errors = [
+        yield* Effect.flip(pool("ListAssets", {})),
+        yield* Effect.flip(comfy("GetAsset", { id: nobody })),
+        yield* Effect.flip(comfy("UploadAsset", uploading("cat.txt"))),
+        yield* Effect.flip(pool("ListAssetTags", {}))
+      ]
+      for (const error of errors) {
+        assert.deepStrictEqual<unknown>(error, off)
+      }
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("copies an asset's file to the backend that runs it", () =>
+    Effect.gen(function* () {
+      const { pool, second } = yield* poolOf(withAssets, withAssets)
+      const asset = yield* pool("UploadAsset", { ...uploading("cat.png"), content: FakeComfy.imageBytes })
+      const image = ComfySchema.filePath(Option.getOrThrow(ComfySchema.assetFile(asset)))
+      const workflow = {
+        "1": { class_type: "LoadImage", inputs: { image } },
+        "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } }
+      }
+      yield* Stream.runDrain(pool("Run", { workflow }).pipe(PoolRouting.withBackend("gpu-1")))
+      assert.lengthOf(yield* second.fake.uploads, 1)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(PlatformLayer, { buildPerTest: true })("ComfyPool reactivity", (it) => {
+  it.effect("invalidates once for a write, whichever client makes it", () =>
+    Effect.gen(function* () {
+      const { comfy, pool, reactivity } = yield* poolOf(withAssets, withAssets)
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      const { id } = yield* pool("UploadAsset", uploading("cat.png"))
+      assert.deepStrictEqual(yield* woken, { [assets]: 1, [assetTags]: 1, [objectInfo]: 1 })
+      const alone = yield* listen(reactivity, [`${assets}:${id}`])
+      yield* comfy("UpdateAsset", { id, name: "renamed.png" })
+      yield* pool("DeleteAsset", { id })
+      assert.deepStrictEqual(yield* woken, { [assets]: 2, [assetTags]: 2 })
+      assert.deepStrictEqual(yield* alone.woken, { [`${assets}:${id}`]: 2 })
+      yield* pool("FreeMemory", {}).pipe(PoolRouting.withBackend(gpu1))
+      assert.deepStrictEqual(yield* woken, { [systemStats]: 1, [vram]: 1 })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("invalidates every key as a backend's socket connects, and connects again", () =>
+    Effect.gen(function* () {
+      const { pool, reactivity, second } = yield* poolOf(withAssets, withAssets)
+      const passes = yield* Queue.unbounded<string>()
+      const unregister = reactivity.registerUnsafe([ReactivityKeys.workflows], () => {
+        Queue.offerUnsafe(passes, "refreshed")
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(unregister))
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      const run = pool("Run", { workflow: { "1": { class_type: "SaveImage", inputs: {} } } }).pipe(
+        PoolRouting.withBackend("gpu-1"),
+        Stream.runDrain
+      )
+      yield* run
+      yield* Queue.take(passes)
+      yield* woken
+      // The socket is open, so a run changes only what a run changes.
+      yield* run
+      assert.deepStrictEqual(yield* woken, { [queue]: 2, [history]: 1, [assets]: 1, [assetTags]: 1 })
+
+      yield* TestClock.adjust("1 second")
+      yield* second.fake.dropSockets
+      yield* Queue.take(passes)
+      assert.deepStrictEqual(
+        yield* woken,
+        Record.fromEntries(Array.map(allReactivityKeys, (key) => [key, key === connection ? 2 : 1]))
+      )
+    }).pipe(Effect.scoped)
+  )
+})

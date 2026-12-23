@@ -4,9 +4,9 @@
  *
  * Each backend gets its own `MemoMap` (`Layer.fresh`), isolating its
  * `ComfyConnection` (WebSocket, `clientId`, `PubSub`), `ComfyHttp`, `Prompts`,
- * `Files`, and `Templates` (`specCache`) while sharing outer platform services
- * (`HttpClient`, `Socket.WebSocketConstructor`) and one bounded live preview
- * cache.
+ * `Files`, `Assets`, and `Templates` (`specCache`) while sharing outer platform
+ * services (`HttpClient`, `Socket.WebSocketConstructor`, `Reactivity`) and one
+ * bounded live preview cache.
  *
  * Provide optional `CircuitBreaker.CircuitBreaker` (via `layerCircuitBreaker`)
  * and `PoolHooks` to the pool layer itself so health probes, snapshots, and
@@ -46,6 +46,7 @@ import {
 } from "effect"
 import { HttpClient } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
+import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
@@ -56,6 +57,7 @@ import {
   type BackendCallbacks,
   BackendEntry,
   type BackendHandle,
+  type BackendPlatform,
   makeBackendLayer,
   makeBackendLayerFromConnection
 } from "./internal/backendHandle.ts"
@@ -291,6 +293,14 @@ export class ComfyBackends extends Context.Service<
     ) => Effect.Effect<HashSet.HashSet<string>, UnknownBackend | ComfyRequestError>
     /** Optional `CircuitBreaker` provided when building this pool. */
     readonly circuitBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
+    /**
+     * The `Reactivity` every backend's connection shares: a write through any
+     * client of the pool, and each backend's WebSocket as it connects,
+     * invalidate `ComfyRpcs.ReactivityKeys` in it.
+     *
+     * @since 0.0.5
+     */
+    readonly reactivity: Reactivity.Reactivity
     /** Current epoch-qualified `CircuitBreaker` key for `id`. */
     readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
     /**
@@ -399,7 +409,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
   monitorConfig: MonitorConfig,
   unhealthyThreshold: number,
   hooks: Option.Option<PoolHooks["Service"]>,
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
+  reactivity: Reactivity.Reactivity
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
   const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
@@ -910,6 +921,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
     reportCapabilities,
     refreshCapabilities,
     circuitBreaker: breakerEffect,
+    reactivity,
     circuitKeyFor,
     resetCircuit,
     preview: (promptId) => previewStore.get(promptId),
@@ -965,7 +977,7 @@ const backendEntryLayerFor = (
   specs: HashMap.HashMap<BackendId, ValidatedEntry<BackendSpec>>,
   id: BackendId,
   previewStore: Previews.PreviewStore["Service"],
-  backendPlatform: Layer.Layer<HttpClient.HttpClient | Socket.WebSocketConstructor>,
+  backendPlatform: Layer.Layer<BackendPlatform>,
   bindCallbacks: (id: BackendId, eagerConnect: boolean) => Effect.Effect<BackendCallbacks>
 ): Layer.Layer<BackendEntry, UnknownBackend> =>
   Option.match(HashMap.get(specs, id), {
@@ -982,7 +994,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
   buildLayerMap: (
     validated: ReadonlyArray<ValidatedEntry<BackendSpec>>,
     previewStore: Previews.PreviewStore["Service"],
-    backendPlatform: Layer.Layer<HttpClient.HttpClient | Socket.WebSocketConstructor>,
+    backendPlatform: Layer.Layer<BackendPlatform>,
     idleTimeToLive: Duration.Duration,
     bindCallbacks: (id: BackendId, eagerConnect: boolean) => Effect.Effect<BackendCallbacks>
   ) => Effect.Effect<LayerMap.LayerMap<BackendId, BackendEntry, UnknownBackend>, never, Scope.Scope>
@@ -1001,13 +1013,15 @@ const makeManagedPool = Effect.fnUntraced(function* (
     true
   )
   // Pin the platform services provided to the pool inside each backend layer so
-  // `RcMap.get`'s caller-context merge cannot overwrite the pool's `HttpClient`
-  // or `WebSocketConstructor` with a caller's own.
+  // `RcMap.get`'s caller-context merge cannot overwrite the pool's `HttpClient`,
+  // `WebSocketConstructor` or `Reactivity` with a caller's own.
   const httpClient = yield* HttpClient.HttpClient
   const webSocketConstructor = yield* Socket.WebSocketConstructor
-  const backendPlatform = Layer.merge(
+  const reactivity = yield* Reactivity.Reactivity
+  const backendPlatform = Layer.mergeAll(
     Layer.succeed(HttpClient.HttpClient, httpClient),
-    Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)
+    Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor),
+    Layer.succeed(Reactivity.Reactivity, reactivity)
   )
   const pool = yield* buildPool(
     Array.map(validated, (item) => [item.id, item.record] as const),
@@ -1016,29 +1030,23 @@ const makeManagedPool = Effect.fnUntraced(function* (
     monitorConfig,
     unhealthyThreshold,
     hooks,
-    breaker
+    breaker,
+    reactivity
   )
   return { pool, validated, monitorConfig }
 })
 
 /**
- * Static pool of named ComfyUI backends.
+ * `layer`, over the `Reactivity` it is given: for a program, or a test, that
+ * has one of its own.
  *
- * Reads optional `PoolHooks` and `CircuitBreaker.CircuitBreaker` from context
- * via `Effect.serviceOption` when provided.
- *
- * Dies with `ComfyConnection.InvalidOption` when `backends` is empty, any key
- * is not a valid `BackendId`, any `weight` is not finite and positive, any
- * `maxQueueDepth` is not a positive integer, any tag is not a valid
- * `BackendTag`, or any pool timing/threshold option is invalid.
- *
- * @since 0.0.3
+ * @since 0.0.5
  * @category layers
  */
-export const layer = (
+export const layerWithoutReactivity = (
   backends: Readonly<Record<string, BackendSpec>>,
   options?: PoolOptions
-): Layer.Layer<ComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+): Layer.Layer<ComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity> =>
   Layer.effect(
     ComfyBackends,
     Effect.gen(function* () {
@@ -1062,21 +1070,42 @@ export const layer = (
   )
 
 /**
- * Dynamic pool of ComfyUI backends supporting runtime `register`, `update`,
- * and `deregister` for auto-scaling / ephemeral GPU workers.
+ * Static pool of named ComfyUI backends.
  *
- * Provides both `ComfyBackends` and `DynamicComfyBackends`. Unlike `layer`,
- * `initial` may be empty (`{}`) and backends may join or leave at runtime;
- * `update` (on connection changes) and `deregister` invalidate `LayerMap`
- * entries cleanly so active streams finish before old connections close.
+ * Reads optional `PoolHooks` and `CircuitBreaker.CircuitBreaker` from context
+ * via `Effect.serviceOption` when provided. Invalidates in Effect's
+ * `Reactivity.layer`: merge that layer into the program to read or listen to
+ * the same one.
+ *
+ * Dies with `ComfyConnection.InvalidOption` when `backends` is empty, any key
+ * is not a valid `BackendId`, any `weight` is not finite and positive, any
+ * `maxQueueDepth` is not a positive integer, any tag is not a valid
+ * `BackendTag`, or any pool timing/threshold option is invalid.
  *
  * @since 0.0.3
  * @category layers
  */
-export const layerDynamic = (
+export const layer = (
+  backends: Readonly<Record<string, BackendSpec>>,
+  options?: PoolOptions
+): Layer.Layer<ComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  layerWithoutReactivity(backends, options).pipe(Layer.provide(Reactivity.layer))
+
+/**
+ * `layerDynamic`, over the `Reactivity` it is given: for a program, or a test,
+ * that has one of its own.
+ *
+ * @since 0.0.5
+ * @category layers
+ */
+export const layerDynamicWithoutReactivity = (
   initial: Readonly<Record<string, BackendSpec>> = {},
   options?: PoolOptions
-): Layer.Layer<ComfyBackends | DynamicComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+): Layer.Layer<
+  ComfyBackends | DynamicComfyBackends,
+  never,
+  HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity
+> =>
   Layer.effectContext(
     Effect.gen(function* () {
       const specsRef = yield* Ref.make(HashMap.empty<BackendId, ValidatedEntry<BackendSpec>>())
@@ -1263,6 +1292,24 @@ export const layerDynamic = (
   )
 
 /**
+ * Dynamic pool of ComfyUI backends supporting runtime `register`, `update`,
+ * and `deregister` for auto-scaling / ephemeral GPU workers.
+ *
+ * Provides both `ComfyBackends` and `DynamicComfyBackends`. Unlike `layer`,
+ * `initial` may be empty (`{}`) and backends may join or leave at runtime;
+ * `update` (on connection changes) and `deregister` invalidate `LayerMap`
+ * entries cleanly so active streams finish before old connections close.
+ *
+ * @since 0.0.3
+ * @category layers
+ */
+export const layerDynamic = (
+  initial: Readonly<Record<string, BackendSpec>> = {},
+  options?: PoolOptions
+): Layer.Layer<ComfyBackends | DynamicComfyBackends, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  layerDynamicWithoutReactivity(initial, options).pipe(Layer.provide(Reactivity.layer))
+
+/**
  * Adapts a single `ComfyConnection` into a one-backend `ComfyBackends` pool so
  * `ComfyPool` or `MultiHost` can run over a single ComfyUI server with the
  * same semantics as a direct connection.
@@ -1306,7 +1353,8 @@ export const layerFromConnection = (
         monitorConfig,
         unhealthyThreshold,
         hooks,
-        breaker
+        breaker,
+        connection.reactivity
       )
       return pool.service
     })

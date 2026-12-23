@@ -13,6 +13,13 @@
  * provided to `layer` runs as it connects and disconnects, so an app can show
  * whether ComfyUI is reachable.
  *
+ * Each time the WebSocket connects, the connection invalidates every key of
+ * `ComfyRpcs.ReactivityKeys` in its `Reactivity`, so queries keyed on them
+ * read again what may have changed while nothing listened. The handlers over
+ * the connection invalidate in the same one after a write. `layer` uses
+ * Effect's own `Reactivity.layer`, which a program builds once: atoms, Effect
+ * UI queries and SQL clients in the program share it.
+ *
  * ComfyUI sends nothing on an idle socket and answers no ping, so a socket
  * whose far side is gone without closing it (a tunnel that died, a proxy or
  * NAT that dropped it) would read as `Connected` forever. When the socket
@@ -59,9 +66,11 @@ import {
   SubscriptionRef
 } from "effect"
 import { Headers, HttpClient, HttpClientRequest, HttpClientResponse, Url } from "effect/http"
+import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import { featureFlags, decodeFrame, ServerEvent } from "./ComfyEvents.ts"
 import { ComfyRequestError, ComfyUnreachable } from "./ComfyError.ts"
+import { allReactivityKeys, ReactivityKeys } from "./ComfyRpcs.ts"
 import { secureRandom } from "./internal/random.ts"
 
 /**
@@ -243,6 +252,11 @@ export class ComfyConnection extends Context.Service<
      * the socket.
      */
     readonly state: Stream.Stream<ConnectionState>
+    /**
+     * Where writes through this connection, and the connection itself,
+     * invalidate `ComfyRpcs.ReactivityKeys`.
+     */
+    readonly reactivity: Reactivity.Reactivity
     /** How long a stream following a prompt goes without news of it before it checks on it. */
     readonly checkAfter: Duration.Duration
     /** How long a stream following a prompt goes without answers from ComfyUI before it fails. */
@@ -362,17 +376,16 @@ const stale = (why: string) =>
   Effect.fail(new Socket.SocketError({ reason: new Socket.SocketReadError({ cause: why }) }))
 
 /**
- * Dies with `InvalidOption` when `connectTimeout`, `checkAfter` or
- * `unreachableAfter` is not a finite duration longer than zero, `probeAfter`
- * is neither that nor `false`, or `checkAfter` is not shorter than
- * `unreachableAfter`. Runs the `ConnectionHooks` in its context, if any.
+ * `layer`, over the `Reactivity` it is given: for a program, or a test, that
+ * has one of its own. `ComfyClient.layerFromConnection` makes the client over
+ * it.
  *
- * @since 0.0.0
+ * @since 0.0.5
  * @category layers
  */
-export const layer = (
+export const layerWithoutReactivity = (
   options: Options
-): Layer.Layer<ComfyConnection, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+): Layer.Layer<ComfyConnection, never, HttpClient.HttpClient | Socket.WebSocketConstructor | Reactivity.Reactivity> =>
   Layer.effect(
     ComfyConnection,
     Effect.gen(function* () {
@@ -448,7 +461,20 @@ export const layer = (
       const connected = yield* Latch.make(false)
       const connects = yield* Ref.make(0)
       const state = yield* SubscriptionRef.make<ConnectionState>(ConnectionState.cases.Idle.make({}))
-      const setState = (next: ConnectionState) => SubscriptionRef.set(state, next)
+      const reactivity = yield* Reactivity.Reactivity
+      // Unsafe on purpose: this fiber has the context of whoever opened the
+      // socket, so `invalidate` would leave the keys to their `withBatch`,
+      // which may be over. A listener that throws must not end the socket.
+      const refresh = (keys: ReadonlyArray<string>) =>
+        Effect.ignoreCause(
+          Effect.sync(() => reactivity.invalidateUnsafe(keys)),
+          { log: true, message: "A Reactivity listener failed" }
+        )
+      const setState = (next: ConnectionState) =>
+        Effect.andThen(
+          SubscriptionRef.set(state, next),
+          refresh(ConnectionState.guards.Connected(next) ? allReactivityKeys : [ReactivityKeys.connection])
+        )
       const hooks = yield* Effect.serviceOption(ConnectionHooks)
       const runHook = (hook: (hooks: ConnectionHooks["Service"]) => Effect.Effect<void>) =>
         Option.match(hooks, {
@@ -642,8 +668,26 @@ export const layer = (
         events,
         connects: Ref.get(connects),
         state: SubscriptionRef.changes(state),
+        reactivity,
         checkAfter,
         unreachableAfter
       })
     })
   )
+
+/**
+ * Dies with `InvalidOption` when `connectTimeout`, `checkAfter` or
+ * `unreachableAfter` is not a finite duration longer than zero, `probeAfter`
+ * is neither that nor `false`, or `checkAfter` is not shorter than
+ * `unreachableAfter`. Runs the `ConnectionHooks` in its context, if any.
+ *
+ * It invalidates in Effect's `Reactivity.layer`: merge that layer into the
+ * program to read or listen to the same one.
+ *
+ * @since 0.0.0
+ * @category layers
+ */
+export const layer = (
+  options: Options
+): Layer.Layer<ComfyConnection, never, HttpClient.HttpClient | Socket.WebSocketConstructor> =>
+  layerWithoutReactivity(options).pipe(Layer.provide(Reactivity.layer))

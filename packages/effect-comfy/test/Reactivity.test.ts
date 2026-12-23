@@ -1,13 +1,20 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
+import { Array, Context, Deferred, Effect, Fiber, Layer, MutableRef, Option, Queue, Record, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
-import { ComfyClient, ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
-import { Samples } from "../src/testing/index.ts"
+import { TestClock } from "effect/testing"
+import { ComfyClient, ComfyConnection, ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
+import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { EditorWorkflow } from "../src/workflow/index.ts"
-import { FakeComfyNode } from "./FakeComfyNode.ts"
+import { fakeComfyNodeWith } from "./FakeComfyNode.ts"
+import { listen } from "./listen.ts"
 
+const { ReactivityKeys, allReactivityKeys } = ComfyRpcs
+const { assets, assetTags, connection, history, models, objectInfo, queue, systemStats, vram, workflows } =
+  ReactivityKeys
+
+const FakeWithAssets = fakeComfyNodeWith({ assets: true, assetHashing: true })
 const ReactiveEnv = ComfyClient.layerFromConnection.pipe(
-  Layer.provideMerge(Layer.mergeAll(FakeComfyNode, Reactivity.layer))
+  Layer.provideMerge(Layer.mergeAll(FakeWithAssets, Reactivity.layer))
 )
 
 const workflow = {
@@ -15,61 +22,200 @@ const workflow = {
   "9": { class_type: "SaveImage", inputs: { images: ["3", 0] } }
 }
 
+const everyKeyOnce = Record.fromEntries(Array.map(allReactivityKeys, (key) => [key, 1] as const))
+
+// Closes the socket once it has been up for a second, so the connection opens
+// another at once.
+const dropSocket = Effect.gen(function* () {
+  yield* TestClock.adjust("1 second")
+  yield* (yield* FakeComfy.Fake).dropSockets
+})
+
+// Waits for the states the connection goes through from now on, the first the
+// one it is in.
+const followState = Effect.gen(function* () {
+  const { state } = yield* ComfyConnection.ComfyConnection
+  const seen = yield* Stream.toQueue(state, { capacity: "unbounded" })
+  const { guards } = ComfyConnection.ConnectionState
+  const until = (wanted: (state: ComfyConnection.ConnectionState) => boolean) =>
+    Effect.repeat(Queue.take(seen), { until: (next) => wanted(next) })
+  return {
+    idle: until((next) => guards.Idle(next)),
+    connected: until((next) => guards.Connected(next)),
+    reconnecting: until((next) => guards.Reconnecting(next))
+  }
+})
+
 layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
-  it.effect("invalidates Reactivity keys on every write handler", () =>
+  it.effect("invalidates the keys of what each write changes, and no others", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const { woken } = yield* listen(yield* Reactivity.Reactivity, allReactivityKeys)
+
+      yield* comfy("QueuePrompt", { workflow })
+      assert.deepStrictEqual(yield* woken, { [queue]: 1 })
+      yield* comfy("ClearQueue", undefined)
+      assert.deepStrictEqual(yield* woken, { [queue]: 1 })
+      yield* comfy("ClearHistory", undefined)
+      assert.deepStrictEqual(yield* woken, { [history]: 1 })
+      yield* comfy("FreeMemory", {})
+      assert.deepStrictEqual(yield* woken, { [systemStats]: 1, [vram]: 1 })
+
+      const original = yield* comfy("UploadImage", { image: FakeComfy.imageBytes, filename: "note.png" })
+      assert.deepStrictEqual(yield* woken, { [objectInfo]: 1, [assets]: 1, [assetTags]: 1 })
+      yield* comfy("UploadMask", { image: FakeComfy.imageBytes, filename: "mask.png", originalRef: original })
+      assert.deepStrictEqual(yield* woken, { [objectInfo]: 1, [assets]: 1, [assetTags]: 1 })
+
+      const path = ComfySchema.WorkflowPath.make("reactive.json")
+      yield* comfy("SaveWorkflow", { path, workflow: yield* EditorWorkflow.decode(Samples.txt2imgEditor) })
+      assert.deepStrictEqual(yield* woken, { [workflows]: 1 })
+      yield* comfy("DeleteWorkflow", { path })
+      assert.deepStrictEqual(yield* woken, { [workflows]: 1 })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("invalidates the lists of assets, and the asset, that a write changes", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       const reactivity = yield* Reactivity.Reactivity
-      const counts = new Map<string, number>()
-      const unregisters = Array.map(
-        [
-          ComfyRpcs.ReactivityKeys.queue,
-          ComfyRpcs.ReactivityKeys.history,
-          ComfyRpcs.ReactivityKeys.workflows,
-          ComfyRpcs.ReactivityKeys.systemStats,
-          ComfyRpcs.ReactivityKeys.objectInfo
-        ],
-        (key) =>
-          reactivity.registerUnsafe([key], () => {
-            counts.set(key, (counts.get(key) ?? 0) + 1)
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      const upload = (filename: string, tags: ReadonlyArray<string>) =>
+        comfy("UploadAsset", { content: new TextEncoder().encode(filename), filename, tags })
+
+      const cat = yield* upload("cat.png", ["input"])
+      assert.deepStrictEqual(yield* woken, { [assets]: 1, [assetTags]: 1, [objectInfo]: 1 })
+      yield* upload("ink.safetensors", ["models", "model_type:loras"])
+      assert.deepStrictEqual(yield* woken, { [assets]: 1, [assetTags]: 1, [objectInfo]: 1, [models]: 1 })
+      const { hash, id: other } = yield* upload("dog.png", ["input"])
+      yield* woken
+      yield* comfy("CreateAssetFromHash", { hash: Option.getOrThrow(Option.fromUndefinedOr(hash)) })
+      assert.deepStrictEqual(yield* woken, { [assets]: 1, [assetTags]: 1, [objectInfo]: 1 })
+
+      const { id } = cat
+      const [one, another] = [`${assets}:${id}`, `${assets}:${other}`]
+      const { woken: wokenAlone } = yield* listen(reactivity, [one, another])
+      const queried = MutableRef.make(0)
+      const unregister = reactivity.registerUnsafe({ [assets]: [other] }, () => {
+        MutableRef.increment(queried)
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(unregister))
+      const writes = [
+        comfy("UpdateAsset", { id, name: "renamed.png" }),
+        comfy("AddAssetTags", { id, tags: ["pet"] }),
+        comfy("RemoveAssetTags", { id, tags: ["pet"] }),
+        comfy("DeleteAsset", { id })
+      ]
+      for (const write of writes) {
+        yield* write
+        assert.deepStrictEqual(yield* woken, { [assets]: 1, [assetTags]: 1 })
+        assert.deepStrictEqual(yield* wokenAlone, { [one]: 1 })
+      }
+      // A query of one asset by `{ [assets]: [id] }` hears of every asset.
+      assert.strictEqual(MutableRef.get(queried), writes.length)
+
+      // What ComfyUI refuses changes nothing.
+      yield* Effect.flip(comfy("DeleteAsset", { id }))
+      yield* Effect.flip(upload("nowhere.png", []))
+      assert.deepStrictEqual(yield* woken, {})
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("invalidates the queue as a run is queued, and what it leaves as it ends", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      // The first stream opens the socket, which refreshes everything.
+      yield* (yield* ComfyConnection.ComfyConnection).events
+      const reactivity = yield* Reactivity.Reactivity
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      yield* comfy("Run", { workflow }).pipe(
+        Stream.runForEach(
+          Effect.fnUntraced(function* (event) {
+            if (ComfySchema.RunEvent.guards.Queued(event)) {
+              assert.deepStrictEqual(yield* woken, { [queue]: 1 })
+            }
           })
+        )
       )
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          for (const unregister of unregisters) {
-            unregister()
-          }
-        })
-      )
+      assert.deepStrictEqual(yield* woken, { [queue]: 1, [history]: 1, [assets]: 1, [assetTags]: 1 })
+    }).pipe(Effect.scoped)
+  )
 
-      const countOf = (key: string) => Effect.sync(() => counts.get(key) ?? 0)
+  it.effect("runs a query again when what it read changes", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const reactivity = yield* Reactivity.Reactivity
+      const totals = yield* reactivity
+        .stream(
+          [assets],
+          Effect.map(comfy("ListAssets", {}), (page) => page.total)
+        )
+        .pipe(Stream.toQueue({ capacity: "unbounded" }))
+      assert.strictEqual(yield* Queue.take(totals), 0)
+      yield* comfy("UploadAsset", { content: FakeComfy.imageBytes, filename: "cat.png", tags: ["input"] })
+      assert.strictEqual(yield* Queue.take(totals), 1)
+      // So does a new connection, whatever changed before it.
+      yield* (yield* ComfyConnection.ComfyConnection).events
+      assert.strictEqual(yield* Queue.take(totals), 1)
+    }).pipe(Effect.scoped)
+  )
 
-      yield* comfy("QueuePrompt", { workflow })
-      assert.isAtLeast(yield* countOf(ComfyRpcs.ReactivityKeys.queue), 1)
+  it.effect("invalidates every key in one pass each time the socket connects", () =>
+    Effect.gen(function* () {
+      const { events } = yield* ComfyConnection.ComfyConnection
+      const reactivity = yield* Reactivity.Reactivity
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      // One listener on every key runs once a pass, however many it is of.
+      const passes = MutableRef.make(0)
+      const unregister = reactivity.registerUnsafe(allReactivityKeys, () => {
+        MutableRef.increment(passes)
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(unregister))
+      const state = yield* followState
 
-      const queueBefore = yield* countOf(ComfyRpcs.ReactivityKeys.queue)
-      yield* comfy("ClearQueue", undefined)
-      assert.strictEqual(yield* countOf(ComfyRpcs.ReactivityKeys.queue), queueBefore + 1)
+      yield* state.idle
+      yield* events
+      yield* state.connected
+      // `Connecting`, then `Connected`.
+      assert.deepStrictEqual(yield* woken, { ...everyKeyOnce, [connection]: 2 })
+      assert.strictEqual(MutableRef.getAndSet(passes, 0), 2)
 
-      const histBefore = yield* countOf(ComfyRpcs.ReactivityKeys.history)
-      yield* comfy("ClearHistory", undefined)
-      assert.strictEqual(yield* countOf(ComfyRpcs.ReactivityKeys.history), histBefore + 1)
+      yield* dropSocket
+      yield* state.reconnecting
+      yield* state.connected
+      // `Reconnecting`, then `Connected`.
+      assert.deepStrictEqual(yield* woken, { ...everyKeyOnce, [connection]: 2 })
+      assert.strictEqual(MutableRef.get(passes), 2)
+    }).pipe(Effect.scoped)
+  )
 
-      const statsBefore = yield* countOf(ComfyRpcs.ReactivityKeys.systemStats)
-      yield* comfy("FreeMemory", {})
-      assert.strictEqual(yield* countOf(ComfyRpcs.ReactivityKeys.systemStats), statsBefore + 1)
+  it.effect("still refreshes when the socket was opened in a batch that is over", () =>
+    Effect.gen(function* () {
+      const { events } = yield* ComfyConnection.ComfyConnection
+      const reactivity = yield* Reactivity.Reactivity
+      const state = yield* followState
+      yield* reactivity.withBatch(events)
+      yield* state.connected
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      yield* dropSocket
+      yield* state.reconnecting
+      yield* state.connected
+      assert.deepStrictEqual(yield* woken, { ...everyKeyOnce, [connection]: 2 })
+    }).pipe(Effect.scoped)
+  )
 
-      const infoBefore = yield* countOf(ComfyRpcs.ReactivityKeys.objectInfo)
-      yield* comfy("UploadImage", { image: new Uint8Array([1, 2, 3]), filename: "note.png" })
-      assert.strictEqual(yield* countOf(ComfyRpcs.ReactivityKeys.objectInfo), infoBefore + 1)
-
-      const wfBefore = yield* countOf(ComfyRpcs.ReactivityKeys.workflows)
-      const savedPath = ComfySchema.WorkflowPath.make("reactive.json")
-      const editor = yield* EditorWorkflow.decode(Samples.txt2imgEditor)
-      yield* comfy("SaveWorkflow", { path: savedPath, workflow: editor })
-      assert.strictEqual(yield* countOf(ComfyRpcs.ReactivityKeys.workflows), wfBefore + 1)
-      yield* comfy("DeleteWorkflow", { path: savedPath })
-      assert.strictEqual(yield* countOf(ComfyRpcs.ReactivityKeys.workflows), wfBefore + 2)
+  it.effect("keeps the socket when a listener throws", () =>
+    Effect.gen(function* () {
+      const { connects, events } = yield* ComfyConnection.ComfyConnection
+      const reactivity = yield* Reactivity.Reactivity
+      const state = yield* followState
+      const unregister = reactivity.registerUnsafe([connection], () => Option.getOrThrow(Option.none()))
+      yield* Effect.addFinalizer(() => Effect.sync(unregister))
+      yield* events
+      yield* state.connected
+      yield* dropSocket
+      yield* state.reconnecting
+      yield* state.connected
+      assert.strictEqual(yield* connects, 2)
     }).pipe(Effect.scoped)
   )
 
@@ -100,6 +246,52 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
       assert.isTrue(Array.some(eventsWithout, (event) => ComfyEvents.ServerEvent.guards.ExecutionStart(event)))
       assert.isFalse(Array.some(eventsWithout, (event) => ComfyEvents.ServerEvent.guards.Preview(event)))
       assert.isTrue(Array.some(eventsWith, (event) => ComfyEvents.ServerEvent.guards.Preview(event)))
+    }).pipe(Effect.scoped)
+  )
+})
+
+// A client of the fake, with its own connection over `connect`'s `Reactivity`.
+const clientOf = <R>(
+  connect: (options: ComfyConnection.Options) => Layer.Layer<ComfyConnection.ComfyConnection, never, R>
+) =>
+  Layer.unwrap(
+    Effect.map(ComfyConnection.ComfyConnection, ({ baseUrl }) =>
+      ComfyClient.layerFromConnection.pipe(Layer.provideMerge(connect({ baseUrl })))
+    )
+  )
+
+const Merged = Layer.mergeAll(
+  clientOf((options) => ComfyConnection.layer(options)),
+  Reactivity.layer
+).pipe(Layer.provide(FakeWithAssets))
+
+layer(Merged)("ComfyConnection.layer", (it) => {
+  it.effect("invalidates in the Reactivity a program has from Reactivity.layer", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const reactivity = yield* Reactivity.Reactivity
+      assert.strictEqual((yield* ComfyConnection.ComfyConnection).reactivity, reactivity)
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      yield* comfy("ClearHistory", undefined)
+      assert.deepStrictEqual(yield* woken, { [history]: 1 })
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.merge(FakeWithAssets, Reactivity.layer))("ComfyConnection.layerWithoutReactivity", (it) => {
+  it.effect("invalidates in the caller's own Reactivity, and in no other", () =>
+    Effect.gen(function* () {
+      const own = yield* Reactivity.make
+      const shared = yield* listen(yield* Reactivity.Reactivity, allReactivityKeys)
+      const { woken } = yield* listen(own, allReactivityKeys)
+      const context = yield* Layer.build(
+        clientOf((options) => ComfyConnection.layerWithoutReactivity(options)).pipe(
+          Layer.provide(Layer.succeed(Reactivity.Reactivity, own))
+        )
+      )
+      yield* Context.get(context, ComfyClient.ComfyClient)("ClearHistory", undefined)
+      assert.deepStrictEqual(yield* woken, { [history]: 1 })
+      assert.deepStrictEqual(yield* shared.woken, {})
     }).pipe(Effect.scoped)
   )
 })

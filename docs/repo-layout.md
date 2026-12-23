@@ -306,8 +306,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `.oxlintrc.json`, the `PoolSchema` line in `scripts/lint/plugin.test.ts`, and the routing-flag /
   backend config parsing in `apps/cli/src/Cli.ts`, `apps/cli/src/commands/serve.ts`, and
   `apps/cli/src/internal/config.ts`. Root `effect-comfy` imports neither `pool` nor `host`; only
-  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfySchema`,
-  `ComfyUploads` and `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
+  its docs mention them (the barrel's overview, notes in `ComfyClient`, `ComfyError`, `ComfyRpcs`,
+  `ComfySchema`, `ComfyUploads` and `RpcGuards`, and comments in `internal/host.ts`, `internal/operations.ts` and
   `internal/remoteClient.ts`), and those lines go too, with the pool test in
   `test/ComfyPreflight.test.ts`, `ComfyPreflight`'s note on checking through a pool, and the
   mentions of `PoolLifecycle` in `ComfyLifecycle`'s module doc and `src/internal/lifecycle.ts`'s.

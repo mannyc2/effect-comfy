@@ -176,6 +176,22 @@ Provide `ComfyUploads.layer` over any client, a pool's included. Over a client b
 `ComfyClient.layerFromConnection`, with the `ComfyConnection` provided too, it also forgets its
 uploads each time ComfyUI's socket connects again.
 
+A ComfyUI started with `--enable-assets` keeps a record of each file it has, an asset, with a name,
+tags, a BLAKE3 hash and metadata of your own. `ListAssets` filters them by tag and name,
+`UploadAsset` adds a file, `GetAssetContentStream` downloads one, and `UpdateAsset`, `AddAssetTags`,
+`RemoveAssetTags` and `DeleteAsset` change the record and leave the file as it is.
+`HasAssetHash` says whether ComfyUI has a file already, and `CreateAssetFromHash` makes an asset of it
+without sending its bytes, when ComfyUI has `--enable-asset-hashing` too. Without those flags, which
+are off by default, they fail with `AssetsDisabled`. A workflow loads an asset by its file:
+
+```ts
+const useAsset = Effect.gen(function* () {
+  const asset = yield* comfy("UploadAsset", { content: photo, filename: "cat.png", tags: ["input", "pets"] })
+  const file = yield* Effect.fromOption(ComfySchema.assetFile(asset))
+  return { class_type: "LoadImage", inputs: { image: ComfySchema.filePath(file) } }
+})
+```
+
 `RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
 
@@ -291,6 +307,14 @@ socket has no heartbeat, so once it has been silent for `probeAfter` (30 seconds
 connection asks ComfyUI for its queue over HTTP, and opens a new socket when ComfyUI does not answer
 or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
 not stay `Connected`. `probeAfter: false` turns this off.
+
+Writes invalidate `ComfyRpcs.ReactivityKeys` in Effect's `Reactivity`, so an `AtomRpc` or Effect UI
+query with those `reactivityKeys` reads again: `UploadAsset` refreshes the queries on `assets`, a `Run`
+those on `queue`, `history` and `assets` when it ends. Every key is invalidated each time ComfyUI's
+socket connects, as ComfyUI may have restarted meanwhile. Key a query of one asset as
+`{ [ComfyRpcs.ReactivityKeys.assets]: [id] }`. The client uses Effect's own `Reactivity.layer`, which
+the atoms and queries built in the same program share; for a `Reactivity` of your own, provide it to
+`ComfyConnection.layerWithoutReactivity`. A remote client of a host invalidates nothing by itself.
 
 To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
 `Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with

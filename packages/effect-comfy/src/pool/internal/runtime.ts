@@ -1,11 +1,10 @@
 /**
  * Resolves the optional pool collaborators (`PromptDirectory`, `ComfyRouter`,
- * `PoolHooks`, `CircuitBreaker`, `Reactivity`) and validates
+ * `PoolHooks`, `CircuitBreaker`) and validates
  * `userdataBackend`. Without a `PromptDirectory`, a pool's clients use the
  * one its `ComfyBackends` holds, so every client of one pool shares it.
  */
 import { Context, Effect, Formatter, Layer, Option } from "effect"
-import { Reactivity } from "effect/reactivity"
 import * as ComfyConnection from "../../ComfyConnection.ts"
 import { ComfyBackends } from "../ComfyBackends.ts"
 import * as ComfyRouter from "../ComfyRouter.ts"
@@ -65,7 +64,6 @@ export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDis
     : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
   const hooks = yield* Effect.serviceOption(PoolHooks)
   const breaker = yield* backends.circuitBreaker
-  const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
   const storage: StorageMode = options?.storage ?? "local"
   const userdataBackend = options?.userdataBackend
 
@@ -85,7 +83,6 @@ export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDis
     router,
     hooks,
     breaker,
-    reactivity,
     storage,
     userdataBackend
   }
