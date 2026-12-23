@@ -2,7 +2,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Deferred, Effect, Fiber, Layer, Queue, Stream } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ComfyClient, ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
-import { Samples } from "../src/testing/index.ts"
+import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { EditorWorkflow } from "../src/workflow/index.ts"
 import { FakeComfyNode } from "./FakeComfyNode.ts"
 
@@ -100,6 +100,31 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
       assert.isTrue(Array.some(eventsWithout, (event) => ComfyEvents.ServerEvent.guards.ExecutionStart(event)))
       assert.isFalse(Array.some(eventsWithout, (event) => ComfyEvents.ServerEvent.guards.Preview(event)))
       assert.isTrue(Array.some(eventsWith, (event) => ComfyEvents.ServerEvent.guards.Preview(event)))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives a custom node's own messages through Events only when asked for other", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const fake = yield* FakeComfy.Fake
+      const { cases, guards } = ComfyEvents.ServerEvent
+      const monitor = { cpu_utilization: 12.5, gpus: [{ vram_used: 1024 }] }
+      // The events after the connection's first ones, `Connected` and `Status`.
+      const watch = Effect.fnUntraced(function* (payload: { readonly other?: boolean }) {
+        const events = yield* Stream.toQueue(comfy("Events", payload), { capacity: "unbounded" })
+        yield* Stream.fromQueue(events).pipe(
+          Stream.takeUntil((event) => guards.Status(event)),
+          Stream.runDrain
+        )
+        return events
+      })
+      const [all, usual] = yield* Effect.all([watch({ other: true }), watch({})], { concurrency: 2 })
+      yield* fake.send("crystools.monitor", monitor)
+      yield* fake.send("status", { status: { exec_info: { queue_remaining: 7 } } })
+      const status = cases.Status.make({ queueRemaining: 7 })
+      assert.deepStrictEqual(yield* Queue.take(all), cases.Other.make({ type: "crystools.monitor", data: monitor }))
+      assert.deepStrictEqual(yield* Queue.take(all), status)
+      assert.deepStrictEqual(yield* Queue.take(usual), status)
     }).pipe(Effect.scoped)
   )
 })

@@ -204,7 +204,12 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
       procedures.WatchPrompt(payload)
     ),
   Events: (payload) =>
-    Stream.unwrap(Effect.as(annotate({ "comfy.previews": payload.previews }), procedures.Events(payload))),
+    Stream.unwrap(
+      Effect.as(
+        annotate({ "comfy.previews": payload.previews, "comfy.other": payload.other }),
+        procedures.Events(payload)
+      )
+    ),
   // Not the log's text, which can hold prompts and file paths.
   SubscribeLogs: (payload) =>
     Stream.unwrap(Effect.as(annotate({ "comfy.backlog": payload.backlog }), procedures.SubscribeLogs(payload))),

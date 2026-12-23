@@ -3,9 +3,10 @@
  *
  * ComfyUI sends JSON text frames `{ type, data }` and binary frames for
  * preview images. `decodeFrame` turns one frame into a `ServerEvent`, or
- * `None` for frames this client does not use (custom node events, unknown
- * types, and previews without the prompt and node they belong to, which
- * servers send when they do not support `featureFlags`). Shapes follow ComfyUI's `server.py`,
+ * `None` for frames this client does not use (messages it cannot read,
+ * ComfyUI's answer to `featureFlags`, which `GetFeatures` reads, and previews
+ * without the prompt and node they belong to, which servers send when they do
+ * not support `featureFlags`). Shapes follow ComfyUI's `server.py`,
  * `execution.py` and `main.py`; keys ComfyUI adds per workflow are ignored.
  *
  * `ExecutionBlocked` is ComfyUI's `execution_error` with the exception type
@@ -22,9 +23,15 @@
  * (`PATCH /internal/logs/subscribe`, as `SubscribeLogs` does). The log can
  * hold prompts and file paths, so the `Events` procedure leaves it out.
  *
+ * `Other` is a JSON message of a type this module does not know, as it came: one a
+ * custom node sends with `PromptServer.instance.send_sync(type, data)`, or one
+ * a newer ComfyUI added. A message without data has `null`. Read its `data` with a `Schema` of your own. The
+ * `Events` procedure gives it when asked for `other`. A message of a type
+ * this module knows, in a shape it does not, is skipped, not an `Other`.
+ *
  * @since 0.0.0
  */
-import { Option, Predicate, Record, Schema, SchemaGetter } from "effect"
+import { Array, Option, Predicate, Record, Schema, SchemaGetter } from "effect"
 import { LogEntry, NodeExecutionState, NodeOutput, NodeProgress, PromptId } from "./ComfySchema.ts"
 import { RawLogEntries } from "./internal/logEntries.ts"
 import { NullAsMissing } from "./internal/nullAsMissing.ts"
@@ -68,7 +75,8 @@ export const ServerEvent = Schema.TaggedUnion({
   ExecutionError: { ...raised, exceptionType: Schema.String },
   ExecutionBlocked: raised,
   ExecutionInterrupted: { promptId: PromptId, nodeId: Schema.optional(Schema.String) },
-  Logs: { entries: Schema.Array(LogEntry) }
+  Logs: { entries: Schema.Array(LogEntry) },
+  Other: { type: Schema.String, data: Schema.Unknown }
 })
 
 /**
@@ -115,7 +123,7 @@ const RawNodeProgress = Schema.Struct({
   real_node_id: NullAsMissing(Schema.String)
 })
 
-// A text frame of a kind this client uses. Anything else fails to decode and is skipped.
+// A text frame of a kind this client uses.
 const TextFrame = Schema.fromJsonString(
   Schema.Union([
     message(
@@ -212,7 +220,36 @@ const TextFrame = Schema.fromJsonString(
   ])
 )
 
-const decodeText = Schema.decodeUnknownOption(TextFrame)
+const decodeKnown = Schema.decodeUnknownOption(TextFrame)
+
+// The types `TextFrame` reads, and the one skipped on purpose: a message of
+// one of them that `TextFrame` cannot read is not an `Other`.
+const known = [
+  "status",
+  "execution_start",
+  "execution_cached",
+  "executing",
+  "progress",
+  "progress_state",
+  "executed",
+  "execution_success",
+  "execution_error",
+  "execution_interrupted",
+  "logs",
+  "feature_flags"
+]
+
+const decodeMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.String, data: Schema.optionalKey(Schema.Unknown) }))
+)
+
+const decodeText = (frame: string): Option.Option<ServerEvent> =>
+  Option.orElse(decodeKnown(frame), () =>
+    Option.map(
+      Option.filter(decodeMessage(frame), ({ type }) => !Array.contains(known, type)),
+      ({ data, type }) => ServerEvent.cases.Other.make({ type, data: data ?? null })
+    )
+  )
 
 const decodeMetadata = Schema.decodeOption(
   Schema.fromJsonString(
@@ -254,7 +291,7 @@ const decodeBinary = (bytes: Uint8Array): Option.Option<ServerEvent> => {
 /**
  * Decodes one WebSocket frame from ComfyUI.
  *
- * **Example** (Reading a status message, and skipping a custom node's)
+ * **Example** (Reading a status message, and a custom node's own)
  *
  * ```ts import.meta.vitest
  * import { Option } from "effect"
@@ -263,7 +300,8 @@ const decodeBinary = (bytes: Uint8Array): Option.Option<ServerEvent> => {
  * const status = '{"type":"status","data":{"status":{"exec_info":{"queue_remaining":2}}}}'
  *
  * ComfyEvents.decodeFrame(status) // => Option.some({ _tag: "Status", queueRemaining: 2 })
- * ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}') // => Option.none()
+ * ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{"cpu":12}}') // => Option.some({ _tag: "Other", type: "crystools.monitor", data: { cpu: 12 } })
+ * ComfyEvents.decodeFrame('{"type":"status","data":{}}') // => Option.none()
  * ```
  *
  * @since 0.0.0

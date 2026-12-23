@@ -596,7 +596,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `ComfySchema.NodeErrors`, shared by `PromptValidationError`, `Queued` and `PromptState`.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
   `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
-  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes.
+  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes. A message of
+  a type the module does not know, such as a custom node's own, is an `Other` event with its type
+  and data. `Events` leaves those out unless its payload asks for `other`, so a client from before
+  0.0.5, whose schema lacks the case, still reads a newer host's stream.
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
   queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state

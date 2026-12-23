@@ -871,6 +871,13 @@ export class Fake extends Context.Service<
      * The fake keeps it in its log and sends it to the client ids subscribed.
      */
     readonly log: (text: string) => Effect.Effect<void>
+    /**
+     * Sends every client a message of its own type, as a custom node does with
+     * `PromptServer.instance.send_sync(type, data)`.
+     *
+     * @since 0.0.5
+     */
+    readonly send: (type: string, data: Readonly<Record<string, unknown>>) => Effect.Effect<void>
     /** The client ids subscribed to ComfyUI's log: now, then after each change. */
     readonly logSubscribers: Stream.Stream<ReadonlyArray<string>>
   }
@@ -1549,6 +1556,7 @@ const fakeLayer = (options: Options) =>
           Ref.update(state.images, (images) => Record.filter(images, (_, path) => !Array.contains(paths, path)))
         ),
         log: (text) => writeLog(state, text),
+        send: (type, data) => sendTo(state, undefined, frame(type, data)),
         logSubscribers: SubscriptionRef.changes(state.logSubscribers)
       })
       return Context.make(Fake, fake).pipe(Context.add(FakeState, state))

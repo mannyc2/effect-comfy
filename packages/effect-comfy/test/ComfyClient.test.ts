@@ -729,7 +729,7 @@ const scriptedComfy = (options: Partial<ComfyConnection.Options>) =>
       // The queue changes, and ComfyUI has yet to tell the sockets.
       setQueueUntold: (length: number) => Effect.sync(() => MutableRef.set(queue, length)),
       tell: Effect.sync(() => tellAll(status())),
-      // A custom node's message, which the connection does not read.
+      // A custom node's message, which says nothing of the queue.
       chatter: Effect.sync(() => tellAll('{"type":"crystools.monitor","data":{}}')),
       cutOff: Effect.sync(() => MutableRef.set(hearing, [])),
       answerProbes: (next: ProbeAnswer) => Effect.sync(() => MutableRef.set(answer, next)),
@@ -780,7 +780,7 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("does not probe a socket that speaks, though it says only what the connection does not read", () =>
+  it.effect("does not probe a socket that speaks, though it says only what a custom node sends", () =>
     Effect.gen(function* () {
       const comfy = yield* scriptedComfy({})
       yield* comfy.greeted
@@ -855,6 +855,7 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
       assert.strictEqual(yield* comfy.probes, 2)
       assert.strictEqual(yield* comfy.opened, 1)
       yield* TestClock.adjust("30 seconds")
+      assert.isTrue(ComfyEvents.ServerEvent.guards.Other(yield* PubSub.take(events)))
       assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
       assert.strictEqual(yield* comfy.probes, 3)
     }).pipe(Effect.scoped)
@@ -1095,13 +1096,50 @@ describeDecode()
 
 function describeDecode() {
   layer(Env, { buildPerTest: true })("decodeFrame", (it) => {
-    it.effect("ignores unknown types, incomplete progress_state and frames it cannot read", () =>
+    it.effect("ignores incomplete messages, the answer to its feature flags, and frames it cannot read", () =>
       Effect.sync(() => {
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress_state","data":{"nodes":{}}}')))
-        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}')))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"feature_flags","data":{}}')))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"data":{"type":"status"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame("not json")))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress","data":{"value":"half"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame(new Uint8Array([0, 0, 0, 3, 0, 0]))))
+      })
+    )
+
+    it.effect("gives a message of a type it does not know as it came, and never one of a type it does", () =>
+      Effect.sync(() => {
+        const { Other } = ComfyEvents.ServerEvent.cases
+        assert.deepStrictEqual(
+          ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{"gpus":[{"vram":0.5}]}}'),
+          Option.some(Other.make({ type: "crystools.monitor", data: { gpus: [{ vram: 0.5 }] } }))
+        )
+        // `send_sync` sends any JSON as the data, and an extension could leave it out.
+        assert.deepStrictEqual(
+          Array.map(['{"type":"a","data":null}', '{"type":"b","data":"text"}', '{"type":"c"}'], (frame) =>
+            ComfyEvents.decodeFrame(frame)
+          ),
+          [
+            Option.some(Other.make({ type: "a", data: null })),
+            Option.some(Other.make({ type: "b", data: "text" })),
+            Option.some(Other.make({ type: "c", data: null }))
+          ]
+        )
+        for (const type of [
+          "status",
+          "execution_start",
+          "execution_cached",
+          "executing",
+          "progress",
+          "progress_state",
+          "executed",
+          "execution_success",
+          "execution_error",
+          "execution_interrupted",
+          "logs"
+        ]) {
+          assert.deepStrictEqual(ComfyEvents.decodeFrame(`{"type":"${type}","data":null}`), Option.none(), type)
+        }
       })
     )
 

@@ -143,12 +143,15 @@ export const makeProcedures = (
     QueueStatus: () => prompts.queueStatus,
     // ComfyUI's log reaches the connection while a `SubscribeLogs` runs on
     // it, and is left out here: a host guards `SubscribeLogs` more closely.
-    Events: ({ previews }) =>
+    Events: ({ other, previews }) =>
       Stream.unwrap(
         Effect.map(connection.events, (subscription) =>
           Stream.filter(
             Stream.fromSubscription(subscription),
-            (event) => !ServerEvent.guards.Logs(event) && (previews === true || !ServerEvent.guards.Preview(event))
+            (event) =>
+              !ServerEvent.guards.Logs(event) &&
+              (previews === true || !ServerEvent.guards.Preview(event)) &&
+              (other === true || !ServerEvent.guards.Other(event))
           )
         )
       ),
