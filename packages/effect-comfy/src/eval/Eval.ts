@@ -48,19 +48,22 @@ export interface Cell<out Case, out ArmId extends string, out Arm, out Trial, ou
 }
 
 /**
- * A cell that has ended: its output, `None` when `run` failed, and what the
- * report says of it.
+ * A cell that has ended: its output, `None` when `run` failed, the grades that
+ * scorers made with `Scorer.grade` gave it, by name, and what the report says
+ * of it. A grade is missing when the cell or its judge failed.
  *
  * @since 0.0.5
  * @category models
  */
-export interface EndedCell<out Case, out ArmId extends string, out Arm, out Trial, out Output> extends Cell<
-  Case,
-  ArmId,
-  Arm,
-  Trial,
-  Option.Option<Output>
-> {
+export interface EndedCell<
+  out Case,
+  out ArmId extends string,
+  out Arm,
+  out Trial,
+  out Output,
+  out Grades = unknown
+> extends Cell<Case, ArmId, Arm, Trial, Option.Option<Output>> {
+  readonly grades: Partial<Grades>
   readonly report: Report.Cell
 }
 
@@ -80,14 +83,14 @@ export interface Eval<Case, ArmId extends string, Arm, Trial, Output, E, R> {
 
 /**
  * What an eval gives when it is done: the report to save, and the cells with
- * their outputs, in the order of the cases.
+ * their outputs and grades, in the order of the cases.
  *
  * @since 0.0.5
  * @category models
  */
-export interface Ran<Case, ArmId extends string, Arm, Trial, Output, Name extends string> {
+export interface Ran<Case, ArmId extends string, Arm, Trial, Output, Name extends string, Grades = unknown> {
   readonly report: Report.Report<ArmId, Name>
-  readonly cells: ReadonlyArray<EndedCell<Case, ArmId, Arm, Trial, Output>>
+  readonly cells: ReadonlyArray<EndedCell<Case, ArmId, Arm, Trial, Output, Grades>>
 }
 
 /**
@@ -116,10 +119,10 @@ interface EventOf extends Data.TaggedEnum.WithGenerics<3> {
  */
 export const Event = Data.taggedEnum<EventOf>()
 
-type EventsOf<Case, ArmId extends string, Arm, Trial, Output, Name extends string> = Event<
+type EventsOf<Case, ArmId extends string, Arm, Trial, Output, Name extends string, Grades = unknown> = Event<
   CellInput<Case, ArmId, Arm, Trial>,
-  EndedCell<Case, ArmId, Arm, Trial, Output>,
-  Ran<Case, ArmId, Arm, Trial, Output, Name>
+  EndedCell<Case, ArmId, Arm, Trial, Output, Grades>,
+  Ran<Case, ArmId, Arm, Trial, Output, Name, Grades>
 >
 
 interface Identified {
@@ -186,6 +189,11 @@ type NameOf<AScorer> = AScorer extends Scorer<never, infer Name, unknown> ? Name
 
 type ServicesOf<AScorer> = AScorer extends Scorer<never, string, infer R> ? R : never
 
+// The grades of every scorer together. Each is put where a function takes it, since what one function takes for
+// several is all of them at once.
+type Takes<AScorer> = AScorer extends Scorer<never, string, unknown, infer Grades> ? (grades: Grades) => void : never
+type GradesOf<AScorer> = Takes<AScorer> extends (grades: infer Grades) => void ? Grades : never
+
 const repeated = (ids: ReadonlyArray<string>): ReadonlyArray<string> =>
   Record.keys(
     Record.filter(
@@ -214,6 +222,15 @@ const cellsOf = <Case, ArmId extends string, Arm, Trial, Output, E, R>(
     )
   )
 
+// What an effect gives, with the calls of steps it made, in the order they ended.
+const withCalls = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+  const calls = yield* Ref.make<ReadonlyArray<Step.StepCall>>([])
+  const value = yield* Effect.provideService(effect, OnStepCall, (call) =>
+    Ref.update(calls, (all) => Array.append(all, call))
+  )
+  return [value, yield* Ref.get(calls)] as const
+})
+
 const nameOf = (cell: CellInput<Identified, string, unknown, Identified>): string =>
   canonical([cell.case.id, cell.trial.id, cell.armId])
 
@@ -234,7 +251,8 @@ const prepare = Effect.fnUntraced(function* <
   yield* checkNames({
     cases: Array.map(self.cases, ({ id }) => id),
     trials: Array.map(self.trials, ({ id }) => id),
-    scores: Array.flatMap(options.scorers, ({ names }) => names)
+    scores: Array.flatMap(options.scorers, ({ names }) => names),
+    grades: Array.flatMap(options.scorers, ({ gradeNames }) => gradeNames)
   })
   const madeAt = yield* DateTime.now
   const scores = yield* Effect.forEach(options.scorers, ({ names, onFailure, source }) =>
@@ -247,27 +265,29 @@ const prepare = Effect.fnUntraced(function* <
   const runCell = Effect.fn("Eval.cell")(function* (cell: CellInput<Case, ArmId, Arm, Trial>) {
     yield* Effect.annotateCurrentSpan({ case: cell.case.id, arm: cell.armId, trial: cell.trial.id })
     const { hash } = yield* Step.StepCache
-    const calls = yield* Ref.make<ReadonlyArray<Step.StepCall>>([])
-    const made = yield* Effect.result(self.run(cell)).pipe(
-      Effect.provideService(OnStepCall, (call) => Ref.update(calls, (all) => Array.append(all, call)))
-    )
+    const [made, steps] = yield* withCalls(Effect.result(self.run(cell)))
     const output = Result.getSuccess(made)
     const failure = Result.isFailure(made) ? { error: yield* failureText(made.failure) } : {}
-    const scored = Option.isSome(output)
-      ? yield* Effect.forEach(options.scorers, (scorer) => scorer.score({ ...cell, output: output.value }))
-      : []
+    const [scored, scorerSteps] = yield* withCalls(
+      Option.match(output, {
+        onNone: () => Effect.succeed([]),
+        onSome: (value) => Effect.forEach(options.scorers, (scorer) => scorer.score({ ...cell, output: value }))
+      })
+    )
     const done: EndedCell<Case, ArmId, Arm, Trial, Output> = {
       ...cell,
       output,
+      grades: Array.reduce(scored, {}, (all, { grades }) => ({ ...all, ...grades })),
       report: {
         caseId: cell.case.id,
         caseHash: yield* hash(cell.case),
         armId: cell.armId,
         trialId: cell.trial.id,
         ...failure,
-        scores: Record.fromEntries(Array.flatten(scored)),
+        scores: Record.fromEntries(Array.flatMap(scored, ({ scores: given }) => given)),
         artifacts: Option.match(output, { onNone: () => [], onSome: (value) => artifactsIn(value) }),
-        steps: yield* Ref.get(calls)
+        steps,
+        scorerSteps
       }
     }
     yield* Ref.update(ended, (all) => HashMap.set(all, nameOf(cell), done))
@@ -323,7 +343,7 @@ export function stream<
   self: Eval<Case, ArmId, Arm, Trial, Output, E, R>,
   options: Options<Scorers, NoInfer<NameOf<Scorers[number]>>>
 ): Stream.Stream<
-  EventsOf<Case, ArmId, Arm, Trial, Output, NameOf<Scorers[number]>>,
+  EventsOf<Case, ArmId, Arm, Trial, Output, NameOf<Scorers[number]>, GradesOf<Scorers[number]>>,
   StoreError,
   R | ServicesOf<Scorers[number]> | Step.StepCache
 >
@@ -363,7 +383,7 @@ export function run<
   self: Eval<Case, ArmId, Arm, Trial, Output, E, R>,
   options: Options<Scorers, NoInfer<NameOf<Scorers[number]>>>
 ): Effect.Effect<
-  Ran<Case, ArmId, Arm, Trial, Output, NameOf<Scorers[number]>>,
+  Ran<Case, ArmId, Arm, Trial, Output, NameOf<Scorers[number]>, GradesOf<Scorers[number]>>,
   StoreError,
   R | ServicesOf<Scorers[number]> | Step.StepCache
 >

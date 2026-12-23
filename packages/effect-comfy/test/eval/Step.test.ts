@@ -99,7 +99,12 @@ describe("Step", () => {
           version: 1,
           payload: {},
           success: Schema.Finite,
-          run: () => Effect.andThen(Step.annotate("server", "1.2"), inner({}))
+          run: () =>
+            Step.annotate("server", "1.2").pipe(
+              Effect.andThen(Step.annotate("cost", 0.25)),
+              Effect.andThen(Step.annotate("tokens", Number.NaN)),
+              Effect.andThen(inner({}))
+            )
         })
         const seen = Effect.provideService(outer({}), OnStepCall, (call) =>
           Ref.update(calls, (all) => Array.append(all, call))
@@ -107,7 +112,10 @@ describe("Step", () => {
         yield* newRun(seen)
         yield* newRun(seen)
         const [made, kept] = yield* Ref.get(calls)
-        assert.deepStrictEqual([made?.step, made?.kept, made?.notes], ["outer", false, { server: "1.2" }])
+        assert.deepStrictEqual(
+          [made?.step, made?.kept, made?.notes],
+          ["outer", false, { server: "1.2", cost: 0.25, tokens: "NaN" }]
+        )
         // How it was made is kept with it, so the two differ in nothing else.
         assert.deepStrictEqual(kept, made && { ...made, kept: true })
         assert.strictEqual((yield* Ref.get(calls)).length, 2)

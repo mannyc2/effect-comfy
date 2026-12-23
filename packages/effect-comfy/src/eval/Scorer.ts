@@ -1,10 +1,10 @@
 /**
  * Scorers: what turns a cell's output into scores.
  *
- * A scorer is a function (`make`) or a rubric that a model answers
- * (`decision`). Which text a judge is given decides what it measures: the
- * person's request, and it scores the outcome; the text written for ComfyUI,
- * and it scores only the render.
+ * A scorer is a function (`make`), a judge whose one answer gives several
+ * scores (`grade`), or a rubric that a model answers (`decision`). Which text a
+ * judge is given decides what it measures: the person's request, and it scores
+ * the outcome; the text written for ComfyUI, and it scores only the render.
  *
  * @since 0.0.5
  */
@@ -17,10 +17,22 @@ import { Score } from "./Report.ts"
 import * as Step from "./Step.ts"
 
 /**
- * Gives a score for each of `names`, from an input such as a cell. `source`
- * stands for how it scores: two scores of one name are only compared when
- * their sources are equal. `onFailure` is what a score is worth when the cell
- * or the scorer fails.
+ * What a scorer gives for one input: its scores, and the grades they were read
+ * from by name, which `grade` gives. A grade is missing when its judge failed.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface Scored<out Name extends string, out Grades = unknown> {
+  readonly scores: ReadonlyArray<readonly [name: Name, score: Score]>
+  readonly grades: Partial<Grades>
+}
+
+/**
+ * Gives a score for each of `names`, from an input such as a cell, and a grade
+ * for each of `gradeNames`. `source` stands for how it scores: two scores of
+ * one name are only compared when their sources are equal. `onFailure` is what
+ * a score is worth when the cell or the scorer fails.
  *
  * What goes wrong with a score is a `Failed` score. Only a `StoreError` is a
  * failure of `score`, and ends the eval.
@@ -28,11 +40,12 @@ import * as Step from "./Step.ts"
  * @since 0.0.5
  * @category models
  */
-export interface Scorer<in In, out Name extends string, out R = never> {
+export interface Scorer<in In, out Name extends string, out R = never, out Grades = unknown> {
   readonly names: ReadonlyArray<Name>
+  readonly gradeNames: ReadonlyArray<string>
   readonly source: Effect.Effect<string, never, R>
   readonly onFailure: number | undefined
-  readonly score: (input: In) => Effect.Effect<ReadonlyArray<readonly [name: Name, score: Score]>, StoreError, R>
+  readonly score: (input: In) => Effect.Effect<Scored<Name, Grades>, StoreError, R>
 }
 
 /**
@@ -97,6 +110,9 @@ const toScore = (answer: Answer): Score =>
       ? Score.cases.Boolean.make({ value: answer })
       : answer
 
+// A scorer's own version, for one that is not told apart by a rubric and a model.
+const versionOf = (options: Options | undefined) => Effect.succeed(`${options?.version ?? ""}`)
+
 // Read off what the function gives: inferred apart, it would be `unknown` for one that gives a plain number.
 type ServicesOf<Given> = Given extends Effect.Effect<unknown, unknown, infer R> ? R : never
 
@@ -119,18 +135,90 @@ export function make<const Name extends string, In, E, R>(
 ): Scorer<In, Name, R> {
   return {
     names: [name],
-    source: Effect.succeed(`${options?.version ?? ""}`),
+    gradeNames: [],
+    source: versionOf(options),
     onFailure: options?.onFailure,
     score: (input) =>
       Effect.suspend(() => {
         const answer = f(input)
         return Effect.isEffect(answer)
           ? Effect.matchEffect(answer, {
-              onSuccess: (given) => Effect.succeed([[name, toScore(given)]]),
-              onFailure: (error) => Effect.map(failureText(error), (text) => [[name, noAnswer(text)]])
+              onSuccess: (given) => Effect.succeed(toScore(given)),
+              onFailure: (error) => Effect.map(failureText(error), (text) => noAnswer(text))
             })
-          : Effect.succeed([[name, toScore(answer)]])
-      })
+          : Effect.succeed(toScore(answer))
+      }).pipe(Effect.map((score) => ({ scores: [[name, score]], grades: {} })))
+  }
+}
+
+/**
+ * Several scores from one answer, such as a judge's whole verdict. `f` asks
+ * once, as an Effect, and each of `scores` reads one score from what it gives.
+ *
+ * The answer itself is the cell's grade: `Eval.run` gives it in
+ * `cell.grades`, under `name`, for what no score can say, such as a list of
+ * defects. When `f` fails, every one of its scores fails, and there is no
+ * grade. The cell keeps its output.
+ *
+ * **Example** (Reading two scores from one verdict)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { Eval, Scorer } from "effect-comfy/eval"
+ *
+ * const shouting = Eval.make({
+ *   name: "shouting",
+ *   cases: [{ id: "a cat" }],
+ *   arms: { plain: "", loud: "!" },
+ *   trials: [{ id: "1" }],
+ *   run: (cell) => Effect.succeed(`${cell.case.id}${cell.arm}`)
+ * })
+ *
+ * const verdict = Scorer.grade(
+ *   "verdict",
+ *   (cell: { readonly output: string }) =>
+ *     Effect.succeed({ length: cell.output.length, marks: cell.output.match(/!/g) ?? [] }),
+ *   { scores: { length: (grade) => grade.length, loud: (grade) => grade.marks.length > 0 } }
+ * )
+ *
+ * const { cells } = await Effect.runPromise(
+ *   Eval.run(shouting, { scorers: [verdict] }).pipe(Effect.provide(Eval.layerMemory))
+ * )
+ *
+ * cells[1]?.report.scores.loud // => { _tag: "Boolean", value: true }
+ * cells[1]?.grades.verdict // => { length: 6, marks: ["!"] }
+ * ```
+ *
+ * @since 0.0.5
+ * @category constructors
+ */
+export const grade = <const Name extends string, In, Grade, E, R, ScoreName extends string>(
+  name: Name,
+  f: (input: In) => Effect.Effect<Grade, E, R>,
+  options: Options & { readonly scores: Readonly<Record<ScoreName, (grade: Grade) => Answer>> }
+): Scorer<In, ScoreName, R, Readonly<Record<Name, Grade>>> => {
+  const names = Record.keys(options.scores)
+  return {
+    names,
+    gradeNames: [name],
+    source: versionOf(options),
+    onFailure: options.onFailure,
+    score: (input) =>
+      Effect.matchEffect(
+        Effect.suspend(() => f(input)),
+        {
+          onSuccess: (given) =>
+            Effect.succeed({
+              scores: Array.map(names, (each) => [each, toScore(options.scores[each](given))] as const),
+              grades: Record.singleton(name, given)
+            }),
+          onFailure: (error) =>
+            Effect.map(failureText(error), (text) => ({
+              scores: Array.map(names, (each) => [each, noAnswer(text)] as const),
+              grades: {}
+            }))
+        }
+      )
   }
 }
 
@@ -165,7 +253,8 @@ const readAnswer = (question: Question, answer: Decision.Answer<Question>): Scor
  *
  * The answers are kept as a step's are, by the rubric, the input, and the
  * model's provider and name, so scoring again asks nothing. A decision the
- * model refuses fails that score alone.
+ * model refuses fails that score alone. The report lists each call of the
+ * judge, with the model that answered and the tokens it took.
  *
  * The model is given here and not read from the context, where the writer's
  * would be. For a picture in the rubric's `input`, use `Artifact.Image`.
@@ -190,9 +279,10 @@ export const decision = <
     success: Outcomes,
     run: Effect.fnUntraced(function* (payload: { readonly input: Input["Type"] }) {
       const response = yield* DecisionModel.decideSettled(rubric, { input: payload.input })
+      const { inputTokens, outputTokens } = response.usage
       yield* Effect.forEach(
-        Option.toArray(Option.fromUndefinedOr(response.modelId)),
-        (modelId) => Step.annotate("model", modelId),
+        Record.toEntries({ model: response.modelId, inputTokens, outputTokens }),
+        ([name, value]) => (value === undefined ? Effect.void : Step.annotate(name, value)),
         { discard: true }
       )
       const outcomes = Record.map(rubric.decisions, (question, name) =>
@@ -221,6 +311,7 @@ export const decision = <
   const names = Record.keys(rubric.decisions)
   return {
     names,
+    gradeNames: [],
     source: withModel(judge),
     onFailure: options.onFailure,
     score: Effect.fnUntraced(function* (given: Input["Type"]) {
@@ -231,10 +322,11 @@ export const decision = <
             : Effect.map(failureText(error), (text) => Record.map(rubric.decisions, () => noAnswer(text)))
         )
       )
-      return Array.map(names, (name) => {
+      const scores = Array.map(names, (name) => {
         const score = Option.getOrElse(Record.get(outcomes, name), () => noAnswer("The judge gave no answer"))
         return [name, score] as const
       })
+      return { scores, grades: {} }
     }, withModel)
   }
 }
@@ -246,26 +338,39 @@ export const decision = <
  * @since 0.0.5
  * @category combinators
  */
-export const mapInput = <In, Name extends string, R, From>(
-  self: Scorer<In, Name, R>,
+export const mapInput = <In, Name extends string, R, Grades, From>(
+  self: Scorer<In, Name, R, Grades>,
   f: (input: From) => In
-): Scorer<From, Name, R> => ({ ...self, score: (input) => Effect.suspend(() => self.score(f(input))) })
+): Scorer<From, Name, R, Grades> => ({ ...self, score: (input) => Effect.suspend(() => self.score(f(input))) })
+
+type Prefixed<Prefix extends string, Grades> = {
+  readonly [Name in keyof Grades & string as `${Prefix}${Name}`]: Grades[Name]
+}
 
 /**
- * Puts `prefix` before each score's name, so that two judges can answer one
- * rubric in the same eval.
+ * Puts `prefix` before the name of each score and grade, so that two judges
+ * can answer one rubric in the same eval.
  *
  * @since 0.0.5
  * @category combinators
  */
-export const prefix = <In, Name extends string, R, const Prefix extends string>(
-  self: Scorer<In, Name, R>,
+export function prefix<In, Name extends string, R, Grades, const Prefix extends string>(
+  self: Scorer<In, Name, R, Grades>,
   prefixed: Prefix
-): Scorer<In, `${Prefix}${Name}`, R> => ({
-  ...self,
-  names: Array.map(self.names, (name) => `${prefixed}${name}` as const),
-  score: (input) =>
-    Effect.map(self.score(input), (scores) =>
-      Array.map(scores, ([name, score]) => [`${prefixed}${name}` as const, score] as const)
-    )
-})
+): Scorer<In, `${Prefix}${Name}`, R, Prefixed<Prefix, Grades>>
+export function prefix<In, R>(
+  self: Scorer<In, string, R, Readonly<Record<string, unknown>>>,
+  prefixed: string
+): Scorer<In, string, R, Readonly<Record<string, unknown>>> {
+  const named = (name: string) => `${prefixed}${name}`
+  return {
+    ...self,
+    names: Array.map(self.names, (name) => named(name)),
+    gradeNames: Array.map(self.gradeNames, (name) => named(name)),
+    score: (input) =>
+      Effect.map(self.score(input), ({ grades, scores }) => ({
+        scores: Array.map(scores, ([name, score]) => [named(name), score] as const),
+        grades: Record.mapKeys(grades, (name) => named(name))
+      }))
+  }
+}

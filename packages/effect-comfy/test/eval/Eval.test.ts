@@ -61,7 +61,7 @@ const judgeNamed = (name: string) =>
                     : { _tag: "Classify", label: "photo", probabilities: { photo: 0.8, drawing: 0.2 } },
                   sharp: { _tag: "Rate", rating: 1, probabilities: { low: 0, middle: 1, high: 0 } }
                 },
-                usage: { inputTokens: undefined, outputTokens: undefined },
+                usage: { inputTokens: 900, outputTokens: 12 },
                 modelId: `${name}-2026`
               })
             )
@@ -172,6 +172,10 @@ describe("Eval.run", () => {
           ["write", "comfy-render"]
         )
         assert.strictEqual(cell?.artifacts[0]?.mediaType, "image/png")
+        assert.deepStrictEqual(
+          Array.map(cell?.scorerSteps ?? [], ({ notes, step }) => [step, notes]),
+          [["judge", { model: "judge-1-2026", inputTokens: 900, outputTokens: 12 }]]
+        )
 
         const adherence = Compare.arms(report, "v8", "v9", "adherence")
         assert.isTrue(Compare.Comparison.guards.Numbers(adherence) && adherence.verdict === "higher")
@@ -190,7 +194,11 @@ describe("Eval.run", () => {
         const before = yield* counts
         const second = yield* run
         assert.deepStrictEqual(second.report.cells[0]?.scores["style"], first.report.cells[0]?.scores["style"])
-        assert.isTrue(Array.every(second.report.cells, ({ steps }) => Array.every(steps, ({ kept }) => kept)))
+        assert.isTrue(
+          Array.every(second.report.cells, ({ scorerSteps, steps }) =>
+            Array.every([...steps, ...scorerSteps], ({ kept }) => kept)
+          )
+        )
         // The 4 cells of `c0`, whose style the judge refused to say.
         assert.deepStrictEqual(yield* counts, { ...before, questions: before.questions + 4 })
       })
@@ -281,24 +289,92 @@ describe("Eval.run", () => {
       })
     )
 
-    it.effect("ends when the store fails, which says nothing of an arm", () =>
+    it.effect("reads several scores from one grade, gives the grade, and says what it cost", () =>
       Effect.gen(function* () {
-        const broken = Eval.make({
-          name: "broken",
-          ...two,
-          run: () => Artifact.get(new Artifact.Artifact({ hash: "gone", mediaType: "image/png", size: 1 }))
+        const asked = yield* Ref.make(0)
+        const inspect = Step.make("inspect", {
+          version: 1,
+          payload: { made: Schema.Finite },
+          success: Schema.Struct({ quality: Schema.Finite, defects: Schema.Array(Schema.String) }),
+          run: Effect.fnUntraced(function* ({ made }) {
+            yield* Ref.update(asked, (n) => n + 1)
+            yield* Step.annotate("costUsd", 0.25)
+            return { quality: made / 4, defects: made > 1 ? ["blurry"] : [] }
+          })
         })
-        assert.instanceOf(yield* Effect.flip(Eval.run(broken, { scorers: [] })), EvalError.StoreError)
+        const run = Eval.run(Eval.make({ name: "graded", ...two, run: (cell) => Effect.succeed(cell.arm) }), {
+          headline: "quality",
+          scorers: [
+            Scorer.grade("inspected", (cell) => inspect({ made: cell.output }), {
+              scores: { quality: ({ quality }) => quality, clean: ({ defects }) => defects.length === 0 }
+            })
+          ]
+        })
+        const [first, second] = (yield* run).cells
+        assert.deepStrictEqual(first?.grades, { inspected: { quality: 0.25, defects: [] } })
+        assert.deepStrictEqual(second?.grades.inspected, { quality: 0.5, defects: ["blurry"] })
+        assert.deepStrictEqual(second?.report.scores, {
+          quality: Score.cases.Number.make({ value: 0.5 }),
+          clean: Score.cases.Boolean.make({ value: false })
+        })
+        assert.deepStrictEqual(second?.report.steps, [])
+        assert.deepStrictEqual(
+          Array.map(second?.report.scorerSteps ?? [], ({ kept, notes, step }) => [step, kept, notes]),
+          [["inspect", false, { costUsd: 0.25 }]]
+        )
+        // One question for each arm, as both cases have the same output, and none the next time.
+        const again = yield* run
+        assert.isTrue(Array.every(again.report.cells, ({ scorerSteps }) => scorerSteps[0]?.kept === true))
+        assert.strictEqual(yield* Ref.get(asked), 2)
       })
     )
 
-    it.effect("dies for two cases, or two scores, of one name", () =>
+    it.effect("fails every score of a grade that fails, and keeps the output", () =>
+      Effect.gen(function* () {
+        const { cells } = yield* Eval.run(Eval.make({ name: "ungraded", ...two, run: () => Effect.succeed("a cat") }), {
+          scorers: [
+            Scorer.prefix(
+              Scorer.grade("judged", (cell) => (cell.armId === "a" ? Effect.fail("busy") : Effect.succeed(1)), {
+                scores: { good: (given) => given, better: () => Scorer.skip("no other") }
+              }),
+              "second."
+            )
+          ]
+        })
+        const [failed, scored] = cells
+        assert.deepStrictEqual(
+          [failed?.output, failed?.report.error, failed?.grades],
+          [Option.some("a cat"), undefined, {}]
+        )
+        assert.deepStrictEqual(failed?.report.scores, {
+          "second.good": Score.cases.Failed.make({ error: '"busy"' }),
+          "second.better": Score.cases.Failed.make({ error: '"busy"' })
+        })
+        assert.deepStrictEqual(scored?.grades, { "second.judged": 1 })
+      })
+    )
+
+    it.effect("ends when the store fails, which says nothing of an arm", () =>
+      Effect.gen(function* () {
+        const unreadable = Artifact.get(new Artifact.Artifact({ hash: "gone", mediaType: "image/png", size: 1 }))
+        const broken = Eval.make({ name: "broken", ...two, run: () => unreadable })
+        assert.instanceOf(yield* Effect.flip(Eval.run(broken, { scorers: [] })), EvalError.StoreError)
+        const whole = Eval.make({ name: "whole", ...two, run: () => Effect.void })
+        const unread = Scorer.grade("unread", () => unreadable, { scores: { size: ({ length }) => length } })
+        assert.instanceOf(yield* Effect.flip(Eval.run(whole, { scorers: [unread] })), EvalError.StoreError)
+      })
+    )
+
+    it.effect("dies for two cases, two scores or two grades of one name", () =>
       Effect.gen(function* () {
         const twice = Eval.make({ name: "twice", ...two, cases: [{ id: "x" }, { id: "x" }], run: () => Effect.void })
         assert.include(said(yield* Effect.exit(Eval.run(twice, { scorers: [] }))), "Two cases are named x")
         const once = Eval.make({ name: "once", ...two, run: () => Effect.void })
         const same = Scorer.make("same", () => 1)
         assert.include(said(yield* Effect.exit(Eval.run(once, { scorers: [same, same] }))), "Two scores are named same")
+        const a = Scorer.grade("judged", () => Effect.succeed(1), { scores: { a: (given) => given } })
+        const b = Scorer.grade("judged", () => Effect.succeed(1), { scores: { b: (given) => given } })
+        assert.include(said(yield* Effect.exit(Eval.run(once, { scorers: [a, b] }))), "Two grades are named judged")
       })
     )
 

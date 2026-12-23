@@ -8,7 +8,20 @@
  *
  * @since 0.0.5
  */
-import { Context, DateTime, Duration, Effect, Equal, Exit, Hash, Layer, PrimaryKey, Ref, Schema } from "effect"
+import {
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Equal,
+  Exit,
+  Hash,
+  Layer,
+  Predicate,
+  PrimaryKey,
+  Ref,
+  Schema
+} from "effect"
 import { Digest } from "effect/crypto"
 import { Persistable, PersistedCache, Persistence } from "effect/persistence"
 import { Artifacts } from "./Artifact.ts"
@@ -21,7 +34,7 @@ import { OnAnnotation, OnStepCall } from "./internal/records.ts"
  * kept under. `kept` says it was not made for this call: it was read back, or
  * made for an equal call at the same time. `madeAt`, `millis` and `notes` are
  * of when it was made: the time, how long it took, and what `Step.annotate`
- * said.
+ * said. So what a run cost is what its calls that are not `kept` noted.
  *
  * @since 0.0.5
  * @category models
@@ -32,7 +45,7 @@ export const StepCall = Schema.Struct({
   kept: Schema.Boolean,
   madeAt: Schema.DateTimeUtcFromString,
   millis: Schema.Finite,
-  notes: Schema.Record(Schema.String, Schema.String)
+  notes: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite]))
 })
 
 /**
@@ -218,7 +231,7 @@ export const make = <const Fields extends Schema.Struct.Fields, A extends Schema
 
   const run = Effect.fnUntraced(function* (call: Call) {
     yield* Ref.set(call.made, true)
-    const notes = yield* Ref.make<Readonly<Record<string, string>>>({})
+    const notes = yield* Ref.make<StepCall["notes"]>({})
     const madeAt = yield* DateTime.now
     const [took, value] = yield* options.run(call.payload).pipe(
       Effect.mapError((error) => new Failed(error)),
@@ -272,12 +285,19 @@ export const make = <const Fields extends Schema.Struct.Fields, A extends Schema
 }
 
 /**
- * Notes something about the result a step is making, such as the version of
- * the server that made it, for the report to show. It is kept with the result
- * and is not part of its key. Outside a step it does nothing.
+ * Notes something about the result a step is making, for the report to show.
+ * It is kept with the result and is not part of its key. Outside a step it
+ * does nothing.
+ *
+ * A text says what made the result, such as a server's version, and a
+ * comparison warns when it differs between the outputs of two arms. A number
+ * is an amount, such as what the call cost, and may differ.
  *
  * @since 0.0.5
  * @category utils
  */
-export const annotate = (name: string, value: string): Effect.Effect<void> =>
-  Effect.flatMap(OnAnnotation, (onAnnotation) => onAnnotation(name, value))
+export const annotate = (name: string, value: string | number): Effect.Effect<void> =>
+  Effect.flatMap(OnAnnotation, (onAnnotation) =>
+    // `NaN` can't be kept as a number, and a note must not lose a result that was paid for.
+    onAnnotation(name, Predicate.isNumber(value) && !Number.isFinite(value) ? `${value}` : value)
+  )

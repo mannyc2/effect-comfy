@@ -9,7 +9,7 @@ export const OnStepCall = Context.Reference<(call: StepCall) => Effect.Effect<vo
 )
 
 /** Takes what `Step.annotate` says of the step that is running. */
-export const OnAnnotation = Context.Reference<(name: string, value: string) => Effect.Effect<void>>(
+export const OnAnnotation = Context.Reference<(name: string, value: string | number) => Effect.Effect<void>>(
   "effect-comfy/eval/internal/OnAnnotation",
   { defaultValue: () => () => Effect.void }
 )

@@ -39,6 +39,38 @@ const judged = () =>
     ]
   })
 
+const verdict = Scorer.grade(
+  "verdict",
+  (text: string) => Effect.map(Reader, (reader) => ({ length: text.length / reader, faults: ["blurry"] })),
+  { scores: { length: ({ length }) => length, sharp: ({ faults }) => !Array.contains(faults, "blurry") } }
+)
+
+const graded = () =>
+  Eval.run(writers, {
+    headline: "second.sharp",
+    scorers: [
+      Scorer.make("words", (cell) => cell.output.positive.length),
+      Scorer.grade("style", (cell) => Effect.succeed(cell.arm.style), {
+        scores: { short: (style) => style === "short" }
+      }),
+      Scorer.mapInput(Scorer.prefix(verdict, "second."), (cell) => cell.output.positive)
+    ]
+  })
+
+it("a cell has the grade of each scorer that gives one, and none of the others", () => {
+  type Ended = Effect.Success<ReturnType<typeof graded>>["cells"][number]
+  expectTypeOf<Ended["grades"]["style"]>().toEqualTypeOf<string | undefined>()
+  expectTypeOf<Ended["grades"]["second.verdict"]>().toEqualTypeOf<
+    { length: number; faults: Array<string> } | undefined
+  >()
+  expectTypeOf<keyof Ended["grades"]>().toEqualTypeOf<"style" | "second.verdict">()
+  expectTypeOf<keyof Effect.Success<ReturnType<typeof judged>>["cells"][number]["grades"]>().toEqualTypeOf<never>()
+  expectTypeOf<Effect.Services<ReturnType<typeof graded>>>().toEqualTypeOf<Writer | Reader | Step.StepCache>()
+  expectTypeOf<keyof Effect.Success<ReturnType<typeof graded>>["report"]["scores"]>().toEqualTypeOf<
+    "words" | "short" | "second.length" | "second.sharp"
+  >()
+})
+
 it("an eval needs what its steps and scorers need, and only fails with a StoreError", () => {
   expectTypeOf<Effect.Services<ReturnType<typeof plain>>>().toEqualTypeOf<Writer | Step.StepCache>()
   expectTypeOf<Effect.Error<ReturnType<typeof plain>>>().toEqualTypeOf<EvalError.StoreError>()

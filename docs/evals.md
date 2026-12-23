@@ -192,7 +192,9 @@ two arms that provide different models around the same call would share one resu
 - **Equal calls share one run.** A reference picture ten cells need is made once.
 - **Results go to `Persistence`,** so SQLite, files or memory is a choice of layer.
 - **A step can note how a result was made,** with `Step.annotate`: `ComfyEval` notes ComfyUI's version,
-  and `Scorer.decision` the model that answered. Notes are kept with the result and are not in the key.
+  and `Scorer.decision` the model that answered and the tokens it took. Notes are kept with the result
+  and are not in the key. A text names what made a result, and a comparison says when it differs between
+  the arms' outputs. A number is an amount, such as a cost, and may differ.
 - **Images go to `Artifacts`,** a `KeyValueStore` keyed by the hash of the bytes. A step's result
   holds an `Artifact` (hash, media type, size), so a report over a thousand images stays small.
   ComfyUI's own output folder is not relied on, because people empty it.
@@ -277,11 +279,19 @@ reason. A label is made with `Scorer.label`, so that returning a text by mistake
 
 - **`Scorer.make`** takes a function of the cell, which may be an Effect. A judge that isn't a
   `Decision`, such as a `LanguageModel` or a local model, is a step called here.
+- **`Scorer.grade`** is for a judge whose one answer gives several scores. It asks once, with a function
+  of the cell, and reads each score from the answer with a function of its own. The whole answer comes
+  back typed in the cells `Eval.run` gives, as `cell.grades` under the scorer's name, for what is not a
+  score, such as a list of defects.
 - **`Scorer.decision`** takes a `Decision` definition from `effect/ai`, and the `Model` that answers
   it. It adds one score per decision: a probability as it is, a rating scaled to 0 to 1, and a
   classification as a label. A decision that locates something in a picture is refused by its type.
 - **`Scorer.mapInput`** fits a scorer to a cell, so one judge serves several evals, or none.
-- **`Scorer.prefix`** renames its scores, so two judges can answer the same rubric.
+- **`Scorer.prefix`** renames its scores and grades, so two judges can answer the same rubric.
+
+**Grade in a scorer, not in `run`.** A judge that fails in `run` fails the whole cell: the report loses
+the picture, and every score of it counts as that arm's failure. A judge that fails in a scorer fails its
+own scores, and is asked again on the next run.
 
 A scorer sees one cell. A measurement made over all the pictures at once, such as by a script that
 loads its model once, is not a scorer: run it over the cells `Eval.run` gives, and compare its numbers
@@ -335,10 +345,15 @@ OpenRouter one does not.
 ## The report
 
 The report is a `Schema`: the arms' names, and for each cell its scores, its error, the `Artifact`s in
-its output, and each step's key, time and whether it was read back. So a saved report can still show
-its pictures, and people's labels or a second judge can be added later.
+its output, and each step's key, time, notes and whether it was read back. So a saved report can still
+show its pictures, and people's labels or a second judge can be added later.
 
-It holds no other outputs, so `run` can return anything without a schema for it. To get those again,
+The steps that made the output (`steps`) are listed apart from those its scorers called (`scorerSteps`).
+Only the first say whether two arms were made alike. What a run cost is in the notes of both, for the
+calls that were not read back. A call that failed is not listed, so neither is its cost.
+
+It holds no other outputs and no grades, so `run` and a judge can return anything without a schema for
+it. To get those again,
 use the cells `Eval.run` gives, or run the eval: each step is read back. Texts written by an arm that
 is no longer in the code can't be made again, though its scores and pictures remain.
 
@@ -383,7 +398,7 @@ something to build on. No eval library for Effect turned up.
 src/eval/
   Step.ts        a kept function, over PersistedCache
   Artifact.ts    image bytes by hash, and the image field for a Decision
-  Scorer.ts      make, decision, mapInput, prefix
+  Scorer.ts      make, grade, decision, mapInput, prefix
   Eval.ts        make, run, stream, and the layers that keep results
   Report.ts      the report's Schema
   Compare.ts     pairing, the result, and the result as text
@@ -406,13 +421,18 @@ each frame would be kept, but scores belong to the cell and not to a frame.
 
 ## What is left
 
-1. **Port two of the harness's benches,** the main one and edits. Neither is ported yet. Both were
-   sketched against the harness's own types, in 128 and 101 lines. The main one ran with fake services:
-   a second run made nothing, another judge rendered nothing, and the comparison was the harness's own.
-   The edits one was only type-checked. Known gaps: a judge kept as a step needs a schema for its
-   answer, the edits bench measures faces over all pictures at once ("Scores"), and other tools read
-   the harness's own summary file, which would need writing from the report. From the same images and
-   grades, the ports must give the same comparison.
+1. **Port two of the harness's benches,** the main one and edits. From the same images and grades, the
+   ports must give the same comparison.
+   - **The main one is ported,** on a branch of the harness. A second run makes nothing, and another
+     judge renders nothing and works with ComfyUI off. On the harness's saved scores the means are the
+     same, and so are the p-values where both tests are exact. Where both draw at random, one verdict of
+     a borderline pair changed. It has run with fake services, and rendered one picture on a real
+     ComfyUI. It has not run with a real writer or judge. It is where `Scorer.grade` and `scorerSteps`
+     come from.
+   - **The edits one is not ported.** It was sketched, in 101 lines, and only type-checked. It measures
+     faces over all pictures at once ("Scores").
+   - **Still missing, by the main port:** `run` can fail its cell but has no typed way to end the eval,
+     as when ComfyUI is gone and every cell left would fail. The port dies and catches it outside.
 2. **Then decide whether to publish.** Neither bench may still have its own code to resume, make keys,
    pair runs or do statistics. Both must score again with ComfyUI off.
 3. **Then, if wanted:** a blind judge of two pictures shown in both orders, grouping renders by model,

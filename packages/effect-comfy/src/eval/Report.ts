@@ -57,6 +57,8 @@ export type ScoreInfo = typeof ScoreInfo.Type
 /**
  * One case, tried with one arm, one time. `caseHash` tells whether the case
  * was edited between two reports. `error` says why the cell gave no output.
+ * `steps` are the calls that made its output, and `scorerSteps` those its
+ * scorers made, such as a judge's.
  *
  * @since 0.0.5
  * @category models
@@ -69,7 +71,8 @@ export const Cell = Schema.Struct({
   error: Schema.optional(Schema.String),
   scores: Schema.Record(Schema.String, Score),
   artifacts: Schema.Array(Artifact),
-  steps: Schema.Array(StepCall)
+  steps: Schema.Array(StepCall),
+  scorerSteps: Schema.Array(StepCall)
 })
 
 /**

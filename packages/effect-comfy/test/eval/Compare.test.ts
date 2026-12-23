@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, DateTime, Option, Record } from "effect"
-import { Compare, Report } from "../../src/eval/index.ts"
+import { Compare, Report, type Step } from "../../src/eval/index.ts"
 
 const { Score } = Report
 
@@ -80,7 +80,7 @@ describe("Compare.scores", () => {
 
 const madeAt = DateTime.makeUnsafe("2026-12-23T00:00:00Z")
 
-const step = (key: string, notes: Readonly<Record<string, string>> = {}) => ({
+const step = (key: string, notes: Step.StepCall["notes"] = {}) => ({
   step: "render",
   key,
   kept: false,
@@ -96,6 +96,7 @@ const cell = (options: Partial<Report.Cell> & { readonly armId: string }): Repor
   scores: {},
   artifacts: [],
   steps: [],
+  scorerSteps: [],
   ...options
 })
 
@@ -145,10 +146,10 @@ Failed: 0 of the baseline's and 6 of the candidate's (p = 0.031).`
     )
   })
 
-  it("says when both arms made the same calls", () => {
+  it("says when both arms made the same calls, whatever their scorers called", () => {
     const words = { words: Score.cases.Number.make({ value: 3 }) }
     const cells = Array.flatMap(cases, (caseId) => [
-      cell({ caseId, armId: "new", scores: words, steps: [step(caseId)] }),
+      cell({ caseId, armId: "new", scores: words, steps: [step(caseId)], scorerSteps: [step("judged")] }),
       cell({ caseId, armId: "old", scores: words, steps: [step(caseId)] })
     ])
     const alike = Compare.arms(report(cells), "old", "new", "words")
@@ -157,8 +158,8 @@ Failed: 0 of the baseline's and 6 of the candidate's (p = 0.031).`
 
   it("warns of trials that were one result, and of arms made by different servers", () => {
     const cells = Array.flatMap(["1", "2"], (trialId) => [
-      cell({ armId: "old", trialId, steps: [step("x", { comfyui: "0.46.0" })] }),
-      cell({ armId: "new", trialId, steps: [step(trialId, { comfyui: "0.47.0" })] })
+      cell({ armId: "old", trialId, steps: [step("x", { comfyui: "0.46.0", cost: 0.1 })] }),
+      cell({ armId: "new", trialId, steps: [step(trialId, { comfyui: "0.47.0", cost: 0.2 })] })
     ])
     const compared = Compare.arms(report(cells), "old", "new", "good")
     assert.deepStrictEqual(Compare.Comparison.guards.Numbers(compared) && compared.warnings, [

@@ -324,11 +324,16 @@ const repeats = ({ cells, name }: Side): ReadonlyArray<string> => {
     : [`${name} made one result for every trial in ${same} of ${cases.length} cases: is the trial in a step's payload?`]
 }
 
-// What `Step.annotate` said, such as a server's version, where the two sides differ.
+// The texts `Step.annotate` was given, such as a server's version. Its numbers are amounts, which differ anyway.
 const notesOf = ({ cells }: Side): Readonly<Record<string, ReadonlyArray<string>>> =>
   pipe(
     Array.flatMap(cells, ({ steps }) => steps),
-    Array.flatMap(({ notes, step }) => Record.collect(notes, (name, value) => ({ name: `${step}: ${name}`, value }))),
+    Array.flatMap(({ notes, step }) =>
+      Record.collect(
+        Record.filter(notes, (value) => Predicate.isString(value)),
+        (name, value) => ({ name: `${step}: ${name}`, value })
+      )
+    ),
     Array.groupBy(({ name }) => name),
     Record.map((noted) => Array.sort(Array.dedupe(Array.map(noted, ({ value }) => value)), Order.String))
   )
