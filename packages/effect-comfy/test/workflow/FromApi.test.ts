@@ -255,6 +255,18 @@ const titlesOnly = (workflow: Workflow): Workflow =>
   Record.map(workflow, ({ _meta: meta, ...node }) => ({ ...node, _meta: { title: meta?.title } }))
 
 describe("EditorWorkflow.fromApi", () => {
+  it.effect("ends an Autogrow with an empty copy, after as many as its min when none is linked", () =>
+    Effect.gen(function* () {
+      const editor = yield* fromApi({
+        "1": { class_type: "BatchImagesNode", inputs: {} },
+        "2": { class_type: "StringFormat", inputs: { f_string: "x" } }
+      })
+      const namesOf = (id: number) => Array.map(nodeOf(editor, id).inputs ?? [], (input) => input.name)
+      assert.deepStrictEqual(namesOf(1), ["images.image0", "images.image1"])
+      assert.deepStrictEqual(namesOf(2), ["values.a", "f_string"])
+    })
+  )
+
   it.effect("writes every field the editor requires, a node at each depth in its own column", () =>
     Effect.gen(function* () {
       const editor = yield* fromApi({

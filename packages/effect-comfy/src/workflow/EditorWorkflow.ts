@@ -2513,16 +2513,16 @@ const draftNode = (
           ? String.startsWith(name, `${slot.name}.`)
           : slot.name === name && Option.isNone(drawn(slot))
     )
-  // The sockets of one input: an Autogrow's, one for each copy up to the one
-  // after the last linked, or to its `min`, as the editor shows them; a
-  // `Dynamic` input's, one for each of its inputs that is linked; a widget's,
-  // unless it has none; or the input's own.
+  // The sockets of one input: an Autogrow's, one for each copy up to the last
+  // linked, or as many as its `min`, and an empty one after them, as the editor
+  // shows them; a `Dynamic` input's, one for each of its inputs that is linked;
+  // a widget's, unless it has none; or the input's own.
   const socketsOf = (slot: NodeSpec.InputSlot): ReadonlyArray<Socket> => {
     if (NodeSpec.InputSpec.guards.Autogrow(slot.spec)) {
       const copies = NodeSpec.optionInputs(slot, undefined)
       const last = Array.reduce(copies, -1, (found, copy, index) => (links.has(copy.name) ? index : found))
       // Each copy shows the name it has in the Autogrow (`a`, `image0`).
-      return Array.map(Array.take(copies, Math.max(last + 1, slot.spec.min - 1) + 1), (copy) =>
+      return Array.map(Array.take(copies, Math.max(last + 1, slot.spec.min) + 1), (copy) =>
         socket(copy.name, specType(copy.spec), false, Option.some(String.slice(copy.name, slot.name.length + 1)))
       )
     }
