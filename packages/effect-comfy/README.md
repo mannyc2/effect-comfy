@@ -111,9 +111,11 @@ unsubscribes when the stream ends:
 comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Console.log(entry.time, entry.text)))
 ```
 
-`Events` streams what ComfyUI sends over its WebSocket. The messages custom nodes send of their own
-(`PromptServer.instance.send_sync`) come as `ServerEvent.Other`, with the type and the data as they
-came. Read the data with a `Schema`:
+`Events` streams what ComfyUI sends over its WebSocket. Every message ComfyUI 0.50.0 sends has a typed
+case of `ServerEvent`: a prompt's progress, the text a node shows while it runs (`ProgressText`), the
+server's feature flags, its scan and export of assets, its agent's state, and its chat nodes'
+messages. The messages custom nodes send of their own (`PromptServer.instance.send_sync`) come as
+`Other`, with the type and the data as they came. Read the data with a `Schema`:
 
 ```ts
 const Monitor = Schema.Struct({ cpu_utilization: Schema.Finite })

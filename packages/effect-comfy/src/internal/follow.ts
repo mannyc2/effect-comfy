@@ -109,6 +109,24 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
     ExecutionBlocked: () => skip,
     ExecutionInterrupted: (e) => (ours(e.promptId) ? fail(new RunInterrupted({ promptId, nodeId: e.nodeId })) : skip),
     Logs: () => skip,
+    // Nothing a run's stream reports.
+    UnlabeledPreview: () => skip,
+    ProgressText: () => skip,
+    FeatureFlags: () => skip,
+    AssetsSeedStarted: () => skip,
+    AssetsSeedProgress: () => skip,
+    AssetsSeedFastComplete: () => skip,
+    AssetsSeedEnrichComplete: () => skip,
+    AssetsSeedCompleted: () => skip,
+    AssetsSeedCancelled: () => skip,
+    AssetsSeedPaused: () => skip,
+    AssetsSeedResumed: () => skip,
+    AssetsSeedError: () => skip,
+    AssetExport: () => skip,
+    AgentStatus: () => skip,
+    ChatWaiting: () => skip,
+    ChatInputClosed: () => skip,
+    ChatOutput: () => skip,
     Other: () => skip
   })
 }

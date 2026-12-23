@@ -836,7 +836,8 @@ export const QueueStatus = Rpc.make("QueueStatus", {
 /**
  * Every decoded WebSocket event ComfyUI sends to this connection, a custom
  * node's own messages included (`ServerEvent.Other`), but for its log, which
- * `SubscribeLogs` gives, and preview images, unless `previews` is true.
+ * `SubscribeLogs` gives, and preview images (`Preview` and
+ * `UnlabeledPreview`), unless `previews` is true.
  *
  * @since 0.0.2
  * @category rpcs

@@ -137,8 +137,24 @@ ComfyUI's API (also served under `/api/...`):
 ComfyUI reports progress over one WebSocket per `clientId`: JSON messages (`status`,
 `execution_start`, `execution_cached`, `executing`, `progress`, `executed`, `execution_success`,
 `execution_error`, `execution_interrupted`, and `progress_state` on newer servers) plus binary
-frames for live previews (a 4-byte event type, then for previews a 4-byte image format and the
-image bytes).
+frames for live previews and the text a node shows (a 4-byte event type, then the rest). The events
+below cover every message ComfyUI 0.50.0 sends:
+
+| ComfyUI                                            | `ServerEvent`                                  | Notes                                                                |
+| -------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------- |
+| `status`, `executing`, `progress`, ...             | `Status`, `Executing`, `Progress`, ...         | one case each, named after the message                               |
+| `execution_error`                                  | `ExecutionError`, `ExecutionBlocked`           | the second for an `ExecutionBlocker`, after which the run carries on |
+| `logs`                                             | `Logs`                                         | only once subscribed; `Events` leaves it to `SubscribeLogs`          |
+| `feature_flags`                                    | `FeatureFlags`                                 | the answer to the client's own, after each connection                |
+| `assets.seed.*` (nine)                             | `AssetsSeedStarted`, `AssetsSeedProgress`, ... | the scan of the model, input and output folders; to every client     |
+| `asset_export`                                     | `AssetExport`                                  | to every client                                                      |
+| `agent_status`                                     | `AgentStatus`                                  | with `--enable-agent`; to every client                               |
+| `chat.waiting`, `chat.input_closed`, `chat.output` | `ChatWaiting`, `ChatInputClosed`, `ChatOutput` | from 0.49.0                                                          |
+| binary 1                                           | `UnlabeledPreview`                             | to a client whose feature flags ComfyUI has not read                 |
+| binary 2                                           | none                                           | an image not yet encoded, which ComfyUI sends as type 1              |
+| binary 3                                           | `ProgressText`                                 | with its prompt from 0.48.0, for a client that asks (`featureFlags`) |
+| binary 4                                           | `Preview`                                      | with its prompt and node                                             |
+| any other text message                             | `Other`                                        | a custom node's own; a binary frame of another type is skipped       |
 
 Two streaming procedures cover it:
 
@@ -271,8 +287,7 @@ How the handlers do it:
   change of the wall clock moves no deadline. The stream then fails with that check's
   `ComfyRequestError`, so a caller can retry, give up or report it; any other failed check fails
   the stream at once.
-- Binary previews of type 1 carry no prompt id and are given to the prompt that is executing; type
-  4 previews carry it.
+- Binary previews of type 1 carry no prompt id, so no `Run` emits them; type 4 previews carry it.
 
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
 one JSON line per event; MCP sends each event as a progress notification (a preview without its
@@ -596,8 +611,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `ComfySchema.NodeErrors`, shared by `PromptValidationError`, `Queued` and `PromptState`.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
   `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
-  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes. A message of
-  a type the module does not know, such as a custom node's own, is an `Other` event with its type
+  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes. Every
+  message ComfyUI itself sends has a case of its own ("Streaming progress" lists them), and a message
+  of a type the module does not know, such as a custom node's own, is an `Other` event with its type
   and data.
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic

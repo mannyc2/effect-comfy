@@ -103,21 +103,32 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("gives a custom node's own messages through Events, in order with the others", () =>
+  it.effect("gives a custom node's own messages, a chat's and progress text through Events, in order", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       const fake = yield* FakeComfy.Fake
       const { cases, guards } = ComfyEvents.ServerEvent
       const events = yield* Stream.toQueue(comfy("Events", {}), { capacity: "unbounded" })
-      // The connection's first events, `Connected` and `Status`.
+      // The connection's first events: `Connected`, `Status` and `FeatureFlags`.
       yield* Stream.fromQueue(events).pipe(
-        Stream.takeUntil((event) => guards.Status(event)),
+        Stream.takeUntil((event) => guards.FeatureFlags(event)),
         Stream.runDrain
       )
       const monitor = { cpu_utilization: 12.5, gpus: [{ vram_used: 1024 }] }
       yield* fake.send("crystools.monitor", monitor)
+      yield* fake.send("chat.input_closed", { prompt_id: "p", request_id: "r", node_id: "3" })
+      yield* fake.sendProgressText("9", "Status: Queued", "p")
+      yield* fake.sendProgressText("9", "Status: Queued")
       yield* fake.send("status", { status: { exec_info: { queue_remaining: 7 } } })
       assert.deepStrictEqual(yield* Queue.take(events), cases.Other.make({ type: "crystools.monitor", data: monitor }))
+      const promptId = ComfySchema.PromptId.make("p")
+      assert.deepStrictEqual(
+        yield* Queue.take(events),
+        cases.ChatInputClosed.make({ promptId, requestId: "r", node: "3" })
+      )
+      const text = { node: "9", text: "Status: Queued" }
+      assert.deepStrictEqual(yield* Queue.take(events), cases.ProgressText.make({ promptId, ...text }))
+      assert.deepStrictEqual(yield* Queue.take(events), cases.ProgressText.make({ promptId: undefined, ...text }))
       assert.deepStrictEqual(yield* Queue.take(events), cases.Status.make({ queueRemaining: 7 }))
     }).pipe(Effect.scoped)
   )

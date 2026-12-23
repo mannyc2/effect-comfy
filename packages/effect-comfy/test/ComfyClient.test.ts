@@ -120,15 +120,15 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       const fake = yield* FakeComfy.Fake
       const connection = yield* ComfyConnection.ComfyConnection
       const events = yield* connection.events
-      yield* PubSub.take(events)
-      yield* PubSub.take(events)
+      // Each connection starts with `Connected`, `Status` and `FeatureFlags`.
+      yield* PubSub.takeBetween(events, 3, 3)
       // The test clock moves only to keep each socket up for a second, so
       // each reconnect happens without a backoff.
       for (const connects of [2, 3]) {
         yield* TestClock.adjust("1 second")
         yield* fake.dropSockets
         assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
-        yield* PubSub.take(events)
+        yield* PubSub.takeBetween(events, 2, 2)
         assert.strictEqual(yield* connection.connects, connects)
       }
       // Every new socket asks for preview metadata again.
@@ -1096,10 +1096,9 @@ describeDecode()
 
 function describeDecode() {
   layer(Env, { buildPerTest: true })("decodeFrame", (it) => {
-    it.effect("ignores incomplete messages, the answer to its feature flags, and frames it cannot read", () =>
+    it.effect("ignores incomplete messages and frames it cannot read", () =>
       Effect.sync(() => {
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress_state","data":{"nodes":{}}}')))
-        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"feature_flags","data":{}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"data":{"type":"status"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame("not json")))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress","data":{"value":"half"}}')))
@@ -1136,7 +1135,22 @@ function describeDecode() {
           "execution_success",
           "execution_error",
           "execution_interrupted",
-          "logs"
+          "logs",
+          "feature_flags",
+          "assets.seed.started",
+          "assets.seed.progress",
+          "assets.seed.fast_complete",
+          "assets.seed.enrich_complete",
+          "assets.seed.completed",
+          "assets.seed.cancelled",
+          "assets.seed.paused",
+          "assets.seed.resumed",
+          "assets.seed.error",
+          "asset_export",
+          "agent_status",
+          "chat.waiting",
+          "chat.input_closed",
+          "chat.output"
         ]) {
           assert.deepStrictEqual(ComfyEvents.decodeFrame(`{"type":"${type}","data":null}`), Option.none(), type)
         }

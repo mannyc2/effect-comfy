@@ -18,8 +18,11 @@ import type * as Files from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import type * as Logs from "./logs.ts"
 import type * as Prompts from "./prompts.ts"
+import { RawServerFeatures } from "./serverFeatures.ts"
 import type * as Templates from "./templates.ts"
 import * as Wire from "./wire.ts"
+
+const isPreview = ServerEvent.isAnyOf(["Preview", "UnlabeledPreview"])
 
 const Names = Schema.Array(Schema.String)
 
@@ -92,7 +95,7 @@ export const makeProcedures = (
 
   return {
     GetSystemStats: () => getJson("/system_stats", SystemStats),
-    GetFeatures: () => getJson("/features", Wire.RawServerFeatures),
+    GetFeatures: () => getJson("/features", RawServerFeatures),
     GetObjectInfo: ({ nodeClass }) =>
       getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
     SearchNodes: (options) =>
@@ -148,7 +151,7 @@ export const makeProcedures = (
         Effect.map(connection.events, (subscription) =>
           Stream.filter(
             Stream.fromSubscription(subscription),
-            (event) => !ServerEvent.guards.Logs(event) && (previews === true || !ServerEvent.guards.Preview(event))
+            (event) => !ServerEvent.guards.Logs(event) && (previews === true || !isPreview(event))
           )
         )
       ),
