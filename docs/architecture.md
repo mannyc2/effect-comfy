@@ -601,7 +601,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
   queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
   carries `startedAt`, `elapsedMs` and the running node's `stepsPerSecond`, counted from its first
-  step so that loading a model is not counted. Given the workflow, it carries `currentNodeClass`,
+  step so that loading a model is not counted, `nodeStartedAt` for the running node, and `nodeMs`,
+  how long each node before it ran. Given the workflow, it carries `currentNodeClass`,
   `currentNodeTitle` and `overallProgress`, the share of the workflow done: a node counts once
   until it reports steps and then by its steps, a cached node counts as done, and the share never
   moves back. `finishedNodes` lists the nodes that ran to the end.

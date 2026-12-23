@@ -511,6 +511,48 @@ describe("PromptState", () => {
     assert.deepStrictEqual(untimed.progress, { node: "3", value: 5, max: 10 })
   })
 
+  it("times each node from its start to the next node's, or the prompt's end", () => {
+    const states = timedScan([
+      [1000, RunEvent.cases.Started.make({ promptId })],
+      [1100, RunEvent.cases.Cached.make({ promptId, nodes: ["5"] })],
+      [1200, RunEvent.cases.Executing.make({ promptId, node: "4" })],
+      [3200, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [3700, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 })],
+      // Told again of the node that runs, it runs on.
+      [4000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [8200, RunEvent.cases.Executing.make({ promptId, node: "9" })],
+      // A node run a second time, as one that expands into others is.
+      [8300, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [8400, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
+    ])
+    assert.deepStrictEqual(
+      Array.map(states.slice(2), ({ nodeMs, nodeStartedAt }) => [nodeStartedAt, nodeMs]),
+      [
+        [undefined, undefined],
+        [1200, undefined],
+        [3200, { "4": 2000 }],
+        [3200, { "4": 2000 }],
+        [3200, { "4": 2000 }],
+        [8200, { "4": 2000, "3": 5000 }],
+        [8300, { "4": 2000, "3": 5000, "9": 100 }],
+        [undefined, { "4": 2000, "3": 5100, "9": 100 }]
+      ]
+    )
+
+    // A failure or an interruption ends the time of the node it stopped.
+    const sampling = states[5] ?? assert.fail("no snapshot")
+    const error = new ComfyError.RunInterrupted({ promptId, nodeId: "3" })
+    const stopped = PromptState.fail(sampling, error, { at: 5000 })
+    assert.deepStrictEqual(stopped.nodeMs, { "4": 2000, "3": 1800 })
+    assert.isUndefined(stopped.nodeStartedAt)
+
+    // An event whose time is not known times no node, nor the one after it.
+    const untimed = PromptState.reduce(sampling, RunEvent.cases.Executing.make({ promptId, node: "9" }))
+    assert.isUndefined(untimed.nodeStartedAt)
+    const after = PromptState.reduce(untimed, RunEvent.cases.Succeeded.make({ promptId, outputs: {} }), { at: 9000 })
+    assert.deepStrictEqual(after.nodeMs, { "4": 2000 })
+  })
+
   it.effect("times a folded stream by Effect's Clock, and names its nodes from the workflow", () =>
     Effect.gen(function* () {
       const events = timed(

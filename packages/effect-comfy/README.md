@@ -115,7 +115,8 @@ comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Cons
 running node, `elapsedMs` and the running node's `stepsPerSecond`. Given the workflow, a snapshot
 also names the running node's class and title and has `overallProgress`, from 0 to 1, in which a
 node counts once, or by its steps once it reports them, and cached nodes count as done.
-`PromptState.reduce` takes one event at a time, with the time it arrived.
+`nodeMs` holds how long each node ran, by id, to see where a run's time goes or compare two versions
+of a workflow. `PromptState.reduce` takes one event at a time, with the time it arrived.
 
 ```ts
 const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
