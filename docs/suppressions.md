@@ -38,6 +38,8 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a row's lora_name has no default
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: strength is a number
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `scripts/lint/fixtures/live.ts`, `oxlint-disable-next-line effect/noModuleLevelMutableState`: a binding that changes is what the test reads

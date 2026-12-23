@@ -217,6 +217,22 @@ const workflow = Graph.build((graph) => {
 comfy("Run", { workflow })
 ```
 
+With `onto`, `Graph.build` adds nodes to a workflow that exists, such as one saved in the editor, whose
+nodes keep their ids. `Graph.findSingle` gives one of them with typed outputs, and
+`graph.replaceUses` puts a node between an output and everything that reads it:
+
+```ts
+const withLora = Result.map(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple), (loader) =>
+  Graph.build(
+    (graph) => {
+      const lora = graph.add(Nodes.LoraLoaderModelOnly, { model: loader.MODEL, lora_name: "ink.safetensors" })
+      graph.replaceUses(loader.MODEL, lora)
+    },
+    { onto: saved }
+  )
+)
+```
+
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
 out), with each input's bounds, choices and default, and `Graph.toSchema(Nodes.KSampler.inputs.steps)`
 one input's: for a form, command line flags or an HTTP API whose decoded values `graph.add` takes.
