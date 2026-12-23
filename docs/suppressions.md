@@ -10,6 +10,7 @@ The list should only shrink.
 - `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
+- `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: each handler calls the procedure it is named after, on a client of the same group
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given

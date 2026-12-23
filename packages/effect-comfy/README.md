@@ -299,6 +299,40 @@ drives the adapters:
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
 
+To change what a call does for every caller, replace its handler. `ComfyClient.layerHandlers` passes
+each call on to the client you have, `ComfyRpcs.toLayerHandler` answers one procedure your way, and
+`ComfyClient.layerFromHandlers` makes a `ComfyClient` of the two, with the same payloads, answers and
+errors. This one frees GPU memory and runs once more when a run is out of it, over a server, a host
+or a pool alike:
+
+```ts
+const RetryRun = ComfyRpcs.ComfyRpcs.toLayerHandler(
+  "Run",
+  Effect.map(
+    ComfyClient.ComfyClient,
+    (comfy) => (payload) =>
+      Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
+        ComfyError.isOutOfMemory(error)
+          ? Stream.unwrap(
+              Effect.as(
+                comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+                comfy("Run", { ...payload, promptId: undefined })
+              )
+            )
+          : Stream.fail(error)
+      )
+  )
+)
+
+const Retrying = ComfyClient.layerFromHandlers.pipe(
+  Layer.provide(RetryRun),
+  Layer.provide(ComfyClient.layerHandlers),
+  Layer.provide(Comfy)
+)
+```
+
+`RunTemplate` queues its prompt without calling `Run`, so replace both to change every run.
+
 To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
 `Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
 `ComfyConnection.ConnectionHooks` (`onConnect`, `onDisconnect`) to the connection's layer. A remote
