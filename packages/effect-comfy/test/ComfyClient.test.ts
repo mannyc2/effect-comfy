@@ -1302,13 +1302,15 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       yield* comfy("CancelQueued", { promptIds: [promptIdOf("a"), promptIdOf("b")] })
       yield* comfy("ClearQueue", undefined)
       yield* comfy("Interrupt", { promptId: promptIdOf("a") })
+      yield* comfy("Interrupt", { promptId: promptIdOf("b"), any: undefined })
       yield* comfy("Interrupt", { any: true })
+      yield* comfy("Interrupt", { any: true, promptId: undefined })
       yield* comfy("FreeMemory", {})
       yield* comfy("FreeMemory", { unloadModels: false })
       yield* comfy("DeleteHistory", { promptIds: [promptIdOf("c")] })
       yield* comfy("ClearHistory", undefined)
       assert.deepStrictEqual(yield* posted("/queue"), [{ delete: ["a", "b"] }, { clear: true }])
-      assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: "a" }, {}])
+      assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: "a" }, { prompt_id: "b" }, {}, {}])
       assert.deepStrictEqual(yield* posted("/free"), [
         { unload_models: true, free_memory: true },
         { unload_models: false, free_memory: true }

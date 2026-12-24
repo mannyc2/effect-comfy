@@ -324,8 +324,8 @@ export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
   .annotate(Tool.Destructive, true)
 
 // Each form of `Interrupt` refuses the other's field, so that giving both does
-// not type-check.
-const otherTarget = Schema.optionalKey(Schema.Never.annotate({ message: "Give either promptId or any, not both" }))
+// not type-check. Given as `undefined` it is as good as left out.
+const otherTarget = Schema.optional(Schema.Never).annotate({ message: "Give either promptId or any, not both" })
 
 /**
  * `POST /interrupt`: stops the prompt `promptId` if it is the one running, or,

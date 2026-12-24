@@ -53,10 +53,19 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* decodeInterrupt({ promptId }), { promptId })
       assert.deepStrictEqual(yield* decodeInterrupt({ any: true }), { any: true })
+      // The other field given as `undefined`, which a client sends as null.
+      for (const target of [
+        { promptId, any: undefined },
+        { any: true, promptId: undefined }
+      ] as const) {
+        const sent = yield* Schema.encodeEffect(Schema.toCodecJson(ComfyRpcs.Interrupt.payloadSchema))(target)
+        assert.deepStrictEqual(yield* decodeInterrupt(sent), target)
+      }
       const refusal = (input: unknown) => Effect.map(Effect.flip(decodeInterrupt(input)), (error) => error.message)
       assert.include(yield* refusal({}), "Give promptId, or any to interrupt whatever runs")
       assert.include(yield* refusal({ any: false }), "Give promptId, or any to interrupt whatever runs")
       assert.include(yield* refusal({ promptId: undefined }), "Expected string")
+      assert.include(yield* refusal({ promptId: null, any: null }), "Expected string")
       assert.include(yield* refusal({ promptId, any: true }), "Give either promptId or any, not both")
     })
   )
@@ -71,10 +80,13 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
         (comfy: ComfyClient.ComfyClient["Service"], found: ComfySchema.PromptId | undefined) =>
           // @ts-expect-error the id may be missing
           comfy("Interrupt", { promptId: found }),
+        (comfy: ComfyClient.ComfyClient["Service"], found: ComfySchema.PromptId | undefined) =>
+          // @ts-expect-error the id may be there, next to any
+          comfy("Interrupt", { promptId: found, any: true }),
         // @ts-expect-error one prompt or any, not both
         (comfy: ComfyClient.ComfyClient["Service"]) => comfy("Interrupt", { promptId, any: true })
       ]
-      assert.lengthOf(mistakes, 4)
+      assert.lengthOf(mistakes, 5)
     })
   )
 })

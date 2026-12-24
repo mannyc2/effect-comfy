@@ -140,12 +140,17 @@ const membersOf = (union: SchemaAST.Union): Option.Option<ReadonlyArray<SchemaAS
     (members) => Array.flatten(members)
   )
 
-// The fields of every member under one name each. A `Never` field only says
-// that its member goes without a field of another.
+const takesNoValue = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isNever(ast) ||
+  SchemaAST.isUndefined(ast) ||
+  (SchemaAST.isUnion(ast) && Array.every(ast.types, (member) => takesNoValue(member)))
+
+// The fields of every member under one name each. A field that takes no value
+// only says that its member goes without a field of another.
 const mergedFields = (members: ReadonlyArray<SchemaAST.Objects>): ReadonlyArray<Field> => {
   const fields = Array.filter(
     Array.flatMap(members, (member) => fieldsOf(member)),
-    ({ schema }) => !SchemaAST.isNever(schema.ast)
+    ({ schema }) => !takesNoValue(schema.ast)
   )
   return Array.map(Record.toEntries(Array.groupBy(fields, ({ name }) => name)), ([name, same]) => ({
     name,
