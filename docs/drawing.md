@@ -52,14 +52,16 @@ in `src/draw/internal/layout/`:
 4. `flow.ts` does that for the parts of one group: `columns.ts` puts each to the right of what feeds it,
    in columns of a bounded height; `place.ts` orders each column and moves its parts to where their
    wires run level, with a lane for a wire that passes; `stacks.ts` puts small nodes under each other,
-   `rows.ts` cuts the whole into rows, and `cards.ts` leaves the wires out. What no wire joins, as two
-   workflows in one file, `lots.ts` lays out on its own, and puts below or beside the rest, wherever all
-   of it is largest, in the order that the author has it.
+   `rows.ts` cuts the whole into rows, with the wires between them side by side (`turns.ts`), and
+   `cards.ts` leaves the wires out. What no wire joins, as two workflows in one file, `lots.ts` lays out
+   on its own, and puts below or beside the rest, wherever all of it is largest, in the order that the
+   author has it.
 5. `search.ts` does all of this for some dozens of shapes (heights of a column, rows, stacks), and keeps
    the one that `cost.ts` finds the easiest to read in the picture that was asked for. Then it climbs
    from there: it tries each group in other shapes, and each node a column further or nearer and a little
    up or down, and keeps what makes the cost at least 0.01 lower. It stops when nothing does, or after
-   some hundreds of drawings, so a workflow of 40 nodes takes about half a second.
+   some hundreds of drawings, so a workflow of 40 nodes takes about half a second. No such step leads
+   from one row to two, so it climbs from the best of each number of rows that is close to the best of all.
 
 The frame helps too: where labels would be smaller than 9 pixels, `Frame` gives up to half of the room
 around the workflow to it.

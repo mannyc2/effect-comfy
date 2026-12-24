@@ -194,12 +194,18 @@ const tie = (a: readonly [cell: Cell, at: number], b: readonly [cell: Cell, at: 
   b[0].ties.push({ at: b[1], to: a[0], toAt: a[1], side: "Left" })
 }
 
+/** What else there is: the parts to put elsewhere, and more space after each column for what runs down there. */
+export interface Around {
+  readonly nudges: Nudges
+  readonly beside: ReadonlyArray<number>
+}
+
 // A wire that is in `direct` has no lane: it runs straight past the columns between.
 const arrange = (
   columns: ReadonlyArray<ReadonlyArray<Part>>,
   wires: ReadonlyArray<Wire>,
   direct: ReadonlySet<string>,
-  nudges: Nudges
+  { beside, nudges }: Around
 ): Columns => {
   const cells = new Map(
     Array.map(Array.flatten(columns), (part) => [part, cellFor(part, nudges.get(part.id)?.up)] as const)
@@ -243,7 +249,10 @@ const arrange = (
   settleColumns(rows)
   const widths = Array.map(columns, (column) => widest(column))
   const [end, spans] = Array.mapAccum(Array.zip(widths, sources), 0, (x, [width, { size }], index) => {
-    const space = index === columns.length - 1 ? 0 : spacing.column + Math.min(spacing.mostWires, size) * spacing.wire
+    const space =
+      index === columns.length - 1
+        ? 0
+        : spacing.column + Math.min(spacing.mostWires, size) * spacing.wire + (at(beside, index) ?? 0)
     return [x + width + space, { x, width }] as const
   })
   const all = Array.flatten(rows)
@@ -279,9 +288,9 @@ const arrange = (
 export const place = (
   columns: ReadonlyArray<ReadonlyArray<Part>>,
   wires: ReadonlyArray<Wire>,
-  nudges: Nudges
+  around: Around
 ): Columns => {
-  const plan = arrange(columns, wires, new Set(), nudges)
+  const plan = arrange(columns, wires, new Set(), around)
   if (plan.ways.size === 0) {
     return plan
   }
@@ -293,6 +302,6 @@ export const place = (
     return plan
   }
   // Without their lanes all moves a little closer, which can put a part in the way.
-  const closer = arrange(columns, wires, new Set(Array.map(direct, ({ name }) => name)), nudges)
+  const closer = arrange(columns, wires, new Set(Array.map(direct, ({ name }) => name)), around)
   return clear(closer, direct).length === direct.length ? closer : plan
 }

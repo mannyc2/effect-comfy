@@ -65,6 +65,21 @@ const placed = Effect.fnUntraced(function* (file: unknown, options: WorkflowImag
   return { view, nodes, boxOf }
 })
 
+// The way of each link of a placed workflow, with the output it comes from.
+const pathsOf = ({ nodes, view }: Effect.Success<ReturnType<typeof placed>>) => {
+  const socketAt = (side: "inputs" | "outputs", { nodeId, slot }: WorkflowView.End) =>
+    pipe(
+      Array.findFirst(nodes, ({ node }) => node.id === nodeId),
+      Option.flatMap((node) => Array.get(node[side], slot)),
+      Option.flatten,
+      Option.getOrThrow
+    )
+  return Array.map(view.links, ({ bends = [], from, to }) => ({
+    from: from.nodeId,
+    path: Curves.pathBetween(socketAt("outputs", from), socketAt("inputs", to), bends)
+  }))
+}
+
 const boxesOf = (file: unknown, options: WorkflowImage.Options) =>
   Effect.map(placed(file, options), ({ nodes }) => Array.map(nodes, ({ box }) => box))
 
@@ -136,6 +151,29 @@ layer(Env)("Layout", (it) => {
     })
   )
 
+  it.effect("rows leads links from one row to the next beside each other, so that they do not cross", () =>
+    Effect.gen(function* () {
+      // Three chains from node 1 to node 14.
+      const chains = Array.flatMap([2, 3, 4], (id): ReadonlyArray<Edge> => [
+        [1, id],
+        [id, id + 3],
+        [id + 3, id + 6],
+        [id + 6, id + 9],
+        [id + 9, 14]
+      ])
+      const all = yield* placed(graph(14, chains), { layout: Layout.rows, size: Frame.sizes.square })
+      assert.isAbove(bands(Array.map(all.nodes, ({ box }) => [box.y, box.y + box.height])), 3)
+      const paths = pathsOf(all)
+      const crossing = Array.flatMap(paths, (one, index) =>
+        Array.filter(
+          Array.drop(paths, index + 1),
+          (other) => one.from !== other.from && Curves.areCrossing(one.path, other.path)
+        )
+      )
+      assert.lengthOf(crossing, 0)
+    })
+  )
+
   it.effect("cards has the names of the links in place of lines, with a number where outputs share a type", () =>
     Effect.gen(function* () {
       const both = yield* placed(graph(3, [[1, 3], [2, 3]]), { layout: Layout.cards }) // prettier-ignore
@@ -159,17 +197,9 @@ layer(Env)("Layout", (it) => {
       // One link passes four nodes, which in the saved row are all in its way.
       const file = graph(6, [...chain(6), [1, 6]])
       const hits = Effect.fnUntraced(function* (layout: Layout.Layout) {
-        const { boxOf, nodes, view } = yield* placed(file, { layout })
-        const link = Option.getOrThrow(Array.last(view.links))
-        const at = (id: string, side: "inputs" | "outputs", slot: number) =>
-          pipe(
-            Array.findFirst(nodes, ({ node }) => node.id === id),
-            Option.flatMap((each) => Array.get(each[side], slot)),
-            Option.flatten,
-            Option.getOrThrow
-          )
-        const path = Curves.pathBetween(at("1", "outputs", 0), at("6", "inputs", 1), link.bends ?? [])
-        return Array.filter(["2", "3", "4", "5"], (id) => Curves.runsOver(path, boxOf(id))).length
+        const all = yield* placed(file, { layout })
+        const { path } = Option.getOrThrow(Array.last(pathsOf(all)))
+        return Array.filter(["2", "3", "4", "5"], (id) => Curves.runsOver(path, all.boxOf(id))).length
       })
       assert.isAbove(yield* hits(Layout.saved), 0)
       for (const layout of [Layout.tidy, Layout.steps, Layout.rows]) {

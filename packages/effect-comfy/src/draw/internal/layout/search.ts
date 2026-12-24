@@ -1,9 +1,11 @@
 /**
  * Tries a workflow in many shapes and keeps the one that is easiest to read in
  * the picture it is for. Then it climbs from there: each group in shapes of its
- * own, and each node and group a little elsewhere, for as long as that helps.
+ * own, and each node and group a little elsewhere, for as long as that helps. It
+ * does so from the best in one row, in two and so on, since no step leads from one
+ * of those to another.
  */
-import { Array } from "effect"
+import { Array, Order } from "effect"
 import type { Bend, Box, Point } from "../../WorkflowView.ts"
 import { largest } from "../lists.ts"
 import { costOf, leastCost, type Placement, straightened, type Twins, type Weights } from "./cost.ts"
@@ -94,6 +96,9 @@ const plenty = 400
 // hundreds of drawings of a workflow with 50 nodes, which take half a second.
 const effort = 80_000
 
+// How much more than the best a start can cost for the climb to go from there too.
+const near = 0.15
+
 // Where to try a part: in the column before or after its own, and a little or a
 // lot above or below where its wires run level.
 const nudges: ReadonlyArray<Nudge> = [
@@ -122,6 +127,8 @@ interface Best extends Choice {
   readonly rows: number
   readonly cost: number
 }
+
+const byCost = (all: ReadonlyArray<Best>): ReadonlyArray<Best> => Array.sortWith(all, ({ cost }) => cost, Order.Number)
 
 /** The best of the shapes that a style has. `scaleFor` says how large a drawing with these bounds is in its picture. */
 export const search = (
@@ -172,11 +179,11 @@ export const search = (
   }
 
   // All shapes of the whole, with the groups in these.
-  const sweep = (own: Choice["groups"]): void => {
+  const sweep = (own: Choice["groups"], counts: ReadonlyArray<number>): void => {
     const drawn = draw(own)
     for (const pull of ["Right", "Left"] as const) {
       for (const height of heightsOf(nodes, isLarge ? Math.min(heights, 3) : heights)) {
-        for (const count of rows) {
+        for (const count of counts) {
           for (const times of count === 1 && !isLarge ? stacks : Array.take(stacks, 1)) {
             const outer: Shape = { ...plain, height, pull, rows: count, stacks: times }
             const drawing = drawn(outer)
@@ -190,11 +197,16 @@ export const search = (
       }
     }
   }
-  for (const times of groups.length > 0 && !isLarge ? inner : Array.take(inner, 1)) {
-    sweep(new Map(Array.map(groups, ({ index }) => [index, { ...plain, stacks: times }] as const)))
+  // The best with so many rows, and with nothing yet that has a shape of its own.
+  const startIn = (counts: ReadonlyArray<number>): Best | undefined => {
+    best = undefined
+    for (const times of groups.length > 0 && !isLarge ? inner : Array.take(inner, 1)) {
+      sweep(new Map(Array.map(groups, ({ index }) => [index, { ...plain, stacks: times }] as const)), counts)
+    }
+    return best
   }
-  if (best === undefined || !climbs || isLarge) {
-    return best?.found
+  if (!climbs || isLarge) {
+    return startIn(rows)?.found
   }
 
   let left = effort / (nodes.length + links.length)
@@ -214,17 +226,19 @@ export const search = (
       consider(drawing, choice, worth)
     }
   }
-  for (const group of groups) {
-    for (const height of heightsOf(nodesOf(group), 4)) {
-      for (const pull of ["Right", "Left"] as const) {
-        for (const times of inner) {
-          attempt(group, (own) => ({ ...own, height, pull, stacks: times }))
+  const reshape = (): void => {
+    for (const group of groups) {
+      for (const height of heightsOf(nodesOf(group), 4)) {
+        for (const pull of ["Right", "Left"] as const) {
+          for (const times of inner) {
+            attempt(group, (own) => ({ ...own, height, pull, stacks: times }))
+          }
         }
       }
     }
-  }
-  if (groups.length > 0) {
-    sweep(best.groups)
+    if (best !== undefined && groups.length > 0) {
+      sweep(best.groups, [best.rows])
+    }
   }
   // Whether some part is better a little elsewhere.
   const climb = (): boolean => {
@@ -245,9 +259,24 @@ export const search = (
     }
     return left > 0 && (best?.cost ?? 0) < before
   }
-  let isHigher = true
-  while (isHigher) {
-    isHigher = climb()
-  }
-  return best.found
+  const found = Array.flatMap(rows, (count) => {
+    const each = startIn([count])
+    return each === undefined ? [] : [each]
+  })
+  // One that is too short for so many rows is in one, again.
+  const starts = byCost(Array.dedupeWith(found, (one, other) => one.rows === other.rows))
+  const least = starts[0]?.cost ?? 0
+  const tops = Array.map(
+    Array.filter(starts, ({ cost }) => cost < least + near),
+    (start): Best => {
+      best = start
+      reshape()
+      let isHigher = true
+      while (isHigher) {
+        isHigher = climb()
+      }
+      return best
+    }
+  )
+  return byCost(tops)[0]?.found
 }
