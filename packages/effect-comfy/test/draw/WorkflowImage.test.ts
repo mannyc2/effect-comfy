@@ -1,4 +1,4 @@
-import { Frame, Look, Theme, WorkflowImage, WorkflowView } from "../../src/draw/index.ts"
+import { Fonts, Frame, Look, Theme, WorkflowImage, WorkflowView } from "../../src/draw/index.ts"
 import * as Scene from "@effect-diagram/scene/Scene"
 import { assert, layer } from "@effect/vitest"
 import { Array, Bytes, Effect, Option, Predicate, Record, Schema, Stream, String } from "effect"
@@ -94,6 +94,18 @@ layer(Env)("WorkflowImage", (it) => {
       assert.match(svg, /@font-face/)
       assert.match(svg, /^<svg text-rendering="geometricPrecision" xmlns="[^"]*" /)
       assert.notInclude(yield* WorkflowImage.svg(view, { embed: false }), "CDATA")
+    })
+  )
+
+  it.effect("draws an SVG that leaves its typefaces to the page", () =>
+    Effect.gen(function* () {
+      const view = yield* viewOf(Samples.txt2imgEditor)
+      const svg = yield* WorkflowImage.svg(view, { typefaces: false })
+      assert.notMatch(svg, /@font-face|base64/)
+      assert.include(svg, Fonts.sans)
+      // The rest is as long, and differs only in what its ids start with.
+      const whole = yield* WorkflowImage.svg(view)
+      assert.lengthOf(String.replace(whole, /@font-face\{[^}]*\}/g, ""), svg.length)
     })
   )
 

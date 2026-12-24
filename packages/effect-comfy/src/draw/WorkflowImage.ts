@@ -45,6 +45,11 @@ import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
  * - `embed`: whether a file holds the workflow itself too, `true` unless
  *   given. Prompts, file names and whatever else the workflow has in it then
  *   travel with the image.
+ * - `typefaces`: whether an SVG holds its typefaces, `true` unless given. In a
+ *   small one they are most of its size. Without them it is for a web page that
+ *   has it as an element, since an `<img>` cannot use the page's typefaces, and
+ *   whose CSS loads `Fonts.sans` in the weights 400, 500 and 700, `Fonts.mono`
+ *   and `Fonts.emoji`.
  *
  * @since 0.0.5
  * @category models
@@ -57,6 +62,7 @@ export interface Options {
   readonly size?: Frame.Size | undefined
   readonly scale?: number | undefined
   readonly embed?: boolean | undefined
+  readonly typefaces?: boolean | undefined
 }
 
 /**
@@ -296,9 +302,15 @@ const withoutLarge = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
     font.family === Fonts.wide || font.family === Fonts.korean ? Effect.succeed(font) : fonts.inline(font)
 })
 
+// Every typeface by its name alone.
+const withoutFiles = (fonts: Text.Fonts["Service"]): Text.Fonts["Service"] => ({
+  ...fonts,
+  inline: (font) => Effect.succeed(font)
+})
+
 /**
  * A workflow as an SVG that needs no other file: its typefaces and pictures
- * are in it.
+ * are in it, unless `typefaces` says otherwise.
  *
  * **Example** (Drawing an SVG that keeps the workflow to itself)
  *
@@ -328,7 +340,9 @@ export const svg = Effect.fnUntraced(function* (
 ): Effect.fn.Return<string, DrawFailed, Text.Fonts> {
   const drawn = yield* scene(view, options)
   const written = yield* Svg.writeSelfContained(drawn, { background: "transparent" }).pipe(
-    Effect.updateService(Text.Fonts, (fonts) => withoutLarge(fonts)),
+    Effect.updateService(Text.Fonts, (fonts) =>
+      options.typefaces === false ? withoutFiles(fonts) : withoutLarge(fonts)
+    ),
     Effect.mapError((error) => failed(error))
   )
   // Where typefaces are fully hinted, as in a bare Linux container, a browser

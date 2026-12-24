@@ -573,6 +573,9 @@ const fonts = Fonts.layerFrom((file) =>
 )
 ```
 
+An SVG holds its typefaces, some 180 KB at the least. A page that shows many can load them in its own CSS and
+draw with `typefaces: false`, which leaves them out.
+
 What is not in the picture:
 
 - what a custom node draws with JavaScript of its own: such a node shows its inputs and outputs, and
