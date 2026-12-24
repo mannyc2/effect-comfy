@@ -699,7 +699,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   counts, sizes, flags, a node class or model folder asked for), never a workflow's values, a
   prompt's text, a file's bytes or the name of a file or saved workflow. Effect's HTTP client
   spans under it redact `/view`'s `filename` and `subfolder` and are not made for `/userdata/`
-  requests, whose path names a saved workflow.
+  requests, whose path names a saved workflow. The attributes come from `src/internal/callDetails.ts`,
+  which wraps the pool's handlers too. It goes around the pool's own, not around each backend's: a call
+  that asks every backend, or copies an upload to one, runs several procedures under one span, and the
+  last would overwrite the others' details. The pool adds which backend did the work, as
+  `comfy.backend`, or `comfy.backends` when several share it. `pool/internal/scatter.ts` names a backend
+  where it is leased for the call itself, not where it is only asked whether it has something.
 - `src/ComfyTrace.ts`: `run`, an opt-in stream combinator that turns a run's `RunEvent`s into
   spans: `comfy.run`, `comfy.queue_wait` until ComfyUI starts the prompt, and a
   `comfy.node.<ClassType>` each time a node runs (`comfy.node` when no workflow names its class) with
