@@ -100,14 +100,19 @@ const tags = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
     })
   )
 
-const posted = (path: string) =>
-  Effect.gen(function* () {
-    const { posts } = yield* FakeComfy.Fake
-    return Array.map(
-      Array.filter(yield* Ref.get(posts), (post) => post.path === path),
-      (post) => post.body
+const posted = (path: string) => Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted(path))
+
+const uploadBodies = Effect.flatMap(FakeComfy.Fake, (fake) => fake.uploadBodies)
+
+const lastUpload = Effect.map(uploadBodies, (bodies) => Option.getOrElse(Array.last(bodies), () => ""))
+
+// The first messages of the first `count` WebSocket clients, once they have come.
+const hellos = (count: number) =>
+  Effect.flatMap(FakeComfy.Fake, (fake) =>
+    Effect.map(Stream.runHead(Stream.filter(fake.hellos, (all) => all.length >= count)), (reached) =>
+      Option.getOrElse(reached, (): ReadonlyArray<string> => [])
     )
-  })
+  )
 
 // Runs a stream in the background: its events, then how it ended, come through the queue.
 const inBackground = <A, E>(stream: Stream.Stream<A, E>) => Stream.toQueue(stream, { capacity: "unbounded" })
@@ -121,7 +126,7 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       const status = yield* PubSub.take(events)
       assert.deepStrictEqual(connected, ComfyEvents.ServerEvent.cases.Connected.make({}))
       assert.deepStrictEqual(status, ComfyEvents.ServerEvent.cases.Status.make({ queueRemaining: 0 }))
-      assert.strictEqual(yield* Queue.take((yield* FakeComfy.Fake).hellos), ComfyEvents.featureFlags)
+      assert.deepStrictEqual(yield* hellos(1), [ComfyEvents.featureFlags])
     }).pipe(Effect.scoped)
   )
 
@@ -142,7 +147,7 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
         assert.strictEqual(yield* connection.connects, connects)
       }
       // Every new socket asks for preview metadata again.
-      assert.strictEqual((yield* Queue.takeN(fake.hellos, 3)).length, 3)
+      assert.lengthOf(yield* hellos(3), 3)
     }).pipe(Effect.scoped)
   )
 
@@ -1335,7 +1340,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
         subfolder: "pets"
       })
       assert.deepStrictEqual(uploaded, { filename: "cat.png", subfolder: "pets", type: "input" })
-      const body = yield* Ref.get((yield* FakeComfy.Fake).upload)
+      const body = yield* lastUpload
       assert.include(body, 'name="image"; filename="cat.png"')
       assert.notInclude(body, 'name="overwrite"')
     }).pipe(Effect.scoped)
@@ -2869,15 +2874,15 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       assert.strictEqual(description.parameters.length, 13)
       assert.deepStrictEqual(description.outputs, [{ node: "9", classType: "SaveImage", title: "Save Image" }])
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
-      assert.strictEqual((yield* Ref.get(classRequests)).length, 6)
+      assert.strictEqual((yield* classRequests).length, 6)
 
       yield* TestClock.adjust("1 minute")
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
-      assert.strictEqual((yield* Ref.get(classRequests)).length, 12)
+      assert.strictEqual((yield* classRequests).length, 12)
 
       yield* (yield* ComfyConnection.ComfyConnection).events
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
-      assert.strictEqual((yield* Ref.get(classRequests)).length, 18)
+      assert.strictEqual((yield* classRequests).length, 18)
     }).pipe(Effect.scoped)
   )
 
@@ -3010,7 +3015,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         })
       )
       assert.strictEqual((yield* lastPrompt).prompt["1"]?.inputs["image"], "new.png")
-      assert.include(yield* Ref.get((yield* FakeComfy.Fake).upload), 'filename="new.png"')
+      assert.include(yield* lastUpload, 'filename="new.png"')
     }).pipe(Effect.scoped)
   )
 
@@ -3210,16 +3215,15 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
   it.effect("uploads nothing again when retried with the id of a prompt ComfyUI has", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      const { upload } = yield* FakeComfy.Fake
       const payload = {
         source: inline(upscale),
         uploads: { "Photo.image": { filename: "new.png", bytes: new Uint8Array([1, 2, 3]) } },
         promptId: yield* ComfySchema.randomPromptId
       }
       yield* Stream.runDrain(comfy("RunTemplate", payload))
-      yield* Ref.set(upload, "")
+      assert.lengthOf(yield* uploadBodies, 1)
       assert.deepStrictEqual(tags(yield* Stream.runCollect(comfy("RunTemplate", payload))), ["Succeeded"])
-      assert.strictEqual(yield* Ref.get(upload), "")
+      assert.lengthOf(yield* uploadBodies, 1)
       assert.lengthOf(yield* posted("/prompt"), 1)
     }).pipe(Effect.scoped)
   )
@@ -3246,7 +3250,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
           '"Upscale.upscale_method" (2.upscale_method) does not take an uploaded file. Upload to an image input, or give this one a value.'
         ]
       )
-      assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
+      assert.deepStrictEqual(yield* uploadBodies, [])
       assert.deepStrictEqual(yield* posted("/prompt"), [])
     }).pipe(Effect.scoped)
   )
@@ -3275,14 +3279,14 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
       assert.deepStrictEqual(incomplete, [
         { _tag: "MissingInput", node: "2", classType: "ImageScaleBy", input: "image" }
       ])
-      assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
+      assert.deepStrictEqual(yield* uploadBodies, [])
       assert.deepStrictEqual(yield* posted("/prompt"), [])
 
       const empty = yield* problemsOf(
         Stream.runDrain(comfy("RunTemplate", { source: inline(partial), outputs: [], uploads }))
       )
       assert.deepStrictEqual(empty, [{ _tag: "NoOutputNode" }])
-      assert.strictEqual(yield* Ref.get((yield* FakeComfy.Fake).upload), "")
+      assert.deepStrictEqual(yield* uploadBodies, [])
       assert.deepStrictEqual(yield* posted("/prompt"), [])
     }).pipe(Effect.scoped)
   )
@@ -3434,7 +3438,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       const original = yield* comfy("GetWorkflow", { path: workflowPath("txt2img.json") })
       const entry = yield* comfy("SaveWorkflow", { path: workflowPath("copies/fox.json"), workflow: original })
       assert.strictEqual(entry.path, "copies/fox.json")
-      assert.deepStrictEqual(Record.get(yield* Ref.get(files), "workflows/copies/fox.json"), Option.some(original))
+      assert.deepStrictEqual(Record.get(yield* files, "workflows/copies/fox.json"), Option.some(original))
 
       const taken = yield* Effect.flip(
         comfy("SaveWorkflow", { path: workflowPath("copies/fox.json"), workflow: { nodes: [] } })
@@ -3491,7 +3495,7 @@ layer(Env, { buildPerTest: true })("Saved workflows and the template gallery", (
       yield* comfy("ListWorkflows")
       yield* comfy("GetWorkflow", { path: workflowPath("txt2img.json") })
       yield* (yield* client)("ListWorkflows")
-      assert.deepStrictEqual(yield* Ref.get((yield* FakeComfy.Fake).users), ["alice", "alice", ""])
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).users, ["alice", "alice", ""])
     }).pipe(Effect.scoped)
   )
 })

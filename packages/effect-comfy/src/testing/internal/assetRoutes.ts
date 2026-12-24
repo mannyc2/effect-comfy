@@ -44,9 +44,9 @@ export class FakeAssets extends Context.Service<
     readonly files: Ref.Ref<Readonly<Record<string, Uint8Array>>>
     /** The paths of the files uploads wrote. */
     readonly uploaded: Ref.Ref<ReadonlyArray<string>>
-    /** The JSON bodies POSTed, and the last multipart one, for a test to read. */
+    /** The JSON bodies POSTed, and the multipart ones, for a test to read. */
     readonly posts: Ref.Ref<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>
-    readonly upload: Ref.Ref<string>
+    readonly uploadBodies: Ref.Ref<ReadonlyArray<string>>
   }
 >()("effect-comfy/testing/internal/FakeAssets") {}
 
@@ -420,7 +420,7 @@ const uploadSpec = Effect.fnUntraced(function* (assets: Shape) {
     })
   }
   const raw = new Uint8Array(yield* Effect.orDie(request.arrayBuffer))
-  yield* Ref.set(assets.upload, new TextDecoder().decode(raw))
+  yield* Ref.update(assets.uploadBodies, (all) => [...all, new TextDecoder().decode(raw)])
   const parts = yield* Effect.orDie(multipartParts(raw, request.headers))
   const texts = (name: string): ReadonlyArray<string> =>
     Array.filterMap(parts, ({ part }) =>

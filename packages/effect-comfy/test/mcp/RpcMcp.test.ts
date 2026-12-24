@@ -337,7 +337,7 @@ layer(ShapeHandlers)("RpcMcp payloads", (it) => {
 layer(Env, { buildPerTest: true })("the Interrupt tool", (it) => {
   it.effect("interrupts the prompt named, or any when asked, and nothing when given neither or both", () =>
     Effect.gen(function* () {
-      const { posts } = yield* FakeComfy.Fake
+      const { posted } = yield* FakeComfy.Fake
       const session = yield* McpTest.makeClient(RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["Interrupt"] }), {
         protocols: [McpProtocol.v2025_11_25]
       })
@@ -364,13 +364,7 @@ layer(Env, { buildPerTest: true })("the Interrupt tool", (it) => {
         assert.isTrue(refused.isError)
         assert.include(yield* textOf(refused), message)
       }
-      assert.deepStrictEqual(
-        Array.map(
-          Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
-          (post) => post.body
-        ),
-        [{ prompt_id: promptId }, {}]
-      )
+      assert.deepStrictEqual(yield* posted("/interrupt"), [{ prompt_id: promptId }, {}])
     }).pipe(Effect.scoped)
   )
 })
