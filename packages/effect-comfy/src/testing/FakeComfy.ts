@@ -424,12 +424,13 @@ export const savedWorkflows: Readonly<Record<string, unknown>> = {
 }
 
 /**
- * When every saved workflow last changed, in seconds, as ComfyUI sends it.
+ * When every saved workflow last changed, in seconds, as ComfyUI sends it: a
+ * file's time is finer than a millisecond.
  *
  * @since 0.0.0
  * @category fixtures
  */
-export const savedAt = 1_764_000_000.25
+export const savedAt = 1_764_000_000.250_123
 
 /**
  * ComfyUI's template gallery, and one custom node's templates.
@@ -1905,8 +1906,11 @@ const listingOrder: Order.Order<Listed> = Order.combine(
   Order.mapInput(Python.strOrder, (entry: Listed) => String.toLowerCase(entry.name))
 )
 
-// A file's details, as `full_info=true` asks for, `modified` in milliseconds.
-const fileInfo = (path: string) => ({ path, size: 100, modified: savedAt * 1000, created: savedAt * 1000 })
+// A file's details, as `full_info=true` asks for, its times in whole milliseconds.
+const fileInfo = (path: string) => {
+  const millis = Math.trunc(savedAt * 1000)
+  return { path, size: 100, modified: millis, created: millis }
+}
 
 // A flag ComfyUI reads with `.lower() == "true"`.
 const flag = (name: string) =>

@@ -5,6 +5,7 @@ import {
   Bytes,
   Cause,
   Context,
+  DateTime,
   Effect,
   Exit,
   Fiber,
@@ -47,6 +48,9 @@ const roundTripBinary = Effect.gen(function* () {
   assert.isTrue(Bytes.Equivalence(Bytes.concat(streamed), FakeComfy.imageBytes))
   const stats = yield* comfy("GetSystemStats")
   assert.strictEqual(stats.system.os, "posix")
+  // The binary format holds a time in whole milliseconds, and a file's is finer.
+  const [saved] = yield* comfy("ListWorkflows")
+  assert.deepStrictEqual(saved?.modified, DateTime.makeUnsafe("2025-11-24T16:00:00.250Z"))
 })
 
 // Logs in at `origin`'s `/session` with `token` and returns the session cookie as a `cookie` header.
