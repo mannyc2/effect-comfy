@@ -46,7 +46,7 @@ import {
   type UnknownBackend,
   type UploadNotCopied
 } from "../PoolError.ts"
-import { type PoolHooks, runHook } from "../PoolHooks.ts"
+import type { PoolHooks } from "../PoolHooks.ts"
 import { RoutingContext, type RoutingMetadata } from "../PoolRouting.ts"
 import { PoolAffinity } from "../PoolAffinity.ts"
 import type { BackendId, BackendSnapshot, StorageMode } from "../PoolSchema.ts"
@@ -89,6 +89,7 @@ import {
 } from "./scatter.ts"
 import { isReadyBackend } from "./eligibility.ts"
 import { copyKey, makeCopier } from "./replicate.ts"
+import { reportOnlyRoute } from "./routeReport.ts"
 import { canonicalRef, type FileSources, filesNamedBy } from "./uploads.ts"
 import { internalsOf } from "./backendInternals.ts"
 
@@ -206,13 +207,10 @@ export const makeHandlers = (
         )
   const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, recordRunEvent } = makeIndexer(backends, directory)
 
-  const notifyRoute = (
-    procedure: string,
-    backendId: BackendId,
-    candidates: ReadonlyArray<BackendId>,
-    pinned: boolean
-  ): Effect.Effect<void> =>
-    runHook(hooks, (service) => service.onRouteDecision?.({ procedure, backendId, candidates, pinned }))
+  // For a call that goes to one backend or none: one that may fail over is
+  // reported by `runEffectWithFailover` and `runStreamWithFailover`.
+  const notifyRoute = (procedure: string, backendId: BackendId, pinned: boolean): Effect.Effect<void> =>
+    reportOnlyRoute(hooks, { procedure, backendId, pinned })
 
   // Resolves an explicit `x-comfy-backend` or the sole backend in a 1-backend pool.
   const pinnedOrSole = Effect.fnUntraced(function* (ctx: RoutingMetadata): Effect.fn.Return<Option.Option<BackendId>> {
@@ -249,7 +247,7 @@ export const makeHandlers = (
       const ctx = yield* RoutingContext
       const id = yield* singleOrRequire(procedure, ctx)
       if (notify) {
-        yield* notifyRoute(procedure, id, [id], Option.isSome(ctx.backendId))
+        yield* notifyRoute(procedure, id, Option.isSome(ctx.backendId))
       }
       return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     })
@@ -289,11 +287,10 @@ export const makeHandlers = (
   ): Effect.fn.Return<A, E | UnknownBackend | NoAvailableBackend> {
     if (Option.isSome(ctx.backendId)) {
       const id = ctx.backendId.value
-      yield* notifyRoute(procedure, id, [id], true)
+      yield* notifyRoute(procedure, id, true)
       return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     }
     const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
-    yield* notifyRoute(procedure, candidates[0], candidates, false)
     return yield* runEffectWithFailover({
       call: { procedure },
       candidates,
@@ -345,7 +342,6 @@ export const makeHandlers = (
           ),
           primaryScope
         )
-        yield* notifyRoute(procedure, candidates[0], candidates, false)
         return yield* runEffectWithFailover({
           call: { procedure },
           candidates,
@@ -406,7 +402,7 @@ export const makeHandlers = (
       return yield* runPooledRead(procedure, ctx, run)
     }
     const id = target.backendId
-    yield* notifyRoute(procedure, id, [id], Option.isSome(ctx.backendId))
+    yield* notifyRoute(procedure, id, Option.isSome(ctx.backendId))
     return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
   })
 
@@ -420,7 +416,7 @@ export const makeHandlers = (
       return yield* runPooledWrite(procedure, ctx, (handle) => run(handle))
     }
     const id = target.backendId
-    yield* notifyRoute(procedure, id, [id], Option.isSome(ctx.backendId))
+    yield* notifyRoute(procedure, id, Option.isSome(ctx.backendId))
     return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
   })
 
@@ -688,12 +684,12 @@ export const makeHandlers = (
         const ctx = yield* RoutingContext
         const openGate = yield* acquireQueueGate(promptId)
         const plan = yield* claimWritePlan(procedure, ctx, promptId, hints)
-        yield* notifyRoute(procedure, plan.candidates[0], plan.candidates, plan.pinned)
 
         const queued = yield* Ref.make(false)
 
         return runStreamWithFailover({
           call: { procedure, promptId },
+          pinned: plan.pinned,
           candidates: plan.candidates,
           breaker,
           circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
@@ -779,7 +775,7 @@ export const makeHandlers = (
     uploading: Pick<Rpc.Payload<typeof ComfyRpcs.UploadImage>, "filename" | "subfolder" | "type">,
     upload: (handle: BackendHandle) => Effect.Effect<ImageRef, ComfyRequestError>
   ) {
-    yield* notifyRoute(procedure, id, [id], pinned)
+    yield* notifyRoute(procedure, id, pinned)
     return yield* withGuardedBackend(backends, breaker, id, (handle) => uploadAndRecord(id, uploading, upload(handle)))
   })
 
@@ -843,7 +839,7 @@ export const makeHandlers = (
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
-        yield* notifyRoute("GetObjectInfo", id, [id], true)
+        yield* notifyRoute("GetObjectInfo", id, true)
         const key = yield* internalsOf(backends).circuitKeyFor(id)
         const info = yield* withGuardedBackend(backends, breaker, id, (handle) =>
           handle.procedures.GetObjectInfo({ nodeClass })
@@ -854,7 +850,6 @@ export const makeHandlers = (
         return info
       }
       const candidates = yield* router.route(routingRequestOf("GetObjectInfo", "read", ctx), yield* backends.snapshots)
-      yield* notifyRoute("GetObjectInfo", candidates[0], candidates, false)
       const primary = yield* runEffectWithFailover({
         call: { procedure: "GetObjectInfo" },
         candidates,
@@ -902,7 +897,7 @@ export const makeHandlers = (
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
-        yield* notifyRoute("SearchNodes", id, [id], true)
+        yield* notifyRoute("SearchNodes", id, true)
         return yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.SearchNodes(payload))
       }
       const direct = yield* pinnedOrSole(ctx)
@@ -980,10 +975,10 @@ export const makeHandlers = (
             workflow: queueing.workflow,
             files: { workflow: queueing.workflow }
           })
-          yield* notifyRoute("QueuePrompt", plan.candidates[0], plan.candidates, plan.pinned)
 
           const queued = yield* runEffectWithFailover({
             call: { procedure: "QueuePrompt", promptId: queueing.promptId },
+            pinned: plan.pinned,
             candidates: plan.candidates,
             breaker,
             circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
@@ -1272,7 +1267,6 @@ export const makeHandlers = (
               routingRequestOf("GetImageStream", "read", ctx),
               yield* backends.snapshots
             )
-            yield* notifyRoute("GetImageStream", candidates[0], candidates, false)
             // A backend that fails before the first chunk hands the read to
             // the next; one that breaks off later fails the stream, since its
             // bytes have reached the caller.
@@ -1459,7 +1453,7 @@ export const makeHandlers = (
       const upload = (handle: BackendHandle, id: BackendId) => recordAsset(id, handle.procedures.UploadAsset(payload))
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
-        yield* notifyRoute("UploadAsset", id, [id], true)
+        yield* notifyRoute("UploadAsset", id, true)
         return yield* withGuardedBackend(backends, breaker, id, (handle) => upload(handle, id))
       }
       const ids = yield* backends.ids
@@ -1475,7 +1469,7 @@ export const makeHandlers = (
         recordAsset(id, handle.procedures.CreateAssetFromHash(payload))
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
-        yield* notifyRoute("CreateAssetFromHash", id, [id], true)
+        yield* notifyRoute("CreateAssetFromHash", id, true)
         return yield* withGuardedBackend(backends, breaker, id, (handle) => create(handle, id))
       }
       const ids = yield* backends.ids

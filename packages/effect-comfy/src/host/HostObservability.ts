@@ -2,8 +2,8 @@
  * Opt-in Effect `Metric` and `PrometheusMetrics` layers for `ComfyBackends`
  * and `MultiHost`.
  *
- * - `layerMetrics` provides `PoolHooks` recording route decisions, failovers,
- *   and health transitions into Effect's `Metric` registry (tagged only with
+ * - `layerMetrics` provides `PoolHooks` recording which backend took each call,
+ *   failovers, and health transitions into Effect's `Metric` registry (tagged only with
  *   opaque `BackendId`, `procedure`, `pinned`, `from`, `to`, `reason` — never
  *   URLs).
  * - `layerBackendMetrics` keeps per-backend pool gauges synced from
@@ -42,7 +42,7 @@ const isHealthyMetric = (snapshot: BackendSnapshot): number => (isReadyBackend(s
  */
 export const metrics = {
   routesTotal: Metric.counter("comfy_host_routes_total", {
-    description: "Total RPC calls routed to a ComfyUI backend",
+    description: "Total RPC calls routed to a ComfyUI backend, each counted once, on the backend that took it",
     incremental: true
   }),
   failoversTotal: Metric.counter("comfy_host_failovers_total", {
@@ -71,9 +71,9 @@ export const metrics = {
 } as const
 
 /**
- * Provides `PoolHooks` that records routing decisions, failovers, and health
- * transitions into Effect's `Metric` registry (preserving any outer `PoolHooks`
- * already in context).
+ * Provides `PoolHooks` that records which backend took each routed call,
+ * failovers, and health transitions into Effect's `Metric` registry (preserving
+ * any outer `PoolHooks` already in context).
  *
  * @since 0.0.3
  * @category layers
@@ -82,7 +82,9 @@ export const layerMetrics: Layer.Layer<PoolHooks> = Layer.effect(
   PoolHooks,
   Effect.map(Effect.serviceOption(PoolHooks), (outer) =>
     PoolHooks.of({
-      onRouteDecision: (decision) =>
+      onRouteDecision: (decision) => runHook(outer, (service) => service.onRouteDecision?.(decision)),
+      // Not at the decision: a failover can still move the call to another backend.
+      onRouteSettled: (decision) =>
         Effect.andThen(
           Metric.update(
             Metric.withAttributes(metrics.routesTotal, {
@@ -92,7 +94,7 @@ export const layerMetrics: Layer.Layer<PoolHooks> = Layer.effect(
             }),
             1
           ),
-          runHook(outer, (service) => service.onRouteDecision?.(decision))
+          runHook(outer, (service) => service.onRouteSettled?.(decision))
         ),
       onFailover: (failover) =>
         Effect.andThen(
