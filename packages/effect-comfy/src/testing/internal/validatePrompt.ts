@@ -616,33 +616,30 @@ export const validatePrompt = (
       nodeErrors: {}
     })
   }
-  const nodes: Readonly<Record<string, ApiWorkflow.ApiNode>> = Record.filterMap(workflow, (value) =>
-    Result.fromOption(
+  const nodes: Readonly<Record<string, ApiWorkflow.ApiNode>> = Record.getSomes(
+    Record.map(workflow, (value) =>
       Option.map(classTypeOf(value), (classType) => ({
         class_type: classType,
         inputs: fieldsOf(Option.getOrUndefined(Record.get(fieldsOf(value), "inputs")))
-      })),
-      () => undefined
+      }))
     )
   )
   const classTypeIn = (id: string) =>
     Option.match(Record.get(nodes, id), { onNone: () => "", onSome: (node) => node.class_type })
   const problems = Array.groupBy(
-    Array.filterMap(
-      Validation.check(
-        Record.map(nodes, (node) => ({
-          ...node,
-          inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, nodes, value))
-        })),
-        (classType) => Record.get(classes.checked, classType),
-        [],
-        (miss): Missed => ({ _tag: "Missed", miss })
-      ),
-      (found) =>
-        Result.fromOption(
-          Option.map(nodeOfFound(found), (node) => ({ node, found })),
-          () => undefined
-        )
+    Array.getSomes(
+      Array.map(
+        Validation.check(
+          Record.map(nodes, (node) => ({
+            ...node,
+            inputs: Record.map(node.inputs, (value) => withPythonSlot(classes, nodes, value))
+          })),
+          (classType) => Record.get(classes.checked, classType),
+          [],
+          (miss): Missed => ({ _tag: "Missed", miss })
+        ),
+        (found) => Option.map(nodeOfFound(found), (node) => ({ node, found }))
+      )
     ),
     (each) => each.node
   )

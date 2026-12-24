@@ -129,10 +129,7 @@ export const loops = (graph: Graph.DirectedGraph<string, Wire>): ReadonlyArray<A
     Array.filterMap(Graph.stronglyConnectedComponents(graph), (component) => {
       const [first] = component
       const looped = component.length > 1 || (first !== undefined && Graph.hasEdge(graph, first, first))
-      const ids = Array.sort(
-        Array.filterMap(component, (index) => Result.fromOption(Graph.getNode(graph, index), () => undefined)),
-        Order.String
-      )
+      const ids = Array.sort(Array.getSomes(Array.map(component, (index) => Graph.getNode(graph, index))), Order.String)
       return looped && Array.isReadonlyArrayNonEmpty(ids) ? Result.succeed(ids) : Result.failVoid
     }),
     Order.mapInput(Order.String, (ids: Array.NonEmptyReadonlyArray<string>) => ids[0])
@@ -170,11 +167,8 @@ export const sourcesFirst = (graph: Graph.DirectedGraph<string, Wire>): Sorted =
     ids: Array.fromIterable(Graph.values(Graph.topo(acyclic))),
     loopOf: Record.fromEntries(
       Array.flatMap(components, (component, loop) =>
-        Array.filterMap(component, (index) =>
-          Result.fromOption(
-            Option.map(Graph.getNode(graph, index), (id) => [id, loop] as const),
-            () => undefined
-          )
+        Array.getSomes(
+          Array.map(component, (index) => Option.map(Graph.getNode(graph, index), (id) => [id, loop] as const))
         )
       )
     )

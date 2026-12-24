@@ -229,9 +229,7 @@ const drawLines = (
   pen: Pen,
   lines: ReadonlyArray<Line>,
   at: { readonly x: number; readonly y: number },
-  size: number,
-  height: number,
-  floor: number,
+  { floor, height, size }: { readonly size: number; readonly height: number; readonly floor: number },
   sheet: Sheet
 ): void => {
   let top = at.y
@@ -299,7 +297,7 @@ export const draw = (pen: Pen, source: string, box: Box, sheet: Sheet): void => 
     height: number
   ): number => {
     const lines = linesOf(pen, Markup.runsOf(content, type, document), width, sheet.code.padding)
-    drawLines(pen, lines, { x, y }, type.size, height, floor, sheet)
+    drawLines(pen, lines, { x, y }, { size: type.size, height, floor }, sheet)
     return y + stacked(lines, height, sheet)
   }
 
@@ -484,7 +482,7 @@ export const draw = (pen: Pen, source: string, box: Box, sheet: Sheet): void => 
           boxed || align === "Left" ? 0 : align === "Right" ? spare : align === "Center" || isHeader ? spare / 2 : 0
         const down = (tallest - stacked(lines, sheet.line, sheet)) / 2
         const corner = { x: left + edge + padding + shift, y: y + edge + padding + down }
-        drawLines(pen, lines, corner, type.size, sheet.line, floor, sheet)
+        drawLines(pen, lines, corner, { size: type.size, height: sheet.line, floor }, sheet)
         left += wide
       }
       y += height

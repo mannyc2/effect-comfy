@@ -908,3 +908,92 @@ tester.run("well-formed", plugin.rules["well-formed"], {
     { code: "const lone = RegExp(`\\\\p{General_Category=Cs}`, 'gu')", errors: [{ message: /String\.isWellFormed/ }] }
   ]
 })
+
+const results = 'import { Array, Option, Record, Result, Stream } from "effect"\n'
+
+tester.run("no-throwaway-result", plugin.rules["no-throwaway-result"], {
+  valid: [
+    results + "Array.getSomes(Array.map(ids, (id) => Record.get(nodes, id)))",
+    // The failure is read.
+    results + "Array.partition(ids, (id) => Result.fromOption(Record.get(nodes, id), () => id))",
+    results + "const found = Result.fromOption(Record.get(nodes, id), () => undefined)",
+    // The callback chooses between results.
+    results + "Array.filterMap(xs, (x) => (x.on ? Result.fromOption(x.name, () => undefined) : Result.failVoid))",
+    results + "Array.filterMap(xs, (x) => Result.map(Result.fromOption(x.name, () => undefined), (name) => [name]))",
+    // Streams have no `getSomes`.
+    results + "Stream.filterMap(events, (event) => Result.fromOption(event.id, () => undefined))",
+    // Not Effect's.
+    "const Result = { fromOption: (a) => a }\nxs.filterMap((x) => Result.fromOption(x, () => undefined))",
+    'import { Array } from "effect"\nimport { Result } from "./mine.ts"\nArray.filterMap(xs, (x) => Result.fromOption(x, () => undefined))'
+  ],
+  invalid: [
+    {
+      code: results + "Array.filterMap(ids, (id) => Result.fromOption(Record.get(nodes, id), () => undefined))",
+      output: results + "Array.getSomes(Array.map(ids, (id) => Record.get(nodes, id)))",
+      errors: [{ message: /Array\.getSomes\(Array\.map\(.*Array\.filterMap drops/ }]
+    },
+    {
+      code: results + "Record.filterMap(nodes, (node, id) => Result.fromOption(titleOf(node, id), () => undefined))",
+      output: results + "Record.getSomes(Record.map(nodes, (node, id) => titleOf(node, id)))",
+      errors: [{ message: /Record\.getSomes\(Record\.map\(.*Record\.filterMap drops/ }]
+    },
+    // Whatever the failure, `filterMap` drops it.
+    {
+      code: results + 'Array.filterMap(xs, (x, i) => Result.fromOption(x, () => "missing"))',
+      output: results + "Array.getSomes(Array.map(xs, (x, i) => x))",
+      errors: [{ message: /Array\.getSomes/ }]
+    },
+    {
+      code: 'import * as Arr from "effect/Array"\nimport { fromOption } from "effect/Result"\nArr.filterMap(xs, (x) => fromOption(x, () => null))',
+      output:
+        'import * as Arr from "effect/Array"\nimport { fromOption } from "effect/Result"\nArr.getSomes(Arr.map(xs, (x) => x))',
+      errors: [{ message: /Array\.getSomes/ }]
+    },
+    // The option keeps its own parentheses and comments.
+    {
+      code: results + "Array.filterMap(xs, (x) => Result.fromOption((log(x), x.name), () => undefined))",
+      output: results + "Array.getSomes(Array.map(xs, (x) => (log(x), x.name)))",
+      errors: [{ message: /Array\.getSomes/ }]
+    },
+    {
+      code: results + "Array.filterMap(xs, (x) => Result.fromOption(\n// why\nx.name, // how\n() => undefined))",
+      errors: [{ message: /Array\.getSomes/ }]
+    },
+    {
+      code: results + "Array.filterMap(xs, (x) => Result.fromOption(\n// why\nx.name // how\n, () => undefined))",
+      output: results + "Array.getSomes(Array.map(xs, (x) => \n// why\nx.name // how\n))",
+      errors: [{ message: /Array\.getSomes/ }]
+    },
+    // Reported, and left to whoever wrote it: what a fix would lose or change.
+    ...Array.map(
+      [
+        "Array.filterMap(xs, (x) => Result.fromOption(x, () => count()))",
+        "Array.filterMap(xs, (x) => Result.fromOption(x, () => {}))",
+        "Array.filterMap(xs, (x) => Result.fromOption(x, onNone))",
+        "Array.filterMap(xs, (x) => Result.fromOption(...x))",
+        "Array.filterMap(xs, (x) => Result.fromOption(/* why */ x, /* none */ () => undefined))",
+        "Array.filterMap(xs, (...x) => Result.fromOption(pick(x), () => undefined))",
+        "Array.filterMap(xs, (x) => Result.fromOption({ ...x }, () => undefined))",
+        "pipe(xs, Array.filterMap((x) => Result.fromOption(x, () => undefined)))"
+      ],
+      (code) => ({ code: results + code, errors: [{ message: /Array\.getSomes/ }] })
+    ),
+    {
+      code: 'import { filterMap } from "effect/Array"\nimport { Result } from "effect"\nfilterMap(xs, (x) => Result.fromOption(x, () => undefined))',
+      errors: [{ message: /Array\.getSomes/ }]
+    },
+    ...Array.map(
+      [
+        "Array.filterMap<A, B, C>(xs, (x) => Result.fromOption(x, () => undefined))",
+        "Array.filterMap(xs, (x): Result.Result<string, undefined> => Result.fromOption(x, () => undefined))",
+        "Array.filterMap(xs, (x) => Result.fromOption<string, undefined>(x, () => undefined))"
+      ],
+      (code) => ({
+        filename: "typed.ts",
+        code: results + code,
+        languageOptions: { parserOptions: { lang: "ts" as const } },
+        errors: [{ message: /Array\.getSomes/ }]
+      })
+    )
+  ]
+})

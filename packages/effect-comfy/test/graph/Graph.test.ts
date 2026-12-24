@@ -545,29 +545,30 @@ const fromSpecs = (title: string | undefined, seed: number | undefined, upload: 
   })
 
 // Never run: each line is checked by the compiler.
-export const undefinedOptions = (
-  title: string | undefined,
-  maybeInt: { readonly default: 5 } | undefined,
-  maybeFloat: { readonly default: 1.5 } | undefined,
-  maybeString: { readonly default: "a" } | undefined,
-  maybeBoolean: { readonly default: false } | undefined,
-  maybeCombo: { readonly default: "a" } | undefined,
-  unionInt: { readonly default: 5 } | { readonly min: 0 },
-  bothDefaults: { readonly default: 5 } | { readonly default: 10 }
-) => {
+export const undefinedOptions = (given: {
+  readonly title: string | undefined
+  readonly int: { readonly default: 5 } | undefined
+  readonly float: { readonly default: 1.5 } | undefined
+  readonly string: { readonly default: "a" } | undefined
+  readonly boolean: { readonly default: false } | undefined
+  readonly combo: { readonly default: "a" } | undefined
+  readonly unionInt: { readonly default: 5 } | { readonly min: 0 }
+  readonly bothDefaults: { readonly default: 5 } | { readonly default: 10 }
+}) => {
+  const { title } = given
   const FromSpecs = fromSpecs(title, undefined, undefined)
   // Options that may be undefined, or a union where one branch lacks a default, may give no default, so `add` asks
   // for the input.
-  const seed: Graph.Input<number | Graph.Output<"INT">> = Graph.int(maybeInt)
-  const cfg: Graph.Input<number | Graph.Output<"FLOAT">> = Graph.float(maybeFloat)
-  const text: Graph.Input<string | Graph.Output<"STRING">> = Graph.string(maybeString)
-  const flag: Graph.Input<boolean | Graph.Output<"BOOLEAN">> = Graph.boolean(maybeBoolean)
-  const method: Graph.Combo<readonly ["a", "b"]> = Graph.combo(["a", "b"], maybeCombo)
-  const steps: Graph.Input<number | Graph.Output<"INT">> = Graph.int(unionInt)
-  const batch: Graph.Input<number | Graph.Output<"INT">, true> = Graph.int(bothDefaults)
+  const seed: Graph.Input<number | Graph.Output<"INT">> = Graph.int(given.int)
+  const cfg: Graph.Input<number | Graph.Output<"FLOAT">> = Graph.float(given.float)
+  const text: Graph.Input<string | Graph.Output<"STRING">> = Graph.string(given.string)
+  const flag: Graph.Input<boolean | Graph.Output<"BOOLEAN">> = Graph.boolean(given.boolean)
+  const method: Graph.Combo<readonly ["a", "b"]> = Graph.combo(["a", "b"], given.combo)
+  const steps: Graph.Input<number | Graph.Output<"INT">> = Graph.int(given.unionInt)
+  const batch: Graph.Input<number | Graph.Output<"INT">, true> = Graph.int(given.bothDefaults)
   const omitted: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int()
   const explicit: Graph.Input<number | Graph.Output<"INT">, false> = Graph.int(undefined)
-  const MaybeSeed = Graph.node("MaybeSeed", { inputs: { seed: Graph.int(maybeInt) }, outputs: [] })
+  const MaybeSeed = Graph.node("MaybeSeed", { inputs: { seed: Graph.int(given.int) }, outputs: [] })
   return [
     seed,
     cfg,

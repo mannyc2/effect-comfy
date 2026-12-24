@@ -292,14 +292,14 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                         pinned: false
                       })
                     )
-                    return yield* runEffectWithFailover(
+                    return yield* runEffectWithFailover({
                       candidates,
                       breaker,
-                      (id) => backends.circuitKeyFor(id),
-                      (error) => canFailoverRead(error),
+                      circuitKeyFor: (id) => backends.circuitKeyFor(id),
+                      shouldFailover: (error) => canFailoverRead(error),
                       hooks,
-                      (id) => withBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
-                    )
+                      run: (id) => withBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
+                    })
                   })
                 : locateImage(backends, directory, ref.success, breaker)
 

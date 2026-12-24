@@ -137,8 +137,7 @@ const drawPair = (
   pen: Pen,
   theme: Theme,
   row: Box,
-  label: string,
-  value: string,
+  [label, value]: readonly [label: string, value: string],
   { color = theme.nodes2.value, left, right, taken = 0, from = left + taken + 8, lower = 0 }: Pair
 ): number => {
   const [small, large] = [labelType(theme), { ...valueType(theme), color }]
@@ -232,7 +231,7 @@ export const drawWidget = (pen: Pen, theme: Theme, { box, widget }: PlacedWidget
   // value too long for its room begins `inset` in it.
   const controlled = (text: string, inset: number) => {
     const taken = Option.isSome(control) ? 44 : 0
-    const end = drawPair(pen, theme, row, label, text, { left: 32, right: 32, taken, from: 32 + taken + inset })
+    const end = drawPair(pen, theme, row, [label, text], { left: 32, right: 32, taken, from: 32 + taken + inset })
     Option.map(control, (mode) => drawControl(pen, theme, { x: end + 4, y: middle }, mode))
   }
   WidgetKind.$match(widget.kind, {
@@ -251,7 +250,7 @@ export const drawWidget = (pen: Pen, theme: Theme, { box, widget }: PlacedWidget
     Slider: ({ places, share, stops, value }) => {
       field()
       const text = written(value, places, true)
-      const end = drawPair(pen, theme, row, label, text, { left: side, right: 8, taken: 60 })
+      const end = drawPair(pen, theme, row, [label, text], { left: side, right: 8, taken: 60 })
       const from = end + side
       const to = right - 8 - pen.width(text, valueType(theme)) - 8
       if (Array.isReadonlyArrayNonEmpty(stops)) {
@@ -275,7 +274,7 @@ export const drawWidget = (pen: Pen, theme: Theme, { box, widget }: PlacedWidget
       // While there is none, it asks for one.
       const color = text === "" ? nodes2.icon : nodes2.value
       const asked = `Select ${file.value === "model" ? "mesh" : file.value}...`
-      drawPair(pen, theme, row, label, text === "" ? asked : text, { left: side, right: 60, color })
+      drawPair(pen, theme, row, [label, text === "" ? asked : text], { left: side, right: 60, color })
       Icons.draw(pen, Icons.chevronDown, { x: right - 56, y: middle - 8 }, { color: nodes2.icon })
       pen.box({ x: right - 33, y: row.y, width: 1, height: row.height }, 0, { fill: nodes2.rule })
       Icons.draw(pen, Icons.folderSearch, { x: right - 24, y: middle - 8 }, { color })
@@ -287,7 +286,7 @@ export const drawWidget = (pen: Pen, theme: Theme, { box, widget }: PlacedWidget
         const natural = Math.max(...Array.map(texts, (text) => pen.width(text, valueType(theme)))) + 40
         const wide = Math.min(natural, (row.width - side - 12) / 2)
         const start = right - 4 - 2 * wide - 4
-        drawPair(pen, theme, row, label, "", { left: side, right: right - start })
+        drawPair(pen, theme, row, [label, ""], { left: side, right: right - start })
         for (const [index, text] of texts.entries()) {
           const chosen = (index === 1) === on
           const option: Box = { x: start + index * (wide + 4), y: row.y + 4, width: wide, height: 24 }
@@ -299,7 +298,7 @@ export const drawWidget = (pen: Pen, theme: Theme, { box, widget }: PlacedWidget
         }
         return
       }
-      drawPair(pen, theme, row, label, "", { left: side, right: 42 })
+      drawPair(pen, theme, row, [label, ""], { left: side, right: 42 })
       const track: Box = { x: right - 38, y: row.y + 2, width: 36, height: 20 }
       pen.box(track, 10, { fill: on ? nodes2.value : nodes2.rule })
       pen.circle({ x: on ? track.x + 25 : track.x + 11, y: middle }, 8, { fill: nodes2.panel })
@@ -307,13 +306,13 @@ export const drawWidget = (pen: Pen, theme: Theme, { box, widget }: PlacedWidget
     // The value has the whole field, so a long one goes over the label's place.
     Text: ({ text }) => {
       field()
-      drawPair(pen, theme, row, label, text, { left: side, right: 8, from: 8, lower: 1 })
+      drawPair(pen, theme, row, [label, text], { left: side, right: 8, from: 8, lower: 1 })
     },
     Color: ({ alpha, color }) => {
       field()
       const text = shownColor(color, alpha)
       const start = right - 9 - pen.width(text, valueType(theme)) - 28
-      drawPair(pen, theme, row, label, text, { left: side, right: 9, taken: 28 })
+      drawPair(pen, theme, row, [label, text], { left: side, right: 9, taken: 28 })
       const swatch: Box = { x: start, y: middle - 8, width: 16, height: 16 }
       if (Option.exists(Color.rgba(color), ([, , , solid]) => solid < 1)) {
         drawChecks(pen, swatch, 4)

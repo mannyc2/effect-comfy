@@ -734,13 +734,12 @@ const readCopies = (
   reading: Reading
 ): Result.Result<Read, string> => {
   const template = templateSlot(grow)
-  const present = Array.filterMap(autogrowNames(grow.names), (name, index) =>
-    Result.fromOption(
+  const present = Array.getSomes(
+    Array.map(autogrowNames(grow.names), (name, index) =>
       Option.map(
         Record.get(reading.inputs, `${key}.${name}`),
         (value) => ({ name, index, key: `${key}.${name}`, value }) as const
-      ),
-      () => undefined
+      )
     )
   )
   return Result.map(
@@ -782,14 +781,13 @@ const readRows = (
   group: Extract<InputSpec, { readonly _tag: "DynamicGroup" }>,
   reading: Reading
 ): Result.Result<Read, string> => {
-  const rows = Array.filterMap(Record.keys(reading.inputs), (input) =>
-    Result.fromOption(
+  const rows = Array.getSomes(
+    Array.map(Record.keys(reading.inputs), (input) =>
       Option.flatMap(String.startsWith(input, `${key}.`) ? Option.some(input) : Option.none(), (row) =>
         Option.flatMap(Array.head(String.split(String.slice(row, key.length + 1), ".")), (index) =>
           rowIndex(index, group.max)
         )
-      ),
-      () => undefined
+      )
     )
   )
   const last = Array.reduce(rows, -1, (most, row) => Math.max(most, row))
@@ -809,15 +807,14 @@ const readRows = (
 const readDotted = (slot: InputSlot, key: string, reading: Reading): Read => {
   const keys = Array.filter(Record.keys(reading.inputs), (input) => String.startsWith(input, `${key}.`))
   return {
-    properties: Array.filterMap(keys, (input) =>
-      Result.fromOption(
+    properties: Array.getSomes(
+      Array.map(keys, (input) =>
         Option.map(Record.get(reading.inputs, input), (value) =>
           entry(
             `${slot.name}${String.slice(input, key.length)}`,
             inputLayout(value, (link) => reading.source(link))
           )
-        ),
-        () => undefined
+        )
       )
     ),
     used: keys
@@ -962,10 +959,9 @@ const write = (
   const exported = new Map(
     Array.map(declareClasses(specs).classes, (declared) => [declared.spec.classType, declared] as const)
   )
-  const nodes = Array.filterMap(ordered(Record.keys(workflow), links), (id) =>
-    Result.fromOption(
-      Option.map(Record.get(workflow, id), (node) => ({ id, node, spec: Record.get(specs, node.class_type) })),
-      () => undefined
+  const nodes = Array.getSomes(
+    Array.map(ordered(Record.keys(workflow), links), (id) =>
+      Option.map(Record.get(workflow, id), (node) => ({ id, node, spec: Record.get(specs, node.class_type) }))
     )
   )
   const readers = new Set(Array.map(links, (link) => link.source))
