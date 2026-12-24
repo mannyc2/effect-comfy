@@ -23,6 +23,7 @@ time: each one introduces what the next ones take for granted.
 | [10-test-your-code](./src/10-test-your-code.ts)                         | Your own service on top of ComfyUI, mapping its failures to your error, and [its test](./test/10-test-your-code.test.ts) against `FakeComfy`.               |
 | [11-multi-backend-host](./src/11-multi-backend-host.ts)                 | Serve multiple ComfyUI GPUs behind one host with consistent-hash VRAM affinity, circuit breaking, Prometheus `/metrics`, and `ClusterControl`.              |
 | [12-dry-run](./src/12-dry-run.ts)                                       | A dry run of your app with `DryRun`: the server's classes read once, each workflow checked as ComfyUI would, nothing queued.                                |
+| [15-draw-a-workflow](./src/15-draw-a-workflow.ts)                       | Draw a workflow as a picture to share, the way the editor shows it, with the images a run made on the nodes that saved them.                                |
 
 ## Running them
 
@@ -37,7 +38,8 @@ COMFYUI_URL=http://192.168.1.20:8188 bun run example examples/src/06-watch-the-q
 `bun run example` runs a file against the library's source, so no build is needed. Each file's
 header shows its arguments.
 
-In your own project, each example needs `effect`, `effect-comfy` and `@effect/platform-node`.
+In your own project, each example needs `effect`, `effect-comfy` and `@effect/platform-node`; 15 also
+needs `@effect-diagram/render`, `@effect-diagram/scene`, `@effect-diagram/text` and `@resvg/resvg-wasm`.
 The code below the `Wiring` line is the only part that picks a platform; the rest runs anywhere
 Effect does.
 
