@@ -1241,19 +1241,22 @@ const fakeLayer = (options: Options) =>
       // the heap, and runs it, unless it is a `Waits` prompt the test has not
       // released. As the prompt starts, ComfyUI forgets any interrupt asked for
       // before (`execute_async`).
-      const take = SubscriptionRef.modify(state.prompts, (prompts): readonly [Option.Option<Job>, Prompts] => {
-        const held = Option.exists(
-          Array.head(prompts.pending.items),
-          (job) => !prompts.released && picks(job.scenarios, "Waits")
-        )
-        return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
-          onNone: () => [Option.none(), prompts],
-          onSome: ([job, pending]) => [
-            Option.some(job),
-            { ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() }
-          ]
-        })
-      })
+      const take = SubscriptionRef.modifySome(
+        state.prompts,
+        (prompts): readonly [Option.Option<Job>, Option.Option<Prompts>] => {
+          const held = Option.exists(
+            Array.head(prompts.pending.items),
+            (job) => !prompts.released && picks(job.scenarios, "Waits")
+          )
+          return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
+            onNone: () => [Option.none(), Option.none()],
+            onSome: ([job, pending]) => [
+              Option.some(job),
+              Option.some({ ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() })
+            ]
+          })
+        }
+      )
 
       // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
       const runJob = Effect.fnUntraced(function* (job: Job) {
