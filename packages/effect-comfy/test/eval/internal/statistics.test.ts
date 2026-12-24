@@ -3,6 +3,7 @@ import { Array, Number, Option } from "effect"
 import { errorsToDetect, makeRandom, signFlip } from "../../../src/eval/internal/statistics.ts"
 
 const tested = (differences: ReadonlyArray<number>) => Option.getOrThrow(signFlip(differences))
+const intervalOf = (differences: ReadonlyArray<number>) => Option.getOrThrow(tested(differences).interval)
 
 // Normal numbers from uniform ones, two by two (Box and Muller).
 const makeNormal = (seed: number) => {
@@ -18,6 +19,14 @@ const simulation = { timeout: 60_000 }
 const foundByChance = (cases: number, tries: number) => {
   const normal = makeNormal(11)
   return Array.countBy(Array.range(1, tries), () => tested(Array.makeBy(cases, () => normal())).pValue <= 0.05) / tries
+}
+
+// How often an interval that is given holds the true difference.
+const covered = (cases: number, truth: number, draw: () => number) => {
+  const intervals = Array.getSomes(
+    Array.makeBy(1000, () => Option.flatMap(signFlip(Array.makeBy(cases, () => draw())), ({ interval }) => interval))
+  )
+  return Array.countBy(intervals, ({ high, low }) => low <= truth + 1e-9 && truth - 1e-9 <= high) / intervals.length
 }
 
 describe("signFlip", () => {
@@ -47,7 +56,9 @@ describe("signFlip", () => {
     const normal = makeNormal(7)
     const rejections = Array.map(Array.range(0, 299), (index) => {
       const cases = 6 + (index % 8)
-      const { interval, pValue } = tested(Array.makeBy(cases, () => normal() + 0.8))
+      const differences = Array.makeBy(cases, () => normal() + 0.8)
+      const { pValue } = tested(differences)
+      const interval = intervalOf(differences)
       assert.strictEqual(pValue <= 0.05, interval.low > 0 || interval.high < 0)
       return pValue <= 0.05
     })
@@ -56,7 +67,7 @@ describe("signFlip", () => {
 
   it("has an interval whose ends the test is on the edge of rejecting", () => {
     const differences = [0.31, -0.12, 0.25, 0.08, 0.44, -0.05, 0.19, 0.27, -0.21, 0.4]
-    const { interval } = tested(differences)
+    const interval = intervalOf(differences)
     const shifted = (by: number) => tested(Array.map(differences, (difference) => difference - by)).pValue
     assert.isAbove(shifted(interval.low + 1e-6), 0.05)
     assert.isAtMost(shifted(interval.low - 1e-6), 0.05)
@@ -81,13 +92,50 @@ describe("signFlip", () => {
     const first = tested(differences)
     assert.deepStrictEqual(tested(differences), first)
     assert.isBelow(first.pValue, 0.05)
-    assert.isAbove(first.interval.low, 0)
+    assert.isAbove(intervalOf(differences).low, 0)
   })
+
+  it("has no interval for cases that all differ by one amount, whose own would be that amount alone", () => {
+    const { detectable, interval, pValue } = tested(Array.makeBy(8, () => 1))
+    assert.strictEqual(pValue, 2 / 256)
+    assert.isTrue(Option.isNone(interval) && Option.isNone(detectable))
+    // Equal but for the order they were added up in.
+    assert.isTrue(
+      Option.isNone(Option.getOrThrow(signFlip([0.3, 0.1 + 0.2, 0.3, 0.3, 0.3, 0.1 + 0.2], 1e-12)).interval)
+    )
+  })
+
+  it(
+    "has an interval that holds the true difference 9 times in 10 or more, for yes or no and for others",
+    simulation,
+    () => {
+      const whole = makeRandom(17)
+      const normal = makeNormal(19)
+      // An answer that goes from no to yes in 9 cases of 10. With the intervals of one amount, 8 cases gave 0.55.
+      const better = () => (whole() / 2 ** 32 < 0.9 ? 1 : 0)
+      assert.isAtLeast(
+        covered(8, 0.9, () => better()),
+        0.95
+      )
+      assert.isAtLeast(
+        covered(12, 0.9, () => better()),
+        0.95
+      )
+      assert.isAtLeast(
+        covered(8, 0.5, () => normal() + 0.5),
+        0.93
+      )
+      assert.isAtLeast(
+        covered(12, 0.5, () => normal() + 0.5),
+        0.93
+      )
+    }
+  )
 
   it("agrees with a t interval when there are many cases", () => {
     const normal = makeNormal(5)
     const differences = Array.makeBy(60, () => normal())
-    const { interval } = tested(differences)
+    const interval = intervalOf(differences)
     const mean = Number.sumAll(differences) / 60
     const error = Math.sqrt(Number.sumAll(Array.map(differences, (d) => (d - mean) ** 2)) / 59 / 60)
     // scipy.stats.t.ppf(0.975, 59)

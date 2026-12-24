@@ -168,7 +168,7 @@ export const make = <
 export interface Options<Scorers, Headline extends string = string> {
   /** What scores each cell. Scorers can change between runs: the cells are read back. */
   readonly scorers: Scorers
-  /** The score that decides, for `Compare` and for readers. With many scores, one looks better by chance. */
+  /** The score that decides. With many scores, one looks better by chance, so `Compare` warns when asked for another. */
   readonly headline?: Headline | undefined
   /** How many cells run at once: 4 unless said otherwise. */
   readonly concurrency?: number | undefined

@@ -222,8 +222,9 @@ reading an `Artifact` checks its size.
   in its payload. Otherwise every trial gets the same text. That is right when only the seed should
   vary, and a mistake when it should not. The comparison warns when every trial of a case was one
   result.
-- **Arms that aren't different.** Two arms that made the same step calls are reported as identical, not
-  as a tie.
+- **Arms that aren't different.** Two arms that made the same step calls, with no failure and the same
+  scores, are reported as identical, not as a tie. When their scores differ all the same, the test's
+  answer stands, with a warning that the difference comes from outside their steps.
 - **Two steps of one name.** They read each other's results. Name a step after what it does in this
   program, and keep one store per program.
 - **A dry run that fills the real cache.** `DryRun` answers as the real server would, so its made-up
@@ -327,6 +328,25 @@ OpenRouter one does not.
   wins, ties and losses by case. The interval holds every difference the test would not reject, so the
   two never disagree. (A t interval beside the same test did, in 29 of the 665 comparisons above that
   had enough cases.)
+- **What the answer assumes:** a case is as likely to differ by more than the mean as by less. Scores
+  that take few values break that, yes or no most of all. When every case differs by the same amount,
+  the interval would be that amount alone, so there is none: the result says how many other cases may
+  still differ otherwise, such as 31% after 8. When they differ by 2 or 3 amounts, it warns that the
+  interval is rough. The same holds for the verdict of an arm that gains a little in most cases and
+  loses a lot in a few: until one of the few shows up, it looks better. How often the interval holds
+  the true difference, over 1,500 simulated evals each:
+
+  | Scores                                             | 8 cases | 12 cases | 18 cases |
+  | -------------------------------------------------- | ------- | -------- | -------- |
+  | yes or no, better in 90% of cases                  | 100.0%  | 99.9%    | 99.3%    |
+  | yes or no, better in 80% of cases                  | 100.0%  | 100.0%   | 91.7%    |
+  | yes or no, better in 50% and worse in 10%          | 90.8%   | 94.5%    | 93.2%    |
+  | yes or no in 3 trials, each better 90% of the time | 99.5%   | 88.6%    | 91.8%    |
+  | numbers spread as a normal distribution            | 95.4%   | 95.1%    | 94.6%    |
+
+  These are of the evals that gave an interval. In the first row 44% gave none with 8 cases, and 16%
+  with 18. Counting an interval of that one amount as given, its first figure would be 55%.
+
 - **It says when it can't tell.** With 5 cases the smallest p-value this test can give is 0.0625, so
   it can never pass 0.05. At least 6 are needed, not counting ties: a tied case adds nothing to the
   test. With fewer, the result says so and gives no verdict.
@@ -346,8 +366,11 @@ OpenRouter one does not.
 - **Labels** have no difference to test. They are counted by arm, over the pairs where both arms have
   one, and the result says what it left out, as it does for numbers.
 - **One headline score.** With many scores, one of them will look better by chance. An eval names the
-  score that decides; the others explain. The same goes for many arms, so say which is the baseline.
-- **Like with like.** Scores made with different rubrics or judge models are not compared.
+  score that decides; the others explain, and a comparison by one of them says that it is not the
+  headline. The same goes for many arms, so say which is the baseline.
+- **Like with like.** Scores made with different rubrics or judge models are not compared. A model
+  goes by the name it was asked for. When its provider answers with another version of it, the scores
+  are compared, with a warning that names both.
 
 ## The report
 

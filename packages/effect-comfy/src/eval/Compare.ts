@@ -7,9 +7,10 @@
  *
  * @since 0.0.5
  */
-import { Array, Equal, Option, Order, pipe, Predicate, Record, Result, Schema } from "effect"
+import { Array, DateTime, Equal, Option, Order, pipe, Predicate, Record, Result, Schema } from "effect"
 import { FEWEST, mean, signFlip } from "./internal/statistics.ts"
 import { type Cell, type Report, Score } from "./Report.ts"
+import type { StepCall } from "./Step.ts"
 
 /**
  * One cell's score, for `scores`: a number, or why there is none. The cell
@@ -87,12 +88,15 @@ const incomplete = {
  *   difference the test finds at 0.05; whether that is better is the score's
  *   business. `unclear` when it finds none. `tooFewCases` when fewer than 6
  *   cases differ, since the test could then find nothing. `identical` when
- *   both arms made the same calls.
+ *   both arms made the same calls, none failed and every case ties.
  * - `baseline` and `candidate` are the mean scores of the pairs, each case
  *   counting once, and `difference` is the candidate's less the baseline's.
  * - `interval` holds every difference the test would not reject, `pValue` is
  *   the test's, and `detectable` the smallest difference it had an 80% chance
- *   of finding.
+ *   of finding. The test takes a case to be as likely to differ by more than
+ *   the mean as by less. When every case differs by the same amount there is
+ *   no `interval` or `detectable`, and when they differ by few amounts, as for
+ *   yes or no, a warning says that these are rough.
  * - `higher`, `lower` and `tied` count cases.
  *
  * `Labels`, for a score that is a label, counts each arm's labels in the pairs
@@ -278,8 +282,25 @@ const match = <A>(baseline: ReadonlyArray<Row<A>>, candidate: ReadonlyArray<Row<
 const numberOr = (score: number): Given<number> =>
   Number.isFinite(score) ? Result.succeed(score) : Result.fail("unscored")
 
-// Differences this small are rounding, not a case that went one way.
-const isTie = (difference: number): boolean => Math.abs(difference) < 1e-9
+/**
+ * What to know of the test's answer when the cases differ by few amounts, as
+ * they do for yes or no: the interval is meant for differences spread evenly
+ * around their mean. In simulations, those over 4 amounts or more held the
+ * true difference about 9 times in 10 at worst, and those over 2 or 3 at times
+ * far less.
+ */
+const roughness = (amounts: number, cases: number): ReadonlyArray<string> => {
+  if (amounts > 3) {
+    return []
+  }
+  // Were more of them to differ otherwise, one would have shown among these 95 times in 100.
+  const others = Math.round(100 * (1 - 0.05 ** (1 / cases)))
+  return amounts === 1
+    ? [
+        `every case differs by the same amount, so there is no interval: up to ${others}% of others may differ otherwise`
+      ]
+    : [`the cases differ by only ${amounts} amounts, so the interval is rough and may be too narrow`]
+}
 
 const numbersOf = (
   baseline: ReadonlyArray<Row<number>>,
@@ -287,9 +308,16 @@ const numbersOf = (
   onFailure: number | undefined
 ): Numbers => {
   const { compared, rest } = match(baseline, candidate, Option.fromUndefinedOr(onFailure))
-  const differences = byCase(compared, (pair) => pair.candidate - pair.baseline)
+  // How far apart two means of scores this large can be through the order they were added up in.
+  const rounding =
+    1e-12 * Array.reduce(compared, 0, (most, pair) => Math.max(most, Math.abs(pair.baseline), Math.abs(pair.candidate)))
+  const differences = Array.map(
+    byCase(compared, (pair) => pair.candidate - pair.baseline),
+    (each) => (Math.abs(each) <= rounding ? 0 : each)
+  )
   const difference = mean(differences)
-  const tested = signFlip(differences)
+  const tested = signFlip(differences, rounding)
+  const amounts = Array.dedupeWith(differences, (one, other) => Math.abs(one - other) <= rounding).length
   return Comparison.cases.Numbers.make({
     verdict: Option.match(tested, {
       onNone: () => "tooFewCases",
@@ -298,15 +326,15 @@ const numbersOf = (
     baseline: mean(byCase(compared, (pair) => pair.baseline)),
     candidate: mean(byCase(compared, (pair) => pair.candidate)),
     difference,
-    interval: Option.map(tested, ({ interval }) => interval),
+    interval: Option.flatMap(tested, ({ interval }) => interval),
     pValue: Option.map(tested, ({ pValue }) => pValue),
-    detectable: Option.map(tested, ({ detectable }) => detectable),
+    detectable: Option.flatMap(tested, ({ detectable }) => detectable),
     pairs: compared.length,
-    higher: Array.countBy(differences, (each) => each > 0 && !isTie(each)),
-    lower: Array.countBy(differences, (each) => each < 0 && !isTie(each)),
-    tied: Array.countBy(differences, (each) => isTie(each)),
+    higher: Array.countBy(differences, (each) => each > 0),
+    lower: Array.countBy(differences, (each) => each < 0),
+    tied: Array.countBy(differences, (each) => each === 0),
     ...rest,
-    warnings: []
+    warnings: Option.isSome(tested) ? roughness(amounts, differences.length) : []
   })
 }
 
@@ -403,11 +431,12 @@ const count = (labels: ReadonlyArray<string>): Readonly<Record<string, number>> 
     (same) => same.length
   )
 
-// The calls that made a cell. Cells with equal calls have one result between them.
+// The calls that made a cell. Cells with equal calls have one result between them: the time tells two results of one
+// key apart, which two stores can hold.
 const callsOf = (cell: Cell): string =>
   Array.join(
     Array.sort(
-      Array.map(cell.steps, ({ key }) => key),
+      Array.map(cell.steps, ({ key, madeAt }) => `${key} ${DateTime.formatIso(madeAt)}`),
       Order.String
     ),
     " "
@@ -425,10 +454,16 @@ const madeAlike = (baseline: Side, candidate: Side): boolean => {
   )
 }
 
-// Cases whose trials were all one result, so that they count as one try.
+// Cases whose trials were all one result, so that they count as one try. A cell that failed is left out: the call
+// that failed is not listed, and it may be the one that differs.
 const repeats = ({ cells, name }: Side): ReadonlyArray<string> => {
   const cases = Array.filter(
-    Record.values(Array.groupBy(cells, ({ caseId }) => caseId)),
+    Record.values(
+      Array.groupBy(
+        Array.filter(cells, ({ error }) => error === undefined),
+        ({ caseId }) => caseId
+      )
+    ),
     (trials) => trials.length > 1 && Array.isReadonlyArrayNonEmpty(trials[0].steps)
   )
   const same = Array.countBy(cases, (trials) => Array.dedupe(Array.map(trials, (cell) => callsOf(cell))).length === 1)
@@ -437,10 +472,12 @@ const repeats = ({ cells, name }: Side): ReadonlyArray<string> => {
     : [`${name} made one result for every trial in ${same} of ${cases.length} cases: is the trial in a step's payload?`]
 }
 
+type StepsOf = (cell: Cell) => ReadonlyArray<StepCall>
+
 // The texts `Step.annotate` was given, such as a server's version. Its numbers are amounts, which differ anyway.
-const notesOf = ({ cells }: Side): Readonly<Record<string, ReadonlyArray<string>>> =>
+const notesOf = ({ cells }: Side, stepsOf: StepsOf): Readonly<Record<string, ReadonlyArray<string>>> =>
   pipe(
-    Array.flatMap(cells, ({ steps }) => steps),
+    Array.flatMap(cells, (cell) => stepsOf(cell)),
     Array.flatMap(({ notes, step }) =>
       Record.collect(
         Record.filter(notes, (value) => Predicate.isString(value)),
@@ -451,10 +488,10 @@ const notesOf = ({ cells }: Side): Readonly<Record<string, ReadonlyArray<string>
     Record.map((noted) => Array.sort(Array.dedupe(Array.map(noted, ({ value }) => value)), Order.String))
   )
 
-const madeUnlike = (baseline: Side, candidate: Side): ReadonlyArray<string> => {
-  const after = notesOf(candidate)
+const madeUnlike = (baseline: Side, candidate: Side, stepsOf: StepsOf): ReadonlyArray<string> => {
+  const after = notesOf(candidate, stepsOf)
   return Array.getSomes(
-    Record.collect(notesOf(baseline), (name, before) =>
+    Record.collect(notesOf(baseline, stepsOf), (name, before) =>
       Option.map(
         Option.filter(Record.get(after, name), (values) => !Equal.equals(values, before)),
         (values) =>
@@ -464,13 +501,28 @@ const madeUnlike = (baseline: Side, candidate: Side): ReadonlyArray<string> => {
   )
 }
 
-const compare = (
-  baseline: Side,
-  candidate: Side,
-  name: string,
-  onFailure: number | undefined
-): Exclude<Comparison, { readonly _tag: "Incomparable" }> => {
-  const warnings = [...repeats(baseline), ...repeats(candidate), ...madeUnlike(baseline, candidate)]
+interface Asked {
+  readonly baseline: Side
+  readonly candidate: Side
+  readonly name: string
+  readonly onFailure: number | undefined
+  readonly headline: string | undefined
+}
+
+const compare = ({
+  baseline,
+  candidate,
+  headline,
+  name,
+  onFailure
+}: Asked): Exclude<Comparison, { readonly _tag: "Incomparable" }> => {
+  const warnings = [
+    ...repeats(baseline),
+    ...repeats(candidate),
+    ...madeUnlike(baseline, candidate, ({ steps }) => steps),
+    // A judge goes by its model's name, and its provider may answer with another version of that model.
+    ...madeUnlike(baseline, candidate, ({ scorerSteps }) => scorerSteps)
+  ]
   if (hasLabel(baseline, name) || hasLabel(candidate, name)) {
     const { compared, rest } = match(
       rowsOf(baseline, name, (score) => asLabel(score)),
@@ -489,7 +541,21 @@ const compare = (
     rowsOf(candidate, name, (score) => asNumber(score)),
     onFailure
   )
-  return { ...numbers, verdict: madeAlike(baseline, candidate) ? "identical" : numbers.verdict, warnings }
+  // Calls that failed are not listed, so arms where some did may have made others.
+  const alike = numbers.failed.baseline + numbers.failed.candidate === 0 && madeAlike(baseline, candidate)
+  const tied = numbers.leftOut.length === 0 && numbers.higher + numbers.lower === 0
+  return {
+    ...numbers,
+    verdict: alike && tied ? "identical" : numbers.verdict,
+    warnings: [
+      ...numbers.warnings,
+      ...(alike && !tied ? ["both arms made the same calls, so what differs comes from outside their steps"] : []),
+      ...(headline === undefined || headline === name
+        ? []
+        : [`${name} is not the headline score, ${headline}: of many scores, one differs by chance`]),
+      ...warnings
+    ]
+  }
 }
 
 const incomparable = (reason: string): Comparison => Comparison.cases.Incomparable.make({ reason })
@@ -503,8 +569,8 @@ const sideOf = (report: Report, arm: string, name: string): Side => ({
  * Compares two arms of a report by one score: `candidate` against `baseline`.
  *
  * The headline score decides, and the others explain it: of many scores, one
- * will differ by chance. The same goes for many arms, so choose the baseline
- * before looking.
+ * will differ by chance, so a comparison by another says that it is not the
+ * headline. The same goes for many arms, so choose the baseline before looking.
  *
  * @since 0.0.5
  * @category comparing
@@ -522,7 +588,13 @@ export const arms = <Arm extends string, Name extends string>(
   return Option.match(Record.get(report.scores, score), {
     onNone: () => incomparable(`Report ${report.name} has no score ${score}`),
     onSome: ({ onFailure }) =>
-      compare(sideOf(report, baseline, baseline), sideOf(report, candidate, candidate), score, onFailure)
+      compare({
+        baseline: sideOf(report, baseline, baseline),
+        candidate: sideOf(report, candidate, candidate),
+        name: score,
+        onFailure,
+        headline: report.headline
+      })
   })
 }
 
@@ -560,15 +632,16 @@ export const reports = <Arm extends string, Name extends string>(
     isEdited(cell) ? Result.fail(cell) : Result.succeed(cell)
   )
   const editedIds = Array.map(edited, ({ caseId }) => caseId)
-  const comparison = compare(
-    {
+  const comparison = compare({
+    baseline: {
       ...sides.baseline,
       cells: Array.filter(sides.baseline.cells, ({ caseId }) => !Array.contains(editedIds, caseId))
     },
-    { ...sides.candidate, cells: same },
-    score,
-    is.onFailure
-  )
+    candidate: { ...sides.candidate, cells: same },
+    name: score,
+    onFailure: is.onFailure,
+    headline: after.headline
+  })
   return {
     ...comparison,
     leftOut: Array.appendAll(
@@ -632,9 +705,12 @@ const formatNumbers = (numbers: Numbers): string =>
       `Cases: ${numbers.higher} higher, ${numbers.lower} lower, ${numbers.tied} tied, from ${numbers.pairs} pairs.`,
       ...Option.toArray(
         Option.map(
-          Option.all({ detectable: numbers.detectable, pValue: numbers.pValue }),
-          ({ detectable, pValue }) =>
-            `p = ${pValue.toPrecision(2)}. A difference of ${fixed(detectable)} had an 80% chance of being found.`
+          numbers.pValue,
+          (pValue) =>
+            `p = ${pValue.toPrecision(2)}.${Option.match(numbers.detectable, {
+              onNone: () => "",
+              onSome: (detectable) => ` A difference of ${fixed(detectable)} had an 80% chance of being found.`
+            })}`
         )
       ),
       ...formatIncomplete(numbers)

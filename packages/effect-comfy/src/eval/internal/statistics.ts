@@ -130,21 +130,26 @@ export const errorsToDetect = (cases: number): number =>
 export interface Tested {
   /** The chance of a mean difference this far from 0, had each case been as likely to go either way. */
   readonly pValue: number
-  /** Every difference the test would not reject at 0.05. */
-  readonly interval: { readonly low: number; readonly high: number }
-  /** The smallest difference it had an 80% chance of finding. */
-  readonly detectable: number
+  /**
+   * Every difference the test would not reject at 0.05. It takes a case to be as likely to differ by more than
+   * the mean as by less. `None` when every case differs by the same amount: the interval would be that amount
+   * alone, as if no other case could differ by anything else.
+   */
+  readonly interval: Option.Option<{ readonly low: number; readonly high: number }>
+  /** The smallest difference it had an 80% chance of finding. `None` when `interval` is. */
+  readonly detectable: Option.Option<number>
 }
 
 /**
  * The two-sided sign-flip test at 0.05, on one difference per case: exact up
  * to 20 cases, by 9,999 draws above. `None` when fewer than `FEWEST` of them
- * are not zero, since it could then never reject.
+ * are not zero, since it could then never reject. `rounding` is how far two
+ * differences may be apart that would be equal but for how they were added up.
  */
-export const signFlip = (differences: ReadonlyArray<number>): Option.Option<Tested> => {
+export const signFlip = (differences: ReadonlyArray<number>, rounding = 0): Option.Option<Tested> => {
   const largest = Array.reduce(differences, 0, (most, difference) => Math.max(most, Math.abs(difference)))
   // Sums of the same numbers in another order differ by rounding.
-  const tolerance = largest * 1e-12
+  const tolerance = Math.max(rounding, largest * 1e-12)
   if (Array.countBy(differences, (difference) => Math.abs(difference) > tolerance) < FEWEST) {
     return Option.none()
   }
@@ -162,12 +167,13 @@ export const signFlip = (differences: ReadonlyArray<number>): Option.Option<Test
   lows.sort()
   highs.sort()
   const settle = (end: number | undefined) => (end === undefined || Math.abs(end) <= tolerance ? 0 : end)
+  const [first = 0] = differences
+  const varied = Array.some(differences, (difference) => Math.abs(difference - first) > tolerance)
   return Option.some({
     pValue: around / lows.length,
-    interval: {
-      low: settle(lows.at(allowed)),
-      high: settle(highs.at(-1 - allowed))
-    },
-    detectable: errorsToDetect(differences.length) * standardError(differences)
+    interval: varied
+      ? Option.some({ low: settle(lows.at(allowed)), high: settle(highs.at(-1 - allowed)) })
+      : Option.none(),
+    detectable: varied ? Option.some(errorsToDetect(differences.length) * standardError(differences)) : Option.none()
   })
 }
