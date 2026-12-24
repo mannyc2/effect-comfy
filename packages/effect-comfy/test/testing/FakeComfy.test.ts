@@ -2433,7 +2433,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it)
       const busy = yield* ComfySchema.randomPromptId
       yield* comfy("QueuePrompt", { workflow: scenario("Busy"), promptId: busy })
       yield* Stream.runHead(Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1))
-      yield* comfy("Interrupt", {})
+      yield* comfy("Interrupt", { any: true })
       const ended = yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId: busy })))
       assert.instanceOf(ended, ComfyError.RunInterrupted)
     }).pipe(Effect.scoped)

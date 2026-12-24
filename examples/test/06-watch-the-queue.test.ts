@@ -43,9 +43,9 @@ layer(Env, { buildPerTest: true })("06-watch-the-queue", (it) => {
         Stream.runForEach((line) => Queue.offer(lines, line)),
         Effect.forkScoped
       )
-      const { number } = yield* comfy("QueuePrompt", { workflow: busy })
+      const { number, promptId } = yield* comfy("QueuePrompt", { workflow: busy })
       yield* Effect.repeat(Queue.take(lines), { until: (line) => line === `running #${number}, 0 pending` })
-      yield* comfy("Interrupt", {})
+      yield* comfy("Interrupt", { promptId })
       yield* Fiber.join(watching)
       assert.include(yield* Queue.takeAll(lines), "  interrupted")
     }).pipe(Effect.scoped)

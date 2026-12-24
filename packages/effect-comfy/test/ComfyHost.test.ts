@@ -498,7 +498,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       // An RPC call sent right behind the upgrade request is never read when
       // the upgrade is refused: no answer comes, and the server closes the
       // connection. Behind an upgrade the host accepts, it runs.
-      const interrupt = clientFrame('{"_tag":"Request","id":"1","tag":"Interrupt","payload":{},"headers":[]}')
+      const interrupt = clientFrame('{"_tag":"Request","id":"1","tag":"Interrupt","payload":{"any":true},"headers":[]}')
       const refused = yield* rawExchange(bearerUrl, upgradeHead(bearerUrl, []), interrupt, (response) =>
         answered(response)
       )
@@ -517,6 +517,26 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
         1
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses an older client's Interrupt that does not say what to stop, and stops nothing", () =>
+    Effect.gen(function* () {
+      const connection = yield* ComfyConnection.ComfyConnection
+      const secret = Redacted.make("older-client")
+      const host = yield* Layer.build(
+        hostThrough(Layer.succeed(ComfyConnection.ComfyConnection, connection), { token: secret })
+      )
+      const url = new URL(String.replace(yield* FakeComfy.hostUrl.pipe(Effect.provide(host)), /^ws/, "http"))
+      const response = yield* rawExchange(
+        url,
+        upgradeHead(url, [`Authorization: Bearer ${Redacted.value(secret)}`]),
+        clientFrame('{"_tag":"Request","id":"1","tag":"Interrupt","payload":{},"headers":[]}'),
+        (received) => answered(received)
+      )
+      assert.include(response, "Give promptId, or any to interrupt whatever runs")
+      const { posts } = yield* FakeComfy.Fake
+      assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/interrupt"))
     }).pipe(Effect.scoped)
   )
 

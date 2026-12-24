@@ -15,6 +15,11 @@ The list should only shrink.
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAll`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAllOrFail`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: one workflow goes to `checkOrFail`
+- `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: nothing says what to stop
+- `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: an id that is not there stops no prompt
+- `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: the id may be missing
+- `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: the id may be there, next to any
+- `packages/effect-comfy/test/ComfyRpcs.test.ts`, `@ts-expect-error`: one prompt or any, not both
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the case has no `reqest`
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the arm has no `stile`
 - `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the output has no `positve`

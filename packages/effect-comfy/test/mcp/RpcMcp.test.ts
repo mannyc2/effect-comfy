@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, Option, Queue, Ref, Result, Schema, String } from "effect"
+import { Array, Bytes, Effect, Option, Predicate, Queue, Record, Ref, Result, Schema, String } from "effect"
 import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyError, ComfyRpcs } from "../../src/index.ts"
@@ -18,6 +18,7 @@ import {
   guardedClient,
   badWorkflow,
   generatedId,
+  promptId,
   workflow
 } from "../ComfyRpcEnv.ts"
 
@@ -245,8 +246,8 @@ layer(ModelHandlers)("RpcMcp tool rules", (it) => {
   )
 })
 
-// Payloads of every shape: an object without fields, a class, and a value
-// that is not an object.
+// Payloads of every shape: an object without fields, a class, a union of
+// objects, and values that are not an object, or may be something else.
 class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Point")({
   x: Schema.Finite,
   y: Schema.Finite
@@ -256,17 +257,27 @@ class ShapeRpcs extends RpcGroup.make(
   Rpc.make("Tick", { payload: {}, success: Schema.Struct({ ticked: Schema.Boolean }) }),
   Rpc.make("Ping", { payload: Schema.Undefined, success: Schema.Struct({ pong: Schema.Boolean }) }),
   Rpc.make("Plot", { payload: Point, success: Schema.Struct({ at: Schema.String }) }),
-  Rpc.make("Shout", { payload: Schema.String, success: Schema.String })
+  Rpc.make("Find", {
+    payload: Schema.Union([
+      Schema.Struct({ by: Schema.Literal("id"), value: Schema.Int }),
+      Schema.Struct({ by: Schema.Literal("name"), value: Schema.String, exact: Schema.optionalKey(Schema.Boolean) })
+    ]),
+    success: Schema.Struct({ found: Schema.Unknown })
+  }),
+  Rpc.make("Shout", { payload: Schema.String, success: Schema.String }),
+  Rpc.make("Say", { payload: Schema.Union([Schema.String, Schema.Struct({ word: Schema.String })]) })
 ) {}
 
 const ShapeHandlers = ShapeRpcs.toLayer({
   Tick: () => Effect.succeed({ ticked: true }),
   Ping: () => Effect.succeed({ pong: true }),
   Plot: (point) => Effect.succeed({ at: `${point.x},${point.y}` }),
-  Shout: (word) => Effect.succeed(String.toUpperCase(word))
+  Find: (query) => Effect.succeed({ found: query }),
+  Shout: (word) => Effect.succeed(String.toUpperCase(word)),
+  Say: () => Effect.void
 })
 
-const shapes = (expose: ReadonlyArray<"Tick" | "Ping" | "Plot" | "Shout">) =>
+const shapes = (expose: ReadonlyArray<"Tick" | "Ping" | "Plot" | "Find" | "Shout" | "Say">) =>
   McpTest.makeClient(RpcMcp.layer(ShapeRpcs, { client: RpcTest.makeClient(ShapeRpcs, { flatten: true }), expose }), {
     protocols: [McpProtocol.v2025_11_25]
   })
@@ -289,14 +300,76 @@ layer(ShapeHandlers)("RpcMcp payloads", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("fails with a DefinitionError for a payload that is not an object", () =>
+  // An input schema with `anyOf` at its root is one some model providers refuse.
+  it.effect("takes a union of objects as one object with the fields of them all, and refuses a mix of them", () =>
     Effect.gen(function* () {
-      const error = yield* shapes(["Shout"]).pipe(Effect.flip)
+      const session = yield* shapes(["Find"])
+      const { tools } = yield* session.listTools()
+      const schema = tools[0]?.inputSchema
+      assert.strictEqual(schema?.type, "object")
+      assert.isFalse(Predicate.hasProperty(schema, "anyOf"))
+      assert.deepStrictEqual(Record.keys(schema?.properties ?? {}), ["by", "value", "exact"])
+      assert.deepStrictEqual(schema?.required, ["by", "value"])
+      const query = { by: "name", value: "fox", exact: true }
+      const found = yield* session.callTool({ name: "Find", arguments: query })
+      assert.deepStrictEqual(found.structuredContent, { found: query })
+      const mixed = yield* session.callTool({ name: "Find", arguments: { by: "id", value: "fox" } })
+      assert.isTrue(mixed.isError)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails with a DefinitionError for a payload that is not an object, or may be something else", () =>
+    Effect.gen(function* () {
+      const error = yield* shapes(["Shout", "Say"]).pipe(Effect.flip)
       assert.deepStrictEqual(
         error,
         new RpcMcp.DefinitionError({
-          problems: ['"Shout" takes a payload that is not an object, and an MCP tool takes its arguments as one']
+          problems: [
+            '"Shout" takes a payload that is not an object, and an MCP tool takes its arguments as one',
+            '"Say" takes a payload that is not an object, and an MCP tool takes its arguments as one'
+          ]
         })
+      )
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Env, { buildPerTest: true })("the Interrupt tool", (it) => {
+  it.effect("interrupts the prompt named, or any when asked, and nothing when given neither or both", () =>
+    Effect.gen(function* () {
+      const { posts } = yield* FakeComfy.Fake
+      const session = yield* McpTest.makeClient(RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client, expose: ["Interrupt"] }), {
+        protocols: [McpProtocol.v2025_11_25]
+      })
+      const { tools } = yield* session.listTools()
+      assert.deepStrictEqual(tools[0]?.inputSchema.properties, {
+        promptId: { type: "string", description: "Interrupt only if this prompt is the one running" },
+        any: {
+          type: "boolean",
+          enum: [true],
+          description: "Interrupt whatever runs, which may be someone else's prompt"
+        }
+      })
+
+      const interrupt = (target: Readonly<Record<string, unknown>>) =>
+        session.callTool({ name: "Interrupt", arguments: target })
+      for (const target of [{ promptId }, { any: true }]) {
+        assert.isNotTrue((yield* interrupt(target)).isError)
+      }
+      for (const [target, message] of [
+        [{}, "Give promptId, or any to interrupt whatever runs"],
+        [{ promptId, any: true }, "Give either promptId or any, not both"]
+      ] as const) {
+        const refused = yield* interrupt(target)
+        assert.isTrue(refused.isError)
+        assert.include(yield* textOf(refused), message)
+      }
+      assert.deepStrictEqual(
+        Array.map(
+          Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
+          (post) => post.body
+        ),
+        [{ prompt_id: promptId }, {}]
       )
     }).pipe(Effect.scoped)
   )

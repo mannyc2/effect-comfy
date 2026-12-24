@@ -123,7 +123,7 @@ ComfyUI's API (also served under `/api/...`):
 | `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                         | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
 | `GET /prompt`                                    | `GetQueueRemaining`                                                                    |                                                                             |
 | `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                                |                                                                             |
-| `POST /interrupt`                                | `Interrupt({ promptId? })`                                                             | `Tool.Destructive`                                                          |
+| `POST /interrupt`                                | `Interrupt({ promptId })`, or `Interrupt({ any: true })` for whatever runs             | `Tool.Destructive`                                                          |
 | `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                           |                                                                             |
 | `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`                |                                                                             |
 | `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                                    | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
@@ -672,15 +672,20 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
   queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
-  carries `startedAt`, `elapsedMs` and the running node's `stepsPerSecond`, counted from its first
-  step so that loading a model is not counted, `runningSince` for the running nodes (`nodeStartedAt`
-  for `currentNode`), and `nodeMs`, how long each node ran. Those come from the states in
-  `ProgressState`, since ComfyUI runs nodes that wait on an API at the same time, and are kept by
-  display id, which is the workflow's node for each copy a loop makes. A server that sends no states
-  is timed from one `Executing` to the next. Given the workflow, it carries `currentNodeClass`,
-  `currentNodeTitle` and `overallProgress`, the share of the workflow done: a node counts once
-  until it reports steps and then by its steps, a cached node counts as done, and the share never
-  moves back. `finishedNodes` lists the nodes that ran to the end.
+  carries `startedAt`, `elapsedMs` and the `stepsPerSecond` of the node whose `progress` it shows,
+  counted from that node's first step so that loading a model is not counted. Nodes that run at the
+  same time take turns in `progress`, so `otherProgress` keeps the bars of those still running that it
+  does not show: a snapshot is all the reducer remembers. It also carries `runningSince` for the
+  running nodes (`nodeStartedAt` for `currentNode`), and `nodeMs`, how long each node ran. Those
+  come from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
+  time, and are kept by display id, which is the workflow's node for each copy a loop makes. A
+  server that sends no states is timed from one `Executing` to the next. Given the workflow, it
+  carries `currentNodeClass`, `currentNodeTitle` and `overallProgress`, the share of the workflow
+  done: a node counts once until it reports steps and then by its steps, a cached node counts as
+  done, and the share never moves back. The steps of every running node count, read from `nodes`, so
+  it needs neither the time of the events nor `otherProgress`. Only the workflow's own ids count: a
+  node in a loop is one node whatever the number of turns, which ComfyUI does not tell, and is done
+  when the node that starts the loop is. `finishedNodes` lists the nodes that ran to the end.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
   the `ComfyRpcs.ReactivityKeys` of what a write changed in the connection's `Reactivity`. That is in
   `src/internal/operations.ts`, which each backend of a pool runs too, so a pool invalidates once, as one
@@ -804,8 +809,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
   flags override its fields; the flags are the fields of the payload's encoded form, so a
-  `Schema.Class` payload has them too, and a payload that is not an object is given as `--json`
-  alone. A reserved flag (`json`, `yes`, the Effect CLI's built-in flags with their aliases `-h`
+  `Schema.Class` payload has them too and a union of objects has those of them all
+  (`comfy interrupt --prompt-id ID` or `comfy interrupt --any`), and a payload that is not an object
+  is given as `--json` alone. A reserved flag (`json`, `yes`, the Effect CLI's built-in flags with their aliases `-h`
   and `-v`, and the `--no-` form of a boolean one), two fields with one flag, two procedures with one command name, or an `expose`
   entry the group lacks make every command die with a `DefinitionError`. `ProcedureFailed` sets
   `Runtime.errorReported` to `false`. `client` is an effect, as `RpcMcp.layer`'s is: a command
@@ -822,7 +828,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
   one group). A name over 64 characters, two tools with one name, an `expose` entry the group
   lacks, or a payload that is not an object (MCP takes a tool's arguments as one) fail the layer
-  with a `DefinitionError`. A success that isn't an object comes back as `{ value }` (a procedure
+  with a `DefinitionError`. A payload that is a union of objects is taken as one object with the fields
+  of them all, since a tool's input schema must be an object and some model providers refuse `anyOf`
+  at its root; the payload's own schema then refuses fields that do not go together. A success that isn't an object comes back as `{ value }` (a procedure
   without one returns no content), a unary `Uint8Array` procedure such as `GetImage` maps image
   bytes directly to an MCP `ImageContent` block, and a
   declared error comes back as an `isError` result carrying the encoded error

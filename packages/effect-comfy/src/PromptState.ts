@@ -16,8 +16,8 @@
  *
  * `reduce` stays pure: what it knows besides the event comes as options. When
  * each event arrived (`at`) gives `startedAt`, `elapsedMs`, `runningSince`,
- * `nodeStartedAt`, `nodeMs` and `stepsPerSecond`; `fold` reads it from Effect's
- * `Clock`. The workflow the prompt runs gives `currentNodeClass`,
+ * `nodeStartedAt`, `nodeMs`, `stepsPerSecond` and `otherProgress`; `fold` reads
+ * it from Effect's `Clock`. The workflow the prompt runs gives `currentNodeClass`,
  * `currentNodeTitle` and `overallProgress`. Without them those fields stay out,
  * as they do in a snapshot an older version wrote.
  *
@@ -27,12 +27,20 @@
  * a node takes only once the node starts, so when a node first reports them
  * the share already done is kept and what is left of the bar is shared among
  * the work left: the bar never moves back, and from then on it moves with the
- * steps. A node that leads to no output never runs, so the bar reaches 1 when
- * the prompt succeeds.
+ * steps. Of nodes that run at the same time, each one's steps count, from the
+ * states ComfyUI reports (`ProgressState`); from a version that reports none,
+ * only those of `currentNode` do. A node that leads to no output never runs,
+ * so the bar reaches 1 when the prompt succeeds.
+ *
+ * A node inside a loop counts once too, however many turns the loop takes:
+ * ComfyUI does not say how many there will be, so the bar waits while they run,
+ * and the node is done when the node that starts the loop is, after the last
+ * turn. In the same way a node that expands into others counts once, when they
+ * have ended, and the steps of those others do not count.
  *
  * @since 0.0.2
  */
-import { Array, Clock, Effect, Match, Option, Record, Ref, Result, Schema, Stream, Struct } from "effect"
+import { Array, Clock, Effect, Match, Number, Option, Record, Ref, Result, Schema, Stream, Struct } from "effect"
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
 import { HistoryEntry, NodeErrors, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
 import { runningNodes, shownAs } from "./internal/runningNodes.ts"
@@ -54,10 +62,10 @@ export const Status = Schema.Literals(["idle", "queued", "running", "succeeded",
 export type Status = typeof Status.Type
 
 /**
- * Step progress reported by the currently executing node. A fold that knows
- * when each event arrived also keeps the bar's first reading, `firstValue` at
- * `firstAt` (milliseconds since the epoch), which the step rate is counted
- * from.
+ * The latest step progress a node reported, `node` being ComfyUI's id for it (a
+ * loop's copy of a node has its own). A fold that knows when each event arrived
+ * also keeps the bar's first reading, `firstValue` at `firstAt` (milliseconds
+ * since the epoch), which the step rate is counted from.
  *
  * @since 0.0.2
  * @category models
@@ -106,9 +114,15 @@ export type Progress = typeof Progress.Type
  *   What ComfyUI sent while the WebSocket was down is lost. A node that ended
  *   then counts as running until the first event after, one that started then
  *   counts from that event, and one that did both is not in `nodeMs`.
- * - `stepsPerSecond`: the running node's steps per second, counted from the
- *   first step it reported, so the time before it (a sampler loading its
- *   model) does not count. It needs two readings at different times.
+ * - `stepsPerSecond`: the steps per second of the node `progress` shows,
+ *   counted from the first step it reported, so the time before it (a sampler
+ *   loading its model) does not count. It needs two readings at different
+ *   times. When nodes that run at the same time both report steps, `progress`
+ *   shows the one that did last, and the rate is over that one's own readings.
+ * - `otherProgress`: the latest progress of each running node that `progress`
+ *   does not show, kept so that its rate goes on when it reports again. A node
+ *   leaves it once it stops, so it holds no more than the nodes running at one
+ *   time, however long a loop is, and it is absent when there is none.
  *
  * @since 0.0.2
  * @category models
@@ -124,6 +138,7 @@ export const PromptState = Schema.Struct({
   currentNodeClass: Schema.optional(Schema.String),
   currentNodeTitle: Schema.optional(Schema.String),
   progress: Schema.optional(Progress),
+  otherProgress: Schema.optional(Schema.Array(Progress)),
   stepsPerSecond: Schema.optional(Schema.Finite),
   overallProgress: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   startedAt: Schema.optional(Schema.Finite),
@@ -155,7 +170,8 @@ export interface ReduceOptions {
   /**
    * When the event arrived, in milliseconds since the epoch, as
    * `Clock.currentTimeMillis` reads it: gives `startedAt`, `elapsedMs`,
-   * `runningSince`, `nodeStartedAt`, `nodeMs` and `stepsPerSecond`.
+   * `runningSince`, `nodeStartedAt`, `nodeMs`, `stepsPerSecond` and
+   * `otherProgress`.
    */
   readonly at?: number | undefined
   /**
@@ -182,7 +198,14 @@ export const initial: PromptState = {
 // Removes transient execution fields when moving to a new node or terminal state.
 const withoutProgress = (state: PromptState): PromptState => Struct.omit(state, ["progress", "stepsPerSecond"])
 const withoutRunning = (state: PromptState): PromptState =>
-  Struct.omit(state, ["currentNode", "currentNodeClass", "currentNodeTitle", "progress", "stepsPerSecond"])
+  Struct.omit(state, [
+    "currentNode",
+    "currentNodeClass",
+    "currentNodeTitle",
+    "progress",
+    "otherProgress",
+    "stepsPerSecond"
+  ])
 
 // `finishedNodes` with `nodes` added, each once; nothing when none is new.
 const finishing = (state: PromptState, nodes: ReadonlyArray<string>): Partial<PromptState> =>
@@ -307,65 +330,82 @@ const named = (before: PromptState, after: PromptState, workflow: ApiWorkflow | 
   })
 }
 
-// The bar of the running node, when it has one that counts.
-const barOf = (state: PromptState): Progress | undefined => {
-  const { currentNode, progress } = state
-  return progress !== undefined && progress.max > 0 && (progress.node === null || progress.node === currentNode)
-    ? progress
-    : undefined
+type Bar = Pick<Progress, "value" | "max">
+
+// The latest bar of a node of the workflow, when it has one that counts. Nodes
+// that run at the same time take turns in `progress`, so the bar of one it does
+// not show is read from the states.
+const barOf = (state: PromptState, id: string): Bar | undefined => {
+  const { currentNode, nodes, progress } = state
+  const shown = id === currentNode && (progress?.node === null || progress?.node === id) ? progress : undefined
+  return Option.getOrUndefined(
+    Array.findFirst([...Array.fromNullishOr(shown), ...Option.toArray(Record.get(nodes, id))], (bar) => bar.max > 0)
+  )
 }
 
-// The work left in a state, in weights: one for each node of the workflow
-// that is not done, and a running node's steps left once it reports a bar.
-// `bar` is the running node's bar as the weights are measured, so that a
-// state before an event can be measured with what the event says.
-const workLeft = (state: PromptState, workflow: ApiWorkflow, bar: Progress | undefined): number => {
-  const done = Array.filter(Array.union(state.cachedNodes, state.finishedNodes ?? []), (id) => Record.has(workflow, id))
-  const current = state.currentNode
-  const running = current !== undefined && Record.has(workflow, current) && !Array.contains(done, current)
-  const pending = Math.max(0, Record.size(workflow) - done.length - (running ? 1 : 0))
-  if (!running) {
-    return pending
-  }
-  return pending + (bar === undefined ? 1 : Math.max(0, bar.max - bar.value))
+// The nodes whose work is done. A node inside a loop never runs by its own id,
+// only as the copies the loop makes of it, and ComfyUI does not say how many
+// turns there will be: it is done once the node that starts the loop is, which
+// runs until the last turn has ended.
+const doneNodes = (state: PromptState): ReadonlySet<string> => {
+  const ended = new Set([...state.cachedNodes, ...(state.finishedNodes ?? [])])
+  const copies = Array.filter(
+    Record.values(state.nodes),
+    ({ realNodeId }) => realNodeId !== undefined && ended.has(realNodeId)
+  )
+  return new Set([...ended, ...Array.map(copies, ({ displayNodeId, nodeId }) => displayNodeId ?? nodeId)])
 }
 
-// A bar that is not the one before: another node's, another length, or one
-// that started again. One that names no node is the running node's, as the one
-// before is.
+// The work a node has left, in weights: its steps left, or one while it has
+// no bar.
+const workLeft = (bar: Bar | undefined): number => (bar === undefined ? 1 : Math.max(0, bar.max - bar.value))
+
+// One that names no node is the running node's, as the one before is.
+const ofAnotherNode = (before: Progress, after: Progress): boolean =>
+  before.node !== null && after.node !== null && before.node !== after.node
+
+// A node's bar that is not its bar before: of another length, or one that
+// started again.
+const isRestarted = (before: Bar, after: Bar): boolean => before.max !== after.max || after.value < before.value
+
 const isNewBar = (before: Progress | undefined, after: Progress): boolean =>
-  before === undefined ||
-  (before.node !== null && after.node !== null && before.node !== after.node) ||
-  before.max !== after.max ||
-  after.value < before.value
+  before === undefined || ofAnotherNode(before, after) || isRestarted(before, after)
 
-// Each step takes its share of what was left of the bar, measured with what
-// the step tells: the work left before a bar's first reading counts that bar
-// whole, so that the reading moves the bar by its steps alone. When the bar
-// goes away while its node runs on, the work left before counts without it
-// too: the node's steps left are not done.
+// The share done once `left` goes down to `leftAfter`: work done takes its
+// part of what was left of the bar, and work that turns up takes nothing back.
+const moved = (share: number, left: number, leftAfter: number): number =>
+  left > leftAfter ? Math.min(1, share + ((1 - share) * (left - leftAfter)) / left) : share
+
+// Weighs what an event tells in two steps, since one report can end some nodes
+// and give others a bar. The nodes that ended take their share of the work
+// known before. Then each step takes its share, measured with what the event
+// tells: the work left before a bar's first reading counts that bar whole, so
+// that the reading moves the bar by its steps alone. When a bar goes away while
+// its node runs on, the work left before counts without it too: the node's
+// steps left are not done.
 const weighed = (before: PromptState, after: PromptState, workflow: ApiWorkflow): PromptState => {
   if (after.status === "succeeded") {
     return { ...after, overallProgress: 1 }
   }
-  const share = before.overallProgress ?? 0
-  const bar = barOf(after)
-  // The first node seen was running before too, in a watch that began late.
-  const running = before.currentNode === undefined ? { ...before, currentNode: after.currentNode } : before
-  const barBefore = barOf(running)
-  const sameNode = running.currentNode === after.currentNode
-  const measured =
-    !sameNode || (bar !== undefined && !isNewBar(barBefore, bar))
-      ? barBefore
-      : bar === undefined
-        ? undefined
-        : { ...bar, value: 0 }
-  const leftBefore = workLeft(running, workflow, measured)
-  const leftAfter = workLeft(after, workflow, bar)
-  const doneNow = leftBefore - leftAfter
-  const overallProgress =
-    doneNow > 0 && leftBefore > 0 ? Math.min(1, share + ((1 - share) * doneNow) / leftBefore) : share
-  return { ...after, overallProgress }
+  const doneBefore = doneNodes(before)
+  const doneAfter = doneNodes(after)
+  const open = Array.filter(Record.keys(workflow), (id) => !doneBefore.has(id))
+  const stillOpen = Array.filter(open, (id) => !doneAfter.has(id))
+  const leftOf = (ids: ReadonlyArray<string>): number =>
+    Number.sumAll(Array.map(ids, (id) => workLeft(barOf(before, id))))
+  const ended = moved(before.overallProgress ?? 0, leftOf(open), leftOf(stillOpen))
+  const steps = Array.map(stillOpen, (id) => {
+    const barBefore = barOf(before, id)
+    const bar = barOf(after, id)
+    const isFirst = bar !== undefined && (barBefore === undefined || isRestarted(barBefore, bar))
+    return {
+      left: isFirst ? bar.max : workLeft(bar === undefined ? undefined : barBefore),
+      leftAfter: workLeft(bar)
+    }
+  })
+  const left = Number.sumAll(Array.map(steps, (step) => step.left))
+  const leftAfter = Number.sumAll(Array.map(steps, (step) => step.leftAfter))
+  return { ...after, overallProgress: moved(ended, left, leftAfter) }
 }
 
 // Starts the clock of each node that began to run, and adds the time of each
@@ -409,23 +449,51 @@ const nodesTimed = (
   }
 }
 
+// The bars known before an event of the nodes that run on after it, but for the
+// one `progress` shows. A node is told by ComfyUI's id, not the workflow's:
+// each copy a loop makes of a node has a bar of its own.
+const barsBeside = (before: PromptState, after: PromptState, event: RunEvent): ReadonlyArray<Progress> => {
+  const { nodes } = RunEvent.guards.ProgressState(event) ? event : after
+  const runsOn = (id: string): boolean =>
+    Record.isEmptyReadonlyRecord(after.nodes)
+      ? id === after.currentNode
+      : Option.exists(Record.get(nodes, id), ({ state }) => state === "running")
+  return after.status === "running"
+    ? Array.filter(
+        [...(before.otherProgress ?? []), ...Array.fromNullishOr(before.progress)],
+        (bar) =>
+          bar.node !== null && runsOn(bar.node) && (after.progress === undefined || ofAnotherNode(bar, after.progress))
+      )
+    : []
+}
+
 const timed = (before: PromptState, after: PromptState, event: RunEvent, at: number): PromptState => {
   const startedAt = after.startedAt ?? (after.status === "running" ? at : undefined)
   const clock = startedAt === undefined ? {} : { startedAt, elapsedMs: Math.max(0, at - startedAt) }
+  const beside = barsBeside(before, after, event)
+  const known = {
+    ...Struct.omit(after, ["otherProgress"]),
+    ...clock,
+    ...(Array.isReadonlyArrayNonEmpty(beside) ? { otherProgress: beside } : {})
+  }
   const progress = after.progress
   if (!RunEvent.guards.Progress(event) || progress === undefined) {
-    return { ...after, ...clock }
+    return known
   }
-  const earlier = before.progress
+  const earlier = Option.getOrUndefined(
+    Array.findFirst(
+      [...Array.fromNullishOr(before.progress), ...(before.otherProgress ?? [])],
+      (bar) => !isNewBar(bar, progress)
+    )
+  )
   const first =
-    earlier !== undefined && !isNewBar(earlier, progress) && earlier.firstAt !== undefined
-      ? { firstValue: earlier.firstValue ?? earlier.value, firstAt: earlier.firstAt }
-      : { firstValue: progress.value, firstAt: at }
+    earlier?.firstAt === undefined
+      ? { firstValue: progress.value, firstAt: at }
+      : { firstValue: earlier.firstValue ?? earlier.value, firstAt: earlier.firstAt }
   const steps = progress.value - first.firstValue
   const seconds = (at - first.firstAt) / 1000
   return {
-    ...after,
-    ...clock,
+    ...known,
     progress: { ...progress, ...first },
     ...(steps > 0 && seconds > 0 ? { stepsPerSecond: steps / seconds } : {})
   }
