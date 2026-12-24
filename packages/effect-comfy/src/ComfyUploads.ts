@@ -15,6 +15,18 @@
  * (`ComfyPool.layerComfyClient`, which under `storage: "local"` copies an
  * upload to the backend that runs a workflow loading it).
  *
+ * `ComfyUploads` stays on `UploadImage` and Web Crypto SHA-256 rather than
+ * moving to the Assets API: `--enable-assets` and `--enable-asset-hashing` are
+ * off by default in ComfyUI 0.48.0, `LoadImage` takes a file path rather than
+ * an asset id or hash, and `POST /api/assets` cannot guarantee a loadable
+ * `input` path (bytes already in `models` or with non-previewable MIME types
+ * such as `.exr` omit `preview_url`, bytes already in `output` stay in
+ * `output` where a `storage: "local"` pool will not copy them across backends,
+ * and the endpoint takes no `subfolder`). Meanwhile `POST /upload/image` works
+ * on every ComfyUI, avoids rewriting identical bytes on disk, registers an
+ * asset automatically when `--enable-assets` is on, and needs no pure-JS
+ * BLAKE3 hasher.
+ *
  * @since 0.0.4
  */
 import { Array, Cache, Context, Duration, Effect, Layer, Option, Schema, String } from "effect"

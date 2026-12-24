@@ -303,6 +303,18 @@ is gone (`custom_validation_failed`, `Invalid image file`, which `missingInputFi
 pool's client needs nothing more: under `storage: "local"` the second upload records its backend
 as the only holder, so the pool copies the file again where the workflow runs.
 
+`ComfyUploads` deliberately stays on `UploadImage` and Web Crypto SHA-256 rather than switching to
+or auto-selecting the Assets API. In ComfyUI 0.48.0 both `--enable-assets` and
+`--enable-asset-hashing` are off by default, `GET /features` does not advertise hashing (and fails
+with `BackendRequired` on a multi-backend pool), and workflow loaders such as `LoadImage` take a
+file path rather than an asset id or BLAKE3 hash. Even with assets enabled, `POST /api/assets`
+cannot replace `ComfyUploads`: it takes no `subfolder`, omits `preview_url` (leaving
+`ComfySchema.assetFile` `None`) for non-previewable MIME types (such as `.exr` or `.gz`) or bytes
+already stored under `models/`, and keeps bytes already in `output/` as `type: "output"`, which a
+`storage: "local"` pool refuses to replicate across backends. `POST /upload/image` always produces a
+loadable `input` `ImageRef`, skips disk rewrites on matching bytes, registers an asset automatically
+when `--enable-assets` is on, and uses native Web Crypto SHA-256 without bundling pure-JS BLAKE3.
+
 ### Multiple ComfyUI servers
 
 Multi-backend support is split into two optional subpaths above root `effect-comfy`, leaving root
@@ -583,7 +595,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   can filter the list by tag and by name, not by MIME type or hash; `HasAssetHash` looks a hash up.
   `ComfySchema.assetFile` gives the `ImageRef` of an asset in the input, output or temp folder, whose
   `filePath` a `LoadImage` takes: a node takes no hash and no asset id. `UploadImage` and `ComfyUploads`
-  do not use the Assets API, since it is off by default. In a pool each backend has records of its own:
+  stay on `/upload/image` (see "Uploads named by their content"), since assets are off by default and
+  `POST /api/assets` cannot guarantee a loadable `input` path for every file or subfolder. In a pool each backend has records of its own:
   a call by id goes to the backend that has the asset, the first page of a list and the tags are merged
   (a later page asks which backend, `BackendRequired`), an upload goes to one backend, the one with the
   preview when it names one, and `CreateAssetFromHash` to one that has the bytes.

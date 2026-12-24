@@ -174,7 +174,11 @@ Effect.flatMap(ComfyUploads.ComfyUploads, (uploads) => uploads.retryStale(edit))
 
 Provide `ComfyUploads.layer` over any client, a pool's included. Over a client built with
 `ComfyClient.layerFromConnection`, with the `ComfyConnection` provided too, it also forgets its
-uploads each time ComfyUI's socket connects again.
+uploads each time ComfyUI's socket connects again. `ComfyUploads` stays on `UploadImage` and
+SHA-256 rather than the Assets API: it works on every ComfyUI (default or `--enable-assets`, where
+ComfyUI also records an asset for the upload), preserves `subfolder`, always returns a loadable
+`input` `ImageRef` that a `storage: "local"` pool can copy across backends, and needs no pure-JS
+BLAKE3 hasher.
 
 A ComfyUI started with `--enable-assets` keeps a record of each file it has, an asset, with a name,
 tags, a BLAKE3 hash and metadata of your own. `ListAssets` filters them by tag and name,
