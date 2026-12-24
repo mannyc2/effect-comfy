@@ -12,7 +12,7 @@
  *
  * @since 0.0.0
  */
-import { Array, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String } from "effect"
+import { Array, Match, Option, Predicate, Record, Result, Schema, SchemaGetter, String, Struct } from "effect"
 import { NullAsMissing } from "../internal/nullAsMissing.ts"
 import { bounded, Integer } from "../internal/numbers.ts"
 import * as DecimalText from "./internal/decimalText.ts"
@@ -38,6 +38,7 @@ export const NodeDefinition = Schema.Struct({
   category: Schema.optional(Schema.NullOr(Schema.String)),
   python_module: Schema.optional(Schema.NullOr(Schema.String)),
   output_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  api_node: Schema.optional(Schema.NullOr(Schema.Boolean)),
   input: Schema.Struct({
     required: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
     optional: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
@@ -130,6 +131,23 @@ export const ControlMode = Schema.Literals(["fixed", "increment", "decrement", "
 export type ControlMode = typeof ControlMode.Type
 
 /**
+ * Where the editor gets the choices of a list from when its class leaves that
+ * to it: the server's `route`, such as `/internal/files/output`. After the list
+ * it shows a switch that gets them again after each run and, with
+ * `refreshButton`, a button that does so at once.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const RemoteChoices = Schema.Struct({ route: Schema.String, refreshButton: Schema.Boolean })
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type RemoteChoices = typeof RemoteChoices.Type
+
+/**
  * One choice of a DynamicCombo input: its key, and the inputs choosing it
  * adds, as ComfyUI defines them (raw, so a choice can hold another
  * DynamicCombo). `optionInputs` reads them.
@@ -182,7 +200,8 @@ export type AutogrowNames = typeof AutogrowNames.Type
  *   starts at `randomize`, as the editor's does. `dynamicPrompts` means the
  *   editor rewrites the text when it queues it: it picks one of each `{a|b}`
  *   and drops comments. A `Combo` with `multiselect` (a MultiCombo) takes a
- *   list of its choices.
+ *   list of its choices. One with `remote` has no `options` here: the editor
+ *   asks the server for them.
  * - `DynamicCombo` (`COMFY_DYNAMICCOMBO_V3`): one of its `options`' keys.
  *   The inputs of the option it holds follow it, named under it
  *   (`format.codec`, see `optionInputs`).
@@ -228,7 +247,8 @@ export const InputSpec = Schema.TaggedUnion({
     default: Schema.optional(Choice),
     upload: Schema.optional(Upload),
     control: Schema.Boolean,
-    multiselect: Schema.optional(Schema.Boolean)
+    multiselect: Schema.optional(Schema.Boolean),
+    remote: Schema.optional(RemoteChoices)
   },
   DynamicCombo: { options: Schema.Array(DynamicOption) },
   DynamicGroup: {
@@ -254,6 +274,61 @@ export const InputSpec = Schema.TaggedUnion({
 export type InputSpec = typeof InputSpec.Type
 
 /**
+ * One color of a gradient: where along it, from 0 to 1, and its red, green and
+ * blue, from 0 to 255.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const ColorStop = Schema.Struct({
+  offset: Schema.Finite,
+  color: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type ColorStop = typeof ColorStop.Type
+
+/**
+ * How the editor shows an input's widget, where its class says so.
+ *
+ * - `label`: what it calls the input in place of its name. One that another adds
+ *   (`optionInputs`) always has a label: `codec` for `format.codec`, or with its
+ *   row for a field of a DynamicGroup (`LoRA #2 strength`).
+ * - `widget`: which widget it draws a number with: `slider`, `gradientslider`,
+ *   `number`, `color`, or a name of the class's own.
+ * - `stops`: the colors along a `gradientslider`.
+ * - `on`, `off`: what a toggle shows in place of `true` and `false`.
+ * - `placeholder`: what a text box says while it is empty.
+ * - `row`: what each row of a DynamicGroup is called, such as `LoRA`.
+ * - `hidden`: the widget keeps its value and is never shown.
+ * - `advanced`: Nodes 2.0 shows the widget only when the node shows its
+ *   advanced inputs. The classic look shows it like any other.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const InputDisplay = Schema.Struct({
+  label: Schema.optional(Schema.String),
+  widget: Schema.optional(Schema.String),
+  stops: Schema.optional(Schema.Array(ColorStop)),
+  on: Schema.optional(Schema.String),
+  off: Schema.optional(Schema.String),
+  placeholder: Schema.optional(Schema.String),
+  row: Schema.optional(Schema.String),
+  hidden: Schema.optional(Schema.Boolean),
+  advanced: Schema.optional(Schema.Boolean)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type InputDisplay = typeof InputDisplay.Type
+
+/**
  * One input of a node class. `forceInput` means the editor shows it as a
  * socket, never a widget, although its type takes a value; an optional
  * input with `defaultInput` is shown the same way.
@@ -262,8 +337,9 @@ export type InputSpec = typeof InputSpec.Type
  * names one: a painted mask (`PAINTER`) for a `STRING`, or the `FLOAT` widget
  * for an input that takes `FLOAT,INT`. `spec` is then the widget's kind, and
  * `socketType` the type the input was declared with (`FLOAT,INT`), which is
- * what links to it. `socketless` means the editor draws the widget only, with
- * no socket to link it.
+ * what links to it. `socketless` means that the input has a widget, whatever
+ * its type, and is not meant to be linked; the editor gives it a socket all the
+ * same. `display` is how the editor shows the widget, when the class says so.
  *
  * @since 0.0.0
  * @category models
@@ -276,6 +352,7 @@ export const InputSlot = Schema.Struct({
   widgetType: Schema.optional(Schema.String),
   socketType: Schema.optional(Schema.String),
   socketless: Schema.optional(Schema.Boolean),
+  display: Schema.optional(InputDisplay),
   spec: InputSpec
 })
 
@@ -308,7 +385,9 @@ export type OutputSlot = typeof OutputSlot.Type
  * A node class. `inputs` are in the order the editor builds them: required,
  * then optional, each in ComfyUI's `input_order`. `hidden` names the inputs
  * ComfyUI fills itself, such as `prompt` and `extra_pnginfo`. `description`
- * is the class's own description, when the server gives one.
+ * is the class's own description, when the server gives one. `apiNode` marks
+ * one of ComfyUI's partner nodes, which runs a company's paid API in place of
+ * the server (`api_node`).
  *
  * @since 0.0.0
  * @category models
@@ -319,6 +398,7 @@ export const NodeSpec = Schema.Struct({
   description: Schema.optional(Schema.String),
   module: Schema.String,
   outputNode: Schema.Boolean,
+  apiNode: Schema.optional(Schema.Boolean),
   inputs: Schema.Array(InputSlot),
   hidden: Schema.Array(Schema.String),
   outputs: Schema.Array(OutputSlot)
@@ -354,6 +434,7 @@ const RawOptions = Schema.Struct({
   widgetType: NullAsMissing(Schema.String),
   socketless: NullAsMissing(Schema.Boolean),
   multiselect: NullAsMissing(Schema.Boolean),
+  remote: Schema.optional(Schema.Unknown),
   template: Schema.optional(Schema.Unknown)
 })
 
@@ -595,6 +676,10 @@ const specOf = (name: string, head: typeof RawHead.Type, options: RawOptions): I
   )
 }
 
+const decodeRemote = Schema.decodeUnknownOption(
+  Schema.Struct({ route: Schema.String, refresh_button: NullAsMissing(Schema.Boolean) })
+)
+
 // A MultiCombo is marked by `multiselect`, which ComfyUI checks a list by.
 const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
   InputSpec.cases.Combo.make({
@@ -602,7 +687,13 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
     default: Option.getOrUndefined(decodeChoice(raw.default)),
     upload: uploadOf(raw),
     control: hasControl(raw, false),
-    ...(raw.multiselect === true ? { multiselect: true } : {})
+    ...(raw.multiselect === true ? { multiselect: true } : {}),
+    ...Record.getSomes({
+      remote: Option.map(decodeRemote(raw.remote), ({ refresh_button, route }) => ({
+        route,
+        refreshButton: refresh_button === true
+      }))
+    })
   })
 
 /**
@@ -623,11 +714,52 @@ const comboOf = (options: ReadonlyArray<Choice>, raw: RawOptions): InputSpec =>
  * @since 0.0.0
  * @category decoding
  */
-export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot =>
-  Option.match(dynamicSpec(raw), {
-    onSome: ({ spec, tooltip }) => ({ name, required, forceInput: false, tooltip, spec }),
+export const inputSlot = (name: string, raw: unknown, required: boolean): InputSlot => {
+  const slot = Option.match(dynamicSpec(raw), {
+    onSome: ({ spec, tooltip }): InputSlot => ({ name, required, forceInput: false, tooltip, spec }),
     onNone: () => plainInputSlot(name, raw, required)
   })
+  return Option.match(displayOf(raw), { onNone: () => slot, onSome: (display) => ({ ...slot, display }) })
+}
+
+const decodeRawDisplay = Schema.decodeUnknownOption(
+  Schema.TupleWithRest(
+    Schema.Tuple([
+      Schema.Unknown,
+      Schema.Struct({
+        display_name: NullAsMissing(Schema.String),
+        display: NullAsMissing(Schema.String),
+        gradient_stops: NullAsMissing(Schema.Array(ColorStop)),
+        label_on: NullAsMissing(Schema.String),
+        label_off: NullAsMissing(Schema.String),
+        placeholder: NullAsMissing(Schema.String),
+        group_name: NullAsMissing(Schema.String),
+        hidden: NullAsMissing(Schema.Boolean),
+        advanced: NullAsMissing(Schema.Boolean)
+      })
+    ]),
+    [Schema.Unknown]
+  )
+)
+
+// How the class asks for the input's widget to be shown, none when it does
+// not say. Read apart from the rest of the options, so that an odd one here
+// does not make the input unreadable.
+const displayOf = (raw: unknown): Option.Option<InputDisplay> =>
+  Option.filter(
+    Option.map(decodeRawDisplay(raw), ([, options]): InputDisplay => ({
+      ...(options.display_name === undefined ? {} : { label: options.display_name }),
+      ...(options.display === undefined ? {} : { widget: options.display }),
+      ...(options.gradient_stops === undefined ? {} : { stops: options.gradient_stops }),
+      ...(options.label_on === undefined ? {} : { on: options.label_on }),
+      ...(options.label_off === undefined ? {} : { off: options.label_off }),
+      ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+      ...(options.group_name === undefined ? {} : { row: options.group_name }),
+      ...(options.hidden === true ? { hidden: true } : {}),
+      ...(options.advanced === true ? { advanced: true } : {})
+    })),
+    (display) => Array.isReadonlyArrayNonEmpty(Struct.keys(display))
+  )
 
 type Read = { readonly spec: InputSpec; readonly tooltip: string | undefined }
 
@@ -710,6 +842,28 @@ const fieldInputs = (
   ...Array.map(Record.toEntries(fields.optional), ([name, raw]) => inputSlot(`${prefix}.${name}`, raw, false))
 ]
 
+// The fields of one row of a group. The editor puts the row before each label,
+// and names a group after its input when the class does not
+// (`dynamicGroupWidget.ts`).
+const rowInputs = (
+  { display, name }: InputSlot,
+  row: number,
+  group: Extract<InputSpec, { readonly _tag: "DynamicGroup" }>
+): ReadonlyArray<InputSlot> => {
+  const prefix = `${name}.${row}`
+  return Array.map(fieldInputs(prefix, group), (field) => {
+    const own = field.display?.label ?? String.slice(field.name, prefix.length + 1)
+    return { ...field, display: { ...field.display, label: `${display?.row ?? name} #${row + 1} ${own}` } }
+  })
+}
+
+// The editor calls an input of an option or an Autogrow by its own name there,
+// whatever its class says (`dynamicWidgets.ts`, ComfyUI_frontend 1.61.13).
+const calledUnder = (prefix: string, slot: InputSlot): InputSlot => ({
+  ...slot,
+  display: { ...slot.display, label: String.slice(slot.name, prefix.length + 1) }
+})
+
 // How many rows the editor holds for a group given `count`: at least `min`,
 // and `min` when the count is not a number (`dynamicGroupWidget.ts`,
 // ComfyUI_frontend 1.59.6). It refuses to load more rows than it allocates:
@@ -773,19 +927,19 @@ export const optionInputs = (slot: InputSlot, value: unknown): ReadonlyArray<Inp
         Array.findFirst(options, (option) => option.key === value),
         {
           onNone: () => [],
-          onSome: (option) => fieldInputs(slot.name, option)
+          onSome: (option) => Array.map(fieldInputs(slot.name, option), (input) => calledUnder(slot.name, input))
         }
       ),
     DynamicGroup: (group) => {
       const rows = rowCount(group, value)
       // `Array.makeBy` makes at least one.
-      return rows > 0 ? Array.flatten(Array.makeBy(rows, (row) => fieldInputs(`${slot.name}.${row}`, group))) : []
+      return rows > 0 ? Array.flatten(Array.makeBy(rows, (row) => rowInputs(slot, row, group))) : []
     },
     // ComfyUI gives each copy the template's options, and makes a widget's a
     // socket (`force_input`), as the template it sends already says.
     Autogrow: ({ min, names, required, template }) =>
       Array.map(autogrowNames(names), (name, index) =>
-        inputSlot(`${slot.name}.${name}`, template, required && index < min)
+        calledUnder(slot.name, inputSlot(`${slot.name}.${name}`, template, required && index < min))
       ),
     Link: () => [],
     Int: () => [],
@@ -861,6 +1015,7 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     description: definition.description ?? undefined,
     module: definition.python_module ?? "nodes",
     outputNode: definition.output_node === true,
+    ...(definition.api_node === true ? { apiNode: true } : {}),
     inputs: Array.appendAll(
       Array.map(ordered(required, definition.input_order?.required), (name) => inputSlot(name, required[name], true)),
       Array.map(ordered(optional, definition.input_order?.optional), (name) => inputSlot(name, optional[name], false))
@@ -972,6 +1127,46 @@ export const valueSchema = (spec: InputSpec): Option.Option<Schema.Codec<unknown
     Dynamic: () => Option.none(),
     Opaque: () => Option.none()
   })
+
+/**
+ * The type that ComfyUI has for what a spec describes, a list of them for a
+ * link that takes several.
+ *
+ * **Example** (Naming a type)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeSpec } from "effect-comfy/workflow"
+ *
+ * NodeSpec.typeOf(NodeSpec.InputSpec.cases.Int.make({ default: 20, control: false })) // => "INT"
+ * NodeSpec.typeOf(NodeSpec.InputSpec.cases.Link.make({ types: ["IMAGE", "MASK"] })) // => "IMAGE,MASK"
+ * ```
+ *
+ * @since 0.0.5
+ * @category values
+ */
+export const typeOf = (spec: InputSpec): string =>
+  InputSpec.match(spec, {
+    Link: ({ types }) => Array.join(types, ","),
+    Int: () => "INT",
+    Float: () => "FLOAT",
+    String: () => "STRING",
+    Boolean: () => "BOOLEAN",
+    Combo: () => "COMBO",
+    DynamicCombo: () => "COMFY_DYNAMICCOMBO_V3",
+    DynamicGroup: () => "COMFY_DYNAMICGROUP_V3",
+    Autogrow: () => "COMFY_AUTOGROW_V3",
+    Dynamic: ({ type }) => type,
+    Opaque: ({ type }) => type
+  })
+
+/**
+ * The type of an input's socket: every type it takes, though its widget is of
+ * one (`FLOAT,INT` shown as `FLOAT`).
+ *
+ * @since 0.0.5
+ * @category values
+ */
+export const socketType = (slot: InputSlot): string => slot.socketType ?? typeOf(slot.spec)
 
 /**
  * Whether the input takes a value, so the editor saves it as a widget. A

@@ -25,6 +25,7 @@ time: each one introduces what the next ones take for granted.
 | [12-dry-run](./src/12-dry-run.ts)                                       | A dry run of your app with `DryRun`: the server's classes read once, each workflow checked as ComfyUI would, nothing queued.                                                          |
 | [13-compare-prompts](./src/13-compare-prompts.ts)                       | An eval: which of two system messages makes a prompt writer better, judged by a second model, with every result kept in SQLite. Uses `effect-comfy/eval`, which is not published yet. |
 | [14-workflow-as-a-function](./src/14-workflow-as-a-function.ts)         | A workflow as a function with typed inputs and images, and the same function as an MCP tool, its arguments checked by the same schema.                                                |
+| [15-draw-a-workflow](./src/15-draw-a-workflow.ts)                       | Draw a workflow as a picture to share, the way the editor shows it, with the images a run made on the nodes that saved them.                                                          |
 
 ## Running them
 
@@ -40,7 +41,8 @@ COMFYUI_URL=http://192.168.1.20:8188 bun run example examples/src/06-watch-the-q
 header shows its arguments.
 
 In your own project, each example needs `effect`, `effect-comfy` and `@effect/platform-node`; 13 also
-needs `@effect/ai-openai` and `@effect/sql-sqlite-node`.
+needs `@effect/ai-openai` and `@effect/sql-sqlite-node`, and 15 `@effect-diagram/render`,
+`@effect-diagram/scene`, `@effect-diagram/text` and `@resvg/resvg-wasm`.
 The code below the `Wiring` line is the only part that picks a platform; the rest runs anywhere
 Effect does.
 

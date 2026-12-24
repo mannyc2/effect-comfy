@@ -1,0 +1,1388 @@
+canvas
+ box -115.5,-145.5 4850x2493 #1b1b1b
+ box -115.5,-145.5 4850x2493 tile-0
+ box -115.5,-145.5 4850x2493 tile-1
+node-1
+ box 1,-29 270x292 r8 rgba(0,0,0,0.5) shadow
+ box 0,-30 270x292 r8 #353535
+ path 0,-30 270x30 1/25 ~242 #333333
+ box 0,0 270x1 rgba(0,0,0,0.2)
+ circle 15,-15 r5 #666666
+ text 30,-10 start "KSampler" Inter 400 14 #999999
+ circle 10,14 r4 #b39ddb
+ text 20,19 start "model" Inter 400 12 #aaaaaa
+ circle 10,34 r4 #ffa931
+ text 20,39 start "positive" Inter 400 12 #aaaaaa
+ circle 10,54 r4 #ffa931
+ text 20,59 start "negative" Inter 400 12 #aaaaaa
+ circle 10,74 r4 #ff9cf9
+ text 20,79 start "latent_image" Inter 400 12 #aaaaaa
+ circle 261,14 r4 #ff9cf9 line 1 #000000
+ text 251,19 end "LATENT" Inter 400 12 #aaaaaa
+ box 15,86 240x20 r10 #222222 line 1 #666666
+ path 21,91 10x10 1/7 ~245.7 #dddddd
+ path 239,91 10x10 1/7 ~681.7 #dddddd
+ text 35,100 start "seed" Inter 400 12 #999999
+ text 220,100 end "156680208700286" Inter 400 12 #dddddd
+ box 15,110 240x20 r10 #222222 line 1 #666666
+ path 21,115 10x10 1/7 ~293.7 #dddddd
+ path 239,115 10x10 1/7 ~729.7 #666666
+ text 35,124 start "control after gener" Inter 400 12 #999999
+ text 155.1,124 end "…" Inter 400 9 #999999
+ text 220,124 end "randomize" Inter 400 12 #dddddd
+ box 15,134 240x20 r10 #222222 line 1 #666666
+ path 21,139 10x10 1/7 ~341.7 #dddddd
+ path 239,139 10x10 1/7 ~777.7 #dddddd
+ text 35,148 start "steps" Inter 400 12 #999999
+ text 220,148 end "20" Inter 400 12 #dddddd
+ box 15,158 240x20 r10 #222222 line 1 #666666
+ path 21,163 10x10 1/7 ~389.7 #dddddd
+ path 239,163 10x10 1/7 ~825.7 #dddddd
+ text 35,172 start "cfg" Inter 400 12 #999999
+ text 220,172 end "8.0" Inter 400 12 #dddddd
+ box 15,182 240x20 r10 #222222 line 1 #666666
+ path 21,187 10x10 1/7 ~437.7 #666666
+ path 239,187 10x10 1/7 ~873.7 #dddddd
+ text 35,196 start "sampler_name" Inter 400 12 #999999
+ text 220,196 end "euler" Inter 400 12 #dddddd
+ box 15,206 240x20 r10 #222222 line 1 #666666
+ path 21,211 10x10 1/7 ~485.7 #666666
+ path 239,211 10x10 1/7 ~921.7 #dddddd
+ text 35,220 start "scheduler" Inter 400 12 #999999
+ text 220,220 end "simple" Inter 400 12 #dddddd
+ box 15,230 240x20 r10 #222222 line 1 #666666
+ path 21,235 10x10 1/7 ~533.7 #dddddd
+ path 239,235 10x10 1/7 ~969.7 #666666
+ text 35,244 start "denoise" Inter 400 12 #999999
+ text 220,244 end "1.00" Inter 400 12 #dddddd
+node-2
+ box 1,293 300x190 r8 rgba(0,0,0,0.5) shadow
+ box 0,292 300x190 r8 #353535
+ path 0,292 300x30 1/25 ~896.5 #333333
+ box 0,322 300x1 rgba(0,0,0,0.2)
+ circle 15,307 r5 #666666
+ text 30,312 start "CLIP Text Encode (Prompt)" Inter 400 14 #999999
+ circle 10,336 r4 #ffd500
+ text 20,341 start "clip" Inter 400 12 #aaaaaa
+ circle 291,336 r4 #ffa931 line 1 #000000
+ text 281,341 end "CONDITIONING" Inter 400 12 #aaaaaa
+ box 10,358 280x114 #222222
+ [cut to 10,358 280x114]
+ text 12,369 start "a glass bottle on a beach at night, a small |galaxy in it, stars||long exposure" DejaVu Sans Mono 400 10 / 11 #dddddd
+node-3
+ box 1,513 400x230 r8 rgba(0,0,0,0.5) shadow
+ box 0,512 400x230 r8 #353535
+ path 0,512 400x30 1/25 ~1422.6 #333333
+ box 0,542 400x1 rgba(0,0,0,0.2)
+ circle 15,527 r5 #666666
+ text 30,532 start "CLIP Text Encode (Prompt)" Inter 400 14 #999999
+ circle 10,556 r4 #ffd500
+ text 20,561 start "clip" Inter 400 12 #aaaaaa
+ circle 391,556 r4 #ffa931 line 1 #000000
+ text 381,561 end "CONDITIONING" Inter 400 12 #aaaaaa
+ box 10,578 380x154 #222222
+ [cut to 10,578 380x154, 50%]
+ text 12,589 start "text" DejaVu Sans Mono 400 10 #dddddd
+node-4
+ box 1,773 270x128 r8 rgba(0,0,0,0.5) shadow
+ box 0,772 270x128 r8 #353535
+ path 0,772 270x30 1/25 ~1797.9 #333333
+ box 0,802 270x1 rgba(0,0,0,0.2)
+ circle 15,787 r5 #666666
+ text 30,792 start "Load Checkpoint" Inter 400 14 #999999
+ circle 261,816 r4 #b39ddb line 1 #000000
+ text 251,821 end "MODEL" Inter 400 12 #aaaaaa
+ circle 261,836 r4 #ffd500 line 1 #000000
+ text 251,841 end "CLIP" Inter 400 12 #aaaaaa
+ circle 261,856 r4 #ff6e6e line 1 #000000
+ text 251,861 end "VAE" Inter 400 12 #aaaaaa
+ box 15,868 240x20 r10 #222222 line 1 #666666
+ path 21,873 10x10 1/7 ~1809.7 #666666
+ path 239,873 10x10 1/7 ~2245.7 #666666
+ text 35,882 start "ckpt_name" Inter 400 12 #999999
+node-5
+ box 1,931 270x88 r8 rgba(0,0,0,0.5) shadow
+ box 0,930 270x88 r8 #353535
+ path 0,930 270x30 1/25 ~2104.4 #333333
+ box 0,960 270x1 rgba(0,0,0,0.2)
+ circle 15,945 r5 #666666
+ text 30,950 start "Save Image" Inter 400 14 #999999
+ circle 10,974 r4 #64b5f6
+ text 20,979 start "images" Inter 400 12 #aaaaaa
+ circle 261,974 r4 #64b5f6 line 1 #000000
+ text 251,979 end "images" Inter 400 12 #aaaaaa
+ box 15,986 240x20 r10 #222222 line 1 #666666
+ text 30,1000 start "a/long/path/of/many/folders/to/a/pi" Inter 400 12 #dddddd
+ text 240,1000 end "…" Inter 400 9 #dddddd
+node-6
+ box 1,1049 270x160 r8 rgba(0,0,0,0.5) shadow
+ box 0,1048 270x160 r8 #353535
+ path 0,1048 270x30 1/25 ~2333.3 #333333
+ box 0,1078 270x1 rgba(0,0,0,0.2)
+ circle 15,1063 r5 #666666
+ text 30,1068 start "Empty Image" Inter 400 14 #999999
+ circle 261,1092 r4 #64b5f6 line 1 #000000
+ text 251,1097 end "IMAGE" Inter 400 12 #aaaaaa
+ box 15,1104 240x20 r10 #222222 line 1 #666666
+ path 21,1109 10x10 1/7 ~2281.7 #dddddd
+ path 239,1109 10x10 1/7 ~2717.7 #dddddd
+ text 35,1118 start "width" Inter 400 12 #999999
+ text 220,1118 end "512" Inter 400 12 #dddddd
+ box 15,1128 240x20 r10 #222222 line 1 #666666
+ path 21,1133 10x10 1/7 ~2329.7 #dddddd
+ path 239,1133 10x10 1/7 ~2765.7 #dddddd
+ text 35,1142 start "height" Inter 400 12 #999999
+ text 220,1142 end "512" Inter 400 12 #dddddd
+ box 15,1152 240x20 r10 #222222 line 1 #666666
+ path 21,1157 10x10 1/7 ~2377.7 #666666
+ path 239,1157 10x10 1/7 ~2813.7 #dddddd
+ text 35,1166 start "batch_size" Inter 400 12 #999999
+ text 220,1166 end "1" Inter 400 12 #dddddd
+ box 15,1176 240x20 r10 #222222 line 1 #666666
+ box 205,1179 40x14 r7 #ff8833
+ text 35,1190 start "color" Inter 400 12 #999999
+ text 197,1190 end "#ff8833" Inter 400 12 #dddddd
+node-7
+ box 1,1239 270x128 r8 rgba(0,0,0,0.5) shadow
+ box 0,1238 270x128 r8 #353535
+ path 0,1238 270x30 1/25 ~2701.9 #333333
+ box 0,1268 270x1 rgba(0,0,0,0.2)
+ circle 15,1253 r5 #666666
+ text 30,1258 start "Color Picker" Inter 400 14 #999999
+ circle 261,1282 r4 #777788 line 1 #000000
+ text 251,1287 end "rgb_int" Inter 400 12 #aaaaaa
+ circle 261,1302 r4 #777788 line 1 #000000
+ text 251,1307 end "hex" Inter 400 12 #aaaaaa
+ circle 261,1322 r4 #777788 line 1 #000000
+ text 251,1327 end "alpha" Inter 400 12 #aaaaaa
+ box 15,1334 240x20 r10 #222222 line 1 #666666
+ box 205,1337 40x14 r7 #ff883380
+ text 35,1348 start "color" Inter 400 12 #999999
+ text 197,1348 end "#ff883380" Inter 400 12 #dddddd
+node-8
+ box 451,-29 270x344 r8 rgba(0,0,0,0.5) shadow
+ box 450,-30 270x344 r8 #353535
+ path 450,-30 270x30 1/25 ~1142 #333333
+ box 450,0 270x1 rgba(0,0,0,0.2)
+ circle 465,-15 r5 #666666
+ text 480,-10 start "Load Image" Inter 400 14 #999999
+ circle 711,14 r4 #64b5f6 line 1 #000000
+ text 701,19 end "IMAGE" Inter 400 12 #aaaaaa
+ circle 711,34 r4 #81c784 line 1 #000000
+ text 701,39 end "MASK" Inter 400 12 #aaaaaa
+ box 465,46 240x20 r10 #222222 line 1 #666666
+ path 471,51 10x10 1/7 ~1065.7 #666666
+ path 689,51 10x10 1/7 ~1501.7 #666666
+ text 485,60 start "image" Inter 400 12 #999999
+ text 670,60 end "example.png" Inter 400 12 #dddddd
+ box 465,70 240x20 #222222 line 1 #666666
+ text 585,84 middle "choose file to upload" Inter 400 12 #dddddd
+node-9
+ box 451,345 279x180 r8 rgba(0,0,0,0.5) shadow
+ box 450,344 279x180 r8 #353535
+ path 450,344 279x30 1/25 ~1876.5 #333333
+ box 450,374 279x1 rgba(0,0,0,0.2)
+ circle 465,359 r5 #666666
+ text 480,364 start "Load Image (from Outputs)" Inter 400 14 #999999
+ circle 720,388 r4 #64b5f6 line 1 #000000
+ text 710,393 end "IMAGE" Inter 400 12 #aaaaaa
+ circle 720,408 r4 #81c784 line 1 #000000
+ text 710,413 end "MASK" Inter 400 12 #aaaaaa
+ box 465,420 249x20 r10 #222222 line 1 #666666
+ path 471,425 10x10 1/7 ~1813.7 #666666
+ path 698,425 10x10 1/7 ~2267.7 #666666
+ text 485,434 start "image" Inter 400 12 #999999
+ text 679,434 end "Loading..." Inter 400 12 #dddddd
+ box 465,444 249x20 r10 #222222 line 1 #666666
+ circle 699,454 r7.2 #333333
+ text 480,458 start "Auto-refresh after generation" Inter 400 12 #999999
+ text 689,458 end "false" Inter 400 12 #999999
+ box 465,468 249x20 #222222 line 1 #666666
+ text 589.5,482 middle "refresh" Inter 400 12 #dddddd
+ box 465,492 249x20 #222222 line 1 #666666
+ text 589.5,506 middle "choose file to upload" Inter 400 12 #dddddd
+node-10
+ box 451,555 270x166 r8 rgba(0,0,0,0.5) shadow
+ box 450,554 270x166 r8 #353535
+ path 450,554 270x30 1/25 ~2275 #333333
+ box 450,584 270x1 rgba(0,0,0,0.2)
+ circle 465,569 r5 #666666
+ text 480,574 start "Load Audio" Inter 400 14 #999999
+ circle 711,598 r4 #777788 line 1 #000000
+ text 701,603 end "AUDIO" Inter 400 12 #aaaaaa
+ box 465,610 240x20 r10 #222222 line 1 #666666
+ path 471,615 10x10 1/7 ~2193.7 #666666
+ path 689,615 10x10 1/7 ~2629.7 #666666
+ text 485,624 start "audio" Inter 400 12 #999999
+ box 465,696 240x20 #222222 line 1 #666666
+ text 585,710 middle "choose file to upload" Inter 400 12 #dddddd
+node-11
+ box 451,751 270x112 r8 rgba(0,0,0,0.5) shadow
+ box 450,750 270x112 r8 #353535
+ path 450,750 270x30 1/25 ~2655.2 #333333
+ box 450,780 270x1 rgba(0,0,0,0.2)
+ circle 465,765 r5 #666666
+ text 480,770 start "Load Video" Inter 400 14 #999999
+ circle 711,794 r4 #777788 line 1 #000000
+ text 701,799 end "VIDEO" Inter 400 12 #aaaaaa
+ box 465,806 240x20 r10 #222222 line 1 #666666
+ path 471,811 10x10 1/7 ~2585.7 #666666
+ path 689,811 10x10 1/7 ~3021.7 #666666
+ text 485,820 start "file" Inter 400 12 #999999
+ box 465,830 240x20 #222222 line 1 #666666
+ text 585,844 middle "choose file to upload" Inter 400 12 #dddddd
+node-12
+ box 451,893 270x118 r8 rgba(0,0,0,0.5) shadow
+ box 450,892 270x118 r8 #353535
+ path 450,892 270x30 1/25 ~2930.7 #333333
+ box 450,922 270x1 rgba(0,0,0,0.2)
+ circle 465,907 r5 #666666
+ text 480,912 start "Preview Audio" Inter 400 14 #999999
+ circle 460,936 r4 #777788
+ text 470,941 start "audio" Inter 400 12 #aaaaaa
+ circle 711,936 r4 #777788 line 1 #000000
+ text 701,941 end "audio" Inter 400 12 #aaaaaa
+node-13
+ box 451,1041 270x142 r8 rgba(0,0,0,0.5) shadow
+ box 450,1040 270x142 r8 #353535
+ path 450,1040 270x30 1/25 ~3217.8 #333333
+ box 450,1070 270x1 rgba(0,0,0,0.2)
+ circle 465,1055 r5 #666666
+ text 480,1060 start "Record Audio" Inter 400 14 #999999
+ circle 711,1084 r4 #777788 line 1 #000000
+ text 701,1089 end "AUDIO" Inter 400 12 #aaaaaa
+ box 460,1106 250x42 r21 #3a3a3a
+ [87%]
+ text 508,1131 start "0:00 / 0:00" Inter 400 14 #ffffff
+ [30%]
+ path 482.5,1121 9.2x12 1/7 ~3230.2 #ffffff
+ path 644.5,1120.5 7.5x13 1/16 ~3400.1 #ffffff
+ path 653.7,1123.7 2.1x6.6 1/13 ~3383.7 #ffffff
+ path 653.7,1120.5 5x12.9 1/7 ~3570 none line 1.7 #ffffff
+ []
+ box 599,1125 21x4 r2 #ffffff 20%
+ circle 684,1122 r1.7 #ffffff
+ circle 684,1127 r1.7 #ffffff
+ circle 684,1132 r1.7 #ffffff
+ box 465,1158 240x20 #222222 line 1 #666666
+ text 585,1172 middle "Start Recording" Inter 400 12 #dddddd
+node-14
+ box 451,1213 270x214 r8 rgba(0,0,0,0.5) shadow
+ box 450,1212 270x214 r8 #353535
+ path 450,1212 270x30 1/25 ~3551.5 #333333
+ box 450,1242 270x1 rgba(0,0,0,0.2)
+ circle 465,1227 r5 #666666
+ text 480,1232 start "Webcam Capture" Inter 400 14 #999999
+ circle 711,1256 r4 #64b5f6 line 1 #000000
+ text 701,1261 end "IMAGE" Inter 400 12 #aaaaaa
+ box 460,1278 250x42 rgba(0,0,0,0.25)
+ box 465,1330 240x20 r10 #222222 line 1 #666666
+ path 471,1335 10x10 1/7 ~3633.7 #666666
+ path 689,1335 10x10 1/7 ~4069.7 #dddddd
+ text 485,1344 start "width" Inter 400 12 #999999
+ text 670,1344 end "0" Inter 400 12 #dddddd
+ box 465,1354 240x20 r10 #222222 line 1 #666666
+ path 471,1359 10x10 1/7 ~3681.7 #666666
+ path 689,1359 10x10 1/7 ~4117.7 #dddddd
+ text 485,1368 start "height" Inter 400 12 #999999
+ text 670,1368 end "0" Inter 400 12 #dddddd
+ box 465,1378 240x20 r10 #222222 line 1 #666666
+ circle 690,1388 r7.2 #8899aa
+ text 480,1392 start "capture_on_queue" Inter 400 12 #999999
+ text 680,1392 end "true" Inter 400 12 #dddddd
+ box 465,1402 240x20 #222222 line 1 #666666
+ text 585,1416 middle "capture" Inter 400 12 #dddddd
+node-15
+ box 780,-29 210x152 r8 rgba(0,0,0,0.5) shadow
+ box 779,-30 210x152 r8 #353535
+ path 779,-30 210x30 1/25 ~1740.4 #333333
+ box 779,0 210x1 rgba(0,0,0,0.2)
+ circle 794,-15 r5 #666666
+ text 809,-10 start "Preview as Text" Inter 400 14 #999999
+ circle 789,14 r4 #777788
+ text 799,19 start "source" Inter 400 12 #aaaaaa
+ circle 980,14 r4 #777788 line 1 #000000
+ text 970,19 end "STRING" Inter 400 12 #aaaaaa
+ box 789,36 190x52 r6 #313235 50%
+ box 794,98 180x20 r10 #222222 line 1 #666666
+ circle 959,108 r7.2 #333333
+ text 809,112 start "preview_mode" Inter 400 12 #999999
+ text 949,112 end "Plain text" Inter 400 12 #999999
+node-16
+ box 780,153 270x270 r8 rgba(0,0,0,0.5) shadow
+ box 779,152 270x270 r8 #353535
+ path 779,152 270x30 1/25 ~2153.1 #333333
+ box 779,182 270x1 rgba(0,0,0,0.2)
+ circle 794,167 r5 #666666
+ text 809,172 start "Save Text" Inter 400 14 #999999
+ circle 789,196 r4 #777788
+ text 799,201 start "text" Inter 400 12 #aaaaaa
+ circle 1040,196 r4 #777788 line 1 #000000
+ text 1030,201 end "text" Inter 400 12 #aaaaaa
+ box 794,208 240x20 r10 #222222 line 1 #666666
+ text 809,222 start "filename_prefix" Inter 400 12 #999999
+ text 1019,222 end "ComfyUI" Inter 400 12 #dddddd
+ box 794,232 240x20 r10 #222222 line 1 #666666
+ path 800,237 10x10 1/7 ~2095.7 #666666
+ path 1018,237 10x10 1/7 ~2531.7 #dddddd
+ text 814,246 start "format" Inter 400 12 #999999
+ text 999,246 end "txt" Inter 400 12 #dddddd
+ box 789,266 250x122 r6 #313235 50%
+ box 794,398 240x20 r10 #222222 line 1 #666666
+ circle 1019,408 r7.2 #333333
+ text 809,412 start "preview_mode" Inter 400 12 #999999
+ text 1009,412 end "Plain text" Inter 400 12 #999999
+node-17
+ box 780,453 300x630 r8 rgba(0,0,0,0.5) shadow
+ box 779,452 300x630 r8 #353535
+ path 779,452 300x30 1/25 ~2764.9 #333333
+ box 779,482 300x1 rgba(0,0,0,0.2)
+ circle 794,467 r5 #666666
+ text 809,472 start "Load 3D & Animation" Inter 400 14 #999999
+ circle 1070,496 r4 #64b5f6 line 1 #000000
+ text 1060,501 end "image" Inter 400 12 #aaaaaa
+ circle 1070,516 r4 #81c784 line 1 #000000
+ text 1060,521 end "mask" Inter 400 12 #aaaaaa
+ circle 1070,536 r4 #777788 line 1 #000000
+ text 1060,541 end "mesh_path" Inter 400 12 #aaaaaa
+ circle 1070,556 r4 #64b5f6 line 1 #000000
+ text 1060,561 end "normal" Inter 400 12 #aaaaaa
+ circle 1070,576 r4 #777788 line 1 #000000
+ text 1060,581 end "camera_info" Inter 400 12 #aaaaaa
+ circle 1070,596 r4 #777788 line 1 #000000
+ text 1060,601 end "recording_video" Inter 400 12 #aaaaaa
+ circle 1070,616 r4 #777788 line 1 #000000
+ text 1060,621 end "model_3d" Inter 400 12 #aaaaaa
+ circle 1070,636 r4 #777788 line 1 #000000
+ text 1060,641 end "model_3d_info" Inter 400 12 #aaaaaa
+ box 794,648 270x20 r10 #222222 line 1 #666666
+ path 800,653 10x10 1/7 ~2927.7 #666666
+ path 1048,653 10x10 1/7 ~3423.7 #666666
+ text 814,662 start "model_file" Inter 400 12 #999999
+ text 1029,662 end "none" Inter 400 12 #dddddd
+ box 794,672 270x20 #222222 line 1 #666666
+ text 929,686 middle "upload 3d model" Inter 400 12 #dddddd
+ box 794,696 270x20 #222222 line 1 #666666
+ text 929,710 middle "upload extra resources" Inter 400 12 #dddddd
+ box 794,720 270x20 #222222 line 1 #666666
+ text 929,734 middle "clear" Inter 400 12 #dddddd
+ box 789,754 280x270 #171718
+ [cut to 789,794 280x190]
+ box 789,794 280x200 #282828
+ path 670,804.3 517.9x538.2 40/160 ~3722.9 line 0.9 #888888
+ path 734.8,837.9 388.4x168.2 2/8 ~3350.3 line 0.9 #444444
+ box 789,794 40x200 #000000 50%
+ box 1029,794 40x200 #000000 50%
+ circle 853,956 r7 #000000 20%
+ circle 875.5,917 r7 #000000 20%
+ circle 830.5,917 r7 #000000 20%
+ path 853,904 0x26 1/4 ~3196.7 line 2 #88ff44
+ circle 853,904 r7 #88ff44
+ path 830.5,930 22.5x13 1/4 ~3195.7 line 2 #4488ff
+ circle 830.5,943 r7 #4488ff
+ path 853,930 22.5x13 1/4 ~3259.4 line 2 #ff4466
+ circle 875.5,943 r7 #ff4466
+ []
+ path 808.6,767.5 12.8x13 3/27 ~3105.1 none line 1.3 #ffffff
+ path 833,772 8x4 1/7 ~3222.2 none line 1.3 #ffffff
+ box 863,764 1x20 #494a50
+ box 872,762 32x24 r6 #3c3d42
+ path 882,768 12x12 5/41 ~3273.6 none line 1.3 #ffffff
+ path 917.4,767.4 13.2x13.2 1/25 ~3353.6 none line 1.3 #ffffff
+ circle 920.6,774.3 r0.9 #ffffff
+ circle 921.5,771.2 r0.9 #ffffff
+ circle 924.6,770.2 r0.9 #ffffff
+ circle 927.4,772.1 r0.9 #ffffff
+ path 954,768 12x12 2/35 ~3469.9 none line 1.3 #ffffff
+ circle 958,772 r1.3 none line 1.3 #ffffff
+ path 808.4,999.8 13.2x8.4 2/35 ~3637.7 none line 1.3 #ffffff
+ path 1039,998 12x12 3/27 ~4009 none line 1.3 #ffffff
+ path 1003,998 12x12 4/40 ~3950.6 none line 1.3 #ffffff
+ path 966.3,997.3 13.5x13.5 8/44 ~3887.4 none line 1.5 #ffffff
+ box 794,1034 270x20 r10 #222222 line 1 #666666
+ path 800,1039 10x10 1/7 ~3699.7 #dddddd
+ path 1048,1039 10x10 1/7 ~4195.7 #dddddd
+ text 814,1048 start "width" Inter 400 12 #999999
+ text 1029,1048 end "1024" Inter 400 12 #dddddd
+ box 794,1058 270x20 r10 #222222 line 1 #666666
+ path 800,1063 10x10 1/7 ~3747.7 #dddddd
+ path 1048,1063 10x10 1/7 ~4243.7 #dddddd
+ text 814,1072 start "height" Inter 400 12 #999999
+ text 1029,1072 end "1024" Inter 400 12 #dddddd
+node-18
+ box 780,1113 400x580 r8 rgba(0,0,0,0.5) shadow
+ box 779,1112 400x580 r8 #353535
+ path 779,1112 400x30 1/25 ~4144.6 #333333
+ box 779,1142 400x1 rgba(0,0,0,0.2)
+ circle 794,1127 r5 #666666
+ text 809,1132 start "Preview 3D & Animation (DEPRECATED)" Inter 400 14 #999999
+ circle 789,1156 r2.8 none line 2.5 #777788
+ text 799,1161 start "camera_info" Inter 400 12 #aaaaaa
+ circle 789,1176 r2.8 none line 2.5 #64b5f6
+ text 799,1181 start "bg_image" Inter 400 12 #aaaaaa
+ box 794,1188 370x20 r10 #222222 line 1 #666666
+ text 809,1202 start "model_file" Inter 400 12 #999999
+ box 789,1222 380x460 #171718
+ [cut to 789,1262 380x380]
+ box 789,1262 380x380 #282828
+ path 487,1281.6 984x1022.7 40/160 ~5015.3 line 0.9 #888888
+ path 610,1345.5 738x319.6 2/8 ~4478.4 line 0.9 #444444
+ circle 853,1604 r7 #000000 20%
+ circle 875.5,1565 r7 #000000 20%
+ circle 830.5,1565 r7 #000000 20%
+ path 853,1552 0x26 1/4 ~4249.7 line 2 #88ff44
+ circle 853,1552 r7 #88ff44
+ path 830.5,1578 22.5x13 1/4 ~4248.7 line 2 #4488ff
+ circle 830.5,1591 r7 #4488ff
+ path 853,1578 22.5x13 1/4 ~4312.4 line 2 #ff4466
+ circle 875.5,1591 r7 #ff4466
+ []
+ path 808.6,1235.5 12.8x13 3/27 ~4015.1 none line 1.3 #ffffff
+ path 833,1240 8x4 1/7 ~4158.2 none line 1.3 #ffffff
+ box 863,1232 1x20 #494a50
+ box 872,1230 32x24 r6 #3c3d42
+ path 882,1236 12x12 5/41 ~4192.4 none line 1.3 #ffffff
+ path 917.4,1235.4 13.2x13.2 1/25 ~4261.6 none line 1.3 #ffffff
+ circle 920.6,1242.3 r0.9 #ffffff
+ circle 921.5,1239.2 r0.9 #ffffff
+ circle 924.6,1238.2 r0.9 #ffffff
+ circle 927.4,1240.1 r0.9 #ffffff
+ path 954,1236 12x12 2/35 ~4405.9 none line 1.3 #ffffff
+ circle 958,1240 r1.3 none line 1.3 #ffffff
+ path 1139,1656 12x12 3/27 ~5484.7 none line 1.3 #ffffff
+ path 1103,1656 12x12 4/40 ~5431.2 none line 1.3 #ffffff
+ path 1066.3,1655.3 13.5x13.5 8/44 ~5383.9 none line 1.5 #ffffff
+node-19
+ box 780,1723 360x510 r8 rgba(0,0,0,0.5) shadow
+ box 779,1722 360x510 r8 #353535
+ path 779,1722 360x30 1/25 ~5288.3 #333333
+ box 779,1752 360x1 rgba(0,0,0,0.2)
+ circle 794,1737 r5 #666666
+ text 809,1742 start "Create Camera Info" Inter 400 14 #999999
+ circle 789,1766 r2.8 none line 2.5 #777788
+ text 799,1771 start "mesh" Inter 400 12 #aaaaaa
+ circle 1130,1766 r4 #777788 line 1 #000000
+ text 1120,1771 end "camera_info" Inter 400 12 #aaaaaa
+ box 794,1778 330x20 r10 #222222 line 1 #666666
+ path 800,1783 10x10 1/7 ~5187.7 #666666
+ path 1108,1783 10x10 1/7 ~5803.7 #dddddd
+ text 814,1792 start "mode" Inter 400 12 #999999
+ text 1089,1792 end "orbit" Inter 400 12 #dddddd
+ box 794,1802 330x20 r10 #222222 line 1 #666666
+ path 800,1807 10x10 1/7 ~5235.7 #dddddd
+ path 1108,1807 10x10 1/7 ~5851.7 #dddddd
+ text 814,1816 start "yaw" Inter 400 12 #999999
+ text 1089,1816 end "35" Inter 400 12 #dddddd
+ box 794,1826 330x20 r10 #222222 line 1 #666666
+ path 800,1831 10x10 1/7 ~5283.7 #dddddd
+ path 1108,1831 10x10 1/7 ~5899.7 #dddddd
+ text 814,1840 start "pitch" Inter 400 12 #999999
+ text 1089,1840 end "30" Inter 400 12 #dddddd
+ box 794,1850 330x20 r10 #222222 line 1 #666666
+ path 800,1855 10x10 1/7 ~5331.7 #dddddd
+ path 1108,1855 10x10 1/7 ~5947.7 #dddddd
+ text 814,1864 start "distance" Inter 400 12 #999999
+ text 1089,1864 end "4.00" Inter 400 12 #dddddd
+ box 794,1874 330x20 r10 #222222 line 1 #666666
+ path 800,1879 10x10 1/7 ~5379.7 #dddddd
+ path 1108,1879 10x10 1/7 ~5995.7 #dddddd
+ text 814,1888 start "target_x" Inter 400 12 #999999
+ text 1089,1888 end "0.00" Inter 400 12 #dddddd
+ box 794,1898 330x20 r10 #222222 line 1 #666666
+ path 800,1903 10x10 1/7 ~5427.7 #dddddd
+ path 1108,1903 10x10 1/7 ~6043.7 #dddddd
+ text 814,1912 start "target_y" Inter 400 12 #999999
+ text 1089,1912 end "0.00" Inter 400 12 #dddddd
+ box 794,1922 330x20 r10 #222222 line 1 #666666
+ path 800,1927 10x10 1/7 ~5475.7 #dddddd
+ path 1108,1927 10x10 1/7 ~6091.7 #dddddd
+ text 814,1936 start "target_z" Inter 400 12 #999999
+ text 1089,1936 end "0.00" Inter 400 12 #dddddd
+ box 794,1946 330x20 r10 #222222 line 1 #666666
+ path 800,1951 10x10 1/7 ~5523.7 #dddddd
+ path 1108,1951 10x10 1/7 ~6139.7 #dddddd
+ text 814,1960 start "roll" Inter 400 12 #999999
+ text 1089,1960 end "0" Inter 400 12 #dddddd
+ box 794,1970 330x20 r10 #222222 line 1 #666666
+ path 800,1975 10x10 1/7 ~5571.7 #dddddd
+ path 1108,1975 10x10 1/7 ~6187.7 #dddddd
+ text 814,1984 start "fov" Inter 400 12 #999999
+ text 1089,1984 end "35" Inter 400 12 #dddddd
+ box 794,1994 330x20 r10 #222222 line 1 #666666
+ path 800,1999 10x10 1/7 ~5619.7 #dddddd
+ path 1108,1999 10x10 1/7 ~6235.7 #dddddd
+ text 814,2008 start "zoom" Inter 400 12 #999999
+ text 1089,2008 end "1.00" Inter 400 12 #dddddd
+ box 794,2018 330x20 r10 #222222 line 1 #666666
+ path 800,2023 10x10 1/7 ~5667.7 #666666
+ path 1108,2023 10x10 1/7 ~6283.7 #dddddd
+ text 814,2032 start "camera_type" Inter 400 12 #999999
+ text 1089,2032 end "perspective" Inter 400 12 #dddddd
+ box 789,2052 340x40 #171718
+ [cut to 789,2092 340x130]
+ box 789,2092 340x130 #282828
+ path 790.7,2098.7 336.6x349.9 40/160 ~6265 line 0.9 #888888
+ path 832.8,2120.6 252.5x109.3 2/8 ~5776.2 line 0.9 #444444
+node-20
+ box 1230,-29 400x292 r8 rgba(0,0,0,0.5) shadow
+ box 1229,-30 400x292 r8 #353535
+ path 1229,-30 400x30 1/25 ~2829.1 #333333
+ box 1229,0 400x1 rgba(0,0,0,0.2)
+ circle 1244,-15 r5 #666666
+ text 1259,-10 start "Build JSON Prompt (Ideogram)" Inter 400 14 #999999
+ circle 1239,14 r4 #777788
+ text 1249,19 start "element" Inter 400 12 #aaaaaa
+ circle 1620,14 r4 #777788 line 1 #000000
+ text 1610,19 end "prompt" Inter 400 12 #aaaaaa
+ box 1239,36 380x38 #222222
+ [cut to 1239,36 380x38, 50%]
+ text 1241,47 start "high_level_description" DejaVu Sans Mono 400 10 #dddddd
+ []
+ box 1239,94 380x38 #222222
+ [cut to 1239,94 380x38, 50%]
+ text 1241,105 start "background" DejaVu Sans Mono 400 10 #dddddd
+ []
+ box 1244,142 370x20 r10 #222222 line 1 #666666
+ path 1250,147 10x10 1/7 ~2815.7 #666666
+ path 1598,147 10x10 1/7 ~3511.7 #dddddd
+ text 1264,156 start "style" Inter 400 12 #999999
+ text 1579,156 end "none" Inter 400 12 #dddddd
+ box 1244,166 370x20 r10 #222222 line 1 #666666
+ text 1259,180 start "aesthetics" Inter 400 12 #999999
+ box 1244,190 370x20 r10 #222222 line 1 #666666
+ text 1259,204 start "lighting" Inter 400 12 #999999
+ box 1244,214 370x20 r10 #222222 line 1 #666666
+ text 1259,228 start "medium" Inter 400 12 #999999
+ box 1244,238 370x20 #222222 line 1 #666666
+ text 1429,252 middle "Colors: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-21
+ box 1230,293 270x180 r8 rgba(0,0,0,0.5) shadow
+ box 1229,292 270x180 r8 #353535
+ path 1229,292 270x30 1/25 ~3324.7 #333333
+ box 1229,322 270x1 rgba(0,0,0,0.2)
+ circle 1244,307 r5 #666666
+ text 1259,312 start "Resolution Selector" Inter 400 14 #999999
+ circle 1490,336 r4 #777788 line 1 #000000
+ text 1480,341 end "width" Inter 400 12 #aaaaaa
+ circle 1490,356 r4 #777788 line 1 #000000
+ text 1480,361 end "height" Inter 400 12 #aaaaaa
+ box 1244,368 240x20 r10 #222222 line 1 #666666
+ path 1250,373 10x10 1/7 ~3267.7 #666666
+ path 1468,373 10x10 1/7 ~3703.7 #dddddd
+ text 1264,382 start "aspect_ratio" Inter 400 12 #999999
+ text 1449,382 end "1:1 (Square)" Inter 400 12 #dddddd
+ box 1244,392 240x20 r10 #222222 line 1 #666666
+ path 1250,397 10x10 1/7 ~3315.7 #dddddd
+ path 1468,397 10x10 1/7 ~3751.7 #dddddd
+ text 1264,406 start "megapixels" Inter 400 12 #999999
+ text 1449,406 end "1.00" Inter 400 12 #dddddd
+ box 1244,416 240x20 r10 #222222 line 1 #666666
+ path 1250,421 10x10 1/7 ~3363.7 #666666
+ path 1468,421 10x10 1/7 ~3799.7 #dddddd
+ text 1264,430 start "multiple" Inter 400 12 #999999
+ text 1449,430 end "8" Inter 400 12 #dddddd
+node-22
+ box 1230,503 299x136 r8 rgba(0,0,0,0.5) shadow
+ box 1229,502 299x136 r8 #653
+ path 1229,502 299x30 1/25 ~3760.9 #432
+ box 1229,532 299x1 rgba(0,0,0,0.2)
+ circle 1244,517 r5 #666666
+ text 1259,522 start "Magnific Image Skin Enhancer" Inter 400 14 #999999
+ circle 1239,546 r4 #64b5f6
+ text 1249,551 start "image" Inter 400 12 #aaaaaa
+ circle 1519,546 r4 #64b5f6 line 1 #000000
+ text 1509,551 end "IMAGE" Inter 400 12 #aaaaaa
+ box 1244,558 269x20 #222222
+ box 1244,558 0x20 #667788
+ box 1244,558 269x20 none line 1 #666666
+ text 1378.5,572 middle "sharpen  0" Inter 400 12 #dddddd
+ box 1244,582 269x20 #222222
+ box 1244,582 5.4x20 #667788
+ box 1244,582 269x20 none line 1 #666666
+ text 1378.5,596 middle "smart_grain  2" Inter 400 12 #dddddd
+ box 1244,606 269x20 r10 #222222 line 1 #666666
+ path 1250,611 10x10 1/7 ~3743.7 #666666
+ path 1497,611 10x10 1/7 ~4237.7 #dddddd
+ text 1264,620 start "mode" Inter 400 12 #999999
+ text 1478,620 end "creative" Inter 400 12 #dddddd
+node-23
+ box 1230,669 270x88 r8 rgba(0,0,0,0.5) shadow
+ box 1229,668 270x88 r8 #353535
+ path 1229,668 270x30 1/25 ~4054.1 #333333
+ box 1229,698 270x1 rgba(0,0,0,0.2)
+ circle 1244,683 r5 #666666
+ text 1259,688 start "Load LoRA (Model)" Inter 400 14 #999999
+ circle 1239,712 r4 #b39ddb
+ text 1249,717 start "model" Inter 400 12 #aaaaaa
+ circle 1490,712 r4 #b39ddb line 1 #000000
+ text 1480,717 end "MODEL" Inter 400 12 #aaaaaa
+ box 1244,724 240x20 #222222 line 1 #666666
+ text 1364,738 middle "LoRA: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-24
+ box 1230,787 270x132 r8 rgba(0,0,0,0.5) shadow
+ box 1229,786 270x132 r8 #353535
+ path 1229,786 270x30 1/25 ~4283 #333333
+ box 1229,816 270x1 rgba(0,0,0,0.2)
+ circle 1244,801 r5 #666666
+ text 1259,806 start "Custom Combo" Inter 400 14 #999999
+ circle 1490,830 r4 #777788 line 1 #000000
+ text 1480,835 end "STRING" Inter 400 12 #aaaaaa
+ circle 1490,850 r4 #777788 line 1 #000000
+ text 1480,855 end "INDEX" Inter 400 12 #aaaaaa
+ box 1244,862 240x20 r10 #222222 line 1 #666666
+ path 1250,867 10x10 1/7 ~4255.7 #666666
+ path 1468,867 10x10 1/7 ~4691.7 #666666
+ text 1264,876 start "choice" Inter 400 12 #999999
+ box 1244,886 240x20 r10 #222222 line 1 #666666
+ text 1259,900 start "option1" Inter 400 12 #999999
+node-25
+ box 1230,949 270x148 r8 rgba(0,0,0,0.5) shadow
+ box 1229,948 270x148 r8 #353535
+ path 1229,948 270x30 1/25 ~4597.3 #333333
+ box 1229,978 270x1 rgba(0,0,0,0.2)
+ circle 1244,963 r5 #666666
+ text 1259,968 start "Branch" Inter 400 14 #999999
+ circle 1239,992 r4 #777788
+ text 1249,997 start "autogrow" Inter 400 12 #aaaaaa
+ circle 1239,1012 r2.8 none line 2.5 #777788
+ text 1249,1017 start "branch0" Inter 400 12 #aaaaaa
+ circle 1239,1032 r2.8 none line 2.5 #777788
+ text 1249,1037 start "branch1" Inter 400 12 #aaaaaa
+ circle 1490,992 r4 #777788 line 1 #000000
+ text 1480,997 end "output" Inter 400 12 #aaaaaa
+ box 1244,1044 240x20 r10 #222222 line 1 #666666
+ path 1250,1049 10x10 1/7 ~4619.7 #dddddd
+ path 1468,1049 10x10 1/7 ~5055.7 #dddddd
+ text 1264,1058 start "branch" Inter 400 12 #999999
+node-26
+ box 1680,-29 270x112 r8 rgba(0,0,0,0.5) shadow
+ box 1679,-30 270x112 r8 #353535
+ path 1679,-30 270x30 1/25 ~3600 #333333
+ box 1679,0 270x1 rgba(0,0,0,0.2)
+ circle 1694,-15 r5 #666666
+ text 1709,-10 start "Int" Inter 400 14 #999999
+ circle 1940,14 r4 #777788 line 1 #000000
+ text 1930,19 end "INT" Inter 400 12 #aaaaaa
+ box 1694,26 240x20 r10 #222222 line 1 #666666
+ path 1700,31 10x10 1/7 ~3483.7 #dddddd
+ path 1918,31 10x10 1/7 ~3919.7 #dddddd
+ text 1714,40 start "value" Inter 400 12 #999999
+ text 1899,40 end "7" Inter 400 12 #dddddd
+ box 1694,50 240x20 r10 #222222 line 1 #666666
+ path 1700,55 10x10 1/7 ~3531.7 #666666
+ path 1918,55 10x10 1/7 ~3967.7 #dddddd
+ text 1714,64 start "control after generate" Inter 400 12 #999999
+ text 1899,64 end "fixed" Inter 400 12 #dddddd
+node-27
+ box 1680,113 270x88 r8 rgba(0,0,0,0.5) shadow
+ box 1679,112 270x88 r8 #353535
+ path 1679,112 270x30 1/25 ~3875.5 #333333
+ box 1679,142 270x1 rgba(0,0,0,0.2)
+ circle 1694,127 r5 #666666
+ text 1709,132 start "Float" Inter 400 14 #999999
+ circle 1940,156 r4 #777788 line 1 #000000
+ text 1930,161 end "FLOAT" Inter 400 12 #aaaaaa
+ box 1694,168 240x20 r10 #222222 line 1 #666666
+ path 1700,173 10x10 1/7 ~3767.7 #dddddd
+ path 1918,173 10x10 1/7 ~4203.7 #dddddd
+ text 1714,182 start "value" Inter 400 12 #999999
+ text 1899,182 end "0.3" Inter 400 12 #dddddd
+node-28
+ box 1680,231 270x88 r8 rgba(0,0,0,0.5) shadow
+ box 1679,230 270x88 r8 #353535
+ path 1679,230 270x30 1/25 ~4104.4 #333333
+ box 1679,260 270x1 rgba(0,0,0,0.2)
+ circle 1694,245 r5 #666666
+ text 1709,250 start "Boolean" Inter 400 14 #999999
+ circle 1940,274 r4 #777788 line 1 #000000
+ text 1930,279 end "BOOLEAN" Inter 400 12 #aaaaaa
+ box 1694,286 240x20 r10 #222222 line 1 #666666
+ circle 1919,296 r7.2 #8899aa
+ text 1709,300 start "value" Inter 400 12 #999999
+ text 1909,300 end "true" Inter 400 12 #dddddd
+node-29
+ box 1680,349 270x88 r8 rgba(0,0,0,0.5) shadow
+ box 1679,348 270x88 r8 #353535
+ path 1679,348 270x30 1/25 ~4333.3 #333333
+ box 1679,378 270x1 rgba(0,0,0,0.2)
+ circle 1694,363 r5 #666666
+ text 1709,368 start "Text" Inter 400 14 #999999
+ circle 1940,392 r4 #777788 line 1 #000000
+ text 1930,397 end "STRING" Inter 400 12 #aaaaaa
+ box 1694,404 240x20 r10 #222222 line 1 #666666
+ text 1709,418 start "value" Inter 400 12 #999999
+ text 1919,418 end "a word" Inter 400 12 #dddddd
+node-30
+ box 1680,467 400x230 r8 rgba(0,0,0,0.5) shadow
+ box 1679,466 400x230 r8 #353535
+ path 1679,466 400x30 1/25 ~4691.4 #333333
+ box 1679,496 400x1 rgba(0,0,0,0.2)
+ circle 1694,481 r5 #666666
+ text 1709,486 start "Text (Multiline)" Inter 400 14 #999999
+ circle 2070,510 r4 #777788 line 1 #000000
+ text 2060,515 end "STRING" Inter 400 12 #aaaaaa
+ box 1689,532 380x154 #222222
+ [cut to 1689,532 380x154]
+ text 1691,543 start "some|lines" DejaVu Sans Mono 400 10 / 11 #dddddd
+node-31
+ box 1680,727 270x660 r8 rgba(0,0,0,0.5) shadow
+ box 1679,726 270x660 r8 #353535
+ path 1679,726 270x30 1/25 ~5066.6 #333333
+ box 1679,756 270x1 rgba(0,0,0,0.2)
+ circle 1694,741 r5 #666666
+ text 1709,746 start "ModelMergeSDXL" Inter 400 14 #999999
+ circle 1689,770 r4 #b39ddb
+ text 1699,775 start "model1" Inter 400 12 #aaaaaa
+ circle 1689,790 r4 #b39ddb
+ text 1699,795 start "model2" Inter 400 12 #aaaaaa
+ circle 1940,770 r4 #b39ddb line 1 #000000
+ text 1930,775 end "MODEL" Inter 400 12 #aaaaaa
+ box 1694,802 240x20 r10 #222222 line 1 #666666
+ path 1700,807 10x10 1/7 ~5035.7 #dddddd
+ path 1918,807 10x10 1/7 ~5471.7 #666666
+ text 1714,816 start "time_embed." Inter 400 12 #999999
+ text 1899,816 end "1.00" Inter 400 12 #dddddd
+ box 1694,826 240x20 r10 #222222 line 1 #666666
+ path 1700,831 10x10 1/7 ~5083.7 #dddddd
+ path 1918,831 10x10 1/7 ~5519.7 #666666
+ text 1714,840 start "label_emb." Inter 400 12 #999999
+ text 1899,840 end "1.00" Inter 400 12 #dddddd
+ box 1694,850 240x20 r10 #222222 line 1 #666666
+ path 1700,855 10x10 1/7 ~5131.7 #dddddd
+ path 1918,855 10x10 1/7 ~5567.7 #666666
+ text 1714,864 start "input_blocks.0" Inter 400 12 #999999
+ text 1899,864 end "1.00" Inter 400 12 #dddddd
+ box 1694,874 240x20 r10 #222222 line 1 #666666
+ path 1700,879 10x10 1/7 ~5179.7 #dddddd
+ path 1918,879 10x10 1/7 ~5615.7 #666666
+ text 1714,888 start "input_blocks.1" Inter 400 12 #999999
+ text 1899,888 end "1.00" Inter 400 12 #dddddd
+ box 1694,898 240x20 r10 #222222 line 1 #666666
+ path 1700,903 10x10 1/7 ~5227.7 #dddddd
+ path 1918,903 10x10 1/7 ~5663.7 #666666
+ text 1714,912 start "input_blocks.2" Inter 400 12 #999999
+ text 1899,912 end "1.00" Inter 400 12 #dddddd
+ box 1694,922 240x20 r10 #222222 line 1 #666666
+ path 1700,927 10x10 1/7 ~5275.7 #dddddd
+ path 1918,927 10x10 1/7 ~5711.7 #666666
+ text 1714,936 start "input_blocks.3" Inter 400 12 #999999
+ text 1899,936 end "1.00" Inter 400 12 #dddddd
+ box 1694,946 240x20 r10 #222222 line 1 #666666
+ path 1700,951 10x10 1/7 ~5323.7 #dddddd
+ path 1918,951 10x10 1/7 ~5759.7 #666666
+ text 1714,960 start "input_blocks.4" Inter 400 12 #999999
+ text 1899,960 end "1.00" Inter 400 12 #dddddd
+ box 1694,970 240x20 r10 #222222 line 1 #666666
+ path 1700,975 10x10 1/7 ~5371.7 #dddddd
+ path 1918,975 10x10 1/7 ~5807.7 #666666
+ text 1714,984 start "input_blocks.5" Inter 400 12 #999999
+ text 1899,984 end "1.00" Inter 400 12 #dddddd
+ box 1694,994 240x20 r10 #222222 line 1 #666666
+ path 1700,999 10x10 1/7 ~5419.7 #dddddd
+ path 1918,999 10x10 1/7 ~5855.7 #666666
+ text 1714,1008 start "input_blocks.6" Inter 400 12 #999999
+ text 1899,1008 end "1.00" Inter 400 12 #dddddd
+ box 1694,1018 240x20 r10 #222222 line 1 #666666
+ path 1700,1023 10x10 1/7 ~5467.7 #dddddd
+ path 1918,1023 10x10 1/7 ~5903.7 #666666
+ text 1714,1032 start "input_blocks.7" Inter 400 12 #999999
+ text 1899,1032 end "1.00" Inter 400 12 #dddddd
+ box 1694,1042 240x20 r10 #222222 line 1 #666666
+ path 1700,1047 10x10 1/7 ~5515.7 #dddddd
+ path 1918,1047 10x10 1/7 ~5951.7 #666666
+ text 1714,1056 start "input_blocks.8" Inter 400 12 #999999
+ text 1899,1056 end "1.00" Inter 400 12 #dddddd
+ box 1694,1066 240x20 r10 #222222 line 1 #666666
+ path 1700,1071 10x10 1/7 ~5563.7 #dddddd
+ path 1918,1071 10x10 1/7 ~5999.7 #666666
+ text 1714,1080 start "middle_block.0" Inter 400 12 #999999
+ text 1899,1080 end "1.00" Inter 400 12 #dddddd
+ box 1694,1090 240x20 r10 #222222 line 1 #666666
+ path 1700,1095 10x10 1/7 ~5611.7 #dddddd
+ path 1918,1095 10x10 1/7 ~6047.7 #666666
+ text 1714,1104 start "middle_block.1" Inter 400 12 #999999
+ text 1899,1104 end "1.00" Inter 400 12 #dddddd
+ box 1694,1114 240x20 r10 #222222 line 1 #666666
+ path 1700,1119 10x10 1/7 ~5659.7 #dddddd
+ path 1918,1119 10x10 1/7 ~6095.7 #666666
+ text 1714,1128 start "middle_block.2" Inter 400 12 #999999
+ text 1899,1128 end "1.00" Inter 400 12 #dddddd
+ box 1694,1138 240x20 r10 #222222 line 1 #666666
+ path 1700,1143 10x10 1/7 ~5707.7 #dddddd
+ path 1918,1143 10x10 1/7 ~6143.7 #666666
+ text 1714,1152 start "output_blocks.0" Inter 400 12 #999999
+ text 1899,1152 end "1.00" Inter 400 12 #dddddd
+ box 1694,1162 240x20 r10 #222222 line 1 #666666
+ path 1700,1167 10x10 1/7 ~5755.7 #dddddd
+ path 1918,1167 10x10 1/7 ~6191.7 #666666
+ text 1714,1176 start "output_blocks.1" Inter 400 12 #999999
+ text 1899,1176 end "1.00" Inter 400 12 #dddddd
+ box 1694,1186 240x20 r10 #222222 line 1 #666666
+ path 1700,1191 10x10 1/7 ~5803.7 #dddddd
+ path 1918,1191 10x10 1/7 ~6239.7 #666666
+ text 1714,1200 start "output_blocks.2" Inter 400 12 #999999
+ text 1899,1200 end "1.00" Inter 400 12 #dddddd
+ box 1694,1210 240x20 r10 #222222 line 1 #666666
+ path 1700,1215 10x10 1/7 ~5851.7 #dddddd
+ path 1918,1215 10x10 1/7 ~6287.7 #666666
+ text 1714,1224 start "output_blocks.3" Inter 400 12 #999999
+ text 1899,1224 end "1.00" Inter 400 12 #dddddd
+ box 1694,1234 240x20 r10 #222222 line 1 #666666
+ path 1700,1239 10x10 1/7 ~5899.7 #dddddd
+ path 1918,1239 10x10 1/7 ~6335.7 #666666
+ text 1714,1248 start "output_blocks.4" Inter 400 12 #999999
+ text 1899,1248 end "1.00" Inter 400 12 #dddddd
+ box 1694,1258 240x20 r10 #222222 line 1 #666666
+ path 1700,1263 10x10 1/7 ~5947.7 #dddddd
+ path 1918,1263 10x10 1/7 ~6383.7 #666666
+ text 1714,1272 start "output_blocks.5" Inter 400 12 #999999
+ text 1899,1272 end "1.00" Inter 400 12 #dddddd
+ box 1694,1282 240x20 r10 #222222 line 1 #666666
+ path 1700,1287 10x10 1/7 ~5995.7 #dddddd
+ path 1918,1287 10x10 1/7 ~6431.7 #666666
+ text 1714,1296 start "output_blocks.6" Inter 400 12 #999999
+ text 1899,1296 end "1.00" Inter 400 12 #dddddd
+ box 1694,1306 240x20 r10 #222222 line 1 #666666
+ path 1700,1311 10x10 1/7 ~6043.7 #dddddd
+ path 1918,1311 10x10 1/7 ~6479.7 #666666
+ text 1714,1320 start "output_blocks.7" Inter 400 12 #999999
+ text 1899,1320 end "1.00" Inter 400 12 #dddddd
+ box 1694,1330 240x20 r10 #222222 line 1 #666666
+ path 1700,1335 10x10 1/7 ~6091.7 #dddddd
+ path 1918,1335 10x10 1/7 ~6527.7 #666666
+ text 1714,1344 start "output_blocks.8" Inter 400 12 #999999
+ text 1899,1344 end "1.00" Inter 400 12 #dddddd
+ box 1694,1354 240x20 r10 #222222 line 1 #666666
+ path 1700,1359 10x10 1/7 ~6139.7 #dddddd
+ path 1918,1359 10x10 1/7 ~6575.7 #666666
+ text 1714,1368 start "out." Inter 400 12 #999999
+ text 1899,1368 end "1.00" Inter 400 12 #dddddd
+node-32
+ box 2130,-29 300x480 r8 rgba(0,0,0,0.5) shadow
+ box 2129,-30 300x480 r8 #353535
+ path 2129,-30 300x30 1/25 ~4529.8 #333333
+ box 2129,0 300x1 rgba(0,0,0,0.2)
+ circle 2144,-15 r5 #666666
+ text 2159,-10 start "Crop Image" Inter 400 14 #999999
+ circle 2139,14 r4 #64b5f6
+ text 2149,19 start "image" Inter 400 12 #aaaaaa
+ circle 2420,14 r4 #64b5f6 line 1 #000000
+ text 2410,19 end "IMAGE" Inter 400 12 #aaaaaa
+ box 2144,26 270x20 #222222 line 1 #666666
+ text 2279,40 middle "ImageCrop: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+ box 2144,50 270x20 r10 #222222 line 1 #666666
+ path 2150,55 10x10 1/7 ~4431.7 #666666
+ path 2398,55 10x10 1/7 ~4927.7 #dddddd
+ text 2164,64 start "x" Inter 400 12 #999999
+ text 2379,64 end "0" Inter 400 12 #dddddd
+ box 2144,74 270x20 r10 #222222 line 1 #666666
+ path 2150,79 10x10 1/7 ~4479.7 #666666
+ path 2398,79 10x10 1/7 ~4975.7 #dddddd
+ text 2164,88 start "y" Inter 400 12 #999999
+ text 2379,88 end "0" Inter 400 12 #dddddd
+ box 2144,98 270x20 r10 #222222 line 1 #666666
+ path 2150,103 10x10 1/7 ~4527.7 #dddddd
+ path 2398,103 10x10 1/7 ~5023.7 #dddddd
+ text 2164,112 start "width" Inter 400 12 #999999
+ text 2379,112 end "512" Inter 400 12 #dddddd
+ box 2144,122 270x20 r10 #222222 line 1 #666666
+ path 2150,127 10x10 1/7 ~4575.7 #dddddd
+ path 2398,127 10x10 1/7 ~5071.7 #dddddd
+ text 2164,136 start "height" Inter 400 12 #999999
+ text 2379,136 end "512" Inter 400 12 #dddddd
+node-33
+ box 2130,481 420x590 r8 rgba(0,0,0,0.5) shadow
+ box 2129,480 420x590 r8 #353535
+ path 2129,480 420x30 1/25 ~5638.4 #333333
+ box 2129,510 420x1 rgba(0,0,0,0.2)
+ circle 2144,495 r5 #666666
+ text 2159,500 start "Create Bounding Boxes" Inter 400 14 #999999
+ circle 2139,524 r2.8 none line 2.5 #64b5f6
+ text 2149,529 start "background" Inter 400 12 #aaaaaa
+ path 2136.3,541.6 4.1x2.4 1/7 ~5360.3 none line 2.5 #777788
+ path 2140.4,541.6 1.4x4.8 1/7 ~5371.3 none line 2.5 #777788
+ path 2136.3,544 4.1x2.4 1/7 ~5366.4 none line 2.5 #777788
+ path 2135,544 2.5x0 1/4 ~5155.5 line 0.5 #000000
+ path 2139.8,540.5 1.3x2.2 1/4 ~5161.4 line 0.5 #000000
+ path 2139.8,545.3 1.3x2.2 1/4 ~5169.1 line 0.5 #000000
+ text 2149,549 start "bboxes" Inter 400 12 #aaaaaa
+ circle 2540,524 r4 #64b5f6 line 1 #000000
+ text 2530,529 end "preview" Inter 400 12 #aaaaaa
+ circle 2540,544 r4 #777788 line 1 #000000
+ text 2530,549 end "bboxes" Inter 400 12 #aaaaaa
+ circle 2540,564 r4 #777788 line 1 #000000
+ text 2530,569 end "elements" Inter 400 12 #aaaaaa
+ box 2144,576 390x20 r10 #222222 line 1 #666666
+ path 2150,581 10x10 1/7 ~5483.7 #dddddd
+ path 2518,581 10x10 1/7 ~6219.7 #dddddd
+ text 2164,590 start "width" Inter 400 12 #999999
+ text 2499,590 end "1024" Inter 400 12 #dddddd
+ box 2144,600 390x20 r10 #222222 line 1 #666666
+ path 2150,605 10x10 1/7 ~5531.7 #dddddd
+ path 2518,605 10x10 1/7 ~6267.7 #dddddd
+ text 2164,614 start "height" Inter 400 12 #999999
+ text 2499,614 end "1024" Inter 400 12 #dddddd
+ box 2144,624 390x20 #222222 line 1 #666666
+ text 2339,638 middle "Bounding Boxes: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-34
+ box 2130,1101 400x380 r8 rgba(0,0,0,0.5) shadow
+ box 2129,1100 400x380 r8 #353535
+ path 2129,1100 400x30 1/25 ~6821.3 #333333
+ box 2129,1130 400x1 rgba(0,0,0,0.2)
+ circle 2144,1115 r5 #666666
+ text 2159,1120 start "Compare Images" Inter 400 14 #999999
+ circle 2139,1144 r2.8 none line 2.5 #64b5f6
+ text 2149,1149 start "image_a" Inter 400 12 #aaaaaa
+ circle 2139,1164 r2.8 none line 2.5 #64b5f6
+ text 2149,1169 start "image_b" Inter 400 12 #aaaaaa
+ box 2144,1176 370x20 #222222 line 1 #666666
+ text 2329,1190 middle "Image compare: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-35
+ box 2130,1511 300x430 r8 rgba(0,0,0,0.5) shadow
+ box 2129,1510 300x430 r8 #353535
+ path 2129,1510 300x30 1/25 ~7517.4 #333333
+ box 2129,1540 300x1 rgba(0,0,0,0.2)
+ circle 2144,1525 r5 #666666
+ text 2159,1530 start "Create Layered Image" Inter 400 14 #999999
+ circle 2139,1554 r4 #777788
+ text 2149,1559 start "layers" Inter 400 12 #aaaaaa
+ circle 2420,1554 r4 #64b5f6 line 1 #000000
+ text 2410,1559 end "IMAGE" Inter 400 12 #aaaaaa
+ circle 2420,1574 r4 #81c784 line 1 #000000
+ text 2410,1579 end "MASK" Inter 400 12 #aaaaaa
+ box 2144,1586 270x20 #222222 line 1 #666666
+ text 2279,1600 middle "Compositor: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-36
+ box 2600,-29 270x88 r8 rgba(0,0,0,0.5) shadow
+ box 2599,-30 270x88 r8 #353535
+ path 2599,-30 270x30 1/25 ~5440 #333333
+ box 2599,0 270x1 rgba(0,0,0,0.2)
+ circle 2614,-15 r5 #666666
+ text 2629,-10 start "Curve Editor" Inter 400 14 #999999
+ circle 2609,14 r2.8 none line 2.5 #777788
+ text 2619,19 start "histogram" Inter 400 12 #aaaaaa
+ circle 2860,14 r4 #777788 line 1 #000000
+ text 2850,19 end "curve" Inter 400 12 #aaaaaa
+ box 2614,26 240x20 #222222 line 1 #666666
+ text 2734,40 middle "Curve: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-37
+ box 2600,89 450x580 r8 rgba(0,0,0,0.5) shadow
+ box 2599,88 450x580 r8 #353535
+ path 2599,88 450x30 1/25 ~5847.7 #333333
+ box 2599,118 450x1 rgba(0,0,0,0.2)
+ circle 2614,103 r5 #666666
+ text 2629,108 start "Painter" Inter 400 14 #999999
+ circle 2609,132 r2.8 none line 2.5 #64b5f6
+ text 2619,137 start "image" Inter 400 12 #aaaaaa
+ circle 3040,132 r4 #64b5f6 line 1 #000000
+ text 3030,137 end "IMAGE" Inter 400 12 #aaaaaa
+ circle 3040,152 r4 #81c784 line 1 #000000
+ text 3030,157 end "MASK" Inter 400 12 #aaaaaa
+ box 2614,164 420x20 #222222 line 1 #666666
+ text 2824,178 middle "Painter: Node 2.0 only" DejaVu Sans Mono 400 11 #dddddd
+node-38
+ box 2600,699 270x112 r8 rgba(0,0,0,0.5) shadow
+ box 2599,698 270x112 r8 #353535
+ path 2599,698 270x30 1/25 ~6852.3 #333333
+ box 2599,728 270x1 rgba(0,0,0,0.2)
+ circle 2614,713 r5 #666666
+ text 2629,718 start "Trim Video (Advanced)" Inter 400 14 #999999
+ circle 2609,742 r4 #777788
+ text 2619,747 start "video" Inter 400 12 #aaaaaa
+ circle 2860,742 r4 #777788 line 1 #000000
+ text 2850,747 end "VIDEO" Inter 400 12 #aaaaaa
+ box 2614,778 240x20 r10 #222222 line 1 #666666
+ circle 2839,788 r7.2 #333333
+ text 2629,792 start "strict_duration" Inter 400 12 #999999
+ text 2829,792 end "false" Inter 400 12 #999999
+node-39
+ box 2600,841 210x118 r8 rgba(0,0,0,0.5) shadow
+ box 2599,840 210x118 r8 #653
+ path 2599,840 210x30 1/25 ~7068.2 #432
+ box 2599,870 210x1 rgba(0,0,0,0.2)
+ circle 2614,855 r5 #666666
+ text 2629,860 start "Note" Inter 400 14 #999999
+ box 2609,882 190x66 #222222
+ [cut to 2609,882 190x66]
+ text 2611,893 start "some words of a note" DejaVu Sans Mono 400 10 #dddddd
+node-40
+ box 3100,-29 400x730 r8 rgba(0,0,0,0.5) shadow
+ box 3099,-30 400x730 r8 #353535
+ path 3099,-30 400x30 1/25 ~6569.1 #333333
+ box 3099,0 400x1 rgba(0,0,0,0.2)
+ circle 3114,-15 r5 #666666
+ text 3129,-10 start "Load 3D & Animation" Inter 400 14 #999999
+ circle 3490,14 r4 #64b5f6 line 1 #000000
+ text 3480,19 end "image" Inter 400 12 #aaaaaa
+ circle 3490,34 r4 #81c784 line 1 #000000
+ text 3480,39 end "mask" Inter 400 12 #aaaaaa
+ circle 3490,54 r4 #777788 line 1 #000000
+ text 3480,59 end "mesh_path" Inter 400 12 #aaaaaa
+ circle 3490,74 r4 #64b5f6 line 1 #000000
+ text 3480,79 end "normal" Inter 400 12 #aaaaaa
+ circle 3490,94 r4 #777788 line 1 #000000
+ text 3480,99 end "camera_info" Inter 400 12 #aaaaaa
+ circle 3490,114 r4 #777788 line 1 #000000
+ text 3480,119 end "recording_video" Inter 400 12 #aaaaaa
+ circle 3490,134 r4 #777788 line 1 #000000
+ text 3480,139 end "model_3d" Inter 400 12 #aaaaaa
+ circle 3490,154 r4 #777788 line 1 #000000
+ text 3480,159 end "model_3d_info" Inter 400 12 #aaaaaa
+ box 3114,166 370x20 r10 #222222 line 1 #666666
+ path 3120,171 10x10 1/7 ~6603.7 #666666
+ path 3468,171 10x10 1/7 ~7299.7 #666666
+ text 3134,180 start "model_file" Inter 400 12 #999999
+ text 3449,180 end "none" Inter 400 12 #dddddd
+ box 3114,190 370x20 #222222 line 1 #666666
+ text 3299,204 middle "upload 3d model" Inter 400 12 #dddddd
+ box 3114,214 370x20 #222222 line 1 #666666
+ text 3299,228 middle "upload extra resources" Inter 400 12 #dddddd
+ box 3114,238 370x20 #222222 line 1 #666666
+ text 3299,252 middle "clear" Inter 400 12 #dddddd
+ box 3109,272 380x370 #171718
+ [cut to 3109,312 380x290]
+ box 3109,312 380x290 #282828
+ path 3053,371.8 492x511.3 40/160 ~7573.6 line 0.9 #888888
+ path 3114.5,403.7 369x159.8 2/8 ~6827 line 0.9 #444444
+ box 3109,312 380x50 #000000 50%
+ box 3109,552 380x50 #000000 50%
+ circle 3173,564 r7 #000000 20%
+ circle 3195.5,525 r7 #000000 20%
+ circle 3150.5,525 r7 #000000 20%
+ path 3173,512 0x26 1/4 ~7199.7 line 2 #88ff44
+ circle 3173,512 r7 #88ff44
+ path 3150.5,538 22.5x13 1/4 ~7198.7 line 2 #4488ff
+ circle 3150.5,551 r7 #4488ff
+ path 3173,538 22.5x13 1/4 ~7262.4 line 2 #ff4466
+ circle 3195.5,551 r7 #ff4466
+ []
+ path 3128.6,285.5 12.8x13 3/27 ~6721.9 none line 1.3 #ffffff
+ path 3153,290 8x4 1/7 ~6898.2 none line 1.3 #ffffff
+ box 3183,282 1x20 #494a50
+ box 3192,280 32x24 r6 #3c3d42
+ path 3202,286 12x12 5/41 ~6910.6 none line 1.3 #ffffff
+ path 3237.4,285.4 13.2x13.2 1/25 ~7058.6 none line 1.3 #ffffff
+ circle 3240.6,292.3 r0.9 #ffffff
+ circle 3241.5,289.2 r0.9 #ffffff
+ circle 3244.6,288.2 r0.9 #ffffff
+ circle 3247.4,290.1 r0.9 #ffffff
+ path 3274,286 12x12 2/35 ~7145.9 none line 1.3 #ffffff
+ circle 3278,290 r1.3 none line 1.3 #ffffff
+ path 3128.4,617.8 13.2x8.4 2/35 ~7513.7 none line 1.3 #ffffff
+ path 3459,616 12x12 3/27 ~8016.6 none line 1.3 #ffffff
+ path 3423,616 12x12 4/40 ~7985.2 none line 1.3 #ffffff
+ path 3386.3,615.3 13.5x13.5 8/44 ~7862 none line 1.5 #ffffff
+ box 3114,652 370x20 r10 #222222 line 1 #666666
+ path 3120,657 10x10 1/7 ~7575.7 #dddddd
+ path 3468,657 10x10 1/7 ~8271.7 #dddddd
+ text 3134,666 start "width" Inter 400 12 #999999
+ text 3449,666 end "1024" Inter 400 12 #dddddd
+ box 3114,676 370x20 r10 #222222 line 1 #666666
+ path 3120,681 10x10 1/7 ~7623.7 #dddddd
+ path 3468,681 10x10 1/7 ~8319.7 #dddddd
+ text 3134,690 start "height" Inter 400 12 #999999
+ text 3449,690 end "512" Inter 400 12 #dddddd
+node-41
+ box 3100,731 400x730 r8 rgba(0,0,0,0.5) shadow
+ box 3099,730 400x730 r8 #353535
+ path 3099,730 400x30 1/25 ~8043.5 #333333
+ box 3099,760 400x1 rgba(0,0,0,0.2)
+ circle 3114,745 r5 #666666
+ text 3129,750 start "Load 3D (Advanced)" Inter 400 14 #999999
+ circle 3490,774 r4 #777788 line 1 #000000
+ text 3480,779 end "model_3d" Inter 400 12 #aaaaaa
+ circle 3490,794 r4 #777788 line 1 #000000
+ text 3480,799 end "model_3d_info" Inter 400 12 #aaaaaa
+ circle 3490,814 r4 #777788 line 1 #000000
+ text 3480,819 end "camera_info" Inter 400 12 #aaaaaa
+ circle 3490,834 r4 #777788 line 1 #000000
+ text 3480,839 end "width" Inter 400 12 #aaaaaa
+ circle 3490,854 r4 #777788 line 1 #000000
+ text 3480,859 end "height" Inter 400 12 #aaaaaa
+ box 3114,866 370x20 r10 #222222 line 1 #666666
+ path 3120,871 10x10 1/7 ~8003.7 #666666
+ path 3468,871 10x10 1/7 ~8699.7 #666666
+ text 3134,880 start "model_file" Inter 400 12 #999999
+ text 3449,880 end "none" Inter 400 12 #dddddd
+ box 3109,900 380x502 #171718
+ [cut to 3109,940 380x422]
+ box 3109,940 380x422 #282828
+ path 2807,980.6 984x1022.7 40/160 ~9041.6 line 0.9 #888888
+ path 2930,1044.5 738x319.6 2/8 ~8119 line 0.9 #444444
+ box 3109,940 380x21 #000000 50%
+ box 3109,1341 380x21 #000000 50%
+ circle 3173,1324 r7 #000000 20%
+ circle 3195.5,1285 r7 #000000 20%
+ circle 3150.5,1285 r7 #000000 20%
+ path 3173,1272 0x26 1/4 ~8434.7 line 2 #88ff44
+ circle 3173,1272 r7 #88ff44
+ path 3150.5,1298 22.5x13 1/4 ~8433.7 line 2 #4488ff
+ circle 3150.5,1311 r7 #4488ff
+ path 3173,1298 22.5x13 1/4 ~8497.4 line 2 #ff4466
+ circle 3195.5,1311 r7 #ff4466
+ []
+ path 3128.6,913.5 12.8x13 3/27 ~7943 none line 1.3 #ffffff
+ path 3153,918 8x4 1/7 ~8154.2 none line 1.3 #ffffff
+ box 3183,910 1x20 #494a50
+ box 3192,908 32x24 r6 #3c3d42
+ path 3202,914 12x12 5/41 ~8143.6 none line 1.3 #ffffff
+ path 3237.4,913.4 13.2x13.2 1/25 ~8276.9 none line 1.3 #ffffff
+ circle 3240.6,920.3 r0.9 #ffffff
+ circle 3241.5,917.2 r0.9 #ffffff
+ circle 3244.6,916.2 r0.9 #ffffff
+ circle 3247.4,918.1 r0.9 #ffffff
+ path 3459,1376 12x12 3/27 ~9494.4 none line 1.3 #ffffff
+ path 3423,1376 12x12 4/40 ~9467.2 none line 1.3 #ffffff
+ path 3386.3,1375.3 13.5x13.5 8/44 ~9364.8 none line 1.5 #ffffff
+ box 3114,1412 370x20 r10 #222222 line 1 #666666
+ path 3120,1417 10x10 1/7 ~9095.7 #dddddd
+ path 3468,1417 10x10 1/7 ~9791.7 #dddddd
+ text 3134,1426 start "width" Inter 400 12 #999999
+ text 3449,1426 end "1024" Inter 400 12 #dddddd
+ box 3114,1436 370x20 r10 #222222 line 1 #666666
+ path 3120,1441 10x10 1/7 ~9143.7 #dddddd
+ path 3468,1441 10x10 1/7 ~9839.7 #dddddd
+ text 3134,1450 start "height" Inter 400 12 #999999
+ text 3449,1450 end "1024" Inter 400 12 #dddddd
+node-42
+ box 3550,-29 620x730 r8 rgba(0,0,0,0.5) shadow
+ box 3549,-30 620x730 r8 #353535
+ path 3549,-30 620x30 1/25 ~7687.7 #333333
+ box 3549,0 620x1 rgba(0,0,0,0.2)
+ circle 3564,-15 r5 #666666
+ text 3579,-10 start "Load 3D & Animation" Inter 400 14 #999999
+ circle 4160,14 r4 #64b5f6 line 1 #000000
+ text 4150,19 end "image" Inter 400 12 #aaaaaa
+ circle 4160,34 r4 #81c784 line 1 #000000
+ text 4150,39 end "mask" Inter 400 12 #aaaaaa
+ circle 4160,54 r4 #777788 line 1 #000000
+ text 4150,59 end "mesh_path" Inter 400 12 #aaaaaa
+ circle 4160,74 r4 #64b5f6 line 1 #000000
+ text 4150,79 end "normal" Inter 400 12 #aaaaaa
+ circle 4160,94 r4 #777788 line 1 #000000
+ text 4150,99 end "camera_info" Inter 400 12 #aaaaaa
+ circle 4160,114 r4 #777788 line 1 #000000
+ text 4150,119 end "recording_video" Inter 400 12 #aaaaaa
+ circle 4160,134 r4 #777788 line 1 #000000
+ text 4150,139 end "model_3d" Inter 400 12 #aaaaaa
+ circle 4160,154 r4 #777788 line 1 #000000
+ text 4150,159 end "model_3d_info" Inter 400 12 #aaaaaa
+ box 3564,166 590x20 r10 #222222 line 1 #666666
+ path 3570,171 10x10 1/7 ~7503.7 #666666
+ path 4138,171 10x10 1/7 ~8639.7 #666666
+ text 3584,180 start "model_file" Inter 400 12 #999999
+ text 4119,180 end "none" Inter 400 12 #dddddd
+ box 3564,190 590x20 #222222 line 1 #666666
+ text 3859,204 middle "upload 3d model" Inter 400 12 #dddddd
+ box 3564,214 590x20 #222222 line 1 #666666
+ text 3859,228 middle "upload extra resources" Inter 400 12 #dddddd
+ box 3564,238 590x20 #222222 line 1 #666666
+ text 3859,252 middle "clear" Inter 400 12 #dddddd
+ box 3559,272 600x370 #171718
+ [cut to 3559,312 600x290]
+ box 3559,312 600x290 #282828
+ path 3483.5,326.9 751x780.4 40/160 ~8735.7 line 0.9 #888888
+ path 3577.4,375.7 563.2x243.9 2/8 ~7837.2 line 0.9 #444444
+ box 3559,312 155x290 #000000 50%
+ box 4004,312 155x290 #000000 50%
+ circle 3623,564 r7 #000000 20%
+ circle 3645.5,525 r7 #000000 20%
+ circle 3600.5,525 r7 #000000 20%
+ path 3623,512 0x26 1/4 ~8099.7 line 2 #88ff44
+ circle 3623,512 r7 #88ff44
+ path 3600.5,538 22.5x13 1/4 ~8098.7 line 2 #4488ff
+ circle 3600.5,551 r7 #4488ff
+ path 3623,538 22.5x13 1/4 ~8162.4 line 2 #ff4466
+ circle 3645.5,551 r7 #ff4466
+ []
+ text 3577,297 start "Scene" Inter 500 14 #ffffff
+ path 3629,290 8x4 1/7 ~7850.2 none line 1.3 #ffffff
+ box 3659,282 1x20 #494a50
+ box 3668,278 105.5x28 r6 #3c3d42
+ path 3678,286 12x12 5/41 ~7851 none line 1.3 #ffffff
+ text 3698,297 start "Show grid" Inter 500 14 #ffffff
+ path 3786.9,285.4 13.2x13.2 1/25 ~8157.6 none line 1.3 #ffffff
+ circle 3790.1,292.3 r0.9 #ffffff
+ circle 3791,289.2 r0.9 #ffffff
+ circle 3794.1,288.2 r0.9 #ffffff
+ circle 3796.9,290.1 r0.9 #ffffff
+ text 3807.5,297 start "BG Color" Inter 500 14 #ffffff
+ path 3889,286 12x12 2/35 ~8376 none line 1.3 #ffffff
+ circle 3893,290 r1.3 none line 1.3 #ffffff
+ text 3909,297 start "BG Image" Inter 500 14 #ffffff
+ path 3578.4,617.8 13.2x8.4 2/35 ~8413.7 none line 1.3 #ffffff
+ text 3599,627 start "Record" Inter 500 14 #ffffff
+ path 4129,616 12x12 3/27 ~9331.8 none line 1.3 #ffffff
+ path 4093,616 12x12 4/40 ~9308.4 none line 1.3 #ffffff
+ path 4056.3,615.3 13.5x13.5 8/44 ~9171.6 none line 1.5 #ffffff
+ box 3564,652 590x20 r10 #222222 line 1 #666666
+ path 3570,657 10x10 1/7 ~8475.7 #dddddd
+ path 4138,657 10x10 1/7 ~9611.7 #dddddd
+ text 3584,666 start "width" Inter 400 12 #999999
+ text 4119,666 end "1024" Inter 400 12 #dddddd
+ box 3564,676 590x20 r10 #222222 line 1 #666666
+ path 3570,681 10x10 1/7 ~8523.7 #dddddd
+ path 4138,681 10x10 1/7 ~9659.7 #dddddd
+ text 3584,690 start "height" Inter 400 12 #999999
+ text 4119,690 end "1024" Inter 400 12 #dddddd
+node-43
+ box 4220,-29 210x150 r8 rgba(0,0,0,0.5) shadow
+ box 4219,-30 210x150 r8 #353535
+ path 4219,-30 210x30 1/25 ~8620.4 #333333
+ box 4219,0 210x1 rgba(0,0,0,0.2)
+ circle 4234,-15 r5 #666666
+ text 4249,-10 start "Record Audio" Inter 400 14 #999999
+ circle 4420,14 r4 #777788 line 1 #000000
+ text 4410,19 end "AUDIO" Inter 400 12 #aaaaaa
+ box 4229,36 190x50 r25 #3a3a3a
+ [87%]
+ text 4277,65 start "0:00" Inter 400 14 #ffffff
+ [30%]
+ path 4251.5,55 9.2x12 1/7 ~8636.2 #ffffff
+ path 4353.5,54.5 7.5x13 1/16 ~8289.1 #ffffff
+ path 4362.7,57.7 2.1x6.6 1/13 ~8507.4 #ffffff
+ path 4362.7,54.5 5x12.9 1/7 ~8856 none line 1.7 #ffffff
+ []
+ box 4323,59 6x4 r2 #ffffff 20%
+ circle 4393,56 r1.7 #ffffff
+ circle 4393,61 r1.7 #ffffff
+ circle 4393,66 r1.7 #ffffff
+ box 4234,96 180x20 #222222 line 1 #666666
+ text 4324,110 middle "Start Recording" Inter 400 12 #dddddd
+node-44
+ box 4220,151 270x230 r8 rgba(0,0,0,0.5) shadow
+ box 4219,150 270x230 r8 #353535
+ path 4219,150 270x30 1/25 ~9029.2 #333333
+ box 4219,180 270x1 rgba(0,0,0,0.2)
+ circle 4234,165 r5 #666666
+ text 4249,170 start "Preview as Text" Inter 400 14 #999999
+ circle 4229,194 r4 #777788
+ text 4239,199 start "source" Inter 400 12 #aaaaaa
+ circle 4480,194 r4 #777788 line 1 #000000
+ text 4470,199 end "STRING" Inter 400 12 #aaaaaa
+ box 4229,216 250x130 r6 #313235 50%
+ box 4234,356 240x20 r10 #222222 line 1 #666666
+ circle 4459,366 r7.2 #333333
+ text 4249,370 start "preview_mode" Inter 400 12 #999999
+ text 4449,370 end "Plain text" Inter 400 12 #999999
+node-45
+ box 4220,411 270x166 r8 rgba(0,0,0,0.5) shadow
+ box 4219,410 270x166 r8 #353535
+ path 4219,410 270x30 1/25 ~9533.6 #333333
+ box 4219,440 270x1 rgba(0,0,0,0.2)
+ circle 4234,425 r5 #666666
+ text 4249,430 start "Load Audio" Inter 400 14 #999999
+ circle 4480,454 r4 #777788 line 1 #000000
+ text 4470,459 end "AUDIO" Inter 400 12 #aaaaaa
+ box 4234,466 240x20 r10 #222222 line 1 #666666
+ path 4240,471 10x10 1/7 ~9443.7 #666666
+ path 4458,471 10x10 1/7 ~9879.7 #666666
+ text 4254,480 start "audio" Inter 400 12 #999999
+ text 4439,480 end "a.mp3" Inter 400 12 #dddddd
+ box 4229,500 250x42 r21 #3a3a3a
+ [87%]
+ text 4277,525 start "0:00 / 0:00" Inter 400 14 #ffffff
+ [30%]
+ path 4251.5,515 9.2x12 1/7 ~9556.2 #ffffff
+ path 4413.5,514.5 7.5x13 1/16 ~9292.8 #ffffff
+ path 4422.7,517.7 2.1x6.6 1/13 ~9489.7 #ffffff
+ path 4422.7,514.5 5x12.9 1/7 ~9896 none line 1.7 #ffffff
+ []
+ box 4368,519 21x4 r2 #ffffff 20%
+ circle 4453,516 r1.7 #ffffff
+ circle 4453,521 r1.7 #ffffff
+ circle 4453,526 r1.7 #ffffff
+ box 4234,552 240x20 #222222 line 1 #666666
+ text 4354,566 middle "choose file to upload" Inter 400 12 #dddddd
+node-46
+ box 4220,607 210x166 r8 rgba(0,0,0,0.5) shadow
+ box 4219,606 210x166 r8 #353535
+ path 4219,606 210x30 1/25 ~9854.2 #333333
+ box 4219,636 210x1 rgba(0,0,0,0.2)
+ circle 4234,621 r5 #666666
+ text 4249,626 start "Load Audio" Inter 400 14 #999999
+ circle 4420,650 r4 #777788 line 1 #000000
+ text 4410,655 end "AUDIO" Inter 400 12 #aaaaaa
+ box 4234,662 180x20 r10 #222222 line 1 #666666
+ path 4240,667 10x10 1/7 ~9835.7 #666666
+ path 4398,667 10x10 1/7 ~10151.7 #666666
+ text 4254,676 start "audio" Inter 400 12 #999999
+ text 4379,676 end "a.mp3" Inter 400 12 #dddddd
+ box 4229,696 190x42 r21 #3a3a3a
+ [87%]
+ text 4277,721 start "0:00" Inter 400 14 #ffffff
+ [30%]
+ path 4251.5,711 9.2x12 1/7 ~9948.2 #ffffff
+ path 4353.5,710.5 7.5x13 1/16 ~9560.1 #ffffff
+ path 4362.7,713.7 2.1x6.6 1/13 ~9743.7 #ffffff
+ path 4362.7,710.5 5x12.9 1/7 ~10168 none line 1.7 #ffffff
+ []
+ box 4323,715 6x4 r2 #ffffff 20%
+ circle 4393,712 r1.7 #ffffff
+ circle 4393,717 r1.7 #ffffff
+ circle 4393,722 r1.7 #ffffff
+ box 4234,748 180x20 #222222 line 1 #666666
+ text 4324,762 middle "choose file to upload" Inter 400 12 #dddddd
+node-47
+ box 4220,803 400x230 r8 rgba(0,0,0,0.5) shadow
+ box 4219,802 400x230 r8 #353535
+ path 4219,802 400x30 1/25 ~10423.2 #333333
+ box 4219,832 400x1 rgba(0,0,0,0.2)
+ circle 4234,817 r5 #666666
+ text 4249,822 start "Load Audio" Inter 400 14 #999999
+ circle 4610,846 r4 #777788 line 1 #000000
+ text 4600,851 end "AUDIO" Inter 400 12 #aaaaaa
+ box 4234,858 370x20 r10 #222222 line 1 #666666
+ path 4240,863 10x10 1/7 ~10227.7 #666666
+ path 4588,863 10x10 1/7 ~10923.7 #666666
+ text 4254,872 start "audio" Inter 400 12 #999999
+ text 4569,872 end "a.mp3" Inter 400 12 #dddddd
+ box 4229,944 380x54 r27 #3a3a3a
+ [87%]
+ text 4277,975 start "0:00 / 0:00" Inter 400 14 #ffffff
+ [30%]
+ path 4251.5,965 9.2x12 1/7 ~10456.2 #ffffff
+ path 4543.5,964.5 7.5x13 1/16 ~10408.4 #ffffff
+ path 4552.7,967.7 2.1x6.6 1/13 ~10587.7 #ffffff
+ path 4552.7,964.5 5x12.9 1/7 ~11056 none line 1.7 #ffffff
+ []
+ box 4368,969 151x4 r2 #ffffff 20%
+ circle 4583,966 r1.7 #ffffff
+ circle 4583,971 r1.7 #ffffff
+ circle 4583,976 r1.7 #ffffff
+ box 4234,1008 370x20 #222222 line 1 #666666
+ text 4419,1022 middle "choose file to upload" Inter 400 12 #dddddd
+node-48
+ box 4220,1063 270x128 r8 rgba(0,0,0,0.5) shadow
+ box 4219,1062 270x128 r8 #353535
+ path 4219,1062 270x30 1/25 ~10798.5 #333333
+ box 4219,1092 270x1 rgba(0,0,0,0.2)
+ circle 4234,1077 r5 #666666
+ text 4249,1082 start "Color Picker" Inter 400 14 #999999
+ circle 4480,1106 r4 #777788 line 1 #000000
+ text 4470,1111 end "rgb_int" Inter 400 12 #aaaaaa
+ circle 4480,1126 r4 #777788 line 1 #000000
+ text 4470,1131 end "hex" Inter 400 12 #aaaaaa
+ circle 4480,1146 r4 #777788 line 1 #000000
+ text 4470,1151 end "alpha" Inter 400 12 #aaaaaa
+ box 4234,1158 240x20 r10 #222222 line 1 #666666
+ box 4424,1161 40x14 r7 #ff8800
+ text 4254,1172 start "color" Inter 400 12 #999999
+ text 4416,1172 end "#ff8800" Inter 400 12 #dddddd
+node-49
+ box 4220,1183 270x128 r8 rgba(0,0,0,0.5) shadow
+ box 4219,1182 270x128 r8 #353535
+ path 4219,1182 270x30 1/25 ~11031.3 #333333
+ box 4219,1212 270x1 rgba(0,0,0,0.2)
+ circle 4234,1197 r5 #666666
+ text 4249,1202 start "Color Picker" Inter 400 14 #999999
+ circle 4480,1226 r4 #777788 line 1 #000000
+ text 4470,1231 end "rgb_int" Inter 400 12 #aaaaaa
+ circle 4480,1246 r4 #777788 line 1 #000000
+ text 4470,1251 end "hex" Inter 400 12 #aaaaaa
+ circle 4480,1266 r4 #777788 line 1 #000000
+ text 4470,1271 end "alpha" Inter 400 12 #aaaaaa
+ box 4234,1278 240x20 r10 #222222 line 1 #666666
+ box 4424,1281 40x14 r7 #ff880000
+ text 4254,1292 start "color" Inter 400 12 #999999
+ text 4416,1292 end "#ff880000" Inter 400 12 #dddddd

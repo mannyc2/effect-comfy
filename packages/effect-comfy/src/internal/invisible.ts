@@ -19,13 +19,25 @@ export const invisible = /\p{Default_Ignorable_Code_Point}/gu
 /** Whether `text` holds an invisible character. */
 export const hasInvisible = (text: string): boolean => Option.isSome(String.search(text, invisible))
 
-// Each UTF-16 unit of `character` as a `\u` escape.
-const unitEscapes = (character: string): string =>
+/** Each UTF-16 unit of `text` as a `\u` escape. */
+export const unitEscapes = (text: string): string =>
   Array.join(
     Array.map(
-      Array.getSomes(Array.makeBy(character.length, (i) => String.charCodeAt(character, i))),
+      Array.getSomes(Array.makeBy(text.length, (i) => String.charCodeAt(text, i))),
       (unit) => `\\u${String.padStart(String.toUpperCase(unit.toString(16)), 4, "0")}`
     ),
+    ""
+  )
+
+/**
+ * JSON with all that `pattern` matches written as escapes, which keep its
+ * value, for where it goes cannot hold those characters. The pattern has one
+ * group, around the whole of it.
+ */
+export const escapeMatches = (json: string, pattern: RegExp): string =>
+  Array.join(
+    // Every second part is one that the pattern matched.
+    Array.map(String.split(json, pattern), (part, index) => (index % 2 === 0 ? part : unitEscapes(part))),
     ""
   )
 

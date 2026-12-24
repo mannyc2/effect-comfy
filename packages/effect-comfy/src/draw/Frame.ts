@@ -1,0 +1,258 @@
+/**
+ * What a drawn workflow is shown in: `window`, a window with a title bar on a
+ * colored backdrop, the way screenshots of code are shared, `none`, just the
+ * canvas, or `transparent`, not even that.
+ *
+ * @since 0.0.5
+ */
+import * as Viewport from "@effect-diagram/scene/Viewport"
+import { Array, Option, Record } from "effect"
+import type { Framing } from "./internal/frame.ts"
+import * as Icons from "./internal/icons.ts"
+import { ellipsized } from "./internal/pen.ts"
+import type { Theme } from "./Theme.ts"
+
+/**
+ * A width and a height in pixels.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface Size {
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * The sizes that places to share an image ask for: `og` for the preview of a
+ * link, `square` and `vertical` for a post, `landscape` for a video and `slide`
+ * for a talk.
+ *
+ * @since 0.0.5
+ * @category sizes
+ */
+export const sizes: Readonly<Record<"og" | "square" | "landscape" | "vertical" | "slide", Size>> = {
+  og: Viewport.og(),
+  square: Viewport.square(),
+  landscape: Viewport.landscape(),
+  vertical: Viewport.vertical(),
+  slide: Viewport.slide()
+}
+
+/**
+ * A way to show a drawn workflow.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface Frame {
+  /** @internal */
+  readonly framing: Framing
+}
+
+// The room a frame leaves around the workflow, in units: canvas on every side,
+// backdrop around that, and a bar above the canvas, which is as wide as `least`
+// or more.
+interface Room {
+  readonly margin: number
+  readonly padding: number
+  readonly bar: number
+  readonly least: number
+}
+
+// A small workflow is not blown up further than this in a large picture.
+const MOST = 1.5
+
+const arranged =
+  ({ bar, least, margin, padding }: Room): Framing["arrange"] =>
+  (content, size) => {
+    const around = 2 * (margin + padding)
+    const unit = Option.match(size, {
+      onNone: () => Math.min(4, Math.max(1, Math.max(content.width, content.height) / 1600)),
+      // At least half of a picture of any shape is for the workflow.
+      onSome: ({ height, width }) =>
+        Math.min(
+          Math.sqrt(width * height) / 1100,
+          width / Math.max(2 * around, least + 2 * padding),
+          height / (2 * (around + bar))
+        )
+    })
+    const top = Math.round(bar * unit)
+    const scale = Option.match(size, {
+      onNone: () => 1,
+      onSome: ({ height, width }) =>
+        Math.min(MOST, (width - around * unit) / content.width, (height - around * unit - top) / content.height)
+    })
+    const width = Math.ceil(Math.max(content.width * scale + 2 * margin * unit, least * unit))
+    const height = Math.ceil(content.height * scale + 2 * margin * unit)
+    const whole = Option.getOrElse(size, () => ({
+      width: width + 2 * Math.round(padding * unit),
+      height: height + top + 2 * Math.round(padding * unit)
+    }))
+    return {
+      ...whole,
+      canvas: {
+        x: Math.round((whole.width - width) / 2),
+        y: Math.round((whole.height - height - top) / 2) + top,
+        width,
+        height
+      },
+      scale,
+      unit
+    }
+  }
+
+const bare: Framing = {
+  arrange: (content, size) => {
+    const stage = arranged({ margin: 40, padding: 0, bar: 0, least: 0 })(content, size)
+    return { ...stage, canvas: { x: 0, y: 0, width: stage.width, height: stage.height } }
+  },
+  draw: (_pen, _theme, _stage, { canvas, nodes }) => {
+    canvas()
+    nodes()
+  },
+  defs: () => ({})
+}
+
+/**
+ * Just the canvas, out to the edges of the picture.
+ *
+ * @since 0.0.5
+ * @category frames
+ */
+export const none: Frame = { framing: bare }
+
+/**
+ * Just the nodes, with their links and groups, on nothing: for a page or a
+ * slide that has a background of its own.
+ *
+ * @since 0.0.5
+ * @category frames
+ */
+export const transparent: Frame = { framing: { ...bare, draw: (_pen, _theme, _stage, { nodes }) => nodes() } }
+
+/**
+ * What `window` shows: `title` on a tab at the left of its bar, `caption` at
+ * the right, and no bar without either. `backdrop` is the color behind the
+ * window, several for a gradient from the top left to the bottom right, or an
+ * empty list for a see-through one. Without it, it goes from the color of the
+ * theme's MODEL wires to that of its IMAGE wires.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface WindowOptions {
+  readonly title?: string | undefined
+  readonly caption?: string | undefined
+  readonly backdrop?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * A window on a colored backdrop, with the workflow's name on a tab the way
+ * ComfyUI's own window has it.
+ *
+ * **Example** (A window with a title and a caption, on one color)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeServices } from "@effect/platform-node"
+ * import { Effect, String } from "effect"
+ * import { Fonts, Frame, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const drawn = Effect.gen(function* () {
+ *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const frame = Frame.window({ title: "Cat in a hat", caption: "20 steps", backdrop: ["#1f2937"] })
+ *   return yield* WorkflowImage.svg(view, { frame })
+ * })
+ * const svg = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))
+ *
+ * String.includes(svg, "20 steps") // => true
+ * ```
+ *
+ * @since 0.0.5
+ * @category frames
+ */
+export const window = ({ backdrop, caption = "", title = "" }: WindowOptions = {}): Frame => {
+  const bar = title === "" && caption === "" ? 0 : 46
+  const radius = 14
+  const colors = (theme: Theme): ReadonlyArray<string> =>
+    backdrop ?? Array.getSomes(Array.map(["MODEL", "IMAGE"], (type) => Record.get(theme.slots, type)))
+  const framing: Framing = {
+    arrange: arranged({ margin: 40, padding: 64, bar, least: bar === 0 ? 0 : 360 }),
+    draw: (pen, theme, { canvas, height, unit, width }, layers) => {
+      const { icon, panel, raised, rule, value } = theme.nodes2
+      const top = canvas.y - Math.round(bar * unit)
+      const box = { x: canvas.x, y: top, width: canvas.width, height: canvas.y + canvas.height - top }
+      const middle = (top + canvas.y) / 2
+      if (colors(theme).length > 0) {
+        pen.box({ x: 0, y: 0, width, height }, 0, { fill: "backdrop" })
+      }
+      pen.box({ ...box, y: box.y + 18 * unit }, radius * unit, { fill: "rgba(0,0,0,0.45)", effect: "window" })
+      pen.box(box, radius * unit, { fill: panel })
+      pen.group({ clip: box, radius: radius * unit }, () => {
+        layers.canvas()
+        layers.nodes()
+        if (bar === 0) {
+          return
+        }
+        pen.box({ ...box, height: canvas.y - top }, 0, { fill: panel })
+        pen.line(
+          [
+            { x: box.x, y: canvas.y },
+            { x: box.x + box.width, y: canvas.y }
+          ],
+          { stroke: rule, strokeWidth: unit }
+        )
+        const small = { size: 13 * unit, color: icon }
+        const inset = 10 * unit
+        const captionWidth = caption === "" ? 0 : Math.min(pen.width(caption, small), box.width / 2) + 2 * inset
+        if (caption !== "") {
+          const shown = ellipsized(caption, box.width / 2, (part) => pen.width(part, small))
+          pen.text({ x: box.x + box.width - 1.6 * inset, y: middle + 4.6 * unit }, shown, small, "end")
+        }
+        if (title !== "") {
+          const type = { size: 13.5 * unit, color: value, weight: 500 }
+          const beside = 36 * unit
+          const shown = ellipsized(title, box.width - captionWidth - 2 * inset - beside, (part) =>
+            pen.width(part, type)
+          )
+          const tab = {
+            x: box.x + inset * 0.8,
+            y: middle - 15 * unit,
+            width: pen.width(shown, type) + beside + 4 * unit,
+            height: 30 * unit
+          }
+          pen.box(tab, 8 * unit, { fill: raised })
+          Icons.draw(
+            pen,
+            Icons.nodes,
+            { x: tab.x + 10 * unit, y: middle - 7.5 * unit },
+            { color: icon, size: 15 * unit }
+          )
+          pen.text({ x: tab.x + 32 * unit, y: middle + 4.8 * unit }, shown, type)
+        }
+      })
+      const half = unit / 2
+      pen.box(
+        { x: box.x + half, y: box.y + half, width: box.width - unit, height: box.height - unit },
+        radius * unit - half,
+        { fill: "none", stroke: theme.light ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.12)", strokeWidth: unit }
+      )
+    },
+    defs: (theme, { unit }) => {
+      const shown = colors(theme)
+      return {
+        fills: {
+          backdrop: {
+            _tag: "LinearGradient",
+            angle: 45,
+            stops: Array.map(shown, (color, index) => ({ offset: index / Math.max(1, shown.length - 1), color }))
+          }
+        },
+        effects: { window: { _tag: "Blur", radius: 22 * unit } }
+      }
+    }
+  }
+  return { framing }
+}

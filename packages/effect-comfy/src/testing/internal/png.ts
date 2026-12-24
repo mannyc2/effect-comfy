@@ -8,6 +8,7 @@
  * answers a file that is not an image.
  */
 import { Array, Bytes, Effect, Option, Ref, Result, Stream } from "effect"
+import { pngChunk } from "../../internal/png.ts"
 
 /** Pillow's name for what each pixel holds. */
 export type Mode = "L" | "LA" | "RGB" | "RGBA"
@@ -37,7 +38,6 @@ const textTypes = ["tEXt", "zTXt", "iTXt"]
 const MAX_PIXELS = 4096 * 4096
 
 const latin1 = new TextDecoder("latin1")
-const ascii = new TextEncoder()
 
 const viewOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 
@@ -170,28 +170,6 @@ export const decode = Effect.fnUntraced(function* (bytes: Uint8Array): Effect.fn
   )
 })
 
-// CRC-32 as PNG computes it, over a chunk's type and data.
-const crc32 = (bytes: Uint8Array): number => {
-  let c = 0xffffffff
-  for (const byte of bytes) {
-    c ^= byte
-    for (let k = 0; k < 8; k++) {
-      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    }
-  }
-  return (c ^ 0xffffffff) >>> 0
-}
-
-const chunk = (type: string, data: Uint8Array): Uint8Array => {
-  const typed = Bytes.concat([ascii.encode(type), data])
-  const out = new Uint8Array(8 + typed.length)
-  const view = viewOf(out)
-  view.setUint32(0, data.length)
-  out.set(typed, 4)
-  view.setUint32(4 + typed.length, crc32(typed))
-  return out
-}
-
 /** Writes `image` as a PNG, with its text chunks before the pixels, as Pillow writes them. */
 export const encode = Effect.fnUntraced(function* (image: Image): Effect.fn.Return<Uint8Array> {
   const stride = image.width * channels[image.mode]
@@ -211,10 +189,10 @@ export const encode = Effect.fnUntraced(function* (image: Image): Effect.fn.Retu
   ihdr.setUint8(9, colorTypes[image.mode])
   return Bytes.concat([
     signature,
-    chunk("IHDR", header),
-    ...Array.map(image.text, ([type, data]) => chunk(type, data)),
-    chunk("IDAT", compressed),
-    chunk("IEND", new Uint8Array(0))
+    pngChunk("IHDR", header),
+    ...Array.map(image.text, ([type, data]) => pngChunk(type, data)),
+    pngChunk("IDAT", compressed),
+    pngChunk("IEND", new Uint8Array(0))
   ])
 })
 

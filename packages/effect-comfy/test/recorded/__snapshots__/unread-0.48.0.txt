@@ -1,4 +1,4 @@
-ComfyUI 0.48.0: 57 keys the client does not read
+ComfyUI 0.48.0: 56 keys the client does not read
 
 GET /api/jobs/: execution_error.current_inputs
 GET /api/jobs/: execution_error.current_outputs
@@ -12,7 +12,6 @@ GET /api/jobs: jobs.[].execution_error.prompt_id
 GET /api/jobs: jobs.[].execution_error.timestamp
 GET /history: {key}.meta
 GET /history: {key}.status.completed
-GET /object_info: {key}.api_node
 GET /object_info: {key}.deprecated
 GET /object_info: {key}.dev_only
 GET /object_info: {key}.essentials_category

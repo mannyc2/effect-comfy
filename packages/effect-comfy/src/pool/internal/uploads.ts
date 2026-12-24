@@ -3,20 +3,12 @@
  * uploads a run loads are copied to the backend that runs it.
  */
 import { Array, Option, Predicate, Record, Schema, String } from "effect"
-import type { FolderType, ImageRef } from "../../ComfySchema.ts"
+import { fileRef, type ImageRef } from "../../ComfySchema.ts"
 import { ApiNode } from "../../workflow/ApiWorkflow.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 
 // A request is untrusted: past this many values, it is not read at all.
 const MAX_VALUES = 10_000
-
-// The suffixes ComfyUI reads off an input's file name to pick its folder
-// (`folder_paths.annotated_filepath`); without one it is in the input folder.
-const annotations: ReadonlyArray<readonly [suffix: string, type: FolderType]> = [
-  [" [output]", "output"],
-  [" [input]", "input"],
-  [" [temp]", "temp"]
-]
 
 const decodeApiNode = Schema.decodeUnknownOption(ApiNode)
 const decodeEditorNode = Schema.decodeUnknownOption(EditorWorkflow.Node)
@@ -109,8 +101,7 @@ const stringsIn = (roots: ReadonlyArray<unknown>): Option.Option<ReadonlyArray<s
   return Option.some(found)
 }
 
-// A ComfyUI on Windows writes paths with `\` and reads both. One on Linux
-// takes it for a letter of a name, which no file ComfyUI names itself holds.
+// As `ComfySchema.fileRef` splits a path.
 const separator = /[/\\]/
 
 // ComfyUI joins a subfolder onto its folder as a path, so `pets/`, `pets` and
@@ -128,23 +119,8 @@ export const canonicalRef = (ref: ImageRef): ImageRef => ({ ...ref, subfolder: c
  * The file `value` names when an input that loads a file holds it, as ComfyUI
  * reads it: `<subfolder>/<filename>`, with an optional folder suffix.
  */
-export const fileRefOf = (value: string): Option.Option<ImageRef> => {
-  const [type, path] = Option.getOrElse(
-    Array.findFirst(annotations, ([suffix, folder]) =>
-      String.endsWith(value, suffix)
-        ? Option.some([folder, String.slice(value, 0, -suffix.length)] as const)
-        : Option.none()
-    ),
-    () => ["input", value] as const
-  )
-  const parts = String.split(path, separator)
-  const ref = {
-    filename: Array.lastNonEmpty(parts),
-    subfolder: Array.join(Array.initNonEmpty(parts), "/"),
-    type
-  }
-  return String.isEmpty(ref.filename) ? Option.none() : Option.some(ref)
-}
+export const fileRefOf = (value: string): Option.Option<ImageRef> =>
+  Option.liftPredicate(fileRef(value), ({ filename }) => !String.isEmpty(filename))
 
 /**
  * The files `sources` may name, or none when they hold more values than the
