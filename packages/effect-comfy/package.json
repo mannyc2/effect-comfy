@@ -28,6 +28,9 @@
       "types": "./dist/cli/index.d.ts",
       "default": "./dist/cli/index.js"
     },
+    "./eval": {
+      "@effect-comfy/source": "./src/eval/index.ts"
+    },
     "./graph": {
       "@effect-comfy/source": "./src/graph/index.ts",
       "types": "./dist/graph/index.d.ts",
