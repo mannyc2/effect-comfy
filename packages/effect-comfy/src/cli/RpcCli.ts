@@ -15,13 +15,14 @@
  *   date, a URL and a bigint. A boolean field, or one that is only `true`, is a
  *   flag of its own: `--front`,
  *   `--no-front` or `--front false`. Any other field takes JSON
- *   (`--workflow '{"3": {...}}'`). `--json` takes the whole payload as one
- *   object, and flags given as well override its fields; a payload that is
- *   not an object (a string, an array) is given as `--json` alone. Each flag
- *   parses through `Flag.withSchema` (failing with `CliError.InvalidValue` on
- *   bad syntax), and the merged payload is decoded with the procedure's own
- *   payload schema before anything is sent, so the CLI rejects what the server
- *   would reject.
+ *   (`--workflow '{"3": {...}}'`). A flag's help text is the field's
+ *   `description` annotation, or its name without one. `--json` takes the
+ *   whole payload as one object, and flags given as well override its fields;
+ *   a payload that is not an object (a string, an array) is given as `--json`
+ *   alone. Each flag parses through `Flag.withSchema` (failing with
+ *   `CliError.InvalidValue` on bad syntax), and the merged payload is decoded
+ *   with the procedure's own payload schema before anything is sent, so the
+ *   CLI rejects what the server would reject.
  * - A procedure that can change or delete data (`Tool.Destructive`, which
  *   defaults to true, on a procedure that is not `Tool.Readonly`, the same
  *   reading MCP clients give those hints) runs only with `--yes`. Without it
@@ -308,17 +309,31 @@ const flaggedFields = (procedure: Procedure): ReadonlyArray<Field> =>
     (field) => kebabCase(field.name)
   )
 
+// What a field is described as: by its key, by its schema or, when it may be
+// left out, by the schema inside.
+const descriptionOf = (ast: SchemaAST.AST): string | undefined => {
+  const [inner, ...others] = SchemaAST.isUnion(ast)
+    ? Array.filter(ast.types, (type) => !SchemaAST.isUndefined(type))
+    : []
+  return (
+    ast.context?.annotations?.description ??
+    SchemaAST.resolveDescription(ast) ??
+    (inner !== undefined && others.length === 0 ? descriptionOf(inner) : undefined)
+  )
+}
+
 // A field's flag, decoded to its JSON value via `Flag.withSchema`. A boolean's
 // is a flag of its own, given bare to set it, with `--no-` to clear it, or
 // with a value as any other flag.
 const fieldFlag = (field: Field): Flag.Flag<Option.Option<unknown>> => {
   const name = kebabCase(field.name)
+  const description = descriptionOf(field.schema.ast) ?? field.name
   if (isBooleanField(field.schema)) {
-    return Flag.Boolean(name).pipe(Flag.withDescription(field.name), Flag.optional)
+    return Flag.Boolean(name).pipe(Flag.withDescription(description), Flag.optional)
   }
   return Flag.String(name).pipe(
     Flag.withSchema(fieldSchema(field.schema)),
-    Flag.withDescription(takesText(field.schema) ? field.name : `${field.name} (JSON)`),
+    Flag.withDescription(takesText(field.schema) ? description : `${description} (JSON)`),
     Flag.optional
   )
 }

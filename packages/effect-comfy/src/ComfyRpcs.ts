@@ -145,7 +145,7 @@ export const SearchNodes = Rpc.make("SearchNodes", {
       description: "Filter to nodes whose category starts with this prefix (case-insensitive)"
     }),
     outputOnly: Schema.optional(Schema.Boolean).annotate({
-      description: "When true, return only output nodes (SaveImage, PreviewImage, etc.)"
+      description: "Return only output nodes (SaveImage, PreviewImage, etc.)"
     }),
     limit: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
       description: "Maximum number of matching nodes to return (defaults to 50)"
@@ -383,7 +383,7 @@ export const GetHistory = Rpc.make("GetHistory", {
   payload: {
     promptId: Schema.optional(PromptId),
     maxItems: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))).annotate({
-      description: "Only the newest maxItems prompts"
+      description: "Return only this many of the newest prompts"
     })
   },
   success: Schema.Array(HistoryEntry),

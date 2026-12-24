@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, DateTime, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Array, Cause, DateTime, Effect, Exit, Layer, Option, Predicate, Ref, Runtime, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { CliError, Command } from "effect/cli"
 import { FetchHttpClient, HttpClientError } from "effect/http"
@@ -433,6 +433,63 @@ layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { bu
         yield* shapes(["fetch", "--no-no-cache"])
         assert.deepStrictEqual(yield* TestConsole.logLines, ["true", "false"])
       })
+    )
+  }
+)
+
+// A field's description in each place it can be, and fields without one.
+class SearchRpcs extends RpcGroup.make(
+  Rpc.make("Search", {
+    payload: {
+      query: Schema.String.annotate({ description: "Words to look for" }),
+      folder: Schema.String.pipe(Schema.annotateKey({ description: "Where to look" })),
+      limit: Schema.optional(Schema.Int).annotate({ description: "How many to return" }),
+      since: Schema.optional(Schema.DateTimeUtc.annotate({ description: "Nothing older than this" })),
+      exact: Schema.optional(Schema.Boolean).annotate({ description: "Match whole words" }),
+      tags: Schema.Array(Schema.String).annotate({ description: "Tags it must have" }),
+      sortBy: Schema.optional(Schema.String),
+      reverse: Schema.Boolean,
+      skipIds: Schema.Array(Schema.Int)
+    }
+  }).annotate(Tool.Readonly, true)
+) {}
+
+layer(Layer.mergeAll(SearchRpcs.toLayer({ Search: () => Effect.void }), NodeServices.layer, TestConsole.layer))(
+  "RpcCli help",
+  (it) => {
+    it.effect("describes each flag as its field is, or by the field's name", () =>
+      Effect.gen(function* () {
+        const cli = RpcCli.make(SearchRpcs, {
+          name: "search",
+          client: RpcTest.makeClient(SearchRpcs, { flatten: true }),
+          expose: ["Search"]
+        })
+        yield* Command.runWith(cli, { version: "0.0.0" })(["search", "--help"])
+        const help = Array.join(
+          Array.filter(yield* TestConsole.logLines, (line) => Predicate.isString(line)),
+          "\n"
+        )
+        const shown = Array.map(
+          ["query", "folder", "limit", "since", "exact", "tags", "sort-by", "reverse", "skip-ids"],
+          (flag) =>
+            Option.getOrUndefined(
+              Option.flatMap(String.match(help, new RegExp(`--${flag}(?: string)? {2,}(.*)`)), (found) =>
+                Array.get(found, 1)
+              )
+            )
+        )
+        assert.deepStrictEqual(shown, [
+          "Words to look for",
+          "Where to look",
+          "How many to return",
+          "Nothing older than this",
+          "Match whole words",
+          "Tags it must have (JSON)",
+          "sortBy",
+          "reverse",
+          "skipIds (JSON)"
+        ])
+      }).pipe(Effect.scoped)
     )
   }
 )
