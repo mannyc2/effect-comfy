@@ -10,6 +10,7 @@
  * @since 0.0.3
  */
 import { Cause, Context, Effect, Option } from "effect"
+import type { PromptId } from "../ComfySchema.ts"
 import type { BackendHealth, BackendId } from "./PoolSchema.ts"
 
 /**
@@ -26,6 +27,34 @@ export interface RouteDecision {
 }
 
 /**
+ * A backend's `BackendHealth` that changed.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface BackendHealthChange {
+  readonly backendId: BackendId
+  readonly from: BackendHealth
+  readonly to: BackendHealth
+}
+
+/**
+ * One call that moved to the next backend: `procedure` says which, and
+ * `promptId` which prompt when the caller gave it an id. `reason` is a short
+ * label of why `from` could not take it (`ComfyUnreachable`, `CircuitOpen`).
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface Failover {
+  readonly procedure: string
+  readonly promptId?: PromptId | undefined
+  readonly from: BackendId
+  readonly to: BackendId
+  readonly reason: string
+}
+
+/**
  * Optional callbacks invoked by `ComfyBackends` and `ComfyPool` on health,
  * routing, and failover events.
  *
@@ -36,11 +65,11 @@ export class PoolHooks extends Context.Service<
   PoolHooks,
   {
     /** Fired whenever a backend's effective `BackendHealth` changes. */
-    readonly onBackendHealthChange?: (id: BackendId, from: BackendHealth, to: BackendHealth) => Effect.Effect<void>
+    readonly onBackendHealthChange?: (change: BackendHealthChange) => Effect.Effect<void>
     /** Fired when a pool handler selects a backend for a procedure. */
     readonly onRouteDecision?: (decision: RouteDecision) => Effect.Effect<void>
     /** Fired when an `ExecutionPlan` moves from a failed candidate backend to the next one. */
-    readonly onFailover?: (from: BackendId, to: BackendId, reason: string) => Effect.Effect<void>
+    readonly onFailover?: (failover: Failover) => Effect.Effect<void>
   }
 >()("effect-comfy/pool/PoolHooks") {}
 

@@ -11,8 +11,7 @@ const known = new Set<string>([gpu0])
 const InspectResult = Schema.Struct({
   backendId: Schema.optional(PoolSchema.BackendId),
   tags: Schema.Array(Schema.String),
-  affinityKey: Schema.optional(Schema.String),
-  pinned: Schema.Boolean
+  affinityKey: Schema.optional(Schema.String)
 })
 
 class ProbeRpcs extends RpcGroup.make(Rpc.make("Inspect", { success: InspectResult }))
@@ -26,8 +25,7 @@ const ProbeHandlers = ProbeRpcs.toLayer({
     Effect.map(PoolRouting.RoutingContext, (ctx) => ({
       ...(Option.isSome(ctx.backendId) ? { backendId: ctx.backendId.value } : {}),
       tags: ctx.tags,
-      ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {}),
-      pinned: ctx.pinned
+      ...(Option.isSome(ctx.affinityKey) ? { affinityKey: ctx.affinityKey.value } : {})
     }))
 })
 
@@ -49,7 +47,6 @@ layer(
       assert.isUndefined(pooled.backendId)
       assert.deepStrictEqual(pooled.tags, [])
       assert.isUndefined(pooled.affinityKey)
-      assert.isFalse(pooled.pinned)
 
       const targeted = yield* client("Inspect", undefined, {
         headers: {
@@ -62,7 +59,6 @@ layer(
       assert.strictEqual(targeted.backendId, gpu0)
       assert.deepStrictEqual(targeted.tags, ["flux", "80gb"])
       assert.strictEqual(targeted.affinityKey, "flux-dev.safetensors")
-      assert.isFalse(targeted.pinned)
     }).pipe(Effect.scoped)
   )
 
@@ -152,7 +148,6 @@ layer(
         }
       })
       assert.strictEqual(result.backendId, gpu0)
-      assert.isTrue(result.pinned)
     }).pipe(Effect.scoped)
   )
 })

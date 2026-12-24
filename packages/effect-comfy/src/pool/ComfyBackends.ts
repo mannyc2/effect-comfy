@@ -96,7 +96,8 @@ import {
 import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError.ts"
 import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
-import { type CopyGate, makeGate, type QueueGate } from "./internal/queueGate.ts"
+import type { BackendInternals } from "./internal/backendInternals.ts"
+import { makeGate } from "./internal/queueGate.ts"
 import { BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
@@ -244,23 +245,6 @@ export class ComfyBackends extends Context.Service<
      * counter inside `Effect.tx`, decrementing when the scope closes.
      */
     readonly acquireEligible: (options?: SelectionOptions) => Effect.Effect<BackendId, NoAvailableBackend, Scope.Scope>
-    /**
-     * Runs `run` inside one atomic `Effect.tx` with a `plan` helper that feeds
-     * the live `BackendSnapshot` list to an arbitrary `ComfyRouter.route`-style
-     * ranker, atomically increments `inFlight` on the primary candidate
-     * (`ranked[0]`), and returns the full ranked list for `ExecutionPlan`
-     * failover. Releases the primary `inFlight` slot when the enclosing `Scope`
-     * closes.
-     */
-    readonly reserveWithPlan: <A, E, R>(
-      run: (
-        plan: (
-          rank: (
-            snapshots: ReadonlyArray<BackendSnapshot>
-          ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
-        ) => Effect.Effect<Array.NonEmptyReadonlyArray<BackendId>, NoAvailableBackend>
-      ) => Effect.Effect<A, E, R>
-    ) => Effect.Effect<A, E, R | Scope.Scope>
     /** Marks a backend as draining (no new pooled writes; active streams finish cleanly). */
     readonly drain: (id: BackendId) => Effect.Effect<void, UnknownBackend>
     /** Returns a draining backend to active rotation. */
@@ -273,27 +257,12 @@ export class ComfyBackends extends Context.Service<
     readonly invalidate: (id: BackendId) => Effect.Effect<void, UnknownBackend>
     /** Triggers one immediate bounded health/queue/VRAM probe of `id` and returns the updated snapshot. */
     readonly probe: (id: BackendId) => Effect.Effect<BackendSnapshot, UnknownBackend>
-    /** Updates a backend's cached `queueRunning` and `queuePending` counts from a fresh `/queue` read. */
-    readonly reportQueue: (id: BackendId, running: number, pending: number) => Effect.Effect<void>
     /** Cached node class capabilities per backend (populated by `refreshCapabilities`, `probeCapabilities`, or full `GetObjectInfo`). */
     readonly capabilities: Effect.Effect<HashMap.HashMap<BackendId, HashSet.HashSet<string>>>
-    /**
-     * Records the node classes advertised by `id` from a full `/object_info`
-     * response. With `askedUnder` (since 0.0.4), the `circuitKeyFor(id)` read
-     * before asking, the answer is dropped when `id` has come to name another
-     * server since.
-     */
-    readonly reportCapabilities: (
-      id: BackendId,
-      nodeClasses: ReadonlyArray<string>,
-      askedUnder?: string
-    ) => Effect.Effect<void>
     /** Fetches `/object_info` from `id` outside the health `CircuitBreaker` and updates its cached capability set. */
     readonly refreshCapabilities: (
       id: BackendId
     ) => Effect.Effect<HashSet.HashSet<string>, UnknownBackend | ComfyRequestError>
-    /** Optional `CircuitBreaker` provided when building this pool. */
-    readonly circuitBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
     /**
      * The `Reactivity` every backend's connection shares: a write through any
      * client of the pool, each backend's WebSocket as it connects, and a health
@@ -303,8 +272,6 @@ export class ComfyBackends extends Context.Service<
      * @since 0.0.5
      */
     readonly reactivity: Reactivity.Reactivity
-    /** Current epoch-qualified `CircuitBreaker` key for `id`. */
-    readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
     /**
      * Atomically bumps `id`'s circuit breaker epoch, clears `probeFailures`,
      * and returns an open or degraded circuit immediately to `"Closed"`.
@@ -313,28 +280,15 @@ export class ComfyBackends extends Context.Service<
     /** Latest cached live preview frame observed from any backend in the pool. */
     readonly preview: (promptId: ComfySchema.PromptId) => Effect.Effect<Option.Option<LivePreview>>
     /**
-     * The pool's own in-memory `PromptDirectory`. Its clients
-     * (`ComfyPool`, `MultiHost`, `ClusterClient.layerControl`) use it when no
-     * `PromptDirectory` is provided, so every client of this pool agrees on
-     * where each prompt and upload went, and no two pools share one.
+     * What this library's own clients of the pool share, which the layers of
+     * this module fill in. A stand-in for a test of a router has none. A pool
+     * with some members changed is a copy of all of them
+     * (`{ ...backends, drain }`): without this one, a client of it dies as it
+     * starts.
+     *
+     * @internal
      */
-    readonly directory: PromptDirectory.PromptDirectory["Service"]
-    /**
-     * Holds a call that queues `promptId` while another call through this
-     * pool queues it, until `settled` says the prompt has a settled owner or
-     * the other call lets go. Gives the effect that lets the next call
-     * through; closing the scope does too. This is what keeps two clients of
-     * one pool from queueing a prompt id twice.
-     */
-    readonly queueGate: QueueGate
-    /**
-     * Holds a call that copies an upload to a backend (keyed by both) while
-     * another call through this pool copies it there, until `settled` says
-     * the backend holds it or the other call lets go. This is what keeps
-     * writes that need the same upload on the same backend from copying it
-     * twice, which would rewrite the file under a run already reading it.
-     */
-    readonly copyGate: CopyGate
+    readonly "~effect-comfy/pool/ComfyBackends"?: BackendInternals
   }
 >()("effect-comfy/pool/ComfyBackends") {}
 
@@ -491,7 +445,9 @@ const buildPool = Effect.fnUntraced(function* <R>(
     Option.isSome(transition)
       ? Effect.andThen(
           refreshOnRecovery && recoveredToHealthy(transition) ? refreshAll : Effect.void,
-          runHook(hooks, (service) => service.onBackendHealthChange?.(id, transition.value[0], transition.value[1]))
+          runHook(hooks, (service) =>
+            service.onBackendHealthChange?.({ backendId: id, from: transition.value[0], to: transition.value[1] })
+          )
         )
       : Effect.void
 
@@ -944,23 +900,25 @@ const buildPool = Effect.fnUntraced(function* <R>(
     snapshot,
     reserve,
     acquireEligible,
-    reserveWithPlan,
     drain,
     undrain,
     invalidate,
     probe,
-    reportQueue,
     capabilities: TxRef.get(capabilitiesRef),
-    reportCapabilities,
     refreshCapabilities,
-    circuitBreaker: breakerEffect,
     reactivity,
-    circuitKeyFor,
     resetCircuit,
     preview: (promptId) => previewStore.get(promptId),
-    directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
-    queueGate: yield* makeGate<ComfySchema.PromptId>(),
-    copyGate: yield* makeGate<string>()
+    "~effect-comfy/pool/ComfyBackends": {
+      reserveWithPlan,
+      reportQueue,
+      reportCapabilities,
+      circuitBreaker: breakerEffect,
+      circuitKeyFor,
+      directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
+      queueGate: yield* makeGate<ComfySchema.PromptId>(),
+      copyGate: yield* makeGate<string>()
+    }
   })
 
   return {

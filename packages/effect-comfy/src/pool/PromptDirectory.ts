@@ -8,7 +8,7 @@
  * only when that backend lacks it.
  *
  * - `layerMemory` is backed by `TxHashMap` + `TxQueue`, so `getOrReserve`
- *   composes inside `Effect.tx` with `ComfyBackends.reserveWithPlan` — making
+ *   composes inside `Effect.tx` with the pool's slot reservation, making
  *   duplicate-prompt detection and in-flight slot reservation one atomic,
  *   lock-free transaction.
  * - `layerKeyValueStore` layers a hydrated STM cache over any

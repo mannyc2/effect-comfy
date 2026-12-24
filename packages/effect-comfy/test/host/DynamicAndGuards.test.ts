@@ -25,6 +25,7 @@ import { ClusterClient, HostObservability, MultiHost } from "../../src/host/inde
 import { ComfyBackends, ComfyRouter, PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -250,8 +251,8 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       )
 
       // Populate gpu-0 with standard nodes and gpu-1 with an extra custom node class.
-      yield* backends.reportCapabilities(gpu0, ["KSampler", "SaveImage"])
-      yield* backends.reportCapabilities(gpu1, ["KSampler", "SaveImage", "CustomFluxNode"])
+      yield* internalsOf(backends).reportCapabilities(gpu0, ["KSampler", "SaveImage"])
+      yield* internalsOf(backends).reportCapabilities(gpu1, ["KSampler", "SaveImage", "CustomFluxNode"])
 
       // Workflow requiring CustomFluxNode routes exclusively to gpu-1 (verified via LocatePrompt).
       const queued = yield* client("QueuePrompt", { workflow: workflow("CustomFluxNode") })

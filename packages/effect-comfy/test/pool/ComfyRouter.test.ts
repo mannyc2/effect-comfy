@@ -1,8 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option, Stream } from "effect"
+import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option } from "effect"
 import { Reactivity } from "effect/reactivity"
 import { ComfyConnection } from "../../src/index.ts"
-import { ComfyBackends, ComfyRouter, PoolError, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
+import { ComfyBackends, ComfyRouter, PoolError, PoolSchema } from "../../src/pool/index.ts"
 
 const gpu0 = PoolSchema.BackendId.make("gpu-0")
 const gpu1 = PoolSchema.BackendId.make("gpu-1")
@@ -335,36 +335,10 @@ describe("ComfyRouter", () => {
         [gpu0, HashSet.make("KSampler", "SaveImage")],
         [gpu1, HashSet.make("KSampler", "FluxSampler", "SaveImage")]
       )
-      const stubBackends = Layer.succeed(
-        ComfyBackends.ComfyBackends,
-        ComfyBackends.ComfyBackends.of({
-          has: () => Effect.succeed(true),
-          ids: Effect.succeed([gpu0, gpu1, gpu2]),
-          get: (id) => Effect.fail(new PoolError.UnknownBackend({ backendId: id })),
-          snapshots: Effect.succeed([]),
-          changes: Stream.empty,
-          snapshot: (id) => Effect.fail(new PoolError.UnknownBackend({ backendId: id })),
-          reserve: () => Effect.void,
-          acquireEligible: () => Effect.succeed(gpu0),
-          reserveWithPlan: (run) => run(() => Effect.succeed([gpu0] as const)),
-          drain: () => Effect.void,
-          undrain: () => Effect.void,
-          invalidate: () => Effect.void,
-          probe: (id) => Effect.fail(new PoolError.UnknownBackend({ backendId: id })),
-          reportQueue: () => Effect.void,
-          capabilities: Effect.succeed(caps),
-          reportCapabilities: () => Effect.void,
-          refreshCapabilities: () => Effect.succeed(HashSet.empty()),
-          circuitBreaker: Effect.succeedNone,
-          reactivity: yield* Reactivity.make,
-          circuitKeyFor: (id) => Effect.succeed(`comfy-backend:${id}`),
-          resetCircuit: () => Effect.void,
-          preview: () => Effect.succeedNone,
-          directory: Context.get(yield* Layer.build(PromptDirectory.layerMemory()), PromptDirectory.PromptDirectory),
-          queueGate: () => Effect.succeed(Effect.void),
-          copyGate: () => Effect.succeed(Effect.void)
-        })
-      )
+      const stubBackends = Layer.mock(ComfyBackends.ComfyBackends, {
+        capabilities: Effect.succeed(caps),
+        reactivity: yield* Reactivity.make
+      })
 
       // unknownBehavior: "exclude" keeps only backends known to support FluxSampler (gpu-1).
       const strictCtx = yield* Layer.build(

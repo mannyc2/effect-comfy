@@ -2,7 +2,7 @@
  * Wire-safe schemas for `ClusterRpcs` telemetry and attribution responses.
  *
  * Core pool schemas (`BackendId`, `BackendTag`, `StorageMode`, `BackendHealth`,
- * `CircuitState`, `BackendSnapshot`, `PromptOwner`, `PromptOwnership`) live in
+ * `CircuitState`, `BackendSnapshot`, `PromptOwner`) live in
  * `effect-comfy/pool`'s `PoolSchema`.
  *
  * @since 0.0.3

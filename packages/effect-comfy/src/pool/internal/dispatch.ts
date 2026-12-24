@@ -90,6 +90,7 @@ import {
 import { isReadyBackend } from "./eligibility.ts"
 import { copyKey, makeCopier } from "./replicate.ts"
 import { canonicalRef, type FileSources, filesNamedBy } from "./uploads.ts"
+import { internalsOf } from "./backendInternals.ts"
 
 export { mergeEventStreams, mergeHistoryFair, mergeQueueStatusStreams }
 
@@ -199,7 +200,7 @@ export const makeHandlers = (
   const acquireQueueGate = (promptId: PromptId | undefined): Effect.Effect<Effect.Effect<void>, never, Scope.Scope> =>
     promptId === undefined
       ? Effect.succeed(Effect.void)
-      : backends.queueGate(
+      : internalsOf(backends).queueGate(
           promptId,
           Effect.map(directory.get(promptId), (owner) => Option.exists(owner, (entry) => !entry.uncertain))
         )
@@ -294,9 +295,10 @@ export const makeHandlers = (
     const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
     yield* notifyRoute(procedure, candidates[0], candidates, false)
     return yield* runEffectWithFailover({
+      call: { procedure },
       candidates,
       breaker,
-      circuitKeyFor: (id) => backends.circuitKeyFor(id),
+      circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
       shouldFailover: (error) => canFailoverRead(error),
       hooks,
       run: (id) => withBackend(backends, id, (handle) => run(handle))
@@ -338,16 +340,17 @@ export const makeHandlers = (
         const primaryScope = yield* Scope.make()
         yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
         const candidates = yield* Scope.provide(
-          backends.reserveWithPlan((plan) =>
+          internalsOf(backends).reserveWithPlan((plan) =>
             plan((all) => router.route(routingRequestOf(procedure, "write", ctx), snapshotsAmong(all, among)))
           ),
           primaryScope
         )
         yield* notifyRoute(procedure, candidates[0], candidates, false)
         return yield* runEffectWithFailover({
+          call: { procedure },
           candidates,
           breaker,
-          circuitKeyFor: (id) => backends.circuitKeyFor(id),
+          circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
           shouldFailover,
           hooks,
           run: (backendId, stepIndex) =>
@@ -493,9 +496,10 @@ export const makeHandlers = (
         yield* backends.snapshots
       )
       const description = yield* runEffectWithFailover({
+        call: { procedure: "DescribeTemplate" },
         candidates,
         breaker,
-        circuitKeyFor: (id) => backends.circuitKeyFor(id),
+        circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
         shouldFailover: (error) => canFailoverRead(error) || Predicate.isTagged(error, "TemplateInvalid"),
         // `PoolHooks` report the caller's calls, not a read the pool makes for itself.
         hooks: Option.none(),
@@ -604,14 +608,14 @@ export const makeHandlers = (
     const rank = (all: ReadonlyArray<BackendSnapshot>) => router.route(req, snapshotsAmong(all, holders))
     if (promptId === undefined) {
       const candidates = yield* Scope.provide(
-        backends.reserveWithPlan((plan) => plan((all) => rank(all))),
+        internalsOf(backends).reserveWithPlan((plan) => plan((all) => rank(all))),
         primaryScope
       )
       return { candidates, existing: false, preserveExistingOwner: false, pinned: false, primaryScope }
     }
 
     const reservePooledPrompt = Scope.provide(
-      backends.reserveWithPlan((plan) =>
+      internalsOf(backends).reserveWithPlan((plan) =>
         Effect.gen(function* () {
           const rankedRef = yield* TxRef.make(Option.none<Array.NonEmptyReadonlyArray<BackendId>>())
           const first = yield* directory.getOrReserve(
@@ -689,9 +693,10 @@ export const makeHandlers = (
         const queued = yield* Ref.make(false)
 
         return runStreamWithFailover({
+          call: { procedure, promptId },
           candidates: plan.candidates,
           breaker,
-          circuitKeyFor: (id) => backends.circuitKeyFor(id),
+          circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
           shouldFailover: (error) => canFailoverWrite(error),
           hooks,
           run: (backendId, stepIndex) =>
@@ -761,7 +766,7 @@ export const makeHandlers = (
     })
     return Effect.scoped(
       Effect.andThen(
-        backends.copyGate(copyKey(file, id), Effect.succeed(false)),
+        internalsOf(backends).copyGate(copyKey(file, id), Effect.succeed(false)),
         Effect.tap(upload, (uploaded) => directory.recordArtifact(uploaded, id))
       )
     )
@@ -839,32 +844,33 @@ export const makeHandlers = (
       if (Option.isSome(ctx.backendId)) {
         const id = ctx.backendId.value
         yield* notifyRoute("GetObjectInfo", id, [id], true)
-        const key = yield* backends.circuitKeyFor(id)
+        const key = yield* internalsOf(backends).circuitKeyFor(id)
         const info = yield* withGuardedBackend(backends, breaker, id, (handle) =>
           handle.procedures.GetObjectInfo({ nodeClass })
         )
         if (nodeClass === undefined) {
-          yield* backends.reportCapabilities(id, Record.keys(info), key)
+          yield* internalsOf(backends).reportCapabilities(id, Record.keys(info), key)
         }
         return info
       }
       const candidates = yield* router.route(routingRequestOf("GetObjectInfo", "read", ctx), yield* backends.snapshots)
       yield* notifyRoute("GetObjectInfo", candidates[0], candidates, false)
       const primary = yield* runEffectWithFailover({
+        call: { procedure: "GetObjectInfo" },
         candidates,
         breaker,
-        circuitKeyFor: (id) => backends.circuitKeyFor(id),
+        circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
         shouldFailover: (error) => canFailoverRead(error),
         hooks,
         run: (id) =>
-          Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+          Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
             withBackend(backends, id, (handle) =>
               Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, key, info }))
             )
           )
       })
       if (nodeClass === undefined) {
-        yield* backends.reportCapabilities(primary.id, Record.keys(primary.info), primary.key)
+        yield* internalsOf(backends).reportCapabilities(primary.id, Record.keys(primary.info), primary.key)
       }
       if (nodeClass === undefined || !Record.isEmptyReadonlyRecord(primary.info)) {
         return primary.info
@@ -977,9 +983,10 @@ export const makeHandlers = (
           yield* notifyRoute("QueuePrompt", plan.candidates[0], plan.candidates, plan.pinned)
 
           const queued = yield* runEffectWithFailover({
+            call: { procedure: "QueuePrompt", promptId: queueing.promptId },
             candidates: plan.candidates,
             breaker,
-            circuitKeyFor: (id) => backends.circuitKeyFor(id),
+            circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
             shouldFailover: (error) => canFailoverWrite(error),
             hooks,
             run: (backendId, stepIndex) =>
@@ -1069,7 +1076,7 @@ export const makeHandlers = (
             : yield* Effect.flatMap(locatePrompt(backends, directory, payload.promptId, breaker), (found) =>
                 Effect.fromOption(found).pipe(Effect.mapError(() => new PromptNotFound({ promptId: payload.promptId })))
               )
-          const key = yield* backends.circuitKeyFor(id)
+          const key = yield* internalsOf(backends).circuitKeyFor(id)
           // Acquire lazily inside the guarded stream so an open circuit fails fast without building a LayerMap entry.
           return guardStreamOpenMapped(
             breaker,
@@ -1256,7 +1263,7 @@ export const makeHandlers = (
             const id = ctx.backendId.value
             return guardStreamOpenMapped(
               breaker,
-              yield* backends.circuitKeyFor(id),
+              yield* internalsOf(backends).circuitKeyFor(id),
               Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
             )
           }
@@ -1270,9 +1277,10 @@ export const makeHandlers = (
             // the next; one that breaks off later fails the stream, since its
             // bytes have reached the caller.
             return runStreamWithFailover({
+              call: { procedure: "GetImageStream" },
               candidates,
               breaker,
-              circuitKeyFor: (id) => backends.circuitKeyFor(id),
+              circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
               shouldFailover: (error) => canFailoverRead(error),
               hooks,
               run: (id) =>
@@ -1431,7 +1439,7 @@ export const makeHandlers = (
           const holder = Option.isSome(direct) ? direct.value : (yield* findAsset(backends, id, breaker)).backendId
           return guardStreamOpenMapped(
             breaker,
-            yield* backends.circuitKeyFor(holder),
+            yield* internalsOf(backends).circuitKeyFor(holder),
             Stream.unwrap(Effect.map(backends.get(holder), (handle) => handle.procedures.GetAssetContentStream({ id })))
           )
         })

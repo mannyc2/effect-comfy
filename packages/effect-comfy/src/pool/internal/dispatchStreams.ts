@@ -12,6 +12,7 @@ import type * as ComfyRpcs from "../../ComfyRpcs.ts"
 import type { Queue } from "../../ComfySchema.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
+import { internalsOf } from "./backendInternals.ts"
 
 interface StreamHealth {
   readonly live: number
@@ -60,7 +61,7 @@ export const mergeQueueStatusStreams = <A>(
               handle.procedures.QueueStatus(undefined).pipe(
                 Stream.mapEffect((queue) =>
                   Effect.andThen(
-                    backends.reportQueue(id, queue.running.length, queue.pending.length),
+                    internalsOf(backends).reportQueue(id, queue.running.length, queue.pending.length),
                     Ref.updateAndGet(latest, (map) => HashMap.set(map, id, queue)).pipe(
                       Effect.map((map) => project(map))
                     )
