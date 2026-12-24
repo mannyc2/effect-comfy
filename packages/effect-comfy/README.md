@@ -502,7 +502,7 @@ cassette before you commit it.
 `effect-comfy/draw` makes a picture of a workflow to share, as ComfyUI's editor shows it but without a
 browser: in the Nodes 2.0 look or the classic one, as a PNG or an SVG.
 
-![A text-to-image workflow in the Nodes 2.0 look, in a window on a colored backdrop, with the image it made on its Save Image node](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw.png)
+![A text-to-image workflow in the Nodes 2.0 look, in a window, with the image it made on its Save Image node and blurred behind the window](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw.png)
 
 ![The same workflow in the classic look](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw-classic.png)
 
@@ -517,7 +517,7 @@ npm install @effect-diagram/render @effect-diagram/scene @effect-diagram/text @r
 [from the command line](https://github.com/mannyc2/effect-comfy#drawing-a-workflow). In your own code:
 
 ```ts
-import { Frame, Layout, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+import { Backdrop, Frame, Layout, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow, type NodeSpec } from "effect-comfy/workflow"
 
 const draw = Effect.fnUntraced(function* (json: unknown, specs: Record<string, NodeSpec.NodeSpec>) {
@@ -526,7 +526,7 @@ const draw = Effect.fnUntraced(function* (json: unknown, specs: Record<string, N
     layout: Layout.tidy, // Layout.saved unless given
     look: Look.classic, // Look.nodes2 unless given
     size: Frame.sizes.og, // what the workflow needs unless given
-    frame: Frame.window({ title: "Galaxy in a bottle" })
+    frame: Frame.window({ title: "Galaxy in a bottle", backdrop: Backdrop.picture() })
   })
 })
 // Needs WorkflowImage.layer, and the FileSystem and Path of your platform.
@@ -543,6 +543,10 @@ for is left out, rather than refused.
 picture of the size you ask for: `tidy` is the easiest to read, `steps` has a column for each step,
 `rows` goes on in rows below, and `cards` puts the nodes close together with labels in place of the
 links. `WorkflowView.withoutNotes` leaves out the author's notes, as `comfy draw` does with these.
+
+`Backdrop.picture` puts the image that the workflow made behind the window, blurred, when the view shows
+one (`WorkflowView.withPictures`). The others are `aurora`, `gradient`, `dots`, `blueprint` and `none`,
+and without one it is a gradient in the colors of the theme.
 
 **The image holds the workflow** as its author saved it, prompts and file names included, so that ComfyUI opens it when the
 image is dropped on the editor. `embed: false` leaves it out. Many sites strip it from what is
@@ -578,7 +582,7 @@ What is not in the picture:
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                          |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
-| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Layout`, `Look`, `Theme`, `Frame` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                         |
+| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Layout`, `Look`, `Theme`, `Frame`, `Backdrop` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)             |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                      |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |

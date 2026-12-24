@@ -73,7 +73,7 @@ records no version then.
 without a browser. It lays the workflow out anew so that it can be read in a picture. The picture holds
 the workflow as you saved it, so ComfyUI opens that when it is dropped on the editor.
 
-![A text-to-image workflow in the Nodes 2.0 look, in a window on a colored backdrop, with the image it made on its Save Image node](./docs/images/draw.png)
+![A text-to-image workflow in the Nodes 2.0 look, in a window, with the image it made on its Save Image node and blurred behind the window](./docs/images/draw.png)
 
 ```sh
 comfy draw workflow.json                            # writes workflow.workflow.png in this folder
@@ -97,8 +97,13 @@ comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
   the workflow's notes, unless you pass `--notes`.
 - **How it looks:** `--look nodes2` or `classic`; `--theme dark`, `light` or a file exported from
   Settings > Appearance; `--size og`, `square`, `landscape`, `vertical`, `slide` or `1200x630`, at
-  `--scale` 2; `--title`, `--caption` and `--backdrop "#b39ddb,#64b5f6"` for the window around it, or
-  `--bare` for the canvas alone and `--transparent` for the nodes alone.
+  `--scale` 2; `--title` and `--caption` for the window around it, or `--bare` for the canvas alone and
+  `--transparent` for the nodes alone.
+- **What the window stands on:** `--backdrop picture` is the image that the workflow made, blurred, so
+  each drawing has the colors of its own result. Then there are `aurora` (soft lights), `gradient`,
+  `dots`, `blueprint` and `none`, or your own colors: `"#b39ddb,#64b5f6"` for a gradient and
+  `"aurora:#b39ddb,#64b5f6"` for lights. `--padding` says how much of it is around the window. Without
+  the flag it is `picture`, or `gradient` for a drawing that shows no image.
 - **Where it goes:** `--out` ending in `.png` or `.svg`, or `--copy` for the clipboard, on a Mac or, with
   `wl-copy` or `xclip`, on Linux.
 
@@ -108,7 +113,7 @@ ComfyUI or `--object-info`, and without either the picture shows the values alon
 Korean text takes a typeface of your system, or `--font`.
 
 `COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`,
-`COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` set those flags when you leave them out. The library's
+`COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and `COMFY_DRAW_FONT` set those flags when you leave them out. The library's
 [README](./packages/effect-comfy/README.md#drawing-a-workflow) says what is not in the picture and how
 to draw from your own code.
 

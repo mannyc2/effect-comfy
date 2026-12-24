@@ -26,9 +26,12 @@ what they leave out on purpose.
 5. **A pen** (`pen.ts`) is what they paint with: it puts down effect-diagram marks in canvas units,
    and measures, cuts and wraps text.
 6. **`compose.ts`** paints the canvas and all that is on it, in the editor's order. A `Frame` says
-   where that goes in the picture and what is around it.
+   where that goes in the picture and what is around it, and a `Backdrop` what a window stands on.
 7. **`WorkflowImage`** gives that scene, the SVG that effect-diagram writes of it, or the PNG that
    resvg (as WebAssembly) makes of the SVG, with the workflow where ComfyUI looks for it in a file.
+   `Backdrop.picture` is a very large blur, which takes resvg seconds at full size, so `soften.ts` draws
+   it for a PNG at an eighth of the size first. An SVG leaves the blur to whoever shows it, and holds
+   that picture twice.
 
 ## Laying a workflow out
 

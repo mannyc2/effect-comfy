@@ -5,6 +5,13 @@
  */
 
 /**
+ * What is behind the window of a drawn workflow.
+ *
+ * @since 0.0.7
+ */
+export * as Backdrop from "./Backdrop.ts"
+
+/**
  * The typefaces the drawings are set in.
  *
  * @since 0.0.5

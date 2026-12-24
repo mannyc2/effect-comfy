@@ -19,8 +19,8 @@
  * ComfyUI. Without either the command draws what the file does say.
  *
  * `COMFY_DRAW_LAYOUT`, `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
- * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` are what the
- * flags of those names are when they are left out.
+ * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP`, `COMFY_DRAW_PADDING` and
+ * `COMFY_DRAW_FONT` are what the flags of those names are when they are left out.
  */
 import {
   Array,
@@ -43,7 +43,7 @@ import type { ChildProcessSpawner } from "effect/process"
 import { RpcClient } from "effect/rpc"
 import { type ComfyClient, ComfyError } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
-import { Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
+import { Backdrop, Fonts, Frame, Layout, Look, Theme, WorkflowView } from "effect-comfy/draw"
 import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
 import * as Clipboard from "../internal/clipboard.ts"
 import * as Image from "../internal/drawImage.ts"
@@ -78,14 +78,29 @@ const parseSize = (text: string): Option.Option<Frame.Size> =>
     () => Record.get<string, Frame.Size>(Frame.sizes, text)
   )
 
-const parseColors = (text: string): Option.Option<ReadonlyArray<string>> => {
-  const colors = Array.map(String.split(text, ","), (each) => String.trim(each))
-  return text === "none"
-    ? Option.some([])
-    : Array.every(colors, (each) => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(each))
-      ? Option.some(colors)
-      : Option.none()
+const backdrops: Readonly<Record<string, Backdrop.Backdrop>> = {
+  picture: Backdrop.picture(),
+  aurora: Backdrop.aurora(),
+  gradient: Backdrop.gradient(),
+  dots: Backdrop.dots,
+  blueprint: Backdrop.blueprint,
+  none: Backdrop.none
 }
+
+const backdropNames = Array.join(Record.keys(backdrops), ", ")
+
+// The name of a backdrop, or colors for a gradient, or for an aurora with its
+// name before them: `aurora:#b39ddb,#64b5f6`.
+const parseBackdrop = (text: string): Option.Option<Backdrop.Backdrop> =>
+  Option.orElse(Record.get(backdrops, text), () => {
+    const isAurora = String.startsWith(text, "aurora:")
+    const colors = Array.map(String.split(isAurora ? String.slice(text, "aurora:".length) : text, ","), (each) =>
+      String.trim(each)
+    )
+    return Array.every(colors, (each) => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(each))
+      ? Option.some(isAurora ? Backdrop.aurora(colors) : Backdrop.gradient(colors))
+      : Option.none()
+  })
 
 const sizes = Array.join(Record.keys(Frame.sizes), ", ")
 
@@ -189,10 +204,21 @@ const flags = {
   backdrop: Flag.String("backdrop").pipe(
     Flag.withFallbackConfig(Config.String("COMFY_DRAW_BACKDROP")),
     Flag.filterMap(
-      (text) => parseColors(text),
-      () => 'one or more colors as "#b39ddb,#64b5f6", or none'
+      (text) => parseBackdrop(text),
+      () => `${backdropNames}, or one or more colors as "#b39ddb,#64b5f6"`
     ),
-    Flag.withDescription('Colors behind the window, as "#b39ddb,#64b5f6", or none (default: the theme\'s)'),
+    Flag.withDescription(
+      `What is behind the window: ${backdropNames}, or colors as "#b39ddb,#64b5f6", for soft lights "aurora:#b39ddb,#64b5f6" (default: the picture that the workflow made, blurred, or else a gradient in the theme's colors)`
+    ),
+    Flag.withDefault(Backdrop.picture())
+  ),
+  padding: Flag.Finite("padding").pipe(
+    Flag.withFallbackConfig(Config.Finite("COMFY_DRAW_PADDING")),
+    Flag.filter(
+      (padding) => padding >= 0,
+      () => "a number, 0 or more"
+    ),
+    Flag.withDescription("How much of the backdrop is around the window (default 64)"),
     Flag.optional
   ),
   bare: Flag.Boolean("bare").pipe(
@@ -393,7 +419,8 @@ export const draw = <E, R, EH = never, RH = never>(
           : Frame.window({
               title: Option.getOrUndefined(Option.orElse(input.title, () => titleOf(source.title, view))),
               caption: input.caption,
-              backdrop: Option.getOrUndefined(input.backdrop)
+              backdrop: input.backdrop,
+              padding: Option.getOrUndefined(input.padding)
             })
     }
     const files = yield* fontsOf(input.font)

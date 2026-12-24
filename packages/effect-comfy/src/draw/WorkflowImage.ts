@@ -24,6 +24,7 @@ import { arrange, canvasFills, drawCanvas, drawWorkflow } from "./internal/compo
 import { isPanel } from "./internal/names.ts"
 import { laidOut } from "./internal/layout/view.ts"
 import * as Pen from "./internal/pen.ts"
+import { softened } from "./internal/soften.ts"
 import * as Typeset from "./internal/typeset.ts"
 import * as Layout from "./Layout.ts"
 import * as Look from "./Look.ts"
@@ -89,6 +90,24 @@ const MOST = 24_000_000
 
 // The shape of picture that a workflow is laid out for when none is asked for.
 const natural: Frame.Size = { width: 1600, height: 1000 }
+
+// The picture that the workflow made: one on a node that ends it, before one that
+// another node loads or passes on.
+const resultOf = ({ links, nodes }: WorkflowView): Option.Option<Picture> => {
+  const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
+  const shown = Array.flatMap(nodes, ({ id, widgets }) =>
+    Array.filterMap(widgets, ({ kind }) =>
+      WidgetKind.$is("Picture")(kind) ? Result.succeed([id, kind.picture] as const) : Result.failVoid
+    )
+  )
+  return Option.map(
+    Option.orElse(
+      Array.findFirst(shown, ([id]) => !feeding.has(id)),
+      () => Array.head(shown)
+    ),
+    ([, picture]) => picture
+  )
+}
 
 // How many pixels of a PNG there are to one of its scene, along each side.
 const sharpness = ({ height, width }: Frame.Size, { scale = 2 }: Options): number =>
@@ -219,12 +238,12 @@ export const scene = Effect.fnUntraced(function* (
     return yield* new DrawFailed({ reason: "its nodes are too far apart to fit in a picture" })
   }
   framing.draw(pen, theme, stage, {
+    result: resultOf(view),
     canvas: () =>
       pen.group({ to }, () => drawCanvas(pen, theme, window, scale * Math.min(1, sharpness(stage, options)))),
     nodes: () => pen.group({ to }, () => drawWorkflow(pen, painter, theme, arranged))
   })
-  const { effects, fills } = framing.defs(theme, stage)
-  const { fills: made, groups, marks } = pen.drawing()
+  const { effects, fills, groups, marks } = pen.drawing()
   return Scene.modify(Scene.empty(stage.width, stage.height), () => ({
     marks,
     groups,
@@ -234,7 +253,7 @@ export const scene = Effect.fnUntraced(function* (
       ", "
     )}`,
     defs: {
-      fills: { ...canvasFills(theme), ...made, ...fills },
+      fills: { ...canvasFills(theme), ...fills },
       effects: { shadow: { _tag: "Blur", radius: painter.blur }, ...effects }
     }
   }))
@@ -282,7 +301,7 @@ export const png = Effect.fnUntraced(function* (
         "is not. Convert it, or draw an SVG"
     })
   }
-  const drawn = yield* scene(view, options)
+  const drawn = yield* Effect.mapError(softened(yield* scene(view, options)), (error) => failed(error))
   const scale = sharpness(drawn, options)
   if (Math.min(drawn.width, drawn.height) * scale < 1) {
     return yield* new DrawFailed({
