@@ -8,8 +8,8 @@
  * editor or a review, so a string or a name holds more than it shows.
  *
  * The code generator escapes these, and the repo's `no-invisible-characters`
- * lint rule (`scripts/lint/plugin.ts`) reports these, so a module the
- * generator writes passes the rule.
+ * lint rule (`scripts/lint/rules/no-invisible-characters.ts`) reports these, so
+ * a module the generator writes passes the rule.
  */
 import { Array, Option, String } from "effect"
 

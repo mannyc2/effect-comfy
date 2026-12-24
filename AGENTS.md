@@ -74,9 +74,9 @@ when a subpath gains a user.
 
 ## Lint
 
-Most conventions here are lint rules, and their messages say what to do. `scripts/lint/plugin.ts`
-explains the repo's own. Those see no types, so two of them need your attention even when they are
-silent:
+Most conventions here are lint rules, and their messages say what to do. The repo's own are in
+`scripts/lint/rules/`, each in a file that explains it. Those see no types, so two of them need your
+attention even when they are silent:
 
 - Write `Effect.map((x) => f(x))`, not `Effect.map(f)`. Passed as it is, `f` gets every argument the
   caller gives and loses its generics.

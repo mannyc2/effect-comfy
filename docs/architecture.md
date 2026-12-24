@@ -145,8 +145,24 @@ ComfyUI's API (also served under `/api/...`):
 ComfyUI reports progress over one WebSocket per `clientId`: JSON messages (`status`,
 `execution_start`, `execution_cached`, `executing`, `progress`, `executed`, `execution_success`,
 `execution_error`, `execution_interrupted`, and `progress_state` on newer servers) plus binary
-frames for live previews (a 4-byte event type, then for previews a 4-byte image format and the
-image bytes).
+frames for live previews and the text a node shows (a 4-byte event type, then the rest). The events
+below cover every message ComfyUI 0.50.0 sends:
+
+| ComfyUI                                            | `ServerEvent`                                  | Notes                                                                |
+| -------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------- |
+| `status`, `executing`, `progress`, ...             | `Status`, `Executing`, `Progress`, ...         | one case each, named after the message                               |
+| `execution_error`                                  | `ExecutionError`, `ExecutionBlocked`           | the second for an `ExecutionBlocker`, after which the run carries on |
+| `logs`                                             | `Logs`                                         | only once subscribed; `Events` leaves it to `SubscribeLogs`          |
+| `feature_flags`                                    | `FeatureFlags`                                 | the answer to the client's own, after each connection                |
+| `assets.seed.*` (nine)                             | `AssetsSeedStarted`, `AssetsSeedProgress`, ... | the scan of the model, input and output folders; to every client     |
+| `asset_export`                                     | `AssetExport`                                  | to every client                                                      |
+| `agent_status`                                     | `AgentStatus`                                  | with `--enable-agent`; to every client                               |
+| `chat.waiting`, `chat.input_closed`, `chat.output` | `ChatWaiting`, `ChatInputClosed`, `ChatOutput` | from 0.49.0                                                          |
+| binary 1                                           | `UnlabeledPreview`                             | to a client whose feature flags ComfyUI has not read                 |
+| binary 2                                           | none                                           | an image not yet encoded, which ComfyUI sends as type 1              |
+| binary 3                                           | `ProgressText`                                 | with its prompt from 0.48.0, for a client that asks (`featureFlags`) |
+| binary 4                                           | `Preview`                                      | with its prompt and node                                             |
+| any other text message                             | `Other`                                        | a custom node's own; a binary frame of another type is skipped       |
 
 Two streaming procedures cover it:
 
@@ -212,6 +228,16 @@ How the handlers do it:
   ComfyUI does not answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing
   the calls made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries,
   so a caller that wraps a call in `Effect.retry` owns that retry.
+- `Events` sends `ServerEvent`, a closed union, so a client older than its host cannot decode a case
+  added since: its stream ends there, with a defect, and its other calls go on. That is how a 0.0.4
+  client's `Events` ends at `FeatureFlags`. A message no version has a case for is `Other`, but a
+  message that gets a case of its own later ends the streams of the clients that knew it as `Other`.
+- `Events` is not split by caller. A host has one client id, so each of its callers gets the events
+  of all their prompts, text included (`ProgressText`, `ChatOutput`, and `ChatWaiting` with the
+  chat's whole history), as `GetQueue` and `GetHistory` already give all prompts to each. It also
+  gets what ComfyUI sends to every socket, such as the `ProgressText` of a node that names no client
+  (`send_progress_text` without `sid`), whoever queued the prompt. A `Run` gives its own prompt's
+  events only.
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
@@ -220,8 +246,9 @@ How the handlers do it:
   error answers, and the body says why it refused. A host drops the body, since an error page (a
   proxy's, say) can name ComfyUI's address, and drops Python `traceback` entries from validation
   reports (each node's issues in `nodeErrors`, on both rejected prompts and queued prompts with
-  outputs left out, and a rejection's own `extraInfo`) so server paths stay off the wire while
-  error types, messages, details and input names remain.
+  outputs left out, and a rejection's own `extraInfo`), jobs, and the data of custom nodes' messages
+  (`Other`), so server paths stay off the wire while error types, messages, details and input names
+  remain.
 - A validation report is read part by part (`internal/wire.ts`), not with one schema: a custom
   node may write any `extra_info`, or an issue missing a field, and refusing the whole answer as
   an `InvalidAnswer` would hide which node failed. A field that cannot be read is `""` or left
@@ -279,8 +306,7 @@ How the handlers do it:
   change of the wall clock moves no deadline. The stream then fails with that check's
   `ComfyRequestError`, so a caller can retry, give up or report it; any other failed check fails
   the stream at once.
-- Binary previews of type 1 carry no prompt id and are given to the prompt that is executing; type
-  4 previews carry it.
+- Binary previews of type 1 carry no prompt id, so no `Run` emits them; type 4 previews carry it.
 
 What each surface does with `Run`, with no extra code beyond the generic adapters: the CLI prints
 one JSON line per event; MCP sends each event as a progress notification (a preview without its
@@ -428,12 +454,19 @@ The contract decides the operations; the client keeps its plain service API.
 - `ComfyHandlers`: `ComfyRpcs.toLayer`, one handler per procedure, over `ComfyConnection`.
 - `ComfyClient` (service): its shape is derived from the contract,
   `RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof ComfyRpcs>>`, so signatures are never written
-  twice, and every layer fails only with the declared errors. Three layers provide it:
+  twice, and every layer fails only with the declared errors. These layers provide it:
   - `ComfyClient.layer`: the handlers in-process (`internal/inProcess.ts`, the wiring
     `RpcTest.makeClient` wraps, set so a defect fails only its own call), talking to ComfyUI
     directly. This is what most library users want.
   - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
     so the client and a `ComfyHost` can share one WebSocket and client id.
+  - `ComfyClient.layerFromHandlers`: the same wiring over handlers the caller provides. With
+    `ComfyClient.layerHandlers`, which pass each call on to another `ComfyClient`, and
+    `ComfyRpcs.toLayerHandler`, it replaces how one procedure is answered in front of any client.
+    Both layers are fresh, so such clients stack. A replaced handler has to be made fresh by whoever
+    writes it (`Layer.fresh`): it holds the client underneath, and memoized it would answer for a
+    second client with the first one's server. A `ComfyHost` builds its own handlers and does not
+    take replaced ones.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
     only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
@@ -628,9 +661,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `ComfySchema.NodeErrors`, shared by `PromptValidationError`, `Queued` and `PromptState`.
 - `src/ComfyEvents.ts`, `src/ComfyConnection.ts`: the WebSocket messages (including
   `progress_state` per-node/subgraph updates) and the connection (with optional custom `headers`
-  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes. The connection
-  carries the program's `Reactivity`, and invalidates every key of `ComfyRpcs.ReactivityKeys` in one pass
-  each time its WebSocket connects, the first time too, since what a query read before may be out of date.
+  sent on HTTP and WebSocket upgrade requests), as "How the handlers do it" describes. Every
+  message ComfyUI itself sends has a case of its own ("Streaming progress" lists them), and a message
+  of a type the module does not know, such as a custom node's own, is an `Other` event with its type
+  and data. The connection carries the program's `Reactivity`, and invalidates every key of
+  `ComfyRpcs.ReactivityKeys` in one pass each time its WebSocket connects, the first time too, since what a query read before may be out of date.
   `layer` provides Effect's own `Reactivity.layer`, as `SqliteClient.layer` and `Atom.context` do, so
   layers built together share one instance; `layerWithoutReactivity` (and `ComfyBackends`') takes the one
   it is given.
@@ -638,7 +673,11 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
   queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
   carries `startedAt`, `elapsedMs` and the running node's `stepsPerSecond`, counted from its first
-  step so that loading a model is not counted. Given the workflow, it carries `currentNodeClass`,
+  step so that loading a model is not counted, `runningSince` for the running nodes (`nodeStartedAt`
+  for `currentNode`), and `nodeMs`, how long each node ran. Those come from the states in
+  `ProgressState`, since ComfyUI runs nodes that wait on an API at the same time, and are kept by
+  display id, which is the workflow's node for each copy a loop makes. A server that sends no states
+  is timed from one `Executing` to the next. Given the workflow, it carries `currentNodeClass`,
   `currentNodeTitle` and `overallProgress`, the share of the workflow done: a node counts once
   until it reports steps and then by its steps, a cached node counts as done, and the share never
   moves back. `finishedNodes` lists the nodes that ran to the end.
@@ -662,7 +701,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `comfy.steps_per_second`, timed by when each event arrives. A failure or interruption ends the
   open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
-  `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
+  `layerFromHandlers`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
   `RpcSerialization.layerNdjson` for HTTP, or `RpcSerialization.layerSchemaBinary()` for binary
   transfers) and custom `headers`. `ComfyHost.layer` supports `protocol: "websocket" | "http"`,

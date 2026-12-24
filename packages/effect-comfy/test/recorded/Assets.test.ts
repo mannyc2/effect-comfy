@@ -41,6 +41,7 @@ import {
   SystemStats
 } from "../../src/ComfySchema.ts"
 import { type ComfyClient, ComfyConnection, ComfyError } from "../../src/index.ts"
+import { RawServerFeatures } from "../../src/internal/serverFeatures.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { fakeComfyNodeWith } from "../FakeComfyNode.ts"
 import * as Recording from "./Recording.ts"
@@ -103,7 +104,7 @@ const readers: ReadonlyArray<Reader> = [
   {
     matches: (m, p, s) => m === "GET" && p === "/features" && s === 200,
     label: "GET /features",
-    schema: Wire.RawServerFeatures,
+    schema: RawServerFeatures,
     keyed: false
   },
   {
@@ -385,7 +386,7 @@ for (const version of Recording.recordedAssets) {
         )
         assert.isTrue(Array.contains(rawSystem.system.argv, "--enable-assets"))
         assert.isTrue(Array.contains(rawSystem.system.argv, "--enable-asset-hashing"))
-        const features = yield* decode(Wire.RawServerFeatures, jsonBody(exchange(recording.http, "features")))
+        const features = yield* decode(RawServerFeatures, jsonBody(exchange(recording.http, "features")))
         assert.strictEqual(features.assets, true)
       })
     )

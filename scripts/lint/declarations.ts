@@ -1,6 +1,6 @@
 /**
  * Reads the call signatures of the functions a `.d.ts` file declares, for
- * `no-point-free` in `plugin.ts`, which asks them whether a call of one of
+ * the `no-point-free` rule, which asks them whether a call of one of
  * Effect's functions gives back a function: a dual called data-last,
  * `String.split(",")`, or a curried function, `String.replace("a", "b")`;
  * and for `data-first`, which asks whether such a call has a form that takes

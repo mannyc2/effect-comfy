@@ -57,6 +57,7 @@ import { PromptValidationError } from "../ComfyError.ts"
 import type { ObjectInfo } from "../workflow/NodeSpec.ts"
 import { pathPart } from "./http.ts"
 import { NullAsMissing } from "./nullAsMissing.ts"
+import { typedField } from "./typedField.ts"
 
 /**
  * A saved or gallery workflow, in either format, read as a JSON object; the
@@ -91,7 +92,8 @@ export const PromptRejected = Schema.Struct({
 
 const isJsonObject = Schema.is(AnyWorkflow)
 
-const scrubTraceback = (value: unknown): unknown => {
+/** `withoutTracebacks` for a value that may be no record, such as what a custom node sends. */
+export const scrubTraceback = (value: unknown): unknown => {
   if (Array.isArray(value)) {
     return Array.map(value, (item) => scrubTraceback(item))
   }
@@ -370,18 +372,6 @@ const RawJobError = Schema.Struct({
   exception_message: Schema.String,
   traceback: NullAsMissing(Schema.Array(Schema.String))
 })
-
-// A field read with its type when present and matching, or left out when sent
-// with another type or `null`, rather than failing the enclosing object.
-const typedField = <S extends Schema.Top>(schema: S) => {
-  const isMatch = Schema.is(schema)
-  return Schema.optional(Schema.Unknown).pipe(
-    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
-      decode: SchemaGetter.transformOptional((value) => Option.filter(value, (field) => isMatch(field))),
-      encode: SchemaGetter.passthroughSubtype()
-    })
-  )
-}
 
 const RawJobPreviewOutput = Schema.StructWithRest(
   Schema.Struct({
@@ -674,21 +664,6 @@ export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): 
   module === undefined
     ? `/templates/${pathPart(name)}.json`
     : `/api/workflow_templates/${pathPart(module)}/${pathPart(name)}.json`
-
-// -----------------------------------------------------------------------------
-// Feature flags
-// -----------------------------------------------------------------------------
-
-/** What `GET /features` sends, as `ServerFeatures`. */
-export const RawServerFeatures = Schema.StructWithRest(
-  Schema.Struct({
-    supports_preview_metadata: typedField(Schema.Boolean),
-    max_upload_size: typedField(Schema.Finite),
-    node_replacements: typedField(Schema.Boolean),
-    assets: typedField(Schema.Boolean)
-  }),
-  [Schema.Record(Schema.String, Schema.Unknown)]
-)
 
 // -----------------------------------------------------------------------------
 // Node replacements

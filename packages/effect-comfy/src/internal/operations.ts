@@ -18,9 +18,12 @@ import type * as Assets from "./assets.ts"
 import type * as Files from "./files.ts"
 import * as ComfyHttp from "./http.ts"
 import type * as Logs from "./logs.ts"
-import type * as Prompts from "./prompts.ts"
+import * as Prompts from "./prompts.ts"
+import { RawServerFeatures } from "./serverFeatures.ts"
 import type * as Templates from "./templates.ts"
 import * as Wire from "./wire.ts"
+
+const isPreview = ServerEvent.isAnyOf(["Preview", "UnlabeledPreview"])
 
 const Names = Schema.Array(Schema.String)
 
@@ -113,7 +116,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
 
   return {
     GetSystemStats: () => getJson("/system_stats", SystemStats),
-    GetFeatures: () => getJson("/features", Wire.RawServerFeatures),
+    GetFeatures: () => getJson("/features", RawServerFeatures),
     GetObjectInfo: ({ nodeClass }) =>
       getJson(nodeClass === undefined ? "/object_info" : `/object_info/${ComfyHttp.pathPart(nodeClass)}`, ObjectInfo),
     SearchNodes: (options) =>
@@ -166,12 +169,18 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     // it, and is left out here: a host guards `SubscribeLogs` more closely.
     Events: ({ previews }) =>
       Stream.unwrap(
-        Effect.map(connection.events, (subscription) =>
-          Stream.filter(
-            Stream.fromSubscription(subscription),
-            (event) => !ServerEvent.guards.Logs(event) && (previews === true || !ServerEvent.guards.Preview(event))
+        Effect.gen(function* () {
+          const keepTracebacks = yield* Prompts.KeepTracebacks
+          const events = Stream.filter(
+            Stream.fromSubscription(yield* connection.events),
+            (event) => !ServerEvent.guards.Logs(event) && (previews === true || !isPreview(event))
           )
-        )
+          return keepTracebacks
+            ? events
+            : Stream.map(events, (event) =>
+                ServerEvent.guards.Other(event) ? { ...event, data: Wire.scrubTraceback(event.data) } : event
+              )
+        })
       ),
     SubscribeLogs: ({ backlog }) => logs.follow({ backlog }),
     DescribeTemplate: ({ settings, source, uploading }) =>

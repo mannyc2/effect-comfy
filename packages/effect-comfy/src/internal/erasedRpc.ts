@@ -178,6 +178,30 @@ export const flatClient = <Rpcs extends Rpc.Any, E = never>(
   return client as unknown as RpcClient.RpcClient.Flat<Rpcs, E>
 }
 
+/** A handler for each procedure in `Rpcs`, needing no service, as `RpcGroup.toLayer` takes them. */
+export type Handlers<Rpcs extends Rpc.Any> = {
+  readonly [Current in Rpcs as Current["_tag"]]: Rpc.ToHandlerFn<Current, never>
+}
+
+/**
+ * Handlers for `group` that answer every call with `client`'s answer to it,
+ * passing on the headers the call came with.
+ */
+export const forwarding = <Rpcs extends Rpc.Any>(
+  group: RpcGroup.RpcGroup<Rpcs>,
+  client: RpcClient.RpcClient.Flat<Rpcs>
+): Handlers<Rpcs> => {
+  const call = erase(client)
+  const handlers = Record.fromEntries(
+    Array.map(Array.fromIterable(group.requests.keys()), (tag) => [
+      tag,
+      (payload: unknown, { headers }: { readonly headers: Headers.Headers }) => call(tag, payload, { headers })
+    ])
+  )
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each handler calls the procedure it is named after, on a client of the same group
+  return handlers as unknown as Handlers<Rpcs>
+}
+
 /**
  * The procedures named in `expose`, in group order, and a problem for each
  * name the group does not have.

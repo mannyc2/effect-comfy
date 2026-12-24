@@ -111,11 +111,33 @@ unsubscribes when the stream ends:
 comfy("SubscribeLogs", { backlog: true }).pipe(Stream.runForEach((entry) => Console.log(entry.time, entry.text)))
 ```
 
+`Events` streams what ComfyUI sends over its WebSocket. Every message ComfyUI 0.50.0 sends has a typed
+case of `ServerEvent`: a prompt's progress, the text a node shows while it runs (`ProgressText`), the
+server's feature flags, its scan and export of assets, its agent's state, and its chat nodes'
+messages. The messages custom nodes send of their own (`PromptServer.instance.send_sync`) come as
+`Other`, with the type and the data as they came. Read the data with a `Schema`:
+
+```ts
+const Monitor = Schema.Struct({ cpu_utilization: Schema.Finite })
+
+const cpu = comfy("Events", {}).pipe(
+  Stream.filter((event) => ComfyEvents.ServerEvent.guards.Other(event)),
+  Stream.filter((event) => event.type === "crystools.monitor"),
+  Stream.mapEffect((event) => Schema.decodeUnknownEffect(Monitor)(event.data))
+)
+```
+
 `PromptState.fold` turns a run's events into snapshots for a progress display: the status, the
 running node, `elapsedMs` and the running node's `stepsPerSecond`. Given the workflow, a snapshot
 also names the running node's class and title and has `overallProgress`, from 0 to 1, in which a
 node counts once, or by its steps once it reports them, and cached nodes count as done.
-`PromptState.reduce` takes one event at a time, with the time it arrived.
+`nodeMs` holds how long each node ran, by its id in the workflow, to see where a run's time goes or
+compare two versions of a workflow. A node in a loop has the time of all its turns, and the node that
+starts the loop the time of the whole loop. Nodes that ran at the same time, as API nodes do, each
+have their whole time, so the times can add up to more than `elapsedMs`. What ran while the WebSocket
+was down is not fully known: a node that ended then counts until the first event after, one that
+started then counts from that event, and one that did both is not in `nodeMs`. `PromptState.reduce`
+takes one event at a time, with the time it arrived.
 
 ```ts
 const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe(
@@ -206,7 +228,8 @@ comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in th
 ```
 
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
-inputs. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
+inputs and output nodes; `Template.outputNodes` finds one of those by its title in that answer, for
+`ComfySchema.imagesOf` to read the images of. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
 never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/workflow`)
 converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s,
 and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow built with
@@ -233,6 +256,28 @@ const workflow = Graph.build((graph) => {
 })
 
 comfy("Run", { workflow })
+```
+
+`Graph.buildWith` also returns what its function returns, such as the nodes that save the images, and
+`Graph.nodeId` finds them in a run's outputs. A workflow is then an ordinary function with typed
+inputs and results. Declared with Effect's `Rpc.make`, with `ComfyRpcs.RunErrors` as its error, the
+same function is an MCP tool through `RpcMcp` or a command through `RpcCli`
+([example](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/14-workflow-as-a-function.ts)).
+
+With `onto`, `Graph.build` adds nodes to a workflow that exists, such as one saved in the editor, whose
+nodes keep their ids. `Graph.findSingle` gives one of them with typed outputs, and
+`graph.replaceUses` puts a node between an output and everything that reads it:
+
+```ts
+const withLora = Result.map(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple), (loader) =>
+  Graph.build(
+    (graph) => {
+      const lora = graph.add(Nodes.LoraLoaderModelOnly, { model: loader.MODEL, lora_name: "ink.safetensors" })
+      graph.replaceUses(loader.MODEL, lora)
+    },
+    { onto: saved }
+  )
+)
 ```
 
 `Graph.toSchema(Nodes.KSampler)` is an Effect `Schema` of the values a class takes (its links left
@@ -300,6 +345,56 @@ drives the adapters:
 `RpcMcp.layer(ComfyRpcs.ComfyRpcs, { client: Effect.service(ComfyClient.ComfyClient), expose })`.
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
+
+Update a host's clients along with it. The `Events` stream of a 0.0.4 client ends at the first event
+0.0.4 does not know, which a newer host sends as soon as it connects to ComfyUI (`FeatureFlags`). It
+ends with a defect, so `Effect.catchTag` and a retry of typed errors do not see it. The client's other
+calls, `Run` among them, go on.
+
+All callers of a host share its connection to ComfyUI, so `Events` gives each of them the events of
+the others' prompts, with the text in them: what a node shows while it runs (`ProgressText`, such as
+a language model's answer as it is written), each chat message (`ChatOutput`) and, when a chat waits
+for its user, the whole chat so far (`ChatWaiting`). ComfyUI also sends some nodes' `ProgressText` to
+every client, so that of a prompt queued in a browser reaches the host's callers too. Give a host's
+token only to callers who may read each other's prompts.
+
+To change what a call does for every caller, replace its handler. `ComfyClient.layerHandlers` passes
+each call on to the client you have, `ComfyRpcs.toLayerHandler` answers one procedure your way, and
+`ComfyClient.layerFromHandlers` makes a `ComfyClient` of the two, with the same payloads, answers and
+errors. This one frees GPU memory and runs once more when a run is out of it, over a server, a host
+or a pool alike:
+
+```ts
+const RetryRun = Layer.fresh(
+  ComfyRpcs.ComfyRpcs.toLayerHandler(
+    "Run",
+    Effect.map(
+      ComfyClient.ComfyClient,
+      (comfy) => (payload) =>
+        Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
+          ComfyError.isOutOfMemory(error)
+            ? Stream.unwrap(
+                Effect.as(
+                  comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+                  comfy("Run", { ...payload, promptId: undefined })
+                )
+              )
+            : Stream.fail(error)
+        )
+    )
+  )
+)
+
+const Retrying = ComfyClient.layerFromHandlers.pipe(
+  Layer.provide(RetryRun),
+  Layer.provide(ComfyClient.layerHandlers),
+  Layer.provide(Comfy)
+)
+```
+
+Keep the `Layer.fresh`: a layer used twice in a program is built once, so without it a handler in
+front of the clients of two servers sends the runs of both to the first one's server. `RunTemplate`
+queues its prompt without calling `Run`, so replace both to change every run.
 
 To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
 `Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide

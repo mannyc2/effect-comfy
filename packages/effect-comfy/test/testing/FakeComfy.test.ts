@@ -2413,8 +2413,8 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it)
       const fake = yield* FakeComfy.Fake
       const connection = yield* ComfyConnection.ComfyConnection
       const events = yield* connection.events
-      yield* PubSub.take(events)
-      yield* PubSub.take(events)
+      // `Connected`, `Status` and `FeatureFlags`.
+      yield* PubSub.takeBetween(events, 3, 3)
       // Up for a second, so the socket is opened again as soon as it closes.
       yield* TestClock.adjust("1 second")
       yield* fake.dropSockets
