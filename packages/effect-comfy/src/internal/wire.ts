@@ -669,7 +669,8 @@ export const RawServerFeatures = Schema.StructWithRest(
   Schema.Struct({
     supports_preview_metadata: flagOf(Schema.Boolean),
     max_upload_size: flagOf(Schema.Finite),
-    node_replacements: flagOf(Schema.Boolean)
+    node_replacements: flagOf(Schema.Boolean),
+    assets: flagOf(Schema.Boolean)
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
 )

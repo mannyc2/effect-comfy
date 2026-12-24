@@ -502,7 +502,9 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("Assets that are off", (it)
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       const id = nobody
-      assert.strictEqual((yield* comfy("GetFeatures", undefined))["assets"], false)
+      const features: ComfySchema.ServerFeatures = yield* comfy("GetFeatures", undefined)
+      const assetsEnabled: boolean | undefined = features.assets
+      assert.strictEqual(assetsEnabled, false)
       const errors = yield* Effect.all([
         Effect.flip(comfy("ListAssets", {})),
         Effect.flip(comfy("GetAsset", { id })),

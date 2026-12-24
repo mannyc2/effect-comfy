@@ -543,7 +543,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   of its own; when none does, it fails as a backend that could not answer did, or else with the
   `ModelMetadataNotFound` that found the most.
   `GetFeatures` reads `/features` (`ComfySchema.ServerFeatures`): the flags it types
-  (`supports_preview_metadata`, `max_upload_size`, `node_replacements`) when they have that type,
+  (`supports_preview_metadata`, `max_upload_size`, `node_replacements`, `assets`) when they have that type,
   and every other flag as it comes, since custom nodes and newer servers add their own. A pool of
   several asks which backend to read (`BackendRequired`), as each server has flags of its own.
   `GetNodeReplacements` reads `/node_replacements` (`ComfySchema.NodeReplacements`): for each old

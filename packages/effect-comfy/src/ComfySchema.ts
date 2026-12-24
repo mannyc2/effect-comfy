@@ -197,6 +197,7 @@ export type ModelMetadata = typeof ModelMetadata.Type
  *   (`--max-upload-size`).
  * - `node_replacements`: it lists the classes it replaces
  *   (`GetNodeReplacements`) and replaces them in the prompts it is sent.
+ * - `assets`: its Assets API is enabled (`--enable-assets`).
  *
  * Every other flag is kept under ComfyUI's name, as sent: those its
  * frontend reads (`show_signin_button`, `extension`, ...), those set with
@@ -212,7 +213,8 @@ export const ServerFeatures = Schema.StructWithRest(
   Schema.Struct({
     supports_preview_metadata: Schema.optional(Schema.Boolean),
     max_upload_size: Schema.optional(Schema.Finite),
-    node_replacements: Schema.optional(Schema.Boolean)
+    node_replacements: Schema.optional(Schema.Boolean),
+    assets: Schema.optional(Schema.Boolean)
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
 )

@@ -53,7 +53,13 @@ layer(FakeComfy.layerClient)("GetFeatures and GetNodeReplacements", (test) => {
 // Flags a custom node or a newer ComfyUI sends, of other types than the ones
 // this client reads; and replacements a custom node wrote by hand.
 const Odd = FakeComfy.layerClientWith({
-  features: { max_upload_size: "100MB", node_replacements: "yes", supports_preview_metadata: true, custom: [1] },
+  features: {
+    max_upload_size: "100MB",
+    node_replacements: "yes",
+    assets: "yes",
+    supports_preview_metadata: true,
+    custom: [1]
+  },
   nodeReplacements: {
     OldSampler: [
       {
