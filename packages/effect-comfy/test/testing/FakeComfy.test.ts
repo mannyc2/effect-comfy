@@ -21,6 +21,7 @@ import {
   String
 } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, type HttpServerError } from "effect/http"
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../../src/index.ts"
@@ -2561,6 +2562,35 @@ layer(Env, { buildPerTest: true })("FakeComfy log", (it) => {
   it.effect("serves ComfyUI's own node replacements", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* jsonAt("/node_replacements"), FakeComfy.nodeReplacements)
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(Layer.empty)("FakeComfy worker", (it) => {
+  it.effect("stays idle under a sync scheduler without publishing spurious queue changes", () =>
+    Effect.gen(function* () {
+      const runtime = Atom.runtime(FakeComfy.layerClient)
+      const queueAtom = runtime.atom(Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetQueue", undefined)))
+      const registry = AtomRegistry.make()
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()))
+      const seen = yield* Queue.unbounded<ComfySchema.Queue>()
+      const stop = registry.subscribe(
+        queueAtom,
+        (result) => {
+          if (AsyncResult.isSuccess(result) && !result.waiting) {
+            Queue.offerUnsafe(seen, result.value)
+          }
+        },
+        { immediate: true }
+      )
+      yield* Effect.addFinalizer(() => Effect.sync(stop))
+      assert.deepStrictEqual(yield* Queue.take(seen), { running: [], pending: [] })
+      // A macrotask only runs once microtasks drain: an idle worker publishing
+      // changes on every take starves the event loop here.
+      yield* Effect.callback<void>((resume) => {
+        const handle = setImmediate(() => resume(Effect.void))
+        return Effect.sync(() => clearImmediate(handle))
+      })
     }).pipe(Effect.scoped)
   )
 })
