@@ -2748,25 +2748,8 @@ const linkProblems = (
 ): ReadonlyArray<Problem> => [
   ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
   ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
-  ...Array.filterMap(links.links, (link) =>
-    Option.match(
-      Option.flatMap(Record.get(workflow, link.source), (source) =>
-        Option.map(Record.get(specs, source.class_type), (spec) => [source, spec] as const)
-      ),
-      {
-        onNone: () => Result.failVoid,
-        onSome: ([source, spec]) =>
-          link.slot < spec.outputs.length
-            ? Result.failVoid
-            : Result.succeed(
-                Problem.cases.MissingOutput.make({
-                  ...link,
-                  classType: source.class_type,
-                  outputs: spec.outputs.length
-                })
-              )
-      }
-    )
+  ...Array.map(ApiGraph.missingOutputs(workflow, specs, links.links), (missing) =>
+    Problem.cases.MissingOutput.make(missing)
   ),
   ...Array.map(ApiGraph.loops(links.graph), (nodes) => Problem.cases.Loop.make({ nodes }))
 ]

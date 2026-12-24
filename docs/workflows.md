@@ -830,9 +830,10 @@ a `Graph.file()` input's choices are the server's, so any name passes.
 with its choices (when known) and whether they are files, or one of the V3 dynamic inputs with
 the fields it expands into. `Graph.validate` makes `Field`s from `Graph.Input`s, `ComfyPreflight`
 from `NodeSpec`s, and both call the one `check`, which walks the workflow, expands the dynamic
-inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which `Template`
-uses too). The one thing the two decide differently is what a value missing from a combo's list
-means, so `check` takes it as a function: offline it is always `NotInList`; live it is a
+inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which
+`Template`, `EditorWorkflow.fromApi` and `GraphCodegen` use too). The one thing the two decide
+differently is what a value missing from a combo's list means, so `check` takes it as a function:
+offline it is always `NotInList`; live it is a
 `MissingInputFile` for an upload input, a `MissingModel` for a list of files (or a name that reads
 as a file), and otherwise `NotInList`. `Graph.Problem` holds the cases both find and
 `ComfyPreflight.Problem` adds the live ones, so a `Graph.Problem` is a `ComfyPreflight.Problem`. A
