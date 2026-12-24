@@ -360,6 +360,51 @@ export const ImageRef = Schema.Struct({
 export type ImageRef = typeof ImageRef.Type
 
 /**
+ * A file in a chat message: which file, and what it holds.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const ChatFile = Schema.Struct({ ...ImageRef.fields, kind: Schema.Literals(["image", "audio", "video"]) })
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type ChatFile = typeof ChatFile.Type
+
+/**
+ * One message of a chat that ComfyUI's `Chat` node keeps: the user's, or the
+ * model's.
+ *
+ * A model asks for media with a tag in its text (`<image>a cat</image>`).
+ * `replacements` says which files take the place of which part of `text`;
+ * `start` and `end` count Unicode code points, as Python does, so an emoji
+ * before them is one, not the two of a JavaScript string's index.
+ * `replacements` is empty in a chat's history when ComfyUI's asset system is
+ * off, as ComfyUI does not keep the files then. `mediaTags` lists the tags the
+ * workflow gives its media.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const ChatMessage = Schema.Struct({
+  messageId: Schema.String,
+  kind: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  replacements: Schema.Array(
+    Schema.Struct({ start: Schema.Finite, end: Schema.Finite, items: Schema.Array(ChatFile) })
+  ),
+  mediaTags: Schema.Array(Schema.String)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type ChatMessage = typeof ChatMessage.Type
+
+/**
  * The value a file input, such as LoadImage's `image`, takes for a file on
  * the server: its path in its folder (`masks/cat.png`), followed by the
  * folder when that is not `input` (`ComfyUI_00001_.png [output]`), as

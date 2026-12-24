@@ -24,6 +24,7 @@ time: each one introduces what the next ones take for granted.
 | [11-multi-backend-host](./src/11-multi-backend-host.ts)                 | Serve multiple ComfyUI GPUs behind one host with consistent-hash VRAM affinity, circuit breaking, Prometheus `/metrics`, and `ClusterControl`.                                        |
 | [12-dry-run](./src/12-dry-run.ts)                                       | A dry run of your app with `DryRun`: the server's classes read once, each workflow checked as ComfyUI would, nothing queued.                                                          |
 | [13-compare-prompts](./src/13-compare-prompts.ts)                       | An eval: which of two system messages makes a prompt writer better, judged by a second model, with every result kept in SQLite. Uses `effect-comfy/eval`, which is not published yet. |
+| [14-workflow-as-a-function](./src/14-workflow-as-a-function.ts)         | A workflow as a function with typed inputs and images, and the same function as an MCP tool, its arguments checked by the same schema.                                                |
 
 ## Running them
 

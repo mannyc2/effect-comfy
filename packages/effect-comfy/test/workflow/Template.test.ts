@@ -125,7 +125,11 @@ describe("Template.make", () => {
           "2": { class_type: "ImageScaleBy", inputs: { image: ["3", 0], upscale_method: "area", scale_by: 2 } },
           "3": { class_type: "ImageScaleBy", inputs: { image: ["2", 0], upscale_method: "area", scale_by: 2 } },
           "4": { class_type: "ImageScaleBy", inputs: { image: ["4", 0], upscale_method: "area", scale_by: 2 } },
-          "5": { class_type: "SaveImage", inputs: { images: ["9", 0], filename_prefix: "x" } }
+          "5": { class_type: "SaveImage", inputs: { images: ["9", 0], filename_prefix: "x" } },
+          "6": { class_type: "SaveImage", inputs: { images: ["3", 0], filename_prefix: "y" } },
+          "7": { class_type: "SaveImage", inputs: { images: ["4", 0], filename_prefix: "z" } },
+          // No output node reads this loop, so ComfyUI never runs it.
+          "8": { class_type: "ImageScaleBy", inputs: { image: ["8", 0], upscale_method: "area", scale_by: 2 } }
         })
       )
       assert.deepStrictEqual(problems, [
@@ -158,8 +162,15 @@ describe("Template.make", () => {
           "7": { class_type: "ImageScaleBy", inputs: scale },
           "8": { class_type: "SaveImage", inputs: { images: ["7", 0], filename_prefix: "x" } },
           "9": { class_type: "SaveImage", inputs: { filename_prefix: "y" } },
-          // No output node reads it, so ComfyUI never runs it.
-          "10": { class_type: "ImageScaleBy", inputs: scale }
+          // No output node reads these, so ComfyUI never runs them.
+          "10": { class_type: "ImageScaleBy", inputs: scale },
+          "11": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 2] } },
+          "12": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["99", 0] } },
+          "13": { class_type: "ImageScaleBy", inputs: { ...scale, image: [1, 0] } },
+          ...Record.fromIterableWith(["2", "3", "4", "5", "6"], (node) => [
+            `save${node}`,
+            { class_type: "SaveImage", inputs: { images: [node, 0], filename_prefix: node } }
+          ])
         })
       )
       assert.deepStrictEqual(problems, [
@@ -183,6 +194,40 @@ describe("Template.make", () => {
         Template.describeProblem(problems[4] ?? assert.fail("no missing output")),
         "Node 6's image is linked to output 2 of node 1 (LoadImage), which has outputs 0 to 1. Link it to an output that is there."
       )
+    })
+  )
+
+  // ComfyUI checks only what the targeted outputs read, so a partial run is
+  // not refused for a broken link on a branch it leaves out.
+  it.effect("checks the links of only the nodes a targeted output reads from", () =>
+    Effect.gen(function* () {
+      const scale = { upscale_method: "area", scale_by: 2 }
+      const workflow = {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "2": {
+          class_type: "SaveImage",
+          inputs: { images: ["1", 0], filename_prefix: "whole" },
+          _meta: { title: "Whole" }
+        },
+        "3": { class_type: "ImageScaleBy", inputs: { ...scale, image: ["1", 7] } },
+        "4": {
+          class_type: "SaveImage",
+          inputs: { images: ["3", 0], filename_prefix: "scaled" },
+          _meta: { title: "Scaled" }
+        }
+      }
+      const whole = yield* make(workflow, undefined, { outputs: ["Whole"] })
+      assert.deepStrictEqual(
+        Array.map(whole.outputs, ({ node }) => node),
+        ["2", "4"]
+      )
+      const missingOutput = { node: "3", input: "image", source: "1", classType: "LoadImage", slot: 7, outputs: 2 }
+      assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs: ["Scaled"] })), [
+        { _tag: "MissingOutput", ...missingOutput }
+      ])
+      // Without targets every output is checked, and a broken link on one of
+      // them is still refused.
+      assert.deepStrictEqual(yield* problemsOf(make(workflow)), [{ _tag: "MissingOutput", ...missingOutput }])
     })
   )
 

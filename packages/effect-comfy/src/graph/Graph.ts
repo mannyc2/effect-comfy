@@ -25,6 +25,10 @@
  * `ComfyPreflight` checks a workflow against a live server, its files
  * included, before it is queued.
  *
+ * `build` also adds nodes to a workflow that exists (`onto`), such as one saved
+ * in the editor: `findSingle` gives one of its nodes with typed outputs, and the
+ * builder's `replaceUses` puts a node between an output and what reads it.
+ *
  * `toSchema` gives the values a class takes as an Effect `Schema`, ranges
  * and choices included, for the forms, flags and HTTP APIs that fill them.
  *
@@ -40,7 +44,9 @@
  */
 import { Array, Formatter, Match, Option, Order, Predicate, Record, Result, Schema, String, Tuple } from "effect"
 import type { Choice, Upload } from "../workflow/NodeSpec.ts"
+import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
+import * as ApiGraph from "../internal/apiGraph.ts"
 import * as Numbers from "../internal/numbers.ts"
 import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
@@ -902,6 +908,11 @@ export interface AddOptions {
  *   (`upscale/KSampler`), within the scopes it is in, so the nodes of a part
  *   used twice have titles of their own, which a template names their
  *   inputs by (`upscale/KSampler.seed`).
+ * - `replaceUses`: has every node the workflow has so far that reads the output
+ *   `from` read `to` instead, so a node goes between an output and what reads
+ *   it. The node of `to`, and every node it reads from through any number of
+ *   links, stay as they are: reading `to`, they would read themselves. A node
+ *   added afterwards reads what it is given, `from` included.
  *
  * **Example** (Sharing a loader and telling two passes apart)
  *
@@ -941,6 +952,7 @@ export interface Builder {
   ) => Handle<O>
   readonly node: (classType: string, inputs: Readonly<Record<string, unknown>>, options?: AddOptions) => Untyped
   readonly scope: <A>(name: string, define: (graph: Builder) => A) => A
+  readonly replaceUses: <T extends string>(from: Output<T>, to: Output<NoInfer<T>>) => void
 }
 
 /**
@@ -985,7 +997,74 @@ export type Ids = "sequential" | "semantic" | "content"
  */
 export interface BuildOptions {
   readonly ids?: Ids | undefined
+  /**
+   * A workflow to add the nodes to, which is not changed itself. Its nodes
+   * keep their ids, the ones added take ids it does not use, and `memo` finds
+   * its nodes too. `findSingle` gives one of its nodes for the new ones to
+   * read.
+   *
+   * @since 0.0.5
+   */
+  readonly onto?: ApiWorkflow.Nodes | undefined
 }
+
+/**
+ * The one node of a class that a workflow has, with typed outputs, as `add`
+ * returns the nodes it adds: `ApiWorkflow.findSingle` for a node class. Nodes
+ * built `onto` the workflow link to it, and `nodeId` reads its id. `filter`
+ * picks among several nodes of the class. It fails with `SingleNodeNotFound`
+ * when it finds none or several. Only the class's name is compared: the
+ * outputs are those `nodeClass` declares, so generate the classes from the server
+ * the workflow runs on.
+ *
+ * **Example** (Putting a LoRA between a saved workflow's loader and its sampler)
+ *
+ * ```ts import.meta.vitest
+ * import { Result, Schema } from "effect"
+ * import { Graph } from "effect-comfy/graph"
+ * import { Samples } from "effect-comfy/testing"
+ * import { ApiWorkflow } from "effect-comfy/workflow"
+ *
+ * const Loader = Graph.node("CheckpointLoaderSimple", {
+ *   inputs: { ckpt_name: Graph.file() },
+ *   outputs: [["MODEL", "MODEL"], ["CLIP", "CLIP"], ["VAE", "VAE"]]
+ * })
+ * const Lora = Graph.node("LoraLoaderModelOnly", {
+ *   inputs: { model: Graph.link("MODEL"), lora_name: Graph.file() },
+ *   outputs: [["MODEL", "MODEL"]]
+ * })
+ *
+ * const saved = Schema.decodeUnknownSync(ApiWorkflow.Nodes)(Samples.txt2img)
+ * const withLora = Result.map(Graph.findSingle(saved, Loader), (loader) =>
+ *   Graph.build(
+ *     (graph) => {
+ *       const lora = graph.add(Lora, { model: loader.MODEL, lora_name: "ink.safetensors" })
+ *       graph.replaceUses(loader.MODEL, lora)
+ *     },
+ *     { onto: saved }
+ *   )
+ * )
+ * const workflow = Result.getOrThrow(withLora)
+ *
+ * workflow["1"]?.inputs // => { model: ["4", 0], lora_name: "ink.safetensors" }
+ * workflow["3"]?.inputs["model"] // => ["1", 0]
+ * ```
+ *
+ * @since 0.0.5
+ * @category getters
+ */
+export const findSingle = <I extends Inputs, O extends Outputs>(
+  workflow: ApiWorkflow.Nodes,
+  nodeClass: Node<I, O>,
+  filter: ApiWorkflow.NodeFilter = {}
+): Result.Result<Handle<O>, ApiWorkflow.SingleNodeNotFound> =>
+  Result.map(
+    ApiWorkflow.findSingle(
+      Record.fromEntries(ApiWorkflow.findNodes(workflow, { classType: nodeClass.classType })),
+      filter
+    ),
+    ([id]) => handleOf(nodeClass, id)
+  )
 
 // An output becomes ComfyUI's `[node, slot]` link. ComfyUI reads any other
 // list as a link too, so a list value is sent as `{ "__value__": [...] }`,
@@ -1172,34 +1251,65 @@ export const buildWith = <A>(
   options?: BuildOptions
 ): { readonly workflow: Record<string, ApiNode>; readonly result: A } => {
   // Added to in place: a copy per node would make a large workflow quadratic.
-  const nodes: Array<readonly [string, ApiNode]> = []
-  const taken = new Set<string>()
+  const nodes = new Map<string, ApiNode>(Record.toEntries(options?.onto ?? {}))
   // The node `memo` returns for a class and its inputs.
   const memoized = new Map<string, string>()
+  const remember = (id: string, classType: string, inputs: ReadonlyArray<Sent>): void => {
+    const key = identity(classType, inputs)
+    if (!memoized.has(key)) {
+      memoized.set(key, id)
+    }
+  }
+  const rememberAll = (): void => {
+    memoized.clear()
+    for (const [id, { class_type: classType, inputs }] of nodes) {
+      remember(id, classType, Record.toEntries(inputs))
+    }
+  }
+  rememberAll()
   const ids = options?.ids ?? "sequential"
   // `base`, or `base_2`, `base_3`, ... when it is taken.
   const free = (base: string): string => {
     let id = base
-    for (let next = 2; taken.has(id); next++) {
+    for (let next = 2; nodes.has(id); next++) {
       id = `${base}_${next}`
     }
     return id
   }
+  let last = 0
+  const nextNumber = (): string => {
+    do {
+      last++
+    } while (nodes.has(`${last}`))
+    return `${last}`
+  }
   const append = (classType: string, inputs: ReadonlyArray<Sent>, title: string): string => {
     const id =
       ids === "sequential"
-        ? `${nodes.length + 1}`
+        ? nextNumber()
         : free(
             ids === "semantic"
               ? String.replaceAll(title, ".", "_")
               : hashOf(`${title}\u{0}${identity(classType, inputs)}`)
           )
-    taken.add(id)
-    nodes.push([id, { class_type: classType, inputs: Record.fromEntries(inputs), _meta: { title } }])
-    if (!memoized.has(identity(classType, inputs))) {
-      memoized.set(identity(classType, inputs), id)
-    }
+    nodes.set(id, { class_type: classType, inputs: Record.fromEntries(inputs), _meta: { title } })
+    remember(id, classType, inputs)
     return id
+  }
+  const replaceUses = ({ [OutputTypeId]: from }: Output, { [OutputTypeId]: to }: Output): void => {
+    const upstream = new Set(ApiGraph.upstream(ApiGraph.fromNodes(Record.fromEntries(nodes)).graph, [to.node]))
+    const reads = (value: unknown): boolean =>
+      ApiGraph.isLink(value) && value[0] === from.node && value[1] === from.slot
+    for (const [id, reader] of nodes) {
+      if (!upstream.has(id) && Record.some(reader.inputs, (value) => reads(value))) {
+        nodes.set(id, {
+          ...reader,
+          inputs: Record.map(reader.inputs, (value) => (reads(value) ? [to.node, to.slot] : value))
+        })
+      }
+    }
+    // `memo` knows a node by its inputs, which have changed.
+    rememberAll()
   }
   const builder = (scopes: ReadonlyArray<string>): Builder => {
     const titled = (title: string): string => Array.join([...scopes, title], "/")
@@ -1230,7 +1340,8 @@ export const buildWith = <A>(
         )
         return { [NodeTypeId]: { id }, output: (slot) => outputAt(id, slot) }
       },
-      scope: (name, scoped) => scoped(builder([...scopes, name]))
+      scope: (name, scoped) => scoped(builder([...scopes, name])),
+      replaceUses
     }
   }
   const result = define(builder([]))

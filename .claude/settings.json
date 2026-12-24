@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "Bash(npm publish *)",
+      "Bash(bun publish *)",
+      "Bash(bun run release *)",
+      "Bash(bun run repo:deploy *)",
+      "Bash(alchemy deploy *)",
+      "Bash(alchemy destroy *)",
+      "Bash(bunx alchemy deploy *)",
+      "Bash(bunx alchemy destroy *)",
+      "Bash(git * --hard*)",
+      "Bash(git checkout -- *)",
+      "Bash(git clean *)",
+      "Bash(git restore *)",
+      "Bash(git stash clear *)",
+      "Bash(git stash drop *)"
+    ]
+  }
+}

@@ -617,6 +617,12 @@ const statusFrame = (queueRemaining: number, sid?: string) =>
 
 type Preview = NonNullable<typeof Step.Type.preview>
 
+const u32 = (value: number): Uint8Array => {
+  const bytes = new Uint8Array(4)
+  new DataView(bytes.buffer).setUint32(0, value)
+  return bytes
+}
+
 // Binary frame type 4: u32 type, u32 metadata length, metadata JSON, image.
 const previewFrame = (
   promptId: string,
@@ -635,11 +641,23 @@ const previewFrame = (
       image_type: `image/${preview.format}`
     })
   )
-  const header = new Uint8Array(8)
-  const view = new DataView(header.buffer)
-  view.setUint32(0, 4)
-  view.setUint32(4, metadata.length)
-  return Bytes.concat([header, metadata, preview.image])
+  return Bytes.concat([u32(4), u32(metadata.length), metadata, preview.image])
+}
+
+// Binary frame type 3: u32 type, then the prompt id (ComfyUI 0.48.0 and
+// later) and the node, each after its u32 length, then the text.
+const progressTextFrame = (node: string, text: string, promptId: string | undefined): Uint8Array => {
+  const encoder = new TextEncoder()
+  const prefixed = (part: string) => {
+    const bytes = encoder.encode(part)
+    return [u32(bytes.length), bytes]
+  }
+  return Bytes.concat([
+    u32(3),
+    ...(promptId === undefined ? [] : prefixed(promptId)),
+    ...prefixed(node),
+    encoder.encode(text)
+  ])
 }
 
 interface Job {
@@ -871,6 +889,23 @@ export class Fake extends Context.Service<
      * The fake keeps it in its log and sends it to the client ids subscribed.
      */
     readonly log: (text: string) => Effect.Effect<void>
+    /**
+     * Sends every client a message, as ComfyUI and custom nodes do with
+     * `PromptServer.instance.send_sync(type, data)`: one of a custom node's own
+     * type, or one of ComfyUI's that the fake does not send by itself, such as
+     * `chat.waiting`.
+     *
+     * @since 0.0.5
+     */
+    readonly send: (type: string, data: Readonly<Record<string, unknown>>) => Effect.Effect<void>
+    /**
+     * Sends every client the text a node shows on itself, as a node does with
+     * `PromptServer.instance.send_progress_text(text, node)`. Without
+     * `promptId` it goes as ComfyUI before 0.48.0 sends it.
+     *
+     * @since 0.0.5
+     */
+    readonly sendProgressText: (node: string, text: string, promptId?: string) => Effect.Effect<void>
     /** The client ids subscribed to ComfyUI's log: now, then after each change. */
     readonly logSubscribers: Stream.Stream<ReadonlyArray<string>>
   }
@@ -1241,19 +1276,22 @@ const fakeLayer = (options: Options) =>
       // the heap, and runs it, unless it is a `Waits` prompt the test has not
       // released. As the prompt starts, ComfyUI forgets any interrupt asked for
       // before (`execute_async`).
-      const take = SubscriptionRef.modify(state.prompts, (prompts): readonly [Option.Option<Job>, Prompts] => {
-        const held = Option.exists(
-          Array.head(prompts.pending.items),
-          (job) => !prompts.released && picks(job.scenarios, "Waits")
-        )
-        return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
-          onNone: () => [Option.none(), prompts],
-          onSome: ([job, pending]) => [
-            Option.some(job),
-            { ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() }
-          ]
-        })
-      })
+      const take = SubscriptionRef.modifySome(
+        state.prompts,
+        (prompts): readonly [Option.Option<Job>, Option.Option<Prompts>] => {
+          const held = Option.exists(
+            Array.head(prompts.pending.items),
+            (job) => !prompts.released && picks(job.scenarios, "Waits")
+          )
+          return Option.match(held ? Option.none() : Python.pop(prompts.pending), {
+            onNone: () => [Option.none(), Option.none()],
+            onSome: ([job, pending]) => [
+              Option.some(job),
+              Option.some({ ...prompts, pending, running: [job], interrupted: false, lastNode: Option.none() })
+            ]
+          })
+        }
+      )
 
       // ComfyUI's prompt worker (main.py `prompt_worker`), one prompt at a time.
       const runJob = Effect.fnUntraced(function* (job: Job) {
@@ -1549,6 +1587,8 @@ const fakeLayer = (options: Options) =>
           Ref.update(state.images, (images) => Record.filter(images, (_, path) => !Array.contains(paths, path)))
         ),
         log: (text) => writeLog(state, text),
+        send: (type, data) => sendTo(state, undefined, frame(type, data)),
+        sendProgressText: (node, text, promptId) => sendTo(state, undefined, progressTextFrame(node, text, promptId)),
         logSubscribers: SubscriptionRef.changes(state.logSubscribers)
       })
       return Context.make(Fake, fake).pipe(Context.add(FakeState, state))

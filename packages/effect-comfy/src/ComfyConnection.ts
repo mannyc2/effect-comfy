@@ -71,7 +71,10 @@ import { secureRandom } from "./internal/random.ts"
 export interface Options {
   /**
    * ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for
-   * servers behind a proxy; a query or a fragment is left out.
+   * servers behind a proxy; a query or a fragment is left out. A `ws:` or
+   * `wss:` address is read as its `http:` or `https:` twin; any other scheme
+   * dies with an `InvalidOption` that does not repeat the address, which may
+   * hold a password.
    */
   readonly baseUrl: URL
   /** The WebSocket client id. A random one is made when it is left out. */
@@ -273,13 +276,36 @@ export class InvalidOption extends Schema.TaggedError<InvalidOption, { readonly 
 const trimSlash = String.replace(/\/+$/, "")
 
 // The base URL without its query and fragment, which no request sends: a
-// request's path goes after the base's path, not into its query.
-const rootOf = (baseUrl: URL): URL => pipe(baseUrl, Url.setSearch(""), Url.setHash(""))
+// request's path goes after the base's path, not into its query. A ws: or
+// wss: address names the same server, but no HTTP client sends a request to
+// one, so requests go to its http: or https: twin; any other scheme reaches no
+// ComfyUI at all.
+const httpProtocols: Record.ReadonlyRecord<string, string> = {
+  "http:": "http:",
+  "https:": "https:",
+  "ws:": "http:",
+  "wss:": "https:"
+}
+
+// Nothing of a refused address is repeated, not even its scheme: one written
+// without `http://`, `admin:password@host`, has the user name for its scheme.
+const rootOf = (baseUrl: URL) =>
+  Option.match(Record.get(httpProtocols, baseUrl.protocol), {
+    onNone: () =>
+      Effect.die(
+        new InvalidOption({
+          option: "baseUrl",
+          value: "a URL of another scheme, or one without its http://",
+          expected: "an http:, https:, ws: or wss: URL"
+        })
+      ),
+    onSome: (protocol) => Effect.succeed(pipe(baseUrl, Url.setProtocol(protocol), Url.setSearch(""), Url.setHash("")))
+  })
 
 const webSocketUrl = (root: URL, clientId: string): string =>
   pipe(
     root,
-    Url.setProtocol(root.protocol === "https:" || root.protocol === "wss:" ? "wss:" : "ws:"),
+    Url.setProtocol(root.protocol === "https:" ? "wss:" : "ws:"),
     // Set as the path: resolved against the base instead, a path that starts
     // with `//` would name another host.
     Url.setPathname(`${trimSlash(root.pathname)}/ws`),
@@ -396,7 +422,7 @@ export const layer = (
           : Option.some(yield* positiveDuration("probeAfter", options.probeAfter ?? defaultProbeAfter, ", or false"))
       const random = yield* secureRandom
       const clientId = options.clientId ?? (yield* random.uuidV4())
-      const root = rootOf(options.baseUrl)
+      const root = yield* rootOf(options.baseUrl)
       const base = trimSlash(root.href)
       // Logs never carry credentials from the base URL.
       const loggedBase = trimSlash(pipe(root, Url.setUsername(""), Url.setPassword("")).href)

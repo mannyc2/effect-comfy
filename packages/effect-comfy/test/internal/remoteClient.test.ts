@@ -1,6 +1,9 @@
 import { assert, expectTypeOf, layer } from "@effect/vitest"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Context, Effect, Fiber, Layer, MutableRef, Queue, Schema, Stream, String } from "effect"
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from "effect/rpc"
+import { Socket } from "effect/socket"
+import { TestClock } from "effect/testing"
+import { ComfyClient, ComfyError } from "../../src/index.ts"
 import type { CallError } from "../../src/internal/erasedRpc.ts"
 import { type ForwardsAll, type IncompatibleProcedures, mapFlatClientErrors } from "../../src/internal/remoteClient.ts"
 
@@ -149,5 +152,123 @@ layer(SourceHandlers)("mapFlatClientErrors", (it) => {
       expectTypeOf<() => Effect.Effect<never>>().toExtend<MapperFor<RpcsOf<typeof Target>>>()
       expectTypeOf<() => Effect.Effect<never>>().not.toExtend<MapperFor<RpcsOf<typeof OneWrong>>>()
     })
+  )
+})
+
+// A host that takes every message and answers none, until the test closes its
+// newest WebSocket.
+const unansweringHost = Effect.gen(function* () {
+  const sent = yield* Queue.unbounded<string | Uint8Array>()
+  const newest = MutableRef.make(new Map<string, (event: Socket.WebSocketEvent) => void>())
+  const socket = (): Socket.WebSocketLike => {
+    const listeners = new Map<string, (event: Socket.WebSocketEvent) => void>()
+    MutableRef.set(newest, listeners)
+    return {
+      readyState: 1,
+      addEventListener: (type, listener) => {
+        listeners.set(type, listener)
+      },
+      removeEventListener: (type) => {
+        listeners.delete(type)
+      },
+      close: () => undefined,
+      send: (message) => {
+        Queue.offerUnsafe(sent, message)
+      }
+    }
+  }
+  const services = yield* Layer.build(
+    ComfyClient.layerRemote({ url: "ws://host.invalid/rpc" }).pipe(
+      Layer.provide(Layer.succeed(Socket.WebSocketConstructor, () => socket()))
+    )
+  )
+  return {
+    comfy: Context.get(services, ComfyClient.ComfyClient),
+    // Makes a call and waits for its message, giving how the call fails.
+    sending: <E>(call: Effect.Effect<unknown, E>) =>
+      Effect.tap(Effect.forkChild(Effect.flip(Effect.asVoid(call))), () => Queue.take(sent)),
+    messageSent: Queue.take(sent),
+    answer: (data: string) => Effect.sync(() => MutableRef.get(newest).get("message")?.({ data })),
+    close: (code: number) => Effect.sync(() => MutableRef.get(newest).get("close")?.({ code }))
+  }
+})
+
+const unreachable = new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable({}) })
+const tooLarge = new ComfyError.ComfyRequestError({
+  reason: new ComfyError.ErrorStatus({
+    status: 413,
+    message:
+      "The host closed the connection because this request was larger than it accepts; comfy serve sets that limit with --max-payload"
+  })
+})
+
+const decodeRequest = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Union([Schema.String, Schema.Finite]) }))
+)
+const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
+
+const saying = (text: string) => ({ "1": { class_type: "Say", inputs: { text } } })
+
+layer(Layer.empty)("A host that closes the socket over a message that is too large", (it) => {
+  it.effect("refuses the call with the most bytes alone, and leaves the others' outcome unknown", () =>
+    Effect.gen(function* () {
+      const { close, comfy, sending } = yield* unansweringHost
+      const run = yield* sending(Stream.runDrain(comfy("Run", { workflow: saying("hi") })))
+      // More characters than the next one, but fewer bytes.
+      const longer = yield* sending(comfy("QueuePrompt", { workflow: saying(String.repeat("a", 5000)) }))
+      const largest = yield* sending(comfy("QueuePrompt", { workflow: saying(String.repeat("\u{20ac}", 3000)) }))
+      const last = yield* sending(comfy("GetQueue", undefined))
+      yield* close(1009)
+      assert.deepStrictEqual(yield* Fiber.join(largest), tooLarge)
+      for (const other of [run, longer, last]) {
+        assert.deepStrictEqual(yield* Fiber.join(other), unreachable)
+      }
+      // Made before the socket is open again, so never sent.
+      assert.deepStrictEqual(yield* Effect.flip(comfy("GetQueue", undefined)), unreachable)
+
+      // The next socket's messages are measured on their own.
+      yield* TestClock.adjust("1 second")
+      const small = yield* sending(comfy("QueuePrompt", { workflow: saying("hi") }))
+      yield* close(1009)
+      assert.deepStrictEqual(yield* Fiber.join(small), tooLarge)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses no call when the one with the most bytes was interrupted", () =>
+    Effect.gen(function* () {
+      const { close, comfy, messageSent, sending } = yield* unansweringHost
+      const small = yield* sending(comfy("QueuePrompt", { workflow: saying("hi") }))
+      const largest = yield* sending(comfy("QueuePrompt", { workflow: saying(String.repeat("a", 5000)) }))
+      yield* Fiber.interrupt(largest)
+      // The client tells the host of the interruption.
+      yield* messageSent
+      yield* close(1009)
+      assert.deepStrictEqual(yield* Fiber.join(small), unreachable)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("does not refuse a run the host has begun to answer", () =>
+    Effect.gen(function* () {
+      const { answer, close, comfy, messageSent } = yield* unansweringHost
+      const run = yield* Effect.forkChild(
+        Effect.flip(Stream.runDrain(comfy("Run", { workflow: saying(String.repeat("a", 5000)) })))
+      )
+      const { id: requestId } = yield* decodeRequest(yield* messageSent)
+      const queued = { _tag: "Queued", promptId: "00000000-0000-4000-8000-000000000000", number: 1 }
+      yield* answer(yield* encodeMessage({ _tag: "Chunk", requestId, values: [queued] }))
+      // The client acknowledges the event.
+      yield* messageSent
+      yield* close(1009)
+      assert.deepStrictEqual(yield* Fiber.join(run), unreachable)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses no call when the socket closes for another reason", () =>
+    Effect.gen(function* () {
+      const { close, comfy, sending } = yield* unansweringHost
+      const call = yield* sending(comfy("QueuePrompt", { workflow: saying(String.repeat("a", 5000)) }))
+      yield* close(1006)
+      assert.deepStrictEqual(yield* Fiber.join(call), unreachable)
+    }).pipe(Effect.scoped)
   )
 })

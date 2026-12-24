@@ -14,6 +14,7 @@
         "@types/node": "22.20.7",
         "alchemy": "2.0.0-beta.88",
         "effect": "4.2.0",
+        "effect-oxlint": "0.5.1",
         "lefthook": "2.2.4",
         "oxfmt": "0.80.0",
         "oxlint": "1.95.0",
@@ -527,6 +528,8 @@
     "effect-comfy-cli": ["effect-comfy-cli@workspace:apps/cli"],
 
     "effect-comfy-examples": ["effect-comfy-examples@workspace:examples"],
+
+    "effect-oxlint": ["effect-oxlint@0.5.1", "", { "dependencies": { "@oxlint/plugins": "^1.92.0" }, "peerDependencies": { "effect": "^4.1.0" } }, "sha512-c7ugoMbQhgadXx8ZdQBZlGXqk9BSF2hIMMHCvwBrT+p+yDGl+L92ZonZlPytXMLCpmID2d+2LUg6ceVLwCMOsQ=="],
 
     "electron-to-chromium": ["electron-to-chromium@1.5.501", "", {}, "sha512-UVcdnFm1UW3UZBBL/Nsi7mLqdxGqUbzW0rO0WsdEqwJr4vnFWrs93MBig2neS0TnQ5MUCwg3y91FhM/+oZE4hg=="],
 

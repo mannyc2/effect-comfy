@@ -89,8 +89,8 @@ const input = (filename: string, subfolder = ""): ComfySchema.ImageRef => ({ fil
 const connect = Effect.gen(function* () {
   const connection = yield* ComfyConnection.ComfyConnection
   const events = yield* connection.events
-  yield* PubSub.take(events)
-  yield* PubSub.take(events)
+  // `Connected`, `Status` and `FeatureFlags`.
+  yield* PubSub.takeBetween(events, 3, 3)
   return events
 })
 
