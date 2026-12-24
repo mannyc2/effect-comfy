@@ -10,7 +10,15 @@ The list should only shrink.
 - `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
+- `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: each handler calls the procedure it is named after, on a client of the same group
 - `packages/effect-comfy/src/internal/http.ts`, `oxlint-disable-next-line no-restricted-globals`: the one place that encodes, after the lone surrogates are gone
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the case has no `reqest`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the arm has no `stile`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the output has no `positve`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: a text is not a score: `Scorer.label` makes a label of it
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: no scorer gives `word`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the step must be told which style
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the report has no arm `v7`
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: not one of the upscale methods
@@ -38,6 +46,8 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a row's lora_name has no default
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: strength is a number
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a dynamic input it cannot check takes nothing under its own name
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a CLIP the workflow has does not go where a MODEL goes
+- `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `scripts/lint/files.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: oxlint runs a rule synchronously, and Effect's FileSystem is asynchronous

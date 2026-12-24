@@ -47,6 +47,7 @@
  * @since 0.0.4
  */
 import { Array, Codegen, Data, Effect, Option, Predicate, Record, Result, Schema, String } from "effect"
+import * as ApiGraph from "../internal/apiGraph.ts"
 import { invisible } from "../internal/invisible.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import {
@@ -223,109 +224,24 @@ export class InvalidWorkflow extends Schema.TaggedError<InvalidWorkflow, { reado
 
 type Link = readonly [source: string, slot: number]
 
-const decodeLink = Schema.decodeUnknownOption(
-  Schema.Tuple([Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))])
-)
-
-// A value ComfyUI reads as a link: a list, of a node's id and an output slot
-// when it is a good one.
-const linkIn = (value: unknown): Option.Option<Option.Option<Link>> =>
-  Array.isArray(value) ? Option.some(decodeLink(value)) : Option.none()
-
-// The links of a node, by input, that are good ones.
-const linksOf = (node: ApiNode): ReadonlyArray<readonly [input: string, link: Link]> =>
-  Array.filterMap(Record.toEntries(node.inputs), ([input, value]) =>
-    Result.fromOption(
-      Option.map(Option.flatten(linkIn(value)), (link) => [input, link] as const),
-      () => undefined
-    )
-  )
-
-const linkProblems = (
-  workflow: Readonly<Record<string, ApiNode>>,
-  specs: Readonly<Record<string, NodeSpec>>
-): ReadonlyArray<Problem> =>
-  Array.flatMap(Record.toEntries(workflow), ([id, node]) =>
-    Array.flatMap(Record.toEntries(node.inputs), ([input, value]): ReadonlyArray<Problem> =>
-      Option.match(linkIn(value), {
-        onNone: () => [],
-        onSome: (link) =>
-          Option.match(link, {
-            onNone: () => [Problem.cases.NotALink.make({ node: id, input })],
-            onSome: ([source, slot]) =>
-              Option.match(Record.get(workflow, source), {
-                onNone: () => [Problem.cases.MissingNode.make({ node: id, input, source })],
-                onSome: (from) =>
-                  Option.match(Record.get(specs, from.class_type), {
-                    onNone: () => [],
-                    onSome: (spec) =>
-                      slot < spec.outputs.length
-                        ? []
-                        : [
-                            Problem.cases.MissingOutput.make({
-                              node: id,
-                              input,
-                              source,
-                              classType: spec.classType,
-                              slot,
-                              outputs: spec.outputs.length
-                            })
-                          ]
-                  })
-              })
-          })
-      })
-    )
-  )
-
-// The nodes in an order where each comes after the nodes it reads from,
-// taking the first in the workflow's order that can come next, and the nodes
-// that cannot be placed, which read from a loop or are in one.
-const ordered = (
-  ids: ReadonlyArray<string>,
-  sources: ReadonlyMap<string, ReadonlyArray<string>>
-): { readonly order: ReadonlyArray<string>; readonly stuck: ReadonlyArray<string> } => {
+// The nodes, whose links form no loop, in an order where each comes after the
+// nodes it reads from, taking the first in the workflow's order that can come
+// next. `Graph.topo` gives such an order too, but another one, which would
+// move the statements of code already generated.
+const ordered = (ids: ReadonlyArray<string>, links: ReadonlyArray<ApiGraph.Link>): ReadonlyArray<string> => {
+  const linksInto = Array.groupBy(links, ({ node }) => node)
   const placed = new Set<string>()
-  const order: Array<string> = []
-  const ready = (id: string) => !placed.has(id) && Array.every(sources.get(id) ?? [], (from) => placed.has(from))
+  const ready = (id: string) =>
+    !placed.has(id) &&
+    Array.every(
+      Option.getOrElse(Record.get(linksInto, id), () => []),
+      ({ source }) => placed.has(source)
+    )
   const next = () => Array.findFirst(ids, (id) => ready(id))
   for (let found = next(); Option.isSome(found); found = next()) {
     placed.add(found.value)
-    order.push(found.value)
   }
-  return { order, stuck: Array.filter(ids, (id) => !placed.has(id)) }
-}
-
-// The loops among `stuck`, each once, in the workflow's order: the nodes that
-// reach each other through what they read.
-const loops = (
-  stuck: ReadonlyArray<string>,
-  sources: ReadonlyMap<string, ReadonlyArray<string>>
-): ReadonlyArray<Array.NonEmptyReadonlyArray<string>> => {
-  const reach = (from: string): ReadonlySet<string> => {
-    const seen = new Set<string>()
-    let frontier = sources.get(from) ?? []
-    while (Array.isReadonlyArrayNonEmpty(frontier)) {
-      const fresh = Array.filter(Array.dedupe(frontier), (id) => !seen.has(id))
-      Array.forEach(fresh, (id) => seen.add(id))
-      frontier = Array.flatMap(fresh, (id) => sources.get(id) ?? [])
-    }
-    return seen
-  }
-  const reaches = new Map(Array.map(stuck, (id) => [id, reach(id)] as const))
-  const reachesFrom = (from: string, to: string) => reaches.get(from)?.has(to) === true
-  const grouped = new Set<string>()
-  return Array.filterMap(stuck, (id) => {
-    if (grouped.has(id) || !reachesFrom(id, id)) {
-      return Result.failVoid
-    }
-    const loop = Array.filter(stuck, (other) => other === id || (reachesFrom(id, other) && reachesFrom(other, id)))
-    Array.forEach(loop, (member) => grouped.add(member))
-    return Result.fromOption(
-      Array.match(loop, { onEmpty: () => Option.none(), onNonEmpty: (some) => Option.some(some) }),
-      () => undefined
-    )
-  })
+  return Array.fromIterable(placed)
 }
 
 // -----------------------------------------------------------------------------
@@ -656,7 +572,7 @@ interface Source {
 // What an input holds as code: a link as its source's output, a value as a
 // literal.
 const inputLayout = (value: unknown, source: (link: Link) => Source): Layout =>
-  Option.match(Option.flatten(linkIn(value)), {
+  Option.match(ApiGraph.asLink(value), {
     onNone: () => valueLayout(value),
     onSome: (link) => atom(source(link).code)
   })
@@ -730,7 +646,7 @@ const typesText = (types: ReadonlyArray<string>): string => Array.join(types, " 
 
 // The code for what `key` holds when the input's type takes it.
 const given = (spec: InputSpec, key: string, value: unknown, reading: Reading): Result.Result<Layout, string> =>
-  Option.match(Option.flatten(linkIn(value)), {
+  Option.match(ApiGraph.asLink(value), {
     onSome: (link) => {
       const source = reading.source(link)
       return takesLink(spec, source)
@@ -787,7 +703,7 @@ const readOption = (
         ? Result.succeed(nothing)
         : Result.fail(`the workflow leaves out ${quoted(key)}, which ${reading.classType} needs`),
     onSome: (value) =>
-      Option.isSome(linkIn(value))
+      Array.isArray(value)
         ? Result.fail(`${quoted(key)} is linked, and a DynamicCombo takes no link`)
         : Option.match(
             Array.findFirst(options, (option) => option.key === value),
@@ -1035,7 +951,7 @@ const givenAsIs = (node: ApiNode, source: (link: Link) => Source): ReadonlyArray
 const write = (
   workflow: Readonly<Record<string, ApiNode>>,
   specs: Readonly<Record<string, NodeSpec>>,
-  order: ReadonlyArray<string>,
+  links: ReadonlyArray<ApiGraph.Link>,
   options: Options
 ): Generated => {
   const module = new Codegen.Module()
@@ -1046,13 +962,13 @@ const write = (
   const exported = new Map(
     Array.map(declareClasses(specs).classes, (declared) => [declared.spec.classType, declared] as const)
   )
-  const nodes = Array.filterMap(order, (id) =>
+  const nodes = Array.filterMap(ordered(Record.keys(workflow), links), (id) =>
     Result.fromOption(
       Option.map(Record.get(workflow, id), (node) => ({ id, node, spec: Record.get(specs, node.class_type) })),
       () => undefined
     )
   )
-  const readers = new Set(Array.flatMap(nodes, ({ node }) => Array.map(linksOf(node), ([, [source]]) => source)))
+  const readers = new Set(Array.map(links, (link) => link.source))
   const isOutputNode = (id: string, spec: Option.Option<NodeSpec>) =>
     Option.match(spec, { onNone: () => !readers.has(id), onSome: (known) => known.outputNode })
 
@@ -1221,23 +1137,15 @@ export const generate = Effect.fnUntraced(function* (
   specs: Readonly<Record<string, NodeSpec>>,
   options: Options = {}
 ): Effect.fn.Return<Generated, InvalidWorkflow> {
-  const sources = new Map(
-    Array.map(Record.toEntries(workflow), ([id, node]) => [
-      id,
-      Array.dedupe(
-        Array.filterMap(linksOf(node), ([, [source]]) =>
-          Record.has(workflow, source) ? Result.succeed(source) : Result.failVoid
-        )
-      )
-    ])
-  )
-  const { order, stuck } = ordered(Record.keys(workflow), sources)
+  const { graph, links, malformed, missing } = ApiGraph.fromNodes(workflow)
   const problems = [
-    ...linkProblems(workflow, specs),
-    ...Array.map(loops(stuck, sources), (nodes) => Problem.cases.Loop.make({ nodes }))
+    ...Array.map(malformed, (input) => Problem.cases.NotALink.make(input)),
+    ...Array.map(missing, (link) => Problem.cases.MissingNode.make(link)),
+    ...Array.map(ApiGraph.missingOutputs(workflow, specs, links), (link) => Problem.cases.MissingOutput.make(link)),
+    ...Array.map(ApiGraph.loops(graph), (nodes) => Problem.cases.Loop.make({ nodes }))
   ]
   if (Array.isReadonlyArrayNonEmpty(problems)) {
     return yield* new InvalidWorkflow({ problems })
   }
-  return write(workflow, specs, order, options)
+  return write(workflow, specs, links, options)
 })

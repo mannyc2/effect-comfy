@@ -892,22 +892,13 @@ const linkProblemsOf = (
   const runs = (node: string) => HashSet.has(running, node)
   const malformed = Array.filter(links.malformed, ({ node }) => runs(node))
   const missingSources = Array.filter(links.missing, ({ node }) => runs(node))
-  const missingOutputs = Array.filterMap(
-    Array.filter(links.links, ({ node }) => runs(node)),
-    (link) =>
-      Option.match(classOf(link.source), {
-        onNone: () => Result.failVoid,
-        onSome: ({ apiNode, spec }) =>
-          link.slot < spec.outputs.length
-            ? Result.failVoid
-            : Result.succeed(
-                Problem.cases.MissingOutput.make({
-                  ...link,
-                  classType: apiNode.class_type,
-                  outputs: spec.outputs.length
-                })
-              )
-      })
+  const missingOutputs = Array.map(
+    ApiGraph.missingOutputs(
+      nodes,
+      specs,
+      Array.filter(links.links, ({ node }) => runs(node))
+    ),
+    (missing) => Problem.cases.MissingOutput.make(missing)
   )
   const loops = Array.filter(ApiGraph.loops(links.graph), (loop) => Array.some(loop, (node) => runs(node)))
   const missingInputs = Array.flatMap(Record.keys(nodes), (node) =>
@@ -1485,8 +1476,9 @@ export const valuesFromText = (
 
 /**
  * The node ids of the output nodes named by id or by title, for running only
- * those outputs and what they depend on. It fails with every name that
- * matches no output node, or several.
+ * those outputs and what they depend on, or for reading their results out of a
+ * run's outputs. It takes a template, or what `DescribeTemplate` answers. It
+ * fails with every name that matches no output node, or several.
  *
  * **Example** (Picking output nodes by title or id)
  *
@@ -1506,7 +1498,7 @@ export const valuesFromText = (
  * @category applying
  */
 export const outputNodes = (
-  template: Template,
+  template: Pick<Template, "outputs">,
   names: ReadonlyArray<string>
 ): Effect.Effect<ReadonlyArray<string>, TemplateInvalid> => {
   const { ids, problems } = resolveOutputs(template.outputs, names)

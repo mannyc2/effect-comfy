@@ -9,6 +9,7 @@ import {
   Effect,
   Fiber,
   FileSystem,
+  Latch,
   Layer,
   Option,
   Order,
@@ -429,11 +430,34 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const stats = yield* firstClient("GetSystemStats", undefined)
       assert.strictEqual(stats.system.os, "posix")
 
+      // A run in flight on the same connection when the oversized message is sent.
+      const started = yield* Latch.make()
+      const run = yield* Effect.forkScoped(
+        Stream.runForEach(firstClient("Run", { workflow: workflow("Busy") }), (event) =>
+          ComfySchema.RunEvent.guards.Started(event) ? Latch.open(started) : Effect.void
+        )
+      )
+      yield* Latch.await(started)
+
       // Oversized message exceeds maxPayload=1024 and fails cleanly without taking down the server.
       const oversized = yield* Effect.flip(
         firstClient("UploadImage", { image: new Uint8Array(2048), filename: "big.bin" })
       )
       assert.instanceOf(oversized, ComfyError.ComfyRequestError)
+      // It names the limit rather than calling the host unreachable.
+      assert.deepStrictEqual(
+        oversized.reason,
+        new ComfyError.ErrorStatus({
+          status: 413,
+          message:
+            "The host closed the connection because this request was larger than it accepts; comfy serve sets that limit with --max-payload"
+        })
+      )
+      // The run, which ComfyUI still has, lost its connection and was not refused.
+      const lost = yield* Effect.flip(Fiber.join(run))
+      assert.instanceOf(lost, ComfyError.ComfyRequestError)
+      assert.deepStrictEqual(lost.reason, new ComfyError.ComfyUnreachable({}))
+      assert.isTrue(ComfyError.isTransient(lost))
 
       const second = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const after = yield* Context.get(second, ComfyClient.ComfyClient)("GetSystemStats", undefined)

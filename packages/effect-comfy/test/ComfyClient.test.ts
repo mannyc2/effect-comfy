@@ -39,10 +39,19 @@ import {
   HttpClientResponse,
   type HttpServer
 } from "effect/http"
-import { RpcClient } from "effect/rpc"
+import { Rpc, RpcClient, RpcGroup } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
+import {
+  ComfyClient,
+  ComfyConnection,
+  ComfyError,
+  ComfyEvents,
+  ComfyHandlers,
+  ComfyRpcs,
+  ComfySchema
+} from "../src/index.ts"
+import { socketProtocolLayer } from "../src/internal/remoteClient.ts"
 import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
@@ -120,15 +129,15 @@ layer(Env, { buildPerTest: true })("ComfyConnection", (it) => {
       const fake = yield* FakeComfy.Fake
       const connection = yield* ComfyConnection.ComfyConnection
       const events = yield* connection.events
-      yield* PubSub.take(events)
-      yield* PubSub.take(events)
+      // Each connection starts with `Connected`, `Status` and `FeatureFlags`.
+      yield* PubSub.takeBetween(events, 3, 3)
       // The test clock moves only to keep each socket up for a second, so
       // each reconnect happens without a backoff.
       for (const connects of [2, 3]) {
         yield* TestClock.adjust("1 second")
         yield* fake.dropSockets
         assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
-        yield* PubSub.take(events)
+        yield* PubSub.takeBetween(events, 2, 2)
         assert.strictEqual(yield* connection.connects, connects)
       }
       // Every new socket asks for preview metadata again.
@@ -417,6 +426,27 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       }).pipe(Effect.scoped)
   )
 
+  it.effect("refuses a base URL that no HTTP request or WebSocket can reach", () =>
+    Effect.gen(function* () {
+      const refused = invalidOption(
+        "baseUrl",
+        "a URL of another scheme, or one without its http://",
+        "an http:, https:, ws: or wss: URL"
+      )
+      // The same words for each, so none repeats a user name, a password or a
+      // token. `admin:` and `localhost:` are read as the scheme.
+      for (const address of [
+        "ftp://comfy.test/",
+        "tcp://admin:hunter2@comfy.test:8188/?token=abc#top",
+        "admin:hunter2@comfy.test:8188",
+        "localhost:8188"
+      ]) {
+        assert.deepStrictEqual(yield* defectOf({ baseUrl: new URL(address) }), refused)
+      }
+      assert.isUndefined(yield* defectOf({ baseUrl: new URL("wss://comfy.test/") }))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("refuses checks that are not finite and longer than zero, or not sooner than giving up", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(
@@ -568,10 +598,16 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
         baseUrl: "https://comfy.test/proxy/comfy/",
         addresses: ["https://comfy.test/proxy/comfy/prompt", "wss://comfy.test/proxy/comfy/ws?clientId=me"]
       })
-      // A wss: base URL keeps wss: on the WebSocket.
+      // A ws: or wss: base URL names the same server: requests go over
+      // http: or https:, which an HTTP client can send, and the WebSocket
+      // keeps its scheme.
       assert.deepStrictEqual(yield* addressesOf("wss://comfy.test/proxy/?token=a#top"), {
-        baseUrl: "wss://comfy.test/proxy/",
-        addresses: ["wss://comfy.test/proxy/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
+        baseUrl: "https://comfy.test/proxy/",
+        addresses: ["https://comfy.test/proxy/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
+      })
+      assert.deepStrictEqual(yield* addressesOf("ws://127.0.0.1:8188"), {
+        baseUrl: "http://127.0.0.1:8188/",
+        addresses: ["http://127.0.0.1:8188/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
       })
       // A path that starts with two slashes, as a host does after a scheme.
       assert.deepStrictEqual(yield* addressesOf("http://comfy.test//other.test/"), {
@@ -713,7 +749,7 @@ const scriptedComfy = (options: Partial<ComfyConnection.Options>) =>
       // The queue changes, and ComfyUI has yet to tell the sockets.
       setQueueUntold: (length: number) => Effect.sync(() => MutableRef.set(queue, length)),
       tell: Effect.sync(() => tellAll(status())),
-      // A custom node's message, which the connection does not read.
+      // A custom node's message, which says nothing of the queue.
       chatter: Effect.sync(() => tellAll('{"type":"crystools.monitor","data":{}}')),
       cutOff: Effect.sync(() => MutableRef.set(hearing, [])),
       answerProbes: (next: ProbeAnswer) => Effect.sync(() => MutableRef.set(answer, next)),
@@ -764,7 +800,7 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("does not probe a socket that speaks, though it says only what the connection does not read", () =>
+  it.effect("does not probe a socket that speaks, though it says only what a custom node sends", () =>
     Effect.gen(function* () {
       const comfy = yield* scriptedComfy({})
       yield* comfy.greeted
@@ -839,6 +875,7 @@ layer(Layer.empty)("ComfyConnection probes", (it) => {
       assert.strictEqual(yield* comfy.probes, 2)
       assert.strictEqual(yield* comfy.opened, 1)
       yield* TestClock.adjust("30 seconds")
+      assert.isTrue(ComfyEvents.ServerEvent.guards.Other(yield* PubSub.take(events)))
       assert.deepStrictEqual(yield* PubSub.take(events), ComfyEvents.ServerEvent.cases.Connected.make({}))
       assert.strictEqual(yield* comfy.probes, 3)
     }).pipe(Effect.scoped)
@@ -1079,13 +1116,64 @@ describeDecode()
 
 function describeDecode() {
   layer(Env, { buildPerTest: true })("decodeFrame", (it) => {
-    it.effect("ignores unknown types, incomplete progress_state and frames it cannot read", () =>
+    it.effect("ignores incomplete messages and frames it cannot read", () =>
       Effect.sync(() => {
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress_state","data":{"nodes":{}}}')))
-        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{}}')))
+        assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"data":{"type":"status"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame("not json")))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame('{"type":"progress","data":{"value":"half"}}')))
         assert.isTrue(Option.isNone(ComfyEvents.decodeFrame(new Uint8Array([0, 0, 0, 3, 0, 0]))))
+      })
+    )
+
+    it.effect("gives a message of a type it does not know as it came, and never one of a type it does", () =>
+      Effect.sync(() => {
+        const { Other } = ComfyEvents.ServerEvent.cases
+        assert.deepStrictEqual(
+          ComfyEvents.decodeFrame('{"type":"crystools.monitor","data":{"gpus":[{"vram":0.5}]}}'),
+          Option.some(Other.make({ type: "crystools.monitor", data: { gpus: [{ vram: 0.5 }] } }))
+        )
+        // `send_sync` sends any JSON as the data, and an extension could leave it out.
+        assert.deepStrictEqual(
+          Array.map(['{"type":"a","data":null}', '{"type":"b","data":"text"}', '{"type":"c"}'], (frame) =>
+            ComfyEvents.decodeFrame(frame)
+          ),
+          [
+            Option.some(Other.make({ type: "a", data: null })),
+            Option.some(Other.make({ type: "b", data: "text" })),
+            Option.some(Other.make({ type: "c", data: null }))
+          ]
+        )
+        for (const type of [
+          "status",
+          "execution_start",
+          "execution_cached",
+          "executing",
+          "progress",
+          "progress_state",
+          "executed",
+          "execution_success",
+          "execution_error",
+          "execution_interrupted",
+          "logs",
+          "feature_flags",
+          "assets.seed.started",
+          "assets.seed.progress",
+          "assets.seed.fast_complete",
+          "assets.seed.enrich_complete",
+          "assets.seed.completed",
+          "assets.seed.cancelled",
+          "assets.seed.paused",
+          "assets.seed.resumed",
+          "assets.seed.error",
+          "asset_export",
+          "agent_status",
+          "chat.waiting",
+          "chat.input_closed",
+          "chat.output"
+        ]) {
+          assert.deepStrictEqual(ComfyEvents.decodeFrame(`{"type":"${type}","data":null}`), Option.none(), type)
+        }
       })
     )
 
@@ -2005,6 +2093,33 @@ const remote = (token: typeof FakeComfy.token | undefined) =>
     Effect.map((context) => Context.get(context, ComfyClient.ComfyClient))
   )
 
+// Two procedures as 0.0.4 has them: its `Events` knows only these cases.
+const known = ComfyEvents.ServerEvent.cases
+const RpcsOf004 = RpcGroup.make(
+  ComfyRpcs.GetSystemStats,
+  Rpc.make("Events", {
+    payload: ComfyRpcs.Events.payloadSchema,
+    success: Schema.Union([
+      known.Connected,
+      known.Status,
+      known.ExecutionStart,
+      known.ExecutionCached,
+      known.Executing,
+      known.Progress,
+      known.ProgressState,
+      known.Preview,
+      known.Executed,
+      known.ExecutionSuccess,
+      known.ExecutionError,
+      known.ExecutionBlocked,
+      known.ExecutionInterrupted,
+      known.Logs
+    ]),
+    error: ComfyError.ComfyRequestError,
+    stream: true
+  })
+)
+
 // `remote`, built as if no `HttpClient` were provided.
 const remoteWithoutHttpClient = (token: typeof FakeComfy.token | undefined) =>
   Effect.updateContext(
@@ -2264,6 +2379,91 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const error = expectError(ComfyError.ComfyRequestError, yield* Effect.flip(hosted("DescribeTemplate", missing)))
       assert.strictEqual(error.status, 404)
       assert.isUndefined(error.body)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ends the Events of a 0.0.4 client at the first event it does not know, and none of its other calls", () =>
+    Effect.gen(function* () {
+      const protocol = yield* Layer.build(
+        socketProtocolLayer({ url: yield* FakeComfy.hostUrl, token: FakeComfy.token })
+      )
+      const old = yield* Effect.provide(RpcClient.make(RpcsOf004, { flatten: true }), protocol)
+      const seen = yield* Ref.make<ReadonlyArray<ComfyEvents.ServerEvent>>([])
+      const exit = yield* Effect.exit(
+        Stream.runForEach(old("Events", {}), (event) => Ref.update(seen, (events) => Array.append(events, event)))
+      )
+      // `FeatureFlags` comes next.
+      assert.deepStrictEqual(yield* Ref.get(seen), [known.Connected.make({}), known.Status.make({ queueRemaining: 0 })])
+      assert.isTrue(Exit.hasDies(exit))
+      yield* old("GetSystemStats", undefined)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives each caller of a host the events and the text of the others' prompts", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const promptId = ComfySchema.PromptId.make("0567f599-f1a1-44ea-908c-6ceae6fa08b1")
+      const { ChatOutput, ExecutionStart, ProgressText } = ComfyEvents.ServerEvent.cases
+      const listener = yield* remote(FakeComfy.token)
+      const listening = yield* Deferred.make<void>()
+      const heard = yield* listener("Events", {}).pipe(
+        Stream.tap(() => Deferred.succeed(listening, undefined)),
+        Stream.takeUntil((event) => ComfyEvents.ServerEvent.guards.ChatOutput(event)),
+        Stream.runCollect,
+        Effect.forkScoped
+      )
+      yield* Deferred.await(listening)
+
+      const runner = yield* remote(FakeComfy.token)
+      yield* Stream.runDrain(runner("Run", { workflow: workflow("KSampler"), promptId }))
+      yield* fake.sendProgressText("9", "Dear Alice,", promptId)
+      const message = { kind: "assistant", text: "Dear Alice, no.", replacements: [] } as const
+      yield* fake.send("chat.output", {
+        ...message,
+        prompt_id: promptId,
+        node_id: "9",
+        message_id: "m1",
+        media_tags: []
+      })
+
+      const events = yield* Fiber.join(heard)
+      assert.deepInclude(events, ExecutionStart.make({ promptId }))
+      assert.deepInclude(events, ProgressText.make({ promptId, node: "9", text: "Dear Alice," }))
+      assert.deepInclude(
+        events,
+        ChatOutput.make({ promptId, node: "9", message: { ...message, messageId: "m1", mediaTags: [] } })
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("keeps a traceback a custom node sends in process but drops it through the host", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const traceback = ['  File "/home/alice/ComfyUI/custom_nodes/x.py", line 3, in run\n']
+      const sent = { node: "3", error: "boom", traceback, causes: [{ kind: "lookup", traceback }] }
+      // What a client's `Events` gives of the message.
+      const received = <E, R>(clientLayer: Layer.Layer<ComfyClient.ComfyClient, E, R>) =>
+        Effect.gen(function* () {
+          const comfy = Context.get(yield* Layer.build(clientLayer), ComfyClient.ComfyClient)
+          const others = Stream.filter(comfy("Events", {}), (event) => ComfyEvents.ServerEvent.guards.Other(event))
+          return yield* Effect.raceFirst(
+            Stream.runHead(others),
+            Effect.andThen(
+              Effect.repeat(fake.send("x.failed", sent), Schedule.spaced("20 millis")).pipe(TestClock.withLive),
+              Effect.never
+            )
+          )
+        })
+      const { Other } = ComfyEvents.ServerEvent.cases
+      assert.deepStrictEqual(
+        yield* received(ComfyClient.layer({ baseUrl })),
+        Option.some(Other.make({ type: "x.failed", data: sent }))
+      )
+      assert.deepStrictEqual(
+        yield* received(ComfyClient.layerRemote({ url: yield* FakeComfy.hostUrl, token: FakeComfy.token })),
+        Option.some(Other.make({ type: "x.failed", data: { node: "3", error: "boom", causes: [{ kind: "lookup" }] } }))
+      )
     }).pipe(Effect.scoped)
   )
 
@@ -2659,6 +2859,17 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       yield* (yield* ComfyConnection.ComfyConnection).events
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
       assert.strictEqual((yield* Ref.get(classRequests)).length, 18)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("gives what Template.outputNodes reads, to find a run's images by their node's title", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const description = yield* comfy("DescribeTemplate", { source: inline(txt2img) })
+      const [nodeId] = yield* Template.outputNodes(description, ["Save Image"])
+      assert.strictEqual(nodeId, "9")
+      const outputs = yield* ComfySchema.outputsOf(comfy("RunTemplate", { source: inline(txt2img) }))
+      assert.strictEqual(ComfySchema.imagesOf(outputs, { nodeId }).length, 1)
     }).pipe(Effect.scoped)
   )
 

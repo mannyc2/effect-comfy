@@ -2,20 +2,7 @@
  * ComfyUI's HTTP shapes, and how they become the contract's values. Pure:
  * `ComfyHandlers` does the requests, this module reads their bodies.
  */
-import {
-  Array,
-  DateTime,
-  Effect,
-  Equivalence,
-  Option,
-  Order,
-  Predicate,
-  Record,
-  Result,
-  Schema,
-  SchemaGetter,
-  String
-} from "effect"
+import { Array, DateTime, Effect, Equivalence, Option, Order, Predicate, Record, Result, Schema, String } from "effect"
 import {
   type ExtraInfo,
   GalleryEntry,
@@ -81,7 +68,8 @@ export const PromptRejected = Schema.Struct({
 
 const isJsonObject = Schema.is(AnyWorkflow)
 
-const scrubTraceback = (value: unknown): unknown => {
+/** `withoutTracebacks` for a value that may be no record, such as what a custom node sends. */
+export const scrubTraceback = (value: unknown): unknown => {
   if (Array.isArray(value)) {
     return Array.map(value, (item) => scrubTraceback(item))
   }
@@ -638,32 +626,6 @@ export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): 
   module === undefined
     ? `/templates/${pathPart(name)}.json`
     : `/api/workflow_templates/${pathPart(module)}/${pathPart(name)}.json`
-
-// -----------------------------------------------------------------------------
-// Feature flags
-// -----------------------------------------------------------------------------
-
-// A flag `ServerFeatures` reads with a type: one sent with a value of another
-// type is left out, rather than failing every flag with it.
-const flagOf = <S extends Schema.Top>(schema: S) => {
-  const isFlag = Schema.is(schema)
-  return Schema.optional(Schema.Unknown).pipe(
-    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
-      decode: SchemaGetter.transformOptional((value) => Option.filter(value, (flag) => isFlag(flag))),
-      encode: SchemaGetter.passthroughSubtype()
-    })
-  )
-}
-
-/** What `GET /features` sends, as `ServerFeatures`. */
-export const RawServerFeatures = Schema.StructWithRest(
-  Schema.Struct({
-    supports_preview_metadata: flagOf(Schema.Boolean),
-    max_upload_size: flagOf(Schema.Finite),
-    node_replacements: flagOf(Schema.Boolean)
-  }),
-  [Schema.Record(Schema.String, Schema.Unknown)]
-)
 
 // -----------------------------------------------------------------------------
 // Node replacements

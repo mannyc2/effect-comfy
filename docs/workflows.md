@@ -665,6 +665,29 @@ const workflow = Graph.build((graph) => {
   template names their inputs by. `graph.memo(Class, inputs)` adds a node as `add` does, unless the
   workflow already has one of that class with the same inputs (links that read the same output),
   which it returns: two parts that each load the same model load it once.
+- **Onto a workflow that exists.** The `onto` option adds the nodes to a workflow already there, one
+  saved in the editor or built earlier, whose own nodes keep their ids.
+  `Graph.findSingle(workflow, Class)` is `ApiWorkflow.findSingle` for a node class: it gives the one
+  node of that class as `add` returns one, so its outputs are typed, and fails with
+  `SingleNodeNotFound` rather than guess. `graph.replaceUses(from, to)` has every node that reads the
+  output `from` read `to`:
+
+  ```ts
+  const withLora = Result.map(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple), (loader) =>
+    Graph.build(
+      (graph) => {
+        const lora = graph.add(Nodes.LoraLoaderModelOnly, { model: loader.MODEL, lora_name: "ink.safetensors" })
+        graph.replaceUses(loader.MODEL, lora)
+      },
+      { onto: saved }
+    )
+  )
+  ```
+
+  Both outputs carry their ComfyUI type, so what reads a `CLIP` cannot be given a `MODEL`. The new
+  output's node and all it reads from are left alone: the LoRA goes on reading the loader. PyTorch's
+  `replace_all_uses_with`, which this is named after, replaces that input too unless told not to, and
+  the node then reads itself. Nodes added after the call read what they are given.
 
 ### Versioning
 
@@ -830,9 +853,10 @@ a `Graph.file()` input's choices are the server's, so any name passes.
 with its choices (when known) and whether they are files, or one of the V3 dynamic inputs with
 the fields it expands into. `Graph.validate` makes `Field`s from `Graph.Input`s, `ComfyPreflight`
 from `NodeSpec`s, and both call the one `check`, which walks the workflow, expands the dynamic
-inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which `Template`
-uses too). The one thing the two decide differently is what a value missing from a combo's list
-means, so `check` takes it as a function: offline it is always `NotInList`; live it is a
+inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which
+`Template`, `EditorWorkflow.fromApi` and `GraphCodegen` use too). The one thing the two decide
+differently is what a value missing from a combo's list means, so `check` takes it as a function:
+offline it is always `NotInList`; live it is a
 `MissingInputFile` for an upload input, a `MissingModel` for a list of files (or a name that reads
 as a file), and otherwise `NotInList`. `Graph.Problem` holds the cases both find and
 `ComfyPreflight.Problem` adds the live ones, so a `Graph.Problem` is a `ComfyPreflight.Problem`. A
@@ -1165,6 +1189,8 @@ ApiWorkflow.diff(before, after) // { paired, changed, added, removed }
   with `UnknownNodes` when they name a node the workflow lacks, rather than keeping less than asked
   or changing nothing. They return a `Result`, which `Result.gen` composes and `Effect.fromResult`
   makes an effect.
+- **Adding nodes is `Graph.build`'s,** with its `onto` option (Layer 2), which writes the links with
+  their types checked. These functions change what is there.
 - **`prune` keeps what ComfyUI would run** for the nodes kept: the nodes they read from, through any
   number of links (`partial_execution_targets` does the same on the server). Build one large
   workflow, then keep the outputs a run wants.

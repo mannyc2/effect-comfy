@@ -33,7 +33,6 @@ import { RpcGroup } from "effect/rpc"
 import type * as ComfyHost from "../ComfyHost.ts"
 import { SubscribeLogs } from "../ComfyRpcs.ts"
 import * as HostCommon from "../internal/host.ts"
-import * as ComfyHttp from "../internal/http.ts"
 import { secureRandom } from "../internal/random.ts"
 import type { ComfyBackends } from "../pool/ComfyBackends.ts"
 import { PooledRpcs } from "../pool/ComfyPool.ts"
@@ -251,7 +250,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                 baseRpcLayers,
                 ClusterRpcs.HostAllClusterRpcs.toLayer(
                   ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker))
-                ).pipe(Layer.provide(Layer.succeed(ComfyHttp.KeepErrorBodies, false)))
+                ).pipe(Layer.provide(setup.handlerSafety))
               ])
             )
         : setup.rpc(MultiHostRpcs, options.path ?? "/rpc").pipe(Layer.provide(baseRpcLayers))
