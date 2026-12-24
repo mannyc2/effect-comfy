@@ -170,8 +170,16 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "**/eval/**"],
-                "message": "The client does not depend on effect-comfy/graph, /pool, /host, /cli, /mcp or /eval."
+                "group": [
+                  "**/graph/**",
+                  "**/session/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/eval/**"
+                ],
+                "message": "The client does not depend on effect-comfy/graph, /session, /pool, /host, /cli, /mcp or /eval."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -206,6 +214,7 @@
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
+                  "**/session/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
                   "**/internal/follow.ts",
@@ -258,6 +267,7 @@
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
+                  "**/session/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
                   "**/internal/follow.ts",
@@ -314,6 +324,7 @@
                   "**/pool/**",
                   "**/host/**",
                   "**/mcp/**",
+                  "**/session/**",
                   "**/eval/**",
                   "**/internal/erasedRpc.ts",
                   "**/internal/files.ts",
@@ -333,6 +344,43 @@
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/draw draws a workflow it is given: it uses effect-comfy/workflow, no client, no network, no platform."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/session/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/ComfyHost.ts",
+                  "**/internal/host.ts",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/eval/**",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/session talks to one ComfyUI, which holds its values: it uses the client and graph, no host or pool, no platform."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }
@@ -379,6 +427,7 @@
                   "**/ComfyHost.ts",
                   "**/internal/host.ts",
                   "**/graph/**",
+                  "**/session/**",
                   "**/cli/**",
                   "**/mcp/**",
                   "**/eval/**",
@@ -428,7 +477,7 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
+                "group": ["**/graph/**", "**/session/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
                 "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
               },
               {
@@ -456,8 +505,8 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/pool/**", "**/host/**", "**/eval/**"],
-                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/pool, /host or /eval."
+                "group": ["**/session/**", "**/pool/**", "**/host/**", "**/eval/**"],
+                "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/session, /pool, /host or /eval."
               },
               {
                 "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
@@ -486,6 +535,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -528,6 +578,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",
@@ -570,6 +621,7 @@
               {
                 "group": [
                   "**/graph/**",
+                  "**/session/**",
                   "**/pool/**",
                   "**/host/**",
                   "**/cli/**",

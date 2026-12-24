@@ -1,7 +1,7 @@
 # Repository layout: following Effect's conventions, and an apps/packages split
 
 Status: the move into `packages/effect-comfy` and the workspace tooling are done (PR #3), and
-`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into nine
+`apps/cli` (the `comfy` command, published as `effect-comfy-cli`) is the first app. The library is split into ten
 entry points (see "The library's entry points" below); the second published package comes with its
 milestone. Answers "are we following Effect's folder conventions, and how should we split apps
 and packages?"
@@ -109,6 +109,7 @@ packages/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
       graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen, ModelCodegen and GraphCodegen
+      session/index.ts    "effect-comfy/session": NodeSession, SessionError and ValueInfo
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, Look, Theme, Frame and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
@@ -220,20 +221,21 @@ Left for later, each with the work that needs it:
 Effect splits `effect` by area (`effect/rpc`, `effect/cli`, `effect/http`, `effect/testing`), each a
 folder with an `index.ts` barrel. One root barrel for a library with three audiences (client
 code, workflow tooling, tests) made every user see every module, and let anything import
-anything. The library now has nine entry points, chosen by what each one needs:
+anything. The library now has ten entry points, chosen by what each one needs:
 
-| Entry point             | Modules                                                                                                                                                                                                                                                                    | Needs                                                                   |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `UploadStream` | HTTP, sockets, RPC                                                      |
-| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                                                                                                     | `Schema` only                                                           |
-| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`                                                                                                                                                                                                                     | `workflow`                                                              |
-| `effect-comfy/draw`     | `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                                         | `workflow`; effect-diagram and resvg, optional peers                    |
-| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                  |
-| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                          |
-| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                   | `effect/cli`, any `RpcGroup`                                            |
-| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                  | `effect/ai`; the client for `TemplateTools`                             |
-| `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                    | `effect/ai`; the client and `workflow` for `ComfyEval`                  |
-| `effect-comfy/testing`  | `Cassette`, `DryRun`, `FakeComfy`, `Samples`                                                                                                                                                                                                                               | the client; an `HttpServer` for `layer`, none in memory (`layerClient`) |
+| Entry point             | Modules                                                                                                                                                                                                                                                                    | Needs                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `UploadStream` | HTTP, sockets, RPC                                                                |
+| `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                                                                                                     | `Schema` only                                                                     |
+| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`                                                                                                                                                                                                                     | `workflow`                                                                        |
+| `effect-comfy/session`  | `NodeSession`, `SessionError`, `ValueInfo`                                                                                                                                                                                                                                 | the client, `effect-comfy/graph`, and the `effect-comfy-bridge` add-on in ComfyUI |
+| `effect-comfy/draw`     | `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                                         | `workflow`; effect-diagram and resvg, optional peers                              |
+| `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                            |
+| `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                                    |
+| `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                   | `effect/cli`, any `RpcGroup`                                                      |
+| `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                  | `effect/ai`; the client for `TemplateTools`                                       |
+| `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                    | `effect/ai`; the client and `workflow` for `ComfyEval`                            |
+| `effect-comfy/testing`  | `Cassette`, `DryRun`, `FakeComfy`, `Samples`                                                                                                                                                                                                                               | the client; an `HttpServer` for `layer`, none in memory (`layerClient`)           |
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
@@ -242,7 +244,7 @@ anything. The library now has nine entry points, chosen by what each one needs:
   numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check; `internal/itemsOf.ts` and
   `internal/png.ts`, how `draw` reads a damaged list and a PNG too), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
-  `ComfyPreflight` share), `draw` only `workflow` and those helpers too, `pool` the client and
+  `ComfyPreflight` share), `draw` only `workflow` and those helpers too, `session` the client and `graph`, `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). `eval` sits on top too: only its `ComfyEval.ts` uses the
   client and `workflow`, and the rest of it nothing outside its folder, by path or by the package's name.
@@ -320,6 +322,13 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `GalleryDrawing` and `Sheets` in `docs/fixtures.md`.
   What it added to `effect-comfy/workflow` stays, as do `internal/itemsOf.ts` and `internal/png.ts`:
   the converter and `PngMetadata` use them.
+- **Single nodes (`effect-comfy/session`: `NodeSession`, `SessionError`, `ValueInfo`; the `effect-comfy-bridge` add-on).**
+  Delete `packages/effect-comfy/src/session/`, `packages/effect-comfy/test/session/`, `comfyui/` and
+  `docs/single-nodes.md`. Then drop the `./session` entry from the package's `exports`, the
+  `src/session/**` override and the `**/session/**` patterns from `.oxlintrc.json`, `comfyui/**` from
+  `.oxfmtrc.json`, and the section and the table row in the package README. In `Graph.ts`, `Call`'s
+  `outputs` has no other reader, and `src/internal/nodeOutputs.ts` and `src/internal/dependencyOrder.ts`
+  no other user than `Graph.ts`.
 - **Evals (`effect-comfy/eval`).** Delete `packages/effect-comfy/src/eval/`,
   `packages/effect-comfy/test/eval/`, `scripts/lint/boundaries.test.ts`,
   `examples/src/13-compare-prompts.ts` and its test, and `docs/evals.md`. Then drop the `./eval` entry from the package's `exports`, the three

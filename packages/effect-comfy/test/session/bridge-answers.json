@@ -1,0 +1,229 @@
+{
+  "opened": {
+    "status": 200,
+    "body": {
+      "version": "0.1.0",
+      "protocol": 1,
+      "key": "made-up-key",
+      "lease": 60
+    }
+  },
+  "collected": {
+    "status": 200,
+    "body": {
+      "arrived": true,
+      "finished": true,
+      "closed": false,
+      "values": {
+        "list.0": {
+          "items": [
+            {
+              "kind": "integer",
+              "integer": "1"
+            },
+            {
+              "kind": "integer",
+              "integer": "2"
+            },
+            {
+              "kind": "integer",
+              "integer": "3"
+            }
+          ],
+          "more": 0
+        },
+        "list.1": {
+          "items": [
+            {
+              "kind": "integer",
+              "integer": "9"
+            }
+          ],
+          "more": 0
+        },
+        "latent.0": {
+          "items": [
+            {
+              "kind": "other",
+              "type": "dict"
+            }
+          ],
+          "more": 0
+        },
+        "image.0": {
+          "items": [
+            {
+              "kind": "other",
+              "type": "torch.Tensor"
+            }
+          ],
+          "more": 0
+        },
+        "text.0": {
+          "items": [
+            {
+              "kind": "text",
+              "text": "a-b"
+            }
+          ],
+          "more": 0
+        },
+        "large.0": {
+          "items": [
+            {
+              "kind": "integer",
+              "integer": "1152921504606846976"
+            }
+          ],
+          "more": 0
+        },
+        "float.0": {
+          "items": [
+            {
+              "kind": "number",
+              "number": 0.25
+            }
+          ],
+          "more": 0
+        },
+        "bool.0": {
+          "items": [
+            {
+              "kind": "boolean",
+              "boolean": true
+            }
+          ],
+          "more": 0
+        }
+      }
+    }
+  },
+  "never sent": {
+    "status": 200,
+    "body": {
+      "arrived": false,
+      "finished": false,
+      "closed": false,
+      "values": {}
+    }
+  },
+  "latent": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "kind": "record",
+          "type": "dict",
+          "entries": {
+            "samples": {
+              "kind": "tensor",
+              "type": "torch.Tensor",
+              "shape": [1, 4, 2, 2],
+              "dtype": "float32",
+              "device": "cpu",
+              "range": null,
+              "nan": true,
+              "infinite": false
+            }
+          },
+          "more": 0
+        }
+      ],
+      "more": 0
+    }
+  },
+  "image": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "kind": "tensor",
+          "type": "torch.Tensor",
+          "shape": [1, 8, 16, 3],
+          "dtype": "float32",
+          "device": "cpu",
+          "range": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "nan": false,
+          "infinite": false
+        }
+      ],
+      "more": 0
+    }
+  },
+  "list": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "kind": "integer",
+          "integer": "1"
+        },
+        {
+          "kind": "integer",
+          "integer": "2"
+        },
+        {
+          "kind": "integer",
+          "integer": "3"
+        }
+      ],
+      "more": 0
+    }
+  },
+  "large": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "kind": "integer",
+          "integer": "1152921504606846976"
+        }
+      ],
+      "more": 0
+    }
+  },
+  "float": {
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "kind": "number",
+          "number": 0.25
+        }
+      ],
+      "more": 0
+    }
+  },
+  "unknown value": {
+    "status": 404,
+    "body": {
+      "error": {
+        "type": "unknown_value",
+        "message": "The session holds no such value."
+      }
+    }
+  },
+  "unknown session": {
+    "status": 401,
+    "body": {
+      "error": {
+        "type": "unknown_session",
+        "message": "No open session has this key."
+      }
+    }
+  },
+  "wrong protocol": {
+    "status": 409,
+    "body": {
+      "error": {
+        "type": "wrong_protocol",
+        "message": "This add-on is version 0.1.0 and speaks protocol 1.",
+        "version": "0.1.0",
+        "protocol": 1
+      }
+    }
+  }
+}

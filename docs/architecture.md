@@ -788,6 +788,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   shares the names of the classes and their outputs with `NodeCodegen` through
   `src/graph/internal/nodeModule.ts`. `test/recorded/GalleryCode.test.ts` writes every template in
   the recorded galleries as code, type-checks and formats it, and builds each back to its workflow.
+- `src/session/` (`effect-comfy/session`): one node at a time, or a few as one step, whose values stay in
+  one ComfyUI. The `effect-comfy-bridge` add-on in `comfyui/` holds them. [single-nodes.md](single-nodes.md)
+  says how. `test/session/FakeBridge.ts` is the fake add-on its tests run against.
 - `src/pool/` (`effect-comfy/pool`) and `src/host/` (`effect-comfy/host`): several ComfyUI servers
   as one, in process or served, as "Multiple ComfyUI servers" describes. `PoolAffinity` makes the key
   `layerConsistentHash` places a write by from the tiers of model files its loaders name, configurable and
