@@ -49,7 +49,8 @@ import {
   ComfyEvents,
   ComfyHandlers,
   ComfyRpcs,
-  ComfySchema
+  ComfySchema,
+  PromptState
 } from "../src/index.ts"
 import { socketProtocolLayer } from "../src/internal/remoteClient.ts"
 import { Graph } from "../src/graph/index.ts"
@@ -1399,13 +1400,17 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
         "Queued",
         "Started",
         "Cached",
+        "ProgressState 1",
         "Executing 3",
         "ProgressState 1",
         "Progress 1/2",
         "ProgressState 1",
         "Progress 2/2",
+        "ProgressState 1",
+        "ProgressState 2",
         "Executing 9",
         "Executed 9",
+        "ProgressState 2",
         "Succeeded"
       ])
       const promptId = events[0]?.promptId ?? assert.fail("no events")
@@ -1415,6 +1420,16 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       )
       const history = yield* comfy("GetHistory", { promptId })
       assert.isTrue(ComfySchema.HistoryEntry.guards.Succeeded(history[0]))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("reports the state of each node it runs, so that PromptState times and finishes every one", () =>
+    Effect.gen(function* () {
+      const comfy = yield* client
+      const states = yield* Stream.runCollect(PromptState.fold(comfy("Run", { workflow: workflow("KSampler") })))
+      const last = states.at(-1) ?? assert.fail("no snapshot")
+      assert.deepStrictEqual(last.finishedNodes, ["3", "9"])
+      assert.deepStrictEqual(Record.keys(last.nodeMs ?? {}), ["3", "9"])
     }).pipe(Effect.scoped)
   )
 
@@ -1788,11 +1803,12 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       const promptId = yield* ComfySchema.randomPromptId
       const seen = yield* network.connection.events
       const run = yield* inBackground(network.comfy("Run", { workflow: workflow("Busy"), promptId }))
-      const started = yield* Queue.takeN(run, 6)
+      const started = yield* Queue.takeN(run, 7)
       assert.deepStrictEqual(tags(started), [
         "Queued",
         "Started",
         "Cached",
+        "ProgressState 1",
         "Executing 3",
         "ProgressState 1",
         "Progress 1/2"
@@ -1812,8 +1828,11 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       assert.deepStrictEqual(tags(yield* Queue.collect(run)), [
         "ProgressState 1",
         "Progress 2/2",
+        "ProgressState 1",
+        "ProgressState 2",
         "Executing 9",
         "Executed 9",
+        "ProgressState 2",
         "Succeeded"
       ])
     }).pipe(Effect.scoped)

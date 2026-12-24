@@ -35,6 +35,7 @@
 import { Array, Clock, Effect, Match, Option, Record, Ref, Result, Schema, Stream, Struct } from "effect"
 import { RunFailed, RunInterrupted } from "./ComfyError.ts"
 import { HistoryEntry, NodeErrors, NodeFailure, NodeProgress, Outputs, PromptId, RunEvent } from "./ComfySchema.ts"
+import { runningNodes, shownAs } from "./internal/runningNodes.ts"
 import { nodeOf } from "./internal/workflowNode.ts"
 import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 
@@ -367,30 +368,6 @@ const weighed = (before: PromptState, after: PromptState, workflow: ApiWorkflow)
   return { ...after, overallProgress }
 }
 
-// The id in the workflow of a node ComfyUI names. A loop's copy of a node, and
-// a node another expanded into, have ids of their own, and ComfyUI says which
-// node of the workflow shows them. (Its `real_node_id` is not that one: for a
-// loop's copies it is the node that starts the loop.)
-const shownAs = (nodes: PromptState["nodes"], id: string): string =>
-  Option.match(Record.get(nodes, id), { onNone: () => id, onSome: ({ displayNodeId }) => displayNodeId ?? id })
-
-// The nodes running after an event, by their ids in the workflow. A
-// `ProgressState` lists every node that has started, so one it leaves out has
-// gone back to waiting for an input. Until the first one, all that is known is
-// the node ComfyUI named last.
-const runningNodes = (before: PromptState, after: PromptState, event: RunEvent): ReadonlyArray<string> => {
-  if (RunEvent.guards.Succeeded(event)) {
-    return []
-  }
-  if (RunEvent.guards.ProgressState(event)) {
-    const running = Record.filter(event.nodes, (node) => node.state === "running")
-    return Array.dedupe(Array.map(Record.keys(running), (id) => shownAs(event.nodes, id)))
-  }
-  return Record.isEmptyReadonlyRecord(after.nodes)
-    ? Array.fromNullishOr(after.currentNode)
-    : Record.keys(before.runningSince ?? {})
-}
-
 // Starts the clock of each node that began to run, and adds the time of each
 // that stopped. An event whose time is not known does neither.
 const nodesTimed = (
@@ -518,7 +495,12 @@ export const reduce = (state: PromptState, event: RunEvent, options?: ReduceOpti
   const at = options?.at
   const after = named(state, apply(state, event), workflow)
   const weighedAfter = workflow === undefined ? after : weighed(state, after, workflow)
-  const nodesAfter = nodesTimed(state, weighedAfter, runningNodes(state, weighedAfter, event), at)
+  const running = runningNodes(event, {
+    running: Record.keys(state.runningSince ?? {}),
+    current: after.currentNode,
+    nodes: after.nodes
+  })
+  const nodesAfter = nodesTimed(state, weighedAfter, running, at)
   return at === undefined ? nodesAfter : timed(state, nodesAfter, event, at)
 }
 
