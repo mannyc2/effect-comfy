@@ -2399,6 +2399,43 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("gives each caller of a host the events and the text of the others' prompts", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const promptId = ComfySchema.PromptId.make("0567f599-f1a1-44ea-908c-6ceae6fa08b1")
+      const { ChatOutput, ExecutionStart, ProgressText } = ComfyEvents.ServerEvent.cases
+      const listener = yield* remote(FakeComfy.token)
+      const listening = yield* Deferred.make<void>()
+      const heard = yield* listener("Events", {}).pipe(
+        Stream.tap(() => Deferred.succeed(listening, undefined)),
+        Stream.takeUntil((event) => ComfyEvents.ServerEvent.guards.ChatOutput(event)),
+        Stream.runCollect,
+        Effect.forkScoped
+      )
+      yield* Deferred.await(listening)
+
+      const runner = yield* remote(FakeComfy.token)
+      yield* Stream.runDrain(runner("Run", { workflow: workflow("KSampler"), promptId }))
+      yield* fake.sendProgressText("9", "Dear Alice,", promptId)
+      const message = { kind: "assistant", text: "Dear Alice, no.", replacements: [] } as const
+      yield* fake.send("chat.output", {
+        ...message,
+        prompt_id: promptId,
+        node_id: "9",
+        message_id: "m1",
+        media_tags: []
+      })
+
+      const events = yield* Fiber.join(heard)
+      assert.deepInclude(events, ExecutionStart.make({ promptId }))
+      assert.deepInclude(events, ProgressText.make({ promptId, node: "9", text: "Dear Alice," }))
+      assert.deepInclude(
+        events,
+        ChatOutput.make({ promptId, node: "9", message: { ...message, messageId: "m1", mediaTags: [] } })
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("keeps a traceback a custom node sends in process but drops it through the host", () =>
     Effect.gen(function* () {
       const fake = yield* FakeComfy.Fake

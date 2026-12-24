@@ -333,6 +333,13 @@ Update a host's clients along with it. The `Events` stream of a 0.0.4 client end
 ends with a defect, so `Effect.catchTag` and a retry of typed errors do not see it. The client's other
 calls, `Run` among them, go on.
 
+All callers of a host share its connection to ComfyUI, so `Events` gives each of them the events of
+the others' prompts, with the text in them: what a node shows while it runs (`ProgressText`, such as
+a language model's answer as it is written), each chat message (`ChatOutput`) and, when a chat waits
+for its user, the whole chat so far (`ChatWaiting`). ComfyUI also sends some nodes' `ProgressText` to
+every client, so that of a prompt queued in a browser reaches the host's callers too. Give a host's
+token only to callers who may read each other's prompts.
+
 To change what a call does for every caller, replace its handler. `ComfyClient.layerHandlers` passes
 each call on to the client you have, `ComfyRpcs.toLayerHandler` answers one procedure your way, and
 `ComfyClient.layerFromHandlers` makes a `ComfyClient` of the two, with the same payloads, answers and

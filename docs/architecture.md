@@ -224,6 +224,12 @@ How the handlers do it:
   added since: its stream ends there, with a defect, and its other calls go on. That is how a 0.0.4
   client's `Events` ends at `FeatureFlags`. A message no version has a case for is `Other`, but a
   message that gets a case of its own later ends the streams of the clients that knew it as `Other`.
+- `Events` is not split by caller. A host has one client id, so each of its callers gets the events
+  of all their prompts, text included (`ProgressText`, `ChatOutput`, and `ChatWaiting` with the
+  chat's whole history), as `GetQueue` and `GetHistory` already give all prompts to each. It also
+  gets what ComfyUI sends to every socket, such as the `ProgressText` of a node that names no client
+  (`send_progress_text` without `sid`), whoever queued the prompt. A `Run` gives its own prompt's
+  events only.
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
