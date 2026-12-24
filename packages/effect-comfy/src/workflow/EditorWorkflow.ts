@@ -1678,10 +1678,7 @@ const addedWidgets = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [name: st
   ...(Array.some(spec.inputs, (slot) => slot.name === "upload")
     ? []
     : Array.map(
-        Array.take(
-          Array.filterMap(spec.inputs, (slot) => Result.fromOption(uploadButton(slot), () => undefined)),
-          1
-        ),
+        Array.take(Array.getSomes(Array.map(spec.inputs, (slot) => uploadButton(slot))), 1),
         (button) => ["upload", button] as const
       ))
 ]
@@ -2449,11 +2446,8 @@ const TEXT = 96
 // editor counts, else the next free one after the largest of those, in the
 // workflow's order, as the editor gives a node a new id (`freeAfter`).
 const editorIds = (ids: ReadonlyArray<string>): ReadonlyMap<string, number> => {
-  const kept = Array.filterMap(ids, (id) =>
-    Result.fromOption(
-      Option.map(decodeCountedId(id), (number) => [id, number] as const),
-      () => undefined
-    )
+  const kept = Array.getSomes(
+    Array.map(ids, (id) => Option.map(decodeCountedId(id), (number) => [id, number] as const))
   )
   const keeps = new Set(Array.map(kept, ([id]) => id))
   const [, minted] = Array.mapAccum(
@@ -2771,13 +2765,12 @@ const packKeys = ["cnr_id", "aux_id", "ver"] as const
 // the node's properties (`graphToPrompt`).
 const packOf = ({ _meta: meta }: ApiNode): Readonly<Record<string, string>> =>
   Record.fromEntries(
-    Array.filterMap(packKeys, (key) =>
-      Result.fromOption(
+    Array.getSomes(
+      Array.map(packKeys, (key) =>
         Option.map(
           Option.filter(Record.get(meta ?? {}, key), (value) => Predicate.isString(value)),
           (value) => [key, value] as const
-        ),
-        () => undefined
+        )
       )
     )
   )

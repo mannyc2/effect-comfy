@@ -189,8 +189,8 @@ describe("NodeCodegen", () => {
         const exports = yield* load(generated.source)
         const metadata = yield* Schema.decodeUnknownEffect(Metadata)(exports["generatedFrom"])
         assert.deepStrictEqual(metadata.hashes, generated.hashes)
-        const nodes = Array.filterMap(Record.values(exports), (value) =>
-          Result.fromOption(Schema.decodeUnknownOption(GeneratedNode)(value), () => undefined)
+        const nodes = Array.getSomes(
+          Array.map(Record.values(exports), (value) => Schema.decodeUnknownOption(GeneratedNode)(value))
         )
         for (const spec of Record.values(specs)) {
           const node = Array.findFirst(nodes, (candidate) => candidate.classType === spec.classType)

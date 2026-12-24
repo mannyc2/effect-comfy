@@ -103,7 +103,8 @@
     "effect-comfy/no-point-free": "error",
     "effect-comfy/data-first": "error",
     "effect-comfy/no-invisible-characters": "error",
-    "effect-comfy/well-formed": "error"
+    "effect-comfy/well-formed": "error",
+    "effect-comfy/no-throwaway-result": "error"
   },
   "overrides": [
     {
