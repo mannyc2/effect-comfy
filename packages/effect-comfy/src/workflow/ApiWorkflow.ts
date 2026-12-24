@@ -55,7 +55,7 @@ export const ApiNode = Schema.StructWithRest(
 export type ApiNode = typeof ApiNode.Type
 
 /**
- * A workflow whose every entry is a node, by id: what `Graph.build` and
+ * A workflow whose every entry is a node, by id: what `Graph` and
  * `Template.apply` give, and what the functions of this module read. Decode
  * a workflow read from a file or a request with it first.
  *
@@ -303,7 +303,7 @@ export interface NodePatch {
   readonly title?: string | undefined
 }
 
-// What an input holds for `value`, as `Graph.build` writes it: ComfyUI reads
+// What an input holds for `value`, as `Graph` writes it: ComfyUI reads
 // any list as a link, so a list that is no `[nodeId, outputSlot]` pair is
 // sent wrapped, as the editor sends one.
 const toInput = (value: unknown): unknown =>
@@ -328,7 +328,7 @@ const patchNode = (node: ApiNode, change: NodePatch): ApiNode => {
 /**
  * Changes the inputs and titles of nodes the workflow has, by id. An input
  * keeps its place when it is set and goes last when it is new. A value is
- * written as `Graph.build` writes it: a link is an `[nodeId, outputSlot]`
+ * written as `Graph` writes it: a link is an `[nodeId, outputSlot]`
  * pair, as ComfyUI reads one, and any other list is sent as
  * `{ "__value__": [...] }`, since ComfyUI would read a bare list as a link
  * (an object, a wrapped list among them, is set as it is). Nothing checks
@@ -619,7 +619,7 @@ const bothIn = (signatures: Signatures, id: string): string =>
 /**
  * What changed between two workflows, matching their nodes by what they are
  * rather than by id: a workflow whose nodes were renumbered, or built with
- * other `Graph.build` ids, is unchanged.
+ * other `Graph` ids, is unchanged.
  *
  * Nodes pair in three steps:
  *

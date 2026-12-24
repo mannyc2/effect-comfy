@@ -40,12 +40,13 @@ const load = (source: string) =>
     Effect.orDie
   )
 
-const GeneratedNode = Schema.Struct({ classType: Schema.String })
+const decodeNode = Schema.decodeUnknownOption(Schema.Struct({ classType: Schema.String }))
 
-// The class a module exports under `name`, if any.
+// The class a module exports under `name`, if any. It is a function, whose own
+// properties say what the class is.
 const exportedClass = (exports: Readonly<Record<string, unknown>>, name: string) =>
   Option.map(
-    Option.flatMap(Record.get(exports, name), (value) => Schema.decodeUnknownOption(GeneratedNode)(value)),
+    Option.flatMap(Record.get(exports, name), (value) => decodeNode(Object.assign({}, value))),
     (node) => node.classType
   )
 

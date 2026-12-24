@@ -4456,7 +4456,7 @@ const editorOf = (
 }
 
 /**
- * Converts a workflow in the API format, such as one `Graph.build` makes or
+ * Converts a workflow in the API format, such as one `Graph` makes or
  * a prompt ComfyUI ran, to the editor's format, with the `NodeSpec`s of its
  * classes, so that it can be opened and changed in ComfyUI's editor or saved
  * with `SaveWorkflow`. `toApi` gives the workflow back, but for the changes

@@ -1,8 +1,8 @@
 /**
  * Writes a server's node classes as a TypeScript module of `Graph` nodes,
- * which `comfy codegen` saves for `Graph.build` to use.
+ * which `comfy codegen` saves to write workflows with.
  *
- * The module is plain data, one `Graph.node` per class, built with Effect's
+ * The module is one `Graph.node` declaration per class, built with Effect's
  * `Codegen.Module`. Each class is exported under its name, made an identifier
  * when it is not one or is taken (and then also exported under its real name,
  * so `Nodes["Image Save|pysssss"]` works). It ends with

@@ -511,7 +511,7 @@ describe("Graph.validate", () => {
 
 const importFrom = new URL("../../src/graph/index.ts", import.meta.url).href
 
-// What `Graph.node` made: the module's classes, which it gives as plain objects.
+// What `Graph.node` made: the module's classes.
 const GeneratedClass = Schema.declare(
   (value: unknown): value is Graph.Node =>
     Predicate.hasProperty(value, "classType") &&

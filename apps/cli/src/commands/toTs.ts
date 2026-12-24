@@ -1,10 +1,9 @@
 /**
  * `comfy to-ts <workflow>`: writes a workflow as a TypeScript module that
- * builds it with `Graph`, against the node module `comfy codegen` writes, and
- * prints it or writes it to `--out`. A workflow in the editor's format is
- * converted to the API format first, as `comfy convert` does. With
- * `--object-info` the node classes come from a saved node list, so no ComfyUI
- * needs to be running.
+ * calls the node classes `comfy codegen` writes, and prints it or writes it to
+ * `--out`. A workflow in the editor's format is converted to the API format
+ * first, as `comfy convert` does. With `--object-info` the node classes come
+ * from a saved node list, so no ComfyUI needs to be running.
  */
 import {
   Array,
@@ -97,7 +96,7 @@ export const toTs = <E, R, EH = never, RH = never>(
       ),
       omitDefaults: Flag.Boolean("omit-defaults").pipe(
         Flag.withDescription(
-          "Leave out every value equal to its default: shorter code, whose workflow holds every default"
+          "Also call the class of a node that leaves out a value with a default, which sends the default"
         ),
         Flag.withDefault(false)
       ),
@@ -124,7 +123,7 @@ export const toTs = <E, R, EH = never, RH = never>(
         yield* Effect.forEach(
           unchecked,
           ({ nodeId, classType, reason }) =>
-            Console.error(`node ${nodeId} (${classType}) is written with graph.node, unchecked: ${reason}`),
+            Console.error(`node ${nodeId} (${classType}) is written with Graph.unchecked: ${reason}`),
           { discard: true }
         )
         if (Option.isNone(input.out)) {
@@ -143,6 +142,4 @@ export const toTs = <E, R, EH = never, RH = never>(
         (error) => printDeclared(error, "to-ts")
       )
     )
-  ).pipe(
-    Command.withDescription("Write a workflow as TypeScript that builds it with Graph, against comfy codegen's nodes.")
-  )
+  ).pipe(Command.withDescription("Write a workflow as TypeScript that calls the node classes comfy codegen writes."))

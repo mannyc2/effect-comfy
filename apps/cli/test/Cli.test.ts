@@ -960,7 +960,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* offline(["to-ts", file("api.json"), ...saved])
       assert.strictEqual(yield* printed, fromApi.source)
       assert.include(fromApi.source, 'import * as Nodes from "./nodes.ts"')
-      assert.include(fromApi.source, "graph.add(Nodes.KSampler, {")
+      assert.include(fromApi.source, "Nodes.KSampler({")
       yield* offline(["to-ts", file("fox.png"), ...saved])
       assert.strictEqual(yield* printed, fromApi.source)
       yield* offline(["to-ts", file("editor.json"), ...saved])
@@ -990,7 +990,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const { file } = yield* writeFiles({ "api.json": yield* toJson(Samples.txt2img) })
       yield* comfy(["to-ts", file("api.json")])
       const source = Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => ""))
-      assert.include(source, "graph.add(Nodes.CheckpointLoaderSimple, {")
+      assert.include(source, "Nodes.CheckpointLoaderSimple({")
       const { classRequests } = yield* FakeComfy.Fake
       const used = Array.map(Record.values(yield* decodeApi(Samples.txt2img)), (node) => node.class_type)
       assert.deepStrictEqual(
@@ -1016,9 +1016,9 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const saved = ["--object-info", file("object_info.json")]
 
       yield* offline(["to-ts", file("made-up.json"), ...saved])
-      assert.include(Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => "")), 'graph.node("MadeUp", {')
+      assert.include(Array.last(yield* stdoutLines).pipe(Option.getOrElse(() => "")), 'Graph.unchecked("MadeUp", {')
       assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [
-        'node 1 (MadeUp) is written with graph.node, unchecked: "MadeUp" is not in the node list'
+        'node 1 (MadeUp) is written with Graph.unchecked: "MadeUp" is not in the node list'
       ])
 
       const failed = yield* Effect.flip(offline(["to-ts", file("loop.json"), ...saved]))

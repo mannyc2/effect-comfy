@@ -1,6 +1,6 @@
 /**
  * `comfy codegen --out <file>`: writes the server's node classes as a module
- * of `Graph` nodes; `--check` fails when the file is out of date. With
+ * of functions that make nodes; `--check` fails when the file is out of date. With
  * `--object-info` the classes come from a saved node list, so no ComfyUI needs
  * to be running.
  *
@@ -189,4 +189,4 @@ export const codegen = <E, R, EH = never, RH = never>(
         (error) => printDeclared(error, "codegen")
       )
     )
-  ).pipe(Command.withDescription("Write the server's node classes as TypeScript, for Graph.build."))
+  ).pipe(Command.withDescription("Write the server's node classes as TypeScript functions, to write workflows with."))

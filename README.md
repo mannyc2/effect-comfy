@@ -33,10 +33,10 @@ bun run comfy run output.png --randomize-seeds   # rerun an image ComfyUI saved
 bun run comfy run workflow.json --params         # what --set can change
 bun run comfy upload-image ./cat.png             # upload a local image to ComfyUI's input folder
 bun run comfy get-image ComfyUI_00001_.png --out ./cat-out.png  # download a stored file from ComfyUI
-bun run comfy codegen --out src/nodes.ts         # the server's node classes, for Graph.build
+bun run comfy codegen --out src/nodes.ts         # the server's node classes, as functions to call
 bun run comfy codegen --out src/nodes.ts --from-workflows workflow.json --classes KSampler  # just those
 bun run comfy convert workflow.json --out workflow.api.json  # editor format to API format
-bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as Graph code, against src/nodes.ts
+bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as code that calls src/nodes.ts
 bun run comfy draw workflow.json                 # a picture of a workflow to share: workflow.workflow.png
 bun run comfy draw job:last --copy               # the last run with its images, on the clipboard
 bun run comfy get-object-info > object_info.json # save the server's node list...

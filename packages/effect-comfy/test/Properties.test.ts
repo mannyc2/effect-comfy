@@ -140,10 +140,16 @@ const nodeClasses = Arbitrary.map(
     )
 )
 
-const GeneratedNode = Schema.Struct({
-  classType: Schema.String,
-  inputs: Schema.Record(Schema.String, Schema.Unknown)
-})
+const decodeNode = Schema.decodeUnknownOption(
+  Schema.Struct({
+    classType: Schema.String,
+    inputs: Schema.Record(Schema.String, Schema.Unknown)
+  })
+)
+
+// What a module exports, when it is a node class: a function, whose own
+// properties say what the class is.
+const generatedNode = (value: unknown) => decodeNode(Object.assign({}, value))
 
 const GeneratedModule = Schema.Record(Schema.String, Schema.Unknown)
 
@@ -189,9 +195,7 @@ describe("NodeCodegen", () => {
         const exports = yield* load(generated.source)
         const metadata = yield* Schema.decodeUnknownEffect(Metadata)(exports["generatedFrom"])
         assert.deepStrictEqual(metadata.hashes, generated.hashes)
-        const nodes = Array.getSomes(
-          Array.map(Record.values(exports), (value) => Schema.decodeUnknownOption(GeneratedNode)(value))
-        )
+        const nodes = Array.getSomes(Array.map(Record.values(exports), (value) => generatedNode(value)))
         for (const spec of Record.values(specs)) {
           const node = Array.findFirst(nodes, (candidate) => candidate.classType === spec.classType)
           assert.isTrue(Option.isSome(node), spec.classType)
@@ -202,9 +206,7 @@ describe("NodeCodegen", () => {
             )
           }
           if (exportedAs(spec.classType)) {
-            const named = Option.flatMap(Record.get(exports, spec.classType), (value) =>
-              Schema.decodeUnknownOption(GeneratedNode)(value)
-            )
+            const named = Option.flatMap(Record.get(exports, spec.classType), (value) => generatedNode(value))
             assert.deepStrictEqual(
               Option.map(named, (found) => found.classType),
               Option.some(spec.classType)
