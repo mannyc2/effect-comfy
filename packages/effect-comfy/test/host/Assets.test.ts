@@ -87,7 +87,7 @@ const roundTrip = Effect.fnUntraced(function* (comfy: ComfyClient.ComfyClient["S
   assert.isDefined(image?.id)
   const [history] = yield* comfy("GetHistory", { promptId })
   assert.strictEqual(ComfySchema.imagesOf(history?.outputs ?? {})[0]?.id, image.id)
-  const job = yield* comfy("GetJob", { jobId: promptId })
+  const job = yield* comfy("GetJob", { promptId })
   assert.strictEqual(job.previewOutput?.id, image.id)
   assert.strictEqual(ComfySchema.imagesOf(job.outputs ?? {})[0]?.id, image.id)
   yield* comfy("DeleteAsset", { id: image.id })

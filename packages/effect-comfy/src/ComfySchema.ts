@@ -851,7 +851,7 @@ export type Queue = typeof Queue.Type
  */
 export const NodeFailure = Schema.Struct({
   nodeId: Schema.optional(Schema.String),
-  nodeType: Schema.optional(Schema.String),
+  classType: Schema.optional(Schema.String),
   exceptionType: Schema.optional(Schema.String),
   message: Schema.String
 })
@@ -943,7 +943,7 @@ export type SortOrder = typeof SortOrder.Type
  */
 export const JobError = Schema.Struct({
   nodeId: Schema.String,
-  nodeType: Schema.String,
+  classType: Schema.String,
   exceptionType: Schema.String,
   message: Schema.String,
   traceback: Schema.optional(Schema.Array(Schema.String))
@@ -1419,7 +1419,7 @@ export const Asset = Schema.Struct({
   jobId: Schema.optional(PromptId),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
-  lastAccessTime: Schema.optional(Schema.DateTimeUtc)
+  lastAccessedAt: Schema.optional(Schema.DateTimeUtc)
 })
 
 /**

@@ -1311,7 +1311,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const jobsLine = (yield* stdoutLines).at(-1) ?? ""
       assert.include(jobsLine, promptId)
 
-      yield* comfy(["get-job", "--job-id", promptId])
+      yield* comfy(["get-job", "--prompt-id", promptId])
       const jobLine = (yield* stdoutLines).at(-1) ?? ""
       assert.include(jobLine, '"status": "completed"')
     }).pipe(Effect.scoped)

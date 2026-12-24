@@ -160,7 +160,7 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
       "comfy.job_count": page.jobs.length,
       "comfy.job_total": page.pagination.total
     })),
-  GetJob: (payload) => call({ "comfy.prompt_id": payload.jobId }, procedures.GetJob(payload)),
+  GetJob: (payload) => call({ "comfy.prompt_id": payload.promptId }, procedures.GetJob(payload)),
   DeleteHistory: (payload) =>
     call({ "comfy.prompt_count": payload.promptIds.length }, procedures.DeleteHistory(payload)),
   // Not the file's name or subfolder.

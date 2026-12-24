@@ -1,9 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Predicate, Record, Schema } from "effect"
-import { ComfyPreflight, ComfyRpcs, PromptState, QueueState } from "../src/index.ts"
+import { ComfyLifecycle, ComfyPreflight, ComfyRpcs, PromptState, QueueState } from "../src/index.ts"
 import { Graph, GraphCodegen } from "../src/graph/index.ts"
 import { ClusterRpcs } from "../src/host/index.ts"
 import { procedures } from "../src/internal/erasedRpc.ts"
+import { PoolLifecycle } from "../src/pool/index.ts"
 import { EditorWorkflow, Template } from "../src/workflow/index.ts"
 
 // What a field with one of these names holds goes by another name everywhere.
@@ -14,7 +15,10 @@ const otherNames: Readonly<Record<string, string>> = {
   generatorNode: "generatorNodeId",
   interruptedAt: "interruptedNodeId",
   number: "queueNumber",
-  priority: "queueNumber"
+  priority: "queueNumber",
+  nodeType: "classType",
+  lastAccessTime: "lastAccessedAt",
+  missingNodes: "missingNodeClasses"
 }
 
 // The names of all fields in a JSON Schema, however deep.
@@ -54,7 +58,7 @@ describe("Field names", () => {
     )
   })
 
-  it("are one for each thing in snapshots and problems", () => {
+  it("are one for each thing in snapshots, problems and lifecycle errors", () => {
     const schemas = {
       PromptState: PromptState.PromptState,
       QueueState: QueueState.QueueState,
@@ -64,7 +68,9 @@ describe("Field names", () => {
       EditorWorkflow: EditorWorkflow.Problem,
       Graph: Graph.Problem,
       GraphCodegen: GraphCodegen.Problem,
-      ComfyPreflight: ComfyPreflight.Problem
+      ComfyPreflight: ComfyPreflight.Problem,
+      NotReady: ComfyLifecycle.NotReady,
+      BackendNotReady: PoolLifecycle.BackendNotReady
     }
     assert.deepStrictEqual(
       Record.filter(

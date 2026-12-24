@@ -68,7 +68,7 @@ import { RawServerFeatures } from "./internal/serverFeatures.ts"
 const raised = {
   promptId: PromptId,
   nodeId: Schema.optional(Schema.String),
-  nodeType: Schema.optional(Schema.String),
+  classType: Schema.optional(Schema.String),
   message: Schema.String
 }
 
@@ -321,13 +321,13 @@ const TextFrame = Schema.fromJsonString(
           ? ServerEvent.cases.ExecutionBlocked.make({
               promptId: data.prompt_id,
               nodeId: data.node_id,
-              nodeType: data.node_type,
+              classType: data.node_type,
               message: data.exception_message
             })
           : ServerEvent.cases.ExecutionError.make({
               promptId: data.prompt_id,
               nodeId: data.node_id,
-              nodeType: data.node_type,
+              classType: data.node_type,
               exceptionType: data.exception_type,
               message: data.exception_message
             })

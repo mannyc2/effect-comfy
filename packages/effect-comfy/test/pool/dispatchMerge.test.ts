@@ -58,10 +58,10 @@ const asset = (n: number, more: Partial<ComfySchema.Asset>): ComfySchema.Asset =
 })
 
 // 1 and 4 are on one backend, 2 and 3 on the other, each listed newest first.
-const first = asset(1, { createdAt: at(1), size: 30, name: "b", lastAccessTime: at(9) })
+const first = asset(1, { createdAt: at(1), size: 30, name: "b", lastAccessedAt: at(9) })
 const second = asset(2, { createdAt: at(2), size: 10, name: "d" })
 const third = asset(3, { createdAt: at(3), size: 20, name: "a", updatedAt: at(5) })
-const fourth = asset(4, { createdAt: at(3), size: 20, name: "c", lastAccessTime: at(8) })
+const fourth = asset(4, { createdAt: at(3), size: 20, name: "c", lastAccessedAt: at(8) })
 const pages: ReadonlyArray<ComfySchema.AssetsPage> = [
   { assets: [fourth, first], total: 2, hasMore: false },
   { assets: [third, second], total: 2, hasMore: false }

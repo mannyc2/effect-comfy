@@ -255,7 +255,7 @@ describe("Prompts.run", () => {
       })
       const first = yield* Queue.take(events)
       const promptId = ComfySchema.RunEvent.guards.Queued(first) ? first.promptId : assert.fail("not Queued")
-      const failure = { promptId, nodeId: "3", nodeType: "KSampler", exceptionType: "RuntimeError" }
+      const failure = { promptId, nodeId: "3", classType: "KSampler", exceptionType: "RuntimeError" }
       // ComfyUI reports the error, writes the history, then sends `executing`
       // with no node, which asks for the history.
       yield* comfy.send([
@@ -278,7 +278,7 @@ describe("Prompts.run", () => {
       const first = yield* Queue.take(events)
       const promptId = ComfySchema.RunEvent.guards.Queued(first) ? first.promptId : assert.fail("not Queued")
       const output = { images: [{ filename: "out.png", subfolder: "", type: "output" }] }
-      const failure = { promptId, nodeId: "3", nodeType: "KSampler", exceptionType: "RuntimeError" }
+      const failure = { promptId, nodeId: "3", classType: "KSampler", exceptionType: "RuntimeError" }
       // An unattributed `executing` with `node: null` (e.g. an earlier prompt
       // finishing) arrives in the same batch ahead of our prompt's events.
       yield* comfy.send([

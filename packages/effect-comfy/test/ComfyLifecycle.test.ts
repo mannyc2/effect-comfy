@@ -97,7 +97,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
   it.effect("is ready at once when ComfyUI answers with the node classes asked for", () =>
     Effect.gen(function* () {
       yield* ComfyLifecycle.waitUntilReady()
-      yield* ComfyLifecycle.waitUntilReady({ nodes: ["KSampler", "SaveImage"] })
+      yield* ComfyLifecycle.waitUntilReady({ nodeClasses: ["KSampler", "SaveImage"] })
     })
   )
 
@@ -130,7 +130,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       assert.instanceOf(error, ComfyLifecycle.NotReady)
       assert.isTrue(Duration.Equivalence(error.timeout, Duration.seconds(5)))
       assert.isTrue(Predicate.isTagged(error.lastError?.reason, "ComfyUnreachable"))
-      assert.deepStrictEqual(error.missingNodes, [])
+      assert.deepStrictEqual(error.missingNodeClasses, [])
       assert.strictEqual(error.message, "ComfyUI was not ready within 5s: ComfyUI could not be reached")
     })
   )
@@ -144,7 +144,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
             ComfyLifecycle.waitUntilReady({
               timeout: "1 minute",
               interval: "1 hour",
-              nodes: ["KSampler", "SAM2Segment", "Florence2Run"]
+              nodeClasses: ["KSampler", "SAM2Segment", "Florence2Run"]
             }),
             comfy.context
           )
@@ -154,7 +154,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       yield* untilSleepBeyond(60_000)
       yield* TestClock.adjust("1 minute")
       const error = yield* Fiber.join(ready)
-      assert.deepStrictEqual(error.missingNodes, ["SAM2Segment", "Florence2Run"])
+      assert.deepStrictEqual(error.missingNodeClasses, ["SAM2Segment", "Florence2Run"])
       assert.isUndefined(error.lastError)
       assert.strictEqual(error.message, "ComfyUI answered without the node classes SAM2Segment, Florence2Run within 1m")
     })

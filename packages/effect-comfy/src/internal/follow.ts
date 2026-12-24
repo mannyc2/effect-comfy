@@ -20,8 +20,8 @@ export const isLast = (step: Step): boolean => Result.isFailure(step) || RunEven
 /** How a finished prompt ends a stream: its outputs, or the matching failure. */
 export const finish: (entry: HistoryEntry) => Step = HistoryEntry.match({
   Succeeded: ({ promptId, outputs }) => Result.succeed(RunEvent.cases.Succeeded.make({ promptId, outputs })),
-  Failed: ({ promptId, nodeId, nodeType, exceptionType, message }) =>
-    Result.fail(new RunFailed({ promptId, nodeId, nodeType, exceptionType, message })),
+  Failed: ({ promptId, nodeId, classType, exceptionType, message }) =>
+    Result.fail(new RunFailed({ promptId, nodeId, classType, exceptionType, message })),
   Interrupted: ({ promptId, nodeId }) => Result.fail(new RunInterrupted({ promptId, nodeId }))
 })
 
@@ -100,7 +100,7 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
             new RunFailed({
               promptId,
               nodeId: e.nodeId,
-              nodeType: e.nodeType,
+              classType: e.classType,
               exceptionType: e.exceptionType,
               message: e.message
             })

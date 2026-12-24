@@ -1457,7 +1457,7 @@ layer(Env, { buildPerTest: true })("Run", (it) => {
       const error = yield* Stream.runCollect(comfy("Run", { workflow: workflow("Fails") })).pipe(Effect.flip)
       const failed = expectError(ComfyError.RunFailed, error)
       assert.strictEqual(failed.nodeId, "3")
-      assert.strictEqual(failed.nodeType, "KSampler")
+      assert.strictEqual(failed.classType, "KSampler")
       assert.strictEqual(failed.exceptionType, "torch.OutOfMemoryError")
       assert.strictEqual(failed.message, "CUDA out of memory")
       assert.isTrue(ComfyError.isOutOfMemory(failed))
@@ -3747,7 +3747,7 @@ layer(Env, { buildPerTest: true })(
           Array.map(failedOnly.jobs, (job) => job.id),
           [failId]
         )
-        assert.strictEqual(failedOnly.jobs[0]?.executionError?.nodeType, "KSampler")
+        assert.strictEqual(failedOnly.jobs[0]?.executionError?.classType, "KSampler")
 
         const ofWorkflow = yield* comfy("ListJobs", { workflowId: "editor-1" })
         assert.deepStrictEqual(
@@ -3773,21 +3773,21 @@ layer(Env, { buildPerTest: true })(
         assert.deepStrictEqual(page2.pagination, { offset: 2, limit: 2, total: 3, hasMore: false })
 
         // GetJob: completed, failed, queued, and PromptNotFound
-        const okJob = yield* comfy("GetJob", { jobId: okId })
+        const okJob = yield* comfy("GetJob", { promptId: okId })
         assert.strictEqual(okJob.status, "completed")
         assert.isTrue(Array.isReadonlyArrayNonEmpty(ComfySchema.imagesOf(okJob.outputs ?? {})))
         assert.deepStrictEqual(okJob.workflow?.["prompt"], workflow("KSampler"))
         assert.strictEqual(okJob.executionStatus?.["status_str"], "success")
 
-        const failJob = yield* comfy("GetJob", { jobId: failId })
+        const failJob = yield* comfy("GetJob", { promptId: failId })
         assert.strictEqual(failJob.status, "failed")
         assert.strictEqual(failJob.executionError?.message, "CUDA out of memory")
 
-        const waitJob = yield* comfy("GetJob", { jobId: waitId })
+        const waitJob = yield* comfy("GetJob", { promptId: waitId })
         assert.strictEqual(waitJob.status, "pending")
         assert.isUndefined(waitJob.outputs)
 
-        const missingJob = yield* Effect.flip(comfy("GetJob", { jobId: promptIdOf("missing-job") }))
+        const missingJob = yield* Effect.flip(comfy("GetJob", { promptId: promptIdOf("missing-job") }))
         assert.deepStrictEqual(missingJob, new ComfyError.PromptNotFound({ promptId: promptIdOf("missing-job") }))
 
         // SearchNodes: query, category, outputOnly, limit

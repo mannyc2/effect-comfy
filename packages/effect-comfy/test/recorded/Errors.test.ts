@@ -245,9 +245,9 @@ for (const version of Recording.recorded) {
             ["an unknown job", 99],
             ["the deleted job", 5]
           ] as const) {
-            const jobId = PromptId.make(promptId(n))
-            const error = yield* Effect.flip(against(name, (comfy) => comfy("GetJob", { jobId })))
-            assert.deepStrictEqual(error, new ComfyError.PromptNotFound({ promptId: jobId }), name)
+            const missing = PromptId.make(promptId(n))
+            const error = yield* Effect.flip(against(name, (comfy) => comfy("GetJob", { promptId: missing })))
+            assert.deepStrictEqual(error, new ComfyError.PromptNotFound({ promptId: missing }), name)
           }
         })
       )

@@ -653,7 +653,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       }
       yield* Effect.flip(ComfySchema.outputsOf(comfy("Run", { workflow: boomWorkflow, promptId: failId })))
 
-      const job = yield* comfy("GetJob", { jobId: failId })
+      const job = yield* comfy("GetJob", { promptId: failId })
       assert.strictEqual(job.status, "failed")
       assert.isUndefined(job.executionError?.traceback)
       assert.notInclude(Formatter.formatJson(job), "File ...")

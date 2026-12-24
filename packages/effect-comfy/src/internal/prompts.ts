@@ -147,7 +147,7 @@ export class Prompts extends Context.Service<
       readonly maxItems?: number | undefined
     }) => Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError>
     readonly listJobs: (options: ListJobsOptions) => Effect.Effect<JobsPage, ComfyRequestError>
-    readonly getJob: (jobId: PromptId) => Effect.Effect<JobDetail, PromptNotFound | ComfyRequestError>
+    readonly getJob: (promptId: PromptId) => Effect.Effect<JobDetail, PromptNotFound | ComfyRequestError>
     readonly queuePrompt: (queueing: Queueing) => Effect.Effect<Queued, ComfyRequestError | PromptValidationError>
     readonly run: <E>(running: Running<E>) => Stream.Stream<RunEvent, E | PromptValidationError | FollowError>
     readonly watch: (watching: {
@@ -659,13 +659,13 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     })
 
     const getJob = Effect.fnUntraced(function* (
-      jobId: PromptId
+      promptId: PromptId
     ): Effect.fn.Return<JobDetail, PromptNotFound | ComfyRequestError> {
       const keepTracebacks = yield* KeepTracebacks
-      return yield* getJson(`/api/jobs/${pathPart(jobId)}`, Wire.RawJobDetailResponse).pipe(
+      return yield* getJson(`/api/jobs/${pathPart(promptId)}`, Wire.RawJobDetailResponse).pipe(
         Effect.map((response) => Wire.toJobDetail(response, keepTracebacks)),
         Effect.catchTag("ComfyRequestError", (error) =>
-          errorByStatus(error, { 404: () => new PromptNotFound({ promptId: jobId }) })
+          errorByStatus(error, { 404: () => new PromptNotFound({ promptId }) })
         )
       )
     })

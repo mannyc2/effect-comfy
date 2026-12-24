@@ -1192,20 +1192,20 @@ export const makeHandlers = (
       }
     }),
 
-    GetJob: Effect.fnUntraced(function* ({ jobId }: Rpc.Payload<typeof ComfyRpcs.GetJob>) {
+    GetJob: Effect.fnUntraced(function* ({ promptId }: Rpc.Payload<typeof ComfyRpcs.GetJob>) {
       const ctx = yield* RoutingContext
       if (Option.isSome(ctx.backendId)) {
         return yield* runOnSingleAndIndex(
           ctx.backendId.value,
-          (handle) => handle.procedures.GetJob({ jobId }),
+          (handle) => handle.procedures.GetJob({ promptId }),
           (id, detail) => indexJob(id, detail)
         )
       }
-      const cached = yield* directory.get(jobId)
+      const cached = yield* directory.get(promptId)
       if (Option.isSome(cached) && (yield* backends.has(cached.value.backendId))) {
         const cachedId = cached.value.backendId
         const found = yield* withGuardedBackend(backends, breaker, cachedId, (handle) =>
-          handle.procedures.GetJob({ jobId })
+          handle.procedures.GetJob({ promptId })
         ).pipe(
           Effect.asSome,
           Effect.catchTag("PromptNotFound", () => Effect.succeedNone)
@@ -1215,13 +1215,13 @@ export const makeHandlers = (
           return found.value
         }
         if (!cached.value.uncertain) {
-          return yield* new PromptNotFound({ promptId: jobId })
+          return yield* new PromptNotFound({ promptId })
         }
       }
       const all = yield* fanOutRead(
         backends,
         (handle) =>
-          handle.procedures.GetJob({ jobId }).pipe(
+          handle.procedures.GetJob({ promptId }).pipe(
             Effect.asSome,
             Effect.catchTag("PromptNotFound", () => Effect.succeedNone)
           ),
@@ -1232,7 +1232,7 @@ export const makeHandlers = (
         yield* indexJob(hit.value.id, hit.value.detail)
         return hit.value.detail
       }
-      return yield* new PromptNotFound({ promptId: jobId })
+      return yield* new PromptNotFound({ promptId })
     }),
 
     DeleteHistory: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>

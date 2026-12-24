@@ -457,7 +457,7 @@ export const ListJobs = Rpc.make("ListJobs", {
  */
 export const GetJob = Rpc.make("GetJob", {
   payload: {
-    jobId: PromptId.annotate({ description: "The job (prompt) id to inspect" })
+    promptId: PromptId.annotate({ description: "The prompt whose job to inspect: a job's id is its prompt's" })
   },
   success: JobDetail,
   error: Schema.Union([PromptNotFound, ComfyRequestError])

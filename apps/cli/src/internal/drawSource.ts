@@ -149,8 +149,8 @@ const newestJob = Effect.fnUntraced(function* (comfy: Client) {
 })
 
 const readJob = Effect.fnUntraced(function* (comfy: Client, job: string) {
-  const jobId = job === "last" ? yield* newestJob(comfy) : ComfySchema.PromptId.make(job)
-  const { executionError, outputs = {}, workflow: queued } = yield* comfy("GetJob", { jobId })
+  const promptId = job === "last" ? yield* newestJob(comfy) : ComfySchema.PromptId.make(job)
+  const { executionError, outputs = {}, workflow: queued } = yield* comfy("GetJob", { promptId })
   const workflow = Option.orElse(
     Option.map(decodeGraph(queued), ({ extra_data }): unknown => extra_data.extra_pnginfo.workflow),
     () => Option.map(decodePrompt(queued), ({ prompt }): unknown => prompt)
@@ -160,7 +160,7 @@ const readJob = Effect.fnUntraced(function* (comfy: Client, job: string) {
   }
   return {
     given: `job:${job}`,
-    name: `job-${String.takeLeft(jobId, 8)}`,
+    name: `job-${String.takeLeft(promptId, 8)}`,
     title: Option.none(),
     workflow: workflow.value,
     picture: Option.none(),

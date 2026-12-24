@@ -57,7 +57,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
           jobId: undefined,
           createdAt: undefined,
           updatedAt: undefined,
-          lastAccessTime: undefined
+          lastAccessedAt: undefined
         }
       )
       assert.deepStrictEqual(yield* comfy("GetAsset", { id: asset.id }), asset)
@@ -66,7 +66,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       const chunks = yield* Stream.runCollect(comfy("GetAssetContentStream", { id: asset.id }))
       assert.deepStrictEqual(Bytes.concat(chunks), cat)
       const read = yield* comfy("GetAsset", { id: asset.id })
-      assert.isDefined(read.lastAccessTime)
+      assert.isDefined(read.lastAccessedAt)
       assert.isTrue(DateTime.Equivalence(read.updatedAt, asset.updatedAt))
     })
   )
@@ -504,7 +504,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       const listedJob = Array.findFirst(jobs.jobs, (job) => job.id === first)
       const listedAssetId: ComfySchema.AssetId | undefined = Option.getOrThrow(listedJob).previewOutput?.id
       assert.strictEqual(listedAssetId, made.id)
-      const detail = yield* comfy("GetJob", { jobId: first })
+      const detail = yield* comfy("GetJob", { promptId: first })
       assert.strictEqual(detail.previewOutput?.id, made.id)
       assert.deepStrictEqual(ComfySchema.imagesOf(detail.outputs ?? {}), [expectedRef])
 
@@ -663,7 +663,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("Assets that are off", (it)
       assert.isUndefined(ComfySchema.imagesOf(succeeded)[0]?.id)
       const [entry] = yield* comfy("GetHistory", { promptId })
       assert.deepStrictEqual(ComfySchema.imagesOf(entry?.outputs ?? {}), [FakeComfy.outputImage])
-      const job = yield* comfy("GetJob", { jobId: promptId })
+      const job = yield* comfy("GetJob", { promptId })
       assert.isUndefined(job.previewOutput?.id)
       const getHash = yield* http.get(`/api/assets/hash/${hashOf(cat)}`)
       assert.strictEqual(getHash.status, 404)

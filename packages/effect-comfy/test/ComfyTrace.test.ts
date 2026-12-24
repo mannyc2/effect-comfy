@@ -423,7 +423,7 @@ describe("ComfyTrace.run", () => {
       const failure = new ComfyError.RunFailed({
         promptId,
         nodeId: "3",
-        nodeType: "KSampler",
+        classType: "KSampler",
         message: "out of memory"
       })
       const events = timed(

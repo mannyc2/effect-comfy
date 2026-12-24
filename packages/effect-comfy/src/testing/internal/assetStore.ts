@@ -54,7 +54,7 @@ export interface Asset extends Described {
   readonly content: number
   readonly createdAt: number
   readonly updatedAt: number
-  readonly lastAccessTime: number | undefined
+  readonly lastAccessedAt: number | undefined
 }
 
 export interface Store {
@@ -142,7 +142,7 @@ export const create = (store: Store, now: number, file: Content, described: Desc
     content,
     createdAt: settled.latest,
     updatedAt: settled.latest,
-    lastAccessTime: undefined
+    lastAccessedAt: undefined
   }
   return [Result.succeed(asset), replace({ ...settled, assets: Array.append(settled.assets, asset) }, asset)]
 }
@@ -181,7 +181,7 @@ export const read = (store: Store, now: number, ids: ReadonlyArray<string>): Sto
   return {
     ...next,
     assets: Array.map(next.assets, (asset) =>
-      Array.contains(ids, asset.id) ? { ...asset, lastAccessTime: next.latest } : asset
+      Array.contains(ids, asset.id) ? { ...asset, lastAccessedAt: next.latest } : asset
     )
   }
 }
@@ -319,7 +319,7 @@ const numberOf: Readonly<Record<Exclude<ComfySchema.AssetSortBy, "name">, (store
   created_at: (_, asset) => asset.createdAt,
   updated_at: (_, asset) => asset.updatedAt,
   // SQLite sorts one that was never read first.
-  last_access_time: (_, asset) => asset.lastAccessTime ?? -1
+  last_access_time: (_, asset) => asset.lastAccessedAt ?? -1
 }
 
 const positionOf = (store: Store, asset: Asset, sort: ComfySchema.AssetSortBy): Position =>
@@ -560,6 +560,6 @@ export const toJson = (store: Store, asset: Asset) => {
     prompt_id: asset.jobId,
     created_at: Python.isoformat(asset.createdAt),
     updated_at: Python.isoformat(asset.updatedAt),
-    last_access_time: asset.lastAccessTime === undefined ? undefined : Python.isoformat(asset.lastAccessTime)
+    last_access_time: asset.lastAccessedAt === undefined ? undefined : Python.isoformat(asset.lastAccessedAt)
   }
 }

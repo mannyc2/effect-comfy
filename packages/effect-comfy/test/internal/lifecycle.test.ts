@@ -29,7 +29,11 @@ const checks = Effect.fnUntraced(function* (answers: Array.NonEmptyReadonlyArray
   return { check, count: Ref.get(count) }
 })
 
-const settings = { timeout: Duration.seconds(10), interval: Duration.seconds(1), nodes: ["KSampler", "SaveImage"] }
+const settings = {
+  timeout: Duration.seconds(10),
+  interval: Duration.seconds(1),
+  nodeClasses: ["KSampler", "SaveImage"]
+}
 
 const entry = (id: string, queueNumber: number) => ({ promptId: ComfySchema.PromptId.make(id), queueNumber })
 const busy: ComfySchema.Queue = { running: [entry("a", 1)], pending: [entry("b", 2), entry("c", 3)] }
@@ -54,7 +58,7 @@ describe("untilReady", () => {
       const { check, count } = yield* checks([has(["KSampler"]), refused])
       const ready = yield* Effect.forkChild(Effect.flip(untilReady(check, settings, (last) => last)))
       yield* TestClock.adjust("10 seconds")
-      assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.some(unreachable), missingNodes: [] })
+      assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.some(unreachable), missingNodeClasses: [] })
       // At 0, 1, ..., 9 seconds: the check due at 10 would end after the deadline.
       assert.strictEqual(yield* count, 10)
     })
@@ -65,7 +69,7 @@ describe("untilReady", () => {
       const { check } = yield* checks([refused, has(["KSampler"])])
       const ready = yield* Effect.forkChild(Effect.flip(untilReady(check, settings, (last) => last)))
       yield* TestClock.adjust("10 seconds")
-      assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.none(), missingNodes: ["SaveImage"] })
+      assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.none(), missingNodeClasses: ["SaveImage"] })
     })
   )
 
@@ -100,7 +104,7 @@ describe("untilReady", () => {
     Effect.gen(function* () {
       const ready = yield* Effect.forkChild(Effect.flip(untilReady(Effect.never, settings, (last) => last)))
       yield* TestClock.adjust("10 seconds")
-      assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.none(), missingNodes: [] })
+      assert.deepStrictEqual(yield* Fiber.join(ready), { lastError: Option.none(), missingNodeClasses: [] })
     })
   )
 
@@ -130,7 +134,7 @@ describe("readySettings", () => {
       assert.deepStrictEqual(yield* readySettings(undefined), {
         timeout: Duration.minutes(5),
         interval: Duration.seconds(1),
-        nodes: []
+        nodeClasses: []
       })
     })
   )

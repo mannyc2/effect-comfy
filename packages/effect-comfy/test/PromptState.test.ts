@@ -230,7 +230,7 @@ describe("PromptState", () => {
       new ComfyError.RunFailed({
         promptId,
         nodeId: "3",
-        nodeType: "KSampler",
+        classType: "KSampler",
         exceptionType: "RuntimeError",
         message: "CUDA out of memory"
       })
@@ -240,7 +240,7 @@ describe("PromptState", () => {
     assert.isUndefined(failed.progress)
     assert.deepStrictEqual(failed.failure, {
       nodeId: "3",
-      nodeType: "KSampler",
+      classType: "KSampler",
       exceptionType: "RuntimeError",
       message: "CUDA out of memory"
     })
@@ -319,7 +319,7 @@ describe("PromptState", () => {
               new ComfyError.RunFailed({
                 promptId,
                 nodeId: "3",
-                nodeType: "KSampler",
+                classType: "KSampler",
                 exceptionType: "RuntimeError",
                 message: "CUDA out of memory"
               })
@@ -333,7 +333,7 @@ describe("PromptState", () => {
         )
         assert.deepStrictEqual(failedStates[failedStates.length - 1]?.failure, {
           nodeId: "3",
-          nodeType: "KSampler",
+          classType: "KSampler",
           exceptionType: "RuntimeError",
           message: "CUDA out of memory"
         })

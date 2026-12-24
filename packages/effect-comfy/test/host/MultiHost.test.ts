@@ -1741,8 +1741,8 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         )
 
         // GetJob routes directly to the owning backend without x-comfy-backend
-        const job0 = yield* cluster("GetJob", { jobId: id0 })
-        const job1 = yield* cluster("GetJob", { jobId: id1 })
+        const job0 = yield* cluster("GetJob", { promptId: id0 })
+        const job1 = yield* cluster("GetJob", { promptId: id1 })
         assert.strictEqual(job0.id, id0)
         assert.strictEqual(job1.id, id1)
         assert.strictEqual(job0.status, "completed")

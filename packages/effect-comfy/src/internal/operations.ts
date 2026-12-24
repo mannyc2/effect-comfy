@@ -154,7 +154,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
       ),
     GetHistory: (options) => prompts.history(options),
     ListJobs: (options) => prompts.listJobs(options),
-    GetJob: ({ jobId }) => prompts.getJob(jobId),
+    GetJob: ({ promptId }) => prompts.getJob(promptId),
     DeleteHistory: ({ promptIds }) =>
       postJson("/history", { delete: promptIds }).pipe(mutating([ReactivityKeys.history])),
     ClearHistory: () => postJson("/history", { clear: true }).pipe(mutating([ReactivityKeys.history])),

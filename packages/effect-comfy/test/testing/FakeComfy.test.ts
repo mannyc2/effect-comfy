@@ -1705,7 +1705,7 @@ const runCases: ReadonlyArray<RunCase> = [
             new ComfyError.RunFailed({
               promptId,
               nodeId: "3",
-              nodeType: "KSampler",
+              classType: "KSampler",
               exceptionType: "torch.OutOfMemoryError",
               message: "CUDA out of memory"
             })
@@ -1816,7 +1816,7 @@ const runCases: ReadonlyArray<RunCase> = [
               new ComfyError.RunFailed({
                 promptId,
                 nodeId: "3",
-                nodeType: "KSampler",
+                classType: "KSampler",
                 exceptionType: "torch.OutOfMemoryError",
                 message: "CUDA out of memory. Tried to allocate 2.00 GiB"
               })
