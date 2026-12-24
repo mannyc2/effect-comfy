@@ -3,18 +3,13 @@
  * and output artifacts during pooled dispatch.
  */
 import { Array, DateTime, Effect } from "effect"
-import { ReactivityKeys } from "../../ComfyRpcs.ts"
 import { filesOf, type HistoryEntry, type JobDetail, type JobsPage, type Queue, RunEvent } from "../../ComfySchema.ts"
 import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { recordOutputs } from "./scatter.ts"
 
-export const makeIndexer = (
-  backends: ComfyBackends["Service"],
-  directory: PromptDirectory["Service"],
-  invalidate: (keys: ReadonlyArray<string>) => Effect.Effect<void>
-) => {
+export const makeIndexer = (backends: ComfyBackends["Service"], directory: PromptDirectory["Service"]) => {
   const indexQueue = Effect.fnUntraced(function* (id: BackendId, queue: Queue) {
     yield* backends.reportQueue(id, queue.running.length, queue.pending.length)
     const entries = [...queue.running, ...queue.pending]
@@ -67,10 +62,7 @@ export const makeIndexer = (
     preserveExistingOwner = false
   ): Effect.Effect<void> => {
     if (RunEvent.guards.Queued(event)) {
-      return Effect.andThen(
-        preserveExistingOwner ? Effect.void : directory.set(event.promptId, { backendId, uncertain: false }),
-        invalidate([ReactivityKeys.queue])
-      )
+      return preserveExistingOwner ? Effect.void : directory.set(event.promptId, { backendId, uncertain: false })
     }
     if (RunEvent.guards.Executed(event)) {
       return Effect.forEach(

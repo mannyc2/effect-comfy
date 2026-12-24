@@ -19,13 +19,21 @@ import {
   TxRef
 } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
 import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
 import type * as ComfyRpcs from "../../ComfyRpcs.ts"
-import { ReactivityKeys } from "../../ComfyRpcs.ts"
-import { type ImageRef, type PromptId, type Queue, RunEvent, TemplateSource } from "../../ComfySchema.ts"
-import { makeReactivity } from "../../internal/operations.ts"
+import {
+  type Asset,
+  assetFile,
+  type AssetId,
+  type ImageRef,
+  type PromptId,
+  type Queue,
+  RunEvent,
+  type TagCount,
+  TemplateSource
+} from "../../ComfySchema.ts"
+import { isNotFound } from "../../internal/http.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { ObjectInfo } from "../../workflow/NodeSpec.ts"
@@ -51,10 +59,13 @@ import {
   dedupeByKey,
   dedupeGallery,
   isPreQueueFailure,
+  mergeAssets,
+  mergeAssetTags,
   mergeHistoryFair,
   mergeNodeReplacements,
   mergeQueueMap,
   mergeQueues,
+  mergeRefinedAssetTags,
   orderJobs,
   routingRequestOf
 } from "./dispatchMerge.ts"
@@ -62,6 +73,9 @@ import { mergeEventStreams, mergeQueueStatusStreams } from "./dispatchStreams.ts
 import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWithFailover } from "./failover.ts"
 import {
   fanOutRead,
+  findAsset,
+  findHashHolders,
+  hasAssetHash,
   locateHistory,
   findImage,
   findModelMetadata,
@@ -137,19 +151,48 @@ interface WriteHints {
   readonly affinity?: Effect.Effect<Option.Option<string>> | undefined
 }
 
+// The backends a write may go to, when only some can take it.
+const snapshotsAmong = (
+  all: ReadonlyArray<BackendSnapshot>,
+  among: Option.Option<ReadonlyArray<BackendId>>
+): ReadonlyArray<BackendSnapshot> =>
+  Option.match(among, {
+    onNone: () => all,
+    onSome: (ids) => Array.filter(all, (snapshot) => Array.contains(ids, snapshot.id))
+  })
+
+/** The most tags `GET /api/tags` answers with at once. */
+const maxTagsPage = 1000
+
+// Every tag of one backend that a pool-wide page could be made of.
+const allTags = (
+  handle: BackendHandle,
+  { includeUnused, prefix }: Pick<Rpc.Payload<typeof ComfyRpcs.ListAssetTags>, "includeUnused" | "prefix">
+) =>
+  Stream.runCollect(
+    Stream.paginate(0, (offset) =>
+      Effect.map(
+        handle.procedures.ListAssetTags({ prefix, includeUnused, sortBy: "name_asc", limit: maxTagsPage, offset }),
+        (page): readonly [ReadonlyArray<TagCount>, Option.Option<number>] => [
+          page.tags,
+          page.hasMore ? Option.some(offset + maxTagsPage) : Option.none()
+        ]
+      )
+    )
+  )
+
 /**
  * Builds the `PooledRpcs` handler functions routing every `ComfyRpcs`
  * procedure across `backends`, `directory`, `ComfyRouter`, `CircuitBreaker`,
- * and `ExecutionPlan`.
+ * and `ExecutionPlan`. A write invalidates `ReactivityKeys` where it is done,
+ * in the backend's own procedures, so nothing here does.
  */
 export const makeHandlers = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory["Service"],
-  reactivity: Option.Option<Reactivity.Reactivity>,
   options: DispatchOptions
 ) => {
   const { breaker, hooks, router } = options
-  const { invalidate, mutates } = makeReactivity(reactivity)
   const copyUploads = makeCopier(backends, directory, breaker)
   // A call queueing a prompt id waits while another call through the pool
   // queues it, until the directory records an owner it is sure of.
@@ -160,11 +203,7 @@ export const makeHandlers = (
           promptId,
           Effect.map(directory.get(promptId), (owner) => Option.exists(owner, (entry) => !entry.uncertain))
         )
-  const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, recordRunEvent } = makeIndexer(
-    backends,
-    directory,
-    invalidate
-  )
+  const { indexHistoryEntries, indexJob, indexJobPage, indexQueue, recordRunEvent } = makeIndexer(backends, directory)
 
   const notifyRoute = (
     procedure: string,
@@ -214,10 +253,10 @@ export const makeHandlers = (
       return yield* withGuardedBackend(backends, breaker, id, (handle) => run(handle))
     })
 
-  const fanOutMerged = <A>(
-    run: (handle: BackendHandle) => Effect.Effect<A, ComfyRequestError>,
+  const fanOutMerged = <A, E>(
+    run: (handle: BackendHandle) => Effect.Effect<A, E>,
     merge: (results: ReadonlyArray<{ readonly id: BackendId; readonly value: A }>) => A
-  ): Effect.Effect<A, ComfyRequestError | UnknownBackend | NoAvailableBackend, RoutingContext> =>
+  ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, RoutingContext> =>
     Effect.gen(function* () {
       const direct = yield* pinnedOrSole(yield* RoutingContext)
       if (Option.isSome(direct)) {
@@ -236,7 +275,10 @@ export const makeHandlers = (
         yield* withGuardedBackend(backends, breaker, ctx.backendId.value, (handle) => run(handle, promptIds))
         return
       }
-      yield* scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch), breaker)
+      // Each backend's write invalidates the same keys: once, when all are done.
+      yield* backends.reactivity.withBatch(
+        scatterByPromptIds(backends, directory, promptIds, (handle, batch) => run(handle, batch), breaker)
+      )
     })
 
   const runPooledRead = Effect.fnUntraced(function* <A, E>(
@@ -277,10 +319,19 @@ export const makeHandlers = (
     }
   })
 
+  // `among` limits which backends the router is offered; `shouldFailover` says
+  // which failures did nothing, so another backend may try.
   const runPooledWrite = <A, E>(
     procedure: string,
     ctx: RoutingMetadata,
-    run: (handle: BackendHandle, backendId: BackendId) => Effect.Effect<A, E>
+    run: (handle: BackendHandle, backendId: BackendId) => Effect.Effect<A, E>,
+    {
+      among = Option.none(),
+      shouldFailover = (error) => canFailoverWrite(error)
+    }: {
+      readonly among?: Option.Option<ReadonlyArray<BackendId>>
+      readonly shouldFailover?: (error: unknown) => boolean
+    } = {}
   ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend> =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -288,7 +339,7 @@ export const makeHandlers = (
         yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
         const candidates = yield* Scope.provide(
           backends.reserveWithPlan((plan) =>
-            plan((all) => router.route(routingRequestOf(procedure, "write", ctx), all))
+            plan((all) => router.route(routingRequestOf(procedure, "write", ctx), snapshotsAmong(all, among)))
           ),
           primaryScope
         )
@@ -297,7 +348,7 @@ export const makeHandlers = (
           candidates,
           breaker,
           (id) => backends.circuitKeyFor(id),
-          (error) => canFailoverWrite(error),
+          shouldFailover,
           hooks,
           (backendId, stepIndex) =>
             Effect.scoped(
@@ -542,14 +593,7 @@ export const makeHandlers = (
     const req = routingRequestOf(procedure, "write", ctx, hints.workflow, Option.getOrUndefined(derived))
     // No other backend has those outputs, so the router's refusal of every
     // one that has them fails the write.
-    const rank = (all: ReadonlyArray<BackendSnapshot>) =>
-      router.route(
-        req,
-        Option.match(holders, {
-          onNone: () => all,
-          onSome: (ids) => Array.filter(all, (snapshot) => Array.contains(ids, snapshot.id))
-        })
-      )
+    const rank = (all: ReadonlyArray<BackendSnapshot>) => router.route(req, snapshotsAmong(all, holders))
     if (promptId === undefined) {
       const candidates = yield* Scope.provide(
         backends.reserveWithPlan((plan) => plan((all) => rank(all))),
@@ -670,7 +714,7 @@ export const makeHandlers = (
               yield* directory.release(promptId, backendId)
             }
           })
-        ).pipe(Stream.ensuring(Effect.andThen(openGate, invalidate([ReactivityKeys.queue, ReactivityKeys.history]))))
+        ).pipe(Stream.ensuring(openGate))
       })
     )
 
@@ -726,6 +770,43 @@ export const makeHandlers = (
     return yield* withGuardedBackend(backends, breaker, id, (handle) => uploadAndRecord(id, uploading, upload(handle)))
   })
 
+  // An asset's file is loaded by runs as an upload is, so the pool notes who
+  // holds it: under local storage, a run on another backend gets it copied.
+  // ComfyUI names a file after its bytes, so no copy can replace another file.
+  const recordAsset = <A extends Pick<Asset, "previewId" | "previewUrl">, E>(
+    id: BackendId,
+    made: Effect.Effect<A, E>
+  ): Effect.Effect<A, E> =>
+    Effect.tap(made, (asset) =>
+      Option.match(assetFile(asset), {
+        onNone: () => Effect.void,
+        onSome: (ref) => directory.recordArtifact(ref, id)
+      })
+    )
+
+  // Runs a call about one asset on the backend that has its record.
+  const onAssetHolder = Effect.fnUntraced(function* <A, E>(
+    assetId: AssetId,
+    run: (handle: BackendHandle) => Effect.Effect<A, E>
+  ) {
+    const direct = yield* pinnedOrSole(yield* RoutingContext)
+    const holder = Option.isSome(direct) ? direct.value : (yield* findAsset(backends, assetId, breaker)).backendId
+    return yield* withGuardedBackend(backends, breaker, holder, (handle) => run(handle))
+  })
+
+  // An asset and its preview are records of one backend, so an asset made with
+  // a preview is made there. A preview no backend has is left for ComfyUI to
+  // refuse.
+  const previewHolder = (previewId: AssetId | undefined) =>
+    previewId === undefined
+      ? Effect.succeedNone
+      : findAsset(backends, previewId, breaker).pipe(
+          Effect.map(({ backendId }) => Option.some([backendId])),
+          Effect.catchTag(["AssetNotFound", "AssetRefused", "AssetsDisabled"], () => Effect.succeedNone),
+          Effect.catchTag("ComfyRequestError", (error) => (isNotFound(error) ? Effect.succeedNone : Effect.fail(error)))
+        )
+
+  // Every tag of one backend that a listing asks about.
   const runOnSingleAndIndex = Effect.fnUntraced(function* <A, E>(
     id: BackendId,
     run: (handle: BackendHandle) => Effect.Effect<A, E>,
@@ -919,7 +1000,7 @@ export const makeHandlers = (
           yield* openGate
           return queued
         })
-      ).pipe(mutates([ReactivityKeys.queue])),
+      ),
 
     GetQueue: Effect.fnUntraced(function* () {
       const direct = yield* pinnedOrSole(yield* RoutingContext)
@@ -936,14 +1017,9 @@ export const makeHandlers = (
     }),
 
     CancelQueued: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>
-      dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.CancelQueued({ promptIds: batch })).pipe(
-        mutates([ReactivityKeys.queue])
-      ),
+      dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.CancelQueued({ promptIds: batch })),
 
-    ClearQueue: () =>
-      runSingle("ClearQueue", (handle) => handle.procedures.ClearQueue(undefined)).pipe(
-        mutates([ReactivityKeys.queue])
-      ),
+    ClearQueue: () => runSingle("ClearQueue", (handle) => handle.procedures.ClearQueue(undefined)),
 
     Interrupt: (target: Rpc.Payload<typeof ComfyRpcs.Interrupt>) =>
       Effect.gen(function* () {
@@ -965,12 +1041,10 @@ export const makeHandlers = (
             handle.procedures.Interrupt(target)
           ).pipe(Effect.catchTag("UnknownBackend", () => Effect.void))
         }
-      }).pipe(mutates([ReactivityKeys.queue, ReactivityKeys.history])),
+      }),
 
     FreeMemory: (payload: Rpc.Payload<typeof ComfyRpcs.FreeMemory>) =>
-      runSingle("FreeMemory", (handle) => handle.procedures.FreeMemory(payload)).pipe(
-        mutates([ReactivityKeys.systemStats])
-      ),
+      runSingle("FreeMemory", (handle) => handle.procedures.FreeMemory(payload)),
 
     Run: (payload: Rpc.Payload<typeof ComfyRpcs.Run>) =>
       runStream("Run", payload.promptId, (handle) => handle.procedures.Run(payload), {
@@ -1147,14 +1221,9 @@ export const makeHandlers = (
     }),
 
     DeleteHistory: ({ promptIds }: { readonly promptIds: ReadonlyArray<PromptId> }) =>
-      dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.DeleteHistory({ promptIds: batch })).pipe(
-        mutates([ReactivityKeys.history])
-      ),
+      dispatchByPromptIds(promptIds, (handle, batch) => handle.procedures.DeleteHistory({ promptIds: batch })),
 
-    ClearHistory: () =>
-      runSingle("ClearHistory", (handle) => handle.procedures.ClearHistory(undefined)).pipe(
-        mutates([ReactivityKeys.history])
-      ),
+    ClearHistory: () => runSingle("ClearHistory", (handle) => handle.procedures.ClearHistory(undefined)),
 
     // --- Media & uploads ---
 
@@ -1217,7 +1286,7 @@ export const makeHandlers = (
         return yield* runPooledWrite("UploadImage", ctx, (handle, backendId) =>
           uploadAndRecord(backendId, uploading, handle.procedures.UploadImage(uploading))
         )
-      }).pipe(mutates([ReactivityKeys.objectInfo])),
+      }),
 
     UploadMask: (uploading: Rpc.Payload<typeof ComfyRpcs.UploadMask>) =>
       Effect.gen(function* () {
@@ -1256,7 +1325,7 @@ export const makeHandlers = (
         return yield* runPooledWrite("UploadMask", ctx, (handle, backendId) =>
           uploadAndRecord(backendId, uploading, handle.procedures.UploadMask(uploading))
         )
-      }).pipe(mutates([ReactivityKeys.objectInfo])),
+      }),
 
     // --- Templates & saved workflows (userdata) ---
 
@@ -1301,16 +1370,156 @@ export const makeHandlers = (
     SaveWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.SaveWorkflow>) =>
       Effect.flatMap(RoutingContext, (ctx) =>
         runUserdataWrite("SaveWorkflow", ctx, (handle) => handle.procedures.SaveWorkflow(payload))
-      ).pipe(mutates([ReactivityKeys.workflows])),
+      ),
 
     MoveWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.MoveWorkflow>) =>
       Effect.flatMap(RoutingContext, (ctx) =>
         runUserdataWrite("MoveWorkflow", ctx, (handle) => handle.procedures.MoveWorkflow(payload))
-      ).pipe(mutates([ReactivityKeys.workflows])),
+      ),
 
     DeleteWorkflow: (payload: Rpc.Payload<typeof ComfyRpcs.DeleteWorkflow>) =>
       Effect.flatMap(RoutingContext, (ctx) =>
         runUserdataWrite("DeleteWorkflow", ctx, (handle) => handle.procedures.DeleteWorkflow(payload))
-      ).pipe(mutates([ReactivityKeys.workflows]))
+      ),
+
+    // --- Assets ---
+    //
+    // Each backend has a database of its own, whatever the pool's storage.
+
+    ListAssets: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.ListAssets>) {
+      const ctx = yield* RoutingContext
+      const direct = yield* pinnedOrSole(ctx)
+      // As for `ListJobs`, only the first page can be merged; a cursor is of
+      // one backend's listing.
+      const id =
+        Option.isNone(direct) && (payload.after !== undefined || (payload.offset ?? 0) > 0)
+          ? Option.some(yield* singleOrRequire("ListAssets", ctx))
+          : direct
+      if (Option.isSome(id)) {
+        return yield* withGuardedBackend(backends, breaker, id.value, (handle) => handle.procedures.ListAssets(payload))
+      }
+      const pages = yield* fanOutRead(backends, (handle) => handle.procedures.ListAssets(payload), breaker)
+      return mergeAssets(
+        Array.map(pages, (page) => page.value),
+        payload
+      )
+    }),
+
+    GetAsset: Effect.fnUntraced(function* ({ id }: Rpc.Payload<typeof ComfyRpcs.GetAsset>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      return Option.isSome(direct)
+        ? yield* withGuardedBackend(backends, breaker, direct.value, (handle) => handle.procedures.GetAsset({ id }))
+        : (yield* findAsset(backends, id, breaker)).value
+    }),
+
+    GetAssetContent: ({ id }: Rpc.Payload<typeof ComfyRpcs.GetAssetContent>) =>
+      onAssetHolder(id, (handle) => handle.procedures.GetAssetContent({ id })),
+
+    GetAssetContentStream: ({ id }: Rpc.Payload<typeof ComfyRpcs.GetAssetContentStream>) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const direct = yield* pinnedOrSole(yield* RoutingContext)
+          const holder = Option.isSome(direct) ? direct.value : (yield* findAsset(backends, id, breaker)).backendId
+          return guardStreamOpenMapped(
+            breaker,
+            yield* backends.circuitKeyFor(holder),
+            Stream.unwrap(Effect.map(backends.get(holder), (handle) => handle.procedures.GetAssetContentStream({ id })))
+          )
+        })
+      ),
+
+    HasAssetHash: Effect.fnUntraced(function* ({ hash }: Rpc.Payload<typeof ComfyRpcs.HasAssetHash>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      return Option.isSome(direct)
+        ? yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+            handle.procedures.HasAssetHash({ hash })
+          )
+        : yield* hasAssetHash(backends, hash, breaker)
+    }),
+
+    UploadAsset: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.UploadAsset>) {
+      const ctx = yield* RoutingContext
+      const upload = (handle: BackendHandle, id: BackendId) => recordAsset(id, handle.procedures.UploadAsset(payload))
+      if (Option.isSome(ctx.backendId)) {
+        const id = ctx.backendId.value
+        yield* notifyRoute("UploadAsset", id, [id], true)
+        return yield* withGuardedBackend(backends, breaker, id, (handle) => upload(handle, id))
+      }
+      const ids = yield* backends.ids
+      const among = ids.length > 1 ? yield* previewHolder(payload.previewId) : Option.none()
+      return yield* runPooledWrite("UploadAsset", ctx, (handle, id) => upload(handle, id), { among })
+    }),
+
+    // The bytes are on the backends that say they have the hash, so the asset
+    // is made on one of those.
+    CreateAssetFromHash: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.CreateAssetFromHash>) {
+      const ctx = yield* RoutingContext
+      const create = (handle: BackendHandle, id: BackendId) =>
+        recordAsset(id, handle.procedures.CreateAssetFromHash(payload))
+      if (Option.isSome(ctx.backendId)) {
+        const id = ctx.backendId.value
+        yield* notifyRoute("CreateAssetFromHash", id, [id], true)
+        return yield* withGuardedBackend(backends, breaker, id, (handle) => create(handle, id))
+      }
+      const ids = yield* backends.ids
+      if (ids.length <= 1) {
+        return yield* runPooledWrite("CreateAssetFromHash", ctx, (handle, id) => create(handle, id))
+      }
+      const having = yield* findHashHolders(backends, payload.hash, breaker)
+      const withPreview = Option.filter(
+        Option.map(yield* previewHolder(payload.previewId), (previewIds) => Array.intersection(having, previewIds)),
+        (matched) => Array.isReadonlyArrayNonEmpty(matched)
+      )
+      return yield* runPooledWrite("CreateAssetFromHash", ctx, (handle, id) => create(handle, id), {
+        among: Option.orElse(withPreview, () => Option.some(having)),
+        shouldFailover: (error) => canFailoverWrite(error) || Predicate.isTagged(error, "AssetBlobNotFound")
+      })
+    }),
+
+    UpdateAsset: (payload: Rpc.Payload<typeof ComfyRpcs.UpdateAsset>) =>
+      onAssetHolder(payload.id, (handle) => handle.procedures.UpdateAsset(payload)),
+
+    DeleteAsset: (payload: Rpc.Payload<typeof ComfyRpcs.DeleteAsset>) =>
+      onAssetHolder(payload.id, (handle) => handle.procedures.DeleteAsset(payload)),
+
+    ListAssetTags: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.ListAssetTags>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.ListAssetTags(payload)
+        )
+      }
+      const all = yield* fanOutRead(backends, (handle) => allTags(handle, payload), breaker)
+      return mergeAssetTags(
+        Array.map(all, (item) => item.value),
+        payload
+      )
+    }),
+
+    RefineAssetTags: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.RefineAssetTags>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.RefineAssetTags(payload)
+        )
+      }
+      // Ask each backend for up to the API maximum (1000) so tags that rank
+      // just outside `payload.limit` on one backend still sum accurately across the pool.
+      const all = yield* fanOutRead(
+        backends,
+        (handle) => handle.procedures.RefineAssetTags({ ...payload, limit: maxTagsPage }),
+        breaker
+      )
+      return mergeRefinedAssetTags(
+        Array.map(all, (item) => item.value),
+        payload
+      )
+    }),
+
+    AddAssetTags: (payload: Rpc.Payload<typeof ComfyRpcs.AddAssetTags>) =>
+      onAssetHolder(payload.id, (handle) => handle.procedures.AddAssetTags(payload)),
+
+    RemoveAssetTags: (payload: Rpc.Payload<typeof ComfyRpcs.RemoveAssetTags>) =>
+      onAssetHolder(payload.id, (handle) => handle.procedures.RemoveAssetTags(payload))
   }
 }

@@ -3,7 +3,7 @@
  * workflows a user saved, and the template gallery.
  */
 import { Array, Context, Effect, Layer, Option, Record, Schema, Stream, String } from "effect"
-import { HttpBody, HttpClientRequest } from "effect/http"
+import { HttpBody, HttpClientRequest, type HttpClientResponse } from "effect/http"
 import {
   type FolderType,
   type GalleryEntry,
@@ -62,6 +62,21 @@ const pieces = (bytes: Uint8Array): ReadonlyArray<Uint8Array> =>
     : Array.makeBy(Math.ceil(bytes.length / maxChunkBytes), (index) =>
         bytes.subarray(index * maxChunkBytes, (index + 1) * maxChunkBytes)
       )
+
+/**
+ * An answer's bytes in chunks of at most `maxChunkBytes`. The response's own
+ * stream aborts the request when it ends or is interrupted, so a caller that
+ * stops reading frees the connection.
+ */
+export const byteStream = (
+  response: HttpClientResponse.HttpClientResponse
+): Stream.Stream<Uint8Array, ComfyRequestError> =>
+  response.stream.pipe(
+    Stream.catch((error) => Stream.fromEffect(requestError(error))),
+    Stream.map((bytes) => pieces(bytes)),
+    Stream.flattenIterable,
+    Stream.rechunk(1)
+  )
 
 /** ComfyUI's files. */
 export class Files extends Context.Service<
@@ -122,18 +137,7 @@ export const layer: Layer.Layer<Files, never, ComfyHttp> = Layer.effect(
         Effect.map((buffer) => new Uint8Array(buffer))
       )
 
-    // The response's stream aborts the request when it ends or is
-    // interrupted, so a caller that stops reading frees the connection.
-    const imageStream = (ref: ImageRequest) =>
-      Stream.unwrap(
-        Effect.map(view(ref), (response) =>
-          response.stream.pipe(Stream.catch((error) => Stream.fromEffect(requestError(error))))
-        )
-      ).pipe(
-        Stream.map((bytes) => pieces(bytes)),
-        Stream.flattenIterable,
-        Stream.rechunk(1)
-      )
+    const imageStream = (ref: ImageRequest) => Stream.unwrap(Effect.map(view(ref), (response) => byteStream(response)))
 
     const upload = (uploading: Uploading) =>
       client

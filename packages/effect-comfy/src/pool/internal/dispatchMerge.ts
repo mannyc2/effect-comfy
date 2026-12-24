@@ -2,8 +2,12 @@
  * Pure merging, ordering, deduplication, and routing-request helpers used by
  * `dispatch.ts` and `effect-comfy/host`'s `clusterHandlers.ts`.
  */
-import { Array, HashMap, HashSet, Option, Order, Predicate, Record, String } from "effect"
+import { Array, DateTime, HashMap, HashSet, Option, Order, Predicate, Record, String } from "effect"
 import {
+  type Asset,
+  type AssetSortBy,
+  type AssetsPage,
+  type AssetTagsPage,
   GalleryEntry,
   type JobEntry,
   type JobSortBy,
@@ -12,8 +16,11 @@ import {
   type NodeSummary,
   type PromptId,
   type Queue,
-  type SortOrder
+  type SortOrder,
+  type TagCount,
+  type TagSortBy
 } from "../../ComfySchema.ts"
+import { byTagUse } from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { RoutingRequest } from "../ComfyRouter.ts"
 import type { RoutingMetadata } from "../PoolRouting.ts"
@@ -82,6 +89,87 @@ export const dedupeByKey = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => stri
     }
   }
   return out
+}
+
+// What `GET /api/assets` sorts by. ComfyUI's SQLite puts a missing value first.
+const assetOrders: Readonly<Record<AssetSortBy, Order.Order<Asset>>> = {
+  name: Order.mapInput(String.Order, (asset) => asset.name),
+  size: Order.mapInput(Order.Number, (asset) => asset.size ?? -1),
+  created_at: Order.mapInput(DateTime.Order, (asset) => asset.createdAt),
+  updated_at: Order.mapInput(DateTime.Order, (asset) => asset.updatedAt),
+  last_access_time: Order.mapInput(Option.makeOrder(DateTime.Order), (asset) =>
+    Option.fromUndefinedOr(asset.lastAccessTime)
+  )
+}
+
+const byAssetId: Order.Order<Asset> = Order.mapInput(String.Order, (asset) => asset.id)
+
+/**
+ * The first page over several backends, from the first page of each, sorted as
+ * `GET /api/assets` sorts, with the asset id breaking ties. No cursor: one
+ * says where a listing of one backend goes on.
+ */
+export const mergeAssets = (
+  pages: ReadonlyArray<AssetsPage>,
+  asked: {
+    readonly limit?: number | undefined
+    readonly sortBy?: AssetSortBy | undefined
+    readonly sortOrder?: SortOrder | undefined
+  }
+): AssetsPage => {
+  const ascending = Order.combine(assetOrders[asked.sortBy ?? "created_at"], byAssetId)
+  const sorted = Array.sort(
+    dedupeByKey(
+      Array.flatMap(pages, (page) => page.assets),
+      (asset) => asset.id
+    ),
+    asked.sortOrder === "asc" ? ascending : Order.flip(ascending)
+  )
+  const assets = Array.take(sorted, asked.limit ?? 20)
+  return {
+    assets,
+    total: Array.reduce(pages, 0, (sum, page) => sum + page.total),
+    hasMore: assets.length < sorted.length || Array.some(pages, (page) => page.hasMore)
+  }
+}
+
+const byTagName: Order.Order<TagCount> = Order.mapInput(String.Order, (tag) => tag.name)
+
+const summedTags = (all: ReadonlyArray<ReadonlyArray<TagCount>>): ReadonlyArray<TagCount> => {
+  const counts = Array.reduce(Array.flatten(all), HashMap.empty<string, number>(), (sums, { count, name }) =>
+    HashMap.set(sums, name, Option.getOrElse(HashMap.get(sums, name), () => 0) + count)
+  )
+  return Array.map(Array.fromIterable(HashMap.entries(counts)), ([name, count]) => ({ name, count }))
+}
+
+/** A page over several backends, from every tag of each: a tag's count is the sum of theirs. */
+export const mergeAssetTags = (
+  all: ReadonlyArray<ReadonlyArray<TagCount>>,
+  asked: {
+    readonly limit?: number | undefined
+    readonly offset?: number | undefined
+    readonly sortBy?: TagSortBy | undefined
+  }
+): AssetTagsPage => {
+  const sorted = Array.sort(summedTags(all), asked.sortBy === "name_asc" ? byTagName : byTagUse)
+  const end = (asked.offset ?? 0) + (asked.limit ?? 100)
+  return {
+    tags: Array.take(Array.drop(sorted, asked.offset ?? 0), asked.limit ?? 100),
+    total: sorted.length,
+    hasMore: end < sorted.length
+  }
+}
+
+/**
+ * Refined tag counts over several backends: sums each tag's count across all
+ * backends, orders most used first (ties by name), and takes `limit` (100 by
+ * default).
+ */
+export const mergeRefinedAssetTags = (
+  all: ReadonlyArray<ReadonlyArray<TagCount>>,
+  asked: { readonly limit?: number | undefined }
+): ReadonlyArray<TagCount> => {
+  return Array.take(Array.sort(summedTags(all), byTagUse), asked.limit ?? 100)
 }
 
 const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)

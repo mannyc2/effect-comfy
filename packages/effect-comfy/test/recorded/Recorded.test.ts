@@ -5,36 +5,14 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, describe, layer } from "@effect/vitest"
-import {
-  Array,
-  DateTime,
-  Effect,
-  Layer,
-  Option,
-  Order,
-  Predicate,
-  Record,
-  Result,
-  Schema,
-  SchemaIssue,
-  String
-} from "effect"
+import { Array, DateTime, Effect, Layer, Option, Order, Record, Result, Schema, String } from "effect"
 import { RunFailed, RunInterrupted } from "../../src/ComfyError.ts"
-import { decodeFrame } from "../../src/ComfyEvents.ts"
-import { filesOf, imagesOf, PromptId, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
+import { filesOf, imagesOf, RunEvent, SystemStats, WorkflowPath } from "../../src/ComfySchema.ts"
 import * as ImageInfo from "../../src/ImageInfo.ts"
-import * as Follow from "../../src/internal/follow.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { EditorWorkflow, NodeSpec, PngMetadata } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
-
-const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
-
-/** The id of the recorder's prompt `n` (`scripts/fixtures/Scenarios.ts`). */
-const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
-
-/** The image the success scenario saved first. */
-const savedImage = "fixture_00001_.png"
+import { decode, decodeMessage, exchange, follow, jsonBody, promptId, type Read, savedImage, unread } from "./replay.ts"
 
 // The messages the recordings hold, all of which the client reads.
 const read = [
@@ -51,17 +29,6 @@ const read = [
   "feature_flags"
 ]
 
-const exchange = (exchanges: ReadonlyArray<Recording.Exchange>, name: string) =>
-  Option.getOrElse(
-    Array.findFirst(exchanges, (e) => e.name === name),
-    () => assert.fail(`no exchange ${name}`)
-  )
-
-const jsonBody = (e: Recording.Exchange): unknown =>
-  Recording.Body.guards.Json(e.response.body) ? e.response.body.value : assert.fail(`${e.name} has no JSON body`)
-
-const decode = <A>(schema: Schema.Decoder<A>, value: unknown) => Schema.decodeUnknownEffect(schema)(value)
-
 // A recorded `GET /api/jobs` answer, as the client reads it.
 const jobsPage = (exchanges: ReadonlyArray<Recording.Exchange>, name: string) =>
   Effect.map(decode(Wire.RawJobsListResponse, jsonBody(exchange(exchanges, name))), (raw) => Wire.toJobsPage(raw, true))
@@ -71,38 +38,6 @@ const specsOf = (recording: Recording.Recording["Service"]) =>
     Effect.map(decode(NodeSpec.ObjectInfo, objectInfo), (decoded) => NodeSpec.fromObjectInfo(decoded))
   )
 
-// Follows a scenario's first prompt through its messages, as a stream
-// would, and ends it from the history when the last message says to.
-const follow = Effect.fnUntraced(function* (scenario: string, id: string) {
-  const recording = yield* Recording.Recording
-  const transcript = yield* recording.transcript(scenario)
-  const events = Array.getSomes(
-    Array.map(transcript.frames, (frame) =>
-      "binary" in frame ? Option.none() : Option.flatMap(encodeJson(frame), (text) => decodeFrame(text))
-    )
-  )
-  const followed: Follow.Followed = { promptId: PromptId.make(id), previews: true, own: true }
-  const finished = Effect.gen(function* () {
-    const answer = Option.getOrElse(
-      Array.findFirst(recording.http, (e) => e.request.url === `/history/${id}`),
-      () => assert.fail(`no history of ${id}`)
-    )
-    const history = yield* decode(Wire.RawHistory, jsonBody(answer))
-    return Follow.finish(
-      Option.getOrElse(Wire.historyEntry(history, id), () => assert.fail(`${id} is not in its history`))
-    )
-  })
-  const last = events.length - 1
-  const steps = yield* Effect.forEach(events, (event, i) =>
-    Follow.Reaction.$match(Follow.react(followed, event), {
-      Emit: ({ step }) => Effect.succeedSome(step),
-      Skip: () => Effect.succeedNone,
-      Check: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
-    })
-  )
-  return Array.getSomes(steps)
-})
-
 // The year a file was last changed, 0 when the server did not say.
 const year = (modified: DateTime.Utc | undefined) =>
   modified === undefined ? 0 : DateTime.getPartUtc(modified, "year")
@@ -110,7 +45,14 @@ const year = (modified: DateTime.Utc | undefined) =>
 describe("Recordings", () => {
   layer(NodeServices.layer)((it) => {
     it.effect("cover every folder under test/fixtures/comfyui", () =>
-      Effect.map(Recording.versions, (versions) => assert.deepStrictEqual(versions, Recording.recorded))
+      Effect.gen(function* () {
+        const versions = yield* Recording.versions
+        const assetVersions = yield* Recording.assetVersions
+        const folders = yield* Recording.folders
+        assert.deepStrictEqual(versions, Recording.recorded)
+        assert.deepStrictEqual(assetVersions, Recording.recordedAssets)
+        assert.deepStrictEqual(folders, Array.sort([...Recording.recorded, ...Recording.recordedAssets], Order.String))
+      })
     )
   })
 })
@@ -120,11 +62,9 @@ describe("Recordings", () => {
  * the request it makes and the status, and whether the answer is a record
  * keyed by name or id.
  */
-interface Reader {
+interface Reader extends Read {
   readonly request: string
   readonly status: number
-  readonly schema: Schema.Decoder<unknown>
-  readonly keyed: boolean
 }
 
 const readers: ReadonlyArray<Reader> = [
@@ -148,39 +88,9 @@ const readers: ReadonlyArray<Reader> = [
 const readerOf = (request: string, status: number): Option.Option<Reader> =>
   Array.findFirst(readers, (reader) => reader.status === status && String.startsWith(request, reader.request))
 
-// A key a schema leaves unread, told apart from every other issue.
-const unreadKey = "unread key"
-const byKind = SchemaIssue.makeFormatterStandardSchemaV1({
-  leafHook: (issue) => (Predicate.isTagged(issue, "UnexpectedKey") ? unreadKey : "other")
-})
-
-const isId = (key: string) => /^\d+$/.test(key) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/.test(key)
-
-// A path, with each key named for what it is when it is a name or an id.
-const showPath = (path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>, keyed: boolean) =>
-  Array.join(
-    Array.map(path, (segment, i) => {
-      const key = Predicate.hasProperty(segment, "key") ? segment.key : segment
-      if (Predicate.isNumber(key)) {
-        return "[]"
-      }
-      const text = Predicate.isString(key) ? key : key.toString()
-      return i === 0 && keyed ? "{key}" : isId(text) ? "{id}" : text
-    }),
-    "."
-  )
-
-/** The keys of an answer that the client's schema for it leaves unread. */
-const unread = (reader: Reader, value: unknown): ReadonlyArray<string> =>
-  Result.match(Schema.decodeUnknownResult(reader.schema)(value, { errors: "all", onExcessProperty: "error" }), {
-    onSuccess: () => [],
-    onFailure: (error) =>
-      Array.filterMap(byKind(error.issue).issues, ({ message, path }) =>
-        message === unreadKey
-          ? Result.succeed(`${reader.request}: ${showPath(path ?? [], reader.keyed)}`)
-          : Result.failVoid
-      )
-  })
+/** The keys of an answer that the client's schema for it leaves unread, each after its request. */
+const unreadIn = (reader: Reader, value: unknown): ReadonlyArray<string> =>
+  Array.map(unread(reader, value), (path) => `${reader.request}: ${path}`)
 
 for (const version of Recording.recorded) {
   layer(Recording.layer(version).pipe(Layer.provideMerge(NodeServices.layer)))(`ComfyUI ${version}`, (it) => {
@@ -209,7 +119,7 @@ for (const version of Recording.recorded) {
         const lines = Array.sort(
           Array.dedupe(
             Array.flatMap(answers, ([request, status, value]) =>
-              Option.match(readerOf(request, status), { onNone: () => [], onSome: (reader) => unread(reader, value) })
+              Option.match(readerOf(request, status), { onNone: () => [], onSome: (reader) => unreadIn(reader, value) })
             )
           ),
           Order.String
@@ -255,7 +165,7 @@ for (const version of Recording.recorded) {
             `${scenario}: a ${frame.type} message the client does not know`
           )
           assert.isTrue(
-            Option.isSome(Option.flatMap(encodeJson(frame), (text) => decodeFrame(text))),
+            Option.isSome(decodeMessage(frame)),
             `${scenario}: a ${frame.type} message the client cannot decode`
           )
         }
@@ -264,7 +174,7 @@ for (const version of Recording.recorded) {
 
     it.effect("the success scenario follows to its outputs", () =>
       Effect.gen(function* () {
-        const steps = yield* follow("success", promptId(1))
+        const steps = yield* follow(yield* Recording.Recording, "success", promptId(1))
         const events = Array.getSuccesses(steps)
         assert.isTrue(Array.some(events, (event) => RunEvent.guards.Started(event)))
         assert.isTrue(Array.some(events, (event) => RunEvent.guards.Progress(event)))
@@ -284,7 +194,7 @@ for (const version of Recording.recorded) {
 
     it.effect("the cached scenario follows to the same outputs", () =>
       Effect.gen(function* () {
-        const steps = yield* follow("cached", promptId(2))
+        const steps = yield* follow(yield* Recording.Recording, "cached", promptId(2))
         const last = Option.getOrElse(Array.last(steps), () => assert.fail("no steps"))
         assert.isTrue(Result.isSuccess(last) && RunEvent.guards.Succeeded(last.success))
       })
@@ -292,7 +202,7 @@ for (const version of Recording.recorded) {
 
     it.effect("the error scenario follows to the node that raised", () =>
       Effect.gen(function* () {
-        const steps = yield* follow("error", promptId(3))
+        const steps = yield* follow(yield* Recording.Recording, "error", promptId(3))
         const failure = Option.getOrElse(Array.head(Array.getFailures(steps)), () => assert.fail("no failure"))
         assert.instanceOf(failure, RunFailed)
         assert.strictEqual(failure.nodeType, "RegexReplace")
@@ -301,7 +211,7 @@ for (const version of Recording.recorded) {
 
     it.effect("the interrupt scenario follows to the interrupt", () =>
       Effect.gen(function* () {
-        const steps = yield* follow("interrupt", promptId(4))
+        const steps = yield* follow(yield* Recording.Recording, "interrupt", promptId(4))
         const failure = Option.getOrElse(Array.head(Array.getFailures(steps)), () => assert.fail("no failure"))
         assert.instanceOf(failure, RunInterrupted)
       })

@@ -11,7 +11,7 @@ import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
 import { ComfyHandlers, ComfyRpcs, ComfySchema, RpcGuards } from "../src/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
-import { FakeComfyNode } from "./FakeComfyNode.ts"
+import { FakeComfyNode, fakeComfyNodeWith } from "./FakeComfyNode.ts"
 
 // Zero bytes make the generated ids predictable: the prompt id, and the
 // connection's client id, are both this UUID.
@@ -21,13 +21,23 @@ export const ZeroRandom = Layer.succeed(
 )
 export const generatedId = "00000000-0000-4000-8000-000000000000"
 
-export const Handlers = ComfyHandlers.layer.pipe(Layer.provideMerge(FakeComfyNode), Layer.provide(ZeroRandom))
+const handlersOver = (fake: typeof FakeComfyNode) =>
+  ComfyHandlers.layer.pipe(Layer.provideMerge(fake), Layer.provide(ZeroRandom))
+
+export const Handlers = handlersOver(FakeComfyNode)
 
 export const parseJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 
 export const token = FakeComfy.token
 export const authorization = { authorization: "Bearer s3cret" }
 export const Env = Layer.mergeAll(Handlers, RpcGuards.layerBearerToken(token), NodeServices.layer, TestConsole.layer)
+
+/** `Env`, over a ComfyUI started with `--enable-assets --enable-asset-hashing`. */
+export const AssetsEnv = Layer.mergeAll(
+  handlersOver(fakeComfyNodeWith({ assets: true, assetHashing: true })),
+  NodeServices.layer,
+  TestConsole.layer
+)
 
 export const client = RpcTest.makeClient(ComfyRpcs.ComfyRpcs, { flatten: true })
 

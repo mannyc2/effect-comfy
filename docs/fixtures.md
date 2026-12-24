@@ -19,6 +19,14 @@ history, no models, no user files.
 | `images/`            | The image the success scenario saved, for `PngMetadata`                                                                                                                                                                                                    |
 | `recording.zip`      | `object_info.json`, ComfyUI's OpenAPI document (`openapi.json`), the template gallery (`templates/index.json` and every template), and the editor's conversion of each template to the API format (`editor/<name>.json`)                                   |
 
+Beside a default recording, `<version>-assets/` (such as `0.48.0-assets/`) records the same clean
+ComfyUI started with `--enable-assets --enable-asset-hashing` and without Chrome: `manifest.json`
+(with `flags`), `system_stats.json`, `http.json` (the Assets API routes, filters, cursors, tags,
+`tags/refine`, refusals, `/features`, `/upload/image`, and run history/jobs carrying output
+`AssetId`s), `transcripts/{success,cached}.json` (with `executed` output `AssetId`s), and `images/`
+(the deterministic uploaded files for exact-byte conformance replay). The default recording stays
+without asset flags, because most users run ComfyUI with assets off.
+
 The editor's conversions come from ComfyUI's own frontend. Headless Chrome loads each template into
 the editor ComfyUI serves and calls `graphToPrompt`, the function the editor's Queue button calls.
 The page turns its output into JSON, as the editor does when it sends a prompt. DevTools copies a
@@ -69,6 +77,14 @@ the container's own Python convert it to JSON, with the PyYAML ComfyUI requires,
   otherwise, comparing status, kind of body, and message types and keys. Every difference must
   also be one that `known`, in the test, lists with its reason, and every listed one must still
   differ, so the list only shrinks.
+- `test/recorded/Assets.test.ts`: reads every `<version>-assets/` recording in
+  `Recording.recordedAssets`: decodes every Assets API response, `ServerFeatures.assets`, and output
+  `AssetId` across transcripts, history and jobs; lists unread keys in
+  `__snapshots__/unread-<version>-assets.txt`; verifies every recorded 404 and 400 refusal through
+  `ComfyClient`; and replays all recorded exchanges and scenarios against
+  `FakeComfy.layerWith({ assets: true, assetHashing: true })` (checking status, body form, error
+  codes, content types, and exact fixture-scoped results against
+  `__snapshots__/fake-<version>-assets.txt`).
 
 A change to the converter, the fake or the client shows up as a change to a report. Review the
 diff, then accept it with `bun run test -u`. When ComfyUI changes a format, a new recording sits
@@ -80,25 +96,30 @@ keeps its tests.
 The stack is `scripts/comfyui/`. `Dockerfile` builds ComfyUI at a pinned version and commit, with
 pinned CPU torch wheels and base images, and no custom nodes. `compose.yaml` adds a pinned
 `chromedp/headless-shell` and binds both ports to the Docker host's loopback (18288 for ComfyUI,
-19222 for Chrome's DevTools). Every folder either container writes is a tmpfs (ComfyUI's user data,
+19222 for Chrome's DevTools). `compose.assets.yaml` starts the same ComfyUI image with
+`--enable-assets --enable-asset-hashing` and without Chrome. Every folder either container writes is a tmpfs (ComfyUI's user data,
 inputs, outputs and temp files under `/run/comfyui`, and `/tmp`), so a recording leaves nothing on
 the host's disk and runs even when that disk is full. The recorder is `scripts/fixtures/`:
 
-| File           | Job                                                                                                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `main.ts`      | The command: flags, and the layers they build                                                                     |
-| `Stack.ts`     | `docker compose up --build --wait` for the life of the recording, `down --volumes` after; the optional SSH tunnel |
-| `DevTools.ts`  | A Chrome DevTools Protocol client over `effect/socket`                                                            |
-| `Editor.ts`    | A pool of editor pages, with `Math.random` and `crypto.randomUUID` seeded so ids repeat                           |
-| `Session.ts`   | Requests and WebSocket transcripts, with timestamps and memory sizes normalized                                   |
-| `Scenarios.ts` | The prompts, the scenarios and the list of requests                                                               |
-| `Record.ts`    | Records everything, in an order that keeps the server's state known, and writes the folder                        |
-| `Check.ts`     | What `--check` compares, and the change it reports for each file                                                  |
+| File              | Job                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `main.ts`         | The command: flags (`--assets`, `--check`, `--keep`, `--no-build`), and the layers they build                      |
+| `Stack.ts`        | `docker compose up --build --wait` for the life of the recording, `down --volumes` after; the optional SSH tunnel  |
+| `DevTools.ts`     | A Chrome DevTools Protocol client over `effect/socket`                                                             |
+| `Editor.ts`       | A pool of editor pages, with `Math.random` and `crypto.randomUUID` seeded so ids repeat                            |
+| `Session.ts`      | Requests and WebSocket transcripts, with timestamps and memory sizes normalized                                    |
+| `Scenarios.ts`    | The prompts, the scenarios and the list of requests                                                                |
+| `Record.ts`       | Records default ComfyUI, in an order that keeps the server's state known, and writes `<version>/`                  |
+| `RecordAssets.ts` | Records assets-enabled ComfyUI, normalizing generated asset UUIDs, timestamps and cursors into `<version>-assets/` |
+| `Check.ts`        | What `--check` compares, and the change it reports for each file                                                   |
 
 ```sh
-bun run fixtures:update               # Docker on this machine
-bun run fixtures:update --keep        # leave the stack up, to record again sooner
-bun run fixtures:update --check       # fail if the recording differs from the one it replaces
+bun run fixtures:update                    # default ComfyUI (Docker on this machine)
+bun run fixtures:update --assets           # ComfyUI with --enable-assets --enable-asset-hashing
+bun run fixtures:update --keep             # leave the stack up, to record again sooner
+bun run fixtures:update --check            # fail if the recording differs from the one it replaces
+bun run fixtures:update --assets --check   # check repeatability of the assets recording
+bun run fixtures:update --assets --no-build # reuse an already-built ComfyUI image without rebuilding
 ```
 
 To use Docker on another machine, point `DOCKER_CONTEXT` at it and give `--ssh` (or

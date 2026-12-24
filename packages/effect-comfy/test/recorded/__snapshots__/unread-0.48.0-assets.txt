@@ -1,0 +1,15 @@
+ComfyUI 0.48.0-assets: 13 keys the client does not read
+
+GET /api/assets: assets.[].prompt_id
+GET /history: {key}.meta
+GET /history: {key}.status.completed
+GET /system_stats: devices.[].torch_vram_free
+GET /system_stats: devices.[].torch_vram_total
+GET /system_stats: system.argv
+GET /system_stats: system.comfy_package_versions
+GET /system_stats: system.deploy_environment
+GET /system_stats: system.embedded_python
+GET /system_stats: system.installed_templates_version
+GET /system_stats: system.required_frontend_version
+GET /system_stats: system.required_templates_version
+POST /upload/image: asset

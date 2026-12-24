@@ -38,6 +38,8 @@ layer(NodeServices.layer)("fixtures:update --check", (it) => {
     Effect.gen(function* () {
       const files = yield* recording("0.46.4")
       assert.deepStrictEqual(yield* changes(files, files), [])
+      const assets = yield* recording("0.48.0-assets")
+      assert.deepStrictEqual(yield* changes(assets, assets), [])
     })
   )
 

@@ -8,7 +8,7 @@ import { type ComfyError, ComfyRpcs } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import type { EditorWorkflow, Template } from "effect-comfy/workflow"
 
-/** What `RunTemplate` declares it can fail with. */
+/** What the procedures behind the hand-written commands declare they can fail with. */
 export type DeclaredError =
   | ComfyError.ComfyRequestError
   | ComfyError.PromptValidationError
@@ -18,8 +18,17 @@ export type DeclaredError =
   | ComfyError.WorkflowNotFound
   | Template.TemplateInvalid
   | EditorWorkflow.ConversionFailed
+  | ComfyError.AssetNotFound
+  | ComfyError.AssetFileMissing
+  | ComfyError.AssetBlobNotFound
+  | ComfyError.AssetsDisabled
+  | ComfyError.AssetRefused
 
-const Declared = Rpc.exitSchema(ComfyRpcs.RunTemplate).error
+const Declared = Schema.Union([
+  Rpc.exitSchema(ComfyRpcs.RunTemplate).error,
+  Rpc.exitSchema(ComfyRpcs.GetAssetContentStream).error,
+  Rpc.exitSchema(ComfyRpcs.CreateAssetFromHash).error
+])
 const DeclaredJson = Schema.fromJsonString(Schema.toCodecJson(Declared), { space: 2 })
 
 /** Whether an error is one `printDeclared` prints. */

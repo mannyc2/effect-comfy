@@ -1,5 +1,5 @@
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, Option, Predicate, Queue, Record, Ref, Schema, String } from "effect"
+import { Array, Bytes, Effect, Option, Predicate, Queue, Record, Ref, Result, Schema, String } from "effect"
 import { McpSchema, McpProtocol, McpTest } from "effect/ai"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
 import { ComfyError, ComfyRpcs } from "../../src/index.ts"
@@ -7,6 +7,7 @@ import { RpcMcp } from "../../src/mcp/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import * as Png from "../../src/testing/internal/png.ts"
 import {
+  AssetsEnv,
   authorization,
   client,
   CountHandlers,
@@ -471,6 +472,82 @@ layer(Env, { buildPerTest: true })("SearchNodes, UploadImage and UploadMask MCP 
           Option.map(sent, (image) => [...image.samples])
         )
       }
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(AssetsEnv, { buildPerTest: true })("asset MCP tools", (it) => {
+  const session = McpTest.makeClient(
+    RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
+      client,
+      expose: [
+        "ListAssets",
+        "GetAsset",
+        "GetAssetContent",
+        "HasAssetHash",
+        "UploadAsset",
+        "CreateAssetFromHash",
+        "UpdateAsset",
+        "DeleteAsset",
+        "ListAssetTags",
+        "RefineAssetTags",
+        "AddAssetTags",
+        "RemoveAssetTags"
+      ]
+    }),
+    { protocols: [McpProtocol.v2025_11_25] }
+  )
+
+  it.effect("tell an agent which only read, and which can destroy data", () =>
+    Effect.gen(function* () {
+      const { tools } = yield* (yield* session).listTools()
+      const [writes, reads] = Array.partition(tools, (tool) =>
+        tool.annotations?.readOnlyHint === true ? Result.fail(tool.name) : Result.succeed(tool)
+      )
+      assert.deepStrictEqual(reads, [
+        "ListAssets",
+        "GetAsset",
+        "GetAssetContent",
+        "HasAssetHash",
+        "ListAssetTags",
+        "RefineAssetTags"
+      ])
+      assert.deepStrictEqual(
+        Array.map(writes, (tool) => [tool.name, tool.annotations?.destructiveHint]),
+        [
+          ["UploadAsset", false],
+          ["CreateAssetFromHash", false],
+          ["UpdateAsset", true],
+          ["DeleteAsset", true],
+          ["AddAssetTags", false],
+          ["RemoveAssetTags", true]
+        ]
+      )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("take a file as base64, give an image back, and answer a missing asset as an error", () =>
+    Effect.gen(function* () {
+      const { callTool } = yield* session
+      const content = yield* Schema.encodeEffect(Schema.toCodecJson(Schema.Uint8Array))(FakeComfy.imageBytes)
+      const uploaded = yield* callTool({
+        name: "UploadAsset",
+        arguments: { content, filename: "mcp.png", tags: ["input"], userMetadata: { by: "an agent" } }
+      })
+      const { id } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(uploaded.structuredContent)
+      const listed = yield* callTool({ name: "ListAssets", arguments: { tagsAll: ["input"] } })
+      const { assets } = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ assets: Schema.Tuple([Schema.Struct({ id: Schema.String, name: Schema.String })]) })
+      )(listed.structuredContent)
+      assert.deepStrictEqual(assets, [{ id, name: "mcp.png" }])
+
+      const [image] = (yield* callTool({ name: "GetAssetContent", arguments: { id } })).content
+      assert.isTrue(image?.type === "image" && Bytes.Equivalence(image.data, FakeComfy.imageBytes))
+
+      yield* callTool({ name: "DeleteAsset", arguments: { id } })
+      const missing = yield* callTool({ name: "GetAsset", arguments: { id } })
+      assert.isTrue(missing.isError)
+      assert.include(yield* textOf(missing), "AssetNotFound")
     }).pipe(Effect.scoped)
   )
 })

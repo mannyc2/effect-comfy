@@ -1,11 +1,25 @@
 /**
  * What CPython does with the values ComfyUI reads, for the fake ComfyUI to
  * read them the same way: `int()`, `float()` and `bool()` of what a client
- * sends, `str()`, `repr()` and `json.dumps()` of what JSON holds, `urllib.parse.unquote`,
- * `os.path.abspath` with `commonpath`, the order of `str` values, and
- * `heapq`, which holds ComfyUI's queue.
+ * sends, `str()`, `repr()` and `json.dumps()` of what JSON holds,
+ * `urllib.parse`'s `quote` and `unquote`, `os.path.abspath` with `commonpath`,
+ * `basename` and `splitext`, the order of `str` values, `heapq`, which holds
+ * ComfyUI's queue, `uuid4` and `datetime.isoformat`.
  */
-import { Array, Equivalence, Option, Order, Predicate, Record, Schema, SchemaGetter, String } from "effect"
+import {
+  Array,
+  DateTime,
+  Effect,
+  Equivalence,
+  Option,
+  Order,
+  Predicate,
+  Random,
+  Record,
+  Schema,
+  SchemaGetter,
+  String
+} from "effect"
 
 // The whitespace `int()` and `float()` strip: JavaScript's `\s` without
 // U+FEFF, and with U+0085. (`str.isspace` takes U+001C to U+001F too, but
@@ -295,6 +309,16 @@ export const unquote = (text: string): string =>
     ""
   )
 
+/** `urllib.parse.quote(text, safe="")`: every byte of its UTF-8 escaped but letters, digits and `_.-~`. */
+export const quote = (text: string): string =>
+  Array.join(
+    Array.map(Array.fromIterable(new TextEncoder().encode(text)), (byte) => {
+      const char = globalThis.String.fromCodePoint(byte)
+      return /[\w.~-]/.test(char) ? char : `%${String.toUpperCase(String.padStart(byte.toString(16), 2, "0"))}`
+    }),
+    ""
+  )
+
 /**
  * The parts of `os.path.abspath(os.path.join(base, path))`, for a `base` given
  * by its parts: a `path` that starts with `/` starts from the root instead, `.`
@@ -413,3 +437,53 @@ export const removeFirst = <A>(heap: Heap<A>, matches: (item: A) => boolean): He
     onNone: () => heap,
     onSome: (index) => heapify({ ...heap, items: Array.remove(heap.items, index) })
   })
+
+/** `os.path.basename(path)`. */
+export const basename = (path: string): string => Option.getOrElse(Array.last(String.split(path, "/")), () => path)
+
+/**
+ * Python's `os.path.splitext` of a file name: the part before its last `.`,
+ * and the rest, but no extension when only dots come before that `.`.
+ */
+export const splitext = (name: string): readonly [root: string, extension: string] =>
+  Option.match(
+    Option.filter(
+      String.lastIndexOf(name, "."),
+      (dot) => !String.includes(String.slice(name, dot), "/") && !/^\.*$/u.test(basename(String.slice(name, 0, dot)))
+    ),
+    {
+      onNone: () => [name, ""] as const,
+      onSome: (dot) => [String.slice(name, 0, dot), String.slice(name, dot)] as const
+    }
+  )
+
+const hexDigits = (count: number) =>
+  Effect.map(
+    Effect.forEach(Array.range(1, count), () => Random.nextIntBetween(0, 15)),
+    (random) =>
+      Array.join(
+        Array.map(random, (digit) => digit.toString(16)),
+        ""
+      )
+  )
+
+/**
+ * `uuid.uuid4()`, which makes the ids ComfyUI gives an asset, and a prompt or
+ * a socket sent without one: random hex digits, but for the
+ * version (4) and the variant (8 to b).
+ */
+export const uuid4 = Effect.map(
+  Effect.all([hexDigits(8), hexDigits(4), hexDigits(3), Random.nextIntBetween(8, 11), hexDigits(3), hexDigits(12)]),
+  ([a, b, c, variant, d, e]) => `${a}-${b}-4${c}-${variant.toString(16)}${d}-${e}`
+)
+
+/**
+ * A time, in microseconds since 1970, as Python's `datetime.isoformat()`
+ * writes it: with no zone (the fake's is UTC), and with microseconds unless
+ * they are 0.
+ */
+export const isoformat = (micros: number): string => {
+  const seconds = String.slice(DateTime.formatIso(DateTime.makeUnsafe(Math.floor(micros / 1000))), 0, 19)
+  const fraction = micros % 1_000_000
+  return fraction === 0 ? seconds : `${seconds}.${String.padStart(`${fraction}`, 6, "0")}`
+}

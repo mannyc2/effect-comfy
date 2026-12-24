@@ -8,7 +8,8 @@
  *
  * @since 0.0.0
  */
-import { Array, Effect, Option, Record, Schema, Stream, String } from "effect"
+import { Array, Effect, Option, Record, Result, Schema, Stream, String } from "effect"
+import { Url, UrlParams } from "effect/http"
 import { secureRandom } from "./internal/random.ts"
 
 // -----------------------------------------------------------------------------
@@ -124,6 +125,27 @@ export const GalleryName = Schema.String.check(isRelativePath).pipe(Schema.brand
  */
 export type GalleryName = typeof GalleryName.Type
 
+/**
+ * The id ComfyUI gives an asset's record: a UUID in lowercase. Branded, so a
+ * prompt id or a hash cannot be passed where an asset id is expected. With the
+ * Assets API on (`--enable-assets`), ComfyUI also puts it, as `id`, on every
+ * output file in `executed` messages, history and jobs.
+ *
+ * @since 0.0.5
+ * @category identifiers
+ */
+export const AssetId = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, {
+    expected: "a lowercase UUID"
+  })
+).pipe(Schema.brand("AssetId"))
+
+/**
+ * @since 0.0.5
+ * @category identifiers
+ */
+export type AssetId = typeof AssetId.Type
+
 // -----------------------------------------------------------------------------
 // Models
 // -----------------------------------------------------------------------------
@@ -196,6 +218,7 @@ export type ModelMetadata = typeof ModelMetadata.Type
  *   (`--max-upload-size`).
  * - `node_replacements`: it lists the classes it replaces
  *   (`GetNodeReplacements`) and replaces them in the prompts it is sent.
+ * - `assets`: its Assets API is enabled (`--enable-assets`).
  *
  * Every other flag is kept under ComfyUI's name, as sent: those its
  * frontend reads (`show_signin_button`, `extension`, ...), those set with
@@ -211,7 +234,8 @@ export const ServerFeatures = Schema.StructWithRest(
   Schema.Struct({
     supports_preview_metadata: Schema.optional(Schema.Boolean),
     max_upload_size: Schema.optional(Schema.Finite),
-    node_replacements: Schema.optional(Schema.Boolean)
+    node_replacements: Schema.optional(Schema.Boolean),
+    assets: Schema.optional(Schema.Boolean)
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
 )
@@ -343,6 +367,9 @@ export type FolderType = typeof FolderType.Type
 
 /**
  * Where ComfyUI keeps a file: the folder type, a subfolder and a file name.
+ * With ComfyUI's Assets API on (`--enable-assets`), an output file in
+ * `executed` messages, history and jobs also carries `id`, the id of the asset
+ * ComfyUI made for it; `id` is absent when assets are off and on uploads.
  *
  * @since 0.0.0
  * @category models
@@ -350,7 +377,8 @@ export type FolderType = typeof FolderType.Type
 export const ImageRef = Schema.Struct({
   filename: Schema.String,
   subfolder: Schema.String,
-  type: FolderType
+  type: FolderType,
+  id: Schema.optional(AssetId)
 })
 
 /**
@@ -534,11 +562,35 @@ export const Outputs = Schema.Record(Schema.String, NodeOutput)
  */
 export type Outputs = typeof Outputs.Type
 
-const decodeImage = Schema.decodeUnknownOption(ImageRef)
+const decodeOutputImage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    filename: Schema.String,
+    subfolder: Schema.String,
+    type: FolderType,
+    id: Schema.optional(Schema.Unknown)
+  })
+)
+const decodeAssetId = Schema.decodeUnknownOption(AssetId)
 
-// The `ImageRef`s in one value of a node's output, when it is a list.
+// The `ImageRef`s in one value of a node's output, when it is a list. Keeps a
+// valid `AssetId` when ComfyUI attached one and omits any non-UUID `id` from a
+// custom node rather than dropping the file.
 const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> =>
-  Array.isArray(value) ? Array.getSomes(Array.map(value, (entry) => decodeImage(entry))) : []
+  Array.isArray(value)
+    ? Array.getSomes(
+        Array.map(value, (entry) =>
+          Option.map(decodeOutputImage(entry), ({ filename, id, subfolder, type }): ImageRef =>
+            Option.match(
+              Option.flatMap(Option.fromUndefinedOr(id), (raw) => decodeAssetId(raw)),
+              {
+                onNone: () => ({ filename, subfolder, type }),
+                onSome: (valid) => ({ filename, subfolder, type, id: valid })
+              }
+            )
+          )
+        )
+      )
+    : []
 
 /**
  * Which files `imagesOf` and `filesOf` give: those of one node (by id, such
@@ -904,12 +956,44 @@ export const JobError = Schema.Struct({
 export type JobError = typeof JobError.Type
 
 /**
+ * The output ComfyUI's editor shows for a finished job (`preview_output` on
+ * `GET /api/jobs` and `GET /api/jobs/{job_id}`). For a file output it carries
+ * `filename`, `subfolder`, `type`, `nodeId`, `mediaType`, and (when
+ * `--enable-assets` is on) `id`, the asset id; for a text preview it carries
+ * `content`, `truncated`, `nodeId`, and `mediaType`. Any other fields ComfyUI
+ * or a custom node attached are kept as-is.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const JobPreviewOutput = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.optional(AssetId),
+    filename: Schema.optional(Schema.String),
+    subfolder: Schema.optional(Schema.String),
+    type: Schema.optional(FolderType),
+    nodeId: Schema.optional(Schema.String),
+    mediaType: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
+    truncated: Schema.optional(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type JobPreviewOutput = typeof JobPreviewOutput.Type
+
+/**
  * One job from `GET /api/jobs`. `priority` is the prompt's queue `number`.
  * `createTime` and the execution times are milliseconds since 1970;
  * `createTime` is set on every prompt queued through `POST /prompt`, and the
  * execution times once the prompt has run. A job still queued or running has
  * no outputs yet; `previewOutput` is the output ComfyUI's editor shows for it,
- * with the node it came from (`nodeId`) and its kind (`mediaType`).
+ * with the node it came from (`nodeId`), its kind (`mediaType`), and its asset
+ * `id` when ComfyUI's Assets API is on.
  *
  * @since 0.0.3
  * @category models
@@ -924,7 +1008,7 @@ export const JobEntry = Schema.Struct({
   workflowId: Schema.optional(Schema.String),
   outputsCount: Schema.optional(Schema.Int),
   previewableOutputsCount: Schema.optional(Schema.Int),
-  previewOutput: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  previewOutput: Schema.optional(JobPreviewOutput),
   executionError: Schema.optional(JobError)
 })
 
@@ -1246,3 +1330,289 @@ export const Upload = Schema.Struct({
  * @category models
  */
 export type Upload = typeof Upload.Type
+
+// -----------------------------------------------------------------------------
+// Assets
+// -----------------------------------------------------------------------------
+
+/**
+ * The hash of an asset's bytes as ComfyUI writes it: `blake3:`, then the
+ * BLAKE3 digest in 64 lowercase hex digits.
+ *
+ * **Example** (Checking a hash)
+ *
+ * ```ts import.meta.vitest
+ * import { Schema, String } from "effect"
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const isAssetHash = Schema.is(ComfySchema.AssetHash)
+ *
+ * isAssetHash(`blake3:${String.repeat("0", 64)}`) // => true
+ * isAssetHash(`sha256:${String.repeat("0", 64)}`) // => false
+ * ```
+ *
+ * @since 0.0.5
+ * @category identifiers
+ */
+export const AssetHash = Schema.String.check(
+  Schema.isPattern(/^blake3:[0-9a-f]{64}$/, { expected: "blake3: and 64 lowercase hex digits" })
+).pipe(Schema.brand("AssetHash"))
+
+/**
+ * @since 0.0.5
+ * @category identifiers
+ */
+export type AssetHash = typeof AssetHash.Type
+
+/**
+ * A label on an asset, as a caller gives one: ComfyUI trims tags and drops
+ * empty ones, so one that it would change is refused here. Case counts.
+ *
+ * ComfyUI tags files by where they are (`input`, `output`, `temp`, `models`,
+ * `model_type:checkpoints`), and keeps `missing` and `preview` to itself.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const AssetTag = Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed())
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type AssetTag = typeof AssetTag.Type
+
+/**
+ * A record in ComfyUI's asset database: a file with a name, tags and the
+ * caller's own metadata. Several records can share one file.
+ *
+ * - `hash` is left out until ComfyUI has hashed the file, which it does for an
+ *   upload at once and for a run's output only later, or never when hashing is
+ *   off.
+ * - `loaderPath` is the file's path in its folder, the value a model loader
+ *   takes: `flux/dev.safetensors` for a checkpoint. It does not say which
+ *   folder, so for an input that loads an image, video or audio file, use
+ *   `assetFile`. It is left out when no loader can find the file.
+ * - `previewUrl` is a path on ComfyUI, such as `/api/view?type=output&...`,
+ *   and `previewId` the asset it shows when that is another one.
+ * - `userMetadata` is what a caller stored with it, and `metadata` what
+ *   ComfyUI read from the file.
+ * - `jobId` is the prompt whose run wrote the file.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const Asset = Schema.Struct({
+  id: AssetId,
+  name: Schema.String,
+  hash: Schema.optional(AssetHash),
+  loaderPath: Schema.optional(Schema.String),
+  displayName: Schema.optional(Schema.String),
+  isImmutable: Schema.Boolean,
+  size: Schema.optional(Schema.Int),
+  mimeType: Schema.optional(Schema.String),
+  tags: Schema.Array(Schema.String),
+  previewUrl: Schema.optional(Schema.String),
+  previewId: Schema.optional(AssetId),
+  userMetadata: Schema.Record(Schema.String, Schema.Unknown),
+  metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  jobId: Schema.optional(PromptId),
+  createdAt: Schema.DateTimeUtc,
+  updatedAt: Schema.DateTimeUtc,
+  lastAccessTime: Schema.optional(Schema.DateTimeUtc)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type Asset = typeof Asset.Type
+
+/**
+ * What `UploadAsset` and `CreateAssetFromHash` answer: the asset, and whether
+ * ComfyUI made a new record for it. ComfyUI 0.48.0 always does, also for bytes
+ * it already has.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const CreatedAsset = Schema.Struct({ ...Asset.fields, createdNew: Schema.Boolean })
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type CreatedAsset = typeof CreatedAsset.Type
+
+const decodeViewed = Schema.decodeUnknownOption(ImageRef)
+
+// A preview's URL is a path; reading its query needs some server.
+const previewBase = "http://comfyui.invalid"
+
+/**
+ * The file an asset stands for, when it is in ComfyUI's input, output or temp
+ * folder: what `GetImage` fetches and, as `filePath` writes it, what a file
+ * input such as LoadImage's `image` takes.
+ *
+ * It is read from `previewUrl`, the only field that says which folder the file
+ * is in, so there is none for a model, a file ComfyUI shows by another asset
+ * (`previewId`), or one it does not show (it shows images, videos, audio and
+ * text, by MIME type). The `input` tag of an upload does not say it: ComfyUI
+ * stores no bytes twice, so bytes it already had in its output folder stay
+ * there, and the new asset is that file, with the tags the upload gave.
+ *
+ * **Example** (Loading an asset in a workflow)
+ *
+ * ```ts import.meta.vitest
+ * import { Option } from "effect"
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * const file = ComfySchema.assetFile({ previewUrl: "/api/view?type=output&filename=cat.png&subfolder=pets" })
+ *
+ * Option.map(file, (ref) => ComfySchema.filePath(ref)) // => Option.some("pets/cat.png [output]")
+ * ```
+ *
+ * @since 0.0.5
+ * @category utils
+ */
+export const assetFile = (asset: Pick<Asset, "previewUrl" | "previewId">): Option.Option<ImageRef> => {
+  const { previewId, previewUrl } = asset
+  if (previewId !== undefined || previewUrl === undefined) {
+    return Option.none()
+  }
+  const viewed = Option.filter(
+    Result.getSuccess(Url.fromString(previewUrl, previewBase)),
+    (url) => url.pathname === "/api/view"
+  )
+  return Option.flatMap(viewed, (url) => {
+    const params = UrlParams.fromInput(url.searchParams)
+    return decodeViewed({
+      filename: Option.getOrUndefined(UrlParams.getFirst(params, "filename")),
+      subfolder: Option.getOrElse(UrlParams.getFirst(params, "subfolder"), () => ""),
+      type: Option.getOrUndefined(UrlParams.getFirst(params, "type"))
+    })
+  })
+}
+
+/**
+ * What `ListAssets` sorts by.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const AssetSortBy = Schema.Literals(["name", "created_at", "updated_at", "size", "last_access_time"])
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type AssetSortBy = typeof AssetSortBy.Type
+
+/**
+ * A page of assets. `total` counts every asset that matches, and `hasMore`
+ * says whether assets follow this page. `nextCursor` is what `after` takes for
+ * the next page: absent on the last page, when sorting by `last_access_time`,
+ * and from a pool's page of several backends.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const AssetsPage = Schema.Struct({
+  assets: Schema.Array(Asset),
+  total: Schema.Int,
+  hasMore: Schema.Boolean,
+  nextCursor: Schema.optional(Schema.String)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type AssetsPage = typeof AssetsPage.Type
+
+/**
+ * A tag, and how many assets have it.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const TagCount = Schema.Struct({ name: Schema.String, count: Schema.Int })
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type TagCount = typeof TagCount.Type
+
+/**
+ * What `ListAssetTags` sorts by: the most used first, or by name.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const TagSortBy = Schema.Literals(["count_desc", "name_asc"])
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type TagSortBy = typeof TagSortBy.Type
+
+/**
+ * A page of tags. `total` counts every tag that matches.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const AssetTagsPage = Schema.Struct({
+  tags: Schema.Array(TagCount),
+  total: Schema.Int,
+  hasMore: Schema.Boolean
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type AssetTagsPage = typeof AssetTagsPage.Type
+
+/**
+ * What `AddAssetTags` did: the tags it added, those the asset had already, and
+ * every tag the asset has now.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const AssetTagsAdded = Schema.Struct({
+  added: Schema.Array(Schema.String),
+  alreadyPresent: Schema.Array(Schema.String),
+  totalTags: Schema.Array(Schema.String)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type AssetTagsAdded = typeof AssetTagsAdded.Type
+
+/**
+ * What `RemoveAssetTags` did: the tags it removed, those the asset did not
+ * have, every tag the asset has now, and those it kept because its database
+ * has them as ComfyUI's own (`protected`). ComfyUI 0.48.0 gives assets no such
+ * tag but `missing`, which it refuses to remove; an older one gave more.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const AssetTagsRemoved = Schema.Struct({
+  removed: Schema.Array(Schema.String),
+  notPresent: Schema.Array(Schema.String),
+  totalTags: Schema.Array(Schema.String),
+  protected: Schema.Array(Schema.String)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type AssetTagsRemoved = typeof AssetTagsRemoved.Type

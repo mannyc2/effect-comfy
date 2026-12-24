@@ -29,6 +29,7 @@ import {
   String
 } from "effect"
 import { HttpBody, HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyConnection, ComfyError, ComfyEvents, ComfySchema } from "../../src/index.ts"
@@ -208,6 +209,7 @@ const handMade = (
       events: PubSub.subscribe(pubsub),
       connects: Effect.succeed(1),
       state: Stream.make(ComfyConnection.ConnectionState.cases.Connected.make({})),
+      reactivity: yield* Reactivity.make,
       checkAfter: Duration.seconds(5),
       unreachableAfter: Duration.seconds(30)
     })

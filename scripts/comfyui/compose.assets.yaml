@@ -1,0 +1,24 @@
+# The stack `bun run fixtures:update --assets` records from: the same clean
+# ComfyUI as `compose.yaml`, started with `--enable-assets --enable-asset-hashing`
+# and without Chrome (the editor's template conversions live in the default
+# recording). The port binds to the Docker host's loopback only, and what
+# ComfyUI writes stays in memory (tmpfs).
+name: effect-comfy-fixtures-assets
+
+services:
+  comfyui:
+    build:
+      context: .
+      args:
+        - COMFYUI_VERSION
+        - COMFYUI_COMMIT
+    image: effect-comfy-fixtures/comfyui:${COMFYUI_VERSION:-0.48.0}
+    command:
+      - sh
+      - -c
+      - mkdir -p /run/comfyui/user && cp -R /comfyui/input.dist /run/comfyui/input && exec python main.py --cpu --listen 0.0.0.0 --port 8188 --user-directory /run/comfyui/user --input-directory /run/comfyui/input --output-directory /run/comfyui/output --temp-directory /run/comfyui --enable-assets --enable-asset-hashing
+    ports:
+      - "127.0.0.1:18288:8188"
+    tmpfs:
+      - /run/comfyui:mode=1777
+      - /tmp:mode=1777

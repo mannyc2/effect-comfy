@@ -3,6 +3,7 @@ import { assert, layer } from "@effect/vitest"
 import { Array, Cause, DateTime, Effect, Exit, Layer, Option, Predicate, Ref, Runtime, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { CliError, Command } from "effect/cli"
+import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClientError } from "effect/http"
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
@@ -10,6 +11,7 @@ import { ComfyRpcs } from "../../src/index.ts"
 import { RpcCli } from "../../src/cli/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import {
+  AssetsEnv,
   authorization,
   client,
   CountHandlers,
@@ -525,6 +527,45 @@ layer(Layer.mergeAll(Unreachable, NodeServices.layer, TestConsole.layer))("RpcCl
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const printed = yield* parseClientError(yield* stderr)
       assert.instanceOf(printed.reason, HttpClientError.HttpClientErrorSchema)
+    })
+  )
+})
+
+const runAssets = (args: ReadonlyArray<string>) =>
+  Effect.scoped(
+    Command.runWith(
+      RpcCli.make(ComfyRpcs.ComfyRpcs, {
+        name: "comfy",
+        client,
+        expose: ["UploadAsset", "ListAssets", "HasAssetHash", "UpdateAsset", "DeleteAsset"]
+      }),
+      { version: "0.0.0" }
+    )(args)
+  )
+
+layer(AssetsEnv, { buildPerTest: true })("asset commands", (it) => {
+  const lastLine = Effect.flatMap(TestConsole.logLines, (lines) => parseJson(lines.at(-1)))
+
+  it.effect("take lists and metadata as JSON, print the asset, and delete only with --yes", () =>
+    Effect.gen(function* () {
+      const content = Base64.encode(FakeComfy.imageBytes)
+      yield* runAssets(["upload-asset", "--content", content, "--filename", "cat.png", "--tags", '["input"]'])
+      const { hash, id } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String, hash: Schema.String }))(
+        yield* lastLine
+      )
+      yield* runAssets(["has-asset-hash", "--hash", hash])
+      assert.strictEqual(yield* lastLine, true)
+      yield* runAssets(["update-asset", "--id", id, "--user-metadata", '{"rating":5}', "--yes"])
+      yield* runAssets(["list-assets", "--tags-all", '["input"]', "--limit", "5"])
+      const listed = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ assets: Schema.Array(Schema.Struct({ id: Schema.String, userMetadata: Schema.Unknown })) })
+      )(yield* lastLine)
+      assert.deepStrictEqual(listed, { assets: [{ id, userMetadata: { rating: 5 } }] })
+
+      assert.instanceOf(yield* Effect.flip(runAssets(["delete-asset", "--id", id])), RpcCli.ConfirmationRequired)
+      yield* runAssets(["delete-asset", "--id", id, "--yes"])
+      assert.instanceOf(yield* Effect.flip(runAssets(["delete-asset", "--id", id, "--yes"])), RpcCli.ProcedureFailed)
+      assert.include(yield* stderr, "AssetNotFound")
     })
   )
 })

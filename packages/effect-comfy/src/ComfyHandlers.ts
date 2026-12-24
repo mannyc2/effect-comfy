@@ -5,8 +5,8 @@
  *
  * The layer needs a `ComfyConnection`. Provide it to `RpcServer` to host the
  * operations; `ComfyClient.layerFromConnection` uses it to call them
- * in-process. When a `Reactivity` service is present in the environment, write
- * handlers invalidate the matching `ComfyRpcs.ReactivityKeys`.
+ * in-process. Writes invalidate the matching `ComfyRpcs.ReactivityKeys` in the
+ * connection's `Reactivity`.
  *
  * Queueing is safe to retry: a workflow sent with a prompt id (the caller's,
  * or a fresh UUID) is queued once, even when the answer to `POST /prompt` is
@@ -23,21 +23,25 @@
  * Effect's `RpcServer` opens a span for each call, named after the procedure
  * (`Run`), and the handlers add to it what a trace reader needs and nothing
  * of an app's users' data: ids, counts, sizes, flags, node classes and model
- * folders, never a workflow's values, a prompt's text, a file's bytes or a
- * file's or saved workflow's name. A `Run`, `RunTemplate` or `WatchPrompt`
- * adds its prompt id and queue number once `Queued` reports them. Under it,
- * the requests to ComfyUI have Effect's HTTP client spans, which hide the
- * names of `GET /view`'s files, and leave out the requests that name a saved
- * workflow in their path. `ComfyTrace` makes spans of a run's nodes.
+ * folders, never a workflow's values, a prompt's text, a file's bytes, a
+ * file's or saved workflow's name, or an asset's name, tags, metadata or
+ * content hash. A `Run`, `RunTemplate` or `WatchPrompt` adds its prompt id and
+ * queue number once `Queued` reports them. Under it, the requests to ComfyUI
+ * have Effect's HTTP client spans, which hide the names of `GET /view`'s files
+ * and what assets are looked for by, and leave out the requests that name a
+ * saved workflow or an asset's content hash in their path. A call that fails
+ * ends its span with the error, whose message can quote ComfyUI's own, and that
+ * can name what was sent (an unknown tag, a missing file). `ComfyTrace` makes
+ * spans of a run's nodes.
  *
  * @since 0.0.0
  */
 import { Effect, Layer, Record, Stream } from "effect"
-import { Reactivity } from "effect/reactivity"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import { ComfyConnection } from "./ComfyConnection.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { RunEvent, type TemplateSource } from "./ComfySchema.ts"
+import * as Assets from "./internal/assets.ts"
 import * as Files from "./internal/files.ts"
 import * as ComfyHttp from "./internal/http.ts"
 import * as Logs from "./internal/logs.ts"
@@ -234,7 +238,63 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
   SaveWorkflow: (payload) => call({ "comfy.overwrite": payload.overwrite }, procedures.SaveWorkflow(payload)),
   MoveWorkflow: (payload) => call({ "comfy.overwrite": payload.overwrite }, procedures.MoveWorkflow(payload)),
   ListTemplates: (payload) =>
-    call({}, procedures.ListTemplates(payload), (templates) => ({ "comfy.template_count": templates.length }))
+    call({}, procedures.ListTemplates(payload), (templates) => ({ "comfy.template_count": templates.length })),
+  // Of an asset, its id and counts, but not its content hash, name, tags or
+  // metadata, nor the name or tags looked for, nor a cursor, which can hold a name.
+  ListAssets: (payload) =>
+    call(
+      { "comfy.offset": payload.offset, "comfy.limit": payload.limit, "comfy.sort_by": payload.sortBy },
+      procedures.ListAssets(payload),
+      (page) => ({ "comfy.asset_count": page.assets.length, "comfy.asset_total": page.total })
+    ),
+  GetAsset: (payload) =>
+    call({ "comfy.asset_id": payload.id }, procedures.GetAsset(payload), (asset) => ({
+      "comfy.size_bytes": asset.size
+    })),
+  GetAssetContent: (payload) =>
+    call({ "comfy.asset_id": payload.id }, procedures.GetAssetContent(payload), (bytes) => ({
+      "comfy.size_bytes": bytes.length
+    })),
+  GetAssetContentStream: (payload) =>
+    Stream.unwrap(Effect.as(annotate({ "comfy.asset_id": payload.id }), procedures.GetAssetContentStream(payload))),
+  HasAssetHash: (payload) =>
+    call({}, procedures.HasAssetHash(payload), (found) => ({
+      "comfy.asset_found": found
+    })),
+  UploadAsset: (payload) =>
+    call(
+      { "comfy.size_bytes": payload.content.length, "comfy.tag_count": payload.tags.length },
+      procedures.UploadAsset(payload),
+      (asset) => ({ "comfy.asset_id": asset.id })
+    ),
+  CreateAssetFromHash: (payload) =>
+    call({ "comfy.tag_count": payload.tags?.length }, procedures.CreateAssetFromHash(payload), (asset) => ({
+      "comfy.asset_id": asset.id
+    })),
+  UpdateAsset: (payload) => call({ "comfy.asset_id": payload.id }, procedures.UpdateAsset(payload)),
+  DeleteAsset: (payload) => call({ "comfy.asset_id": payload.id }, procedures.DeleteAsset(payload)),
+  ListAssetTags: (payload) =>
+    call(
+      { "comfy.offset": payload.offset, "comfy.limit": payload.limit },
+      procedures.ListAssetTags(payload),
+      (page) => ({ "comfy.tag_count": page.tags.length, "comfy.tag_total": page.total })
+    ),
+  RefineAssetTags: (payload) =>
+    call({ "comfy.limit": payload.limit }, procedures.RefineAssetTags(payload), (tags) => ({
+      "comfy.tag_count": tags.length
+    })),
+  AddAssetTags: (payload) =>
+    call(
+      { "comfy.asset_id": payload.id, "comfy.tag_count": payload.tags.length },
+      procedures.AddAssetTags(payload),
+      (changed) => ({ "comfy.changed_count": changed.added.length })
+    ),
+  RemoveAssetTags: (payload) =>
+    call(
+      { "comfy.asset_id": payload.id, "comfy.tag_count": payload.tags.length },
+      procedures.RemoveAssetTags(payload),
+      (changed) => ({ "comfy.changed_count": changed.removed.length })
+    )
 })
 
 const handlers = ComfyRpcs.toLayer(
@@ -243,17 +303,17 @@ const handlers = ComfyRpcs.toLayer(
     const http = yield* ComfyHttp.ComfyHttp
     const prompts = yield* Prompts.Prompts
     const files = yield* Files.Files
+    const assets = yield* Assets.Assets
     const templates = yield* Templates.Templates
     const logs = yield* Logs.Logs
-    const reactivity = yield* Effect.serviceOption(Reactivity.Reactivity)
 
-    return ComfyRpcs.of(annotated(makeProcedures({ connection, http, prompts, files, templates, logs }, reactivity)))
+    return ComfyRpcs.of(annotated(makeProcedures({ connection, http, prompts, files, assets, templates, logs })))
   })
 )
 
 // The services the handlers are written with, all over one connection.
 const services = Templates.layer.pipe(
-  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Logs.layer)),
+  Layer.provideMerge(Layer.mergeAll(Prompts.layer, Files.layer, Assets.layer, Logs.layer)),
   Layer.provideMerge(ComfyHttp.layer)
 )
 
