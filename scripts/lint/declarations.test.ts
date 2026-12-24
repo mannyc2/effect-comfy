@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Predicate } from "effect"
-import { type Declaration, givesFunction, moduleOf, signaturesOfType } from "./declarations.ts"
+import { type Declaration, type Signature, givesFunction, moduleOf } from "./declarations.ts"
 
 // A `.d.ts` file as tsc writes one, with each form of declaration the reader knows.
 const dts = `import * as Parser from "./Parser.ts";
@@ -26,6 +26,7 @@ export declare function concat(...parts: ReadonlyArray<string>): string;
 export declare function method(this: Box<string>, separator: ";"): string;
 export declare const quoted: (separator: "//" | "/*" | ")") => (self: string) => Array<string>;
 export declare const value: Box<number>;
+export declare const isBox: (u: unknown) => boolean, make: (n: number) => (s: string) => Box<string>;
 export declare const traced: Traced & { readonly name: string };
 export declare const is: typeof Parser.is;
 export declare const decode: typeof decodeWith;
@@ -68,6 +69,11 @@ describe("moduleOf", () => {
     assert.deepStrictEqual(curriedAt("concat"), [])
   })
 
+  it("reads each const of a statement that declares several", () => {
+    assert.deepStrictEqual(argumentsTaken("isBox"), [[1, 1]])
+    assert.deepStrictEqual(curriedAt("make"), [1])
+  })
+
   it("counts optional, rest and this parameters as a caller passes them", () => {
     assert.deepStrictEqual(argumentsTaken("decodeSync"), [[1, 2]])
     assert.deepStrictEqual(argumentsTaken("concat"), [[0, Infinity]])
@@ -99,6 +105,12 @@ describe("moduleOf", () => {
     assert.deepStrictEqual(module.reexports, ["./More.ts"])
   })
 })
+
+// The signatures of a const declared with `type`.
+const signaturesOfType = (type: string): ReadonlyArray<Signature> => {
+  const found = moduleOf(`export declare const value: ${type};`).declarations.get("value")
+  return Predicate.isTagged(found, "Function") ? found.signatures : []
+}
 
 describe("signaturesOfType", () => {
   it("reads multi-line object call-signature types without semicolons", () => {

@@ -17,7 +17,7 @@ import { taggedMemberAt } from "./tagged.ts"
 
 /** The `Tagged` value that an export of one of this repo's files is. */
 const taggedExport = (exported: Option.Option<Exported>): Option.Option<Tagged> =>
-  Option.flatMap(exported, ([declaration]) => taggedOfInit(declaration.init))
+  Option.flatMap(exported, ([declaration]) => Option.flatMap(declaration.init, (init) => taggedOfInit(init)))
 
 export const callees = Effect.gen(function* () {
   const { filename } = yield* RuleContext

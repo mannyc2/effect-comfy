@@ -12,22 +12,23 @@
  * how one is read.
  */
 import { Array, Option, Predicate, Record, Result, Schema, String } from "effect"
+import type { Argument, Expression } from "oxc-parser"
 import { type EffectName, type Import, isEffect } from "./bindings.ts"
 import { givesFunction, signaturesOfType } from "./declarations.ts"
-import { effectSignatures, isListed, makesFunction } from "./effect-modules.ts"
+import { effectFn, effectSignatures, isListed, makesFunction } from "./effect-modules.ts"
 import { dirname, entriesIn, join, repoRoot, resolve, textOf } from "./files.ts"
 import {
   type SourceDeclaration,
-  type SourceImports,
   type SourceModule,
   callOf,
   exportedDeclarationOf,
   isFunctionExpression,
   sourceModuleOf
 } from "./sources.ts"
+import type { Links } from "./syntax.ts"
 
 /** An export's declaration, with the imports of the file that holds it. */
-export type Exported = readonly [declaration: SourceDeclaration, imports: SourceImports]
+export type Exported = readonly [declaration: SourceDeclaration, imports: Links["imports"]]
 
 /** The file that an import path of `file` names, when it is one of this repo's, `./Template.ts`. */
 const pathOf = (from: string, file: string): Option.Option<string> =>
@@ -51,29 +52,13 @@ const manifestOf = Schema.decodeUnknownOption(
   )
 )
 
-/** The namespaces a barrel exports, by name: `export * as Template from "./Template.ts"`. */
-const namespacesOf = (barrel: string): ReadonlyMap<string, string> =>
-  new Map(
-    Array.map(
-      Array.fromIterable(
-        String.matchAll(
-          Option.getOrElse(textOf(barrel), () => ""),
-          /^export \* as (\w+) from "(\.\/[^"]+)"/gm
-        )
-      ),
-      (match) => [match[1] ?? "", resolve(dirname(barrel), match[2] ?? "")] as const
-    )
-  )
-
 const packagesDir = resolve(repoRoot, "packages")
 
 /**
- * The namespaces each entry point of a workspace package exports, by import
- * path: `export * as Template from "./Template.ts"` in
- * `packages/effect-comfy/src/workflow/index.ts` maps `effect-comfy/workflow`
- * and `Template` to that file.
+ * The barrel of each entry point of a workspace package, by import path:
+ * `packages/effect-comfy/src/workflow/index.ts` for `effect-comfy/workflow`.
  */
-const barrels: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
+const barrels: ReadonlyMap<string, string> = new Map(
   Array.flatMap(entriesIn(packagesDir), (folder) =>
     Option.match(
       Option.flatMap(textOf(join(packagesDir, folder, "package.json")), (text) => manifestOf(text)),
@@ -85,7 +70,7 @@ const barrels: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
               ? Result.failVoid
               : Result.succeed([
                   subpath === "." ? name : `${name}${String.slice(subpath, 1)}`,
-                  namespacesOf(join(packagesDir, folder, target["@effect-comfy/source"]))
+                  join(packagesDir, folder, target["@effect-comfy/source"])
                 ] as const)
           )
       }
@@ -93,32 +78,36 @@ const barrels: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(
   )
 )
 
-/** The Effect name that `callee`, a chain of names in a file that imports `imports`, reads. */
-const effectNameIn = (
-  imports: SourceImports,
-  [head = "", ...members]: ReadonlyArray<string>
-): Option.Option<EffectName> =>
-  Option.map(
-    Option.filter(Option.fromUndefinedOr(imports.get(head)), ([from]) => isEffect(from)),
-    ([from, name]) => [from, name === "*" ? members : [name, ...members]] as const
+/** The Effect function that `node` calls, in a file that imports `imports`, and with how many arguments. */
+const effectCallOf = (
+  node: Argument,
+  imports: Links["imports"]
+): Option.Option<readonly [name: EffectName, argumentCount: number]> =>
+  Option.flatMap(callOf(node), ([[head = "", ...members], argumentCount]) =>
+    Option.map(
+      Option.filter(Option.fromUndefinedOr(imports.get(head)), ([from]) => isEffect(from)),
+      ([from, name]) => [[from, name === "*" ? members : [name, ...members]], argumentCount] as const
+    )
   )
 
 /**
- * Whether a call gives back a function: `Schema.decodeUnknownResult(schema)`,
- * as its overloads declare, or `Function.dual(2, f)`.
+ * Whether `init` is a call that gives back a function: `Effect.fn("name")(function* () {})`,
+ * `Function.dual(2, f)`, or, as its overloads declare, `Schema.decodeUnknownResult(schema)`.
  */
-const callGivesFunction = (name: EffectName, argumentCount: number): boolean =>
-  isListed(makesFunction, name) ||
-  Option.exists(effectSignatures(name), (signatures) => givesFunction(signatures, argumentCount))
-
-export const declaresFunction = ([declaration, imports]: Exported): boolean =>
-  declaration.isFunctionDeclaration ||
-  Array.isReadonlyArrayNonEmpty(signaturesOfType(declaration.type)) ||
-  isFunctionExpression(declaration.init) ||
-  /^Effect\.fn(?:Untraced)?\(/u.test(declaration.init) ||
-  Option.exists(callOf(declaration.init), ([callee, argumentCount]) =>
-    Option.exists(effectNameIn(imports, callee), (name) => callGivesFunction(name, argumentCount))
+const callGivesFunction = (init: Expression, imports: Links["imports"]): boolean =>
+  (init.type === "CallExpression" &&
+    Option.exists(effectCallOf(init.callee, imports), ([name]) => isListed(effectFn, name))) ||
+  Option.exists(
+    effectCallOf(init, imports),
+    ([name, argumentCount]) =>
+      isListed(makesFunction, name) ||
+      Option.exists(effectSignatures(name), (signatures) => givesFunction(signatures, argumentCount))
   )
+
+export const declaresFunction = ([{ init, isFunctionDeclaration, type }, imports]: Exported): boolean =>
+  isFunctionDeclaration ||
+  Option.exists(type, (declared) => Array.isReadonlyArrayNonEmpty(signaturesOfType(declared))) ||
+  Option.exists(init, (value) => isFunctionExpression(value) || callGivesFunction(value, imports))
 
 /** What a module of this repo's declares when its file is missing: nothing. */
 const emptySource: SourceModule = { declarations: new Map(), exports: new Map(), reexports: [], imports: new Map() }
@@ -131,13 +120,6 @@ export const repoModulesFor = (filename: string) => {
       sources.get(file) ??
       Option.match(textOf(file), { onNone: () => emptySource, onSome: (text) => sourceModuleOf(text) })
     sources.set(file, found)
-    return found
-  }
-
-  const namespacesByBarrel = new Map<string, ReadonlyMap<string, string>>()
-  const namespacesAt = (barrel: string): ReadonlyMap<string, string> => {
-    const found = namespacesByBarrel.get(barrel) ?? namespacesOf(barrel)
-    namespacesByBarrel.set(barrel, found)
     return found
   }
 
@@ -163,10 +145,16 @@ export const repoModulesFor = (filename: string) => {
    * "effect-comfy/workflow"` through one of the package's entry points.
    */
   const namespaceFileOf = ({ from, name }: Import): Option.Option<string> =>
-    Option.match(pathOf(from, filename), {
-      onNone: () => Option.fromUndefinedOr(barrels.get(from)?.get(name)),
-      onSome: (file) => (name === "*" ? Option.some(file) : Option.fromUndefinedOr(namespacesAt(file).get(name)))
-    })
+    name === "*"
+      ? pathOf(from, filename)
+      : Option.flatMap(
+          Option.orElse(pathOf(from, filename), () => Option.fromUndefinedOr(barrels.get(from))),
+          (barrel) =>
+            // `export * as Template from "./Template.ts"`
+            Option.flatMap(Option.fromUndefinedOr(sourceAt(barrel).exports.get(name)), ([target, exported]) =>
+              exported === "*" ? pathOf(target, barrel) : Option.none()
+            )
+        )
 
   /** What `name` names in the namespace that `imported` names, `Template.isRunnable`. */
   const exportIn = (imported: Import, name: string): Option.Option<Exported> =>
