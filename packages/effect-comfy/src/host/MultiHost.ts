@@ -41,7 +41,6 @@ import { isReadyBackend } from "../pool/internal/eligibility.ts"
 import { canFailoverRead, runEffectWithFailover } from "../pool/internal/failover.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
 import { locateImage, withCallBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
-import { runHook } from "../pool/PoolHooks.ts"
 import * as PoolRouting from "../pool/PoolRouting.ts"
 import { BackendId } from "../pool/PoolSchema.ts"
 import * as RpcGuards from "../RpcGuards.ts"
@@ -284,14 +283,6 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                     const candidates = yield* router.route(
                       { procedure: "GetImage", kind: "read" },
                       yield* backends.snapshots
-                    )
-                    yield* runHook(hooks, (service) =>
-                      service.onRouteDecision?.({
-                        procedure: "GetImage",
-                        backendId: candidates[0],
-                        candidates,
-                        pinned: false
-                      })
                     )
                     return yield* runEffectWithFailover({
                       call: { procedure: "GetImage" },

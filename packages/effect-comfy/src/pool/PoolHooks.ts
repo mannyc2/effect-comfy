@@ -14,7 +14,9 @@ import type { PromptId } from "../ComfySchema.ts"
 import type { BackendHealth, BackendId } from "./PoolSchema.ts"
 
 /**
- * Summary of one routing decision made when dispatching against a pool.
+ * Summary of one routing decision made when dispatching against a pool. Its
+ * `backendId` is the first of `candidates` in `onRouteDecision`, and the one
+ * that took the call in `onRouteSettled`.
  *
  * @since 0.0.3
  * @category models
@@ -66,8 +68,19 @@ export class PoolHooks extends Context.Service<
   {
     /** Fired whenever a backend's effective `BackendHealth` changes. */
     readonly onBackendHealthChange?: (change: BackendHealthChange) => Effect.Effect<void>
-    /** Fired when a pool handler selects a backend for a procedure. */
+    /** Fired when a pool handler selects a backend for a procedure, before it is tried. */
     readonly onRouteDecision?: (decision: RouteDecision) => Effect.Effect<void>
+    /**
+     * Fired once for each `onRouteDecision`, when it is settled which backend
+     * took the call: the last one tried, which after a failover is not the one
+     * decided on. That is when the backend answers, for a stream with its first
+     * element, or when the call fails or is interrupted; a call that only one
+     * backend may take settles at once. Hooks that wrap other hooks, as
+     * `HostObservability.layerMetrics` does, must pass it on.
+     *
+     * @since 0.0.6
+     */
+    readonly onRouteSettled?: (decision: RouteDecision) => Effect.Effect<void>
     /** Fired when an `ExecutionPlan` moves from a failed candidate backend to the next one. */
     readonly onFailover?: (failover: Failover) => Effect.Effect<void>
   }
