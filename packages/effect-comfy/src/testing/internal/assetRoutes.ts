@@ -287,16 +287,18 @@ const filterTags = (params: UrlParams.UrlParams, name: string): Result.Result<Re
     : Result.succeed(tags)
 }
 
+// The query of a route that filters assets, which ComfyUI refuses for this
+// parameter before it reads any other. It then checks the plain ones
+// (`INVALID_QUERY`), and the tags of `assetFilter` last.
+const filteringParams = Effect.filterOrFail(
+  queryParams,
+  (params) => Option.isNone(UrlParams.getFirst(params, "metadata_filter")),
+  () => new Refusal({ status: 400, code: "UNSUPPORTED_PARAM", message: "metadata_filter is no longer supported" })
+)
+
 const assetFilter = Effect.fnUntraced(function* (
   params: UrlParams.UrlParams
 ): Effect.fn.Return<AssetStore.AssetFilter, Refusal> {
-  if (Option.isSome(UrlParams.getFirst(params, "metadata_filter"))) {
-    return yield* new Refusal({
-      status: 400,
-      code: "UNSUPPORTED_PARAM",
-      message: "metadata_filter is no longer supported"
-    })
-  }
   const tagsAll = yield* Effect.fromResult(filterTags(params, "tags_all"))
   const tagsAny = yield* Effect.fromResult(filterTags(params, "tags_any"))
   const tagsNone = yield* Effect.fromResult(filterTags(params, "tags_none"))
@@ -321,14 +323,13 @@ const listPage = Effect.fnUntraced(function* (): Effect.fn.Return<
   Refusal,
   HttpServerRequest.HttpServerRequest
 > {
-  const params = yield* queryParams
-  const filter = yield* assetFilter(params)
+  const params = yield* filteringParams
   const limit = yield* Effect.fromResult(intBetween(params, "limit", { min: 1, max: 500, or: 20 }))
   const offset = yield* Effect.fromResult(intBetween(params, "offset", { min: 0, max: Number.MAX_SAFE_INTEGER, or: 0 }))
   const sort = yield* Effect.fromResult(oneOf(params, "sort", ComfySchema.AssetSortBy, "created_at"))
   const order = yield* Effect.fromResult(oneOf(params, "order", ComfySchema.SortOrder, "desc"))
   return {
-    ...filter,
+    ...(yield* assetFilter(params)),
     limit,
     offset,
     after: UrlParams.getFirst(params, "after"),
@@ -342,10 +343,9 @@ const refineTagsQuery = Effect.fnUntraced(function* (): Effect.fn.Return<
   Refusal,
   HttpServerRequest.HttpServerRequest
 > {
-  const params = yield* queryParams
-  const filter = yield* assetFilter(params)
+  const params = yield* filteringParams
   const limit = yield* Effect.fromResult(intBetween(params, "limit", { min: 1, max: 1000, or: 100 }))
-  return { ...filter, limit }
+  return { ...(yield* assetFilter(params)), limit }
 })
 
 const tagsPage = Effect.fnUntraced(

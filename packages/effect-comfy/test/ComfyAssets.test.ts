@@ -573,6 +573,21 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       const refineUnsupported = yield* http.get("/api/assets/tags/refine?metadata_filter={}")
       assert.strictEqual(refineUnsupported.status, 400)
       assert.include(yield* refineUnsupported.text, "UNSUPPORTED_PARAM")
+
+      // Of two faults, ComfyUI names the plain parameter before the tags, and
+      // `metadata_filter` before both.
+      const badTags = "tags_all=a&tags_none=a"
+      for (const route of ["/api/assets", "/api/assets/tags/refine"]) {
+        for (const [query, code] of [
+          [badTags, "INVALID_TAG_FILTER"],
+          [`${badTags}&limit=0`, "INVALID_QUERY"],
+          [`${badTags}&limit=0&metadata_filter={}`, "UNSUPPORTED_PARAM"]
+        ] as const) {
+          const refused = yield* http.get(`${route}?${query}`)
+          assert.strictEqual(refused.status, 400)
+          assert.include(yield* refused.text, code, `${route}?${query}`)
+        }
+      }
     })
   )
 })
