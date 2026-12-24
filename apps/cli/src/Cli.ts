@@ -467,7 +467,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       withRoutingFlags(Command.provide(uploadAsset, options.client)),
       withRoutingFlags(Command.provide(createAssetFromHash, options.client)),
       withRoutingFlags(Command.provide(addAssetTags, options.client)),
-      withRoutingFlags(Command.provide(removeAssetTags, options.client)),
+      Command.withGlobalFlags(removeAssetTags(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(
         Mcp.mcp({ version: options.version, tools, client, headers: routingHeaders }),
         clientRoutingFlags

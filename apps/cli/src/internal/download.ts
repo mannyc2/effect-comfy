@@ -1,11 +1,11 @@
 /** Writes a file ComfyUI sends to a local path as it arrives. */
-import { Effect, FileSystem, Path, Sink, Stream } from "effect"
+import { Effect, FileSystem, Option, Path, Sink, Stream } from "effect"
 
 /**
  * Writes `download` to `out`, making its folder, so a video is never held in
- * memory whole. `out` is opened only once ComfyUI answered with the first
- * bytes, so a missing file leaves it as it was; a download that breaks off
- * removes what it wrote.
+ * memory whole. `out` is only replaced once the whole stream finishes, via a
+ * sibling temp file, so a missing file or a download that breaks off midway
+ * leaves any existing file at `out` intact and cleans up the partial temp file.
  */
 export const writeDownload = Effect.fnUntraced(function* <E, R>(
   download: Stream.Stream<Uint8Array, E, R>,
@@ -18,9 +18,26 @@ export const writeDownload = Effect.fnUntraced(function* <E, R>(
   if (dir !== "" && dir !== ".") {
     yield* fs.makeDirectory(dir, { recursive: true })
   }
-  // Opened on its own: what is at `out` and cannot be opened was there before.
-  const file = yield* fs.open(out, { flag: "w" })
-  yield* Stream.runForEach(Stream.concat(Stream.fromIterable(first), rest), (bytes) => file.writeAll(bytes)).pipe(
-    Effect.onError(() => Effect.ignore(fs.remove(out)))
+  // If `out` already exists, verify it is a writable non-directory before
+  // streaming: `rename` onto a read-only file succeeds on POSIX when the
+  // parent directory is writable, and opening a directory surfaces `EISDIR`.
+  const existing = yield* Effect.option(fs.stat(out))
+  if (Option.isSome(existing)) {
+    if (existing.value.type === "Directory") {
+      yield* fs.open(out, { flag: "w" })
+    }
+    yield* fs.access(out, { writable: true })
+  }
+  const staging = yield* fs.makeTempDirectoryScoped({
+    directory: dir === "" ? "." : dir,
+    prefix: ".comfy-download-"
+  })
+  const tmp = path.join(staging, "part")
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const file = yield* fs.open(tmp, { flag: "w" })
+      yield* Stream.runForEach(Stream.concat(Stream.fromIterable(first), rest), (bytes) => file.writeAll(bytes))
+    })
   )
+  yield* fs.rename(tmp, out)
 }, Effect.scoped)

@@ -3,8 +3,21 @@
  * `--tags` already picks a backend on every client command, so an asset's are
  * `--tag`, repeated, or arguments.
  */
-import { Array, Console, Effect, FileSystem, Option, Path, type PlatformError, Schema, Stream } from "effect"
+import {
+  Array,
+  Console,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  type PlatformError,
+  Schema,
+  type Scope,
+  Stream
+} from "effect"
 import { Argument, Command, Flag } from "effect/cli"
+import type { Headers } from "effect/http"
+import { RpcClient } from "effect/rpc"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { writeDownload } from "../internal/download.ts"
@@ -177,30 +190,41 @@ export const addAssetTags: Subcommand<
 /**
  * `comfy remove-asset-tags <id> <tag...> --yes`: prints which tags were
  * removed, and which ComfyUI kept. As a derived command would, it removes
- * nothing without `--yes`.
+ * nothing without `--yes` and builds the client only once confirmed.
  */
-export const removeAssetTags: Subcommand<
+export const removeAssetTags = <E, R, HE = never, HR = never>(
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R | Scope.Scope>,
+  headers?: Effect.Effect<Headers.Headers, HE, HR>
+): Subcommand<
   "remove-asset-tags",
-  Schema.SchemaError | RpcCli.ProcedureFailed | RpcCli.ConfirmationRequired,
-  ComfyClient.ComfyClient
-> = Command.make(
-  "remove-asset-tags",
-  {
-    id: assetId,
-    tags: changedTags,
-    yes: Flag.Boolean("yes").pipe(
-      Flag.withDescription("Go ahead with the change; without it nothing is sent."),
-      Flag.withDefault(false)
-    )
-  },
-  Effect.fnUntraced(function* ({ id, tags, yes }) {
-    if (!yes) {
-      return yield* new RpcCli.ConfirmationRequired({ command: "remove-asset-tags" })
-    }
-    const comfy = yield* ComfyClient.ComfyClient
-    const removed = yield* comfy("RemoveAssetTags", { id, tags }).pipe(
-      Effect.catch((error) => printDeclared(error, "RemoveAssetTags"))
-    )
-    return yield* Console.log(yield* Schema.encodeEffect(TagsRemovedJson)(removed))
-  })
-).pipe(Command.withDescription("Remove tags from an asset. Tags that ComfyUI protects stay."))
+  E | HE | Schema.SchemaError | RpcCli.ProcedureFailed | RpcCli.ConfirmationRequired,
+  R | HR
+> =>
+  Command.make(
+    "remove-asset-tags",
+    {
+      id: assetId,
+      tags: changedTags,
+      yes: Flag.Boolean("yes").pipe(
+        Flag.withDescription("Go ahead with the change; without it nothing is sent."),
+        Flag.withDefault(false)
+      )
+    },
+    Effect.fnUntraced(function* ({ id, tags, yes }) {
+      if (!yes) {
+        return yield* new RpcCli.ConfirmationRequired({ command: "remove-asset-tags" })
+      }
+      const call = Effect.scoped(
+        Effect.gen(function* () {
+          const comfy = yield* client
+          return yield* comfy("RemoveAssetTags", { id, tags }).pipe(
+            Effect.catch((error) => printDeclared(error, "RemoveAssetTags"))
+          )
+        })
+      )
+      const removed = yield* headers === undefined
+        ? call
+        : Effect.provideServiceEffect(call, RpcClient.CurrentHeaders, headers)
+      return yield* Console.log(yield* Schema.encodeEffect(TagsRemovedJson)(removed))
+    })
+  ).pipe(Command.withDescription("Remove tags from an asset. Tags that ComfyUI protects stay."))

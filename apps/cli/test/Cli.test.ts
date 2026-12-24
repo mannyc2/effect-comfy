@@ -1353,8 +1353,13 @@ layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsol
       yield* configured(["convert", file("txt2img.json"), ...savedList]).pipe(broken)
       yield* configured(["codegen", "--out", file("nodes.ts"), ...savedList]).pipe(broken)
       // A command refused for want of --yes says so, rather than what is wrong with the configuration.
-      const unconfirmed = yield* Effect.flip(configured(["delete-workflow", "--path", "a.json"]).pipe(broken))
-      assert.instanceOf(unconfirmed, RpcCli.ConfirmationRequired)
+      for (const args of [
+        ["delete-workflow", "--path", "a.json"],
+        ["remove-asset-tags", "00000000-0000-4000-8000-000000000000", "pet"]
+      ]) {
+        const unconfirmed = yield* Effect.flip(configured(args).pipe(broken))
+        assert.instanceOf(unconfirmed, RpcCli.ConfirmationRequired)
+      }
 
       for (const args of [
         ["get-system-stats"],

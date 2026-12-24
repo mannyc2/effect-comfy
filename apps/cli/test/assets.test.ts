@@ -1,7 +1,7 @@
 /** The asset commands, over a ComfyUI started with `--enable-assets --enable-asset-hashing`. */
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, FileSystem, Layer, Option, Predicate, Schema, String } from "effect"
+import { Array, Bytes, Effect, FileSystem, Layer, Option, Predicate, Schema, Stream, String } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import { TestConsole } from "effect/testing"
@@ -9,6 +9,7 @@ import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
 import { FakeComfy } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
+import { writeDownload } from "../src/internal/download.ts"
 import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
 
 const envWith = (options: FakeComfy.Options) =>
@@ -121,6 +122,17 @@ layer(envWith({ assets: true, assetHashing: true }), { buildPerTest: true })("co
         assert.include(yield* lastError, error)
       }
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(file), FakeComfy.imageBytes))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("leaves a pre-existing --out file intact when a download fails mid-stream", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { directory, file } = yield* photo
+      const broken = Stream.concat(Stream.make(new Uint8Array([1, 2, 3])), Stream.fail("broken stream"))
+      assert.strictEqual(yield* Effect.flip(writeDownload(broken, file)), "broken stream")
+      assert.isTrue(Bytes.Equivalence(yield* fs.readFile(file), FakeComfy.imageBytes))
+      assert.deepStrictEqual(yield* fs.readDirectory(directory), ["photo.png"])
     }).pipe(Effect.scoped)
   )
 })
