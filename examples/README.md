@@ -23,6 +23,7 @@ time: each one introduces what the next ones take for granted.
 | [10-test-your-code](./src/10-test-your-code.ts)                         | Your own service on top of ComfyUI, mapping its failures to your error, and [its test](./test/10-test-your-code.test.ts) against `FakeComfy`.               |
 | [11-multi-backend-host](./src/11-multi-backend-host.ts)                 | Serve multiple ComfyUI GPUs behind one host with consistent-hash VRAM affinity, circuit breaking, Prometheus `/metrics`, and `ClusterControl`.              |
 | [12-dry-run](./src/12-dry-run.ts)                                       | A dry run of your app with `DryRun`: the server's classes read once, each workflow checked as ComfyUI would, nothing queued.                                |
+| [14-workflow-as-a-function](./src/14-workflow-as-a-function.ts)         | A workflow as a function with typed inputs and images, and the same function as an MCP tool, its arguments checked by the same schema.                      |
 | [15-draw-a-workflow](./src/15-draw-a-workflow.ts)                       | Draw a workflow as a picture to share, the way the editor shows it, with the images a run made on the nodes that saved them.                                |
 
 ## Running them

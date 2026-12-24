@@ -1,6 +1,8 @@
 import { assert, describe, expectTypeOf, it } from "@effect/vitest"
-import { Array, pipe, Record } from "effect"
+import { Array, pipe, Record, Result, Schema } from "effect"
 import { Graph } from "../../src/graph/index.ts"
+import { Samples } from "../../src/testing/index.ts"
+import { ApiWorkflow } from "../../src/workflow/index.ts"
 import * as Nodes from "../fixtures/nodes.ts"
 
 describe("Graph.build", () => {
@@ -739,3 +741,181 @@ export const optionalInputs = () => {
     })
   ]
 }
+
+// A workflow someone saved, and a class to put between its loader and sampler.
+const saved = Result.getOrThrow(Schema.decodeUnknownResult(ApiWorkflow.Nodes)(Samples.txt2img))
+const LoraLoader = Graph.node("LoraLoaderModelOnly", {
+  inputs: { model: Graph.link("MODEL"), lora_name: Graph.file(), strength_model: Graph.float({ default: 1 }) },
+  outputs: [["MODEL", "MODEL"]]
+})
+const loader = Result.getOrThrow(Graph.findSingle(saved, Nodes.CheckpointLoaderSimple))
+const modelOf = (workflow: ApiWorkflow.Nodes, id: string) => workflow[id]?.inputs["model"]
+
+const foundIn = (found: Result.Result<unknown, ApiWorkflow.SingleNodeNotFound>) =>
+  Result.match(found, { onSuccess: () => undefined, onFailure: (error) => error.ids })
+
+describe("Graph.findSingle", () => {
+  it("gives the one node of a class, or the one a filter picks, with typed outputs", () => {
+    assert.strictEqual(Graph.nodeId(loader), "4")
+    expectTypeOf(loader.CLIP).toEqualTypeOf<Graph.Output<"CLIP">>()
+    const negative = Graph.findSingle(saved, Nodes.CLIPTextEncode, { title: "Negative" })
+    assert.deepStrictEqual(
+      Result.map(negative, (node) => Graph.nodeId(node)),
+      Result.succeed("7")
+    )
+    const byId = Graph.findSingle(saved, Nodes.CLIPTextEncode, (_, id) => id === "6")
+    assert.deepStrictEqual(
+      Result.map(byId, (node) => Graph.nodeId(node)),
+      Result.succeed("6")
+    )
+  })
+
+  it("fails with the ids it found when there is none or several, and finds no node of another class", () => {
+    assert.deepStrictEqual(foundIn(Graph.findSingle(saved, LoraLoader)), [])
+    assert.deepStrictEqual(foundIn(Graph.findSingle(saved, Nodes.CLIPTextEncode)), ["6", "7"])
+    // The title is the sampler's.
+    assert.deepStrictEqual(foundIn(Graph.findSingle(saved, Nodes.VAEDecode, { title: "KSampler" })), [])
+  })
+})
+
+describe("Graph.build onto", () => {
+  it("adds nodes under ids the workflow does not use, and leaves its nodes and the workflow given as they were", () => {
+    const before = structuredClone(saved)
+    const { result, workflow } = Graph.buildWith(
+      (graph) =>
+        Array.makeBy(4, (index) =>
+          Graph.nodeId(graph.add(LoraLoader, { model: loader.MODEL, lora_name: `${index}.safetensors` }))
+        ),
+      { onto: saved }
+    )
+    // The workflow has 3 to 9.
+    assert.deepStrictEqual(result, ["1", "2", "10", "11"])
+    assert.deepStrictEqual(
+      Record.filter(workflow, (_, id) => Record.has(saved, id)),
+      saved
+    )
+    assert.deepStrictEqual(saved, before)
+  })
+
+  it("keeps ids free of the workflow's own when they are titles", () => {
+    const photo = Graph.build((graph) => graph.node("LoadImage", { image: "a.png" }), { ids: "semantic" })
+    const both = Graph.build((graph) => graph.node("LoadImage", { image: "b.png" }), { ids: "semantic", onto: photo })
+    assert.deepStrictEqual(Record.keys(both), ["LoadImage", "LoadImage_2"])
+  })
+
+  it("lets memo find the workflow's nodes", () => {
+    const { result, workflow } = Graph.buildWith(
+      (graph) => graph.memo(Nodes.CheckpointLoaderSimple, { ckpt_name: "v1-5-pruned-emaonly.safetensors" }),
+      { onto: saved }
+    )
+    assert.strictEqual(Graph.nodeId(result), "4")
+    assert.deepStrictEqual(workflow, saved)
+  })
+})
+
+describe("Graph.Builder.replaceUses", () => {
+  it("puts a node between an output and what reads it, and changes nothing else", () => {
+    const workflow = Graph.build(
+      (graph) =>
+        graph.replaceUses(loader.MODEL, graph.add(LoraLoader, { model: loader.MODEL, lora_name: "a.safetensors" })),
+      { onto: saved }
+    )
+    assert.deepStrictEqual(modelOf(workflow, "1"), ["4", 0])
+    const { added, changed, removed } = ApiWorkflow.diff(saved, workflow)
+    assert.deepStrictEqual([added, removed], [["1"], []])
+    assert.deepStrictEqual(
+      Array.map(changed, ({ before, inputs }) => ({ before, inputs })),
+      [{ before: "3", inputs: [{ input: "model", before: ["4", 0], after: ["1", 0] }] }]
+    )
+  })
+
+  it("leaves every node the new output comes from, and one added afterwards, reading what they were given", () => {
+    const workflow = Graph.build(
+      (graph) => {
+        const first = graph.add(LoraLoader, { model: loader.MODEL, lora_name: "a.safetensors" })
+        const second = graph.add(LoraLoader, { model: first, lora_name: "b.safetensors" })
+        graph.replaceUses(loader.MODEL, second)
+        graph.add(LoraLoader, { model: loader.MODEL, lora_name: "c.safetensors" })
+      },
+      { onto: saved }
+    )
+    assert.deepStrictEqual(
+      Array.map(["1", "2", "3", "10"], (id) => modelOf(workflow, id)),
+      [
+        ["4", 0],
+        ["1", 0],
+        ["2", 0],
+        ["4", 0]
+      ]
+    )
+    // Done again with a node the workflow has by now, it still makes no loop.
+    const again = Graph.build(
+      (graph) => {
+        const second = Graph.findSingle(workflow, LoraLoader, (node) => node.inputs["lora_name"] === "b.safetensors")
+        graph.replaceUses(loader.MODEL, Result.getOrThrow(second))
+      },
+      { onto: workflow }
+    )
+    assert.deepStrictEqual(
+      Array.map(["1", "2", "3", "10"], (id) => modelOf(again, id)),
+      [
+        ["4", 0],
+        ["1", 0],
+        ["2", 0],
+        ["2", 0]
+      ]
+    )
+  })
+
+  it("replaces one output of a node, not its others", () => {
+    const workflow = Graph.build(
+      (graph) => {
+        const other = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "other.safetensors" })
+        graph.replaceUses(loader.CLIP, other.CLIP)
+      },
+      { onto: saved }
+    )
+    assert.deepStrictEqual(
+      [workflow["6"]?.inputs["clip"], workflow["7"]?.inputs["clip"]],
+      [
+        ["1", 1],
+        ["1", 1]
+      ]
+    )
+    assert.deepStrictEqual(
+      [modelOf(workflow, "3"), workflow["8"]?.inputs["vae"]],
+      [
+        ["4", 0],
+        ["4", 2]
+      ]
+    )
+  })
+
+  it("makes memo compare a node by the inputs it has now", () => {
+    const { result } = Graph.buildWith((graph) => {
+      const base = graph.memo(Nodes.CheckpointLoaderSimple, { ckpt_name: "base.safetensors" })
+      const read = { model: base.MODEL, lora_name: "a.safetensors" }
+      const first = graph.memo(LoraLoader, read)
+      const other = graph.add(Nodes.CheckpointLoaderSimple, { ckpt_name: "other.safetensors" })
+      graph.replaceUses(base.MODEL, other.MODEL)
+      return Array.map(
+        [first, graph.memo(LoraLoader, { ...read, model: other.MODEL }), graph.memo(LoraLoader, read)],
+        (handle) => Graph.nodeId(handle)
+      )
+    })
+    assert.deepStrictEqual(result, ["2", "2", "4"])
+  })
+})
+
+// Compile errors, never run.
+export const wrongTypesOnto = () =>
+  Graph.build(
+    (graph) => {
+      const lora = graph.add(LoraLoader, { model: loader.MODEL, lora_name: "a.safetensors" })
+      // @ts-expect-error a CLIP the workflow has does not go where a MODEL goes
+      graph.add(LoraLoader, { model: loader.CLIP, lora_name: "a.safetensors" })
+      // @ts-expect-error what reads a CLIP does not read a MODEL
+      graph.replaceUses(loader.CLIP, lora)
+    },
+    { onto: saved }
+  )

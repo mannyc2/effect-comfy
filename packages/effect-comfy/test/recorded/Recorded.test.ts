@@ -36,7 +36,7 @@ const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}
 /** The image the success scenario saved first. */
 const savedImage = "fixture_00001_.png"
 
-// The messages the client reads, and the ones it has decided to skip.
+// The messages the recordings hold, all of which the client reads.
 const read = [
   "status",
   "execution_start",
@@ -47,10 +47,7 @@ const read = [
   "executed",
   "execution_success",
   "execution_error",
-  "execution_interrupted"
-]
-const skipped = [
-  // The server's answer to the client's own feature flags.
+  "execution_interrupted",
   "feature_flags"
 ]
 
@@ -242,15 +239,13 @@ for (const version of Recording.recorded) {
       })
     )
 
-    it.effect("every message a scenario received is one the client reads or skips on purpose", () =>
+    it.effect("every message a scenario received is one the client reads", () =>
       Effect.gen(function* () {
         const recording = yield* Recording.Recording
         const messages = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
           Effect.map(recording.transcript(scenario), ({ frames }) =>
             Array.filterMap(frames, (frame) =>
-              "binary" in frame || Array.contains(skipped, frame.type)
-                ? Result.failVoid
-                : Result.succeed([scenario, frame] as const)
+              "binary" in frame ? Result.failVoid : Result.succeed([scenario, frame] as const)
             )
           )
         )

@@ -12,6 +12,7 @@ import {
   Option,
   Record,
   Redacted,
+  Schedule,
   Schema,
   Stream,
   String
@@ -19,7 +20,7 @@ import {
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpRouter, HttpServer } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
-import { ComfyConnection, ComfyError, ComfySchema, RpcGuards } from "../../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfySchema, RpcGuards } from "../../src/index.ts"
 import { ClusterClient, HostSchema, MultiHost } from "../../src/host/index.ts"
 import { ComfyBackends, PoolError, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
@@ -100,6 +101,10 @@ const makeClient = (url: string, token: Redacted.Redacted = FakeComfy.token) =>
     Effect.map((ctx) => Context.get(ctx, ClusterClient.ClusterClient))
   )
 
+// The first message a custom node sent.
+const firstOther = <E, R>(events: Stream.Stream<ComfyEvents.ServerEvent, E, R>) =>
+  Stream.runHead(Stream.filter(events, (event) => ComfyEvents.ServerEvent.guards.Other(event)))
+
 layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
   it.effect("ListBackends and WatchBackends stream live snapshots without leaking backend URLs", () =>
     Effect.gen(function* () {
@@ -142,6 +147,39 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       const afterUndrain = yield* control("ListBackends", undefined)
       const recovered = Array.findFirst(afterUndrain, (item) => item.id === gpu1)
       assert.isTrue(Option.exists(recovered, (item) => !PoolSchema.BackendHealth.guards.Draining(item.health)))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("drops a traceback a custom node sends from Events, pooled and pinned, and from ClusterEvents", () =>
+    Effect.gen(function* () {
+      const { connection, fake } = yield* makeFakeBackend
+      const host = yield* startHost({ "gpu-0": { connection: { baseUrl: connection.baseUrl } } })
+      const pooled = yield* makeClient(host.rpcUrl)
+      const pinned = Context.get(
+        yield* Layer.build(
+          ComfyClient.layerRemote({
+            url: `ws://${host.baseUrl.host}/backends/gpu-0/rpc`,
+            token: FakeComfy.token
+          })
+        ),
+        ComfyClient.ComfyClient
+      )
+      const control = yield* makeControl(host.rpcUrl)
+      const traceback = ['  File "/home/alice/ComfyUI/custom_nodes/x.py", line 3, in run\n']
+      yield* Effect.forkScoped(
+        Effect.repeat(fake.send("x.failed", { error: "boom", traceback }), Schedule.spaced("20 millis")).pipe(
+          TestClock.withLive
+        )
+      )
+      const expected = Option.some(
+        ComfyEvents.ServerEvent.cases.Other.make({ type: "x.failed", data: { error: "boom" } })
+      )
+      assert.deepStrictEqual(yield* firstOther(pooled("Events", {})), expected)
+      assert.deepStrictEqual(yield* firstOther(pinned("Events", {})), expected)
+      assert.deepStrictEqual(
+        yield* firstOther(Stream.map(control("ClusterEvents", {}), ({ event }) => event)),
+        expected
+      )
     }).pipe(Effect.scoped)
   )
 
