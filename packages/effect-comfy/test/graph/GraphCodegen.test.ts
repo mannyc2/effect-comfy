@@ -466,11 +466,11 @@ describe("GraphCodegen failures", () => {
           }
         }),
         [
-          { _tag: "MissingNode", node: "2", input: "images", source: "7" },
-          { _tag: "MissingOutput", node: "2", input: "mask", source: "1", classType: "LoadImage", slot: 2, outputs: 2 },
           { _tag: "NotALink", node: "2", input: "one" },
           { _tag: "NotALink", node: "2", input: "named" },
-          { _tag: "NotALink", node: "2", input: "negative" }
+          { _tag: "NotALink", node: "2", input: "negative" },
+          { _tag: "MissingNode", node: "2", input: "images", source: "7" },
+          { _tag: "MissingOutput", node: "2", input: "mask", source: "1", classType: "LoadImage", slot: 2, outputs: 2 }
         ]
       )
     })

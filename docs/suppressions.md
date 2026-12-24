@@ -43,5 +43,5 @@ The list should only shrink.
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: what reads a CLIP does not read a MODEL
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
 - `packages/effect-comfy/test/testing/memorySocket.test.ts`, `oxlint-disable-next-line effect-comfy/no-point-free`: removeEventListener finds a listener by identity, so both calls take the same function
+- `scripts/lint/files.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: oxlint runs a rule synchronously, and Effect's FileSystem is asynchronous
 - `scripts/lint/fixtures/live.ts`, `oxlint-disable-next-line effect/noModuleLevelMutableState`: a binding that changes is what the test reads
-- `scripts/lint/plugin.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the rule reads the files a module imports from
