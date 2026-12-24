@@ -156,7 +156,49 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
     }).pipe(Effect.scoped)
   )
 
-  it.effect("invalidates nothing when a run fails before queueing, and invalidates uploads from RunTemplate", () =>
+  it.effect("invalidates what a run left when it gives no Queued: a finished prompt, or one interrupted early", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const base = yield* ComfyConnection.ComfyConnection
+      yield* base.events
+      const reactivity = yield* Reactivity.Reactivity
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+      const left = { [queue]: 1, [history]: 1, [assets]: 1, [assetTags]: 1 }
+
+      const promptId = yield* ComfySchema.randomPromptId
+      yield* Stream.runDrain(comfy("Run", { workflow, promptId }))
+      yield* woken
+      const again = yield* Stream.runCollect(comfy("Run", { workflow, promptId }))
+      assert.strictEqual(again.length, 1)
+      assert.isTrue(Array.every(again, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
+      assert.deepStrictEqual(yield* woken, left)
+
+      // ComfyUI has the prompt, and the client never gets its answer.
+      const accepted = yield* Deferred.make<void>()
+      const cut = ComfyConnection.ComfyConnection.of({
+        ...base,
+        http: HttpClient.transform(base.http, (effect, request) =>
+          request.method === "POST" && String.endsWith(request.url, "/prompt")
+            ? Effect.andThen(Effect.andThen(effect, Deferred.succeed(accepted, undefined)), Effect.never)
+            : effect
+        )
+      })
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, cut))
+        )
+      )
+      const interrupted = yield* Context.get(context, ComfyClient.ComfyClient)("Run", {
+        workflow: { "1": { class_type: "Busy", inputs: {} } }
+      }).pipe(Stream.runDrain, Effect.forkScoped)
+      yield* Deferred.await(accepted)
+      yield* woken
+      yield* Fiber.interrupt(interrupted)
+      assert.deepStrictEqual(yield* Effect.repeat(woken, { until: (keys) => !Record.isEmptyRecord(keys) }), left)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("invalidates uploads from RunTemplate, and what a run reads even when ComfyUI rejects it", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       yield* (yield* ComfyConnection.ComfyConnection).events
@@ -166,13 +208,15 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
       yield* Effect.flip(
         comfy("Run", { workflow: { "1": { class_type: "BadNode", inputs: {} } } }).pipe(Stream.runDrain)
       )
+      assert.deepStrictEqual(yield* woken, { [queue]: 1, [history]: 1, [assets]: 1, [assetTags]: 1 })
+      // Nothing is uploaded for a template that does not fit.
       yield* Effect.flip(
         comfy("RunTemplate", {
           source: { _tag: "Inline", workflow: Samples.upscale },
           uploads: { missingInput: { bytes: FakeComfy.imageBytes, filename: "in.png" } }
         }).pipe(Stream.runDrain)
       )
-      assert.deepStrictEqual(yield* woken, {})
+      assert.isUndefined((yield* woken)[objectInfo])
 
       // A template run with uploads invalidates objectInfo alongside the run's keys.
       yield* comfy("RunTemplate", {
