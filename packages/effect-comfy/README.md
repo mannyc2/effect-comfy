@@ -339,7 +339,8 @@ code above does not change when ComfyUI moves behind a host. A host that cannot 
 `HttpClient` is provided too: the host refuses the upgrade, which a WebSocket does not report, so
 the client asks it over HTTP). A browser logs in at the host's
 `sessionPath`, which sets an `HttpOnly`, `SameSite=Strict` session cookie for `/images` and
-`/previews`; `/rpc` takes it only from a host built with `cookieAuth: true`. The host answers no CORS
+`/previews`; `/rpc` takes it only from a host built with `cookieAuth: true`. `ComfyHost.layerRequireLogin`
+puts your app's own pages behind the same login. The host answers no CORS
 preflight, so a page calls it from the host's own site (its own origin, or over the WebSocket another
 origin that `allowedOrigins` lists); a page on another site needs a reverse proxy that puts both
 under one site. `ComfyConnection` accepts custom `headers` for reverse proxies or cloud ComfyUI
