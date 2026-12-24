@@ -61,6 +61,10 @@ const makeFakeBackend = Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHttpS
   }))
 )
 
+// Where no ComfyUI answers. The port of a fake that has stopped would not do:
+// the next server of any test running at the same time can be given it.
+const deadUrl = new URL("http://127.0.0.1:1")
+
 const serverBaseUrl = Effect.gen(function* () {
   const server = yield* HttpServer.HttpServer
   const address = server.address
@@ -1080,7 +1084,6 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
     () =>
       Effect.gen(function* () {
         const b0 = yield* makeFakeBackend
-        const deadUrl = yield* Effect.scoped(Effect.map(makeFakeBackend, (b) => b.connection.baseUrl))
         const host = yield* startMultiHost({
           "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } },
           "gpu-1": { connection: { baseUrl: deadUrl } }
@@ -1503,7 +1506,6 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
   it.effect("locatePrompt and locateHistory return NoAvailableBackend when all backend circuits are Open", () =>
     Effect.gen(function* () {
-      const deadUrl = yield* Effect.scoped(Effect.map(makeFakeBackend, (b) => b.connection.baseUrl))
       const breakerLayer = ComfyBackends.layerCircuitBreaker({
         tripPolicy: CircuitBreaker.consecutive(1),
         openDuration: "60 seconds"
