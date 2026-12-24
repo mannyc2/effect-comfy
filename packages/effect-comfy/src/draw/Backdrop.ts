@@ -10,7 +10,6 @@
  */
 import { Array, Option, Record } from "effect"
 import type { Painting, Scenery } from "./internal/backdrop.ts"
-import { softening } from "./internal/backdrop.ts"
 import type { Pen } from "./internal/pen.ts"
 import type { Theme } from "./Theme.ts"
 
@@ -188,7 +187,7 @@ export const picture = (otherwise: Backdrop = gradient()): Backdrop => ({
     // Larger than the picture, since a blur fades at the edges of what it has.
     const scale = Math.max((width + 2 * spare) / shown.width, (height + 2 * spare) / shown.height)
     const [wide, high] = [shown.width * scale, shown.height * scale]
-    pen.group({ effect: pen.effect({ _tag: "Blur", radius }, softening) }, () =>
+    pen.group({ effect: pen.effect({ _tag: "Blur", radius }) }, () =>
       pen.picture({ x: (width - wide) / 2, y: (height - high) / 2, width: wide, height: high }, shown)
     )
   }

@@ -269,7 +269,7 @@ export const png = Effect.fnUntraced(function* (
         "is not. Convert it, or draw an SVG"
     })
   }
-  const drawn = yield* Effect.mapError(softened(yield* scene(view, options)), (error) => failed(error))
+  const drawn = yield* scene(view, options)
   const scale = sharpness(drawn, options)
   if (Math.min(drawn.width, drawn.height) * scale < 1) {
     return yield* new DrawFailed({
@@ -278,7 +278,10 @@ export const png = Effect.fnUntraced(function* (
         "far away from the others. Give the picture a size, or draw an SVG"
     })
   }
-  const bytes = yield* Effect.mapError(Png.write(drawn, { scale, background: "transparent" }), (error) => failed(error))
+  const bytes = yield* softened(drawn, scale).pipe(
+    Effect.flatMap((ready) => Png.write(ready, { scale, background: "transparent" })),
+    Effect.mapError((error) => failed(error))
+  )
   // What the rasterizer gives is a PNG.
   return options.embed === false ? bytes : yield* Effect.orDie(PngMetadata.embed(bytes, { workflow: view.workflow }))
 })

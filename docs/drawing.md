@@ -29,9 +29,9 @@ what they leave out on purpose.
    where that goes in the picture and what is around it, and a `Backdrop` what a window stands on.
 7. **`WorkflowImage`** gives that scene, the SVG that effect-diagram writes of it, or the PNG that
    resvg (as WebAssembly) makes of the SVG, with the workflow where ComfyUI looks for it in a file.
-   `Backdrop.picture` is a very large blur, which takes resvg seconds at full size, so `soften.ts` draws
-   it for a PNG at an eighth of the size first. An SVG leaves the blur to whoever shows it, and holds
-   that picture twice.
+   Blurs are what takes resvg longest, seconds for `Backdrop.picture` at full size, so for a PNG `soften.ts`
+   first draws what is blurred behind the window at half the size. An SVG leaves the blur to whoever shows
+   it, and holds that picture twice.
 
 `stage.ts` is where a picture starts: it takes the layout, the look and the frame together, up to the
 place of every socket and of the whole in its picture. **`WorkflowGeometry`** starts there too and gives

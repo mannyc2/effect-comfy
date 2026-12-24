@@ -77,8 +77,8 @@ export interface Pen {
   ) => void
   /** A paint, by its name. */
   readonly paint: (fill: Scene.FillDef) => string
-  /** An effect, by the name it is given or one of its own. */
-  readonly effect: (effect: Scene.EffectDef, name?: string) => string
+  /** An effect, by its name. */
+  readonly effect: (effect: Scene.EffectDef) => string
   /** A paint that goes through these colors from left to right, by its name. */
   readonly gradient: (stops: ReadonlyArray<Scene.Stop>) => string
   /** How wide a line is, whatever its color. */
@@ -306,7 +306,8 @@ export const make = (measure: Text.Measure): Pen => {
     },
     paint: draw.paint,
     gradient: (stops) => draw.paint({ _tag: "LinearGradient", angle: 0, stops }),
-    effect: (effect, name = `effect-${effects.length}`) => {
+    effect: (effect) => {
+      const name = `effect-${effects.length}`
       effects.push([name, effect])
       return name
     },
