@@ -1,0 +1,52 @@
+[project]
+name = "effect-comfy-bridge"
+version = "0.1.0"
+description = "Lets a TypeScript program run single ComfyUI nodes and hold their results, for the effect-comfy library."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# Everything it needs comes with ComfyUI: aiohttp, numpy, Pillow and torch.
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/mannyc2/effect-comfy"
+
+# What ComfyUI's registry reads. Publishing needs a PublisherId, which whoever
+# publishes it adds.
+[tool.comfy]
+DisplayName = "effect-comfy bridge"
+requires-comfyui = ">=0.46.0"
+
+[dependency-groups]
+dev = [
+    "aiohttp>=3.11",
+    "numpy>=1.26",
+    "pillow>=11",
+    "pytest>=8",
+    "ruff>=0.8",
+    "torch>=2.5",
+]
+
+[tool.uv]
+package = false
+
+# On the CPU: the tests need no CUDA, which is several GB.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib -m 'not comfyui'"
+pythonpath = ["."]
+markers = ["comfyui: starts a ComfyUI in a container (see the README)"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

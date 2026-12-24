@@ -129,6 +129,9 @@ apps/                     composition roots: wire layers to a platform and run
   console/                private: Effect UI web console (SSR + hydration + ComfyHost on one HttpRouter)
   tui/                    private: Effect UI OpenTUI terminal monitor sharing ConsoleMonitorLogic
   native/                 private: Effect UI native Fabric monitor (macOS / iOS / Android) sharing ConsoleMonitorLogic
+
+comfyui/                  what runs inside ComfyUI, in Python
+  effect-comfy-bridge/    the add-on ./session needs: a ComfyUI custom node, installed by copying the folder
 ```
 
 Why this shape:
@@ -153,6 +156,14 @@ Why this shape:
   Effect's examples do. They import only through entry points and are tested against `FakeComfy`.
   `console-data` is in `packages/` because two apps share it, but stays private while Effect UI is
   not on npm.
+- **`comfyui/` for what runs inside ComfyUI.** `effect-comfy-bridge` is a Python project that people
+  install by copying its folder into `custom_nodes`, or from ComfyUI's registry, which packs that
+  folder. So it needs nothing from outside it: it has its own `pyproject.toml`, `uv.lock`, tests, README
+  and copy of the license. It is not a workspace, so `bun install`, `bun run check` and the npm packages
+  leave it alone, and nobody needs Python to work on the rest. It is not in `packages/` or `apps/`, whose
+  every folder is a workspace. It must not hold code copied from ComfyUI, which is GPL-3.0. What it and
+  `effect-comfy/session` say to each other is in its `bridge/routes.py` and in
+  `src/session/internal/wire.ts`: change both together.
 - **No family folders yet.** `packages/platform/*`-style grouping pays off at a dozen packages.
 
 ### Tooling across the workspace
