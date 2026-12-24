@@ -31,10 +31,15 @@
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
  *   TypeScript that builds it with `Graph`, against the module `codegen`
  *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
+ * - `comfy draw <workflow>`: draws a workflow the way the editor shows it, as
+ *   a PNG or an SVG written to `--out` or a PNG on the clipboard (`--copy`).
+ *   The workflow is a file as for `run`, one on stdin (`-`), one saved in
+ *   ComfyUI (`saved:<path>`), or one ComfyUI ran, with the images it made
+ *   (`job:<id>`, `job:last`).
  *
- * `codegen`, `convert` and `to-ts` take `--object-info <file>`, a node list
- * saved with `comfy get-object-info > object_info.json`, and then call no
- * server at all.
+ * `codegen`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
+ * list saved with `comfy get-object-info > object_info.json`, and then call no
+ * server at all, but for a workflow that `draw` has to ask ComfyUI for.
  *
  * Client commands accept `--backend <id>` (or `COMFY_BACKEND`), `--tags <a,b>`,
  * and `--affinity <key>` to route calls on a multi-backend host.
@@ -59,8 +64,12 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, and `codegen`, `convert` or `to-ts` with
+ * it: `--help`, `--version`, and `codegen`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
+ *
+ * `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
+ * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` stand in
+ * for the flags of `comfy draw` with those names.
  *
  * @since 0.0.0
  */
@@ -91,14 +100,18 @@ import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflo
 import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
+import { draw } from "./commands/draw.ts"
 import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
+import type { NotCopied } from "./internal/clipboard.ts"
 import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
+import type { NotDrawn } from "./internal/drawImage.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
+import type { Unusable } from "./internal/unusable.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
@@ -379,6 +392,9 @@ export type Failure<E> =
   | EditorWorkflow.ConversionFailed
   | ComfyError.WorkflowNotFound
   | PngMetadata.InvalidPng
+  | Unusable
+  | NotDrawn
+  | NotCopied
 
 /**
  * @since 0.0.0
@@ -443,7 +459,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       Backends.backends,
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),
-      Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags)
+      Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(draw(client, routingHeaders), clientRoutingFlags)
     ])
   )
   return (

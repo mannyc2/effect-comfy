@@ -1,0 +1,386 @@
+/**
+ * `comfy draw <workflow>`: draws a workflow the way ComfyUI's editor shows it,
+ * as a PNG or an SVG to share, without a browser. It writes `--out`, or else
+ * `<name>.workflow.png` in this folder, and prints the name, or with `--copy`
+ * puts the image on the clipboard.
+ *
+ * `--only` draws some of its nodes and groups as if they were the workflow, and
+ * `--subgraph` what is in one of its subgraphs. `--highlight` and `--ids` point
+ * at nodes, and one that a job stopped at is marked as in the editor.
+ *
+ * A workflow does not say what the values it saved are called: that is in the
+ * definitions of its node classes. They come from `--object-info`, or else from
+ * ComfyUI. Without either the command draws what the file does say.
+ *
+ * `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`,
+ * `COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` are what the flags of those names
+ * are when they are left out.
+ */
+import {
+  Array,
+  Config,
+  Console,
+  Effect,
+  FileSystem,
+  Option,
+  Path,
+  Record,
+  Schema,
+  type Scope,
+  type Stdio,
+  String,
+  Struct
+} from "effect"
+import { Command, Flag } from "effect/cli"
+import type { Headers } from "effect/http"
+import type { ChildProcessSpawner } from "effect/process"
+import { RpcClient } from "effect/rpc"
+import { type ComfyClient, ComfyError } from "effect-comfy"
+import type { RpcCli } from "effect-comfy/cli"
+import { Fonts, Frame, Look, Theme, WorkflowView } from "effect-comfy/draw"
+import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+import * as Clipboard from "../internal/clipboard.ts"
+import * as Image from "../internal/drawImage.ts"
+import * as Pictures from "../internal/drawPictures.ts"
+import * as Source from "../internal/drawSource.ts"
+import { nodeClasses } from "../internal/nodeClasses.ts"
+import { objectInfoFlag } from "../internal/objectInfo.ts"
+import { isDeclared, printDeclared } from "../internal/printError.ts"
+import type { Subcommand } from "../internal/subcommand.ts"
+import { about, safe, safeLines, type Unusable } from "../internal/unusable.ts"
+import { workflowArgument } from "../internal/workflows.ts"
+
+// A file to write, and what its name says to write in it.
+interface Target {
+  readonly file: string
+  readonly format: Image.Format
+}
+
+const parseTarget = (file: string): Option.Option<Target> =>
+  Option.map(Option.fromNullishOr(/\.(?:png|(svg))$/iu.exec(file)), ([, svg]) => ({
+    file,
+    format: svg === undefined ? "png" : "svg"
+  }))
+
+// `1200x630`, or the name of a size.
+const parseSize = (text: string): Option.Option<Frame.Size> =>
+  Option.orElse(
+    Option.map(Option.fromNullishOr(/^([1-9]\d{1,3})x([1-9]\d{1,3})$/u.exec(text)), ([, width, height]) => ({
+      width: Number(width),
+      height: Number(height)
+    })),
+    () => Record.get<string, Frame.Size>(Frame.sizes, text)
+  )
+
+const parseColors = (text: string): Option.Option<ReadonlyArray<string>> => {
+  const colors = Array.map(String.split(text, ","), (each) => String.trim(each))
+  return text === "none"
+    ? Option.some([])
+    : Array.every(colors, (each) => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(each))
+      ? Option.some(colors)
+      : Option.none()
+}
+
+const sizes = Array.join(Record.keys(Frame.sizes), ", ")
+
+const looks = { nodes2: Look.nodes2, classic: Look.classic }
+const LookName = Schema.Literals(Struct.keys(looks))
+
+const flags = {
+  workflow: workflowArgument(
+    "workflow",
+    "A workflow file (either format, or a PNG that ComfyUI saved), - for one on stdin, saved:<path> for one saved in ComfyUI, or job:<id> for one that ComfyUI ran, with the pictures it made (job:last for the newest)"
+  ),
+  out: Flag.File("out").pipe(
+    Flag.filterMap(
+      (file) => parseTarget(file),
+      () => "a file name that ends in .png or .svg"
+    ),
+    Flag.withDescription("Write the image to this .png or .svg (default: <name>.workflow.png in this folder)"),
+    Flag.optional
+  ),
+  copy: Flag.Boolean("copy").pipe(
+    Flag.withDescription("Put the image on the clipboard, and write it to a file only with --out too"),
+    Flag.withDefault(false)
+  ),
+  only: Flag.String("only").pipe(
+    Flag.withMetavar("node"),
+    Flag.withDescription(
+      "Draw only this node or group, and what is in the group, by its id or title; repeat for more. The image then holds only that part of the workflow"
+    ),
+    Flag.atLeast(0)
+  ),
+  subgraph: Flag.String("subgraph").pipe(
+    Flag.withMetavar("node"),
+    Flag.withDescription("Draw what is in this subgraph, by the id (12, or 12:5 for one in that) or title of its node"),
+    Flag.optional
+  ),
+  highlight: Flag.String("highlight").pipe(
+    Flag.withMetavar("node"),
+    Flag.withDescription("Fade all but this node or group, by its id or title; repeat for more"),
+    Flag.atLeast(0)
+  ),
+  ids: Flag.Boolean("ids").pipe(
+    Flag.withDescription("Show the id of each node on a badge above it"),
+    Flag.withDefault(false)
+  ),
+  look: Flag.Literals("look", LookName.literals).pipe(
+    Flag.withDescription("Nodes 2.0 (default) or the classic canvas"),
+    Flag.withFallbackConfig(Config.schema(LookName, "COMFY_DRAW_LOOK")),
+    Flag.withDefault("nodes2")
+  ),
+  theme: Flag.String("theme").pipe(
+    Flag.withDescription("dark (default), light, or a theme file exported from ComfyUI's Settings > Appearance"),
+    Flag.withFallbackConfig(Config.String("COMFY_DRAW_THEME")),
+    Flag.withDefault("dark")
+  ),
+  size: Flag.String("size").pipe(
+    Flag.withFallbackConfig(Config.String("COMFY_DRAW_SIZE")),
+    Flag.filterMap(
+      (text) => parseSize(text),
+      () => `${sizes}, or pixels as 1200x630`
+    ),
+    Flag.withDescription(`Fit the image in this size: ${sizes}, or pixels as 1200x630 (default: what it needs)`),
+    Flag.optional
+  ),
+  scale: Flag.Finite("scale").pipe(
+    Flag.filter(
+      (scale) => scale > 0,
+      () => "a number above 0"
+    ),
+    Flag.withDescription("How many times that size a PNG is, along each side (default 2, less for a very large one)"),
+    Flag.optional
+  ),
+  title: Flag.String("title").pipe(
+    Flag.withDescription("What the window's tab says (default: the workflow's file name)"),
+    Flag.optional
+  ),
+  caption: Flag.String("caption").pipe(
+    Flag.withDescription("Words at the right of the window's bar"),
+    Flag.withFallbackConfig(Config.String("COMFY_DRAW_CAPTION")),
+    Flag.withDefault("")
+  ),
+  backdrop: Flag.String("backdrop").pipe(
+    Flag.withFallbackConfig(Config.String("COMFY_DRAW_BACKDROP")),
+    Flag.filterMap(
+      (text) => parseColors(text),
+      () => 'one or more colors as "#b39ddb,#64b5f6", or none'
+    ),
+    Flag.withDescription('Colors behind the window, as "#b39ddb,#64b5f6", or none (default: the theme\'s)'),
+    Flag.optional
+  ),
+  bare: Flag.Boolean("bare").pipe(
+    Flag.withDescription("Draw just the canvas, without a window and its backdrop"),
+    Flag.withDefault(false)
+  ),
+  transparent: Flag.Boolean("transparent").pipe(
+    Flag.withDescription("Draw just the nodes, without a canvas behind them"),
+    Flag.withDefault(false)
+  ),
+  picture: Flag.String("picture").pipe(
+    Flag.withDescription(
+      "Show this picture on the node that saved it, or on another as <node id>=<file>; repeat for more"
+    ),
+    Flag.atLeast(0)
+  ),
+  objectInfo: objectInfoFlag,
+  font: Flag.File("font").pipe(
+    Flag.withDescription("A TrueType or OpenType file for Chinese, Japanese and Korean text (default: the system's)"),
+    Flag.withFallbackConfig(Config.String("COMFY_DRAW_FONT")),
+    Flag.optional
+  ),
+  embed: Flag.Boolean("embed").pipe(
+    Flag.withDescription(
+      "Keep the workflow in the image, so that ComfyUI opens it (default; --no-embed leaves it out)"
+    ),
+    Flag.withDefault(true)
+  )
+}
+
+// The file for the text that the library's own typefaces lack, wherever it is named.
+const fontsOf = Effect.fnUntraced(function* (font: Option.Option<string>) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* Option.match(font, {
+    onNone: () => Fonts.systemFiles,
+    onSome: (file) => Effect.as(about(file)(fs.access(file, { readable: true })), { wide: font, korean: font })
+  })
+})
+
+const isRequestError = Schema.is(ComfyError.ComfyRequestError)
+
+const readTheme = Effect.fnUntraced(function* (name: string) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* Option.match(Record.get<string, Theme.Theme>({ dark: Theme.dark, light: Theme.light }, name), {
+    onNone: () =>
+      about(name)(
+        Effect.flatMap(
+          Effect.flatMap(fs.readFileString(name), (text) => Source.decodeJson(text)),
+          (file) => Theme.fromFile(file)
+        )
+      ),
+    onSome: (theme) => Effect.succeed(theme)
+  })
+})
+
+const warnOfLosses = Effect.fnUntraced(function* (lost: ReadonlyArray<EditorWorkflow.Problem>) {
+  if (Array.isReadonlyArrayNonEmpty(lost)) {
+    const lines = Array.map(lost, (problem) => safe(EditorWorkflow.describeProblem(problem)))
+    yield* Console.error(
+      `The picture is without some of this workflow, which the editor has no place for:\n${Array.join(lines, "\n")}`
+    )
+  }
+})
+
+const warnOfGuesses = Effect.fnUntraced(function* ({ guessed, unfit }: WorkflowView.WorkflowView) {
+  if (Array.isReadonlyArrayNonEmpty(guessed)) {
+    yield* Console.error(
+      `Some values are drawn without their names, for lack of the definition of ${Array.join(
+        Array.map(guessed, (name) => safe(name)),
+        ", "
+      )}. ${Source.remedy}`
+    )
+  }
+  if (Array.isReadonlyArrayNonEmpty(unfit)) {
+    yield* Console.error(
+      `The widgets of ${Array.join(
+        Array.map(unfit, (name) => safe(name)),
+        ", "
+      )} are a guess: the workflow saved other values for them than their definitions have widgets for.`
+    )
+  }
+})
+
+// What there is to draw: the workflow, or some of it, or what is in a subgraph.
+const viewOf = Effect.fnUntraced(function* (
+  workflow: EditorWorkflow.EditorWorkflow,
+  specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
+  { only, subgraph }: { readonly only: ReadonlyArray<string>; readonly subgraph: Option.Option<string> }
+) {
+  const view = Array.isReadonlyArrayNonEmpty(only)
+    ? yield* WorkflowView.makePart(workflow, specs, only)
+    : yield* WorkflowView.make(workflow, specs)
+  return yield* Option.match(subgraph, {
+    onNone: () => Effect.succeed(view),
+    onSome: (name) => WorkflowView.makeInside(view.workflow, specs, name)
+  })
+})
+
+// What the editor's own tab says of a subgraph is its title. The name of the
+// workflow goes before that here, as in the path above the editor's canvas.
+const titleOf = (workflow: Option.Option<string>, { inside }: WorkflowView.WorkflowView): Option.Option<string> =>
+  Option.liftPredicate(
+    Array.join(Array.getSomes([workflow, Option.map(inside, ({ title }) => title)]), " \u{203a} "),
+    (title) => title !== ""
+  )
+
+/**
+ * The command. It builds `client` once, and only when it asks ComfyUI for the
+ * workflow or for node definitions. A drawing can do without the definitions,
+ * so a ComfyUI that does not answer is no failure when the workflow is a file.
+ * What it declares otherwise, as when it has no such job, is printed as JSON.
+ */
+export const draw = <E, R, EH = never, RH = never>(
+  client: Effect.Effect<ComfyClient.ComfyClient["Service"], E, R>,
+  headers?: Effect.Effect<Headers.Headers, EH, RH>
+): Subcommand<
+  "draw",
+  Unusable | Image.NotDrawn | Clipboard.NotCopied | RpcCli.ProcedureFailed | Schema.SchemaError | E | EH,
+  | FileSystem.FileSystem
+  | Path.Path
+  | Stdio.Stdio
+  | ChildProcessSpawner.ChildProcessSpawner
+  | Exclude<R, Scope.Scope>
+  | RH
+> => {
+  const program = Effect.fnUntraced(function* <E2, R2>(
+    input: Command.Command.Config.Infer<typeof flags>,
+    place: Source.Place,
+    comfy: Effect.Effect<ComfyClient.ComfyClient["Service"], E2, R2>
+  ) {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const source = yield* Source.read(place, comfy)
+    const theme = yield* readTheme(input.theme)
+    const read = yield* Source.decode(source)
+    const specs = NodeSpec.fromObjectInfo(
+      yield* nodeClasses(Source.classTypes(read), input.objectInfo, comfy).pipe(
+        Effect.catchIf(
+          (error) => isRequestError(error),
+          ({ message }) => Effect.as(Console.error(safeLines(message)), {})
+        )
+      )
+    )
+    const { editor, lost } = yield* Source.toEditor(source, read, specs)
+    const here = <A, E3 extends { readonly message: string }, R3>(self: Effect.Effect<A, E3, R3>) =>
+      about(source.given)(Effect.mapError(self, ({ message }) => ({ message: safe(message) })))
+    const view = yield* here(viewOf(editor, specs, input))
+    yield* warnOfLosses(lost)
+    yield* warnOfGuesses(view)
+    const pictures = yield* Pictures.gather({ source, view, specs, given: input.picture, comfy })
+    const marked = Option.match(source.failed, {
+      onNone: () => WorkflowView.withPictures(view, pictures),
+      onSome: (node) => WorkflowView.withFailure(WorkflowView.withPictures(view, pictures), node)
+    })
+    const lit = Array.isReadonlyArrayNonEmpty(input.highlight)
+      ? yield* here(WorkflowView.withHighlight(marked, input.highlight))
+      : marked
+    const shown = input.ids ? WorkflowView.withIds(lit) : lit
+    const options = {
+      look: looks[input.look],
+      theme,
+      size: Option.getOrUndefined(input.size),
+      scale: Option.getOrUndefined(input.scale),
+      embed: input.embed,
+      frame: input.transparent
+        ? Frame.transparent
+        : input.bare
+          ? Frame.none
+          : Frame.window({
+              title: Option.getOrUndefined(Option.orElse(input.title, () => titleOf(source.title, view))),
+              caption: input.caption,
+              backdrop: Option.getOrUndefined(input.backdrop)
+            })
+    }
+    const files = yield* fontsOf(input.font)
+    const out = Option.orElse(input.out, () =>
+      input.copy ? Option.none() : parseTarget(`${source.name}.workflow.png`)
+    )
+    const isSvg = Option.exists(out, ({ format }) => format === "svg")
+    // The clipboard takes a PNG, which can be the one that is written too.
+    const png =
+      input.copy || !isSvg ? Option.some(yield* Image.draw(shown, options, { files, format: "png" })) : Option.none()
+    if (Option.isSome(out)) {
+      const { file } = out.value
+      const bytes = isSvg ? yield* Image.draw(shown, options, { files, format: "svg" }) : Option.getOrThrow(png)
+      yield* about(file)(
+        Effect.andThen(fs.makeDirectory(path.dirname(file), { recursive: true }), fs.writeFile(file, bytes))
+      )
+      yield* Console.log(file)
+    }
+    if (input.copy) {
+      yield* Clipboard.copyPng(Option.getOrThrow(png))
+      yield* Console.error("The image is on the clipboard.")
+    }
+  })
+  return Command.make(
+    "draw",
+    flags,
+    Effect.fnUntraced(
+      function* (input) {
+        const place = Source.placeOf(input.workflow)
+        if (!Source.isServed(place) && Option.isSome(input.objectInfo)) {
+          return yield* program(input, place, client)
+        }
+        const calling = Effect.flatMap(client, (comfy) => program(input, place, Effect.succeed(comfy)))
+        return yield* headers === undefined
+          ? calling
+          : Effect.provideServiceEffect(calling, RpcClient.CurrentHeaders, headers)
+      },
+      Effect.scoped,
+      Effect.catchIf(
+        (error) => isDeclared(error),
+        (error) => printDeclared(error, "draw")
+      )
+    )
+  ).pipe(Command.withDescription("Draw a workflow as an image to share, the way ComfyUI's editor shows it."))
+}
