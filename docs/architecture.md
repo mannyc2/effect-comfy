@@ -774,6 +774,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   not depend on the client), failing with `MissingNodeClasses` and the nearest names for a class
   there is not. `sync` writes the module through Effect's `FileSystem` when it changed, and `check`
   fails with `Outdated` or `Unreadable` when the file is not what the classes give.
+  `src/graph/ModelCodegen.ts`, behind `comfy models`, writes a server's model names as a declaration
+  file that adds to `ModelNames`, where the types of a node class find them for an editor to suggest.
   `src/graph/GraphCodegen.ts`, behind `comfy to-ts`, goes the other way: a workflow as a module of
   calls of that module's classes, which makes the same workflow, laid out as oxfmt would. It
   shares the names of the classes and their outputs with `NodeCodegen` through
@@ -793,8 +795,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   backends, one refusing connections while it boots.
 - `apps/cli`: `comfy`. `src/Cli.ts` builds the command tree from the derived subcommands and one
   module per hand-written command in `src/commands/`; `src/main.ts` picks Node. It has the derived subcommands, `comfy run <workflow.json> [--out dir]` (JSON
-  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check] [--classes <names>] [--from-workflows <file>] [--module <name>]` (only the classes named or the workflows use), `comfy convert <workflow> [--out <file>]`,
-  `comfy to-ts <workflow> [--out <file>] [--nodes <module>]` (all three take `--object-info <file>`,
+  lines, then the files the prompt saved), `comfy mcp [--readonly] [templates...]` (stdio; `--readonly` exposes only the `Tool.Readonly` procedures and refuses workflow templates), `comfy codegen --out <file> [--check] [--classes <names>] [--from-workflows <file>] [--module <name>]` (only the classes named or the workflows use), `comfy models --out <file>.d.ts` (which has git ignore the file), `comfy convert <workflow> [--out <file>]`,
+  `comfy to-ts <workflow> [--out <file>] [--nodes <module>]` (all four take `--object-info <file>`,
   a saved node list, and then call no server), `comfy upload-asset <file> --tag input`,
   `create-asset-from-hash`, `add-asset-tags` and `remove-asset-tags` (by hand, as `--tags` already
   picks a backend), `comfy get-asset-content <id> --out <file>` and `comfy serve` (requires

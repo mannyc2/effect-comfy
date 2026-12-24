@@ -272,6 +272,10 @@ ordinary function with typed inputs and results. Declared with Effect's `Rpc.mak
 same function is an MCP tool through `RpcMcp` or a command through `RpcCli`
 ([example](https://github.com/mannyc2/effect-comfy/blob/main/examples/src/14-workflow-as-a-function.ts)).
 
+`comfy models --out src/models.d.ts` writes the names of the server's model files, for your editor to
+suggest where a loader takes one (`ckpt_name: "`), those of custom nodes too. Any other string still
+compiles, and so does everything without the file. The names may be private, so the command has git ignore it.
+
 To change a workflow that exists, such as one saved in the editor, use `Graph.build` with `onto`. It
 adds nodes one at a time, and the workflow's own keep their ids. `Graph.findSingle` gives one of them with typed outputs, and
 `graph.replaceUses` puts a node between an output and everything that reads it:
@@ -568,7 +572,7 @@ What is not in the picture:
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Look`, `Theme`, `Frame` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                                   |
-| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                                                                   |
+| `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                      |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed |
