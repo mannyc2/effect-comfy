@@ -26,11 +26,11 @@ export const missingOutput = (link: {
   readonly node: string
   readonly input: string
   readonly source: string
-  readonly classType: string
+  readonly sourceClass: string
   readonly slot: number
   readonly outputs: number
 }): string =>
-  `Node ${link.node}'s ${link.input} is linked to output ${link.slot} of node ${link.source} (${link.classType}), which ${
+  `Node ${link.node}'s ${link.input} is linked to output ${link.slot} of node ${link.source} (${link.sourceClass}), which ${
     link.outputs === 0
       ? "has no outputs"
       : link.outputs === 1

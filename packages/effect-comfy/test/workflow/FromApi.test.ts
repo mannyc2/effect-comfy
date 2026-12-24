@@ -1013,7 +1013,7 @@ describe("EditorWorkflow.fromApi", () => {
             node: "6",
             input: "images",
             source: "1",
-            classType: "LoadImage",
+            sourceClass: "LoadImage",
             slot: 2,
             outputs: 2
           }),

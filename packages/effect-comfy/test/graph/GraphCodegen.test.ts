@@ -466,11 +466,19 @@ describe("GraphCodegen failures", () => {
           }
         }),
         [
-          { _tag: "NotALink", node: "2", input: "one" },
-          { _tag: "NotALink", node: "2", input: "named" },
-          { _tag: "NotALink", node: "2", input: "negative" },
-          { _tag: "MissingNode", node: "2", input: "images", source: "7" },
-          { _tag: "MissingOutput", node: "2", input: "mask", source: "1", classType: "LoadImage", slot: 2, outputs: 2 }
+          { _tag: "MalformedLink", node: "2", input: "one" },
+          { _tag: "MalformedLink", node: "2", input: "named" },
+          { _tag: "MalformedLink", node: "2", input: "negative" },
+          { _tag: "MissingSource", node: "2", input: "images", source: "7" },
+          {
+            _tag: "MissingOutput",
+            node: "2",
+            input: "mask",
+            source: "1",
+            sourceClass: "LoadImage",
+            slot: 2,
+            outputs: 2
+          }
         ]
       )
     })
@@ -496,15 +504,15 @@ describe("GraphCodegen failures", () => {
   )
 
   it("describes each problem", () => {
-    const { Loop, MissingOutput, NotALink } = GraphCodegen.Problem.cases
+    const { Loop, MissingOutput, MalformedLink } = GraphCodegen.Problem.cases
     assert.strictEqual(
       GraphCodegen.describeProblem(
-        MissingOutput.make({ node: "3", input: "model", source: "4", classType: "LoadImage", slot: 2, outputs: 1 })
+        MissingOutput.make({ node: "3", input: "model", source: "4", sourceClass: "LoadImage", slot: 2, outputs: 1 })
       ),
       "Node 3's model links to output 2 of node 4, but LoadImage has 1 output, numbered from 0."
     )
     assert.strictEqual(
-      GraphCodegen.describeProblem(NotALink.make({ node: "3", input: "sizes" })),
+      GraphCodegen.describeProblem(MalformedLink.make({ node: "3", input: "sizes" })),
       'Node 3\'s sizes holds a list that is not a link ([node, output]). ComfyUI reads every list as a link; send a list value as { "__value__": [...] }.'
     )
     assert.strictEqual(

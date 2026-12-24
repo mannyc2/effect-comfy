@@ -842,11 +842,11 @@ Both find:
 
 | Problem                                        | What is wrong                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `UnknownClass`                                 | a class the classes (offline) or the server (live) lack, with the nearest ones        |
+| `UnknownNodeClass`                             | a class the classes (offline) or the server (live) lack, with the nearest ones        |
 | `MissingInput`                                 | a required input neither linked nor given, a default notwithstanding                  |
 | `WrongKind`, `NotInteger`                      | a value not of its input's kind (`INT`, `FLOAT`, `STRING`, `BOOLEAN`, a combo)        |
 | `BelowMin`, `AboveMax`                         | a number past its bounds                                                              |
-| `NotInList`                                    | a value not among a combo's choices, with the nearest, or all when there are few      |
+| `UnknownChoice`                                | a value not among a combo's choices, with the nearest, or all when there are few      |
 | `MalformedLink`, `MissingSource`               | a list that is no `[node id, output]`, or a link to a node the workflow lacks         |
 | `MissingOutput`, `TypeMismatch`                | a link to an output the class lacks, or of a type the input does not take             |
 | `Loop`                                         | nodes that feed each other                                                            |
@@ -869,9 +869,9 @@ from `NodeSpec`s, and both call the one `check`, which walks the workflow, expan
 inputs under ComfyUI's dotted names and finds the loops (`internal/apiGraph.ts`, which
 `Template`, `EditorWorkflow.fromApi` and `GraphCodegen` use too). The one thing the two decide
 differently is what a value missing from a combo's list means, so `check` takes it as a function:
-offline it is always `NotInList`; live it is a
+offline it is always `UnknownChoice`; live it is a
 `MissingInputFile` for an upload input, a `MissingModel` for a list of files (or a name that reads
-as a file), and otherwise `NotInList`. `Graph.Problem` holds the cases both find and
+as a file), and otherwise `UnknownChoice`. `Graph.Problem` holds the cases both find and
 `ComfyPreflight.Problem` adds the live ones, so a `Graph.Problem` is a `ComfyPreflight.Problem`. A
 test checks that the two report the same over the fixture classes, generated from the same
 definitions the fake server serves.

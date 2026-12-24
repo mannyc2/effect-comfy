@@ -32,9 +32,9 @@ export interface Malformed {
   readonly input: string
 }
 
-/** A link to an output that its source's class, `classType`, does not have: it has `outputs` of them. */
+/** A link to an output that its source's class, `sourceClass`, does not have: it has `outputs` of them. */
 export interface MissingOutput extends Link {
-  readonly classType: string
+  readonly sourceClass: string
   readonly outputs: number
 }
 
@@ -109,12 +109,12 @@ export const missingOutputs = (
   Array.getSomes(
     Array.map(links, (link) =>
       Option.gen(function* () {
-        const { class_type: classType } = yield* Record.get(nodes, link.source)
-        const { outputs } = yield* Record.get(specs, classType)
+        const { class_type: sourceClass } = yield* Record.get(nodes, link.source)
+        const { outputs } = yield* Record.get(specs, sourceClass)
         if (link.slot < outputs.length) {
           return yield* Option.none()
         }
-        return { ...link, classType, outputs: outputs.length }
+        return { ...link, sourceClass, outputs: outputs.length }
       })
     )
   )

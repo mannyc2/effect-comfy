@@ -136,10 +136,10 @@ export interface Generated {
  * One reason a workflow cannot be written as code. `node` is the id of the
  * node whose `input` is at fault.
  *
- * - `MissingNode`: the input links to `source`, which the workflow lacks.
+ * - `MissingSource`: the input links to `source`, which the workflow lacks.
  * - `MissingOutput`: the input links to output `slot` of `source`, whose
- *   class (`classType`) has only `outputs` of them.
- * - `NotALink`: the input holds a list that is not a link, `[node, slot]`.
+ *   class (`sourceClass`) has only `outputs` of them.
+ * - `MalformedLink`: the input holds a list that is not a link, `[node, slot]`.
  *   ComfyUI reads every list as a link; a list value is sent as
  *   `{ "__value__": [...] }`.
  * - `Loop`: `nodes` read from each other in a loop, so none can come first.
@@ -148,16 +148,16 @@ export interface Generated {
  * @category errors
  */
 export const Problem = Schema.TaggedUnion({
-  MissingNode: { node: Schema.String, input: Schema.String, source: Schema.String },
+  MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
   MissingOutput: {
     node: Schema.String,
     input: Schema.String,
     source: Schema.String,
-    classType: Schema.String,
+    sourceClass: Schema.String,
     slot: Schema.Int,
     outputs: Schema.Int
   },
-  NotALink: { node: Schema.String, input: Schema.String },
+  MalformedLink: { node: Schema.String, input: Schema.String },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) }
 })
 
@@ -175,7 +175,7 @@ export type Problem = typeof Problem.Type
  * ```ts import.meta.vitest
  * import { GraphCodegen } from "effect-comfy/graph"
  *
- * const problem = GraphCodegen.Problem.cases.MissingNode.make({ node: "3", input: "model", source: "4" })
+ * const problem = GraphCodegen.Problem.cases.MissingSource.make({ node: "3", input: "model", source: "4" })
  *
  * GraphCodegen.describeProblem(problem) // => "Node 3's model links to node 4, which the workflow does not have. Link it to a node it has."
  * ```
@@ -184,11 +184,11 @@ export type Problem = typeof Problem.Type
  * @category errors
  */
 export const describeProblem: (problem: Problem) => string = Problem.match({
-  MissingNode: ({ input, node, source }) =>
+  MissingSource: ({ input, node, source }) =>
     `Node ${node}'s ${input} links to node ${source}, which the workflow does not have. Link it to a node it has.`,
-  MissingOutput: ({ classType, input, node, outputs, slot, source }) =>
-    `Node ${node}'s ${input} links to output ${slot} of node ${source}, but ${classType} has ${outputs} output${outputs === 1 ? "" : "s"}, numbered from 0.`,
-  NotALink: ({ input, node }) =>
+  MissingOutput: ({ input, node, outputs, slot, source, sourceClass }) =>
+    `Node ${node}'s ${input} links to output ${slot} of node ${source}, but ${sourceClass} has ${outputs} output${outputs === 1 ? "" : "s"}, numbered from 0.`,
+  MalformedLink: ({ input, node }) =>
     `Node ${node}'s ${input} holds a list that is not a link ([node, output]). ComfyUI reads every list as a link; send a list value as { "__value__": [...] }.`,
   Loop: ({ nodes }) =>
     nodes.length === 1
@@ -1135,8 +1135,8 @@ export const generate = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Generated, InvalidWorkflow> {
   const { graph, links, malformed, missing } = ApiGraph.fromNodes(workflow)
   const problems = [
-    ...Array.map(malformed, (input) => Problem.cases.NotALink.make(input)),
-    ...Array.map(missing, (link) => Problem.cases.MissingNode.make(link)),
+    ...Array.map(malformed, (input) => Problem.cases.MalformedLink.make(input)),
+    ...Array.map(missing, (link) => Problem.cases.MissingSource.make(link)),
     ...Array.map(ApiGraph.missingOutputs(workflow, specs, links), (link) => Problem.cases.MissingOutput.make(link)),
     ...Array.map(ApiGraph.loops(graph), (nodes) => Problem.cases.Loop.make({ nodes }))
   ]

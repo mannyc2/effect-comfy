@@ -138,15 +138,15 @@ describe("Graph.validate", () => {
 
   it("reports a class the node classes lack, with the classes nearest to it by name or title", () => {
     assert.deepStrictEqual(Graph.validate({ "1": node("KSamplr", {}), "2": node("LoadCheckpoint", {}) }, Nodes), [
-      Graph.Problem.cases.UnknownClass.make({ node: "1", classType: "KSamplr", closest: ["KSampler"] }),
-      Graph.Problem.cases.UnknownClass.make({
+      Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "KSamplr", closest: ["KSampler"] }),
+      Graph.Problem.cases.UnknownNodeClass.make({
         node: "2",
         classType: "LoadCheckpoint",
         closest: ["CheckpointLoaderSimple"]
       })
     ])
     assert.deepStrictEqual(validate({ "1": node("Nothing", {}) }), [
-      Graph.Problem.cases.UnknownClass.make({ node: "1", classType: "Nothing", closest: [] })
+      Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "Nothing", closest: [] })
     ])
   })
 
@@ -213,14 +213,14 @@ describe("Graph.validate", () => {
 
   it("reports a value not among a combo's choices, with the nearest or all of them", () => {
     assert.deepStrictEqual(validate(changed("5", { sampler_name: "eulr", scheduler: "linear" })), [
-      Graph.Problem.cases.NotInList.make({
+      Graph.Problem.cases.UnknownChoice.make({
         node: "5",
         classType: "KSampler",
         input: "sampler_name",
         value: "eulr",
         choices: Template.Choices.cases.Closest.make({ choices: ["euler"] })
       }),
-      Graph.Problem.cases.NotInList.make({
+      Graph.Problem.cases.UnknownChoice.make({
         node: "5",
         classType: "KSampler",
         input: "scheduler",
@@ -236,7 +236,7 @@ describe("Graph.validate", () => {
     // Whether a combo takes several choices is not in the classes, so a list of
     // its choices passes, and each other one is reported.
     assert.deepStrictEqual(validate(scaledBy({ __value__: ["area", "bilinear"] })), [])
-    assert.deepStrictEqual(tagsOf(validate(scaledBy({ __value__: ["area", "cubic"] }))), ["NotInList"])
+    assert.deepStrictEqual(tagsOf(validate(scaledBy({ __value__: ["area", "cubic"] }))), ["UnknownChoice"])
   })
 
   it("does not check a value given to an input that takes links, as ComfyUI does not", () => {
@@ -305,7 +305,7 @@ describe("Graph.validate", () => {
 
   it("does not check a link from a node whose class is unknown, which is reported itself", () => {
     assert.deepStrictEqual(validate({ ...txt2img, "1": node("Mystery", {}) }), [
-      Graph.Problem.cases.UnknownClass.make({ node: "1", classType: "Mystery", closest: [] })
+      Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "Mystery", closest: [] })
     ])
   })
 
@@ -485,7 +485,9 @@ describe("Graph.validate", () => {
       `Node 5 (KSampler)'s sampler_name is "eulr", which is not one of its choices. Did you mean "euler"?`
     ])
     assert.strictEqual(
-      Graph.describeProblem(Graph.Problem.cases.UnknownClass.make({ node: "1", classType: "Nothing", closest: [] })),
+      Graph.describeProblem(
+        Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "Nothing", closest: [] })
+      ),
       "Node 1 is a Nothing, a class the node classes it was checked against do not have. Generate the node classes again (comfy codegen) from a server that has it, or remove node 1."
     )
   })
@@ -568,7 +570,7 @@ for (const version of Recording.recorded) {
           const nodes = yield* generatedClasses(recording)
           assert.deepStrictEqual(
             tagsOf(Graph.validate(yield* promptOf(recording, "reject an unknown node class"), nodes)),
-            ["UnknownClass"]
+            ["UnknownNodeClass"]
           )
           assert.deepStrictEqual(Graph.validate(yield* promptOf(recording, "reject a required input missing"), nodes), [
             Graph.Problem.cases.MissingInput.make({ node: "1", classType: "SaveImage", input: "images" })
@@ -596,7 +598,7 @@ for (const version of Recording.recorded) {
                 value: 0,
                 min: 1
               }),
-              Graph.Problem.cases.NotInList.make({
+              Graph.Problem.cases.UnknownChoice.make({
                 node: "3",
                 classType: "ColorTransfer",
                 input: "method",

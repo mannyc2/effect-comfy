@@ -201,13 +201,13 @@ const Where = { node: Schema.String, classType: Schema.String, input: Schema.Str
 
 /** The problems both checks find. */
 export const offlineCases = {
-  UnknownClass: { node: Schema.String, classType: Schema.String, closest: Schema.Array(Schema.String) },
+  UnknownNodeClass: { node: Schema.String, classType: Schema.String, closest: Schema.Array(Schema.String) },
   MissingInput: Where,
   WrongKind: { ...Where, type: Schema.String, value: Schema.Unknown },
   NotInteger: { ...Where, value: Schema.Finite },
   BelowMin: { ...Where, value: Schema.Finite, min: Schema.Finite },
   AboveMax: { ...Where, value: Schema.Finite, max: Schema.Finite },
-  NotInList: { ...Where, value: NodeSpec.Choice, choices: Choices },
+  UnknownChoice: { ...Where, value: NodeSpec.Choice, choices: Choices },
   UnknownOption: { ...Where, value: Schema.String, choices: Choices },
   MalformedLink: Where,
   MissingSource: { ...Where, source: Schema.String },
@@ -329,7 +329,7 @@ export const describe =
   (unknown: { readonly lacks: string; readonly otherwise: (node: string) => string }) =>
   (problem: Problem): string =>
     Problem.match(problem, {
-      UnknownClass: ({ classType, closest, node }) =>
+      UnknownNodeClass: ({ classType, closest, node }) =>
         `Node ${node} is a ${classType}, ${unknown.lacks}. ${Array.match(closest, {
           onEmpty: () => unknown.otherwise(node),
           onNonEmpty: (nearest) =>
@@ -348,7 +348,7 @@ export const describe =
         `${of(node, classType)}'s ${input} is ${value}, below its minimum of ${min}. Give it ${min} or more.`,
       AboveMax: ({ classType, input, max, node, value }) =>
         `${of(node, classType)}'s ${input} is ${value}, above its maximum of ${max}. Give it ${max} or less.`,
-      NotInList: ({ choices, classType, input, node, value }) =>
+      UnknownChoice: ({ choices, classType, input, node, value }) =>
         `${of(node, classType)}'s ${input} is ${shown(value)}, which is not one of its choices. ${offer(choices)}`,
       UnknownOption: ({ choices, classType, input, node, value }) =>
         `${of(node, classType)}'s ${input} is ${shown(value)}, which is not one of its options. ${offer(choices)}`,
@@ -410,7 +410,7 @@ export interface Miss {
 
 /** A value not among an input's choices, as a problem that names its nearest choices. */
 export const notInList = (miss: Miss): OfflineProblem =>
-  OfflineProblem.cases.NotInList.make({
+  OfflineProblem.cases.UnknownChoice.make({
     node: miss.node,
     classType: miss.classType,
     input: miss.input,
@@ -788,7 +788,7 @@ export const check = <P>(
     ...Array.flatMap(Record.toEntries(workflow), ([node, { class_type: classType, inputs }]) =>
       Option.match(classOf(classType), {
         onNone: (): ReadonlyArray<OfflineProblem | P> => [
-          OfflineProblem.cases.UnknownClass.make({
+          OfflineProblem.cases.UnknownNodeClass.make({
             node,
             classType,
             closest: suggested.get(classType) ?? []

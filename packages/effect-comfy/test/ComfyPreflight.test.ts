@@ -80,13 +80,13 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
         "11": node("NoSuchNode", {})
       })
       assert.deepStrictEqual(report.problems, [
-        Problem.cases.UnknownClass.make({ node: "3", classType: "KSamplr", closest: ["KSampler"] }),
-        Problem.cases.UnknownClass.make({
+        Problem.cases.UnknownNodeClass.make({ node: "3", classType: "KSamplr", closest: ["KSampler"] }),
+        Problem.cases.UnknownNodeClass.make({
           node: "10",
           classType: "LoadCheckpoint",
           closest: ["CheckpointLoaderSimple"]
         }),
-        Problem.cases.UnknownClass.make({ node: "11", classType: "NoSuchNode", closest: [] })
+        Problem.cases.UnknownNodeClass.make({ node: "11", classType: "NoSuchNode", closest: [] })
       ])
       assert.deepStrictEqual(
         Array.map(report.problems, (problem) => ComfyPreflight.describeProblem(problem)),
@@ -161,7 +161,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
       })
       // A class the server lacks may be an output node.
       assert.deepStrictEqual(tagsOf(yield* checked({ "5": Samples.txt2img["5"], "6": node("SaveAnimatedGIF", {}) })), [
-        "UnknownClass"
+        "UnknownNodeClass"
       ])
     })
   )
@@ -191,7 +191,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
           ["BelowMin", "NotInteger", "WrongKind"],
           ["TypeMismatch", "MissingOutput"],
           ["MissingSource"],
-          ["NotInList", "AboveMax", "Loop"]
+          ["UnknownChoice", "AboveMax", "Loop"]
         ]
       )
     })
@@ -347,8 +347,8 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with several workfl
       assert.deepStrictEqual(
         Array.map(reports, (report) => tagsOf(report)),
         [
-          ["UnknownClass", "MissingModel"],
-          ["UnknownClass", "MissingModel"]
+          ["UnknownNodeClass", "MissingModel"],
+          ["UnknownNodeClass", "MissingModel"]
         ]
       )
       yield* askedOnce()
@@ -382,7 +382,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight through a pool", (p
         Effect.provideService(effect, ComfyClient.ComfyClient, Context.get(context, ComfyClient.ComfyClient))
       assert.deepStrictEqual(yield* pooled(checked(Samples.upscale)), { problems: [] })
       assert.deepStrictEqual(tagsOf(yield* pooled(checked(Samples.upscale).pipe(PoolRouting.withBackend("gpu-0")))), [
-        "UnknownClass"
+        "UnknownNodeClass"
       ])
       assert.deepStrictEqual(yield* pooled(checked(Samples.upscale).pipe(PoolRouting.withBackend("gpu-1"))), {
         problems: []
@@ -438,9 +438,9 @@ for (const version of Recording.recorded) {
         assert.deepStrictEqual(
           Record.fromEntries(Array.zipWith(refused, found, (exchange, report) => [exchange.name, tagsOf(report)])),
           {
-            "reject an unknown node class": ["UnknownClass"],
+            "reject an unknown node class": ["UnknownNodeClass"],
             "reject no output node": ["NoOutputNode"],
-            "reject values out of range or not among the choices": ["BelowMin", "NotInList", "UnknownOption"],
+            "reject values out of range or not among the choices": ["BelowMin", "UnknownChoice", "UnknownOption"],
             "reject a required input missing": ["MissingInput"],
             "reject a link to a node that is not there": ["MissingSource"]
           }

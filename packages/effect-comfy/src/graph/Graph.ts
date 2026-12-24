@@ -164,11 +164,11 @@ export interface Dynamic extends Input<never, true> {
  * @since 0.0.4
  * @category models
  */
-export type AutogrowNames = ReadonlyArray<string> | { readonly prefix: string; readonly max: number }
+export type CopyNames = ReadonlyArray<string> | { readonly prefix: string; readonly max: number }
 
 // What an Autogrow takes: a list of values for its inputs in order, and, when
 // they are named from a list, as many as it names, or the values by name.
-type AutogrowValue<T extends Input, N extends AutogrowNames> =
+type AutogrowValue<T extends Input, N extends CopyNames> =
   N extends ReadonlyArray<string>
     ? { readonly [K in keyof N]?: TakesOf<T> | undefined } | { readonly [K in N[number]]?: TakesOf<T> | undefined }
     : ReadonlyArray<TakesOf<T> | undefined>
@@ -184,7 +184,7 @@ type AutogrowValue<T extends Input, N extends AutogrowNames> =
  */
 export interface Autogrow<
   T extends Input = Input,
-  N extends AutogrowNames = AutogrowNames,
+  N extends CopyNames = CopyNames,
   Omittable extends boolean = boolean
 > extends Input<AutogrowValue<T, N>, Omittable> {
   readonly type: "COMFY_AUTOGROW_V3"
@@ -540,7 +540,7 @@ type FromZero<M> = [M] extends [0] ? true : false
  * @since 0.0.4
  * @category inputs
  */
-export const autogrow = <const T extends Input, const N extends AutogrowNames, const M extends number = 0>(
+export const autogrow = <const T extends Input, const N extends CopyNames, const M extends number = 0>(
   template: T,
   options: { readonly names: N; readonly min?: M | undefined }
 ): Autogrow<T, N, T extends { readonly required: false } ? true : FromZero<M>> => ({
@@ -1088,7 +1088,7 @@ const fieldsOf = (value: unknown): Readonly<Record<string, unknown>> => (Predica
 // The name of an Autogrow's copy at `index`: from its list, which has none
 // past its end, or its prefix numbered, which ComfyUI reads none of past
 // `max`.
-const copyName = (names: AutogrowNames, index: number): Option.Option<string> =>
+const copyName = (names: CopyNames, index: number): Option.Option<string> =>
   "prefix" in names ? Option.some(`${names.prefix}${index}`) : Array.get(names, index)
 
 // What one input sends, named `name`, for `value`: a value or its default, or
@@ -1541,7 +1541,7 @@ export function toSchema(described: Node | Input): Schema.Top {
  * the input, as the workflow names it (`images.image1`, `loras.0.strength`),
  * and holds what it takes to fix it.
  *
- * - `UnknownClass`: the node classes have none of the node's class;
+ * - `UnknownNodeClass`: the node classes have none of the node's class;
  *   `closest` holds the class names nearest to it.
  * - `MissingInput`: a required input is neither linked nor given a value.
  * - `WrongKind`: a value of another kind than the input's `type` takes: not a
@@ -1550,7 +1550,7 @@ export function toSchema(described: Node | Input): Schema.Top {
  *   of its keys (a link, say) for a DynamicCombo (`COMFY_DYNAMICCOMBO_V3`).
  * - `NotInteger`: a number with a fraction for an `INT`.
  * - `BelowMin`, `AboveMax`: a number past the input's `min` or `max`.
- * - `NotInList`: a value that is not one of a combo's choices; `choices` holds
+ * - `UnknownChoice`: a value that is not one of a combo's choices; `choices` holds
  *   the nearest, or all of them when none is near and there are few.
  * - `UnknownOption`: a DynamicCombo holds a key that none of its options has.
  * - `MalformedLink`: a list that is no link (ComfyUI reads every list as one).
@@ -1609,7 +1609,7 @@ export const describeProblem: (problem: Problem) => string = Validation.describe
 export type Classes = Readonly<Record<string, Node | { readonly hashes: Readonly<Record<string, string>> }>>
 
 // The names an Autogrow gives its copies, in order.
-const copyNames = (names: AutogrowNames): ReadonlyArray<string> =>
+const copyNames = (names: CopyNames): ReadonlyArray<string> =>
   "prefix" in names ? (names.max > 0 ? Array.makeBy(names.max, (index) => `${names.prefix}${index}`) : []) : names
 
 const namedInputs = (inputs: Inputs): ReadonlyArray<Validation.Named> =>

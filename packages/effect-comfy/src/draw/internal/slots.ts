@@ -79,7 +79,7 @@ const grown = (
   asked: number,
   savedAs: (name: string) => Option.Option<EditorWorkflow.InputSlot>
 ): [shown: Array<NodeSpec.InputSlot>, others: Array<NodeSpec.InputSlot>] => {
-  const all = NodeSpec.optionInputs(list, undefined)
+  const all = NodeSpec.expandedInputs(list, undefined)
   const linked = Array.findLastIndex(all, ({ name }) =>
     Option.exists(savedAs(name), ({ link }) => Predicate.isNotNullish(link))
   )
@@ -99,7 +99,7 @@ const chosenInputs = (
   Array.flatMap(inputs, (slot) =>
     NodeSpec.InputSpec.guards.Autogrow(slot.spec) || !adds(slot.name)
       ? [slot]
-      : [slot, ...chosenInputs(NodeSpec.optionInputs(slot, valueOf(slot.name)), valueOf, adds)]
+      : [slot, ...chosenInputs(NodeSpec.expandedInputs(slot, valueOf(slot.name)), valueOf, adds)]
   )
 
 /** Whether an input is one of those that another adds (`model.seed` of `model`). */

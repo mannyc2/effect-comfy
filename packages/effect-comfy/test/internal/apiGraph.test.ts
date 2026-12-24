@@ -69,7 +69,7 @@ describe("missingOutputs", () => {
         { LoadImage: { outputs: ["IMAGE", "MASK"] }, SaveImage: { outputs: [] } },
         ApiGraph.fromNodes(nodes).links
       ),
-      [{ node: "save", input: "past", source: "load", slot: 2, classType: "LoadImage", outputs: 2 }]
+      [{ node: "save", input: "past", source: "load", slot: 2, sourceClass: "LoadImage", outputs: 2 }]
     )
   })
 })

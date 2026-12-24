@@ -350,7 +350,10 @@ const slotsOf = (
   slots: ReadonlyArray<NodeSpec.InputSlot>,
   inputs: Readonly<Record<string, unknown>>
 ): ReadonlyArray<NodeSpec.InputSlot> =>
-  Array.flatMap(slots, (slot) => [slot, ...slotsOf(NodeSpec.optionInputs(slot, dynamicValueOf(slot, inputs)), inputs)])
+  Array.flatMap(slots, (slot) => [
+    slot,
+    ...slotsOf(NodeSpec.expandedInputs(slot, dynamicValueOf(slot, inputs)), inputs)
+  ])
 
 // The inputs `template` holds a value for but cannot set: neither a link nor
 // a parameter, nor a DynamicCombo, which chooses which other inputs its node
