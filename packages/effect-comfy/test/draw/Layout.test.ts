@@ -65,6 +65,9 @@ const placed = Effect.fnUntraced(function* (file: unknown, options: WorkflowImag
   return { view, nodes, boxOf }
 })
 
+const boxesOf = (file: unknown, options: WorkflowImage.Options) =>
+  Effect.map(placed(file, options), ({ nodes }) => Array.map(nodes, ({ box }) => box))
+
 const right = ({ width, x }: WorkflowView.Box) => x + width
 
 const overlap = (a: WorkflowView.Box, b: WorkflowView.Box) =>
@@ -197,6 +200,21 @@ layer(Env)("Layout", (it) => {
         const careless: Layout.Layout = { style: { ...style, weights: { ...style.weights, twins: 0 } } }
         assert.isFalse(yield* areInLine(first, ["1", "2"], careless))
         assert.isFalse(yield* areInLine(second, ["1", "5"], { style: { ...style, climbs: false } }))
+      }
+    })
+  )
+
+  it.effect("cards goes by the size of the text alone, whatever feeds what", () =>
+    Effect.gen(function* () {
+      const file = graph(9, [[1, 7], [2, 7], [3, 8], [4, 8], [5, 9], [6, 9]]) // prettier-ignore
+      // The same nodes, none of which is of the class of another.
+      const unlike = {
+        ...file,
+        nodes: Array.map(file.nodes, (node) => ({ ...node, type: `Step ${node.id}`, title: "Step" }))
+      }
+      for (const size of Record.values(Frame.sizes)) {
+        const options = { layout: Layout.cards, size }
+        assert.deepStrictEqual(yield* boxesOf(file, options), yield* boxesOf(unlike, options))
       }
     })
   )

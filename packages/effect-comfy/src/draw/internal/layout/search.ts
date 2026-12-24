@@ -140,7 +140,8 @@ export const search = (
   const plain: Shape = { height: innerHeight, pull: "Right", rows: 1, stacks: 0, labels, nudges: new Map() }
   const draw = drawingsOf(scope, links)
   const shown = labels ? [] : links
-  const twins = Array.flatMap([scope, ...groups], (each) => twinsIn(each, links))
+  // Without wires all that counts is how large the text is.
+  const twins = labels ? [] : Array.flatMap([scope, ...groups], (each) => twinsIn(each, links))
   let best: Best | undefined
 
   const consider = (drawing: Drawing, choice: Choice, gain = 0): void => {
