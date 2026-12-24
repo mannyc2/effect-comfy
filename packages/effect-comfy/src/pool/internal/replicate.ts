@@ -58,9 +58,12 @@ export const makeCopier = (
         }
         const read = yield* Effect.firstSuccessOf(
           Array.map(sources, (from) =>
-            withGuardedBackend(backends, breaker, from, (handle) => handle.procedures.GetImage(file)).pipe(
-              Effect.map((bytes) => ({ from, bytes })),
-              Effect.mapError((cause) => new UploadNotCopied({ file, from, to, step: "download", cause }))
+            Effect.mapBoth(
+              withGuardedBackend(backends, breaker, from, (handle) => handle.procedures.GetImage(file)),
+              {
+                onSuccess: (bytes) => ({ from, bytes }),
+                onFailure: (cause) => new UploadNotCopied({ file, from, to, step: "download", cause })
+              }
             )
           )
         )

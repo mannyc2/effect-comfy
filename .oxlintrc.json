@@ -58,6 +58,7 @@
     "unicorn/throw-new-error": "off",
     "effecttsgo/unstable-api-usage": "off",
     "effecttsgo/experimental-api-usage": "off",
+    "effecttsgo/map-map-error-to-map-both": "error",
     "effect/noEffectRunInTests": "error",
     "effect/noPromiseChainsInTests": "error",
     "effect/noFixedWaitInTests": "error",
