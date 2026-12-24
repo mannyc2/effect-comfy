@@ -2979,6 +2979,16 @@ const quarantine = "proxyWidgetErrorQuarantine"
 const propertiesOf = (node: Node): Readonly<Record<string, unknown>> =>
   Option.getOrElse(decodeKeyed(node["properties"]), () => ({}))
 
+// Whether the names that a subgraph's node saved count, rather than the places
+// of its values.
+const readsNames = (
+  inputs: ReadonlyArray<OpenInput>,
+  { widgets_values: placed, widgets_values_named: named }: Node,
+  restoreNamed: boolean
+): boolean =>
+  named !== undefined &&
+  (restoreNamed || placed === undefined || Array.some(inputs, (input) => Option.isSome(input.unfolds)))
+
 // The values that a subgraph's node saved, by the names of its inputs: as it
 // has them, or else those of `widgets_values`, one for each input that shows a
 // widget. An editor that unfolds an option on the node saves more, and the names
@@ -2990,8 +3000,7 @@ const valuesOf = (
   restoreNamed: boolean
 ): Readonly<Record<string, unknown>> => {
   const { widgets_values: placed, widgets_values_named: named } = node
-  const unfolds = Array.some(inputs, (input) => Option.isSome(input.unfolds))
-  if (named !== undefined && (restoreNamed || placed === undefined || unfolds)) {
+  if (named !== undefined && readsNames(inputs, node, restoreNamed)) {
     return named
   }
   const showing = Array.filter(inputs, ({ shows }) => Option.isSome(shows))
@@ -3268,13 +3277,15 @@ const adopt = (
 // Where a subgraph's node has the values for its inputs in `widgets_values`.
 type Places = ReadonlyMap<string, number>
 
-// The place of each value that `valuesOf` can read by its position.
-const placesOf = (
-  inputs: ReadonlyArray<OpenInput>,
-  { widgets_values: placed, widgets_values_named: named }: Node
-): Places => {
+// The place of each value in the list, as `valuesOf` reads it. When the names
+// count, a list as long is in their order.
+const placesOf = (inputs: ReadonlyArray<OpenInput>, node: Node, restoreNamed: boolean): Places => {
+  const { widgets_values: placed, widgets_values_named: named } = node
   const names =
-    named !== undefined && isList(placed) && placed.length === Record.size(named)
+    named !== undefined &&
+    readsNames(inputs, node, restoreNamed) &&
+    isList(placed) &&
+    placed.length === Record.size(named)
       ? Record.keys(named)
       : Array.filterMap(inputs, ({ shows, slot }) =>
           Option.isSome(shows) ? Result.succeed(slot.name) : Result.failVoid
@@ -3311,7 +3322,7 @@ const openNodes = (
       if (opening === undefined) {
         return node
       }
-      const own = placesOf(opening.inputs, saved)
+      const own = placesOf(opening.inputs, saved, reading.restoreNamed)
       const listed = listedOn(saved)
       places.set(`${node.id}`, own)
       if (!Array.isReadonlyArrayNonEmpty(listed)) {
@@ -4093,7 +4104,8 @@ const withSetAside = (node: Node, values: Readonly<Record<string, unknown>>): No
 
 // A node that holds `values`, by the names of its widgets, in each of the ways
 // that it saved any: by name, by position, or as an object. A list that ends
-// before the place of one gets what the widgets before it start with.
+// before the place of one gets what the widgets before it start with, but not that
+// of a subgraph's node, which has no value of its own there.
 const holdingValues = (
   saved: Node,
   values: Readonly<Record<string, unknown>>,
@@ -4103,7 +4115,7 @@ const holdingValues = (
   const node = places === undefined ? saved : withSetAside(saved, values)
   const { widgets_values: placed, widgets_values_named: named } = node
   const after = named === undefined ? node : { ...node, widgets_values_named: { ...named, ...values } }
-  if (placed === undefined && named !== undefined) {
+  if (placed === undefined && (named !== undefined || places !== undefined)) {
     return after
   }
   return {
@@ -4127,7 +4139,8 @@ const holdingValues = (
           Option.exists(readOn(saved, reading), (read) => Saved.$is("ByName")(read.saved))
         const indexOf = (name: string): number | undefined => {
           if (places !== undefined) {
-            return places.get(name)
+            const place = places.get(name)
+            return place !== undefined && place < list.length ? place : undefined
           }
           if (Record.has(reading.virtual, node.type)) {
             return 0
@@ -4159,7 +4172,25 @@ const holdingValues = (
   }
 }
 
-type ApiNodes = Readonly<Record<string, Pick<ApiNode, "inputs">>>
+type ApiNodes = Readonly<Record<string, ApiNode>>
+
+// The nodes that only one of two workflows in the API format has, or that are of
+// another class in the other.
+const otherNodes = (one: ApiNodes, other: ApiNodes): ReadonlyArray<Problem> =>
+  Array.filterMap(Array.dedupe([...Record.keys(one), ...Record.keys(other)]), (nodeId) => {
+    const [a, b] = Array.map([one, other], (nodes) =>
+      Option.getOrUndefined(Option.map(Record.get(nodes, nodeId), (node) => node.class_type))
+    )
+    return a === b
+      ? Result.failVoid
+      : Result.succeed(
+          Problem.cases.Unplaceable.make({
+            nodeId,
+            input: "class_type",
+            reason: "the saved workflow has another node there, or none"
+          })
+        )
+  })
 
 // The inputs that two workflows in the API format do not send alike.
 const differing = (one: ApiNodes, other: ApiNodes): ReadonlyArray<readonly [nodeId: string, input: string]> =>
@@ -4220,6 +4251,10 @@ export const withValues = Effect.fnUntraced(function* (
 ): Effect.fn.Return<EditorWorkflow, ConversionFailed> {
   const reading = yield* readingWith(specs)
   const { api, conversion, places } = yield* convert(editor, reading)
+  const others = otherNodes(workflow, api)
+  if (Array.isReadonlyArrayNonEmpty(others)) {
+    return yield* new ConversionFailed({ problems: others })
+  }
   const changed = differing(workflow, api)
   if (!Array.isReadonlyArrayNonEmpty(changed)) {
     return editor
@@ -4278,16 +4313,20 @@ export const withValues = Effect.fnUntraced(function* (
           }
         })
   }
-  const problems = Array.map(
-    differing(workflow, (yield* convert(after, reading)).api),
-    ([nodeId, input]) =>
-      refused.get(`${nodeId}.${input}`) ??
-      Problem.cases.Unplaceable.make({
-        nodeId,
-        input,
-        reason: "the saved workflow has no widget that holds the value of this input alone"
-      })
-  )
+  const { api: sent } = yield* convert(after, reading)
+  const problems = [
+    ...otherNodes(workflow, sent),
+    ...Array.map(
+      differing(workflow, sent),
+      ([nodeId, input]) =>
+        refused.get(`${nodeId}.${input}`) ??
+        Problem.cases.Unplaceable.make({
+          nodeId,
+          input,
+          reason: "the saved workflow has no widget that holds the value of this input alone"
+        })
+    )
+  ]
   return Array.isReadonlyArrayNonEmpty(problems) ? yield* new ConversionFailed({ problems }) : after
 })
 

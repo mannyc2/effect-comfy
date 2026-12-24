@@ -452,7 +452,8 @@ It also sends what the editor sends beside a prompt: the workflow itself, as
 - The workflow has the values that ran (`EditorWorkflow.withValues`): the params, the seeds that were
   drawn, the names of the uploaded files. All else is as the source has it, its notes and groups
   included, so whoever gets such a file can read those, as with a file made in the editor.
-- `extraData.extra_pnginfo` replaces it: `{}` writes nothing beside the prompt.
+- `extraData.extra_pnginfo` replaces it: `{}` writes nothing beside the prompt. `comfy run --no-embed` and
+  `comfy mcp --no-embed` send that, and a `TemplateTool` takes an `extraData` of its own.
 - A source in the API format has no such workflow. Its files hold the prompt alone, which the editor
   opens too, laying the nodes out itself.
 - A workflow that cannot hold the values is left out as well, since a file that opens with other values
@@ -1194,7 +1195,7 @@ those values in the widgets they are read from.
   positions disagree when the class has gained a widget since the save.
 - It then converts the result and compares it with `workflow`, so it fails with a `ConversionFailed`
   rather than give a file that sends something else. That is the case for one saved value that feeds
-  two inputs of which one changed, for a link, and for a text the editor cannot send.
+  two inputs of which one changed, for another node or link, and for a text the editor cannot send.
 
 `test/recorded/Gallery.test.ts` gives every template of the recorded galleries other values.
 

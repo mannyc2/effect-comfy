@@ -6,7 +6,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Effect, Predicate, Record, Schema, String } from "effect"
 import { Samples } from "../../src/testing/index.ts"
-import { EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
+import { type ApiWorkflow, EditorWorkflow, NodeSpec } from "../../src/workflow/index.ts"
 
 const specs = Effect.orDie(
   Effect.map(
@@ -92,6 +92,10 @@ const sized = (saved: Readonly<Record<string, unknown>>) =>
 // Why this workflow cannot hold these values, with the inputs they are for.
 const refusal = (file: unknown, values: Values) =>
   Effect.map(Effect.flip(changed(file, values)), ({ message }) => String.split(message, "\n"))
+
+type Nodes = Readonly<Record<string, ApiWorkflow.ApiNode>>
+
+const noNode = (id: string) => `Node ${id}'s class_type: the saved workflow has another node there, or none.`
 
 const noWidget = (input: string) =>
   `${input}: the saved workflow has no widget that holds the value of this input alone.`
@@ -271,6 +275,54 @@ describe("withValues", () => {
     })
   )
 
+  it.effect("leaves the inputs of a subgraph's node alone that it has no value for", () =>
+    Effect.gen(function* () {
+      const inputs = [
+        { name: "method", type: "COMBO" },
+        { name: "scale", type: "FLOAT" }
+      ]
+      const inner = {
+        ...scaler(4, 2),
+        inputs: [
+          { name: "upscale_method", type: "COMBO", widget: { name: "upscale_method" }, link: 1 },
+          { name: "scale_by", type: "FLOAT", widget: { name: "scale_by" }, link: 2 }
+        ]
+      }
+      const links = Array.map(inputs, ({ type }, slot) => ({
+        id: slot + 1,
+        origin_id: -10,
+        origin_slot: slot,
+        target_id: 4,
+        target_slot: slot,
+        type
+      }))
+      const proxyWidgetErrorQuarantine = [{ originalEntry: ["-1", "scale"], hostValue: 3, reason: "missingSourceNode" }]
+      const file = {
+        nodes: [{ id: 1, type: "scale", properties: { proxyWidgetErrorQuarantine } }],
+        definitions: { subgraphs: [{ id: "scale", name: "Scale", inputs, nodes: [inner], links }] }
+      }
+      const { after } = yield* changed(file, { "1:4": { scale_by: 4 } })
+      const [node] = after.nodes
+      assert.isFalse(Predicate.hasProperty(node, "widgets_values"))
+      assert.deepStrictEqual(node?.["properties"], {
+        proxyWidgetErrorQuarantine: [{ ...proxyWidgetErrorQuarantine[0], hostValue: 4 }]
+      })
+      assert.deepStrictEqual(insideOf(after), { 4: ["area", 2, false] })
+    })
+  )
+
+  it.effect("writes by position for an editor that reads so, whatever the input was called", () =>
+    Effect.gen(function* () {
+      const node = { id: 1, widgets_values: [3], widgets_values_named: { factor: 3 } }
+      const { after } = yield* Effect.provideService(
+        changed(withSubgraph([4], [node]), { "1:4": { scale_by: 1.5 } }),
+        EditorWorkflow.NamedValuesRestore,
+        false
+      )
+      assert.deepStrictEqual(valuesIn(after), { 1: [1.5] })
+    })
+  )
+
   it.effect("keeps two nodes of one subgraph apart", () =>
     Effect.gen(function* () {
       const file = withSubgraph(
@@ -311,6 +363,18 @@ describe("withValues", () => {
         noWidget("Node 3's model"),
         noWidget("Node 3's nope")
       ])
+      // Another class, a node more and a node less.
+      const other = Effect.fnUntraced(function* (change: (api: Nodes) => Nodes) {
+        const classes = yield* specs
+        const editor = yield* EditorWorkflow.decode(Samples.txt2imgEditor)
+        const api = yield* EditorWorkflow.toApi(editor, classes)
+        const error = yield* Effect.flip(EditorWorkflow.withValues(editor, change(api), classes))
+        return error.message
+      })
+      const extra = { class_type: "Extra", inputs: {} }
+      assert.strictEqual(yield* other((api) => ({ ...api, 9: extra })), noNode("9"))
+      assert.strictEqual(yield* other((api) => ({ ...api, 99: extra })), noNode("99"))
+      assert.strictEqual(yield* other((api) => Record.remove(api, "9")), noNode("9"))
       // A text that the editor cannot send.
       const dreamer = { nodes: [{ id: 1, type: "Dreamer", widgets_values: ["a cat", []] }] }
       const [reason] = yield* refusal(dreamer, { 1: { prompt: "ends in \\" } })

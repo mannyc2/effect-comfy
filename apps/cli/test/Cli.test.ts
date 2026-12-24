@@ -199,6 +199,10 @@ const parseTemplateInvalid = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(Template.TemplateInvalid))
 )
 
+const PostedExtra = Schema.Struct({
+  extra_data: Schema.Struct({ extra_pnginfo: Schema.Record(Schema.String, Schema.Unknown) })
+})
+
 const decodeTemplateTool = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -1185,6 +1189,20 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
       assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/prompt"), [])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("run keeps the workflow in the files, unless told not to", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeFiles({ "txt2img.json": yield* toJson(Samples.txt2imgEditor) })
+      const sent = Effect.fnUntraced(function* (...flags: ReadonlyArray<string>) {
+        yield* comfy(["run", file("txt2img.json"), ...flags])
+        const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+        const posted = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedExtra)(Option.getOrUndefined(last)))
+        return posted.extra_data.extra_pnginfo
+      })
+      assert.deepStrictEqual(yield* sent(), { workflow: Samples.txt2imgEditor })
+      assert.deepStrictEqual(yield* sent("--no-embed"), {})
     }).pipe(Effect.scoped)
   )
 

@@ -11,7 +11,7 @@ import { ComfyClient, ComfyRpcs } from "effect-comfy"
 import { RpcMcp, TemplateTools } from "effect-comfy/mcp"
 import type { PngMetadata } from "effect-comfy/workflow"
 import type { Subcommand } from "../internal/subcommand.ts"
-import { readTemplate, workflowArgument } from "../internal/workflows.ts"
+import { embedFlag, readTemplate, withoutWorkflow, workflowArgument } from "../internal/workflows.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
@@ -67,16 +67,22 @@ export const mcp = <E, R, EH = never, RH = never>(options: {
         Flag.withDescription("Expose only read-only tools (cannot be combined with workflow templates)"),
         Flag.withDefault(false)
       ),
+      embed: embedFlag,
       templates: workflowArgument(
         "template",
         "Also serve this workflow (as run takes it) as a tool named after its file, taking its inputs; repeat for more"
       ).pipe(Argument.atLeast(0))
     },
-    Effect.fnUntraced(function* ({ readonly, templates }) {
+    Effect.fnUntraced(function* ({ embed, readonly, templates }) {
       if (readonly && Array.isReadonlyArrayNonEmpty(templates)) {
         return yield* new ReadonlyTemplates()
       }
-      const read = yield* Effect.forEach(templates, (file) => readTemplate(file, Option.none()))
+      const read = yield* Effect.forEach(templates, (file) =>
+        Effect.map(readTemplate(file, Option.none()), (template) => ({
+          ...template,
+          extraData: embed ? undefined : withoutWorkflow
+        }))
+      )
       const expose = readonly ? readonlyTools(options.tools) : options.tools
       const rpcTools = RpcMcp.layer(ComfyRpcs.ComfyRpcs, {
         client: Effect.service(ComfyClient.ComfyClient),
