@@ -11,6 +11,9 @@ export default defineProject({
   test: {
     name: "effect-comfy:docs",
     include: [],
-    includeSource: ["src/**/*.ts"]
+    includeSource: ["src/**/*.ts"],
+    // The first example of a file loads the whole library within its own time, which can take more than the 5 seconds
+    // a test gets by default when the machine is busy.
+    testTimeout: 30_000
   }
 })
