@@ -3,7 +3,7 @@
  * that walk every procedure at runtime. The typed API stays on the public
  * side; adapters re-check everything they read with `Schema`.
  */
-import { Array, Context, Data, Effect, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
+import { Array, Context, Data, Effect, Option, Predicate, Record, Result, Schema, SchemaAST, Stream } from "effect"
 import { Headers } from "effect/http"
 import { OpenRpc, Rpc, RpcClient, type RpcGroup, RpcSchema } from "effect/rpc"
 
@@ -47,9 +47,13 @@ export interface Field {
 export type Input = Data.TaggedEnum<{
   /** No payload. */
   None: {}
-  /** An object: its named fields, and whether it takes other keys too, as a record does. */
+  /**
+   * An object: its named fields, and whether it takes other keys too, as a
+   * record does. A union of objects is one with the fields of them all, of
+   * which only the payload's own schema says which go together.
+   */
   Object: { readonly fields: ReadonlyArray<Field>; readonly otherKeys: boolean }
-  /** A value that is not an object: a string, an array, a union. */
+  /** A value that is not an object: a string, an array, a union with either. */
   Value: {}
 }>
 
@@ -105,10 +109,54 @@ export type Call<E> = (
   options?: CallOptions
 ) => Effect.Effect<unknown, E> | Stream.Stream<unknown, E>
 
-// The encoded form of a schema, through any `Schema.suspend` at its root.
-const encodedOf = (ast: SchemaAST.AST): SchemaAST.AST => {
+/** The encoded form of a schema, through any `Schema.suspend` at its root. */
+export const encodedOf = (ast: SchemaAST.AST): SchemaAST.AST => {
   const encoded = SchemaAST.toEncoded(ast)
   return SchemaAST.isSuspend(encoded) ? encodedOf(encoded.thunk()) : encoded
+}
+
+const fieldsOf = (object: SchemaAST.Objects): ReadonlyArray<Field> =>
+  Array.filterMap(object.propertySignatures, ({ name, type }) =>
+    Predicate.isString(name)
+      ? Result.succeed({ name, schema: codec(type), optional: SchemaAST.isOptional(type) })
+      : Result.failVoid
+  )
+
+const takesOtherKeys = (object: SchemaAST.Objects): boolean => Array.isReadonlyArrayNonEmpty(object.indexSignatures)
+
+// The objects a union is of, when each has only named fields.
+const membersOf = (union: SchemaAST.Union): Option.Option<ReadonlyArray<SchemaAST.Objects>> =>
+  Option.map(
+    Option.all(
+      Array.map(union.types, (type) => {
+        const member = encodedOf(type)
+        return SchemaAST.isUnion(member)
+          ? membersOf(member)
+          : SchemaAST.isObjects(member) && !takesOtherKeys(member)
+            ? Option.some([member])
+            : Option.none()
+      })
+    ),
+    (members) => Array.flatten(members)
+  )
+
+const takesNoValue = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isNever(ast) ||
+  SchemaAST.isUndefined(ast) ||
+  (SchemaAST.isUnion(ast) && Array.every(ast.types, (member) => takesNoValue(member)))
+
+// The fields of every member under one name each. A field that takes no value
+// only says that its member goes without a field of another.
+const mergedFields = (members: ReadonlyArray<SchemaAST.Objects>): ReadonlyArray<Field> => {
+  const fields = Array.filter(
+    Array.flatMap(members, (member) => fieldsOf(member)),
+    ({ schema }) => !takesNoValue(schema.ast)
+  )
+  return Array.map(Record.toEntries(Array.groupBy(fields, ({ name }) => name)), ([name, same]) => ({
+    name,
+    schema: same.length === 1 ? same[0].schema : Schema.Union(Array.map(same, ({ schema }) => schema)),
+    optional: same.length < members.length || Array.some(same, ({ optional }) => optional)
+  }))
 }
 
 const inputOf = (payload: SchemaAST.AST): Input => {
@@ -116,16 +164,12 @@ const inputOf = (payload: SchemaAST.AST): Input => {
   if (SchemaAST.isVoid(encoded) || SchemaAST.isUndefined(encoded)) {
     return Input.None()
   }
-  if (!SchemaAST.isObjects(encoded)) {
-    return Input.Value()
+  if (SchemaAST.isObjects(encoded)) {
+    return Input.Object({ fields: fieldsOf(encoded), otherKeys: takesOtherKeys(encoded) })
   }
-  return Input.Object({
-    fields: Array.filterMap(encoded.propertySignatures, ({ name, type }) =>
-      Predicate.isString(name)
-        ? Result.succeed({ name, schema: codec(type), optional: SchemaAST.isOptional(type) })
-        : Result.failVoid
-    ),
-    otherKeys: Array.isReadonlyArrayNonEmpty(encoded.indexSignatures)
+  return Option.match(SchemaAST.isUnion(encoded) ? membersOf(encoded) : Option.none(), {
+    onNone: () => Input.Value(),
+    onSome: (members) => Input.Object({ fields: mergedFields(members), otherKeys: false })
   })
 }
 

@@ -10,7 +10,7 @@
 import { Array, Option, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Head, UiSchema } from "effect/ui"
-import { ComfySchema } from "effect-comfy"
+import { ComfySchema, type QueueState } from "effect-comfy"
 import { CancelQueued, ClearQueue, InterruptPrompt } from "./commands.ts"
 import { formatRequestError } from "./format.ts"
 import { LiveQueue, SystemStats } from "./queries.ts"
@@ -143,6 +143,17 @@ const cancelPatch = (promptId: ComfySchema.PromptId) => ({
 const cancelCommand = (promptId: ComfySchema.PromptId) =>
   CancelQueued.make({ promptIds: [promptId] }).pipe(Command.match(mapCommand(`Cancelled ${promptId}`)))
 
+// The prompt the queue shows as running, so that one started since is left
+// alone. With several, or none known, nothing says which one is meant.
+const interruptTarget = (queue: AsyncResult.AsyncResult<QueueState.QueueState, unknown>) =>
+  Option.match(
+    AsyncResult.isSuccess(queue) && queue.value.running.length === 1 ? Array.head(queue.value.running) : Option.none(),
+    {
+      onNone: () => ({ any: true }) as const,
+      onSome: ({ promptId }) => ({ promptId })
+    }
+  )
+
 /**
  * Host-agnostic component logic for the ComfyUI monitor.
  *
@@ -169,7 +180,9 @@ export const ConsoleMonitorLogic = ConsoleMonitorDef.logic({
       $.model.busyAction !== null
         ? $.model
         : $.evolve({ busyAction: "interrupt", notice: null, error: null }).run(
-            InterruptPrompt.make({}).pipe(Command.match(mapCommand("Interrupted running prompt")))
+            InterruptPrompt.make({ target: interruptTarget($.queries.queue) }).pipe(
+              Command.match(mapCommand("Interrupted running prompt"))
+            )
           ),
     RequestedCancelPrompt: ($, { promptId }) =>
       $.model.busyAction !== null ? $.model : $.evolve(cancelPatch(promptId)).run(cancelCommand(promptId)),

@@ -323,21 +323,38 @@ export const ClearQueue = Rpc.make("ClearQueue", { error: ComfyRequestError })
   .annotate(OpenRpc.Description, "Remove every pending prompt from the queue.")
   .annotate(Tool.Destructive, true)
 
+// Each form of `Interrupt` refuses the other's field, so that giving both does
+// not type-check. Given as `undefined` it is as good as left out.
+const otherTarget = Schema.optional(Schema.Never).annotate({ message: "Give either promptId or any, not both" })
+
 /**
- * `POST /interrupt`.
+ * `POST /interrupt`: stops the prompt `promptId` if it is the one running, or,
+ * with `{ any: true }`, whatever runs, which may be someone else's prompt.
  *
  * @since 0.0.0
  * @category rpcs
  */
 export const Interrupt = Rpc.make("Interrupt", {
-  payload: {
-    promptId: Schema.optional(PromptId).annotate({
-      description: "Interrupt only if this prompt is the one running. Leave it out to interrupt whatever runs."
+  payload: Schema.Union([
+    Schema.Struct({
+      promptId: PromptId.annotate({ description: "Interrupt only if this prompt is the one running" }).pipe(
+        Schema.annotateKey({ messageMissingKey: "Give promptId, or any to interrupt whatever runs" })
+      ),
+      any: otherTarget
+    }),
+    Schema.Struct({
+      any: Schema.Literal(true).annotate({
+        description: "Interrupt whatever runs, which may be someone else's prompt"
+      }),
+      promptId: otherTarget
     })
-  },
+  ]),
   error: ComfyRequestError
 })
-  .annotate(OpenRpc.Description, "Interrupt the running prompt.")
+  .annotate(
+    OpenRpc.Description,
+    "Interrupt the running prompt. Give either promptId, to stop only that prompt, or any, to stop whatever runs."
+  )
   .annotate(Tool.Destructive, true)
 
 /**

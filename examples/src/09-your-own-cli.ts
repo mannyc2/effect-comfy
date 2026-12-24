@@ -6,6 +6,7 @@
  *   bun run example examples/src/09-your-own-cli.ts get-queue
  *   bun run example examples/src/09-your-own-cli.ts list-models --folder checkpoints
  *   bun run example examples/src/09-your-own-cli.ts clear-queue --yes
+ *   bun run example examples/src/09-your-own-cli.ts interrupt --any --yes
  *   bun run example examples/src/09-your-own-cli.ts paint "a fox at night" --set KSampler.steps=30
  *
  * The derived commands take one flag per field of the procedure's payload,

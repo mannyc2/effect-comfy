@@ -123,7 +123,7 @@ ComfyUI's API (also served under `/api/...`):
 | `POST /prompt`                                   | `QueuePrompt({ workflow, front?, promptId? })`                                 | 400 → `PromptValidationError`; outputs it leaves out → `Queued.nodeErrors`  |
 | `GET /prompt`                                    | `GetQueueRemaining`                                                            |                                                                             |
 | `GET /queue`, `POST /queue {delete \| clear}`    | `GetQueue`, `CancelQueued({ promptIds })`, `ClearQueue`                        |                                                                             |
-| `POST /interrupt`                                | `Interrupt({ promptId? })`                                                     | `Tool.Destructive`                                                          |
+| `POST /interrupt`                                | `Interrupt({ promptId })`, or `Interrupt({ any: true })` for whatever runs     | `Tool.Destructive`                                                          |
 | `POST /free`                                     | `FreeMemory({ unloadModels?, freeMemory? })`                                   |                                                                             |
 | `GET /history`, `/history/{id}`, `POST /history` | `GetHistory({ promptId?, maxItems? })`, `DeleteHistory`, `ClearHistory`        |                                                                             |
 | `GET /view?filename&subfolder&type`              | `GetImage(ImageRef)` → `Uint8Array`                                            | JSON carries it as base64; `RpcSerialization.layerSchemaBinary` avoids that |
@@ -763,8 +763,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `comfy get-system-stats` and `comfy queue-prompt --workflow '{...}' --front`, one
   subcommand per procedure in `expose`. Every command with a payload takes `--json '{...}'`, and
   flags override its fields; the flags are the fields of the payload's encoded form, so a
-  `Schema.Class` payload has them too, and a payload that is not an object is given as `--json`
-  alone. A reserved flag (`json`, `yes`, the Effect CLI's built-in flags with their aliases `-h`
+  `Schema.Class` payload has them too and a union of objects has those of them all
+  (`comfy interrupt --prompt-id ID` or `comfy interrupt --any`), and a payload that is not an object
+  is given as `--json` alone. A reserved flag (`json`, `yes`, the Effect CLI's built-in flags with their aliases `-h`
   and `-v`, and the `--no-` form of a boolean one), two fields with one flag, two procedures with one command name, or an `expose`
   entry the group lacks make every command die with a `DefinitionError`. `ProcedureFailed` sets
   `Runtime.errorReported` to `false`. `client` is an effect, as `RpcMcp.layer`'s is: a command
@@ -781,7 +782,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `[A-Za-z0-9_-]` replaced by `_` (Alchemy's `<api>_<name>_<op>` prefix isn't needed while there is
   one group). A name over 64 characters, two tools with one name, an `expose` entry the group
   lacks, or a payload that is not an object (MCP takes a tool's arguments as one) fail the layer
-  with a `DefinitionError`. A success that isn't an object comes back as `{ value }` (a procedure
+  with a `DefinitionError`. A payload that is a union of objects is taken as one object with the fields
+  of them all, since a tool's input schema must be an object and some model providers refuse `anyOf`
+  at its root; the payload's own schema then refuses fields that do not go together. A success that isn't an object comes back as `{ value }` (a procedure
   without one returns no content), a unary `Uint8Array` procedure such as `GetImage` maps image
   bytes directly to an MCP `ImageContent` block, and a
   declared error comes back as an `isError` result carrying the encoded error

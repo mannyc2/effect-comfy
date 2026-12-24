@@ -8,10 +8,12 @@
  *   `get-system-stats`), and their help text is the `OpenRpc.Description`
  *   annotation.
  * - The flags are the fields of the payload as a caller writes it, so a
- *   `Schema.Class` payload has them as a `Schema.Struct` does. A field that
+ *   `Schema.Class` payload has them as a `Schema.Struct` does, and a union of
+ *   objects has the fields of them all. A field that
  *   JSON writes as a string, number, boolean or literal, or as one of them or
  *   null, takes its value as plain text (`--max-items 10`); that includes a
- *   date, a URL and a bigint. A boolean field is a flag of its own: `--front`,
+ *   date, a URL and a bigint. A boolean field, or one that is only `true`, is a
+ *   flag of its own: `--front`,
  *   `--no-front` or `--front false`. Any other field takes JSON
  *   (`--workflow '{"3": {...}}'`). `--json` takes the whole payload as one
  *   object, and flags given as well override its fields; a payload that is
@@ -52,6 +54,7 @@ import {
   Context,
   Effect,
   Option,
+  Predicate,
   Record,
   Result,
   Runtime,
@@ -177,13 +180,16 @@ const isPlainValue = (ast: SchemaAST.AST): boolean =>
 // string too, rather than by its type.
 const takesText = (field: Codec): boolean => isPlainValue(SchemaAST.toEncoded(Schema.toCodecJson(field).ast))
 
-// A boolean, or a boolean that may be left out; not one that may be null,
-// which a flag of its own could not set.
+const isBooleanAst = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isBoolean(ast) || (SchemaAST.isLiteral(ast) && Predicate.isBoolean(ast.literal))
+
+// A boolean (or only `true`), or one that may be left out; not one that may be
+// null, which a flag of its own could not set.
 const isBooleanField = (field: Codec): boolean =>
-  SchemaAST.isBoolean(field.ast) ||
+  isBooleanAst(field.ast) ||
   (SchemaAST.isUnion(field.ast) &&
-    Array.some(field.ast.types, (member) => SchemaAST.isBoolean(member)) &&
-    Array.every(field.ast.types, (member) => SchemaAST.isBoolean(member) || SchemaAST.isUndefined(member)))
+    Array.some(field.ast.types, (member) => isBooleanAst(member)) &&
+    Array.every(field.ast.types, (member) => isBooleanAst(member) || SchemaAST.isUndefined(member)))
 
 /**
  * Flags every command has, or that the Effect CLI reads before any command,
