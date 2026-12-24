@@ -13,12 +13,18 @@ import {
   Record,
   Schema,
   Stream,
-  String
+  String,
+  Struct
 } from "effect"
 import { Command, Flag } from "effect/cli"
+import { Headers } from "effect/http"
+import { RpcClient } from "effect/rpc"
 import { ComfyClient, ComfySchema } from "effect-comfy"
 import type { RpcCli } from "effect-comfy/cli"
+import { PoolRouting } from "effect-comfy/pool"
+import { type RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
 import { type PngMetadata, Template } from "effect-comfy/workflow"
+import { comfyEndpoint, comfyRecord, hostUrl } from "../internal/config.ts"
 import { saveFiles, type UnsafeOutputPath } from "../internal/outputs.ts"
 import { isDeclared, printDeclared } from "../internal/printError.ts"
 import type { Subcommand } from "../internal/subcommand.ts"
@@ -27,6 +33,10 @@ import { readTemplate, workflowArgument } from "../internal/workflows.ts"
 const RunEventJson = Schema.fromJsonString(Schema.toCodecJson(ComfySchema.RunEvent))
 const DescriptionJson = Schema.fromJsonString(Schema.toCodecJson(Template.Description), { space: 2 })
 
+// The workflow is asked for only for the record.
+const asPrinted = (event: ComfySchema.RunEvent): ComfySchema.RunEvent =>
+  ComfySchema.RunEvent.guards.Queued(event) ? Struct.omit(event, ["workflow"]) : event
+
 // `key=value`, split at the first `=`, so the value can hold one too, or be
 // empty, as a negative prompt can: `Flag.KeyValuePair` refuses an empty value.
 const keyValue = (text: string): Option.Option<readonly [key: string, value: string]> =>
@@ -34,8 +44,28 @@ const keyValue = (text: string): Option.Option<readonly [key: string, value: str
     at === 0 ? Option.none() : Option.some([String.slice(text, 0, at), String.slice(text, at + 1)] as const)
   )
 
+// Where the workflow came from, for the run's record.
+const sourceOf = (file: string, source: ComfySchema.TemplateSource): RunRecord.Source =>
+  ComfySchema.TemplateSource.match(source, {
+    Inline: () => ({ kind: "file", name: file }) as const,
+    Saved: ({ path }) => ({ kind: "saved", name: path }) as const,
+    Gallery: ({ module, name }) =>
+      ({ kind: "gallery", name: module === undefined ? name : `${module}/${name}` }) as const
+  })
+
+// Where the calls go: the host, and its backend that they are pinned to, or
+// ComfyUI.
+const destination = Effect.gen(function* () {
+  const host = yield* hostUrl
+  const headers = yield* RpcClient.CurrentHeaders
+  return Option.isSome(host)
+    ? { url: host.value.href, backend: Option.getOrUndefined(Headers.get(headers, PoolRouting.backendHeader)) }
+    : { url: (yield* comfyEndpoint).baseUrl.href }
+})
+
 /**
- * The command. A declared error is printed as JSON; the rest are what reading
+ * The command. It keeps a record of the run in `RunRecords`, when there is
+ * one. A declared error is printed as JSON; the rest are what reading
  * the workflow and saving its files can fail with.
  */
 export const run: Subcommand<
@@ -92,6 +122,12 @@ export const run: Subcommand<
         "When the prompt succeeds, save the files it saved in ComfyUI's output folder (images, video, audio) in this directory, in the same subfolders; previews are not saved"
       ),
       Flag.optional
+    ),
+    record: Flag.Boolean("record").pipe(
+      Flag.withDescription(
+        "Keep a record of the run on this computer: its settings, model names and times, with the prompt's text hidden. --no-record keeps none, and COMFY_RECORD=false turns it off for good"
+      ),
+      Flag.withFallbackConfig(comfyRecord)
     )
   },
   Effect.fnUntraced(function* (input) {
@@ -131,6 +167,7 @@ export const run: Subcommand<
         settings === undefined
     )
     const asTemplate = Option.isNone(plain)
+    const records = Option.filter(yield* Effect.serviceOption(RunRecords.RunRecords), () => input.record)
     const runTemplate = Stream.unwrap(
       Effect.gen(function* () {
         // Typed values are read by their input's type, which the server knows.
@@ -152,7 +189,8 @@ export const run: Subcommand<
           uploads: Record.fromEntries(uploads),
           randomizeSeeds: input.randomizeSeeds,
           outputs: Array.isReadonlyArrayNonEmpty(input.only) ? input.only : undefined,
-          front: input.front
+          front: input.front,
+          withWorkflow: Option.isSome(records)
         })
       })
     )
@@ -160,10 +198,24 @@ export const run: Subcommand<
       onNone: () => runTemplate,
       onSome: (workflow) => comfy("Run", { workflow, front: input.front })
     })
-    return yield* events.pipe(
+    const target = yield* Effect.orElseSucceed(destination, () => ({}))
+    const recorded = Option.match(records, {
+      onNone: () => events,
+      onSome: (service) =>
+        events.pipe(
+          RunRecorder.record({
+            workflow: Option.getOrUndefined(plain),
+            source: sourceOf(path.resolve(input.workflow), source),
+            comfy,
+            ...target
+          }),
+          Stream.provideService(RunRecords.RunRecords, service)
+        )
+    })
+    return yield* recorded.pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
-          yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(event))
+          yield* Console.log(yield* Schema.encodeEffect(RunEventJson)(asPrinted(event)))
           if (Option.isSome(out) && ComfySchema.RunEvent.guards.Succeeded(event)) {
             yield* saveFiles(out.value, event.outputs)
           }

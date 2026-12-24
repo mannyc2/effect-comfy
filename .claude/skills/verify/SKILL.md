@@ -19,18 +19,21 @@ what it prints, and its exit code. It needs no ComfyUI, GPU or screen. In a fres
    `out/` in the repo.
 
    ```sh
-   COMFYUI_URL=<url> bun run comfy run gallery:default --out "$(mktemp -d)"   # queue, follow, save an image
+   COMFY_RECORD=false COMFYUI_URL=<url> bun run comfy run gallery:default --out "$(mktemp -d)"   # queue, follow, save an image
    COMFYUI_URL=<url> bun run comfy run gallery:default --params               # read a workflow's inputs
    bun run comfy <command> --help                                             # any other command
    (repo=$PWD; cd "$(mktemp -d)" && COMFYUI_URL=<url> bun --conditions=@effect-comfy/source "$repo/examples/src/01-generate-an-image.ts")
    ```
+
+   `comfy run` keeps a record of each run in the user's own folder. Add `COMFY_RECORD_DIR="$(mktemp -d)"` to
+   look at one, or `COMFY_RECORD=false`, so that runs of the fake don't mix with theirs.
 
    For the pool or the host, start two fakes, serve both in the background, and send commands to the
    host:
 
    ```sh
    COMFY_HOST_TOKEN=verify-on-loopback-only bun run comfy serve --port <port> --backend a=<url 1> --backend b=<url 2>
-   COMFY_HOST_TOKEN=verify-on-loopback-only COMFY_HOST_URL=ws://127.0.0.1:<port>/rpc bun run comfy run gallery:default --out "$(mktemp -d)"
+   COMFY_HOST_TOKEN=verify-on-loopback-only COMFY_HOST_URL=ws://127.0.0.1:<port>/rpc COMFY_RECORD=false bun run comfy run gallery:default --out "$(mktemp -d)"
    COMFY_HOST_TOKEN=verify-on-loopback-only COMFY_HOST_URL=ws://127.0.0.1:<port>/rpc bun run comfy backends list-backends
    ```
 

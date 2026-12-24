@@ -10,7 +10,9 @@
  *   template gallery (`gallery:<name>`, `gallery:<custom node>/<name>`).
  *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
  *   template, checking every value against the server first; `--params`
- *   lists what can be set.
+ *   lists what can be set. It keeps a record of the run (`effect-comfy/records`)
+ *   on the user's own computer, unless `--no-record` or `COMFY_RECORD=false`
+ *   says not to.
  * - `comfy upload-asset <file> --tag input`, `create-asset-from-hash`,
  *   `add-asset-tags` and `remove-asset-tags`: the asset procedures that take
  *   tags, and `get-asset-content <id> --out <file>`, for a ComfyUI started
@@ -69,6 +71,10 @@
  * - `COMFYUI_USER`: the user whose saved workflows to use, on a ComfyUI
  *   started with `--multi-user`.
  *
+ * `comfy run` keeps its records in `COMFY_RECORD_DIR`, or else in
+ * `effect-comfy/runs` in `XDG_STATE_HOME` (`~/.local/state` when unset).
+ * `COMFY_RECORD=false` turns them off.
+ *
  * A command reads them, and connects, only when it calls ComfyUI or serves
  * it: `--help`, `--version`, and `codegen`, `models`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
@@ -85,8 +91,10 @@ import {
   type Config,
   Context,
   Effect,
+  type FileSystem,
   Layer,
   Option,
+  type Path,
   type PlatformError,
   type Redacted,
   Schema,
@@ -102,6 +110,7 @@ import { ComfyClient, ComfyConnection, type ComfyError, ComfyRpcs } from "effect
 import { RpcCli } from "effect-comfy/cli"
 import { ClusterClient } from "effect-comfy/host"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
+import type { RunRecords } from "effect-comfy/records"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
 import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
@@ -446,6 +455,11 @@ export interface Options<E, EC, RC, EN, RN> {
   readonly logClient: Layer.Layer<ComfyClient.ComfyClient, EC, RC>
   /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
+  /**
+   * Where `run` keeps its records, which for the binary is
+   * `RunRecords.layer`. Left out, it keeps none.
+   */
+  readonly records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path> | undefined
 }
 
 /**
@@ -480,7 +494,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
     Command.withDescription("ComfyUI from the terminal, as MCP tools, or behind an RPC host"),
     Command.withSubcommands([
       ...derived,
-      withRoutingFlags(Command.provide(runCommand, options.client)),
+      withRoutingFlags(Command.provide(runCommand, Layer.merge(options.client, options.records ?? Layer.empty))),
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
       withRoutingFlags(Command.provide(uploadMask, options.client)),

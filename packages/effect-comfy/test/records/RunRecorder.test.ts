@@ -398,10 +398,11 @@ layer(Layer.merge(Folder, Fake), { buildPerTest: true })("a run of a ComfyUI tha
           Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, { ...connection, http }))
         )
       )
-      const before = yield* Clock.currentTimeMillis
-      const record = yield* asTimePasses(recordOf(Stream.make(queued, succeeded), { comfy: silent }))
-      // `recordOf` itself takes one second.
-      assert.isAtMost((yield* Clock.currentTimeMillis) - before, 2_000)
+      const following = yield* Effect.forkChild(recordOf(Stream.make(queued, succeeded), { comfy: silent }))
+      // How it ended is written before the wait for ComfyUI's answer, which is a quarter of a second.
+      yield* recordWhen(({ outcome }) => outcome !== undefined)
+      yield* TestClock.adjust("250 millis")
+      const record = yield* Fiber.join(following)
       assert.strictEqual(endOf(record), "succeeded")
       assert.deepStrictEqual(record.server, {})
     }).pipe(Effect.scoped)

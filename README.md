@@ -66,6 +66,17 @@ list saved with `comfy get-object-info > object_info.json`, they call no server,
 build step with no ComfyUI. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
 
+### Run records
+
+`comfy run` keeps a small record of each run on your computer, one JSON file each in
+`~/.local/state/effect-comfy/runs`: the settings and models it ran with and on which ComfyUI, how long it
+waited, how long each node took, what came from the cache, and how it ended. A run that hangs or is killed
+leaves one too, up to where it got. Prompts are hidden, and so is every other text that may not be a
+setting. The newest 500 are kept.
+
+`comfy run --no-record` leaves none, and `COMFY_RECORD=false` turns them off for good. `COMFY_RECORD_DIR`
+names another folder. [docs/run-records.md](./docs/run-records.md) says what is shown and what is hidden.
+
 ### Drawing a workflow
 
 `comfy draw` makes a picture of a workflow to share, the way ComfyUI's editor shows it, without a
