@@ -147,9 +147,10 @@ export const blueprint: Backdrop = {
 
 /**
  * The image that the workflow made, large and blurred, so that every drawing has
- * the colors of its own result. That is the first picture on a node that no
- * other follows, or else on any (`WorkflowView.withPictures`); a drawing without
- * one stands on `otherwise`, a `gradient` unless given.
+ * the colors of its own result. That is a picture that the drawing shows
+ * (`WorkflowView.withPictures`), of the last node that made one before one that
+ * was loaded. A drawing without one stands on `otherwise`, a `gradient` unless
+ * given, which is also behind an image that is see-through itself.
  *
  * **Example** (A window on the colors of the image)
  *
@@ -175,19 +176,20 @@ export const blueprint: Backdrop = {
  * @category backdrops
  */
 export const picture = (otherwise: Backdrop = gradient()): Backdrop => ({
-  painting: (pen, scenery) =>
-    Option.match(scenery.result, {
-      onNone: () => otherwise.painting(pen, scenery),
-      onSome: (shown) => {
-        const { height, width } = scenery
-        const radius = Math.sqrt(width * height) / 18
-        const spare = 3 * radius
-        // Larger than the picture, since a blur fades at the edges of what it has.
-        const scale = Math.max((width + 2 * spare) / shown.width, (height + 2 * spare) / shown.height)
-        const [wide, high] = [shown.width * scale, shown.height * scale]
-        pen.group({ effect: pen.effect({ _tag: "Blur", radius }, softening) }, () =>
-          pen.picture({ x: (width - wide) / 2, y: (height - high) / 2, width: wide, height: high }, shown)
-        )
-      }
-    })
+  painting: (pen, scenery) => {
+    otherwise.painting(pen, scenery)
+    if (Option.isNone(scenery.result)) {
+      return
+    }
+    const { height, width } = scenery
+    const shown = scenery.result.value
+    const radius = Math.sqrt(width * height) / 18
+    const spare = 3 * radius
+    // Larger than the picture, since a blur fades at the edges of what it has.
+    const scale = Math.max((width + 2 * spare) / shown.width, (height + 2 * spare) / shown.height)
+    const [wide, high] = [shown.width * scale, shown.height * scale]
+    pen.group({ effect: pen.effect({ _tag: "Blur", radius }, softening) }, () =>
+      pen.picture({ x: (width - wide) / 2, y: (height - high) / 2, width: wide, height: high }, shown)
+    )
+  }
 })

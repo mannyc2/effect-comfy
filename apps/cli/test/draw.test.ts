@@ -148,11 +148,12 @@ const refusal = <E, R>(command: Effect.Effect<void, E, R>) =>
 // A chunk of compressed text that is not compressed text.
 const corrupt = (keyword: string) => Samples.pngChunk("zTXt", new TextEncoder().encode(`${keyword}\0\0no zlib`))
 
-// The pictures on the nodes. The one behind the window is the first thing drawn.
+// The pictures on the nodes. The one behind the window is the second thing drawn,
+// on a gradient that shows where it is see-through.
 const pictures = (svg: string) =>
-  Array.fromIterable(String.matchAll(svg, /<image [^>]*href="data:image\/png[^>]*data-mark="m(?!0")/g)).length
+  Array.fromIterable(String.matchAll(svg, /<image [^>]*href="data:image\/png[^>]*data-mark="m(?!1")/g)).length
 
-const hasPictureBehind = (svg: string) => /<image [^>]*data-mark="m0"/.test(svg)
+const hasPictureBehind = (svg: string) => /<image [^>]*data-mark="m1"/.test(svg)
 
 // The workflow an SVG holds.
 const heldBy = Effect.fnUntraced(function* (svg: string) {
@@ -503,23 +504,26 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
     })
   )
 
-  it.effect("lays the workflow out anew, or as asked, and keeps the author's in the image", () =>
+  it.effect("lays the workflow out anew, or as asked", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
-      const drawn = Effect.fnUntraced(function* (name: string, args: ReadonlyArray<string>) {
-        yield* draw([file("sampler.json"), "--out", file(name), ...args])
-        return yield* readText(file(name))
+      const drawn = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+        yield* draw([file("sampler.json"), "--out", file("a.svg"), ...args])
+        return yield* readText(file("a.svg"))
       })
-      const tidy = yield* drawn("a.svg", [])
-      assert.strictEqual(yield* drawn("b.svg", ["--layout", "tidy"]), tidy)
-      const others = yield* Effect.forEach(["steps", "rows", "cards", "saved"], (layout) =>
-        drawn(`${layout}.svg`, ["--layout", layout])
+      const unasked = yield* drawn([])
+      const [tidy, saved, ...others] = yield* Effect.forEach(["tidy", "saved", "steps", "rows", "cards"], (layout) =>
+        drawn(["--layout", layout])
       )
-      assert.strictEqual(Array.dedupe([tidy, ...others]).length, 5)
-      assert.strictEqual(
-        yield* withConfig({ COMFY_DRAW_LAYOUT: "saved" })(drawn("c.svg", [])),
-        yield* drawn("d.svg", ["--layout", "saved"])
-      )
+      assert.strictEqual(unasked, tidy)
+      assert.strictEqual(Array.dedupe([tidy, saved, ...others]).length, 5)
+      assert.strictEqual(yield* withConfig({ COMFY_DRAW_LAYOUT: "saved" })(drawn([])), saved)
+    })
+  )
+
+  it.effect("keeps the author's layout in an image that has another", () =>
+    Effect.gen(function* () {
+      const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
       yield* draw([file("sampler.json"), "--out", file("a.png")])
       const kept = Option.getOrThrow(yield* PngMetadata.text(yield* readBytes(file("a.png")), "workflow"))
       assert.deepStrictEqual(yield* parseJson(kept), Samples.txt2imgEditor)

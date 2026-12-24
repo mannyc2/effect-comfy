@@ -91,21 +91,31 @@ const MOST = 24_000_000
 // The shape of picture that a workflow is laid out for when none is asked for.
 const natural: Frame.Size = { width: 1600, height: 1000 }
 
-// The picture that the workflow made: one on a node that ends it, before one that
-// another node loads or passes on.
+// The picture that the workflow made: one on a node that takes something in, as
+// those that save or preview do and those that load do not, and of these one that
+// feeds no other. A drawing of a part of a workflow has cut links, so what feeds
+// nothing there may still be what was loaded. A collapsed node shows no picture.
 const resultOf = ({ links, nodes }: WorkflowView): Option.Option<Picture> => {
   const feeding = new Set(Array.map(links, ({ from }) => from.nodeId))
-  const shown = Array.flatMap(nodes, ({ id, widgets }) =>
-    Array.filterMap(widgets, ({ kind }) =>
-      WidgetKind.$is("Picture")(kind) ? Result.succeed([id, kind.picture] as const) : Result.failVoid
+  const shown = Array.flatMap(nodes, ({ collapsed, id, inputs, widgets }) =>
+    Array.filterMap(collapsed ? [] : widgets, ({ kind }) =>
+      WidgetKind.$is("Picture")(kind)
+        ? Result.succeed({
+            picture: kind.picture,
+            made: Array.some(inputs, ({ widget }) => Option.isNone(widget)),
+            last: !feeding.has(id)
+          })
+        : Result.failVoid
     )
   )
+  const made = Array.filter(shown, (each) => each.made)
+  const from = Array.isReadonlyArrayNonEmpty(made) ? made : shown
   return Option.map(
     Option.orElse(
-      Array.findFirst(shown, ([id]) => !feeding.has(id)),
-      () => Array.head(shown)
+      Array.findFirst(from, ({ last }) => last),
+      () => Array.head(from)
     ),
-    ([, picture]) => picture
+    ({ picture }) => picture
   )
 }
 

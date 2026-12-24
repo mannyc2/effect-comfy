@@ -32,6 +32,15 @@ const pictureOf = (data: string): WorkflowView.Picture => ({ mime: "image/png", 
 
 const sampler = viewOf(Samples.txt2imgEditor)
 
+// A picture that is loaded, and saved again.
+const loadAndSave = {
+  nodes: [
+    { id: 1, type: "LoadImage", pos: [0, 0], outputs: [{ name: "IMAGE", type: "IMAGE", links: [1] }] },
+    { id: 2, type: "SaveImage", pos: [400, 0], inputs: [{ name: "images", type: "IMAGE", link: 1 }] }
+  ],
+  links: [[1, 1, 0, 2, 0, "IMAGE"]]
+} as const
+
 const drawn = Effect.fnUntraced(function* (
   backdrop: Frame.WindowOptions["backdrop"],
   view?: WorkflowView.WorkflowView,
@@ -40,6 +49,15 @@ const drawn = Effect.fnUntraced(function* (
   const frame = Frame.window({ title: "fox", backdrop })
   return yield* WorkflowImage.scene(view ?? (yield* sampler), { size, theme, frame })
 })
+
+// The images that are behind the window.
+const imagesBehind = (view: WorkflowView.WorkflowView, pictures: Readonly<Record<string, WorkflowView.Picture>>) =>
+  Effect.map(drawn(Backdrop.picture(), WorkflowView.withPictures(view, pictures)), ({ marks }) =>
+    Array.filter(
+      Array.filter(marks, (mark) => isImage(mark)),
+      (mark) => covers(mark)
+    )
+  )
 
 // The colors of a gradient behind the window, each with its place.
 const stopsOf = Effect.fnUntraced(function* (backdrop?: Frame.WindowOptions["backdrop"], theme?: Theme.Theme) {
@@ -118,22 +136,9 @@ layer(Env)("Backdrop", (it) => {
 
   it.effect("shows the picture that ends the workflow, before one that goes into it", () =>
     Effect.gen(function* () {
-      const file = {
-        nodes: [
-          { id: 1, type: "LoadImage", pos: [0, 0], outputs: [{ name: "IMAGE", type: "IMAGE", links: [1] }] },
-          { id: 2, type: "SaveImage", pos: [400, 0], inputs: [{ name: "images", type: "IMAGE", link: 1 }] }
-        ],
-        links: [[1, 1, 0, 2, 0, "IMAGE"]]
-      }
-      const view = yield* viewOf(file)
+      const view = yield* viewOf(loadAndSave)
       const [given, made] = [pictureOf("Z2l2ZW4="), pictureOf("bWFkZQ==")]
-      const behind = (pictures: Readonly<Record<string, WorkflowView.Picture>>) =>
-        Effect.map(drawn(Backdrop.picture(), WorkflowView.withPictures(view, pictures)), ({ marks }) =>
-          Array.filter(
-            Array.filter(marks, (mark) => isImage(mark)),
-            (mark) => covers(mark)
-          )
-        )
+      const behind = (pictures: Readonly<Record<string, WorkflowView.Picture>>) => imagesBehind(view, pictures)
       const [both] = yield* behind({ "1": given, "2": made })
       assert.include(both?.href, made.data)
       const [only] = yield* behind({ "1": given })
@@ -143,6 +148,40 @@ layer(Env)("Backdrop", (it) => {
       assert.approximately((only?.width ?? 0) / (only?.height ?? 1), 30 / 40, 1e-9)
       const plain = yield* drawn(Backdrop.picture(Backdrop.gradient(["red"])), view)
       assert.isTrue(Option.exists(fillOf(plain, plain.marks[0]), (fill) => Predicate.isTagged(fill, "LinearGradient")))
+    })
+  )
+
+  it.effect("does not take a loaded picture for the result when nothing links to it", () =>
+    Effect.gen(function* () {
+      const pictures = { "1": pictureOf("Z2l2ZW4="), "2": pictureOf("bWFkZQ==") }
+      // As `EditorWorkflow.pick` leaves them when what was between them is not in the part.
+      const [load, save] = loadAndSave.nodes
+      const apart = yield* viewOf({
+        nodes: [load, { ...save, inputs: [{ name: "images", type: "IMAGE", link: null }] }],
+        links: []
+      })
+      const [behind] = yield* imagesBehind(apart, pictures)
+      assert.include(behind?.href, pictures["2"].data)
+    })
+  )
+
+  it.effect("leaves out the picture of a collapsed node, which the drawing does not show", () =>
+    Effect.gen(function* () {
+      const [load, save] = loadAndSave.nodes
+      const view = yield* viewOf({ ...loadAndSave, nodes: [load, { ...save, flags: { collapsed: true } }] })
+      const scene = yield* drawn(Backdrop.picture(), WorkflowView.withPictures(view, { "2": pictureOf("bWFkZQ==") }))
+      assert.isFalse(Array.some(scene.marks, (mark) => isImage(mark)))
+      assert.isTrue(Option.exists(fillOf(scene, scene.marks[0]), (fill) => Predicate.isTagged(fill, "LinearGradient")))
+    })
+  )
+
+  it.effect("has nothing see-through around the window when the picture is", () =>
+    Effect.gen(function* () {
+      const view = yield* viewOf(loadAndSave)
+      const scene = yield* drawn(Backdrop.picture(), WorkflowView.withPictures(view, { "2": pictureOf("bWFkZQ==") }))
+      const [ground, image] = scene.marks
+      assert.isTrue(Option.exists(fillOf(scene, ground), (fill) => Predicate.isTagged(fill, "LinearGradient")))
+      assert.isTrue(covers(ground) && image !== undefined && isImage(image) && covers(image))
     })
   )
 
