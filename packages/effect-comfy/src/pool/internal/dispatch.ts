@@ -251,14 +251,14 @@ export const makeHandlers = (
     }
     const candidates = yield* router.route(routingRequestOf(procedure, "read", ctx), yield* backends.snapshots)
     yield* notifyRoute(procedure, candidates[0], candidates, false)
-    return yield* runEffectWithFailover(
+    return yield* runEffectWithFailover({
       candidates,
       breaker,
-      (id) => backends.circuitKeyFor(id),
-      (error) => canFailoverRead(error),
+      circuitKeyFor: (id) => backends.circuitKeyFor(id),
+      shouldFailover: (error) => canFailoverRead(error),
       hooks,
-      (id) => withBackend(backends, id, (handle) => run(handle))
-    )
+      run: (id) => withBackend(backends, id, (handle) => run(handle))
+    })
   })
 
   const acquirePlanSlot = Effect.fnUntraced(function* (
@@ -293,13 +293,13 @@ export const makeHandlers = (
           primaryScope
         )
         yield* notifyRoute(procedure, candidates[0], candidates, false)
-        return yield* runEffectWithFailover(
+        return yield* runEffectWithFailover({
           candidates,
           breaker,
-          (id) => backends.circuitKeyFor(id),
-          (error) => canFailoverWrite(error),
+          circuitKeyFor: (id) => backends.circuitKeyFor(id),
+          shouldFailover: (error) => canFailoverWrite(error),
           hooks,
-          (backendId, stepIndex) =>
+          run: (backendId, stepIndex) =>
             Effect.scoped(
               Effect.gen(function* () {
                 yield* acquirePlanSlot(primaryScope, backendId, stepIndex)
@@ -307,8 +307,9 @@ export const makeHandlers = (
                 return yield* run(handle, backendId)
               })
             ),
-          (_backendId, stepIndex) => (stepIndex === 0 ? Scope.close(primaryScope, Exit.void) : Effect.void)
-        )
+          onAttemptFailure: (_backendId, stepIndex) =>
+            stepIndex === 0 ? Scope.close(primaryScope, Exit.void) : Effect.void
+        })
       })
     )
 
@@ -440,14 +441,14 @@ export const makeHandlers = (
         routingRequestOf("DescribeTemplate", "read", ctx),
         yield* backends.snapshots
       )
-      const description = yield* runEffectWithFailover(
+      const description = yield* runEffectWithFailover({
         candidates,
         breaker,
-        (id) => backends.circuitKeyFor(id),
-        (error) => canFailoverRead(error) || Predicate.isTagged(error, "TemplateInvalid"),
+        circuitKeyFor: (id) => backends.circuitKeyFor(id),
+        shouldFailover: (error) => canFailoverRead(error) || Predicate.isTagged(error, "TemplateInvalid"),
         // `PoolHooks` report the caller's calls, not a read the pool makes for itself.
-        Option.none(),
-        (id) =>
+        hooks: Option.none(),
+        run: (id) =>
           withBackend(backends, id, (handle) =>
             handle.procedures.DescribeTemplate({
               source: payload.source,
@@ -455,7 +456,7 @@ export const makeHandlers = (
               uploading: Record.keys(payload.uploads ?? {})
             })
           )
-      )
+      })
       return extractTemplateAffinity(yield* PoolAffinity, description, payload.params ?? {})
     }).pipe(
       Effect.catch(({ _tag: reason }) =>
@@ -508,14 +509,21 @@ export const makeHandlers = (
   // A header's backend comes first, then a saved template's, and only then
   // the router, offered only the backends holding the outputs the write
   // loads when it loads any the pool knows of.
-  const placeWrite = Effect.fnUntraced(function* (
-    procedure: string,
-    ctx: RoutingMetadata,
-    promptId: PromptId | undefined,
-    hints: WriteHints,
-    holders: FileNeeds["holders"],
-    primaryScope: Scope.Closeable
-  ): Effect.fn.Return<Placement, UnknownBackend | NoAvailableBackend> {
+  const placeWrite = Effect.fnUntraced(function* ({
+    ctx,
+    hints,
+    holders,
+    primaryScope,
+    procedure,
+    promptId
+  }: {
+    readonly procedure: string
+    readonly ctx: RoutingMetadata
+    readonly promptId: PromptId | undefined
+    readonly hints: WriteHints
+    readonly holders: FileNeeds["holders"]
+    readonly primaryScope: Scope.Closeable
+  }): Effect.fn.Return<Placement, UnknownBackend | NoAvailableBackend> {
     if (Option.isSome(ctx.backendId)) {
       return yield* claimTargetedPlan(ctx.backendId.value, promptId, true, primaryScope)
     }
@@ -617,7 +625,7 @@ export const makeHandlers = (
     const primaryScope = yield* Scope.make()
     yield* Effect.addFinalizer(() => Scope.close(primaryScope, Exit.void))
     const needs = yield* fileNeeds(hints.files ?? {})
-    const placement = yield* placeWrite(procedure, ctx, promptId, hints, needs.holders, primaryScope)
+    const placement = yield* placeWrite({ procedure, ctx, promptId, hints, holders: needs.holders, primaryScope })
     return { ...placement, copies: needs.copies }
   })
 
@@ -636,13 +644,13 @@ export const makeHandlers = (
 
         const queued = yield* Ref.make(false)
 
-        return runStreamWithFailover(
-          plan.candidates,
+        return runStreamWithFailover({
+          candidates: plan.candidates,
           breaker,
-          (id) => backends.circuitKeyFor(id),
-          (error) => canFailoverWrite(error),
+          circuitKeyFor: (id) => backends.circuitKeyFor(id),
+          shouldFailover: (error) => canFailoverWrite(error),
           hooks,
-          (backendId, stepIndex) =>
+          run: (backendId, stepIndex) =>
             Stream.unwrap(
               Effect.gen(function* () {
                 yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, promptId)
@@ -661,7 +669,7 @@ export const makeHandlers = (
                 )
               })
             ),
-          Effect.fnUntraced(function* (backendId, stepIndex, error) {
+          onAttemptFailure: Effect.fnUntraced(function* (backendId, stepIndex, error) {
             if (stepIndex === 0) {
               yield* Scope.close(plan.primaryScope, Exit.void)
             }
@@ -670,7 +678,7 @@ export const makeHandlers = (
               yield* directory.release(promptId, backendId)
             }
           })
-        ).pipe(Stream.ensuring(Effect.andThen(openGate, invalidate([ReactivityKeys.queue, ReactivityKeys.history]))))
+        }).pipe(Stream.ensuring(Effect.andThen(openGate, invalidate([ReactivityKeys.queue, ReactivityKeys.history]))))
       })
     )
 
@@ -761,19 +769,19 @@ export const makeHandlers = (
       }
       const candidates = yield* router.route(routingRequestOf("GetObjectInfo", "read", ctx), yield* backends.snapshots)
       yield* notifyRoute("GetObjectInfo", candidates[0], candidates, false)
-      const primary = yield* runEffectWithFailover(
+      const primary = yield* runEffectWithFailover({
         candidates,
         breaker,
-        (id) => backends.circuitKeyFor(id),
-        (error) => canFailoverRead(error),
+        circuitKeyFor: (id) => backends.circuitKeyFor(id),
+        shouldFailover: (error) => canFailoverRead(error),
         hooks,
-        (id) =>
+        run: (id) =>
           Effect.flatMap(backends.circuitKeyFor(id), (key) =>
             withBackend(backends, id, (handle) =>
               Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, key, info }))
             )
           )
-      )
+      })
       if (nodeClass === undefined) {
         yield* backends.reportCapabilities(primary.id, Record.keys(primary.info), primary.key)
       }
@@ -887,13 +895,13 @@ export const makeHandlers = (
           })
           yield* notifyRoute("QueuePrompt", plan.candidates[0], plan.candidates, plan.pinned)
 
-          const queued = yield* runEffectWithFailover(
-            plan.candidates,
+          const queued = yield* runEffectWithFailover({
+            candidates: plan.candidates,
             breaker,
-            (id) => backends.circuitKeyFor(id),
-            (error) => canFailoverWrite(error),
+            circuitKeyFor: (id) => backends.circuitKeyFor(id),
+            shouldFailover: (error) => canFailoverWrite(error),
             hooks,
-            (backendId, stepIndex) =>
+            run: (backendId, stepIndex) =>
               Effect.scoped(
                 Effect.gen(function* () {
                   yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, queueing.promptId)
@@ -906,7 +914,7 @@ export const makeHandlers = (
                   return result
                 })
               ),
-            Effect.fnUntraced(function* (backendId, stepIndex, error) {
+            onAttemptFailure: Effect.fnUntraced(function* (backendId, stepIndex, error) {
               if (stepIndex === 0) {
                 yield* Scope.close(plan.primaryScope, Exit.void)
               }
@@ -915,7 +923,7 @@ export const makeHandlers = (
                 yield* directory.release(queueing.promptId, backendId)
               }
             })
-          )
+          })
           yield* openGate
           return queued
         })
@@ -1192,15 +1200,16 @@ export const makeHandlers = (
             // A backend that fails before the first chunk hands the read to
             // the next; one that breaks off later fails the stream, since its
             // bytes have reached the caller.
-            return runStreamWithFailover(
+            return runStreamWithFailover({
               candidates,
               breaker,
-              (id) => backends.circuitKeyFor(id),
-              (error) => canFailoverRead(error),
+              circuitKeyFor: (id) => backends.circuitKeyFor(id),
+              shouldFailover: (error) => canFailoverRead(error),
               hooks,
-              (id) => Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref))),
-              () => Effect.void
-            )
+              run: (id) =>
+                Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref))),
+              onAttemptFailure: () => Effect.void
+            })
           }
           return locateImageStream(backends, directory, ref, breaker)
         })

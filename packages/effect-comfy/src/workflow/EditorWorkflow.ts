@@ -1054,17 +1054,14 @@ const widgetBehind = (
   )
 }
 
-// The instance's widget for each subgraph input that feeds an inner widget,
-// when the instance input it reads is not linked: a linked one reads the link.
+// The widgets of `shown`, the instance's `promotions`, without those whose
+// instance input, listed in `inputs`, is linked: a linked one reads the link.
 const promotedWidgets = (
-  definitions: Readonly<Record<string, Definition>>,
-  definition: Definition,
+  shown: ReadonlyArray<Option.Option<Promoted>>,
   instance: Node,
-  inputs: ReadonlyArray<Option.Option<number>>,
-  within: ReadonlyArray<string>,
-  restoreNamed: boolean
+  inputs: ReadonlyArray<Option.Option<number>>
 ): ReadonlyArray<Option.Option<Promoted>> =>
-  Array.map(promotions(definitions, definition, instance, within, restoreNamed), (widget, slot) =>
+  Array.map(shown, (widget, slot) =>
     Option.exists(Option.flatten(Array.get(inputs, slot)), (input) =>
       Option.exists(Array.get(instance.inputs ?? [], input), (each) => Predicate.isNotNullish(each.link))
     )
@@ -1134,7 +1131,7 @@ const addScope = (
           graph,
           Vertex.SubgraphInputs({
             inputs,
-            promoted: promotedWidgets(definitions, definition, node, inputs, inside, restoreNamed)
+            promoted: promotedWidgets(promotions(definitions, definition, node, inside, restoreNamed), node, inputs)
           })
         ),
         outputs: Graph.addNode(graph, Vertex.SubgraphOutputs())
@@ -1328,7 +1325,7 @@ const following = (
               )
             : fed
         },
-        Node: (node) => followingNode(conversion, vertex, node, slot, type, next)
+        Node: (node) => followingNode(conversion, node, output, type, next)
       })
   })
 }
@@ -1355,9 +1352,8 @@ const readsAsActive = (node: Node): boolean =>
 
 const followingNode = (
   conversion: Conversion,
-  vertex: Graph.NodeIndex,
   { id, node, siblings }: Data.TaggedEnum.Value<Vertex, "Node">,
-  slot: number,
+  [vertex, slot]: readonly [vertex: Graph.NodeIndex, slot: number],
   type: string,
   seen: Followed
 ): Source => {

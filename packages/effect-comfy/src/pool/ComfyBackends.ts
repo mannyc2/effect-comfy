@@ -395,11 +395,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
   makeLayerMap: (
     bindCallbacks: (id: BackendId, eagerConnect: boolean) => Effect.Effect<BackendCallbacks>
   ) => Effect.Effect<LayerMap.LayerMap<BackendId, BackendEntry, UnknownBackend>, never, Scope.Scope | R>,
-  previewStore: Previews.PreviewStore["Service"],
-  monitorConfig: MonitorConfig,
-  unhealthyThreshold: number,
-  hooks: Option.Option<PoolHooks["Service"]>,
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  { breaker, hooks, monitorConfig, previewStore, unhealthyThreshold }: PoolSetup
 ) {
   const stateRef = yield* TxSubscriptionRef.make(HashMap.fromIterable(initial))
   const generationsRef = yield* TxRef.make(HashMap.empty<BackendId, number>())
@@ -932,6 +928,15 @@ const buildPool = Effect.fnUntraced(function* <R>(
   }
 })
 
+// What a pool's options and the services it finds settle.
+interface PoolSetup {
+  readonly previewStore: Previews.PreviewStore["Service"]
+  readonly monitorConfig: MonitorConfig
+  readonly unhealthyThreshold: number
+  readonly hooks: Option.Option<PoolHooks["Service"]>
+  readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+}
+
 const resolvePoolSetup = Effect.fnUntraced(function* (
   options: Omit<PoolOptions, "idleTimeToLive"> | undefined,
   eagerIds: HashSet.HashSet<BackendId>,
@@ -995,11 +1000,7 @@ const makeManagedPool = Effect.fnUntraced(function* (
       (item) => item.id
     )
   )
-  const { breaker, hooks, monitorConfig, previewStore, unhealthyThreshold } = yield* resolvePoolSetup(
-    options,
-    eagerIds,
-    true
-  )
+  const setup = yield* resolvePoolSetup(options, eagerIds, true)
   // Pin the platform services provided to the pool inside each backend layer so
   // `RcMap.get`'s caller-context merge cannot overwrite the pool's `HttpClient`
   // or `WebSocketConstructor` with a caller's own.
@@ -1011,14 +1012,10 @@ const makeManagedPool = Effect.fnUntraced(function* (
   )
   const pool = yield* buildPool(
     Array.map(validated, (item) => [item.id, item.record] as const),
-    (bindCallbacks) => buildLayerMap(validated, previewStore, backendPlatform, idleTimeToLive, bindCallbacks),
-    previewStore,
-    monitorConfig,
-    unhealthyThreshold,
-    hooks,
-    breaker
+    (bindCallbacks) => buildLayerMap(validated, setup.previewStore, backendPlatform, idleTimeToLive, bindCallbacks),
+    setup
   )
-  return { pool, validated, monitorConfig }
+  return { pool, validated, monitorConfig: setup.monitorConfig }
 })
 
 /**
@@ -1286,11 +1283,7 @@ export const layerFromConnection = (
         return yield* invalidOption("id", rawId, "a valid BackendId")
       }
       const id = decodedId.value
-      const { breaker, hooks, monitorConfig, previewStore, unhealthyThreshold } = yield* resolvePoolSetup(
-        options,
-        HashSet.empty(),
-        false
-      )
+      const setup = yield* resolvePoolSetup(options, HashSet.empty(), false)
       const record = makeInitialRecord(id, 1, [], undefined)
       const pool = yield* buildPool(
         [[id, record]],
@@ -1298,15 +1291,11 @@ export const layerFromConnection = (
           LayerMap.make(
             (key: BackendId) =>
               key === id
-                ? makeBackendLayerFromConnection(id, connection, previewStore, bindCallbacks(id, false))
+                ? makeBackendLayerFromConnection(id, connection, setup.previewStore, bindCallbacks(id, false))
                 : Layer.effect(BackendEntry, Effect.fail(new UnknownBackend({ backendId: key }))),
             { idleTimeToLive: Duration.infinity }
           ),
-        previewStore,
-        monitorConfig,
-        unhealthyThreshold,
-        hooks,
-        breaker
+        setup
       )
       return pool.service
     })

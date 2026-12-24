@@ -17,6 +17,12 @@
   "ignorePatterns": ["**/dist/**", "**/node_modules/**", "repos/**"],
   "rules": {
     "no-console": "error",
+    "max-params": [
+      "error",
+      {
+        "max": 5
+      }
+    ],
     "import/no-cycle": "error",
     "typescript/consistent-type-imports": [
       "error",

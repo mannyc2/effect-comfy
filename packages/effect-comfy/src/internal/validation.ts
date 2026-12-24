@@ -570,13 +570,16 @@ const checkNumber = (
   return []
 }
 
+// The field of an input that is no dynamic one.
+type PlainField = Extract<Field, { readonly _tag: "Link" | "Int" | "Float" | "String" | "Boolean" | "Combo" }>
+
 // A value given to an input that is no dynamic one, which is not a link.
 const checkValue = <P>(
   context: Context<P>,
   at: At,
   input: string,
   value: unknown,
-  field: Extract<Field, { readonly _tag: "Link" | "Int" | "Float" | "String" | "Boolean" | "Combo" }>
+  field: PlainField
 ): ReadonlyArray<OfflineProblem | P> =>
   Match.value(field).pipe(
     Match.withReturnType<ReadonlyArray<OfflineProblem | P>>(),
@@ -606,9 +609,7 @@ const isGiven = (values: Readonly<Record<string, unknown>>, input: string): bool
 const checkPlain = <P>(
   context: Context<P>,
   at: At,
-  input: string,
-  required: boolean,
-  field: Extract<Field, { readonly _tag: "Link" | "Int" | "Float" | "String" | "Boolean" | "Combo" }>,
+  { field, name: input, required }: Named & { readonly field: PlainField },
   values: Readonly<Record<string, unknown>>
 ): ReadonlyArray<OfflineProblem | P> => {
   const value = Option.getOrUndefined(Record.get(values, input))
@@ -662,13 +663,14 @@ const checkInputs = <P>(
 ): ReadonlyArray<OfflineProblem | P> =>
   Array.flatMap(inputs, ({ field, name: own, required }): ReadonlyArray<OfflineProblem | P> => {
     const name = `${prefix}${own}`
+    const plain = (plainField: PlainField) => checkPlain(context, at, { name, required, field: plainField }, values)
     return Field.$match(field, {
-      Link: (link) => checkPlain(context, at, name, required, link, values),
-      Int: (int) => checkPlain(context, at, name, required, int, values),
-      Float: (float) => checkPlain(context, at, name, required, float, values),
-      String: (text) => checkPlain(context, at, name, required, text, values),
-      Boolean: (flag) => checkPlain(context, at, name, required, flag, values),
-      Combo: (combo) => checkPlain(context, at, name, required, combo, values),
+      Link: (link) => plain(link),
+      Int: (int) => plain(int),
+      Float: (float) => plain(float),
+      String: (text) => plain(text),
+      Boolean: (flag) => plain(flag),
+      Combo: (combo) => plain(combo),
       // The first `min` copies are required when the template is; the rest
       // can be left out.
       Autogrow: (autogrow) => {

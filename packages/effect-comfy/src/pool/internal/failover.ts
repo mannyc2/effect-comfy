@@ -180,21 +180,36 @@ const makeFailoverObserver = (
         return onEvent
       })
 
+/** A call to try on each of `candidates` in turn, and which errors hand it to the next. */
+interface Failover<Attempt> {
+  readonly candidates: Array.NonEmptyReadonlyArray<BackendId>
+  readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
+  readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
+  readonly shouldFailover: (error: unknown) => boolean
+  readonly hooks: Option.Option<PoolHooks["Service"]>
+  readonly run: (id: BackendId, stepIndex: number) => Attempt
+}
+
+type OnAttemptFailure = (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
+
 /**
  * Runs a candidate-dependent `Effect` across `candidates` using `ExecutionPlan`
  * and optional `CircuitBreaker`, failing over only when `shouldFailover(error)`
  * is true, firing `HostHooks.onFailover` on transitions, and mapping any
  * terminal `CircuitBreakerError` into `NoAvailableBackend`.
  */
-export const runEffectWithFailover = <A, E>(
-  candidates: Array.NonEmptyReadonlyArray<BackendId>,
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  circuitKeyFor: (id: BackendId) => Effect.Effect<string>,
-  shouldFailover: (error: unknown) => boolean,
-  hooks: Option.Option<PoolHooks["Service"]>,
-  run: (id: BackendId, stepIndex: number) => Effect.Effect<A, E>,
-  onAttemptFailure?: (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
-): Effect.Effect<A, E | NoAvailableBackend> =>
+export const runEffectWithFailover = <A, E>({
+  breaker,
+  candidates,
+  circuitKeyFor,
+  hooks,
+  onAttemptFailure,
+  run,
+  shouldFailover
+}: Failover<Effect.Effect<A, E>> & { readonly onAttemptFailure?: OnAttemptFailure }): Effect.Effect<
+  A,
+  E | NoAvailableBackend
+> =>
   Effect.gen(function* () {
     const plan = makePlan(candidates, shouldFailover)
     const onEvent = yield* makeFailoverObserver(candidates, hooks)
@@ -216,15 +231,18 @@ export const runEffectWithFailover = <A, E>(
  * optional `CircuitBreaker`, so failover never happens once any element has
  * been emitted.
  */
-export const runStreamWithFailover = <A, E>(
-  candidates: Array.NonEmptyReadonlyArray<BackendId>,
-  breaker: Option.Option<CircuitBreaker.CircuitBreaker>,
-  circuitKeyFor: (id: BackendId) => Effect.Effect<string>,
-  shouldFailover: (error: unknown) => boolean,
-  hooks: Option.Option<PoolHooks["Service"]>,
-  run: (id: BackendId, stepIndex: number) => Stream.Stream<A, E>,
-  onAttemptFailure: (id: BackendId, stepIndex: number, error: unknown) => Effect.Effect<void>
-): Stream.Stream<A, E | NoAvailableBackend> =>
+export const runStreamWithFailover = <A, E>({
+  breaker,
+  candidates,
+  circuitKeyFor,
+  hooks,
+  onAttemptFailure,
+  run,
+  shouldFailover
+}: Failover<Stream.Stream<A, E>> & { readonly onAttemptFailure: OnAttemptFailure }): Stream.Stream<
+  A,
+  E | NoAvailableBackend
+> =>
   Stream.unwrap(
     Effect.gen(function* () {
       const plan = makePlan(candidates, shouldFailover)
