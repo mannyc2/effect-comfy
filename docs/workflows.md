@@ -199,7 +199,7 @@ export type InputSpec =
       readonly upload?: "image" | "video" | "audio" | "model" // "model": a 3D model, `file_upload`
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
-      readonly files?: boolean // the server's files, though they may not look like any (`VAELoader`)
+      readonly files?: boolean // the server's files, though they may not look like any (`VAELoader`, `TrainLoraNode`)
     }
   | { readonly _tag: "DynamicCombo"; readonly options: ReadonlyArray<DynamicOption> } // takes one key
   | {
@@ -533,16 +533,19 @@ comfy codegen --out src/comfy-nodes.ts --check --object-info object_info.json   
 
 It reads `/object_info` through `GetObjectInfo` and the version through `GetSystemStats`, decodes
 the classes with `NodeSpec`, and writes one module (`NodeCodegen.generate`): one `Graph.node` per
-class, in plain data, with the class's description and each input's tooltip as doc comments so
-an editor shows them on hover. The module is generated code the caller commits, and the command
-writes it only when it changes (`NodeCodegen.sync`), so a watcher does not rebuild for nothing.
-`--module` keeps the classes of the `python_module`s named: an exact name (`nodes`), a dotted
-prefix (`comfy_extras`), or a custom node package's folder (`comfyui-kjnodes` for
+class, in plain data, with the class's description and each input's tooltip as doc comments so an
+editor shows them on hover. The module is generated code the caller commits, and the command writes
+it only when it changes (`NodeCodegen.sync`), so a watcher does not rebuild for nothing. `--module`
+keeps the classes of the `python_module`s named: an exact name (`nodes`), a dotted prefix
+(`comfy_extras`), or a custom node package's folder (`comfyui-kjnodes` for
 `custom_nodes.comfyui-kjnodes`). With `--object-info <file>` it reads a saved `/object_info` body
-instead and calls no server, so CI can check the module against a node list committed beside it;
-the module then records no ComfyUI version. `comfy convert <workflow> [--object-info <file>]
-[--out <file>]` does the same for editor conversion: `EditorWorkflow.toApi` with the classes from
-the file, or from `GetObjectInfo` for just the classes the workflow uses.
+instead and calls no server, so CI can check the module without one; the module then records no
+ComfyUI version. **That file names every model on the server, and every image in its input folder.**
+Keep one saved from a server you use out of a public repo. For CI, save it from a ComfyUI with the
+same custom nodes and no models or images: `codegen` writes neither, so the module is the same, but
+for lists of folders. `comfy convert <workflow> [--object-info <file>] [--out <file>]` does the same
+for editor conversion: `EditorWorkflow.toApi` with the classes from the file, or from
+`GetObjectInfo` for just the classes the workflow uses.
 
 A project that uses a few dozen classes need not write the hundreds a server has, nor download its
 whole node list (several megabytes with many custom nodes). `--classes` names classes, comma
@@ -642,11 +645,12 @@ const { workflow, ids } = Graph.compile({
   list into its types, and that is its main weakness. The names have a file of their own instead, which
   is not committed and only makes suggestions ("Model names" below). A file name is one with an extension
   (`SD1.5/model.safetensors`); a slash alone is not, since fixed lists hold choices such as
-  `hed/pidi/scribble/ted`. `VAELoader`'s `vae_name` is a file list by name: ComfyUI adds
-  `pixel_space` to the VAEs it finds, so on a server without any the list is neither empty nor of
-  file names. A list of folders (the input subfolders `LoadImageDataSetFromFolder` offers) cannot
-  be told from a fixed list, so it is typed by the folders the server had. A value input also takes
-  an output of its type, for a value another node computes.
+  `hed/pidi/scribble/ted`. `VAELoader`'s `vae_name` and `TrainLoraNode`'s `existing_lora` are
+  file lists by name: ComfyUI adds `pixel_space` to the VAEs it finds and `[None]` to the LoRAs, so on a
+  server without any the list is neither empty nor of file names. A list of folders (the input
+  subfolders `LoadImageDataSetFromFolder` offers) cannot be told from a fixed list, so it is typed by
+  the folders the server had. A value input also takes an output of its type, for a value another
+  node computes.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph`
   sends the default, as the editor would. A default that may be `undefined`
   (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so
