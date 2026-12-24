@@ -815,15 +815,15 @@ problem at once, node by node, as a tagged union with a sentence for each (`desc
   or one exported from the editor) against node classes: the module `comfy codegen` wrote, as
   imported (`generatedFrom` is skipped), or any record of `Graph.node` classes. It is pure: no
   server, no effect, so a test or a build step can run it. It returns `Graph.Problem`s.
-- **Live.** `ComfyPreflight.check(workflow)`, or `check([a, b])` for one report per workflow,
+- **Live.** `ComfyPreflight.check(workflow)`, or `checkAll([a, b])` for one report per workflow,
   asks the server through `ComfyClient` for the classes the workflows use, once each
   (`GetObjectInfo` per class, four at a time, as `comfy convert` does), and runs the same check
   over the server's definitions. It asks for the server's class list (`SearchNodes`) only when a
   class is missing, to suggest the nearest by name or title, and for its model folders
   (`ListModelFolders`, `ListModels`) only when a model file is missing, to name the folder it goes
-  in. `checkOrFail` fails with `PreflightFailed`, which holds every report, to `yield*` before
-  `QueuePrompt`. Through a pool's `ComfyClient` a class counts when any backend has it; under
-  `PoolRouting.withBackend` it checks one backend.
+  in. `checkOrFail` and `checkAllOrFail` fail with `PreflightFailed`, which holds every report, to
+  `yield*` before `QueuePrompt`. Through a pool's `ComfyClient` a class counts when any backend has
+  it; under `PoolRouting.withBackend` it checks one backend.
 
 Both find:
 
