@@ -1,7 +1,7 @@
 /** The asset commands, over a ComfyUI started with `--enable-assets --enable-asset-hashing`. */
 import { NodeServices, NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Effect, FileSystem, Layer, Option, Predicate, Schema, Stream, String } from "effect"
+import { Array, Bytes, Effect, FileSystem, Layer, Option, Order, Predicate, Schema, Stream, String } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { FetchHttpClient } from "effect/http"
 import { TestConsole } from "effect/testing"
@@ -155,6 +155,46 @@ layer(envWith({ assets: true, assetHashing: true }), { buildPerTest: true })("co
       assert.strictEqual(yield* Effect.flip(writeDownload(broken, file)), "broken stream")
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(file), FakeComfy.imageBytes))
       assert.deepStrictEqual(yield* fs.readDirectory(directory), ["photo.png"])
+
+      // A download that made its file leaves none, also through a link to nothing.
+      const [made, target, link] = [`${directory}/new.png`, `${directory}/target.png`, `${directory}/link.png`]
+      yield* fs.symlink(target, link)
+      for (const out of [made, link]) {
+        assert.strictEqual(yield* Effect.flip(writeDownload(broken, out)), "broken stream")
+      }
+      assert.deepStrictEqual(Array.sort(yield* fs.readDirectory(directory), Order.String), ["link.png", "photo.png"])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("writes to what --out is: a file with its permissions, a link's target, a device", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const { directory, file } = yield* photo
+      const bytes = new Uint8Array([1, 2, 3])
+      const download = Stream.make(bytes)
+      const holds = (path: string) => Effect.map(fs.readFile(path), (read) => Bytes.Equivalence(read, bytes))
+
+      yield* fs.chmod(file, 0o600)
+      yield* fs.symlink(file, `${directory}/link.png`)
+      yield* writeDownload(download, `${directory}/link.png`)
+      assert.strictEqual(yield* fs.readLink(`${directory}/link.png`), file)
+      assert.isTrue(yield* holds(file))
+      assert.strictEqual((yield* fs.stat(file)).mode & 0o777, 0o600)
+
+      yield* fs.symlink(`${directory}/target.png`, `${directory}/dangling.png`)
+      yield* writeDownload(download, `${directory}/dangling.png`)
+      assert.isTrue(yield* holds(`${directory}/target.png`))
+
+      yield* writeDownload(download, "/dev/null")
+
+      // A file that can be written, in a folder that cannot.
+      const locked = `${directory}/locked`
+      yield* fs.makeDirectory(locked)
+      yield* fs.writeFile(`${locked}/a.png`, FakeComfy.imageBytes)
+      yield* Effect.acquireRelease(fs.chmod(locked, 0o555), () => Effect.orDie(fs.chmod(locked, 0o755)))
+      yield* writeDownload(download, `${locked}/a.png`)
+      assert.isTrue(yield* holds(`${locked}/a.png`))
+      assert.deepStrictEqual(yield* fs.readDirectory(locked), ["a.png"])
     }).pipe(Effect.scoped)
   )
 })
