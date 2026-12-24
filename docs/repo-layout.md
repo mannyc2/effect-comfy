@@ -109,7 +109,7 @@ packages/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
       graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen, ModelCodegen and GraphCodegen
-      draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, Layout, Look, Theme, Frame and Fonts
+      draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, WorkflowGeometry, Layout, Look, Theme, Frame, Backdrop and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
       cli/index.ts        "effect-comfy/cli": RpcCli
@@ -216,7 +216,7 @@ anything. The library now has nine entry points, chosen by what each one needs:
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `UploadStream` | HTTP, sockets, RPC                                                      |
 | `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                                                                                                     | `Schema` only                                                           |
 | `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`                                                                                                                                                                                                                     | `workflow`                                                              |
-| `effect-comfy/draw`     | `Backdrop`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                   | `workflow`; effect-diagram and resvg, optional peers                    |
+| `effect-comfy/draw`     | `Backdrop`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`                                                                                                                                                               | `workflow`; effect-diagram and resvg, optional peers                    |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                  |
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                          |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                   | `effect/cli`, any `RpcGroup`                                            |
@@ -294,7 +294,7 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   the five `mcp` tests in `apps/cli/test/Cli.test.ts`, and the example's row in `examples/README.md`.
   In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
   the library's entry points.
-- **Drawing (`effect-comfy/draw`: `Backdrop`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`; `comfy draw`).**
+- **Drawing (`effect-comfy/draw`: `Backdrop`, `Fonts`, `Frame`, `Layout`, `Look`, `Theme`, `WorkflowGeometry`, `WorkflowImage`, `WorkflowView`; `comfy draw`).**
   Delete `packages/effect-comfy/src/draw/`, `packages/effect-comfy/test/draw/`,
   `GalleryDrawing.test.ts`, `Sheets.test.ts` and `sheets/` in `packages/effect-comfy/test/recorded/`
   with their `gallery-drawing-*.txt` and `sheet-*.txt` snapshots, `packages/effect-comfy/fonts/`,

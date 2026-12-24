@@ -12,7 +12,6 @@
  */
 import * as Png from "@effect-diagram/render/Png"
 import * as Svg from "@effect-diagram/render/Svg"
-import * as Geometry from "@effect-diagram/scene/Geometry"
 import * as Scene from "@effect-diagram/scene/Scene"
 import * as Text from "@effect-diagram/text/Text"
 import { Array, Effect, type FileSystem, Layer, Option, type Path, Result, Schema, String } from "effect"
@@ -20,13 +19,11 @@ import { escapeMatches } from "../internal/invisible.ts"
 import * as PngMetadata from "../workflow/PngMetadata.ts"
 import * as Fonts from "./Fonts.ts"
 import * as Frame from "./Frame.ts"
-import { arrange, canvasFills, drawCanvas, drawWorkflow } from "./internal/compose.ts"
+import { canvasFills, drawCanvas, drawWorkflow } from "./internal/compose.ts"
 import { isPanel } from "./internal/names.ts"
-import { laidOut } from "./internal/layout/view.ts"
-import * as Pen from "./internal/pen.ts"
 import { softened } from "./internal/soften.ts"
-import * as Typeset from "./internal/typeset.ts"
-import * as Layout from "./Layout.ts"
+import * as Stage from "./internal/stage.ts"
+import type * as Layout from "./Layout.ts"
 import * as Look from "./Look.ts"
 import * as Theme from "./Theme.ts"
 import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
@@ -81,15 +78,12 @@ export class DrawFailed extends Schema.TaggedError<DrawFailed, { readonly brand:
   }
 }
 
-const failed = ({ reason }: Png.PngError | Text.FontError): DrawFailed => new DrawFailed({ reason })
+const failed = ({ reason }: Stage.Failure): DrawFailed => new DrawFailed({ reason })
 
 // The most pixels a PNG has, on its longer side and in all, so that it can
 // still be posted and opened.
 const LONGEST = 8000
 const MOST = 24_000_000
-
-// The shape of picture that a workflow is laid out for when none is asked for.
-const natural: Frame.Size = { width: 1600, height: 1000 }
 
 // The picture that the workflow made: one on a node that takes something in, as
 // those that save or preview do and those that load do not, and of these one that
@@ -170,22 +164,8 @@ export const fitsPng = ({ mime }: Picture): boolean =>
  * @since 0.0.7
  * @category drawing
  */
-export const place = Effect.fnUntraced(function* (
-  view: WorkflowView,
-  { frame = Frame.window(), layout = Layout.saved, look = Look.nodes2, size, theme = Theme.dark }: Options
-): Effect.fn.Return<WorkflowView, DrawFailed, Text.Fonts> {
-  if (layout.style === "Saved") {
-    return view
-  }
-  const pen = Pen.make(yield* Effect.mapError(Typeset.measure, (error) => failed(error)))
-  const room = Option.some(size ?? natural)
-  return laidOut(view, layout.style, {
-    painter: look.painter,
-    theme,
-    pen,
-    scaleFor: (box) => frame.framing.arrange(box, room).scale
-  })
-})
+export const place = (view: WorkflowView, options: Options): Effect.Effect<WorkflowView, DrawFailed, Text.Fonts> =>
+  Effect.mapError(Stage.place(view, options), (error) => failed(error))
 
 /**
  * A workflow as an effect-diagram scene.
@@ -219,35 +199,13 @@ export const scene = Effect.fnUntraced(function* (
   if (options.scale !== undefined && !(options.scale > 0 && Number.isFinite(options.scale))) {
     return yield* new DrawFailed({ reason: `scale must be a positive number, not ${options.scale}` })
   }
-  const { frame = Frame.window(), look = Look.nodes2, size, theme = Theme.dark } = options
-  const { framing } = frame
+  const { frame = Frame.window(), look = Look.nodes2, theme = Theme.dark } = options
   const { painter } = look
-  const pen = Pen.make(yield* Effect.mapError(Typeset.measure, (error) => failed(error)))
-  const arranged = arrange(yield* place(view, options), painter, (text, type) => pen.width(text, type))
-  const { bounds } = arranged
-  const stage = framing.arrange(bounds, Option.fromUndefinedOr(size))
-  // A file can have its nodes anywhere.
-  if (!(Math.min(stage.width, stage.height) > 0 && Number.isFinite(stage.width * stage.height))) {
-    return yield* new DrawFailed({ reason: `no picture is ${stage.width} by ${stage.height} pixels` })
-  }
-  const { canvas, scale } = stage
-  // The workflow in the middle of the canvas.
-  const to = {
-    x: canvas.x + canvas.width / 2 - (bounds.x + bounds.width / 2) * scale,
-    y: canvas.y + canvas.height / 2 - (bounds.y + bounds.height / 2) * scale,
-    scale
-  }
-  const window = {
-    x: (canvas.x - to.x) / scale,
-    y: (canvas.y - to.y) / scale,
-    width: canvas.width / scale,
-    height: canvas.height / scale
-  }
-  const isDrawable = Array.every([scale, to.x, to.y], (each) => Number.isFinite(each)) && Geometry.isFiniteBox(window)
-  if (!isDrawable || Math.min(scale, window.width, window.height) <= 0) {
-    return yield* new DrawFailed({ reason: "its nodes are too far apart to fit in a picture" })
-  }
-  framing.draw(pen, theme, stage, {
+  const { arranged, pen, stage, to, window } = yield* Effect.mapError(Stage.make(view, options), (error) =>
+    failed(error)
+  )
+  const { scale } = to
+  frame.framing.draw(pen, theme, stage, {
     result: resultOf(view),
     canvas: () =>
       pen.group({ to }, () => drawCanvas(pen, theme, window, scale * Math.min(1, sharpness(stage, options)))),

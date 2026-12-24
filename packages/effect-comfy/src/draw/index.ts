@@ -47,6 +47,13 @@ export * as Look from "./Look.ts"
 export * as Theme from "./Theme.ts"
 
 /**
+ * Where everything is in the picture of a workflow, as data.
+ *
+ * @since 0.0.7
+ */
+export * as WorkflowGeometry from "./WorkflowGeometry.ts"
+
+/**
  * A workflow as a PNG, an SVG or an effect-diagram scene.
  *
  * @since 0.0.5

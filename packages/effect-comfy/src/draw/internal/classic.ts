@@ -565,14 +565,23 @@ const drawCollapsedSocket = (
   )
 }
 
+// A light theme lightens every node, those with a color of their own too.
+const colorsOf: Painter["colorsOf"] = ({ classic, lighten }, node) => ({
+  header: Bodies.lighter(
+    Option.getOrElse(node.color, () => classic.bar),
+    lighten
+  ),
+  body: Bodies.lighter(
+    Option.getOrElse(node.background, () => classic.body),
+    lighten
+  )
+})
+
 const drawNode = (pen: Pen, theme: Theme, placed: Placed): void => {
   const { badge, box, inputs, node, outputs, widgets } = placed
   const { classic } = theme
   const { width, x, y } = box
-  // A light theme lightens every node, those with a color of their own too.
-  const shown = (color: string) => Bodies.lighter(color, theme.lighten)
-  const bar = shown(Option.getOrElse(node.color, () => classic.bar))
-  const own = shown(Option.getOrElse(node.background, () => classic.body))
+  const { body: own, header: bar } = colorsOf(theme, node)
   const body = node.mode === "Bypassed" ? "#ff00ff" : own
   // The canvas fades each thing it draws, so the body shows through the title bar.
   const strength = node.mode === "Bypassed" ? 0.2 : node.mode === "Muted" ? 0.4 : 1
@@ -655,6 +664,7 @@ const drawSockets = (pen: Pen, theme: Theme, { inputs, node, outputs }: Placed):
 /** The classic look. The canvas blurs in pixels of the screen, so its shadow is the one at 2x. */
 export const painter: Painter = {
   arrange,
+  colorsOf,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
   blur: 0.75,
   // A text box that a link feeds keeps its place, with nothing in it but the socket.

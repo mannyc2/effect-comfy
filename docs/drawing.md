@@ -33,6 +33,10 @@ what they leave out on purpose.
    it for a PNG at an eighth of the size first. An SVG leaves the blur to whoever shows it, and holds
    that picture twice.
 
+`stage.ts` is where a picture starts: it takes the layout, the look and the frame together, up to the
+place of every socket and of the whole in its picture. **`WorkflowGeometry`** starts there too and gives
+those places as data instead of drawing them, for a page that points at parts of the picture.
+
 ## Laying a workflow out
 
 An author arranges a workflow to work in, on a canvas without an edge. In a picture of 1200 by 630

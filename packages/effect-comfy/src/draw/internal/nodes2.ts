@@ -430,15 +430,18 @@ const drawTabs = (pen: Pen, { nodes2 }: Theme, { box, node }: Placed): void => {
   )
 }
 
+// A light theme lightens the colors a node has of its own.
+const colorsOf: Painter["colorsOf"] = ({ lighten, nodes2 }, node) => {
+  const own = (color: Option.Option<string>, or: string) =>
+    Option.match(color, { onNone: () => or, onSome: (mine) => Bodies.lighter(mine, lighten) })
+  return { header: own(node.color, nodes2.header), body: own(node.background, nodes2.body) }
+}
+
 const drawNode = (pen: Pen, theme: Theme, placed: Placed): void => {
   const { badge, box, inputs, node, outputs, widgets } = placed
   const { nodes2 } = theme
   const { height, width, x, y } = box
-  // A light theme lightens the colors a node has of its own.
-  const own = (color: Option.Option<string>, or: string) =>
-    Option.match(color, { onNone: () => or, onSome: (mine) => Bodies.lighter(mine, theme.lighten) })
-  const header = own(node.color, nodes2.header)
-  const body = own(node.background, nodes2.body)
+  const { body, header } = colorsOf(theme, node)
   const corners = cornersOf(node, nodes2.radius)
   const isReroute = node.kind === "Reroute"
   const frame: Box = { ...box, height: height - (isReroute ? 0 : footerOf(node)) }
@@ -516,6 +519,7 @@ const drawNode = (pen: Pen, theme: Theme, placed: Placed): void => {
 /** The Nodes 2.0 look. */
 export const painter: Painter = {
   arrange,
+  colorsOf,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
   blur: 7,
   foldedHeight: (node, widget) =>

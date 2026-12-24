@@ -14,6 +14,10 @@ import type { Pen } from "./pen.ts"
 export const colorOf = (theme: Theme, type: string): Option.Option<string> =>
   Option.flatMap(Array.head(String.split(type, ",")), (first) => Record.get(theme.slots, first))
 
+/** The color of a link of this type. */
+export const linkColor = (theme: Theme, type: string): string =>
+  Option.getOrElse(colorOf(theme, type), () => theme.link)
+
 /** A link whose sockets are both drawn, and where they are. */
 export interface Wire {
   readonly link: Link
@@ -102,10 +106,14 @@ interface Curve {
   readonly faded: boolean
 }
 
-/** A link and the curves it is drawn as. Links that share a dot share the way to it, which the first of them has. */
+/**
+ * A link and the curves it is drawn as. Links that share a dot share the way to
+ * it, which the first of them has. `whole` is all of its way, end to end.
+ */
 interface Route {
   readonly link: Link
   readonly curves: ReadonlyArray<Curve>
+  readonly whole: ReadonlyArray<number>
 }
 
 /** A dot, and the first link that runs through it. */
@@ -133,9 +141,16 @@ export const routesOf = (wires: ReadonlyArray<Wire>): Routes => {
   const dots = new Map<string, Dot>()
   const links = Array.map(shown, ({ from, link, to }): Route => {
     const curves: Array<Curve> = []
-    let before = socket(from)
-    for (const at of link.through) {
-      const knot = { at, angle: Option.getOrElse(Record.get(angles, at.id), () => 0), most: reach }
+    const start = socket(from)
+    const passed = Array.map(link.through, (at) => ({
+      at,
+      angle: Option.getOrElse(Record.get(angles, at.id), () => 0),
+      most: reach
+    }))
+    const last = [...knotsAt(link.bends ?? []), socket(to)]
+    let before = start
+    for (const knot of passed) {
+      const { at } = knot
       if (!dots.has(at.id)) {
         const faded = !strong.has(at.id)
         dots.set(at.id, { at, link, faded })
@@ -143,8 +158,12 @@ export const routesOf = (wires: ReadonlyArray<Wire>): Routes => {
       }
       before = knot
     }
-    const points = curveAlong([before, ...knotsAt(link.bends ?? []), socket(to)])
-    return { link, curves: [...curves, { points, faded: link.faded }] }
+    const points = curveAlong([before, ...last])
+    return {
+      link,
+      curves: [...curves, { points, faded: link.faded }],
+      whole: curveAlong([start, ...passed, ...last])
+    }
   })
   return { links, dots: Array.fromIterable(dots.values()) }
 }

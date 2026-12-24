@@ -32,8 +32,15 @@ export interface Placed {
 /** How wide a string is when it is set this way. */
 export type Measure = (text: string, type: Omit<Type, "color">) => number
 
+/** The colors of a node's title bar and of what is under it. */
+export interface NodeColors {
+  readonly header: string
+  readonly body: string
+}
+
 /**
- * A look. Its nodes stand on a `shadow`, which is blurred by `blur`. A line of a
+ * A look. `colorsOf` is what it gives a node that runs; one that does not is
+ * tinted as it is drawn. Its nodes stand on a `shadow`, which is blurred by `blur`. A line of a
  * text box is `line` high, and as wide as its node but for what is `beside` it.
  * All else in the box is `above` high.
  *
@@ -47,6 +54,7 @@ export type Measure = (text: string, type: Omit<Type, "color">) => number
 export interface Painter {
   readonly textBox: { readonly line: number; readonly above: number; readonly beside: number }
   readonly arrange: (node: Node, measure: Measure) => Placed
+  readonly colorsOf: (theme: Theme, node: Node) => NodeColors
   readonly drawNode: (pen: Pen, theme: Theme, placed: Placed) => void
   readonly titleWidth: (node: Node, measure: Measure) => number
   readonly proseHeight: (
