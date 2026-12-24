@@ -54,7 +54,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
           previewId: undefined,
           userMetadata,
           metadata: undefined,
-          jobId: undefined,
+          promptId: undefined,
           createdAt: undefined,
           updatedAt: undefined,
           lastAccessedAt: undefined
@@ -465,7 +465,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       assert.isDefined(made)
       const expectedRef: ComfySchema.ImageRef = { ...FakeComfy.outputImage, id: made.id }
       assert.deepStrictEqual(
-        [made.name, made.jobId, made.tags, made.hash],
+        [made.name, made.promptId, made.tags, made.hash],
         [FakeComfy.outputImage.filename, first, ["output"], hashOf(FakeComfy.imageBytes)]
       )
       assert.deepStrictEqual(ComfySchema.assetFile(made), Option.some(FakeComfy.outputImage))
@@ -530,7 +530,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       )
       const both = yield* comfy("ListAssets", { tagsAll: ["output"] })
       assert.deepStrictEqual(
-        Array.map(both.assets, (asset) => asset.jobId),
+        Array.map(both.assets, (asset) => asset.promptId),
         [second, first]
       )
     }).pipe(Effect.scoped)
