@@ -87,3 +87,17 @@ describe("filePath", () => {
     assert.strictEqual(ComfySchema.filePath({ filename: "p.png", subfolder: "", type: "temp" }), "p.png [temp]")
   })
 })
+
+describe("fileRef", () => {
+  for (const [value, filename, subfolder, type] of [
+    ["a.png", "a.png", "", "input"],
+    ["clips/2/b.mp4 [output]", "b.mp4", "clips/2", "output"],
+    // As a ComfyUI on Windows writes it.
+    ["pets\\cats\\cat.png [temp]", "cat.png", "pets/cats", "temp"],
+    ["pets/", "", "pets", "input"]
+  ] as const) {
+    it(`finds the file that ${value} names`, () => {
+      assert.deepStrictEqual(ComfySchema.fileRef(value), { filename, subfolder, type })
+    })
+  }
+})

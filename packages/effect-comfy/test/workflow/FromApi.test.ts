@@ -165,6 +165,15 @@ const specs = Effect.gen(function* () {
       output: ["CURVE"],
       input: { required: { curve: ["CURVE", { socketless: true }] }, optional: { histogram: ["HISTOGRAM", {}] } }
     }),
+    BranchNode: definedAs("BranchNode", {
+      output: ["COMFY_MATCHTYPE_V3"],
+      input: {
+        required: {
+          branch: ["STRING", { widgetType: "COMFY_BRANCH_SELECTOR", multiline: false }],
+          branch_names: ["ARRAY", { widgetType: "COMFY_BRANCH_INPUT_NAMES", socketless: true }]
+        }
+      }
+    }),
     Pick: definedAs("Pick", {
       output: ["STRING"],
       input: {
@@ -258,7 +267,44 @@ const video = (inputs: Readonly<Record<string, unknown>>) => ({
   "1": { class_type: "Video", inputs, _meta: { title: "Video" } }
 })
 
+const loaded = { class_type: "LoadImage", inputs: { image: "cat.png" }, _meta: { title: "Load Image" } }
+const savedFrom = (id: string) => ({
+  class_type: "SaveImage",
+  inputs: { images: [id, 0], filename_prefix: "cat" },
+  _meta: { title: "Save Image" }
+})
+
 describe("EditorWorkflow.fromApi", () => {
+  // As the editor itself names them when it opens the same workflow.
+  it.effect("can leave nodes the ids they have, with no colon in one", () =>
+    Effect.gen(function* () {
+      const workflow = {
+        photo: loaded,
+        "57:8": loaded,
+        "57_8": loaded,
+        "012": savedFrom("57:8"),
+        "4": savedFrom("photo")
+      }
+      const editor = yield* fromApi(workflow, { nodeIds: "keep" })
+      assert.deepStrictEqual(
+        Array.map(editor.nodes, ({ id }) => id),
+        [4, "photo", "57_8_", "57_8", "012"]
+      )
+      assert.strictEqual(editor.last_node_id, 4)
+      assert.deepStrictEqual(editor.links, [
+        [1, "photo", 0, 4, 0, "IMAGE"],
+        [2, "57_8_", 0, "012", 0, "IMAGE"]
+      ])
+      assert.deepStrictEqual(yield* thereAndBack(workflow, { nodeIds: "keep" }), {
+        photo: loaded,
+        "57_8_": loaded,
+        "57_8": loaded,
+        "012": savedFrom("57_8_"),
+        "4": savedFrom("photo")
+      })
+    })
+  )
+
   it.effect("ends an Autogrow with an empty copy, after as many as its min when none is linked", () =>
     Effect.gen(function* () {
       const editor = yield* fromApi({
@@ -449,6 +495,45 @@ describe("EditorWorkflow.fromApi", () => {
         assert.deepStrictEqual(nodeOf(yield* fromApi(workflow), 1).widgets_values, [curve])
         assert.deepStrictEqual((yield* thereAndBack(workflow))["1"]?.inputs, { curve })
       }
+    })
+  )
+
+  it.effect("links an input whose class calls it socketless, but gives one that is only a widget no socket", () =>
+    Effect.gen(function* () {
+      const curve = {
+        points: [
+          [0, 0],
+          [1, 1]
+        ],
+        interpolation: "linear"
+      }
+      const workflow = {
+        "1": { class_type: "CurveEditor", inputs: { curve }, _meta: { title: "First" } },
+        "2": { class_type: "CurveEditor", inputs: { curve: ["1", 0] }, _meta: { title: "Second" } },
+        "3": {
+          class_type: "BranchNode",
+          inputs: { branch: "a", branch_names: { __value__: ["a", "b"] } },
+          _meta: { title: "Third" }
+        }
+      }
+      const editor = yield* fromApi(workflow)
+      const socketsOf = (id: number) =>
+        Array.map(nodeOf(editor, id).inputs ?? [], ({ link, name, type }) => [name, type, link ?? null])
+      assert.deepStrictEqual(
+        Array.map([1, 2, 3], (id) => socketsOf(id)),
+        [
+          [
+            ["histogram", "HISTOGRAM", null],
+            ["curve", "CURVE", null]
+          ],
+          [
+            ["histogram", "HISTOGRAM", null],
+            ["curve", "CURVE", 1]
+          ],
+          [["branch", "STRING", null]]
+        ]
+      )
+      assert.deepStrictEqual(yield* thereAndBack(workflow), workflow)
     })
   )
 
@@ -841,6 +926,68 @@ describe("EditorWorkflow.fromApi", () => {
           EditorWorkflow.Problem.cases.UnknownInput.make({ node: "6", classType: "KSampler", input: "seeds" })
         ]
       )
+    })
+  )
+
+  it.effect("can leave out what the editor has no place for, and hold a text as it is given", () =>
+    Effect.gen(function* () {
+      const text = "a \\{literal\\} brace"
+      const prefix = "%date:yyyy-MM-dd%/cat"
+      const editor = yield* fromApi(
+        {
+          "1": { class_type: "LoadImage", inputs: { image: "cat.png", upload: ["7", 0] } },
+          "2": { class_type: "ImageScaleBy", inputs: { image: 5, upscale_method: ["1"], scale_by: 2 } },
+          "3": { class_type: "SaveImage", inputs: { images: ["9", 0], filename_prefix: prefix, foo: 1 } },
+          "4": { class_type: "SaveImage", inputs: { images: ["1", 2], filename_prefix: "cat" } },
+          "5": { class_type: "CLIPTextEncode", inputs: { text } },
+          "6": {
+            class_type: "SaveImageAdvanced",
+            inputs: { images: ["1", 0], filename_prefix: "x", format: ["7", 0] }
+          },
+          "7": { class_type: "LoadImage", inputs: { image: "dog.png" } }
+        },
+        { unplaceable: "drop" }
+      )
+      assert.deepStrictEqual(editor.links, [[1, 1, 0, 6, 0, "IMAGE"]])
+      assert.deepStrictEqual(
+        Array.flatMap(editor.nodes, ({ id, inputs = [] }) =>
+          Array.flatMap(inputs, ({ link, name }) => (link === null ? [] : [[id, name, link]]))
+        ),
+        [[6, "images", 1]]
+      )
+      assert.deepStrictEqual(
+        Array.map(editor.nodes, (node) => node.widgets_values),
+        [
+          ["cat.png", "image"],
+          ["bilinear", 2, false],
+          [prefix],
+          ["cat"],
+          [text],
+          ["x", "png", "8-bit"],
+          ["dog.png", "image"]
+        ]
+      )
+    })
+  )
+
+  it.effect("refuses even then a class it has no spec of, one that the editor keeps for itself, and a loop", () =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.flip(
+        fromApi(
+          {
+            "1": { class_type: "NotInstalled", inputs: { foo: 1 } },
+            "2": { class_type: "Reroute", inputs: { "": ["1", 0] } },
+            "3": { class_type: "ImageScaleBy", inputs: { image: ["4", 0], upscale_method: 5, foo: 1 } },
+            "4": { class_type: "ImageScaleBy", inputs: { image: ["3", 0] } }
+          },
+          { unplaceable: "drop" }
+        )
+      )
+      assert.deepStrictEqual(refused.problems, [
+        EditorWorkflow.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "NotInstalled" }),
+        EditorWorkflow.Problem.cases.EditorOnlyClass.make({ node: "2", classType: "Reroute" }),
+        EditorWorkflow.Problem.cases.Loop.make({ nodes: ["3", "4"] })
+      ])
     })
   )
 

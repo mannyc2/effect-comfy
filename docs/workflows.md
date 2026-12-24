@@ -139,10 +139,23 @@ What File → Save, the workflow browser, the template gallery and the `workflow
   only have the array, and some custom nodes write an object instead. The two can disagree, as in
   gallery templates whose array was edited by hand.
 - Subgraphs live in `definitions.subgraphs[]`. An instance node's `type` is the subgraph's UUID.
+  Older editors kept a list of the inner widgets that an instance shows on the instance
+  (`properties.proxyWidgets`), with their values in its `widgets_values`; newer ones give the
+  subgraph an input for each. 110 of the 747 templates of ComfyUI 0.48's gallery still have such
+  lists.
 - `mode` 2 is muted, 4 is bypassed.
 
+A file can leave things open that the editor settles as it opens it: two nodes with one id, an input
+that names a link which ends elsewhere, an instance without some of its subgraph's inputs, a list
+of inner widgets. `EditorWorkflow.normalize` settles them the same way, and what follows reads a
+workflow like that.
+
 `EditorWorkflow.toApi` converts it to the API format and `EditorWorkflow.fromApi` back, under
-"Layer 3: saved workflows".
+"Layer 3: saved workflows". `EditorWorkflow.widgets` pairs each node's saved values with the names of
+its widgets, for showing a workflow rather than running it: it keeps the widgets the API format has no
+place for (`control_after_generate`, an upload button), shows a subgraph instance with the widgets it
+promotes, and leaves out a node it cannot read instead of failing. `PngMetadata.embed` stores a
+workflow in a PNG the way SaveImage does. `effect-comfy/draw` draws a workflow with the two.
 
 ## One foundation: `NodeSpec`
 
@@ -973,7 +986,8 @@ It needs `NodeSpec`s for every class in the file, and:
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
    when it serializes. An input follows the link it names only when the link list has that link end
    there, as in the editor. A link that only the list names is not followed, although ComfyUI
-   0.48's editor connects it: the node itself says that the input is not linked.
+   0.48's editor connects it: the node itself says that the input is not linked. One that ends at a
+   subgraph instance is, by its slot number, since such a node has the inputs of its subgraph.
 3. **Virtual nodes.** Nodes that only exist in the editor go through a registry of handlers (below):
    `Reroute` is followed through its input, `PrimitiveNode`'s value is pushed into the widgets it
    is linked to, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only. Like the
@@ -990,12 +1004,30 @@ It needs `NodeSpec`s for every class in the file, and:
 5. **Subgraphs.** Expand instances recursively; inner node ids become the path joined with `:`
    (`"12:5"`). A subgraph input that feeds an inner widget, or the widget a nested instance shows,
    shows as a widget on the instance (`SubgraphNode._resolveInputWidget` promotes the first such
-   widget). When the instance's input is not linked, every inner input the subgraph input feeds,
-   widget or socket, takes that widget's value: the one the instance saved (one per such input, in
-   order), or else the one the nested instance saved, or else the inner widget's own. The editor
-   sends it as it is, without the rewrites it makes to the inner widget's own value when it queues
-   (`ExecutableNodeDTO.resolveInput`). On load the editor makes node ids unique across the root
-   graph and every definition
+   widget, in the order of the input's `linkIds`). When the instance's input is not linked, every
+   inner input the subgraph input feeds, widget or socket, takes that widget's value: the one the
+   instance saved, or else the one the nested instance saved, or else the inner widget's own. An
+   instance saves one per such input, in order, unless it saved them by name; a value it once had no
+   input for and set aside (`properties.proxyWidgetErrorQuarantine`) comes before the one in order.
+   The editor sends it as it is, without the rewrites it makes to the inner widget's own value when it
+   queues (`ExecutableNodeDTO.resolveInput`).
+
+   The inner widgets that an instance lists (`properties.proxyWidgets`) get inputs of the subgraph as
+   the editor opens the file (`flushProxyWidgetMigration`), innermost definitions first, so every
+   other instance has them too. A widget that an input shows already only gives that input its value.
+   A `PrimitiveNode`'s gets one input, called by the node's title, for all the widgets it feeds. An
+   entry for a node or a widget that is not there is dropped.
+
+   An input that feeds a DynamicCombo, or a list that grows (an Autogrow), unfolds on the instance: the
+   instance holds an option of its own, starts at the one the inner node holds, and has the inputs of
+   that option (`model.width`), or items of its own (`images.image_1`), after it. The inner nodes have
+   none then, and each that the input feeds takes the instance's. While something inside the subgraph
+   is linked to an input of the option, all of them stay on the inner node. The editor itself loses some
+   of this, which `toApi` keeps: of an instance in another subgraph's instance it sends the option
+   without its inputs, and of a list with several links it links only the first when it opens the file
+   again.
+
+   On load the editor makes node ids unique across the root graph and every definition
    (`normalizeSubgraphDefinitions`): the first definition of an id wins, the first of the nodes
    sharing an id inside one wins, and an inner node whose id is taken gets the next free id after
    `last_node_id` (or a version 1 file's `state.lastNodeId`). Of the nodes sharing an id in the root
@@ -1005,6 +1037,7 @@ It needs `NodeSpec`s for every class in the file, and:
    with its inside; one nested in a subgraph still has its inside queued
    (`SubgraphNode.getInnerNodes` ignores the mode), while its consumers read past it. A subgraph
    that contains itself is refused, as the editor fails to queue it.
+
 6. **Values.** Wrap list values as `{ "__value__": [...] }`. Titles go to `_meta.title`, falling
    back to the class's display name. A `dynamicPrompts` string goes as the editor's
    `processDynamicPrompt` makes it: comments (`//` to the end of the line, `/* */`) dropped, a
@@ -1055,7 +1088,7 @@ The reverse, for a workflow built with `Graph.build`, taken from a prompt ComfyU
 a PNG's `prompt` chunk, to open in the editor or save with `SaveWorkflow`:
 
 ```ts
-EditorWorkflow.fromApi(workflow, specs, { controlMode? }): Effect<EditorWorkflow, ConversionFailed>
+EditorWorkflow.fromApi(workflow, specs, { controlMode?, nodeIds?, unplaceable? }): Effect<EditorWorkflow, ConversionFailed>
 ```
 
 It writes widgets with the tables `toApi` reads them with, so the two cannot drift, and
@@ -1064,7 +1097,10 @@ It writes widgets with the tables `toApi` reads them with, so the two cannot dri
 1. **Node ids.** A node keeps an id that is a whole number written plainly (`"12"`). Any other
    (`"sampler"`, `"012"`, a subgraph's `"12:5"`) gets the next free number after the largest kept,
    in the workflow's key order, which puts the keys that are whole numbers first; links follow.
-   `toApi` gives such a node back under its new number. `last_node_id` is the largest id.
+   `toApi` gives such a node back under its new number. `last_node_id` is the largest id. With
+   `nodeIds: "keep"` such a node keeps its id instead, as when the editor opens a workflow in the API
+   format itself (`loadApiJson`): `"12:5"` becomes `"12_5"`, with another `_` while that is taken.
+   `comfy draw` lays a job out that way, since the job's outputs and errors name its nodes by those ids.
 2. **Widgets.** `widgets_values` holds an entry for each widget the editor draws for the node's
    class and the values it holds, in the order the editor builds them (1 in the conversion
    above), with the entries the prompt never contains: each "control after generate" choice saved
@@ -1117,6 +1153,11 @@ never sends. Like `toApi`, it refuses values the editor makes when it queues (`Q
 `%date:…%` and `%Node.widget%` in a save class's `filename_prefix`, a dynamic prompt with a
 backslash before `{`, or at its end, which the editor cannot send, and an unlinked webcam or Load3D
 scene. A default it would rewrite is saved so that it sends it, or refused the same way.
+
+With `unplaceable: "drop"` it leaves out an input that the editor has no place for, as the editor
+does when it opens the API format itself, and a text that the editor rewrites stays as it is. Only the
+classes and a loop are refused then. `comfy draw` lays a workflow out that way, and says what it left
+out.
 
 Not done:
 

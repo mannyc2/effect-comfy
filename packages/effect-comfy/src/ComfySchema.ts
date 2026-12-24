@@ -383,6 +383,47 @@ export const filePath = (ref: ImageRef): string => {
   return ref.type === "input" ? path : `${path} [${ref.type}]`
 }
 
+// The annotations ComfyUI's `annotated_filepath` reads at the end of a name.
+const annotations: ReadonlyArray<readonly [suffix: string, type: FolderType]> = [
+  [" [input]", "input"],
+  [" [output]", "output"],
+  [" [temp]", "temp"]
+]
+
+// A ComfyUI on Windows writes paths with `\` and reads both. One on Linux
+// takes it for a letter of a name, which no file ComfyUI names itself holds.
+const separator = /[/\\]/
+
+/**
+ * The file that the value of a file input names, such as LoadImage's `image`:
+ * the opposite of `filePath`. It is in the input folder unless the value ends
+ * with another one.
+ *
+ * **Example** (Finding the file a workflow loads)
+ *
+ * ```ts import.meta.vitest
+ * import { ComfySchema } from "effect-comfy"
+ *
+ * ComfySchema.fileRef("masks/cat.png") // => { filename: "cat.png", subfolder: "masks", type: "input" }
+ * ComfySchema.fileRef("ComfyUI_00001_.png [output]") // => { filename: "ComfyUI_00001_.png", subfolder: "", type: "output" }
+ * ```
+ *
+ * @since 0.0.5
+ * @category utils
+ */
+export const fileRef = (value: string): ImageRef => {
+  const [path, type] = Option.getOrElse(
+    Array.findFirst(annotations, ([suffix, folder]) =>
+      String.endsWith(value, suffix)
+        ? Option.some([String.slice(value, 0, -suffix.length), folder] as const)
+        : Option.none()
+    ),
+    () => [value, "input"] as const
+  )
+  const parts = String.split(path, separator)
+  return { filename: Array.lastNonEmpty(parts), subfolder: Array.join(Array.initNonEmpty(parts), "/"), type }
+}
+
 /**
  * What ComfyUI's `GET /view?channel=` makes of an image, which it writes anew
  * as a PNG:

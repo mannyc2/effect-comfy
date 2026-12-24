@@ -126,6 +126,9 @@ const line = Effect.fnUntraced(function* (
     )
   )
   if (Result.isFailure(back)) {
+    // Every node is still there when only what is in the way is left out.
+    const without = yield* Effect.orDie(EditorWorkflow.fromApi(api.value, specs, { unplaceable: "drop" }))
+    assert.strictEqual(without.nodes.length, Record.size(api.value), template.name)
     const reasons = Array.map(back.failure.problems, (problem) => EditorWorkflow.describeProblem(problem))
     return Option.some([
       "refused",
