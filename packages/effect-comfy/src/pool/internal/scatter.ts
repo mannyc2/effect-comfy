@@ -526,118 +526,70 @@ export const findAsset = (
     Order.mapInput(Number.Order, (miss: AssetMiss) => missRank(miss))
   )
 
-type HashProbeError = AssetsDisabled | AssetRefused | ComfyRequestError | CircuitBreaker.CircuitBreakerError
-
-// When no backend reported holding `hash`, surface any transport/circuit error
-// or refusal before trusting a `false` answer from the remaining backends.
-const hashProbeFailure = (
-  errors: ReadonlyArray<HashProbeError>,
-  hasFalseAnswer: boolean
-): Option.Option<AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> => {
-  const transient = Array.findFirst(
-    errors,
-    (error): error is ComfyRequestError => isComfyRequestError(error) && !isNotFound(error)
-  )
-  if (Option.isSome(transient)) {
-    return Option.some(transient.value)
-  }
-  const circuit = Array.findFirst(errors, (error) => isCircuitBreakerError(error))
-  if (Option.isSome(circuit)) {
-    return Option.some(circuitErrorToNoAvailableBackend(circuit.value))
-  }
-  const refused = Array.findFirst(errors, (error) => isAssetRefused(error))
-  if (Option.isSome(refused)) {
-    return Option.some(refused.value)
-  }
-  if (!hasFalseAnswer && Array.isReadonlyArrayNonEmpty(errors)) {
-    return Option.some(firstScatterFailure(errors))
-  }
-  return Option.none()
-}
-
-/**
- * Checks whether any backend in the pool holds the bytes for `hash`, stopping
- * at the first `true`. Refuses to return `false` when any backend could not be
- * checked (transport failure or open circuit).
- */
-export const hasAssetHash = Effect.fnUntraced(function* (
+// The backends that say they hold `hash`, or none when every backend that has
+// the Assets API says it does not. One that could not answer may hold it, so
+// unless another does, its failure is the answer. `enough` stops the search.
+const askForHash = Effect.fnUntraced(function* (
   backends: BackendsService,
   hash: AssetHash,
-  breaker: MaybeBreaker
-): Effect.fn.Return<boolean, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> {
-  const ids = yield* backends.ids
-  if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-  }
-  const probes = yield* Stream.fromIterable(ids).pipe(
+  breaker: MaybeBreaker,
+  enough: (holds: boolean) => boolean
+): Effect.fn.Return<ReadonlyArray<BackendId>, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> {
+  const probes = yield* Stream.fromIterable(yield* backends.ids).pipe(
     Stream.mapEffect(
       (id) =>
-        withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.HasAssetHash({ hash })).pipe(
-          Effect.result
-        ),
+        withCircuitBackend(backends, breaker, id, (handle) =>
+          Effect.map(handle.procedures.HasAssetHash({ hash }), (holds) => ({ id, holds }))
+        ).pipe(Effect.result),
       { concurrency: SCATTER_CONCURRENCY, unordered: true }
     ),
-    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.contains(probe.success, true)),
+    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.exists(probe.success, ({ holds }) => enough(holds))),
     Stream.runCollect
   )
-  const [answered, errors] = Array.separate(probes)
-  const values = Array.getSomes(answered)
-  if (Array.some(values, (has) => has)) {
-    return true
+  const [found, errors] = Array.separate(probes)
+  const answers = Array.getSomes(found)
+  const holders = Array.filter(answers, ({ holds }) => holds)
+  if (Array.isReadonlyArrayNonEmpty(holders)) {
+    return Array.map(holders, ({ id }) => id)
   }
-  const failure = hashProbeFailure(errors, Array.isReadonlyArrayNonEmpty(values))
-  if (Option.isSome(failure)) {
-    return yield* failure.value
+  // A backend whose Assets API is off holds no asset.
+  const unsure = Array.filter(errors, (error) => !isAssetsDisabled(error))
+  if (Array.isReadonlyArrayNonEmpty(unsure)) {
+    return yield* firstScatterFailure(unsure)
   }
-  if (Array.isReadonlyArrayNonEmpty(values)) {
-    return false
+  if (Array.isReadonlyArrayNonEmpty(answers)) {
+    return []
   }
-  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  return yield* Array.isReadonlyArrayNonEmpty(errors)
+    ? firstScatterFailure(errors)
+    : new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
 
-/**
- * Finds every backend in the pool that holds the bytes for `hash`. Refuses to
- * report `AssetBlobNotFound` when any backend could not be checked (transport
- * failure or open circuit).
- */
-export const findHashHolders = Effect.fnUntraced(function* (
+/** Whether a backend of the pool holds the bytes of `hash`, asking up to the first that does. */
+export const hasAssetHash = (
   backends: BackendsService,
   hash: AssetHash,
   breaker: MaybeBreaker
-): Effect.fn.Return<
+): Effect.Effect<boolean, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> =>
+  Effect.map(
+    askForHash(backends, hash, breaker, (holds) => holds),
+    (holders) => Array.isReadonlyArrayNonEmpty(holders)
+  )
+
+/** Every backend that holds the bytes of `hash`; `AssetBlobNotFound` when none does. */
+export const findHashHolders = (
+  backends: BackendsService,
+  hash: AssetHash,
+  breaker: MaybeBreaker
+): Effect.Effect<
   Array.NonEmptyReadonlyArray<BackendId>,
   AssetBlobNotFound | AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend
-> {
-  const ids = yield* backends.ids
-  if (!Array.isReadonlyArrayNonEmpty(ids)) {
-    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-  }
-  const probes = yield* Effect.forEach(
-    ids,
-    (id) =>
-      withCircuitBackend(backends, breaker, id, (handle) =>
-        Effect.map(handle.procedures.HasAssetHash({ hash }), (has) => ({ id, has }))
-      ).pipe(Effect.result),
-    { concurrency: SCATTER_CONCURRENCY }
+> =>
+  Effect.filterOrFail(
+    askForHash(backends, hash, breaker, () => false),
+    (holders) => Array.isReadonlyArrayNonEmpty(holders),
+    () => new AssetBlobNotFound({ hash })
   )
-  const [answered, errors] = Array.separate(probes)
-  const present = Array.getSomes(answered)
-  const holders = Array.map(
-    Array.filter(present, (item) => item.has),
-    (item) => item.id
-  )
-  if (Array.isReadonlyArrayNonEmpty(holders)) {
-    return holders
-  }
-  const failure = hashProbeFailure(errors, Array.isReadonlyArrayNonEmpty(present))
-  if (Option.isSome(failure)) {
-    return yield* failure.value
-  }
-  if (Array.isReadonlyArrayNonEmpty(present)) {
-    return yield* new AssetBlobNotFound({ hash })
-  }
-  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
-})
 
 /** Downloads `ref` in `storage: "local"` mode from whichever backend holds it (`findImage`). */
 export const locateImage = (

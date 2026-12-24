@@ -864,7 +864,8 @@ export const toAssetsPage = (raw: typeof RawAssetsPage.Type): AssetsPage => ({
   nextCursor: raw.next_cursor
 })
 
-const byTagUse: Order.Order<TagCount> = Order.combine(
+/** The most used first, and those used as much by name, as ComfyUI lists them. */
+export const byTagUse: Order.Order<TagCount> = Order.combine(
   Order.flip(Order.mapInput(Order.Number, (tag: TagCount) => tag.count)),
   Order.mapInput(String.Order, (tag: TagCount) => tag.name)
 )

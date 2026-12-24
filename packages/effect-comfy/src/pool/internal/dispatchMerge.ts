@@ -20,6 +20,7 @@ import {
   type TagCount,
   type TagSortBy
 } from "../../ComfySchema.ts"
+import { byTagUse } from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
 import type { RoutingRequest } from "../ComfyRouter.ts"
 import type { RoutingMetadata } from "../PoolRouting.ts"
@@ -133,10 +134,13 @@ export const mergeAssets = (
 }
 
 const byTagName: Order.Order<TagCount> = Order.mapInput(String.Order, (tag) => tag.name)
-const byTagUse: Order.Order<TagCount> = Order.combine(
-  Order.flip(Order.mapInput(Order.Number, (tag: TagCount) => tag.count)),
-  byTagName
-)
+
+const summedTags = (all: ReadonlyArray<ReadonlyArray<TagCount>>): ReadonlyArray<TagCount> => {
+  const counts = Array.reduce(Array.flatten(all), HashMap.empty<string, number>(), (sums, { count, name }) =>
+    HashMap.set(sums, name, Option.getOrElse(HashMap.get(sums, name), () => 0) + count)
+  )
+  return Array.map(Array.fromIterable(HashMap.entries(counts)), ([name, count]) => ({ name, count }))
+}
 
 /** A page over several backends, from every tag of each: a tag's count is the sum of theirs. */
 export const mergeAssetTags = (
@@ -147,13 +151,7 @@ export const mergeAssetTags = (
     readonly sortBy?: TagSortBy | undefined
   }
 ): AssetTagsPage => {
-  const counts = Array.reduce(Array.flatten(all), HashMap.empty<string, number>(), (sums, { count, name }) =>
-    HashMap.set(sums, name, Option.getOrElse(HashMap.get(sums, name), () => 0) + count)
-  )
-  const sorted = Array.sort(
-    Array.map(Array.fromIterable(HashMap.entries(counts)), ([name, count]) => ({ name, count })),
-    asked.sortBy === "name_asc" ? byTagName : byTagUse
-  )
+  const sorted = Array.sort(summedTags(all), asked.sortBy === "name_asc" ? byTagName : byTagUse)
   const end = (asked.offset ?? 0) + (asked.limit ?? 100)
   return {
     tags: Array.take(Array.drop(sorted, asked.offset ?? 0), asked.limit ?? 100),
@@ -171,14 +169,7 @@ export const mergeRefinedAssetTags = (
   all: ReadonlyArray<ReadonlyArray<TagCount>>,
   asked: { readonly limit?: number | undefined }
 ): ReadonlyArray<TagCount> => {
-  const counts = Array.reduce(Array.flatten(all), HashMap.empty<string, number>(), (sums, { count, name }) =>
-    HashMap.set(sums, name, Option.getOrElse(HashMap.get(sums, name), () => 0) + count)
-  )
-  const sorted = Array.sort(
-    Array.map(Array.fromIterable(HashMap.entries(counts)), ([name, count]) => ({ name, count })),
-    byTagUse
-  )
-  return Array.take(sorted, asked.limit ?? 100)
+  return Array.take(Array.sort(summedTags(all), byTagUse), asked.limit ?? 100)
 }
 
 const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)

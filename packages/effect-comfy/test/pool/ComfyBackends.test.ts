@@ -15,16 +15,18 @@ import {
   MutableRef,
   Option,
   Queue,
+  Record,
   Schema,
   Stream
 } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { CircuitBreaker } from "effect/persistence"
 import { TestClock } from "effect/testing"
-import { ComfyConnection, ComfySchema } from "../../src/index.ts"
+import { ComfyConnection, ComfyRpcs, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, PoolError, PoolHooks, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { listen } from "../listen.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -43,6 +45,8 @@ const busyWorkflow = {
 const gpu0 = PoolSchema.BackendId.make("gpu-0")
 const gpu1 = PoolSchema.BackendId.make("gpu-1")
 const gpu2 = PoolSchema.BackendId.make("gpu-2")
+
+const everyKeyOnce = Record.fromEntries(Array.map(ComfyRpcs.allReactivityKeys, (key) => [key, 1] as const))
 
 const healthLabel = (health: PoolSchema.BackendHealth): string =>
   PoolSchema.BackendHealth.match(health, {
@@ -523,6 +527,8 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       assert.strictEqual(opened.circuit, "Open")
       assert.isTrue(PoolSchema.BackendHealth.guards.Unhealthy(opened.health))
 
+      const { woken } = yield* listen(backends.reactivity, ComfyRpcs.allReactivityKeys)
+
       // Advance past openDuration -> HalfOpen, restore backend, and run one non-probe call -> Closed + Healthy.
       yield* TestClock.adjust("2 seconds")
       MutableRef.set(cut, false)
@@ -539,6 +545,37 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       )
       assert.isTrue(Option.isSome(recovered))
       assert.isTrue(Array.some(transitions, ([, , to]) => to === "Healthy"))
+      // The queries read again, though no WebSocket connected.
+      const refreshed = yield* Effect.repeat(woken, { until: (keys) => !Record.isEmptyRecord(keys) })
+      assert.deepStrictEqual(refreshed, everyKeyOnce)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("resetCircuit makes a backend that only its circuit held back healthy, and refreshes the queries", () =>
+    Effect.gen(function* () {
+      const b0 = yield* makeFakeBackend
+      const breakerLayer = ComfyBackends.layerCircuitBreaker({
+        tripPolicy: CircuitBreaker.consecutive(1),
+        openDuration: "60 seconds"
+      })
+      const context = yield* Layer.build(
+        ComfyBackends.layer(
+          { "gpu-0": { connection: { baseUrl: b0.connection.baseUrl } } },
+          { healthCheckInterval: false }
+        ).pipe(Layer.provideMerge(breakerLayer))
+      )
+      const backends = Context.get(context, ComfyBackends.ComfyBackends)
+      const breaker = Context.get(context, CircuitBreaker.CircuitBreaker)
+      yield* backends.probe(gpu0)
+      yield* Effect.flip(breaker.execute(Effect.fail("a call failed"), { key: ComfyBackends.circuitKey(gpu0) }))
+      yield* backends.changes.pipe(
+        Stream.filter((snaps) => Array.some(snaps, (s) => PoolSchema.BackendHealth.guards.Unhealthy(s.health))),
+        Stream.runHead
+      )
+      const { woken } = yield* listen(backends.reactivity, ComfyRpcs.allReactivityKeys)
+      yield* backends.resetCircuit(gpu0)
+      assert.isTrue(PoolSchema.BackendHealth.guards.Healthy((yield* backends.snapshot(gpu0)).health))
+      assert.deepStrictEqual(yield* woken, everyKeyOnce)
     }).pipe(Effect.scoped)
   )
 })

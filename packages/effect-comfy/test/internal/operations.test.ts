@@ -1,5 +1,5 @@
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Context, Effect, Layer } from "effect"
+import { Array, Context, Effect, Layer } from "effect"
 import { HttpClient, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
 import { ComfyClient, ComfySchema } from "../../src/index.ts"
@@ -122,6 +122,37 @@ describe("GetNodeReplacements of a ComfyUI without the route", () => {
       const comfy = Context.get(context, ComfyClient.ComfyClient)
       assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {})
       assert.strictEqual((yield* Effect.flip(comfy("GetFeatures", undefined))).status, 404)
+    }).pipe(Effect.scoped)
+  )
+})
+
+describe("ListJobs of a job whose preview a custom node wrote", () => {
+  it.effect("leaves out the fields of another type, and keeps the rest", () =>
+    Effect.gen(function* () {
+      const id = "00000000-0000-4000-8000-000000000001"
+      const preview = { id: "not-a-uuid", filename: "a.png", subfolder: 3, type: "output", rating: 5 }
+      const server = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              jobs: [{ id, status: "completed", preview_output: preview }],
+              pagination: { offset: 0, limit: 1, total: 1, has_more: false }
+            })
+          )
+        )
+      )
+      const context = yield* Layer.build(
+        ComfyClient.layer({ baseUrl: new URL("http://comfy.test") }).pipe(
+          Layer.provide(Layer.succeed(HttpClient.HttpClient, server)),
+          Layer.provide(Socket.layerWebSocketConstructorGlobal)
+        )
+      )
+      const { jobs } = yield* Context.get(context, ComfyClient.ComfyClient)("ListJobs", {})
+      assert.deepStrictEqual(
+        Array.map(jobs, (job) => job.previewOutput),
+        [{ filename: "a.png", type: "output", rating: 5 }]
+      )
     }).pipe(Effect.scoped)
   )
 })

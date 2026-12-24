@@ -2,7 +2,8 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Array, Bytes, Context, Effect, Layer, Option, Queue, Record, Ref, Stream, String } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
+import { CircuitBreaker } from "effect/persistence"
 import { Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyRpcs, ComfySchema } from "../../src/index.ts"
@@ -147,7 +148,6 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
       const named = yield* comfy("ListAssetTags", { prefix: "of-", sortBy: "name_asc", offset: 2 })
       assert.deepStrictEqual([Array.map(named.tags, (tag) => tag.name), named.total], [["of-ccc", "of-dddd"], 4])
 
-      // RefineAssetTags fans out with max limit so shared tags sum accurately before applying limit.
       const refined = yield* pool("RefineAssetTags", { tagsAll: ["input"], limit: 3 })
       assert.deepStrictEqual(refined, [
         { name: "input", count: 4 },
@@ -162,6 +162,27 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
         { name: "uploaded", count: 2 },
         { name: "of-bb", count: 1 },
         { name: "of-dddd", count: 1 }
+      ])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("counts a refined tag over every backend before it takes the most used", () =>
+    Effect.gen(function* () {
+      const { first, pool, second } = yield* poolOf(withAssets, withAssets)
+      // "both" is second on each backend, and first over the two.
+      const files = [
+        [first, "one"],
+        [second, "two"]
+      ] as const
+      for (const [backend, own] of files) {
+        for (const [i, tags] of [[own, "both"], [own, "both"], [own]].entries()) {
+          yield* backend.own("UploadAsset", { ...uploading(`${own}-${i}`), tags: ["input", ...tags] })
+        }
+      }
+      assert.deepStrictEqual(yield* pool("RefineAssetTags", { limit: 3 }), [
+        { name: "input", count: 6 },
+        { name: "uploaded", count: 6 },
+        { name: "both", count: 4 }
       ])
     }).pipe(Effect.scoped)
   )
@@ -262,6 +283,61 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
       assert.isTrue(yield* pool("HasAssetHash", { hash: presentHash }))
       const again = yield* pool("CreateAssetFromHash", { hash: presentHash, name: "present-copy.txt" })
       assert.strictEqual(again.name, "present-copy.txt")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses to report a hash missing while a backend's circuit is open", () =>
+    Effect.gen(function* () {
+      const first = yield* fakeBackend(withAssets)
+      const second = yield* fakeBackend(withAssets)
+      const breakerLayer = ComfyBackends.layerCircuitBreaker({
+        tripPolicy: CircuitBreaker.consecutive(1),
+        openDuration: "60 seconds"
+      })
+      const backends = ComfyBackends.layer(
+        { "gpu-0": { connection: { baseUrl: first.baseUrl } }, "gpu-1": { connection: { baseUrl: second.baseUrl } } },
+        { healthCheckInterval: false }
+      )
+      const context = yield* Layer.build(
+        ComfyPool.layerClient().pipe(
+          Layer.provide(Layer.mergeAll(backends, PromptDirectory.layerMemory(), inOrder)),
+          Layer.provideMerge(breakerLayer)
+        )
+      )
+      const pool = Context.get(context, ComfyPool.PoolClient)
+      const breaker = Context.get(context, CircuitBreaker.CircuitBreaker)
+      yield* Effect.flip(breaker.execute(Effect.fail("a call failed"), { key: ComfyBackends.circuitKey(gpu1) }))
+
+      const hash = ComfySchema.AssetHash.make(`blake3:${String.repeat("0", 64)}`)
+      assert.instanceOf(yield* Effect.flip(pool("HasAssetHash", { hash })), PoolError.NoAvailableBackend)
+      assert.instanceOf(yield* Effect.flip(pool("CreateAssetFromHash", { hash })), PoolError.NoAvailableBackend)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("says the Assets API is off rather than that an older ComfyUI has no such route", () =>
+    Effect.gen(function* () {
+      const older = yield* fakeBackend({})
+      const off = yield* fakeBackend({})
+      const withoutRoute = Layer.effect(
+        HttpClient.HttpClient,
+        Effect.map(HttpClient.HttpClient, (client) =>
+          HttpClient.transform(client, (effect, request) => {
+            const url = new URL(request.url)
+            return url.origin === older.baseUrl.origin && url.pathname === "/api/assets"
+              ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response("404: Not Found", { status: 404 })))
+              : effect
+          })
+        )
+      )
+      const backends = ComfyBackends.layer(
+        { "gpu-0": { connection: { baseUrl: older.baseUrl } }, "gpu-1": { connection: { baseUrl: off.baseUrl } } },
+        { healthCheckInterval: false }
+      ).pipe(Layer.provide(withoutRoute))
+      const context = yield* Layer.build(
+        ComfyPool.layerClient().pipe(Layer.provide(Layer.mergeAll(backends, PromptDirectory.layerMemory(), inOrder)))
+      )
+      const error = yield* Effect.flip(Context.get(context, ComfyPool.PoolClient)("ListAssets", {}))
+      assert.deepStrictEqual<unknown>(error, new ComfyError.AssetsDisabled({ feature: "assets" }))
     }).pipe(Effect.scoped)
   )
 
