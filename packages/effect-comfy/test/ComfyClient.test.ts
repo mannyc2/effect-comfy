@@ -417,6 +417,27 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
       }).pipe(Effect.scoped)
   )
 
+  it.effect("refuses a base URL that no HTTP request or WebSocket can reach", () =>
+    Effect.gen(function* () {
+      const refused = invalidOption(
+        "baseUrl",
+        "a URL of another scheme, or one without its http://",
+        "an http:, https:, ws: or wss: URL"
+      )
+      // The same words for each, so none repeats a user name, a password or a
+      // token. `admin:` and `localhost:` are read as the scheme.
+      for (const address of [
+        "ftp://comfy.test/",
+        "tcp://admin:hunter2@comfy.test:8188/?token=abc#top",
+        "admin:hunter2@comfy.test:8188",
+        "localhost:8188"
+      ]) {
+        assert.deepStrictEqual(yield* defectOf({ baseUrl: new URL(address) }), refused)
+      }
+      assert.isUndefined(yield* defectOf({ baseUrl: new URL("wss://comfy.test/") }))
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("refuses checks that are not finite and longer than zero, or not sooner than giving up", () =>
     Effect.gen(function* () {
       assert.deepStrictEqual(
@@ -568,10 +589,16 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
         baseUrl: "https://comfy.test/proxy/comfy/",
         addresses: ["https://comfy.test/proxy/comfy/prompt", "wss://comfy.test/proxy/comfy/ws?clientId=me"]
       })
-      // A wss: base URL keeps wss: on the WebSocket.
+      // A ws: or wss: base URL names the same server: requests go over
+      // http: or https:, which an HTTP client can send, and the WebSocket
+      // keeps its scheme.
       assert.deepStrictEqual(yield* addressesOf("wss://comfy.test/proxy/?token=a#top"), {
-        baseUrl: "wss://comfy.test/proxy/",
-        addresses: ["wss://comfy.test/proxy/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
+        baseUrl: "https://comfy.test/proxy/",
+        addresses: ["https://comfy.test/proxy/prompt", "wss://comfy.test/proxy/ws?clientId=me"]
+      })
+      assert.deepStrictEqual(yield* addressesOf("ws://127.0.0.1:8188"), {
+        baseUrl: "http://127.0.0.1:8188/",
+        addresses: ["http://127.0.0.1:8188/prompt", "ws://127.0.0.1:8188/ws?clientId=me"]
       })
       // A path that starts with two slashes, as a host does after a scheme.
       assert.deepStrictEqual(yield* addressesOf("http://comfy.test//other.test/"), {

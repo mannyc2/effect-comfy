@@ -32,6 +32,12 @@ export interface Malformed {
   readonly input: string
 }
 
+/** A link to an output that its source's class, `classType`, does not have: it has `outputs` of them. */
+export interface MissingOutput extends Link {
+  readonly classType: string
+  readonly outputs: number
+}
+
 /** A link whose source node is not in the workflow. */
 export interface MissingSource {
   readonly node: string
@@ -54,6 +60,10 @@ export interface ApiGraph {
 // fraction fails there, and a negative number counts from the end, which no
 // editor or export writes.
 export const isLink = Schema.is(Schema.Tuple([Schema.String, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))]))
+
+/** What an input holds, when that is a link. */
+export const asLink = (value: unknown): Option.Option<readonly [source: string, slot: number]> =>
+  isLink(value) ? Option.some(value) : Option.none()
 
 /** Reads the links of a workflow's nodes, given by id with their inputs. */
 export const fromNodes = (
@@ -86,6 +96,28 @@ export const fromNodes = (
     )
   }
 }
+
+/**
+ * The links to an output that their source's class does not have. A source
+ * whose class `specs` lacks may have any.
+ */
+export const missingOutputs = (
+  nodes: Readonly<Record<string, { readonly class_type: string }>>,
+  specs: Readonly<Record<string, { readonly outputs: ReadonlyArray<unknown> }>>,
+  links: ReadonlyArray<Link>
+): ReadonlyArray<MissingOutput> =>
+  Array.getSomes(
+    Array.map(links, (link) =>
+      Option.gen(function* () {
+        const { class_type: classType } = yield* Record.get(nodes, link.source)
+        const { outputs } = yield* Record.get(specs, classType)
+        if (link.slot < outputs.length) {
+          return yield* Option.none()
+        }
+        return { ...link, classType, outputs: outputs.length }
+      })
+    )
+  )
 
 /**
  * Each group of nodes that feed each other, by id, in id order: the strongly
