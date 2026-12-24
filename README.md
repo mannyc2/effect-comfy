@@ -76,7 +76,8 @@ Effect's source, at the version this package pins, is vendored in `repos/effect`
 `git subtree`) so you and coding agents can read it. After bumping `effect`, run
 `bun run sources:update`.
 
-Conventions, tooling and the release process are in [AGENTS.md](./AGENTS.md).
+The rules for changing the code are in [AGENTS.md](./AGENTS.md). The tooling and the release process are in
+[CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## License
 
