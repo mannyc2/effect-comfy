@@ -858,7 +858,7 @@ layer(Env, { buildPerTest: true })("FakeComfy sockets", (it) => {
       )
       assert.deepStrictEqual(
         Array.map(seen, (messages) => Array.map(messages, (message) => message.type)),
-        Array.makeBy(2, () => ["progress_state", "progress", "progress_state", "execution_interrupted"])
+        Array.makeBy(2, () => ["progress_state", "progress_state", "progress", "execution_interrupted"])
       )
       // A client that watches it still learns how it ended, from the history,
       // which keeps the messages that were not sent.

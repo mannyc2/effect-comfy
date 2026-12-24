@@ -39,6 +39,7 @@ commit that moves `repos/effect` to the matching `effect@<version>` tag.
 | `alchemy` + `@alchemy.run/github` | 2.0.0-beta.88     | Release stack                                                 |
 | `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
 | `effect-oxlint`                   | 0.5.1             | What the repo's own lint rules are written with               |
+| `oxc-parser`                      | 0.164.0           | What those rules and the suppression list read files with     |
 | `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
 | Bun                               | 1.4.5             | Package manager and script runner                             |
 

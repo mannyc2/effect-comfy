@@ -147,8 +147,10 @@ const progress = PromptState.fold(comfy("Run", { workflow }), { workflow }).pipe
 
 Every procedure runs in a span named after it, which carries ids, counts and sizes as `comfy.*`
 attributes but never a workflow's values, a prompt's text or the name of a file. `ComfyTrace.run`
-adds spans for one run: `comfy.run`, `comfy.queue_wait` and one per node, with its steps, duration
-and step rate. Provide a `Tracer`, such as an Otlp layer from `effect/observability`, to export them:
+adds spans for one run: `comfy.run`, `comfy.queue_wait` and one each time a node runs, with its
+steps, duration and step rate. The spans of nodes that run at the same time overlap, and a node in a
+loop has one for each turn. Provide a `Tracer`, such as an Otlp layer from `effect/observability`, to
+export them:
 
 ```ts
 const traced = comfy("Run", { workflow }).pipe(ComfyTrace.run({ workflow }))
@@ -315,7 +317,8 @@ Any API workflow, built or exported from the editor, can be checked before it co
 required inputs, kinds, ranges, fixed choices, link types, loops and ComfyUI's dynamic inputs.
 `ComfyPreflight.check` runs the same check against the server's own definitions, asking only for
 the classes the workflow uses, and also finds the classes, model files and input images the server
-lacks, each with the nearest it has. Both report every problem at once:
+lacks, each with the nearest it has; `checkAll` gives a report for each of several workflows. They
+all report every problem at once:
 
 ```ts
 import { ComfyPreflight } from "effect-comfy"

@@ -1,25 +1,57 @@
 import { Array, Option, String } from "effect"
+import type { Expression } from "oxc-parser"
 import { assert, describe, it } from "vitest"
-import { callOf, exportedDeclarationOf, isFunctionExpression, sourceModuleOf, taggedOfInit } from "./sources.ts"
+import {
+  callOf as callOfNode,
+  exportedDeclarationOf,
+  isFunctionExpression as isFunctionNode,
+  sourceModuleOf,
+  taggedOfInit as taggedOfNode
+} from "./sources.ts"
 
 // What a file's source exports under each name, as the module it comes from and its name there.
 const exportsIn = (text: string): Array<readonly [string, readonly [from: string, name: string]]> => [
   ...sourceModuleOf(text).exports
 ]
 
+// The text of a node of `text`, empty without one.
+const written = (text: string, node: Option.Option<{ readonly start: number; readonly end: number }>): string =>
+  Option.match(node, { onNone: () => "", onSome: ({ end, start }) => String.slice(text, start, end) })
+
+// Each top-level declaration of a file's source, with its type and value as the source writes them.
+const declaredIn = (text: string) =>
+  Array.map([...sourceModuleOf(text).declarations.values()], ({ init, type, ...declaration }) => ({
+    ...declaration,
+    type: written(text, type),
+    init: written(text, init)
+  }))
+
 // The value of each top-level declaration of a file's source, by name.
 const initsIn = (text: string): Array<readonly [name: string, init: string]> =>
-  Array.map([...sourceModuleOf(text).declarations.values()], ({ name, init }) => [name, init] as const)
+  Array.map(declaredIn(text), ({ name, init }) => [name, init] as const)
+
+// What a reader gives for `init`, read as the value of a const.
+const readInit = <A>(init: string, read: (init: Expression) => A): A =>
+  read(
+    Option.getOrThrow(
+      Option.getOrThrow(Array.head([...sourceModuleOf(`const a = ${init}`).declarations.values()])).init
+    )
+  )
+
+const isFunctionExpression = (init: string) => readInit(init, (node) => isFunctionNode(node))
+const callOf = (init: string) => readInit(init, (node) => callOfNode(node))
+const taggedOfInit = (init: string) => readInit(init, (node) => taggedOfNode(node))
 
 describe("sourceModuleOf", () => {
   it("splits a const's type from its value at the assignment, not at an arrow", () => {
-    const declared = sourceModuleOf("export const f: <A>(a: A) => Array<A> = (a) => [a]\n").declarations.get("f")
-    assert.deepStrictEqual(declared, {
-      name: "f",
-      isFunctionDeclaration: false,
-      type: "<A>(a: A) => Array<A>",
-      init: "(a) => [a]"
-    })
+    assert.deepStrictEqual(declaredIn("export const f: <A>(a: A) => Array<A> = (a) => [a]\n"), [
+      {
+        name: "f",
+        isFunctionDeclaration: false,
+        type: "<A>(a: A) => Array<A>",
+        init: "(a) => [a]"
+      }
+    ])
   })
 
   it("reads a statement up to the next line that is not indented, and skips comments", () => {
@@ -37,13 +69,9 @@ describe("sourceModuleOf", () => {
       "\n"
     )
     assert.deepStrictEqual(
-      Array.map([...sourceModuleOf(text).declarations.values()], ({ name, init, isFunctionDeclaration }) => [
-        name,
-        init,
-        isFunctionDeclaration
-      ]),
+      Array.map(declaredIn(text), ({ name, init, isFunctionDeclaration }) => [name, init, isFunctionDeclaration]),
       [
-        ["Shape", 'Schema.Union([Circle, Square]).pipe(\n            \n  Schema.toTaggedUnion("_tag")\n)', false],
+        ["Shape", 'Schema.Union([Circle, Square]).pipe(\n  // the tag\n  Schema.toTaggedUnion("_tag")\n)', false],
         ["gen", "", true],
         ["load", "", true]
       ]
@@ -56,7 +84,10 @@ describe("sourceModuleOf", () => {
       Array.map(exportsIn(text), ([name]) => name),
       ["pattern", "f"]
     )
-    assert.isTrue(isFunctionExpression(sourceModuleOf(text).declarations.get("f")?.init ?? ""))
+    assert.deepStrictEqual(
+      Array.map(initsIn(text), ([, init]) => isFunctionExpression(init)),
+      [false, true]
+    )
   })
 
   it("keeps a backtick in a regex literal from reaching the next statement", () => {
@@ -173,14 +204,13 @@ describe("sourceModuleOf", () => {
     assert.deepStrictEqual([...sourceModuleOf(text).declarations.keys()], ["gen", "spaced"])
   })
 
-  it("reads single-quoted module specifiers and never drops an unparsed from clause", () => {
+  it("reads single-quoted module specifiers", () => {
     const text = Array.join(
       [
         "import * as B from './b.ts'",
         "import { b } from './b.ts'",
         "export { b } from './b.ts'",
         "export * from './b.ts'",
-        "export { bad } from notQuoted",
         ""
       ],
       "\n"
@@ -195,6 +225,68 @@ describe("sourceModuleOf", () => {
     )
     assert.deepStrictEqual(exportsIn(text), [["b", ["./b.ts", "b"]]])
     assert.deepStrictEqual(module.reexports, ["./b.ts"])
+  })
+
+  it("reads nothing from a file with a syntax error", () => {
+    const module = sourceModuleOf("export const f = () => 1\nexport { bad } from notQuoted\n")
+    assert.deepStrictEqual([...module.declarations], [])
+    assert.deepStrictEqual([...module.exports], [])
+  })
+
+  it("reads what `declare` declares", () => {
+    const text = "export declare const f: (n: number) => number\nexport declare function g(n: number): number\n"
+    assert.deepStrictEqual(declaredIn(text), [
+      { name: "f", isFunctionDeclaration: false, type: "(n: number) => number", init: "" },
+      { name: "g", isFunctionDeclaration: true, type: "", init: "" }
+    ])
+  })
+
+  it("does not read the code a template literal holds at the margin", () => {
+    const text = Array.join(
+      [
+        "export const text = trim(`",
+        'import { a } from "./a.ts"',
+        "export const b = 1",
+        'export * from "./c.ts"',
+        "`)",
+        ""
+      ],
+      "\n"
+    )
+    const module = sourceModuleOf(text)
+    assert.deepStrictEqual([...module.declarations.keys()], ["text"])
+    assert.deepStrictEqual(exportsIn(text), [["text", ["", "text"]]])
+    assert.deepStrictEqual([...module.imports], [])
+    assert.deepStrictEqual(module.reexports, [])
+  })
+
+  it("reads a const's value inside a cast", () => {
+    const text = Array.join(
+      [
+        "export const f = ((a) => a) as F",
+        "export const g = function() {} as unknown as G",
+        "export const h = make(1)!",
+        "export const i = ((a) => a) satisfies I",
+        ""
+      ],
+      "\n"
+    )
+    assert.deepStrictEqual(initsIn(text), [
+      ["f", "(a) => a"],
+      ["g", "function() {}"],
+      ["h", "make(1)"],
+      ["i", "(a) => a"]
+    ])
+  })
+
+  it("reads a value that goes on at the margin", () => {
+    const init = "dual(2, (self: Box, f: F): G =>\n(input) => f(self, input))"
+    assert.deepStrictEqual(initsIn(`export const map = ${init}\n`), [["map", init]])
+  })
+
+  it("does not take a call's type arguments for a second const", () => {
+    const text = "export const g = make(kind)<number, string>((m) => m)\n"
+    assert.deepStrictEqual(initsIn(text), [["g", "make(kind)<number, string>((m) => m)"]])
   })
 
   it("keeps tokens apart when stripping block comments", () => {
@@ -214,18 +306,22 @@ describe("sourceModuleOf", () => {
   })
 
   it("splits a const whose type ends in > directly before =", () => {
-    assert.deepStrictEqual(sourceModuleOf("export const f: Array<number>=(a) => [a]\n").declarations.get("f"), {
-      name: "f",
-      isFunctionDeclaration: false,
-      type: "Array<number>",
-      init: "(a) => [a]"
-    })
-    assert.deepStrictEqual(sourceModuleOf("export const g: <A>(a: A) => Array<A>=(a) => [a]\n").declarations.get("g"), {
-      name: "g",
-      isFunctionDeclaration: false,
-      type: "<A>(a: A) => Array<A>",
-      init: "(a) => [a]"
-    })
+    assert.deepStrictEqual(declaredIn("export const f: Array<number>=(a) => [a]\n"), [
+      {
+        name: "f",
+        isFunctionDeclaration: false,
+        type: "Array<number>",
+        init: "(a) => [a]"
+      }
+    ])
+    assert.deepStrictEqual(declaredIn("export const g: <A>(a: A) => Array<A>=(a) => [a]\n"), [
+      {
+        name: "g",
+        isFunctionDeclaration: false,
+        type: "<A>(a: A) => Array<A>",
+        init: "(a) => [a]"
+      }
+    ])
   })
 })
 
@@ -344,6 +440,14 @@ describe("callOf", () => {
       Option.some([["Schema", "decodeUnknownResult"], 2] as const)
     )
     assert.deepStrictEqual(callOf("f(/[(,]/u, g<A, B>(x))"), Option.some([["f"], 2] as const))
+    assert.deepStrictEqual(callOf("dual(2, (self) => make(self)<A, B>(1))"), Option.some([["dual"], 2] as const))
+  })
+
+  it("reads a callee written over two lines", () => {
+    assert.deepStrictEqual(
+      callOf("Effect\n  .fnUntraced(function*() {})"),
+      Option.some([["Effect", "fnUntraced"], 1] as const)
+    )
   })
 
   it("gives nothing for a comparison, a call followed by more, or one with a spread argument", () => {

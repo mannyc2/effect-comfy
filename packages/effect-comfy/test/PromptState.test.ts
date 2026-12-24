@@ -1,11 +1,10 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, type Duration, Effect, Exit, Option, Predicate, Record, Schema, Stream, String } from "effect"
+import { Array, type Duration, Effect, Exit, Option, Record, Schema, Stream, String } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
+import { promptId, reported, turn } from "./reported.ts"
 
 const { RunEvent } = ComfySchema
-
-const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
 
 // A report on a node ComfyUI left out: a choice list of over 20 it sends no
 // definition for (`null`), and a key of a custom node's own.
@@ -52,25 +51,6 @@ const timedScan = (
   Array.scan(events, PromptState.initial, (state, [at, event]) => PromptState.reduce(state, event, { at }))
 
 const finalOf = <A>(all: ReadonlyArray<A>): A => Option.getOrElse(Array.last(all), () => assert.fail("no snapshot"))
-
-// A `progress_state` message: the state of each node that has started, by id,
-// and the workflow's node that shows it when it is another.
-const reported = (
-  nodes: Record.ReadonlyRecord<
-    string,
-    ComfySchema.NodeExecutionState | readonly [ComfySchema.NodeExecutionState, string]
-  >
-): ComfySchema.RunEvent =>
-  RunEvent.cases.ProgressState.make({
-    promptId,
-    nodes: Record.map(nodes, (told, nodeId) => {
-      const [state, displayNodeId] = Predicate.isString(told) ? [told, nodeId] : told
-      return { nodeId, displayNodeId, realNodeId: String.replace(nodeId, /\..*$/, ""), state, value: 0, max: 1 }
-    })
-  })
-
-// The id of the copy a loop started by "8" makes of "3" for one turn.
-const turn = (n: number) => `8.0.0.${n}_3`
 
 // Each event after the time before it has passed.
 const timed = <E = never>(
