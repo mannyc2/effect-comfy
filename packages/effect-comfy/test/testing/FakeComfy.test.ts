@@ -355,7 +355,7 @@ layer(Env, { buildPerTest: true })("FakeComfy scenarios", (it) => {
         outcome(postJson(`/userdata/workflows%2F${classType}.json`, { prompt: scenario(classType) }))
       )
       assert.deepStrictEqual(outcomes, ["200", "200"])
-      const files = yield* Ref.get(fake.files)
+      const files = yield* fake.files
       assert.deepStrictEqual(
         Record.get(files, "workflows/DropsReply.json"),
         Option.some({ prompt: scenario("DropsReply") })
@@ -932,21 +932,22 @@ layer(Env, { buildPerTest: true })("FakeComfy node classes and models", (it) => 
 layer(Env, { buildPerTest: true })("FakeComfy user data and history", (it) => {
   it.effect("lists each folder once, by its whole path from the user's folder", () =>
     Effect.gen(function* () {
-      const fake = yield* FakeComfy.Fake
-      yield* Ref.set(fake.files, { "workflows/a/b/c.json": {}, "workflows/a/d.json": {} })
+      yield* postJson("/userdata/workflows%2Fnested%2Fb%2Fc.json", {})
+      yield* postJson("/userdata/workflows%2Fnested%2Fd.json", {})
       const response = yield* get("/v2/userdata?path=workflows")
       const listed = yield* Schema.decodeUnknownEffect(Listing)(yield* response.json)
+      const written = Array.filter(listed, (entry) => String.startsWith(entry.path, "workflows/nested"))
       // Neither ComfyUI's `os.walk` nor the fake promises an order, so compare sorted.
       assert.deepStrictEqual(
         Array.map(
-          Array.sortWith(listed, (entry) => entry.path, Order.String),
+          Array.sortWith(written, (entry) => entry.path, Order.String),
           (entry) => [entry.type, entry.name, entry.path]
         ),
         [
-          ["directory", "a", "workflows/a"],
-          ["directory", "b", "workflows/a/b"],
-          ["file", "c.json", "workflows/a/b/c.json"],
-          ["file", "d.json", "workflows/a/d.json"]
+          ["directory", "nested", "workflows/nested"],
+          ["directory", "b", "workflows/nested/b"],
+          ["file", "c.json", "workflows/nested/b/c.json"],
+          ["file", "d.json", "workflows/nested/d.json"]
         ]
       )
     }).pipe(Effect.scoped)
@@ -2403,7 +2404,10 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it)
         yield* PubSub.take(events),
         ComfyEvents.ServerEvent.cases.Status.make({ queueRemaining: 0 })
       )
-      assert.strictEqual(yield* Queue.take((yield* FakeComfy.Fake).hellos), ComfyEvents.featureFlags)
+      assert.deepStrictEqual(
+        yield* Stream.runHead(Stream.filter((yield* FakeComfy.Fake).hellos, (all) => all.length > 0)),
+        Option.some([ComfyEvents.featureFlags])
+      )
       assert.isTrue(connection.baseUrl.hostname === "comfyui.invalid")
     }).pipe(Effect.scoped)
   )

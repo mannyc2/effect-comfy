@@ -514,11 +514,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       )
       assert.strictEqual(statusOf(upgraded), 101)
       assert.isTrue(answered(upgraded))
-      const { posts } = yield* FakeComfy.Fake
-      assert.lengthOf(
-        Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
-        1
-      )
+      assert.lengthOf(yield* (yield* FakeComfy.Fake).posted("/interrupt"), 1)
     }).pipe(Effect.scoped)
   )
 
@@ -537,8 +533,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
         (received) => answered(received)
       )
       assert.include(response, "Give promptId, or any to interrupt whatever runs")
-      const { posts } = yield* FakeComfy.Fake
-      assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/interrupt"))
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/interrupt"), [])
     }).pipe(Effect.scoped)
   )
 

@@ -4,7 +4,7 @@
  * them.
  */
 import { NodeServices } from "@effect/platform-node"
-import { Array, Effect, Layer, Ref, Schema, Stream } from "effect"
+import { Effect, Layer, Schema, Stream } from "effect"
 import { Tool } from "effect/ai"
 import { SecureRandom } from "effect/crypto"
 import { Rpc, RpcGroup, RpcTest } from "effect/rpc"
@@ -45,13 +45,7 @@ export const client = RpcTest.makeClient(ComfyRpcs.ComfyRpcs, { flatten: true })
 export const Guarded = ComfyRpcs.ComfyRpcs.middleware(RpcGuards.BearerToken)
 export const guardedClient = RpcTest.makeClient(Guarded, { flatten: true })
 
-export const sentBodies = Effect.gen(function* () {
-  const { posts } = yield* FakeComfy.Fake
-  return Array.map(
-    Array.filter(yield* Ref.get(posts), (post) => post.path === "/prompt"),
-    (post) => post.body
-  )
-})
+export const sentBodies = Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted("/prompt"))
 
 export const workflow = { "3": { class_type: "KSampler", inputs: { seed: 1 } } }
 export const workflowJson = '{"3":{"class_type":"KSampler","inputs":{"seed":1}}}'

@@ -178,7 +178,6 @@ import {
   Option,
   Order,
   Predicate,
-  Queue,
   Redacted,
   Record,
   Ref,
@@ -853,7 +852,18 @@ const promptExtraData = (
 }
 
 /**
- * The fake's state, for tests to inspect and drive.
+ * A JSON body POSTed to the fake, and the path it was sent to.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export interface Post {
+  readonly path: string
+  readonly body: unknown
+}
+
+/**
+ * What the fake was sent and holds, for tests to read, and what drives it.
  *
  * @since 0.0.0
  * @category services
@@ -861,18 +871,32 @@ const promptExtraData = (
 export class Fake extends Context.Service<
   Fake,
   {
-    /** Every JSON body POSTed to the fake, with its path, in order. */
-    readonly posts: Ref.Ref<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>
-    /** The first text message of each WebSocket client, in order. */
-    readonly hellos: Queue.Queue<string>
-    /** The class of every `GET /object_info/{class}`, in order. */
-    readonly classRequests: Ref.Ref<ReadonlyArray<string>>
+    /** Every JSON body POSTed to the fake so far, with its path, in order. */
+    readonly posts: Effect.Effect<ReadonlyArray<Post>>
+    /**
+     * The JSON bodies POSTed to one path so far (`/prompt`, `/interrupt`), in
+     * order.
+     *
+     * @since 0.0.5
+     */
+    readonly posted: (path: string) => Effect.Effect<ReadonlyArray<unknown>>
+    /**
+     * The first text message of each WebSocket client, in the order they came:
+     * now, then after each change.
+     */
+    readonly hellos: Stream.Stream<ReadonlyArray<string>>
+    /** The class of every `GET /object_info/{class}` so far, in order. */
+    readonly classRequests: Effect.Effect<ReadonlyArray<string>>
     /** The user's data files, by path in the user's folder (`workflows/a.json`). */
-    readonly files: Ref.Ref<Readonly<Record<string, unknown>>>
-    /** The `comfy-user` header of each user data request, `""` when absent. */
-    readonly users: Ref.Ref<ReadonlyArray<string>>
-    /** The raw multipart body of the last upload. */
-    readonly upload: Ref.Ref<string>
+    readonly files: Effect.Effect<Readonly<Record<string, unknown>>>
+    /** The `comfy-user` header of each user data request so far, `""` when absent. */
+    readonly users: Effect.Effect<ReadonlyArray<string>>
+    /**
+     * The raw multipart body of each upload so far, as text, in order.
+     *
+     * @since 0.0.5
+     */
+    readonly uploadBodies: Effect.Effect<ReadonlyArray<string>>
     /** Lets prompts with a `Waits` node run, and a running `Busy` one succeed. */
     readonly release: Effect.Effect<void>
     /** Closes every WebSocket from the server side. */
@@ -1001,6 +1025,18 @@ interface State {
   readonly logs: Ref.Ref<ReadonlyArray<LogWrite>>
   /** The client ids subscribed to the log, in the order they subscribed. */
   readonly logSubscribers: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** Every JSON body POSTed, in order. */
+  readonly posts: Ref.Ref<ReadonlyArray<Post>>
+  /** The first text message of each WebSocket client, in order. */
+  readonly hellos: SubscriptionRef.SubscriptionRef<ReadonlyArray<string>>
+  /** The class of every `GET /object_info/{class}`, in order. */
+  readonly classRequests: Ref.Ref<ReadonlyArray<string>>
+  /** The user's data files, by path in the user's folder. */
+  readonly files: Ref.Ref<Readonly<Record<string, unknown>>>
+  /** The `comfy-user` header of each user data request. */
+  readonly users: Ref.Ref<ReadonlyArray<string>>
+  /** The raw multipart body of each upload, in order. */
+  readonly uploadBodies: Ref.Ref<ReadonlyArray<string>>
   /** Whether ComfyUI has read its terminal's size, which a `logs` message sends only when it changes. */
   readonly terminalSized: Ref.Ref<boolean>
   /** ComfyUI's asset database, and what the Assets API's routes need of the rest. */
@@ -1213,8 +1249,8 @@ const fakeLayer = (options: Options) =>
             ))
       })
       const uploaded = yield* Ref.make<ReadonlyArray<string>>([])
-      const posts = yield* Ref.make<ReadonlyArray<{ readonly path: string; readonly body: unknown }>>([])
-      const upload = yield* Ref.make("")
+      const posts = yield* Ref.make<ReadonlyArray<Post>>([])
+      const uploadBodies = yield* Ref.make<ReadonlyArray<string>>([])
       const state: State = {
         prompts: yield* SubscriptionRef.make<Prompts>({
           running: [],
@@ -1233,6 +1269,12 @@ const fakeLayer = (options: Options) =>
         queued: yield* Ref.make<ReadonlyArray<ApiWorkflow.ApiWorkflow>>([]),
         logs: yield* Ref.make<ReadonlyArray<LogWrite>>([]),
         logSubscribers: yield* SubscriptionRef.make<ReadonlyArray<string>>([]),
+        posts,
+        hellos: yield* SubscriptionRef.make<ReadonlyArray<string>>([]),
+        classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
+        files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
+        users: yield* Ref.make<ReadonlyArray<string>>([]),
+        uploadBodies,
         terminalSized: yield* Ref.make(false),
         assets: {
           enabled: assetsEnabled(options),
@@ -1242,7 +1284,7 @@ const fakeLayer = (options: Options) =>
           files: images,
           uploaded,
           posts,
-          upload
+          uploadBodies
         },
         options
       }
@@ -1548,12 +1590,16 @@ const fakeLayer = (options: Options) =>
       )
 
       const fake = Fake.of({
-        posts,
-        hellos: yield* Queue.unbounded<string>(),
-        classRequests: yield* Ref.make<ReadonlyArray<string>>([]),
-        files: yield* Ref.make(Record.mapKeys(savedWorkflows, (path) => `workflows/${path}`)),
-        users: yield* Ref.make<ReadonlyArray<string>>([]),
-        upload,
+        posts: Ref.get(state.posts),
+        posted: (path) =>
+          Effect.map(Ref.get(state.posts), (all) =>
+            Array.filterMap(all, (post) => (post.path === path ? Result.succeed(post.body) : Result.failVoid))
+          ),
+        hellos: SubscriptionRef.changes(state.hellos),
+        classRequests: Ref.get(state.classRequests),
+        files: Ref.get(state.files),
+        users: Ref.get(state.users),
+        uploadBodies: Ref.get(state.uploadBodies),
         release: SubscriptionRef.update(state.prompts, (prompts) => ({ ...prompts, released: true })),
         dropSockets: Effect.gen(function* () {
           const sockets = yield* SubscriptionRef.getAndSet(state.sockets, [])
@@ -1707,15 +1753,17 @@ const jobSortKey = (sortBy: string, job: Readonly<Record<string, unknown>>): num
 // Notes a POSTed JSON body in `posts`, then decodes it.
 const recordPost = <A>(path: string, schema: Schema.Decoder<A>) =>
   requestJson.pipe(
-    Effect.tap((body) => Effect.flatMap(Fake, (fake) => Ref.update(fake.posts, (all) => [...all, { path, body }]))),
+    Effect.tap((body) =>
+      Effect.flatMap(FakeState, (state) => Ref.update(state.posts, (all) => [...all, { path, body }]))
+    ),
     Effect.flatMap((body) => Schema.decodeUnknownEffect(schema)(body)),
     Effect.orDie
   )
 
 const recordUser = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest
-  const fake = yield* Fake
-  yield* Ref.update(fake.users, (all) => [...all, request.headers["comfy-user"] ?? ""])
+  const state = yield* FakeState
+  yield* Ref.update(state.users, (all) => [...all, request.headers["comfy-user"] ?? ""])
 })
 
 // The folders a user data path is in, from the top, without the user's own:
@@ -1733,8 +1781,9 @@ interface UserData {
 }
 
 const userData = Effect.gen(function* () {
-  const files = yield* Ref.get((yield* Fake).files)
-  const made = yield* Ref.get((yield* FakeState).folders)
+  const state = yield* FakeState
+  const files = yield* Ref.get(state.files)
+  const made = yield* Ref.get(state.folders)
   const holding = HashSet.fromIterable(Array.flatMap(Record.keys(files), (file) => foldersOf(file)))
   return { files, folders: HashSet.union(made, holding) }
 })
@@ -2328,7 +2377,6 @@ const clientIdOf = (sent: Option.Option<string>) =>
 // ComfyUI's side of one WebSocket, until it closes.
 const serveSocket = Effect.fnUntraced(function* (clientId: string, socket: Socket.Socket) {
   const state = yield* FakeState
-  const fake = yield* Fake
   const writer = yield* socket.writer
   // A socket that closed before the fake could read it has nothing to serve.
   const reader = yield* Effect.option(socket.reader)
@@ -2359,7 +2407,7 @@ const serveSocket = Effect.fnUntraced(function* (clientId: string, socket: Socke
     (message) => Predicate.isString(message)
   )
   if (Option.isSome(hello)) {
-    yield* Queue.offer(fake.hellos, hello.value)
+    yield* SubscriptionRef.update(state.hellos, (all) => [...all, hello.value])
     // ComfyUI answers a client's first message, its feature flags, with its own.
     if (isFeatureFlags(hello.value)) {
       yield* writer.write(frame("feature_flags", yield* features))
@@ -2452,8 +2500,8 @@ const Routes = Layer.mergeAll(
     "/object_info/:nodeClass",
     Effect.gen(function* () {
       const { nodeClass = "" } = yield* HttpRouter.params
-      const fake = yield* Fake
-      yield* Ref.update(fake.classRequests, (all) => [...all, nodeClass])
+      const state = yield* FakeState
+      yield* Ref.update(state.classRequests, (all) => [...all, nodeClass])
       // ComfyUI answers a class it does not have with an empty object.
       return json(
         Option.match(Record.get(yield* nodeClasses, nodeClass), {
@@ -2621,7 +2669,7 @@ const Routes = Layer.mergeAll(
       if (Result.isFailure(path)) {
         return path.failure
       }
-      const files = yield* Ref.get((yield* Fake).files)
+      const files = yield* Ref.get((yield* FakeState).files)
       return Option.match(Record.get(files, path.success), { onNone: () => empty(404), onSome: (file) => json(file) })
     })
   ),
@@ -2648,7 +2696,7 @@ const Routes = Layer.mergeAll(
         return empty(400)
       }
       const body = yield* Effect.orDie(requestJson)
-      yield* Ref.update((yield* Fake).files, (saved) => Record.set(saved, path.success, body))
+      yield* Ref.update((yield* FakeState).files, (saved) => Record.set(saved, path.success, body))
       return json((yield* fullInfo) ? fileInfo(path.success) : path.success)
     })
   ),
@@ -2665,7 +2713,6 @@ const Routes = Layer.mergeAll(
       if (Result.isFailure(to)) {
         return to.failure
       }
-      const { files } = yield* Fake
       const data = yield* userData
       if (!(yield* overwrites) && exists(data, to.success)) {
         return conflict
@@ -2685,7 +2732,7 @@ const Routes = Layer.mergeAll(
       if (target !== to.success && exists(data, target)) {
         return serverError
       }
-      yield* Ref.set(files, Record.set(Record.remove(data.files, from.success), target, moved.value))
+      yield* Ref.set((yield* FakeState).files, Record.set(Record.remove(data.files, from.success), target, moved.value))
       return json((yield* fullInfo) ? fileInfo(target) : target)
     })
   ),
@@ -2702,7 +2749,7 @@ const Routes = Layer.mergeAll(
       if (isFolder(yield* userData, path.success)) {
         return serverError
       }
-      yield* Ref.update((yield* Fake).files, (saved) => Record.remove(saved, path.success))
+      yield* Ref.update((yield* FakeState).files, (saved) => Record.remove(saved, path.success))
       return HttpServerResponse.empty({ status: 204 })
     })
   ),
@@ -2730,13 +2777,12 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const state = yield* FakeState
-      const fake = yield* Fake
       // ComfyUI logs the request before it reads the body.
       yield* writeLog(state, gotPrompt)
       const text = yield* Effect.orDie(request.text)
       const posted = yield* Effect.orDie(decodeJson(text))
       const body = yield* Effect.orDie(Schema.decodeUnknownEffect(PromptBody)(posted))
-      yield* Ref.update(fake.posts, (all) => [...all, { path: "/prompt", body: posted }])
+      yield* Ref.update(state.posts, (all) => [...all, { path: "/prompt", body: posted }])
       // ComfyUI numbers a body before it checks the rest: by the `number` it
       // sends, which must be one to `float()`, or else by its count, which
       // only then moves on, so a body it refuses uses up a number too.
@@ -2919,10 +2965,9 @@ const Routes = Layer.mergeAll(
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       const state = yield* FakeState
-      const fake = yield* Fake
       const posted = yield* Effect.option(decodeJson(yield* Effect.orDie(request.text)))
       if (Option.isSome(posted)) {
-        yield* Ref.update(fake.posts, (all) => [...all, { path: "/interrupt", body: posted.value }])
+        yield* Ref.update(state.posts, (all) => [...all, { path: "/interrupt", body: posted.value }])
       }
       // ComfyUI reads a body that is not JSON as `{}`, and fails on JSON that
       // is not an object, which has no `get`.
@@ -3110,10 +3155,9 @@ const Routes = Layer.mergeAll(
     "/upload/image",
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const fake = yield* Fake
       const state = yield* FakeState
       const raw = new Uint8Array(yield* Effect.orDie(request.arrayBuffer))
-      yield* Ref.set(fake.upload, new TextDecoder().decode(raw))
+      yield* Ref.update(state.uploadBodies, (all) => [...all, new TextDecoder().decode(raw)])
       const parts = yield* Effect.orDie(multipartParts(raw, request.headers))
       const field = (name: string) =>
         Array.findFirst(parts, ({ part }) =>
@@ -3161,10 +3205,9 @@ const Routes = Layer.mergeAll(
     "/upload/mask",
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const fake = yield* Fake
       const state = yield* FakeState
       const raw = new Uint8Array(yield* Effect.orDie(request.arrayBuffer))
-      yield* Ref.set(fake.upload, new TextDecoder().decode(raw))
+      yield* Ref.update(state.uploadBodies, (all) => [...all, new TextDecoder().decode(raw)])
       const parts = yield* Effect.orDie(multipartParts(raw, request.headers))
       const field = (name: string) =>
         Array.findFirst(parts, ({ part }) =>

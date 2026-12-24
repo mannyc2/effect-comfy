@@ -3,7 +3,7 @@
 // `QueuePrompt` and `Run`, which the pool dispatches in code of their own.
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Ref, Stream } from "effect"
+import { Array, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Stream } from "effect"
 import {
   FetchHttpClient,
   HttpClient,
@@ -65,8 +65,7 @@ const makeFakeBackend = Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHttpS
   }))
 )
 
-const timesQueued = (fake: FakeComfy.Fake["Service"]) =>
-  Effect.map(Ref.get(fake.posts), (posts) => Array.filter(posts, (post) => post.path === "/prompt").length)
+const timesQueued = (fake: FakeComfy.Fake["Service"]) => Effect.map(fake.posted("/prompt"), (posts) => posts.length)
 
 // Two backends, gpu-0 ranked first for every new prompt, whose circuits open
 // at the first failure. `network` stands between them and the pool: `answer`

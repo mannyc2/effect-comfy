@@ -29,11 +29,8 @@ const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWor
 // The inputs of a node in the last prompt queued.
 const queuedInputs = (node: string) =>
   Effect.gen(function* () {
-    const { posts } = yield* FakeComfy.Fake
-    const last = Array.findLast(yield* Ref.get(posts), (post) => post.path === "/prompt")
-    const { prompt } = yield* Effect.orDie(
-      Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(Option.map(last, (post) => post.body)))
-    )
+    const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+    const { prompt } = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(last)))
     return prompt[node]?.inputs ?? {}
   })
 
@@ -185,7 +182,7 @@ layer(Env, { buildPerTest: true })("TemplateTools calls", (it) => {
       const saved = ComfySchema.TemplateSource.cases.Saved.make({ path: ComfySchema.WorkflowPath.make("txt2img.json") })
       const session = yield* connect([{ name: "saved", source: saved }], [])
       // Deleted in the editor while the MCP server runs.
-      yield* Ref.update((yield* FakeComfy.Fake).files, (files) => Record.remove(files, "workflows/txt2img.json"))
+      yield* (yield* ComfyClient.ComfyClient)("DeleteWorkflow", { path: ComfySchema.WorkflowPath.make("txt2img.json") })
       const result = yield* session.callTool({ name: "saved", arguments: {} })
       assert.isTrue(result.isError)
       const error = yield* parseWorkflowNotFound(yield* textOf(result))

@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Ref, Schema } from "effect"
+import { Effect, FileSystem, Layer, Path, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { EditorWorkflow } from "effect-comfy/workflow"
 import { convertFile, toApiFormat } from "../src/04-convert-an-editor-workflow.ts"
@@ -19,7 +19,7 @@ layer(Env, { buildPerTest: true })("04-convert-an-editor-workflow", (it) => {
       const api = yield* toApiFormat(editorWorkflow)
       assert.deepStrictEqual(api["3"]?.inputs["positive"], ["6", 0])
       assert.strictEqual(api["6"]?.inputs["text"], "a cat in a hat")
-      const requested = yield* Ref.get((yield* FakeComfy.Fake).classRequests)
+      const requested = yield* (yield* FakeComfy.Fake).classRequests
       assert.notInclude(requested, "LoadImage")
     })
   )

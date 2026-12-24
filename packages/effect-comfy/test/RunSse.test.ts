@@ -9,7 +9,6 @@ import {
   Layer,
   Option,
   Queue,
-  Ref,
   Result,
   Schema,
   Stream,
@@ -181,14 +180,7 @@ const namesOf = (events: ReadonlyArray<{ readonly event: string }>) => Array.map
 
 const tagsOf = (events: ReadonlyArray<ComfySchema.RunEvent>) => Array.map(events, (event) => Struct.get(event, "_tag"))
 
-const posted = (path: string) =>
-  Effect.gen(function* () {
-    const { posts } = yield* FakeComfy.Fake
-    return Array.map(
-      Array.filter(yield* Ref.get(posts), (post) => post.path === path),
-      (post) => post.body
-    )
-  })
+const posted = (path: string) => Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted(path))
 
 // The text `chunks` gives until `done` holds of all of it.
 const readUntil = <E>(chunks: Queue.Dequeue<string, E>, done: (text: string) => boolean) =>

@@ -18,7 +18,6 @@ import {
   Queue,
   Record,
   Redacted,
-  Ref,
   Runtime,
   Schedule,
   Schema,
@@ -140,11 +139,8 @@ const PostedPrompt = Schema.Struct({ prompt: Schema.Record(Schema.String, ApiWor
 // The inputs of a node in the last prompt queued.
 const queuedInputs = (node: string) =>
   Effect.gen(function* () {
-    const { posts } = yield* FakeComfy.Fake
-    const last = Array.findLast(yield* Ref.get(posts), (post) => post.path === "/prompt")
-    const { prompt } = yield* Effect.orDie(
-      Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(Option.map(last, (post) => post.body)))
-    )
+    const last = Array.last(yield* (yield* FakeComfy.Fake).posted("/prompt"))
+    const { prompt } = yield* Effect.orDie(Schema.decodeUnknownEffect(PostedPrompt)(Option.getOrUndefined(last)))
     return prompt[node]?.inputs ?? {}
   })
 
@@ -671,8 +667,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         Array.map(description.parameters, (parameter) => parameter.address),
         "6.text"
       )
-      const { posts } = yield* FakeComfy.Fake
-      assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/prompt"))
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/prompt"), [])
     }).pipe(Effect.scoped)
   )
 
@@ -774,11 +769,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       )
       assert.include(source, 'comfyui: "0.3.40"')
       // Each class once, and not the whole node list.
-      assert.deepStrictEqual(Array.sort(yield* Ref.get(classRequests), Order.String), [
-        "KSampler",
-        "LoadImage",
-        "SaveImage"
-      ])
+      assert.deepStrictEqual(Array.sort(yield* classRequests, Order.String), ["KSampler", "LoadImage", "SaveImage"])
       assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [`wrote 3 node classes to ${out}`])
 
       yield* comfy(["codegen", "--out", out, ...classes])
@@ -793,7 +784,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         `${out} is out of date (gone from the server: LoadImage, SaveImage); generate it again`,
         `run comfy codegen without --check to write ${out} again`
       ])
-      assert.strictEqual((yield* Ref.get(classRequests)).length, 10)
+      assert.strictEqual((yield* classRequests).length, 10)
     }).pipe(Effect.scoped)
   )
 
@@ -830,13 +821,13 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       yield* comfy(["codegen", "--out", file("nodes.ts"), "--from-workflows", file("txt2img.json")])
       const used = EditorWorkflow.classTypes(yield* EditorWorkflow.decode(Samples.txt2imgEditor))
       // The editor-only Note is not asked for.
-      assert.deepStrictEqual(Array.sort(yield* Ref.get(classRequests), Order.String), Array.sort(used, Order.String))
+      assert.deepStrictEqual(Array.sort(yield* classRequests, Order.String), Array.sort(used, Order.String))
       assert.deepStrictEqual(yield* written, Option.some(Array.sort(used, Order.String)))
 
-      yield* Ref.set(classRequests, [])
+      const before = (yield* classRequests).length
       const workflows = ["--from-workflows", file("fox.png"), "--from-workflows", file("upscale.json")]
       yield* comfy(["codegen", "--out", file("nodes.ts"), ...workflows, "--classes", "KSampler"])
-      assert.deepStrictEqual(Array.sort(yield* Ref.get(classRequests), Order.String), [
+      assert.deepStrictEqual(Array.sort(Array.drop(yield* classRequests, before), Order.String), [
         "ImageScaleBy",
         "KSampler",
         "LoadImage",
@@ -1003,7 +994,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const { classRequests } = yield* FakeComfy.Fake
       const used = Array.map(Record.values(yield* decodeApi(Samples.txt2img)), (node) => node.class_type)
       assert.deepStrictEqual(
-        Array.sort(yield* Ref.get(classRequests), Order.String),
+        Array.sort(yield* classRequests, Order.String),
         Array.sort(Array.dedupe(used), Order.String)
       )
     }).pipe(Effect.scoped)
@@ -1106,8 +1097,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         },
         { _tag: "UnknownName", name: "Nowhere.x", closest: [] }
       ])
-      const { posts } = yield* FakeComfy.Fake
-      assert.isFalse(Array.some(yield* Ref.get(posts), (post) => post.path === "/prompt"))
+      assert.deepStrictEqual(yield* (yield* FakeComfy.Fake).posted("/prompt"), [])
     }).pipe(Effect.scoped)
   )
 

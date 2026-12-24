@@ -1,6 +1,6 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Formatter, Layer, Option, Ref, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Formatter, Layer, Option, Schema, Stream, String } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import {
@@ -382,14 +382,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool interrupting", (it) => {
     return {
       pool,
       // What each backend was asked to interrupt, gpu-0 first.
-      interrupts: Effect.forEach(fakes, (fake) =>
-        Effect.map(Ref.get(fake.posts), (posts) =>
-          Array.map(
-            Array.filter(posts, (post) => post.path === "/interrupt"),
-            (post) => post.body
-          )
-        )
-      )
+      interrupts: Effect.forEach(fakes, (fake) => fake.posted("/interrupt"))
     }
   })
 

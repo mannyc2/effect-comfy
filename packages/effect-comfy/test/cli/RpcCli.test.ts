@@ -37,13 +37,7 @@ const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemSta
 const both = ["GetSystemStats", "QueuePrompt"] as const
 
 // The body of each request to interrupt that ComfyUI got.
-const interrupts = Effect.gen(function* () {
-  const { posts } = yield* FakeComfy.Fake
-  return Array.map(
-    Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
-    (post) => post.body
-  )
-})
+const interrupts = Effect.flatMap(FakeComfy.Fake, (fake) => fake.posted("/interrupt"))
 
 const stderr = Effect.map(TestConsole.errorLines, (lines) =>
   Array.join(

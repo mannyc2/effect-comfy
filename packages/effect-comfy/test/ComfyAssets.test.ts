@@ -1,6 +1,6 @@
 /** ComfyUI's Assets API, through a client of one ComfyUI. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, DateTime, Effect, Option, Queue, Ref, Stream, String } from "effect"
+import { Array, Bytes, DateTime, Effect, Option, Queue, Stream, String } from "effect"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfySchema, PromptState } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { blake3 } from "../src/testing/internal/blake3.ts"
@@ -105,7 +105,7 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       assert.isTrue(third.createdNew)
       assert.deepStrictEqual([third.name, third.tags, third.hash], ["third", ["linked"], hashOf(cat)])
       assert.deepStrictEqual(ComfySchema.assetFile(third), ComfySchema.assetFile(first))
-      assert.deepStrictEqual(yield* Ref.get(posts), [
+      assert.deepStrictEqual(yield* posts, [
         { path: "/api/assets/from-hash", body: { hash: hashOf(cat), tags: ["linked"], name: "third" } }
       ])
       const unnamed = yield* comfy("CreateAssetFromHash", { hash: hashOf(cat) })

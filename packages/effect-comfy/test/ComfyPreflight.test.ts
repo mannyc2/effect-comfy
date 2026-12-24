@@ -57,7 +57,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
     Effect.gen(function* () {
       const fake = yield* FakeComfy.Fake
       yield* ComfyPreflight.checkAll([Samples.txt2img, Samples.upscale, Samples.txt2img])
-      const asked = yield* Ref.get(fake.classRequests)
+      const asked = yield* fake.classRequests
       assert.deepStrictEqual(Array.sort(asked, String.Order), [
         "CLIPTextEncode",
         "CheckpointLoaderSimple",

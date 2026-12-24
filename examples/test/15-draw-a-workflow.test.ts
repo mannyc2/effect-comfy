@@ -1,6 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, FileSystem, Layer, Option, Path, Record, Ref, Schema } from "effect"
+import { Array, Effect, FileSystem, Layer, Option, Path, Record, Schema } from "effect"
 import { ComfyClient } from "effect-comfy"
 import { WorkflowImage, WorkflowView } from "effect-comfy/draw"
 import { PngMetadata } from "effect-comfy/workflow"
@@ -25,7 +25,7 @@ layer(Env, { buildPerTest: true })("15-draw-a-workflow", (it) => {
         Option.some(["ckpt_name"])
       )
       assert.deepStrictEqual(view.guessed, [])
-      assert.notInclude(yield* Ref.get((yield* FakeComfy.Fake).classRequests), "LoadImage")
+      assert.notInclude(yield* (yield* FakeComfy.Fake).classRequests, "LoadImage")
     })
   )
 

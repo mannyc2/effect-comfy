@@ -131,8 +131,7 @@ const makeCuttableClient = (url: string) =>
 const logsOf = (client: ClusterClient.ClusterClient["Service"]) =>
   Stream.runCollect(Stream.take(client("SubscribeLogs", { backlog: true }), 1))
 
-const promptPostsOf = (fake: FakeComfy.Fake["Service"]) =>
-  Effect.map(Ref.get(fake.posts), (posts) => Array.filter(posts, (post) => post.path === "/prompt"))
+const promptPostsOf = (fake: FakeComfy.Fake["Service"]) => fake.posted("/prompt")
 
 layer(PlatformLayer)("MultiHost Phase 1", (it) => {
   it.effect("routes explicit x-comfy-backend calls and surfaces typed UnknownBackend / 404", () =>
