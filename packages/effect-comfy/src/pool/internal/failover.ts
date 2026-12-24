@@ -27,6 +27,7 @@ import * as Template from "../../workflow/Template.ts"
 import { type NoAvailableBackend, UploadNotCopied } from "../PoolError.ts"
 import { type Failover as FailoverEvent, type PoolHooks, runHook } from "../PoolHooks.ts"
 import type { BackendId } from "../PoolSchema.ts"
+import { startRoute } from "./routeReport.ts"
 import {
   type CircuitStepFailure,
   executeWithCircuitStep,
@@ -202,6 +203,8 @@ const makeFailoverObserver = (
 /** A call to try on each of `candidates` in turn, and which errors hand it to the next. */
 interface Failover<Attempt> {
   readonly call: FailoverCall
+  /** Whether the caller named the backend; not, when left out. */
+  readonly pinned?: boolean | undefined
   readonly candidates: Array.NonEmptyReadonlyArray<BackendId>
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
@@ -215,8 +218,9 @@ type OnAttemptFailure = (id: BackendId, stepIndex: number, error: unknown) => Ef
 /**
  * Runs a candidate-dependent `Effect` across `candidates` using `ExecutionPlan`
  * and optional `CircuitBreaker`, failing over only when `shouldFailover(error)`
- * is true, firing `PoolHooks.onFailover` on transitions, and mapping any
- * terminal `CircuitBreakerError` into `NoAvailableBackend`.
+ * is true, firing `PoolHooks.onRouteDecision` first, `onFailover` on transitions
+ * and `onRouteSettled` last, and mapping any terminal `CircuitBreakerError` into
+ * `NoAvailableBackend`.
  */
 export const runEffectWithFailover = <A, E>({
   breaker,
@@ -225,6 +229,7 @@ export const runEffectWithFailover = <A, E>({
   circuitKeyFor,
   hooks,
   onAttemptFailure,
+  pinned = false,
   run,
   shouldFailover
 }: Failover<Effect.Effect<A, E>> & { readonly onAttemptFailure?: OnAttemptFailure }): Effect.Effect<
@@ -232,10 +237,17 @@ export const runEffectWithFailover = <A, E>({
   E | NoAvailableBackend
 > =>
   Effect.gen(function* () {
+    const route = yield* startRoute(hooks, {
+      procedure: call.procedure,
+      backendId: candidates[0],
+      candidates,
+      pinned
+    })
     const plan = makePlan(candidates, shouldFailover)
     const onEvent = yield* makeFailoverObserver(call, candidates, hooks)
     const stepEffect = Effect.gen(function* () {
       const id = yield* SelectedBackend
+      yield* route.trying(id)
       const meta = yield* ExecutionPlan.CurrentMetadata
       const key = yield* circuitKeyFor(id)
       const guarded = executeWithCircuitStep(breaker, key, run(id, meta.stepIndex))
@@ -243,14 +255,16 @@ export const runEffectWithFailover = <A, E>({
         ? guarded
         : guarded.pipe(Effect.tapError((failure) => onAttemptFailure(id, meta.stepIndex, failure.error)))
     })
-    return yield* Effect.withExecutionPlan(stepEffect, plan, onEvent === undefined ? undefined : { onEvent })
+    return yield* Effect.withExecutionPlan(stepEffect, plan, onEvent === undefined ? undefined : { onEvent }).pipe(
+      Effect.ensuring(route.settled)
+    )
   }).pipe(Effect.mapError((failure) => unwrapCircuitFailure(failure)))
 
 /**
  * Runs a candidate-dependent `Stream` across `candidates` using
  * `Stream.withExecutionPlan` with `preventFallbackOnPartialStream: true` and
  * optional `CircuitBreaker`, so failover never happens once any element has
- * been emitted.
+ * been emitted, which is when `PoolHooks.onRouteSettled` is fired.
  */
 export const runStreamWithFailover = <A, E>({
   breaker,
@@ -259,6 +273,7 @@ export const runStreamWithFailover = <A, E>({
   circuitKeyFor,
   hooks,
   onAttemptFailure,
+  pinned = false,
   run,
   shouldFailover
 }: Failover<Stream.Stream<A, E>> & { readonly onAttemptFailure: OnAttemptFailure }): Stream.Stream<
@@ -267,11 +282,18 @@ export const runStreamWithFailover = <A, E>({
 > =>
   Stream.unwrap(
     Effect.gen(function* () {
+      const route = yield* startRoute(hooks, {
+        procedure: call.procedure,
+        backendId: candidates[0],
+        candidates,
+        pinned
+      })
       const plan = makePlan(candidates, shouldFailover)
       const onEvent = yield* makeFailoverObserver(call, candidates, hooks)
       const stepStream = Stream.unwrap(
         Effect.gen(function* () {
           const id = yield* SelectedBackend
+          yield* route.trying(id)
           const meta = yield* ExecutionPlan.CurrentMetadata
           const key = yield* circuitKeyFor(id)
           return guardStreamOpenStep(breaker, key, run(id, meta.stepIndex)).pipe(
@@ -282,6 +304,9 @@ export const runStreamWithFailover = <A, E>({
       return Stream.withExecutionPlan(stepStream, plan, {
         preventFallbackOnPartialStream: true,
         ...(onEvent === undefined ? {} : { onEvent })
-      })
+      }).pipe(
+        Stream.onFirst(() => route.settled),
+        Stream.ensuring(route.settled)
+      )
     })
   ).pipe(Stream.mapError((failure) => unwrapCircuitFailure(failure)))

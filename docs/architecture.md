@@ -364,7 +364,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
     `Stream.withExecutionPlan({ preventFallbackOnPartialStream: true })`) for safe read failover and strictly
     pre-dispatch write failover (never failing over after an outcome-unknown `POST /prompt` failure).
-    `PoolHooks.PoolHooks` observes health transitions, route decisions, and failovers via `Effect.serviceOption`.
+    `PoolHooks.PoolHooks` observes health transitions, route decisions, failovers, and which backend took each
+    call in the end (`onRouteSettled`) via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
     holding it, in bounded TTL STM maps (`TxHashMap` + `TxQueue`, or durable `layerKeyValueStore`), composing
     inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
@@ -439,7 +440,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `ClusterClient.layerComfyClient` / `layerComfyClientHttp` translate pool and guard errors at the
     `ComfyClient` boundary for location-transparent callers, and `ClusterClient.layerControl` /
     `layerControlRemote` / `layerControlRemoteHttp` expose `ClusterControl`.
-  - `HostObservability` wires `PoolHooks` to Effect `Metric` (`layerMetrics`), syncs per-backend gauges
+  - `HostObservability` wires `PoolHooks` to Effect `Metric` (`layerMetrics`, whose `comfy_host_routes_total` counts
+    each routed call once, on the backend that took it, so after a failover too), syncs per-backend gauges
     (`layerBackendMetrics`), and exposes Prometheus `GET /metrics` (`layerPrometheus`).
 
 ## Recommended layout
