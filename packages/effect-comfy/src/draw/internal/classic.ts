@@ -96,7 +96,8 @@ const place = (node: Node, measure: Measure): Omit<Placed, "badge" | "reach"> =>
     inputs: Array.map(node.inputs, (slot, index) =>
       Option.orElse(
         Option.map(rowOf(index), (row): Point => ({ x: x + 10, y: slotY(row) })),
-        () => Option.flatMap(slot.widget, (name) => widgetAt(name))
+        // The editor shows the socket of a widget only when a link feeds it.
+        () => (slot.linked ? Option.flatMap(slot.widget, (name) => widgetAt(name)) : Option.none())
       )
     ),
     outputs: Array.map(node.outputs, (_, row) => Option.some({ x: x + size.x - 9, y: slotY(row) })),
@@ -644,9 +645,6 @@ const drawSockets = (pen: Pen, theme: Theme, { inputs, node, outputs }: Placed):
   const labeled = new Set(Litegraph.socketRows(node))
   for (const [index, slot] of node.inputs.entries()) {
     Option.map(Option.flatten(Array.get(inputs, index)), (at) => {
-      if (!labeled.has(index) && !slot.linked) {
-        return
-      }
       drawSlot(pen, theme, slot, at, undefined)
       if (labeled.has(index)) {
         pen.text({ x: at.x + 10, y: at.y + 5 }, slot.label, type)
