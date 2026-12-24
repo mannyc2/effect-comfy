@@ -73,7 +73,8 @@ export interface Options {
    * ComfyUI's address, such as `http://127.0.0.1:8188`. A path is kept, for
    * servers behind a proxy; a query or a fragment is left out. A `ws:` or
    * `wss:` address is read as its `http:` or `https:` twin; any other scheme
-   * dies with `InvalidOption`.
+   * dies with an `InvalidOption` that does not repeat the address, which may
+   * hold a password.
    */
   readonly baseUrl: URL
   /** The WebSocket client id. A random one is made when it is left out. */
@@ -286,9 +287,18 @@ const httpProtocols: Record.ReadonlyRecord<string, string> = {
   "wss:": "https:"
 }
 
+// Nothing of a refused address is repeated, not even its scheme: one written
+// without `http://`, `admin:password@host`, has the user name for its scheme.
 const rootOf = (baseUrl: URL) =>
   Option.match(Record.get(httpProtocols, baseUrl.protocol), {
-    onNone: () => invalid("baseUrl", baseUrl.href, "an http:, https:, ws: or wss: URL"),
+    onNone: () =>
+      Effect.die(
+        new InvalidOption({
+          option: "baseUrl",
+          value: "a URL of another scheme, or one without its http://",
+          expected: "an http:, https:, ws: or wss: URL"
+        })
+      ),
     onSome: (protocol) => Effect.succeed(pipe(baseUrl, Url.setProtocol(protocol), Url.setSearch(""), Url.setHash("")))
   })
 

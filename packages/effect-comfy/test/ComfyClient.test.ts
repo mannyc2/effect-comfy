@@ -419,10 +419,21 @@ layer(Layer.empty)("ComfyConnection settings", (it) => {
 
   it.effect("refuses a base URL that no HTTP request or WebSocket can reach", () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual(
-        yield* defectOf({ baseUrl: new URL("ftp://comfy.test/") }),
-        invalidOption("baseUrl", '"ftp://comfy.test/"', "an http:, https:, ws: or wss: URL")
+      const refused = invalidOption(
+        "baseUrl",
+        "a URL of another scheme, or one without its http://",
+        "an http:, https:, ws: or wss: URL"
       )
+      // The same words for each, so none repeats a user name, a password or a
+      // token. `admin:` and `localhost:` are read as the scheme.
+      for (const address of [
+        "ftp://comfy.test/",
+        "tcp://admin:hunter2@comfy.test:8188/?token=abc#top",
+        "admin:hunter2@comfy.test:8188",
+        "localhost:8188"
+      ]) {
+        assert.deepStrictEqual(yield* defectOf({ baseUrl: new URL(address) }), refused)
+      }
       assert.isUndefined(yield* defectOf({ baseUrl: new URL("wss://comfy.test/") }))
     }).pipe(Effect.scoped)
   )
