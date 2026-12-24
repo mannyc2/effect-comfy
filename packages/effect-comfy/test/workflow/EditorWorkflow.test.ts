@@ -137,6 +137,22 @@ const savedAs = (images: unknown) => ({
   _meta: { title: "Save Image" }
 })
 
+// A SaveImage that link `link` feeds, and what it sends.
+const save = (id: number, link: number | null, prefix: string) => ({
+  id,
+  type: "SaveImage",
+  inputs: [{ name: "images", type: "IMAGE", link }],
+  widgets_values: [prefix]
+})
+
+const saveOf = (inputs: Readonly<Record<string, unknown>>) => ({ class_type: "SaveImage", inputs })
+
+// A DynamicCombo of options that take these inputs.
+const choice = (options: Readonly<Record<string, unknown>>) => [
+  "COMFY_DYNAMICCOMBO_V3",
+  { options: Array.map(Record.toEntries(options), ([key, required]) => ({ key, inputs: { required } })) }
+]
+
 const withoutMeta = (workflow: Readonly<Record<string, ApiWorkflow.ApiNode>>) =>
   Record.map(workflow, ({ class_type, inputs }) => ({ class_type, inputs }))
 
@@ -322,6 +338,97 @@ describe("EditorWorkflow.toApi", () => {
         ]
       })
       assert.deepStrictEqual(api["9"]?.inputs, { images: ["1", 0], filename_prefix: "out" })
+    })
+  )
+
+  it.effect("gives a root node whose id is taken a new one, as the editor does on opening", () =>
+    Effect.gen(function* () {
+      const image = { id: 1, type: "LoadImage", widgets_values: ["cat.png", "image"] }
+      // The second node 3 gets the first id not given out yet, 4. So node 4
+      // becomes 5, and its links go with it. A link to node 3 is the first's.
+      const moved = yield* convert({
+        version: 0.4,
+        last_node_id: 2,
+        nodes: [image, save(3, 5, "first"), save(3, 6, "again"), step({ id: 4, scale: 3 }, 7), save(9, 8, "end")],
+        links: [
+          [5, 1, 0, 3, 0, "IMAGE"],
+          [6, 1, 0, 3, 0, "IMAGE"],
+          [7, 1, 0, 4, 0, "IMAGE"],
+          [8, 4, 0, 9, 0, "IMAGE"]
+        ]
+      })
+      assert.deepStrictEqual(withoutMeta(moved), {
+        "1": { class_type: "LoadImage", inputs: { image: "cat.png" } },
+        "3": saveOf({ images: ["1", 0], filename_prefix: "first" }),
+        "4": saveOf({ filename_prefix: "again" }),
+        "5": {
+          class_type: "ImageScaleBy",
+          inputs: { image: ["1", 0], upscale_method: "area", scale_by: 3, sharpen: false }
+        },
+        "9": saveOf({ images: ["5", 0], filename_prefix: "end" })
+      })
+      // An id that a subgraph's node has is taken too.
+      const beside = yield* convert({
+        version: 0.4,
+        last_node_id: 2,
+        nodes: [image, save(3, 5, "first"), save(3, null, "again"), step({ id: 6, type: "a" }, 7)],
+        links: [
+          [5, 1, 0, 3, 0, "IMAGE"],
+          [7, 1, 0, 6, 0, "IMAGE"]
+        ],
+        definitions: { subgraphs: [subgraph("a", [{ id: 4, scale: 3 }])] }
+      })
+      assert.deepStrictEqual(Record.keys(beside), ["1", "3", "5", "6:4"])
+    })
+  )
+
+  it.effect("follows the link an input names only when it ends there, as the editor does", () =>
+    Effect.gen(function* () {
+      // Two nodes name link 1, which ends at the second.
+      const api = yield* convert({
+        nodes: [
+          { id: 1, type: "LoadImage", widgets_values: ["cat.png", "image"] },
+          { id: 8, type: "SaveImage", inputs: [{ name: "images", type: "IMAGE", link: 1 }], widgets_values: ["one"] },
+          { id: 9, type: "SaveImage", inputs: [{ name: "images", type: "IMAGE", link: 1 }], widgets_values: ["two"] }
+        ],
+        links: [[1, 1, 0, 9, 0, "IMAGE"]]
+      })
+      assert.deepStrictEqual(api["8"]?.inputs, { filename_prefix: "one" })
+      assert.deepStrictEqual(api["9"]?.inputs, { images: ["1", 0], filename_prefix: "two" })
+      // A subgraph's widget that names a link that is not there has its own value.
+      const inner = subgraph("scale", [{ id: 4, scale: 7 }])
+      const scaledBy = yield* convert({
+        nodes: [
+          { id: 1, type: "LoadImage", widgets_values: ["cat.png", "image"] },
+          {
+            id: 2,
+            type: "scale",
+            inputs: [
+              { name: "image", type: "IMAGE", link: 1 },
+              { name: "scale_by", type: "FLOAT", widget: { name: "scale_by" }, link: 99 }
+            ],
+            widgets_values: [3]
+          }
+        ],
+        links: [[1, 1, 0, 2, 0, "IMAGE"]],
+        definitions: {
+          subgraphs: [
+            {
+              ...inner,
+              inputs: [...inner.inputs, { name: "scale_by", type: "FLOAT" }],
+              nodes: Array.map(inner.nodes, (node) => ({
+                ...node,
+                inputs: [...node.inputs, { name: "scale_by", type: "FLOAT", widget: { name: "scale_by" }, link: 3 }]
+              })),
+              links: [
+                ...inner.links,
+                { id: 3, origin_id: -10, origin_slot: 1, target_id: 4, target_slot: 1, type: "FLOAT" }
+              ]
+            }
+          ]
+        }
+      })
+      assert.deepStrictEqual(scaledBy["2:4"], scaled(["1", 0], 3))
     })
   )
 
@@ -706,6 +813,76 @@ describe("EditorWorkflow.toApi", () => {
       assert.deepStrictEqual(api["2"]?.inputs, lora(0, "a.safetensors", 1, true))
       assert.deepStrictEqual(api["3"]?.inputs, lora(0, ["4", 0], 0.75, true))
       assert.deepStrictEqual(api["5"]?.inputs, lora(0, "c.safetensors", 2, false))
+    })
+  )
+
+  it.effect("counts the widgets that stay of the option a DynamicCombo starts with, as the editor does", () =>
+    Effect.gen(function* () {
+      const seed = ["INT", { default: 0, min: 0, max: 1000000, control_after_generate: true }]
+      const style = [["x", "y", "z"], { control_after_generate: true }]
+      const steps = ["INT", { default: 3, min: 0, max: 1000 }]
+      const flag = ["BOOLEAN", { default: false }]
+      // What the editor saved for a node it had loaded, and what it queued for
+      // these values (ComfyUI_frontend 1.61.13): the seed of the option has a
+      // control beside it, and the one of the option it starts with is still
+      // there, after all the option's widgets.
+      const sends = Effect.fnUntraced(function* (
+        required: Readonly<Record<string, unknown>>,
+        values: ReadonlyArray<unknown>
+      ) {
+        const editor = yield* EditorWorkflow.decode({
+          nodes: [{ id: 1, type: "Custom", widgets_values: values }],
+          links: []
+        })
+        const api = yield* EditorWorkflow.toApi(editor, { Custom: yield* classOf("Custom", { required }) })
+        return api["1"]?.inputs
+      })
+      assert.deepStrictEqual(
+        yield* sends({ model: choice({ v4: { seed } }), watermark: flag }, ["v4", 10, "fixed", "increment", true]),
+        { model: "v4", "model.seed": 10, watermark: true }
+      )
+      assert.deepStrictEqual(
+        yield* sends({ model: choice({ a: { seed }, b: { seed, steps } }), last: steps }, [
+          "b",
+          10,
+          "fixed",
+          5,
+          "increment",
+          21
+        ]),
+        { model: "b", "model.seed": 10, "model.steps": 5, last: 21 }
+      )
+      assert.deepStrictEqual(
+        yield* sends({ model: choice({ a: { style } }), last: steps }, ["a", "x", "fixed", "", "increment", "", 21]),
+        { model: "a", "model.style": "x", last: 21 }
+      )
+      const box = { x: 0, y: 0, width: 512, height: 512 }
+      assert.deepStrictEqual(
+        yield* sends({ model: choice({ a: { box: ["BOUNDING_BOX", { default: box }] } }), last: steps }, [
+          "a",
+          box,
+          0,
+          0,
+          512,
+          512,
+          10,
+          10,
+          10,
+          10,
+          21
+        ]),
+        { model: "a", "model.box": box, last: 21 }
+      )
+      // Nothing stays of an option without any.
+      assert.deepStrictEqual(
+        yield* sends({ model: choice({ none: {}, a: { seed } }), last: steps }, ["a", 10, "fixed", 21]),
+        { model: "a", "model.seed": 10, last: 21 }
+      )
+      // The editor saved this before it had loaded the node, and misreads it.
+      assert.deepStrictEqual(
+        yield* sends({ model: choice({ v4: { seed } }), watermark: flag }, ["v4", 10, "fixed", true]),
+        { model: "v4", "model.seed": 10, watermark: false }
+      )
     })
   )
 

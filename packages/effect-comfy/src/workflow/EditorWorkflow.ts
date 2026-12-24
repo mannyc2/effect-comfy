@@ -750,22 +750,19 @@ export const classTypes = (editor: EditorWorkflow): ReadonlyArray<string> => {
 // Loading
 // -----------------------------------------------------------------------------
 
-// A node, with the id the editor gives it when it loads the workflow.
+/**
+ * One graph of a workflow, its own or a subgraph's, as the editor loads it:
+ * each node has the id it has there, which is a new one when its own was
+ * taken. The links name nodes by those ids, and an input names a link only
+ * when the link ends at its node.
+ */
 interface Loaded {
-  readonly id: string
-  readonly node: Node
+  readonly nodes: ReadonlyArray<Node>
+  readonly links: ReadonlyMap<number, SavedLink>
 }
 
-/**
- * A subgraph definition as the editor loads it (LiteGraph's
- * `normalizeSubgraphDefinitions`): of the nodes that share an id, only the
- * first, each with the id it keeps, or a new one when its own was taken. Its
- * links keep naming nodes by their saved ids.
- */
-interface Definition {
+interface Definition extends Loaded {
   readonly subgraph: Subgraph
-  readonly nodes: ReadonlyArray<Loaded>
-  readonly links: ReadonlyMap<number, SavedLink>
 }
 
 // The node ids taken so far while the editor loads a workflow, and the last
@@ -797,24 +794,59 @@ const freeAfter = ({ ids, last }: Taken): number => {
   return id
 }
 
-// One subgraph node, as the editor reads it: it keeps its id when that is
-// free, or else gets a new one.
-const take = (taken: Taken, node: Node): readonly [Taken, Loaded] => {
+// One node, as the editor reads it: it keeps its id when that is free, or else
+// gets a new one.
+const take = (taken: Taken, node: Node): readonly [Taken, Node] => {
   const saved = `${node.id}`
   if (HashSet.has(taken.ids, saved)) {
-    const minted = freeAfter(taken)
+    const id = freeAfter(taken)
     return [
-      { ids: HashSet.add(taken.ids, `${minted}`), last: minted },
-      { id: `${minted}`, node }
+      { ids: HashSet.add(taken.ids, `${id}`), last: id },
+      { ...node, id }
     ]
   }
   const last = Option.match(decodeCountedId(saved), {
     onNone: () => taken.last,
     onSome: (id) => Math.max(taken.last, id)
   })
+  return [{ ids: HashSet.add(taken.ids, saved), last }, node]
+}
+
+const withEnds = (link: Link, idOf: (saved: NodeId) => NodeId): Link =>
+  isTupleLink(link)
+    ? [link[0], idOf(link[1]), link[2], idOf(link[3]), link[4], ...Array.drop(link, 5)]
+    : { ...link, origin_id: idOf(link.origin_id), target_id: idOf(link.target_id) }
+
+// Loads one graph after those that have the ids `taken`. A node that gets a new
+// id keeps its links, unless it shared its own with another node: a link that
+// names a shared id is one of the node that has it in the end.
+const loadGraph = (
+  taken: Taken,
+  saved: { readonly nodes: ReadonlyArray<Node>; readonly links?: ReadonlyArray<Link> | undefined }
+): readonly [Taken, Loaded] => {
+  const [after, nodes] = Array.mapAccum(saved.nodes, taken, (before, node) => take(before, node))
+  const ids = new Map<string, Option.Option<NodeId>>()
+  for (const [{ id: was }, { id }] of Array.zip(saved.nodes, nodes)) {
+    ids.set(`${was}`, ids.has(`${was}`) ? Option.none() : Option.some(id))
+  }
+  const idOf = (was: NodeId): NodeId =>
+    Option.getOrElse(Option.flatten(Option.fromUndefinedOr(ids.get(`${was}`))), () => was)
+  const links = linksById(Array.map(saved.links ?? [], (link) => withEnds(link, (was) => idOf(was))))
+  const linked = (node: Node, { link }: InputSlot): boolean =>
+    Predicate.isNotNullish(link) && links.get(link)?.target === `${node.id}`
   return [
-    { ids: HashSet.add(taken.ids, saved), last },
-    { id: saved, node }
+    after,
+    {
+      nodes: Array.map(nodes, (node) =>
+        node.inputs === undefined
+          ? node
+          : {
+              ...node,
+              inputs: Array.map(node.inputs, (input) => (linked(node, input) ? input : { ...input, link: null }))
+            }
+      ),
+      links
+    }
   ]
 }
 
@@ -844,29 +876,34 @@ const firstOfEach = <A>(items: ReadonlyArray<A>, key: (item: A) => string): Read
   return Array.fromIterable(first.values())
 }
 
+const idsOf = (nodes: ReadonlyArray<Node>): HashSet.HashSet<string> =>
+  HashSet.fromIterable(Array.map(nodes, ({ id }) => `${id}`))
+
+// The root graph and the subgraph definitions, by id, as the editor loads them.
+interface Opened {
+  readonly root: Loaded
+  readonly definitions: Readonly<Record<string, Definition>>
+}
+
 /**
- * Every subgraph definition, by id, as the editor loads them: the first
- * definition of an id wins, and node ids are made unique across the root
- * graph and all definitions, in the order the file lists them.
+ * Reads a workflow as the editor does (`LGraph.configure`), which makes node
+ * ids unique across the root graph and all definitions: first the definitions'
+ * (`normalizeSubgraphDefinitions`), which leave the root graph's ids alone,
+ * then the root graph's, each in the file's order. Of definitions that share
+ * an id, and of a definition's nodes that do, the first wins.
  */
-const loadDefinitions = (editor: EditorWorkflow): Readonly<Record<string, Definition>> => {
-  const root: Taken = {
-    ids: HashSet.fromIterable(Array.map(editor.nodes, (node) => `${node.id}`)),
-    last: lastNodeId(editor)
-  }
-  const [, definitions] = Array.mapAccum(
+const load = (editor: EditorWorkflow): Opened => {
+  const [{ last }, definitions] = Array.mapAccum(
     firstOfEach(subgraphsOf(editor.definitions), (subgraph) => subgraph.id),
-    root,
+    { ids: idsOf(editor.nodes), last: lastNodeId(editor) },
     (taken, subgraph) => {
-      const [after, nodes] = Array.mapAccum(
-        firstOfEach(subgraph.nodes, (node) => `${node.id}`),
-        taken,
-        (before, node) => take(before, node)
-      )
-      return [after, { subgraph, nodes, links: linksById(subgraph.links) }] as const
+      const nodes = firstOfEach(subgraph.nodes, ({ id }) => `${id}`)
+      const [after, loaded] = loadGraph(taken, { nodes, links: subgraph.links })
+      return [after, { subgraph, ...loaded }] as const
     }
   )
-  return Record.fromIterableBy(definitions, (definition) => definition.subgraph.id)
+  const [, root] = loadGraph({ ids: idsOf(Array.flatMap(definitions, ({ nodes }) => nodes)), last }, editor)
+  return { root, definitions: Record.fromIterableBy(definitions, ({ subgraph }) => subgraph.id) }
 }
 
 // -----------------------------------------------------------------------------
@@ -959,7 +996,7 @@ const promotions = (
   within: ReadonlyArray<string>,
   restoreNamed: boolean
 ): ReadonlyArray<Option.Option<Promoted>> => {
-  const byId = new Map(Array.map(nodes, ({ node }) => [`${node.id}`, node] as const))
+  const byId = new Map(Array.map(nodes, (node) => [`${node.id}`, node] as const))
   // The first inner widget each subgraph input feeds, in the order of the links.
   const widgets = new Map<number, Promoted>()
   for (const link of links.values()) {
@@ -1042,9 +1079,7 @@ interface Boundary {
 }
 
 // One graph to add: the root, or a subgraph instance's definition at `path`.
-interface Scope {
-  readonly nodes: ReadonlyArray<Loaded>
-  readonly links: ReadonlyMap<number, SavedLink>
+interface Scope extends Loaded {
   readonly path: ReadonlyArray<string>
   // The instance's sides; none for the root.
   readonly boundary: Boundary | undefined
@@ -1072,15 +1107,15 @@ const addScope = (
   const targets = new Map<string, Graph.NodeIndex>()
   const alsoInto = new Map<string, Graph.NodeIndex>()
   const siblings: Siblings = {
-    nodes: Array.map(nodes, ({ node }) => (restoreNamed ? restoredByName(node) : node)),
+    nodes: restoreNamed ? Array.map(nodes, (node) => restoredByName(node)) : nodes,
     vertices: targets
   }
   const problems: Array<Problem> = []
   if (boundary !== undefined) {
     sources.set(SUBGRAPH_INPUT, boundary.inputs)
   }
-  for (const { id, node } of nodes) {
-    const saved = `${node.id}`
+  for (const node of nodes) {
+    const id = `${node.id}`
     const at = [...path, id]
     const off = node.mode === MUTED || node.mode === BYPASSED
     // `Record.get` reads own keys only, so a node of class "toString" is no instance.
@@ -1113,15 +1148,15 @@ const addScope = (
         )
       )
       if (!off) {
-        targets.set(saved, inner.inputs)
-        sources.set(saved, inner.outputs)
+        targets.set(id, inner.inputs)
+        sources.set(id, inner.outputs)
         continue
       }
-      alsoInto.set(saved, inner.inputs)
+      alsoInto.set(id, inner.inputs)
     }
     const vertex = Graph.addNode(graph, Vertex.Node({ id: Array.join(at, ":"), node, siblings }))
-    targets.set(saved, vertex)
-    sources.set(saved, vertex)
+    targets.set(id, vertex)
+    sources.set(id, vertex)
   }
   // Every vertex of this graph exists now, so a link can name any of them.
   const wire = (origin: string, originSlot: number, target: Graph.NodeIndex, targetSlot: number): void => {
@@ -1130,9 +1165,9 @@ const addScope = (
       Graph.addEdge(graph, source, target, { originSlot, targetSlot })
     }
   }
-  // A node's input follows the link it names; a link that names no input,
-  // as editors leave behind, is not followed.
-  for (const { node } of nodes) {
+  // A node's input follows the link it names. A link that no input names, as
+  // editors leave behind, is not followed, though ComfyUI 0.48's connects it.
+  for (const node of nodes) {
     const ends = [targets.get(`${node.id}`), alsoInto.get(`${node.id}`)]
     for (const [targetSlot, input] of (node.inputs ?? []).entries()) {
       const link = Predicate.isNotNullish(input.link) ? links.get(input.link) : undefined
@@ -1165,23 +1200,11 @@ const orProblems = <A>(
  * itself fails it.
  */
 const flatten = (
-  editor: EditorWorkflow,
-  definitions: Readonly<Record<string, Definition>>,
+  { definitions, root }: Opened,
   restoreNamed: boolean
 ): Result.Result<Flat, Array.NonEmptyReadonlyArray<Problem>> => {
   const graph = Graph.beginMutation(Graph.directed<Vertex, Wire>())
-  const problems = addScope(
-    graph,
-    definitions,
-    {
-      nodes: Array.map(editor.nodes, (node) => ({ id: `${node.id}`, node })),
-      links: linksById(editor.links),
-      path: [],
-      boundary: undefined,
-      within: []
-    },
-    restoreNamed
-  )
+  const problems = addScope(graph, definitions, { ...root, path: [], boundary: undefined, within: [] }, restoreNamed)
   return orProblems(Graph.endMutation(graph), problems)
 }
 
@@ -1714,8 +1737,8 @@ const valueAt = (saved: Saved, index: number, slot: NodeSpec.InputSlot): Option.
   Option.orElse(savedValue(saved, index, slot.name), () => widgetDefault(slot))
 
 // A widget the editor draws, in the order it saves their values: an input's
-// (`slot`), or one that its extensions add after the class's inputs (`name`
-// alone, such as an upload button).
+// (`slot`), or, with a `name` alone, one that its extensions add after the
+// class's inputs, such as an upload button, or that stays of an option.
 interface Placed {
   readonly name: string
   readonly slot: Option.Option<NodeSpec.InputSlot>
@@ -1739,10 +1762,39 @@ const entriesOf = ({ drawn, slot }: Placed): ReadonlyArray<Entry> =>
     ? [slot, ...unused(drawn.saves.length - 1)]
     : unused(drawn.saves.length)
 
+// What stays of the option a DynamicCombo starts with. The editor makes a node
+// with that option, and when it reads the value it swaps the widgets named
+// under the input (`format.codec`). It leaves those beside them, which have
+// names of their own: a "control after generate" choice, a choice list's
+// filter, a bounding box's fields. The prompt never sees them, but each takes
+// a saved value, before the next input's (ComfyUI_frontend 1.61.13).
+const leftBehind = (
+  drawn: (slot: NodeSpec.InputSlot) => Option.Option<Drawn>,
+  slot: NodeSpec.InputSlot
+): ReadonlyArray<Placed> =>
+  NodeSpec.InputSpec.guards.DynamicCombo(slot.spec)
+    ? Array.flatMap(NodeSpec.optionInputs(slot, Option.getOrUndefined(widgetDefault(slot))), (input) => {
+        const beside = Option.match(drawn(input), {
+          onNone: () => [],
+          onSome: ({ saves, sends }) => (Sends.$is("Held")(sends) ? Array.drop(saves, 1) : [])
+        })
+        return [
+          // No input can have such a name: this one holds a value of its own.
+          ...Array.map(beside, (fill, index): Placed => ({
+            name: `${input.name}.${index}`,
+            slot: Option.none(),
+            drawn: unsent(fill)
+          })),
+          ...leftBehind(drawn, input)
+        ]
+      })
+    : []
+
 // The inputs `slots` stand for, and the widgets they draw, from position
 // `start`. A DynamicCombo's value is followed by the widgets of the option it
-// holds, named under it (`format.codec`), and a DynamicGroup's count by those
-// of its rows (`loras.0.strength`), so the layout depends on the values.
+// holds, named under it (`format.codec`), and what stays of the one it starts
+// with, and a DynamicGroup's count by those of its rows (`loras.0.strength`),
+// so the layout depends on the values.
 const placeInputs = (
   drawn: (slot: NodeSpec.InputSlot) => Option.Option<Drawn>,
   slots: ReadonlyArray<NodeSpec.InputSlot>,
@@ -1763,7 +1815,7 @@ const placeInputs = (
           })
         : []
     const nested = placeInputs(drawn, chosen, saved, at + saves)
-    const widgets = [...own, ...nested.widgets]
+    const widgets = [...own, ...nested.widgets, ...leftBehind(drawn, slot)]
     const next = at + Array.reduce(widgets, 0, (count, widget) => count + widget.drawn.saves.length)
     return [next, { inputs: [slot, ...nested.inputs], widgets }] as const
   })
@@ -2359,7 +2411,7 @@ export const toApi = Effect.fnUntraced(function* (
   }
   const virtual = yield* VirtualNodes
   const restoreNamed = yield* NamedValuesRestore
-  const converted = Result.flatMap(flatten(editor, loadDefinitions(editor), restoreNamed), (graph) =>
+  const converted = Result.flatMap(flatten(load(editor), restoreNamed), (graph) =>
     convertGraph({ specs, virtual, restoreNamed, graph, feeds: feedsOf(graph) })
   )
   return yield* Effect.mapError(Effect.fromResult(converted), (problems) => new ConversionFailed({ problems }))

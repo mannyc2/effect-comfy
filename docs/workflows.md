@@ -943,7 +943,11 @@ It needs `NodeSpec`s for every class in the file, and:
    `FLOAT` with `control_after_generate` (and after an `INT` named `seed` or `noise_seed`), two
    after a combo with `control_after_generate`, a bounding box's four fields after it, and none
    for widgets that only show something (`IMAGECOMPARE`, `RESOLUTION_PREVIEW`). A DynamicCombo's
-   value is followed by the widgets of the option it holds (`format.codec`), and a DynamicGroup
+   value is followed by the widgets of the option it holds (`format.codec`), then by what stays of
+   the option it starts with: the editor makes the node with that option and swaps its widgets when
+   it reads the value, but not the controls, filters and box fields beside them, whose names are
+   not under the input (`dynamicWidgets.ts`). `fromApi` saves values for those too, or the editor
+   would give them the next inputs'. A DynamicGroup
    saves how many rows it holds, which it never sends, then each row's fields (`loras.0.strength`):
    at least `min` rows, `min` for a count that is not a number. Some widgets send
    something other than what they hold: `IMAGECOMPARE` sends `["", ""]`, `CAMERA_ANGLE_VIEW` and
@@ -966,7 +970,9 @@ It needs `NodeSpec`s for every class in the file, and:
    holds only a list's indices and their `length` (a widget can be called `length`).
 2. **Links.** A linked input becomes `[originId, originSlot]`, overriding the widget value.
    A missing input slot doesn't mean there is no widget: the editor drops unlinked widget slots
-   when it serializes.
+   when it serializes. An input follows the link it names only when the link list has that link end
+   there, as in the editor. A link that only the list names is not followed, although ComfyUI
+   0.48's editor connects it: the node itself says that the input is not linked.
 3. **Virtual nodes.** Nodes that only exist in the editor go through a registry of handlers (below):
    `Reroute` is followed through its input, `PrimitiveNode`'s value is pushed into the widgets it
    is linked to, `Note` and `MarkdownNote` are skipped. Native reroutes are drawing only. Like the
@@ -991,8 +997,11 @@ It needs `NodeSpec`s for every class in the file, and:
    graph and every definition
    (`normalizeSubgraphDefinitions`): the first definition of an id wins, the first of the nodes
    sharing an id inside one wins, and an inner node whose id is taken gets the next free id after
-   `last_node_id` (or a version 1 file's `state.lastNodeId`). A muted or bypassed instance in the
-   root graph is left out with its inside; one nested in a subgraph still has its inside queued
+   `last_node_id` (or a version 1 file's `state.lastNodeId`). Of the nodes sharing an id in the root
+   graph the first keeps it, with the links that name it, and the others get new ones the same way,
+   after the definitions' (`LGraph.add`); a node further on whose id was given out like that gets a
+   new one too, and its links go with it. A muted or bypassed instance in the root graph is left out
+   with its inside; one nested in a subgraph still has its inside queued
    (`SubgraphNode.getInnerNodes` ignores the mode), while its consumers read past it. A subgraph
    that contains itself is refused, as the editor fails to queue it.
 6. **Values.** Wrap list values as `{ "__value__": [...] }`. Titles go to `_meta.title`, falling

@@ -254,6 +254,10 @@ const nodeOf = (editor: EditorWorkflow.EditorWorkflow, id: number) =>
 const titlesOnly = (workflow: Workflow): Workflow =>
   Record.map(workflow, ({ _meta: meta, ...node }) => ({ ...node, _meta: { title: meta?.title } }))
 
+const video = (inputs: Readonly<Record<string, unknown>>) => ({
+  "1": { class_type: "Video", inputs, _meta: { title: "Video" } }
+})
+
 describe("EditorWorkflow.fromApi", () => {
   it.effect("ends an Autogrow with an empty copy, after as many as its min when none is linked", () =>
     Effect.gen(function* () {
@@ -385,6 +389,47 @@ describe("EditorWorkflow.fromApi", () => {
       assert.deepStrictEqual(nodeOf(yield* fromApi(pick), 1).widgets_values, ["b", "fixed", "", ["red", "blue"]])
       // A list is held unwrapped, and sent wrapped again.
       assert.deepStrictEqual((yield* thereAndBack(pick))["1"]?.inputs, pick["1"].inputs)
+    })
+  )
+
+  it.effect("saves a value for the control that stays of the option a DynamicCombo starts with", () =>
+    Effect.gen(function* () {
+      const seed = ["INT", { default: 0, min: 0, max: 1000000, control_after_generate: true }]
+      const classes = {
+        Video: yield* definedAs("Video", {
+          output: [],
+          output_node: true,
+          input: {
+            required: {
+              model: [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                  options: [
+                    { key: "v4", inputs: { required: { seed } } },
+                    { key: "v3", inputs: { required: {} } }
+                  ]
+                }
+              ],
+              watermark: ["BOOLEAN", { default: false }]
+            }
+          }
+        })
+      }
+      const valuesOf = (workflow: Workflow) =>
+        Effect.map(EditorWorkflow.fromApi(workflow, classes), (editor) => nodeOf(editor, 1).widgets_values)
+      // Without the second `fixed`, the editor would read `true` as that
+      // control's, and send `false` for the watermark.
+      const both = video({ model: "v4", "model.seed": 10, watermark: true })
+      assert.deepStrictEqual(yield* valuesOf(both), ["v4", 10, "fixed", "fixed", true])
+      assert.deepStrictEqual(yield* EditorWorkflow.toApi(yield* EditorWorkflow.fromApi(both, classes), classes), both)
+      assert.deepStrictEqual(yield* valuesOf(video({ model: "v3", watermark: true })), ["v3", "fixed", true])
+      // It stands for no input, so one of that option is still not there.
+      const { problems } = yield* Effect.flip(
+        EditorWorkflow.fromApi(video({ model: "v3", "model.seed": 10, watermark: true }), classes)
+      )
+      assert.deepStrictEqual(problems, [
+        EditorWorkflow.Problem.cases.UnknownInput.make({ node: "1", classType: "Video", input: "model.seed" })
+      ])
     })
   )
 
