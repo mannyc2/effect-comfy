@@ -175,10 +175,10 @@ export class ComfyHttp extends Context.Service<
 // request's URL on its span, with these redacted.
 const privateParams = ["filename", "subfolder", "name_contains", "tags_all", "tags_any", "tags_none", "after", "prefix"]
 
-// A saved workflow is named in the path, which a span cannot redact, so these
-// requests make no span.
-const namesWorkflow = (request: HttpClientRequest.HttpClientRequest): boolean =>
-  String.includes(request.url, "/userdata/")
+// A saved workflow or an asset's content hash is named in the path, which a
+// span cannot redact, so these requests make no HTTP client span.
+const hasPrivatePath = (request: HttpClientRequest.HttpClientRequest): boolean =>
+  String.includes(request.url, "/userdata/") || String.includes(request.url, "/api/assets/hash/")
 
 // The requests' spans, under the handlers' own, leave out what is the user's.
 const withoutPrivateParams = <E, R>(client: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E, R> =>
@@ -187,7 +187,7 @@ const withoutPrivateParams = <E, R>(client: HttpClient.HttpClient.With<E, R>): H
       Effect.updateService(UrlParams.CurrentRedactedNames, (names) => [...names, ...privateParams]),
       Effect.updateService(
         HttpClient.TracerDisabledWhen,
-        (disabled) => (request) => disabled(request) || namesWorkflow(request)
+        (disabled) => (request) => disabled(request) || hasPrivatePath(request)
       )
     )
   )

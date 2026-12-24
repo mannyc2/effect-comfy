@@ -24,12 +24,13 @@
  * (`Run`), and the handlers add to it what a trace reader needs and nothing
  * of an app's users' data: ids, counts, sizes, flags, node classes and model
  * folders, never a workflow's values, a prompt's text, a file's bytes, a
- * file's or saved workflow's name, or an asset's name, tags or metadata. A
- * `Run`, `RunTemplate` or `WatchPrompt` adds its prompt id and queue number
- * once `Queued` reports them. Under it, the requests to ComfyUI have Effect's
- * HTTP client spans, which hide the names of `GET /view`'s files and what
- * assets are looked for by, and leave out the requests that name a saved
- * workflow in their path. `ComfyTrace` makes spans of a run's nodes.
+ * file's or saved workflow's name, or an asset's name, tags, metadata or
+ * content hash. A `Run`, `RunTemplate` or `WatchPrompt` adds its prompt id and
+ * queue number once `Queued` reports them. Under it, the requests to ComfyUI
+ * have Effect's HTTP client spans, which hide the names of `GET /view`'s files
+ * and what assets are looked for by, and leave out the requests that name a
+ * saved workflow or an asset's content hash in their path. `ComfyTrace` makes
+ * spans of a run's nodes.
  *
  * @since 0.0.0
  */
@@ -236,8 +237,8 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
   MoveWorkflow: (payload) => call({ "comfy.overwrite": payload.overwrite }, procedures.MoveWorkflow(payload)),
   ListTemplates: (payload) =>
     call({}, procedures.ListTemplates(payload), (templates) => ({ "comfy.template_count": templates.length })),
-  // Of an asset, its id and hash, but not its name, tags or metadata, nor the
-  // name or tags looked for, nor a cursor, which can hold a name.
+  // Of an asset, its id and counts, but not its content hash, name, tags or
+  // metadata, nor the name or tags looked for, nor a cursor, which can hold a name.
   ListAssets: (payload) =>
     call(
       { "comfy.offset": payload.offset, "comfy.limit": payload.limit, "comfy.sort_by": payload.sortBy },
@@ -255,21 +256,19 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
   GetAssetContentStream: (payload) =>
     Stream.unwrap(Effect.as(annotate({ "comfy.asset_id": payload.id }), procedures.GetAssetContentStream(payload))),
   HasAssetHash: (payload) =>
-    call({ "comfy.asset_hash": payload.hash }, procedures.HasAssetHash(payload), (found) => ({
+    call({}, procedures.HasAssetHash(payload), (found) => ({
       "comfy.asset_found": found
     })),
   UploadAsset: (payload) =>
     call(
       { "comfy.size_bytes": payload.content.length, "comfy.tag_count": payload.tags.length },
       procedures.UploadAsset(payload),
-      (asset) => ({ "comfy.asset_id": asset.id, "comfy.asset_hash": asset.hash })
-    ),
-  CreateAssetFromHash: (payload) =>
-    call(
-      { "comfy.asset_hash": payload.hash, "comfy.tag_count": payload.tags?.length },
-      procedures.CreateAssetFromHash(payload),
       (asset) => ({ "comfy.asset_id": asset.id })
     ),
+  CreateAssetFromHash: (payload) =>
+    call({ "comfy.tag_count": payload.tags?.length }, procedures.CreateAssetFromHash(payload), (asset) => ({
+      "comfy.asset_id": asset.id
+    })),
   UpdateAsset: (payload) => call({ "comfy.asset_id": payload.id }, procedures.UpdateAsset(payload)),
   DeleteAsset: (payload) => call({ "comfy.asset_id": payload.id }, procedures.DeleteAsset(payload)),
   ListAssetTags: (payload) =>

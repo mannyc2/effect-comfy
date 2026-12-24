@@ -153,3 +153,84 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
     })
   )
 })
+
+layer(FakeComfy.layerClientWith({ assets: true, assetHashing: true }), { buildPerTest: true })(
+  "ComfyHandlers assets",
+  (fake) => {
+    fake.effect("keeps asset names, tags, metadata, cursors and content hashes out of every span", () =>
+      Effect.gen(function* () {
+        const { spans, tracer } = recording()
+        const comfy = yield* ComfyClient.ComfyClient
+        const traced = <A, E>(effect: Effect.Effect<A, E>) => Effect.withTracer(effect, tracer)
+        const secret = "private-asset"
+        const content = new TextEncoder().encode("secret-asset-bytes")
+
+        const uploaded = yield* traced(
+          comfy("UploadAsset", {
+            content,
+            filename: `${secret}.txt`,
+            name: `${secret}-title.txt`,
+            tags: ["input", secret],
+            userMetadata: { note: secret }
+          })
+        )
+        const hash = Option.getOrThrow(Option.fromUndefinedOr(uploaded.hash))
+        const digest = String.slice(hash, "blake3:".length)
+
+        assert.isTrue(yield* traced(comfy("HasAssetHash", { hash })))
+        const copy = yield* traced(
+          comfy("CreateAssetFromHash", {
+            hash,
+            name: `${secret}-copy.txt`,
+            tags: ["input", secret],
+            userMetadata: { note: secret }
+          })
+        )
+        const page = yield* traced(
+          comfy("ListAssets", {
+            tagsAll: [secret],
+            nameContains: secret,
+            sortBy: "name",
+            limit: 1
+          })
+        )
+        const cursor = Option.getOrThrow(Option.fromUndefinedOr(page.nextCursor))
+        yield* traced(comfy("ListAssets", { sortBy: "name", limit: 1, after: cursor }))
+        yield* traced(comfy("GetAsset", { id: uploaded.id }))
+        yield* traced(comfy("GetAssetContent", { id: uploaded.id }))
+        yield* traced(Stream.runDrain(comfy("GetAssetContentStream", { id: uploaded.id })))
+        yield* traced(comfy("UpdateAsset", { id: uploaded.id, name: `${secret}-new.txt`, userMetadata: { k: secret } }))
+        yield* traced(comfy("ListAssetTags", { prefix: secret }))
+        yield* traced(comfy("AddAssetTags", { id: uploaded.id, tags: [`${secret}-added`] }))
+        yield* traced(comfy("RemoveAssetTags", { id: uploaded.id, tags: [`${secret}-added`] }))
+        yield* traced(comfy("DeleteAsset", { id: copy.id }))
+
+        assert.isAbove(spans.length, 0)
+        for (const span of spans) {
+          for (const needle of [secret, hash, digest, cursor]) {
+            assert.notInclude(span.name, needle)
+            for (const [key, value] of span.attributes) {
+              const text = Formatter.format(value)
+              assert.isFalse(String.includes(text, needle), `${span.name} ${key}: ${text}`)
+            }
+          }
+        }
+
+        // Ids, counts, sizes and found flag remain on the server spans.
+        assert.strictEqual(served(spans, "UploadAsset").attributes.get("comfy.asset_id"), uploaded.id)
+        assert.strictEqual(served(spans, "UploadAsset").attributes.get("comfy.size_bytes"), content.length)
+        assert.strictEqual(served(spans, "HasAssetHash").attributes.get("comfy.asset_found"), true)
+        assert.strictEqual(served(spans, "CreateAssetFromHash").attributes.get("comfy.asset_id"), copy.id)
+        assert.strictEqual(served(spans, "GetAsset").attributes.get("comfy.asset_id"), uploaded.id)
+        assert.strictEqual(served(spans, "GetAssetContent").attributes.get("comfy.size_bytes"), content.length)
+        // `HEAD /api/assets/hash/<hash>` makes no HTTP client span.
+        assert.isFalse(
+          Array.some(spans, (span) => {
+            const requested = span.attributes.get("url.path")
+            return Predicate.isString(requested) && String.includes(requested, "/api/assets/hash/")
+          })
+        )
+      })
+    )
+  }
+)
