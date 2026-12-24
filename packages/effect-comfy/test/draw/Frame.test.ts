@@ -32,6 +32,15 @@ const unitOf = (width: number, height: number) => Frame.window().framing.arrange
 
 const widthOf = (frame: Frame.Frame) => frame.framing.arrange({ width: 100, height: 100 }, Option.none()).canvas.width
 
+// The room around a workflow this wide, in units, and the size of its labels.
+const roomOf = (width: number, padding?: number) => {
+  const { canvas, scale, unit } = Frame.window({ padding }).framing.arrange(
+    { width, height: 100 },
+    Option.some(Frame.sizes.og)
+  )
+  return { outside: canvas.x / unit, inside: (canvas.width - width * scale) / 2 / unit, label: 12 * scale }
+}
+
 describe("Frame.window", () => {
   it("fits any workflow in a picture of any size, in a window in the middle", () => {
     for (const frame of [Frame.window({ title: "flux" }), Frame.window(), Frame.none]) {
@@ -86,7 +95,7 @@ describe("Frame.window", () => {
         const [share, side] =
           content.width > 1 ? [content.width * scale, size.width] : [content.height * scale, size.height]
         assert.isAtLeast(share, side / 2 - 1)
-        assert.isAtLeast(canvas.x, 64 * unit - 1)
+        assert.isAtLeast(canvas.x, 32 * unit - 1)
       }
     }
   })
@@ -101,6 +110,21 @@ describe("Frame.window", () => {
       const { canvas } = Frame.window({ padding }).framing.arrange({ width: 1000, height: 1000 }, Option.none())
       assert.deepStrictEqual([canvas.x, canvas.y], [expected, expected])
     }
+  })
+
+  it("gives up half of the room around a workflow for labels that would be small, and none for others", () => {
+    const [small, large] = [roomOf(4000), roomOf(1000)]
+    assert.isBelow(small.label, 9)
+    assert.approximately(small.outside, 32, 1)
+    assert.approximately(small.inside, 20, 1)
+    assert.isAbove(large.label, 9)
+    assert.approximately(large.outside, 64, 1)
+    assert.approximately(large.inside, 40, 1)
+    // As little as it takes for labels of nine pixels.
+    const between = roomOf(1430)
+    assert.approximately(between.label, 9, 0.01)
+    assert.isTrue(between.outside > 33 && between.outside < 63)
+    assert.approximately(roomOf(4000, 64).outside, 64, 1)
   })
 
   it("is wide enough for a title, however narrow the workflow is", () => {

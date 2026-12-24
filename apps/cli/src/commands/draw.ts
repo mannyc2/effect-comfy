@@ -218,7 +218,9 @@ const flags = {
       (padding) => padding >= 0,
       () => "a number, 0 or more"
     ),
-    Flag.withDescription("How much of the backdrop is around the window (default 64)"),
+    Flag.withDescription(
+      "How much of the backdrop is around the window (default 64, or down to 32 where the text would be too small to read)"
+    ),
     Flag.optional
   ),
   bare: Flag.Boolean("bare").pipe(

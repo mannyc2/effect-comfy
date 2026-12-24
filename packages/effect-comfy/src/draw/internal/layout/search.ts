@@ -1,14 +1,16 @@
 /**
  * Tries a workflow in many shapes and keeps the one that is easiest to read in
- * the picture it is for.
+ * the picture it is for. Then it climbs from there: each group in shapes of its
+ * own, and each node and group a little elsewhere, for as long as that helps.
  */
 import { Array } from "effect"
 import type { Bend, Box, Point } from "../../WorkflowView.ts"
 import { largest } from "../lists.ts"
-import { costOf, leastCost, type Placement, straightened, type Weights } from "./cost.ts"
+import { costOf, leastCost, type Placement, straightened, type Twins, type Weights } from "./cost.ts"
 import { boundsOf } from "./curves.ts"
-import { type Part, stackedHeight, type Wire } from "./graph.ts"
-import { type Drawing, drawnWith, type Scope } from "./groups.ts"
+import type { Shape } from "./flow.ts"
+import { type Nudge, type Part, stackedHeight, type Wire } from "./graph.ts"
+import { type Drawing, drawingsOf, partIdOf, type Scope } from "./groups.ts"
 
 /** The shapes that a layout can choose from, and what it goes by. */
 export interface Style {
@@ -21,6 +23,8 @@ export interface Style {
   readonly heights: number
   /** Whether labels at their ends show the links, and nothing between. */
   readonly labels: boolean
+  /** Whether groups can have different shapes, and nodes be moved. */
+  readonly climbs: boolean
   readonly weights: Weights
 }
 
@@ -42,6 +46,34 @@ const nodesOf = ({ groups, nodes }: Scope): ReadonlyArray<Part> => [
   ...Array.flatMap(groups, (group) => nodesOf(group))
 ]
 
+const groupsOf = ({ groups }: Scope): ReadonlyArray<Scope> =>
+  Array.flatMap(groups, (group) => [group, ...groupsOf(group)])
+
+// The twins in a group, each with the next where there are more than two. One
+// that feeds the other has to be before it.
+const twinsIn = ({ nodes }: Scope, links: ReadonlyArray<Wire>): ReadonlyArray<Twins> => {
+  const own = new Set(nodes)
+  const isFeeding = (one: Part, other: Part): boolean =>
+    Array.some(links, ({ from, to }) => (from === one && to === other) || (from === other && to === one))
+  const feeding = new Map<Part, Map<string, Array<Part>>>()
+  for (const { from, to } of links) {
+    if (own.has(from) && from.like !== undefined) {
+      const known = feeding.get(to) ?? new Map<string, Array<Part>>()
+      const alike = known.get(from.like) ?? []
+      if (!alike.includes(from)) {
+        alike.push(from)
+      }
+      feeding.set(to, known.set(from.like, alike))
+    }
+  }
+  return Array.filter(
+    Array.flatMap(Array.fromIterable(feeding.values()), (known) =>
+      Array.flatMap(Array.fromIterable(known.values()), (alike) => Array.zip(alike, Array.drop(alike, 1)))
+    ),
+    ([one, other]) => !isFeeding(one, other)
+  )
+}
+
 // The heights to try, evenly from that of the highest part to that of all below
 // each other, on a scale where each is as many times the one before.
 const heightsOf = (parts: ReadonlyArray<Part>, count: number): ReadonlyArray<number> => {
@@ -58,25 +90,64 @@ const heightsOf = (parts: ReadonlyArray<Part>, count: number): ReadonlyArray<num
 // workflow of any size is drawn in a few seconds.
 const plenty = 400
 
+// How many nodes and links the climb can draw in all, over and over: some
+// hundreds of drawings of a workflow with 50 nodes, which take half a second.
+const effort = 80_000
+
+// Where to try a part: in the column before or after its own, and a little or a
+// lot above or below where its wires run level.
+const nudges: ReadonlyArray<Nudge> = [
+  { right: -1, up: 0 },
+  { right: 1, up: 0 },
+  { right: 0, up: 80 },
+  { right: 0, up: -80 },
+  { right: 0, up: 400 },
+  { right: 0, up: -400 }
+]
+
+// How much better a drawing has to be for a group to have a shape of its own, or
+// a part to be moved, so that what is alike stays so without a reason.
+const worth = 0.01
+
+const unmoved: Nudge = { right: 0, up: 0 }
+
+// How all is laid out: what is in no group, with the groups, and each group.
+interface Choice {
+  readonly outer: Shape
+  readonly groups: ReadonlyMap<number, Shape>
+}
+
+interface Best extends Choice {
+  readonly found: Found
+  readonly rows: number
+  readonly cost: number
+}
+
 /** The best of the shapes that a style has. `scaleFor` says how large a drawing with these bounds is in its picture. */
 export const search = (
   { links, scope, titles }: Workflow,
-  { heights, inner, labels, rows, stacks, weights }: Style,
+  { climbs, heights, inner, labels, rows, stacks, weights }: Style,
   scaleFor: (bounds: Box) => number
 ): Found | undefined => {
   const nodes = nodesOf(scope)
+  const groups = groupsOf(scope)
   const isLarge = nodes.length + links.length > plenty
   // About as high as the whole is when its nodes fill half of a picture of this shape.
   const shape =
     scaleFor({ x: 0, y: 0, width: 1, height: 100_000 }) / scaleFor({ x: 0, y: 0, width: 100_000, height: 1 })
   const area = Array.reduce(nodes, 0, (sum, { height, width }) => sum + (width + 60) * (height + 40))
-  const innerHeight = Math.sqrt(area * shape) * 0.8
-  let [best, least]: [Found | undefined, number] = [undefined, Infinity]
+  const innerHeight = heights === 0 ? Infinity : Math.sqrt(area * shape) * 0.8
+  const plain: Shape = { height: innerHeight, pull: "Right", rows: 1, stacks: 0, labels, nudges: new Map() }
+  const draw = drawingsOf(scope, links)
   const shown = labels ? [] : links
-  const consider = (drawing: Drawing): void => {
+  const twins = Array.flatMap([scope, ...groups], (each) => twinsIn(each, links))
+  let best: Best | undefined
+
+  const consider = (drawing: Drawing, choice: Choice, gain = 0): void => {
+    const most = best === undefined ? Infinity : best.cost - gain
     const boxes = Array.map(drawing.boxes, ({ box }) => box)
     const parts = Array.fromIterable(drawing.places)
-    if (best !== undefined && leastCost(boundsOf(parts, [], boxes), scaleFor) >= least) {
+    if (leastCost(boundsOf(parts, [], boxes), scaleFor) >= most) {
       return
     }
     const placement: Placement = {
@@ -92,36 +163,90 @@ export const search = (
     }
     const all = placement.ways.size > 0 ? [straightened(placement, shown), placement] : [placement]
     for (const { places, ways } of all) {
-      const cost = costOf({ ...placement, ways }, shown, { most: least, scaleFor, weights })
-      if (best === undefined || cost < least) {
-        best = { places, boxes: drawing.boxes, ways }
-        least = cost
+      const cost = costOf({ ...placement, ways }, shown, { most, scaleFor, twins, weights })
+      if (best === undefined || cost < Math.min(most, best.cost)) {
+        best = { ...choice, found: { places, boxes: drawing.boxes, ways }, rows: drawing.rows, cost }
       }
     }
   }
-  const within = scope.groups.length > 0 ? inner : [0]
-  for (const innerStacks of isLarge ? Array.take(within, 1) : within) {
-    const draw = drawnWith(scope, links, {
-      height: heights === 0 ? Infinity : innerHeight,
-      pull: "Right",
-      rows: 1,
-      stacks: innerStacks,
-      labels
-    })
+
+  // All shapes of the whole, with the groups in these.
+  const sweep = (own: Choice["groups"]): void => {
+    const drawn = draw(own)
     for (const pull of ["Right", "Left"] as const) {
       for (const height of heightsOf(nodes, isLarge ? Math.min(heights, 3) : heights)) {
         for (const count of rows) {
           for (const times of count === 1 && !isLarge ? stacks : Array.take(stacks, 1)) {
-            const drawing = draw({ height, pull, rows: count, stacks: times, labels })
+            const outer: Shape = { ...plain, height, pull, rows: count, stacks: times }
+            const drawing = drawn(outer)
             // It has been tried without, unless there is nothing else.
             if (best !== undefined && (drawing.stacks < times || drawing.rows < count)) {
               break
             }
-            consider(drawing)
+            consider(drawing, { outer, groups: own })
           }
         }
       }
     }
   }
-  return best
+  for (const times of groups.length > 0 && !isLarge ? inner : Array.take(inner, 1)) {
+    sweep(new Map(Array.map(groups, ({ index }) => [index, { ...plain, stacks: times }] as const)))
+  }
+  if (best === undefined || !climbs || isLarge) {
+    return best?.found
+  }
+
+  let left = effort / (nodes.length + links.length)
+  // The best so far with another shape for a group, or for the whole.
+  const attempt = (group: Scope | undefined, change: (own: Shape) => Shape): void => {
+    if (best === undefined || left <= 0) {
+      return
+    }
+    left -= 1
+    const { groups: own, outer, rows: count } = best
+    const choice: Choice =
+      group === undefined
+        ? { outer: change(outer), groups: own }
+        : { outer, groups: new Map(own).set(group.index, change(own.get(group.index) ?? plain)) }
+    const drawing = draw(choice.groups)(choice.outer)
+    if (drawing.rows === count) {
+      consider(drawing, choice, worth)
+    }
+  }
+  for (const group of groups) {
+    for (const height of heightsOf(nodesOf(group), 4)) {
+      for (const pull of ["Right", "Left"] as const) {
+        for (const times of inner) {
+          attempt(group, (own) => ({ ...own, height, pull, stacks: times }))
+        }
+      }
+    }
+  }
+  if (groups.length > 0) {
+    sweep(best.groups)
+  }
+  // Whether some part is better a little elsewhere.
+  const climb = (): boolean => {
+    const before = best?.cost ?? 0
+    for (const group of [undefined, ...groups]) {
+      const own = group ?? scope
+      for (const id of [
+        ...Array.map(own.nodes, (node) => node.id),
+        ...Array.map(own.groups, (each) => partIdOf(each))
+      ]) {
+        for (const { right, up } of nudges) {
+          attempt(group, (from) => {
+            const now = from.nudges.get(id) ?? unmoved
+            return { ...from, nudges: new Map(from.nudges).set(id, { right: now.right + right, up: now.up + up }) }
+          })
+        }
+      }
+    }
+    return left > 0 && (best?.cost ?? 0) < before
+  }
+  let isHigher = true
+  while (isHigher) {
+    isHigher = climb()
+  }
+  return best.found
 }

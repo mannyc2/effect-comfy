@@ -10,6 +10,7 @@ import { largest } from "../lists.ts"
 /**
  * A thing to place. Only a `Node` is stacked. A `Port` is where wires cross the
  * edge of a group. One that is `pinned` is alone at that end of the drawing.
+ * Parts with the same `like` are of one class.
  */
 export interface Part {
   readonly id: string
@@ -17,6 +18,7 @@ export interface Part {
   readonly width: number
   readonly height: number
   readonly pinned: "First" | "Last" | "No"
+  readonly like?: string | undefined
 }
 
 /**
@@ -41,6 +43,15 @@ export interface Plan {
   readonly places: ReadonlyMap<Part, Point>
   readonly ways: ReadonlyMap<string, ReadonlyArray<Bend>>
 }
+
+/** How many columns to the right, and how far above where its wires run level, a part is put. */
+export interface Nudge {
+  readonly right: number
+  readonly up: number
+}
+
+/** The parts to put elsewhere than a layout has them, by id. */
+export type Nudges = ReadonlyMap<string, Nudge>
 
 /** The ways a link can run where it bends. */
 export const right = 0

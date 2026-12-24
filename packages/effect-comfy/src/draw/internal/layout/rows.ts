@@ -9,6 +9,7 @@ import {
   down,
   lane,
   left,
+  type Nudges,
   type Part,
   type Plan,
   placeOf,
@@ -126,10 +127,10 @@ export const canCut = (columns: ReadonlyArray<ReadonlyArray<Part>>, count: numbe
 export const placeRows = (
   columns: ReadonlyArray<ReadonlyArray<Part>>,
   wires: ReadonlyArray<Wire>,
-  count: number
+  { count, nudges }: { readonly count: number; readonly nudges: Nudges }
 ): Plan => {
   if (count === 1 || !canCut(columns, count)) {
-    return place(columns, wires)
+    return place(columns, wires, nudges)
   }
   const columnOf = new Map(
     Array.flatMap(columns, (column, index) => Array.map(column, (part) => [part, index] as const))
@@ -139,7 +140,7 @@ export const placeRows = (
   const across = Array.filter(wires, ({ from, to }) => rowOf(from) !== rowOf(to))
   const [, rows] = Array.mapAccum(starts, 0, (top, start, index): readonly [number, Row] => {
     const own = columns.slice(start, at(starts, index + 1))
-    const plan = place(own, wiresAmong(Array.flatten(own), wires))
+    const plan = place(own, wiresAmong(Array.flatten(own), wires), nudges)
     const sources = Array.dedupe(
       Array.map(
         Array.filter(across, ({ from, to }) => rowOf(from) === index || rowOf(to) === index + 1),

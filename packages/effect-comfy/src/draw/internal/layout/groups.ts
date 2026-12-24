@@ -21,6 +21,9 @@ export interface Scope {
   readonly groups: ReadonlyArray<Scope>
 }
 
+/** The id of the part that a group is in what it is in. */
+export const partIdOf = ({ index }: Scope): string => `group ${index}`
+
 /** Where the nodes and groups of a workflow are, and the ways of the links that bend. */
 export interface Drawing {
   readonly places: ReadonlyMap<Part, Point>
@@ -57,8 +60,8 @@ const onePerOutput = (links: ReadonlyArray<Wire>): ReadonlyArray<Wire> => [
 
 // What a scope is made of, as parts, with the links that stay in it and the wire
 // between two of the parts for each.
-const contentOf = (scope: Scope, links: ReadonlyArray<Wire>, shape: Shape) => {
-  const inner = Array.map(scope.groups, (group) => layGroup(group, links, shape))
+const contentOf = (scope: Scope, layGroup: (group: Scope) => Inner, links: ReadonlyArray<Wire>) => {
+  const inner = Array.map(scope.groups, (group) => layGroup(group))
   const holders = new Map(
     Array.flatMap(Array.zip(scope.groups, inner), ([group, own]) =>
       Array.map(nodesIn(group), (node) => [node, own] as const)
@@ -138,8 +141,13 @@ const portsFor = (pinned: "First" | "Last", links: ReadonlyArray<Wire>): Readonl
 
 const exitName = ({ source }: Wire): string => `> ${source}`
 
-const layGroup = (scope: Scope, links: ReadonlyArray<Wire>, shape: Shape): Inner => {
-  const content = contentOf(scope, links, shape)
+const laidGroup = (
+  scope: Scope,
+  layGroup: (group: Scope) => Inner,
+  links: ReadonlyArray<Wire>,
+  shape: Shape
+): Inner => {
+  const content = contentOf(scope, (each) => layGroup(each), links)
   const { arriving, leaving, staying } = content
   const [first, last] = [portsFor("First", shape.labels ? [] : arriving), portsFor("Last", shape.labels ? [] : leaving)]
   const middle = lane.height / 2
@@ -169,7 +177,7 @@ const layGroup = (scope: Scope, links: ReadonlyArray<Wire>, shape: Shape): Inner
   return {
     ...inside,
     index: scope.index,
-    part: { id: `group ${scope.index}`, kind: "Whole", width, height: plan.height + title + padding, pinned: "No" },
+    part: { id: partIdOf(scope), kind: "Whole", width, height: plan.height + title + padding, pinned: "No" },
     ways: new Map([
       ...inside.ways,
       ...Array.map(
@@ -194,25 +202,65 @@ const layGroup = (scope: Scope, links: ReadonlyArray<Wire>, shape: Shape): Inner
   }
 }
 
+// For a group that has no shape of its own.
+const anyShape: Shape = { height: Infinity, pull: "Right", rows: 1, stacks: 0, labels: false, nudges: new Map() }
+
+const nameOf = ({ height, nudges, pull, rows, stacks }: Shape): string =>
+  Array.join(
+    [
+      `${height} ${pull} ${rows} ${stacks}`,
+      ...Array.map(Array.fromIterable(nudges), ([id, { right: by, up }]) => `${id} ${by} ${up}`)
+    ],
+    " "
+  )
+
 /**
- * Lays out the groups of a workflow in one shape, and gives what lays out all of
- * it, with what is in no group, in another.
+ * What lays out the groups of a workflow, each in the shape it has by its index,
+ * and gives what lays out all of it, with what is in no group, in another. What
+ * is in the same shapes again is not laid out again.
  */
-export const drawnWith = (scope: Scope, links: ReadonlyArray<Wire>, inner: Shape): ((outer: Shape) => Drawing) => {
-  const content = contentOf(scope, links, inner)
-  const wires = Array.map(content.staying, (link) => content.wireOf(link))
-  return (outer) => {
-    const plan = packed(content.parts, wires, outer)
-    const inside = content.spread(plan)
-    const ways = Array.map(content.staying, (link) => {
-      const way = [...content.wayOut(link, plan), ...(plan.ways.get(link.name) ?? []), ...content.wayIn(link, plan)]
-      return [link.name, way] as const
-    })
-    return {
-      ...inside,
-      ways: new Map(Array.filter([...inside.ways, ...ways], ([, way]) => Array.isReadonlyArrayNonEmpty(way))),
-      rows: plan.rows,
-      stacks: plan.stacks
+export const drawingsOf = (
+  scope: Scope,
+  links: ReadonlyArray<Wire>
+): ((shapes: ReadonlyMap<number, Shape>) => (outer: Shape) => Drawing) => {
+  const known = new Map<string, Inner>()
+  let last: { readonly shapes: ReadonlyMap<number, Shape>; readonly draw: (outer: Shape) => Drawing } | undefined
+  return (shapes) => {
+    if (last?.shapes === shapes) {
+      return last.draw
     }
+    const nameIn = (group: Scope): string => {
+      const shape = shapes.get(group.index)
+      const own = shape === undefined ? "" : nameOf(shape)
+      return `${group.index}: ${own} (${Array.join(
+        Array.map(group.groups, (each) => nameIn(each)),
+        ", "
+      )})`
+    }
+    const layGroup = (group: Scope): Inner => {
+      const name = nameIn(group)
+      const own =
+        known.get(name) ?? laidGroup(group, (each) => layGroup(each), links, shapes.get(group.index) ?? anyShape)
+      known.set(name, own)
+      return own
+    }
+    const content = contentOf(scope, (each) => layGroup(each), links)
+    const wires = Array.map(content.staying, (link) => content.wireOf(link))
+    const draw = (outer: Shape): Drawing => {
+      const plan = packed(content.parts, wires, outer)
+      const inside = content.spread(plan)
+      const ways = Array.map(content.staying, (link) => {
+        const way = [...content.wayOut(link, plan), ...(plan.ways.get(link.name) ?? []), ...content.wayIn(link, plan)]
+        return [link.name, way] as const
+      })
+      return {
+        ...inside,
+        ways: new Map(Array.filter([...inside.ways, ...ways], ([, way]) => Array.isReadonlyArrayNonEmpty(way))),
+        rows: plan.rows,
+        stacks: plan.stacks
+      }
+    }
+    last = { shapes, draw }
+    return draw
   }
 }

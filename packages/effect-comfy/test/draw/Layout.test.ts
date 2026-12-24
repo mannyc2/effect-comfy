@@ -175,6 +175,32 @@ layer(Env)("Layout", (it) => {
     })
   )
 
+  it.effect("tidy has nodes of one class that feed the same node above each other, or side by side", () =>
+    Effect.gen(function* () {
+      // Nodes 1 and 2 feed 5. In the second workflow 1 and 5 feed 7, and are in
+      // line only once a node has been moved.
+      const first = graph(5, [[2, 3], [2, 5], [1, 5]]) // prettier-ignore
+      const second = graph(7, [[1, 2], [1, 3], [2, 4], [3, 4], [2, 5], [5, 7], [1, 7]]) // prettier-ignore
+      const areInLine = Effect.fnUntraced(function* (
+        file: unknown,
+        ids: readonly [string, string],
+        layout: Layout.Layout
+      ) {
+        const { boxOf } = yield* placed(file, { layout, size: Frame.sizes.og })
+        const [one, other] = [boxOf(ids[0]), boxOf(ids[1])]
+        return Math.abs(one.x - other.x) < 1 || Math.abs(one.y - other.y) < 1
+      })
+      const { style } = Layout.tidy
+      assert.isTrue(yield* areInLine(first, ["1", "2"], Layout.tidy))
+      assert.isTrue(yield* areInLine(second, ["1", "5"], Layout.tidy))
+      if (style !== "Saved") {
+        const careless: Layout.Layout = { style: { ...style, weights: { ...style.weights, twins: 0 } } }
+        assert.isFalse(yield* areInLine(first, ["1", "2"], careless))
+        assert.isFalse(yield* areInLine(second, ["1", "5"], { style: { ...style, climbs: false } }))
+      }
+    })
+  )
+
   it.effect("fits the size that is asked for", () =>
     Effect.gen(function* () {
       const shapeOf = Effect.fnUntraced(function* (size: Frame.Size) {

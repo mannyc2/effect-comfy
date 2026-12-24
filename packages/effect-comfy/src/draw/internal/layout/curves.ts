@@ -142,17 +142,39 @@ const turn = (a: Point, b: Point, c: Point): number => (b.x - a.x) * (c.y - a.y)
 const cut = (a: Point, b: Point, c: Point, d: Point): boolean =>
   turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0
 
+// Whether two lines through these points cut each other. Every pair of links is
+// tried in every drawing, so this makes no lists.
+const areCutting = (some: ReadonlyArray<Point>, others: ReadonlyArray<Point>): boolean => {
+  let p: Point | undefined
+  for (const q of some) {
+    if (p !== undefined) {
+      let r: Point | undefined
+      for (const s of others) {
+        if (r !== undefined && cut(p, q, r, s)) {
+          return true
+        }
+        r = s
+      }
+    }
+    p = q
+  }
+  return false
+}
+
 /** Whether two paths cross. */
-export const areCrossing = (one: Path, other: Path): boolean =>
-  touches(one.box, other.box) &&
-  Array.some(one.stretches, (a) =>
-    Array.some(
-      other.stretches,
-      (b) =>
-        touches(a.box, b.box) &&
-        Array.some(pairs(a.points), ([p, q]) => Array.some(pairs(b.points), ([r, s]) => cut(p, q, r, s)))
-    )
-  )
+export const areCrossing = (one: Path, other: Path): boolean => {
+  if (!touches(one.box, other.box)) {
+    return false
+  }
+  for (const a of one.stretches) {
+    for (const b of other.stretches) {
+      if (touches(a.box, b.box) && areCutting(a.points, b.points)) {
+        return true
+      }
+    }
+  }
+  return false
+}
 
 /** The box around parts in their places, the paths of wires, and other boxes. */
 export const boundsOf = (

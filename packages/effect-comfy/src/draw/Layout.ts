@@ -51,7 +51,7 @@ export interface Layout {
  */
 export const saved: Layout = { style: "Saved" }
 
-const weights = { behind: 1, crossing: 0.3, back: 0.8, length: 0.6 }
+const weights = { behind: 1, crossing: 0.3, back: 0.8, length: 0.6, twins: 0.8 }
 
 /**
  * The easiest to read: it weighs how large the labels are against how clearly
@@ -61,7 +61,15 @@ const weights = { behind: 1, crossing: 0.3, back: 0.8, length: 0.6 }
  * @category layouts
  */
 export const tidy: Layout = {
-  style: { rows: [1, 2, 3], stacks: [0, 1, 2, 3, 5, 8], inner: [0, 1, 3], heights: 4, labels: false, weights }
+  style: {
+    rows: [1, 2, 3],
+    stacks: [0, 1, 2, 3, 5, 8],
+    inner: [0, 1, 3],
+    heights: 6,
+    labels: false,
+    climbs: true,
+    weights
+  }
 }
 
 /**
@@ -71,7 +79,9 @@ export const tidy: Layout = {
  * @since 0.0.7
  * @category layouts
  */
-export const steps: Layout = { style: { rows: [1], stacks: [0], inner: [0], heights: 0, labels: false, weights } }
+export const steps: Layout = {
+  style: { rows: [1], stacks: [0], inner: [0], heights: 0, labels: false, climbs: false, weights }
+}
 
 /**
  * The steps in rows below each other, read as text is. For a long workflow in a
@@ -81,7 +91,7 @@ export const steps: Layout = { style: { rows: [1], stacks: [0], inner: [0], heig
  * @category layouts
  */
 export const rows: Layout = {
-  style: { rows: [2, 3, 4], stacks: [0], inner: [0, 1, 3], heights: 4, labels: false, weights }
+  style: { rows: [2, 3, 4], stacks: [0], inner: [0, 1, 3], heights: 4, labels: false, climbs: true, weights }
 }
 
 /**
@@ -93,5 +103,5 @@ export const rows: Layout = {
  * @category layouts
  */
 export const cards: Layout = {
-  style: { rows: [1], stacks: [0], inner: [0], heights: 24, labels: true, weights }
+  style: { rows: [1], stacks: [0], inner: [0], heights: 24, labels: true, climbs: false, weights }
 }

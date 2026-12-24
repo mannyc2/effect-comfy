@@ -7,7 +7,7 @@ import { Array, Order } from "effect"
 import type { Bend, Point } from "../../WorkflowView.ts"
 import { at, largest } from "../lists.ts"
 import { isClear, pathOf } from "./curves.ts"
-import { lane, type Part, type Plan, right, spacing, widest, type Wire } from "./graph.ts"
+import { lane, type Nudges, type Part, type Plan, right, spacing, widest, type Wire } from "./graph.ts"
 
 // One end of a wire at a cell, how far below its top, and the cell it runs to.
 interface Tie {
@@ -20,6 +20,8 @@ interface Tie {
 // What has a place in a column: a part, or a lane for the wires of one output.
 interface Cell {
   readonly part: Part | undefined
+  // How far above where its wires would have it.
+  readonly up: number
   readonly height: number
   readonly ties: Array<Tie>
   y: number
@@ -28,8 +30,9 @@ interface Cell {
   weight: number
 }
 
-const cellFor = (part: Part | undefined): Cell => ({
+const cellFor = (part: Part | undefined, up = 0): Cell => ({
   part,
+  up,
   height: part?.height ?? lane.height,
   ties: [],
   y: 0,
@@ -105,7 +108,7 @@ const aim = (cell: Cell, side: Tie["side"] | "Both"): void => {
       weight += pull
     }
   }
-  cell.wanted = weight > 0 ? sum / weight : cell.y
+  cell.wanted = (weight > 0 ? sum / weight : cell.y) - cell.up
   cell.weight = weight > 0 ? weight : 0.05
 }
 
@@ -195,9 +198,12 @@ const tie = (a: readonly [cell: Cell, at: number], b: readonly [cell: Cell, at: 
 const arrange = (
   columns: ReadonlyArray<ReadonlyArray<Part>>,
   wires: ReadonlyArray<Wire>,
-  direct: ReadonlySet<string>
+  direct: ReadonlySet<string>,
+  nudges: Nudges
 ): Columns => {
-  const cells = new Map(Array.map(Array.flatten(columns), (part) => [part, cellFor(part)] as const))
+  const cells = new Map(
+    Array.map(Array.flatten(columns), (part) => [part, cellFor(part, nudges.get(part.id)?.up)] as const)
+  )
   const cellOf = (part: Part): Cell => cells.get(part) ?? cellFor(part)
   const rows = Array.map(columns, (column): Array<Cell> => Array.map(column, (part) => cellOf(part)))
   const columnOf = new Map(
@@ -270,8 +276,12 @@ const arrange = (
  * Places the parts of these columns. A wire gets lanes only where a straight one
  * would run behind a part.
  */
-export const place = (columns: ReadonlyArray<ReadonlyArray<Part>>, wires: ReadonlyArray<Wire>): Columns => {
-  const plan = arrange(columns, wires, new Set())
+export const place = (
+  columns: ReadonlyArray<ReadonlyArray<Part>>,
+  wires: ReadonlyArray<Wire>,
+  nudges: Nudges
+): Columns => {
+  const plan = arrange(columns, wires, new Set(), nudges)
   if (plan.ways.size === 0) {
     return plan
   }
@@ -283,6 +293,6 @@ export const place = (columns: ReadonlyArray<ReadonlyArray<Part>>, wires: Readon
     return plan
   }
   // Without their lanes all moves a little closer, which can put a part in the way.
-  const closer = arrange(columns, wires, new Set(Array.map(direct, ({ name }) => name)))
+  const closer = arrange(columns, wires, new Set(Array.map(direct, ({ name }) => name)), nudges)
   return clear(closer, direct).length === direct.length ? closer : plan
 }

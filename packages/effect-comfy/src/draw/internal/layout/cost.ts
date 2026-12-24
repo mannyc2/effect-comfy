@@ -19,6 +19,8 @@ export interface Weights {
   readonly back: number
   /** A link as long as the drawing, of all links. */
   readonly length: number
+  /** Twins that are not in line, to each link. */
+  readonly twins: number
 }
 
 /** A workflow with everything in its place. `titles` are where groups have theirs. */
@@ -38,8 +40,11 @@ const sizeCost = (label: number): number => {
   return larger > 0 ? -Math.min(larger, 0.6) / 2 : -larger
 }
 
-/** The size of a node's labels in canvas units. */
+// The size of a node's labels in canvas units.
 const labelSize = 12
+
+/** How large a workflow is drawn, at the least, for its labels to be easy to read. */
+export const readableScale = readable / labelSize
 
 /** The least that a drawing so large costs, whatever is in it. */
 export const leastCost = (bounds: Box, scaleFor: (bounds: Box) => number): number =>
@@ -47,6 +52,15 @@ export const leastCost = (bounds: Box, scaleFor: (bounds: Box) => number): numbe
 
 // How much of a turn back a link is that runs to a node just below.
 const justBelow = 0.35
+
+/** Two nodes of one class that feed the same node, as the two prompts of a sampler do. */
+export type Twins = readonly [one: Part, other: Part]
+
+// Whether they are straight above each other, or side by side.
+const areInLine = (places: Placement["places"], [one, other]: Twins): boolean => {
+  const [a, b] = [placeOf({ places }, one), placeOf({ places }, other)]
+  return Math.abs(a.x + one.width / 2 - b.x - other.width / 2) < 1 || Math.abs(a.y - b.y) < 1
+}
 
 // More crossings than this to a link are all the same.
 const mostCrossings = 3
@@ -61,8 +75,14 @@ export const costOf = (
   {
     most,
     scaleFor,
+    twins,
     weights
-  }: { readonly most: number; readonly scaleFor: (bounds: Box) => number; readonly weights: Weights }
+  }: {
+    readonly most: number
+    readonly scaleFor: (bounds: Box) => number
+    readonly twins: ReadonlyArray<Twins>
+    readonly weights: Weights
+  }
 ): number => {
   const paths = Array.map(links, (link) => ({
     link,
@@ -86,7 +106,10 @@ export const costOf = (
     }
   }
   const across = Math.max(1, Math.hypot(bounds.width, bounds.height))
-  const cost = leastCost(bounds, scaleFor) + (weights.back * back + (weights.length * length) / across) / count
+  const apart = Array.filter(twins, (each) => !areInLine(places, each)).length
+  const cost =
+    leastCost(bounds, scaleFor) +
+    (weights.back * back + (weights.length * length) / across + weights.twins * apart) / count
   if (cost >= most) {
     return Infinity
   }

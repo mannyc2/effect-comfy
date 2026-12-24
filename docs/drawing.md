@@ -50,22 +50,30 @@ in `src/draw/internal/layout/`:
    wires run level, with a lane for a wire that passes; `stacks.ts` puts small nodes under each other,
    `rows.ts` cuts the whole into rows, and `cards.ts` leaves the wires out.
 5. `search.ts` does all of this for some dozens of shapes (heights of a column, rows, stacks), and keeps
-   the one that `cost.ts` finds the easiest to read in the picture that was asked for.
+   the one that `cost.ts` finds the easiest to read in the picture that was asked for. Then it climbs
+   from there: it tries each group in other shapes, and each node a column further or nearer and a little
+   up or down, and keeps what makes the cost at least 0.01 lower. It stops when nothing does, or after
+   some hundreds of drawings, so a workflow of 40 nodes takes about half a second.
+
+The frame helps too: where labels would be smaller than 9 pixels, `Frame` gives up to half of the room
+around the workflow to it.
 
 **The cost** adds up what makes a picture hard to read. Labels of half the size count for 1, from 9
 pixels down; above that they gain half as much. Then, on average for each link, a node that it runs
 behind counts for 1, a crossing for 0.3, running back to the left for 0.8, and its length for up to
-0.6. The weights are a judgement, so change them by looking at pictures and not at the number alone.
+0.6. Two nodes of one class that feed the same node, as the prompts of a sampler do, count for 0.8 when
+they are not in line. The weights are a judgement, so change them by looking at pictures and not at the
+number alone.
 
 It was tuned on 862 workflows, from ComfyUI's gallery, the subgraphs in it, and some 20 public
 repositories of custom nodes, and then scored on 557 that were kept apart, by family, so that no
 variant of one was in both. The nodes were those of Nodes 2.0, without notes:
 
-| Picture        | Cost as saved | Cost with `tidy` | Labels, as saved | Labels with `tidy` |
-| -------------- | ------------- | ---------------- | ---------------- | ------------------ |
-| `og`, 1200x630 | 1.73          | 0.59             | 5.2 px           | 8.3 px             |
-| `square`       | 1.70          | 0.48             | 5.5 px           | 9.4 px             |
-| `vertical`     | 1.81          | 0.45             | 5.0 px           | 10.1 px            |
+| Picture        | Cost as saved | Cost with `tidy` | Labels under 9 px, as saved | With `tidy` |
+| -------------- | ------------- | ---------------- | --------------------------- | ----------- |
+| `og`, 1200x630 | 1.59          | 0.43             | 82%                         | 47%         |
+| `square`       | 1.58          | 0.37             | 83%                         | 36%         |
+| `vertical`     | 1.62          | 0.35             | 85%                         | 27%         |
 
 The workflows are other people's, so they are not in this repo. A workflow of more than about 30 nodes
 stays too small to read at these sizes in any of the layouts.
