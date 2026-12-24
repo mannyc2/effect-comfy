@@ -319,9 +319,10 @@ one pass:
 - a current value that is out of range or not in a combo's list (a model file that isn't on this
   server), or a DynamicCombo key that none of its options has (ComfyUI would then check none of
   the option's inputs, and the node would fail when it runs);
-- a list that is no link (ComfyUI reads every list among a node's inputs as `[node id, output]`), a
-  link to a node the workflow doesn't have or to an output its class doesn't have, or nodes that
-  feed each other in a loop;
+- on a node that a checked output node reads from, a list that is no link (ComfyUI reads every
+  list among a node's inputs as `[node id, output]`), a link to a node the workflow doesn't have or
+  to an output its class doesn't have, or nodes that feed each other in a loop; a branch that a
+  partial run (`outputs`) leaves out is not checked;
 - a required link left out, when every output node misses one, on itself or on a node it reads
   from. ComfyUI runs each output node that misses none and reports the others when the workflow
   is queued; it runs no other node, so a node left unconnected beside the graph is not checked. A

@@ -873,7 +873,11 @@ const parametersOf = (
 // left out is reported only when no checked output node is complete, that is,
 // when each has a missing input, a broken link, a loop, or an unknown class
 // on itself or on a node it reads from. A node that no checked output node
-// reads from never runs, and is not checked.
+// reads from never runs, and is not checked: none of its links is reported, so
+// a partial run (`MakeOptions.outputs`) is not refused for a branch it leaves
+// out. A broken link on a node that does run is reported even when another
+// output is complete, a stricter rule than ComfyUI's, which would run the
+// other outputs and list the broken one in its answer.
 const linkProblemsOf = (
   nodes: Readonly<Record<string, ApiNode>>,
   specs: Readonly<Record<string, NodeSpec.NodeSpec>>,
@@ -885,24 +889,29 @@ const linkProblemsOf = (
       Option.map(Record.get(specs, apiNode.class_type), (spec) => ({ apiNode, spec }))
     )
   const running = HashSet.fromIterable(ApiGraph.upstream(links.graph, ends))
-  const missingOutputs = Array.filterMap(links.links, (link) =>
-    Option.match(classOf(link.source), {
-      onNone: () => Result.failVoid,
-      onSome: ({ apiNode, spec }) =>
-        link.slot < spec.outputs.length
-          ? Result.failVoid
-          : Result.succeed(
-              Problem.cases.MissingOutput.make({
-                ...link,
-                classType: apiNode.class_type,
-                outputs: spec.outputs.length
-              })
-            )
-    })
+  const runs = (node: string) => HashSet.has(running, node)
+  const malformed = Array.filter(links.malformed, ({ node }) => runs(node))
+  const missingSources = Array.filter(links.missing, ({ node }) => runs(node))
+  const missingOutputs = Array.filterMap(
+    Array.filter(links.links, ({ node }) => runs(node)),
+    (link) =>
+      Option.match(classOf(link.source), {
+        onNone: () => Result.failVoid,
+        onSome: ({ apiNode, spec }) =>
+          link.slot < spec.outputs.length
+            ? Result.failVoid
+            : Result.succeed(
+                Problem.cases.MissingOutput.make({
+                  ...link,
+                  classType: apiNode.class_type,
+                  outputs: spec.outputs.length
+                })
+              )
+      })
   )
-  const loops = ApiGraph.loops(links.graph)
+  const loops = Array.filter(ApiGraph.loops(links.graph), (loop) => Array.some(loop, (node) => runs(node)))
   const missingInputs = Array.flatMap(Record.keys(nodes), (node) =>
-    HashSet.has(running, node)
+    runs(node)
       ? Option.match(classOf(node), {
           onNone: () => [],
           onSome: ({ apiNode, spec }) =>
@@ -930,8 +939,8 @@ const linkProblemsOf = (
     Array.every(ApiGraph.upstream(links.graph, [end]), (node) => !HashSet.has(incomplete, node))
   )
   return [
-    ...Array.map(links.malformed, (malformed) => Problem.cases.MalformedLink.make(malformed)),
-    ...Array.map(links.missing, (missing) => Problem.cases.MissingSource.make(missing)),
+    ...Array.map(malformed, (link) => Problem.cases.MalformedLink.make(link)),
+    ...Array.map(missingSources, (missing) => Problem.cases.MissingSource.make(missing)),
     ...missingOutputs,
     ...(someComplete ? [] : missingInputs),
     ...Array.map(loops, (loop) => Problem.cases.Loop.make({ nodes: loop }))
