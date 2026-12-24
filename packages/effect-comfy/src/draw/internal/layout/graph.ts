@@ -10,7 +10,8 @@ import { largest } from "../lists.ts"
 /**
  * A thing to place. Only a `Node` is stacked. A `Port` is where wires cross the
  * edge of a group. One that is `pinned` is alone at that end of the drawing.
- * Parts with the same `like` are of one class.
+ * Parts with the same `like` are of one class. `was` is
+ * where the workflow has it.
  */
 export interface Part {
   readonly id: string
@@ -19,7 +20,14 @@ export interface Part {
   readonly height: number
   readonly pinned: "First" | "Last" | "No"
   readonly like?: string | undefined
+  readonly was: Point
 }
+
+/** The top left corner of where the workflow has these. */
+export const cornerOf = (parts: ReadonlyArray<Pick<Part, "was">>): Point => ({
+  x: Array.reduce(parts, Infinity, (least, { was }) => Math.min(least, was.x)),
+  y: Array.reduce(parts, Infinity, (least, { was }) => Math.min(least, was.y))
+})
 
 /**
  * A link between two parts: how far below the top of each it ends, the output

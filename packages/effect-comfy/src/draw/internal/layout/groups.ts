@@ -6,8 +6,9 @@
 import { Array, Number } from "effect"
 import type { Bend, Box, Point } from "../../WorkflowView.ts"
 import { largest } from "../lists.ts"
-import { flow, packed, type Shape } from "./flow.ts"
-import { lane, movedBy, type Part, type Plan, placeOf, right, shifted, type Wire } from "./graph.ts"
+import { flow, type Shape } from "./flow.ts"
+import { cornerOf, lane, movedBy, type Part, type Plan, placeOf, right, shifted, type Wire } from "./graph.ts"
+import { inLots } from "./lots.ts"
 
 /** The space inside the edge of a group, and that for its title at the top. */
 const padding = 14
@@ -135,7 +136,7 @@ const portsFor = (pinned: "First" | "Last", links: ReadonlyArray<Wire>): Readonl
   new Map(
     Array.map(links, ({ source }): readonly [string, Part] => [
       source,
-      { id: source, kind: "Port", width: 0, height: lane.height, pinned }
+      { id: source, kind: "Port", width: 0, height: lane.height, pinned, was: { x: 0, y: 0 } }
     ])
   )
 
@@ -177,7 +178,14 @@ const laidGroup = (
   return {
     ...inside,
     index: scope.index,
-    part: { id: partIdOf(scope), kind: "Whole", width, height: plan.height + title + padding, pinned: "No" },
+    part: {
+      id: partIdOf(scope),
+      kind: "Whole",
+      width,
+      height: plan.height + title + padding,
+      pinned: "No",
+      was: cornerOf(content.parts)
+    },
     ways: new Map([
       ...inside.ways,
       ...Array.map(
@@ -221,7 +229,8 @@ const nameOf = ({ height, nudges, pull, rows, stacks }: Shape): string =>
  */
 export const drawingsOf = (
   scope: Scope,
-  links: ReadonlyArray<Wire>
+  links: ReadonlyArray<Wire>,
+  picture: number
 ): ((shapes: ReadonlyMap<number, Shape>) => (outer: Shape) => Drawing) => {
   const known = new Map<string, Inner>()
   let last: { readonly shapes: ReadonlyMap<number, Shape>; readonly draw: (outer: Shape) => Drawing } | undefined
@@ -247,7 +256,7 @@ export const drawingsOf = (
     const content = contentOf(scope, (each) => layGroup(each), links)
     const wires = Array.map(content.staying, (link) => content.wireOf(link))
     const draw = (outer: Shape): Drawing => {
-      const plan = packed(content.parts, wires, outer)
+      const plan = inLots(content.parts, wires, outer, picture)
       const inside = content.spread(plan)
       const ways = Array.map(content.staying, (link) => {
         const way = [...content.wayOut(link, plan), ...(plan.ways.get(link.name) ?? []), ...content.wayIn(link, plan)]

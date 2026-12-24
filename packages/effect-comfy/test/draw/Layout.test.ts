@@ -204,6 +204,24 @@ layer(Env)("Layout", (it) => {
     })
   )
 
+  it.effect("puts workflows that share no link where all is largest, in their own order", () =>
+    Effect.gen(function* () {
+      // Two chains, the second of them saved above the first.
+      const edges = [...chain(5), ...Array.map(chain(5), ([from, to]): Edge => [from + 5, to + 5])]
+      const file = graph(10, edges, { at: (id) => [id * 300, id > 5 ? -4000 : 0] })
+      const boxesIn = (size: Frame.Size) => boxesOf(file, { layout: Layout.tidy, size })
+      const wide = yield* boxesIn(Frame.sizes.og)
+      const [first, second] = [Array.take(wide, 5), Array.drop(wide, 5)]
+      const bottom = Math.max(...Array.map(second, ({ height, y }) => y + height))
+      assert.isBelow(bottom, Math.min(...Array.map(first, ({ y }) => y)))
+      const beside = yield* boxesOf(
+        graph(4, [[1, 2], [3, 4]], { at: (id) => [id * 300, 0] }), // prettier-ignore
+        { layout: Layout.steps, size: { width: 4000, height: 300 } }
+      )
+      assert.strictEqual(bands(Array.map(beside, (box) => [box.x, right(box)])), 4)
+    })
+  )
+
   it.effect("cards goes by the size of the text alone, whatever feeds what", () =>
     Effect.gen(function* () {
       const file = graph(9, [[1, 7], [2, 7], [3, 8], [4, 8], [5, 9], [6, 9]]) // prettier-ignore

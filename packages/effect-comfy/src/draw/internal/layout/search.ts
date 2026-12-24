@@ -138,7 +138,7 @@ export const search = (
   const area = Array.reduce(nodes, 0, (sum, { height, width }) => sum + (width + 60) * (height + 40))
   const innerHeight = heights === 0 ? Infinity : Math.sqrt(area * shape) * 0.8
   const plain: Shape = { height: innerHeight, pull: "Right", rows: 1, stacks: 0, labels, nudges: new Map() }
-  const draw = drawingsOf(scope, links)
+  const draw = drawingsOf(scope, links, shape)
   const shown = labels ? [] : links
   // Without wires all that counts is how large the text is.
   const twins = labels ? [] : Array.flatMap([scope, ...groups], (each) => twinsIn(each, links))

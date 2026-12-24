@@ -80,7 +80,8 @@ const layNode = (node: Node, links: ReadonlyArray<Link>, { painter, pen, theme }
       width: box.width,
       height: box.height,
       pinned: node.kind === "Inputs" ? "First" : node.kind === "Outputs" ? "Last" : "No",
-      like: node.classType
+      like: node.classType,
+      was: node.position
     },
     inputs: heights(placed.inputs),
     outputs: heights(placed.outputs),

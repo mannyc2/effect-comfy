@@ -52,7 +52,9 @@ in `src/draw/internal/layout/`:
 4. `flow.ts` does that for the parts of one group: `columns.ts` puts each to the right of what feeds it,
    in columns of a bounded height; `place.ts` orders each column and moves its parts to where their
    wires run level, with a lane for a wire that passes; `stacks.ts` puts small nodes under each other,
-   `rows.ts` cuts the whole into rows, and `cards.ts` leaves the wires out.
+   `rows.ts` cuts the whole into rows, and `cards.ts` leaves the wires out. What no wire joins, as two
+   workflows in one file, `lots.ts` lays out on its own, and puts below or beside the rest, wherever all
+   of it is largest, in the order that the author has it.
 5. `search.ts` does all of this for some dozens of shapes (heights of a column, rows, stacks), and keeps
    the one that `cost.ts` finds the easiest to read in the picture that was asked for. Then it climbs
    from there: it tries each group in other shapes, and each node a column further or nearer and a little
