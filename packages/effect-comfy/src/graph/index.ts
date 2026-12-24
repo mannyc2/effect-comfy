@@ -22,9 +22,25 @@ export * as Graph from "./Graph.ts"
 export * as GraphCodegen from "./GraphCodegen.ts"
 
 /**
+ * Writes a server's model names as a declaration file, for `comfy models`.
+ *
+ * @since 0.0.6
+ */
+export * as ModelCodegen from "./ModelCodegen.ts"
+
+/**
  * Writes a server's node classes as a module of `Graph` nodes, for
  * `comfy codegen`.
  *
  * @since 0.0.0
  */
 export * as NodeCodegen from "./NodeCodegen.ts"
+
+/**
+ * The model names an editor suggests, which `comfy models` adds a server's to.
+ * Exported as it is, and not under a name of its own, because a declaration
+ * file can add to an interface only where a module exports it directly.
+ *
+ * @since 0.0.6
+ */
+export * from "./ModelNames.ts"

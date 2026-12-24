@@ -635,9 +635,11 @@ const { workflow, ids } = Graph.compile({
   string-literal unions, and their `options` keep the list as literal types, also through
   `Graph.optional`: `Graph.toSchema(Nodes.KSampler.inputs.sampler_name)` (below) takes exactly
   the names a call does. Combos that list server files (`Graph.file`: anything with an upload
-  option, an empty list, or values that look like file names) become `string`, because baking a
-  server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
-  does the former and that is its main weakness. A file name is one with an extension
+  option, an empty list, or values that look like file names) take any `string`, because the module is
+  committed and shared: a server's model list in it would be stale the day a model is added, wrong
+  for whoever uses another server, and public in a public repo. saintno's comfyui-sdk writes the
+  list into its types, and that is its main weakness. The names have a file of their own instead, which
+  is not committed and only makes suggestions ("Model names" below). A file name is one with an extension
   (`SD1.5/model.safetensors`); a slash alone is not, since fixed lists hold choices such as
   `hed/pidi/scribble/ted`. A list of folders (the input subfolders `LoadImageDataSetFromFolder`
   offers) cannot be told from a fixed list, so it is typed by the folders the server had. A value
@@ -719,6 +721,39 @@ const { workflow, ids } = Graph.compile({
   output's node and all it reads from are left alone: the LoRA goes on reading the loader. PyTorch's
   `replace_all_uses_with`, which this is named after, replaces that input too unless told not to, and
   the node then reads itself. Nodes added after the call read what they are given.
+
+### Model names: `comfy models`
+
+```sh
+comfy models --out src/models.d.ts                                   # the names this server has
+comfy models --out src/models.d.ts --object-info object_info.json    # then no server
+```
+
+With this file in the project, an editor suggests the server's files where a loader takes one:
+`Nodes.CheckpointLoaderSimple({ ckpt_name: "` lists the checkpoints. It changes nothing else:
+
+- **Any other string is still taken,** so a name from a variable, a form or another server compiles, and
+  so does everything in CI or a fresh clone, where the file is not there. A misspelled name is for
+  `ComfyPreflight` to find, against the server that will run it.
+- **How it works.** `effect-comfy/graph` exports an empty interface, `ModelNames`. The file, which holds
+  declarations only and which nothing imports, adds the names to it by class and input
+  (`CheckpointLoaderSimple: { ckpt_name: ... }`), and the types of a node class look themselves up there.
+  A node module generated before `comfy models` existed works without being written again.
+- **Where the names come from.** They are the choices the server gives for each input in
+  `/object_info`, so a custom node's loader has what it really takes, filtered as it filters it.
+  ComfyUI does not say which model folder an input reads, and nothing here guesses one. An input gets no
+  suggestions when its list is empty, is of folders rather than files, or is one the editor asks for
+  later (`remote`). Neither does one the editor uploads files for, such as `LoadImage`'s `image`. The rows of
+  a DynamicGroup do (`LoadLoraModel`'s `loras`).
+- **Keeping it out of git.** The names may be private. The command has git ignore the file before it
+  writes a name: unless git ignores it already, it adds the file to the `.gitignore` beside it, and says
+  so. It refuses to write a file that git tracks, and one that is not a `.d.ts`, which a build would
+  compile into its output. The names do not show up in the declarations a build writes for code that
+  calls a loader.
+- **Where to put it.** In a folder the project's `tsconfig.json` includes. A wildcard there (`src`) skips
+  folders whose name starts with a dot, so `.comfy/models.d.ts` would have to be listed.
+- **When it is out of date,** the suggestions are, and nothing else: run the command again after adding
+  a model.
 
 ### Versioning
 

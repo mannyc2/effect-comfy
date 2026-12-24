@@ -30,10 +30,12 @@
  *   module of `Graph` nodes, or with `--classes` and `--from-workflows` just
  *   those, asked for one at a time; `--check` fails when the file is out of
  *   date.
+ * - `comfy models --out <file>.d.ts`: writes the names of the server's model
+ *   files for an editor to suggest, in a file it has git ignore.
  * - `comfy convert <workflow>`: converts a workflow in the editor's format to
  *   the API format, printed or written to `--out`.
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
- *   TypeScript that builds it with `Graph`, against the module `codegen`
+ *   TypeScript that calls the node classes in the module `codegen`
  *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
  * - `comfy draw <workflow>`: draws a workflow the way the editor shows it, as
  *   a PNG or an SVG written to `--out` or a PNG on the clipboard (`--copy`).
@@ -41,7 +43,7 @@
  *   ComfyUI (`saved:<path>`), or one ComfyUI ran, with the images it made
  *   (`job:<id>`, `job:last`).
  *
- * `codegen`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
+ * `codegen`, `models`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
  * list saved with `comfy get-object-info > object_info.json`, and then call no
  * server at all, but for a workflow that `draw` has to ask ComfyUI for.
  *
@@ -68,7 +70,7 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, and `codegen`, `convert`, `to-ts` or `draw` with
+ * it: `--help`, `--version`, and `codegen`, `models`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
  *
  * `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
@@ -108,6 +110,7 @@ import { convert } from "./commands/convert.ts"
 import { draw } from "./commands/draw.ts"
 import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
+import { models } from "./commands/models.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
@@ -493,6 +496,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       Serve.serve({ server: options.server, connection: options.connection }),
       Backends.backends,
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(models(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(draw(client, routingHeaders), clientRoutingFlags)

@@ -29,7 +29,8 @@
  * - inputs without a default must be given.
  *
  * Ranges and server files (models, images) are not in the types: they change
- * with the server. `validate` checks ranges and choices, and any API workflow
+ * with the server. An editor can suggest a server's model names all the same
+ * (`ModelNames`). `validate` checks ranges and choices, and any API workflow
  * (one not built here too), against the node classes, with no server;
  * `ComfyPreflight` checks a workflow against a live server, its files
  * included, before it is queued.
@@ -54,6 +55,7 @@ import * as ApiGraph from "../internal/apiGraph.ts"
 import * as Numbers from "../internal/numbers.ts"
 import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
+import type { ModelNames } from "./ModelNames.ts"
 
 // -----------------------------------------------------------------------------
 // Outputs
@@ -445,8 +447,9 @@ export const combo = <
 
 /**
  * A file on the server, such as a model or an input image: a choice whose
- * list changes with the server, so it is typed as any string. `upload` is the
- * kind of file the editor can upload for it.
+ * list changes with the server, so it is typed as any string, which an editor
+ * suggests the names in `ModelNames` for. `upload` is the kind of file the
+ * editor can upload for it.
  *
  * **Example** (Describing an input image the editor can upload)
  *
@@ -744,13 +747,14 @@ export type Outputs = ReadonlyArray<readonly [name: string, type: string]>
 
 /**
  * What a node class is. `title` is the `_meta.title` its nodes get unless they
- * are given another, which is also how a template names their inputs.
+ * are given another, which is also how a template names their inputs. `C` is
+ * the class's name, which `ModelNames` has its names under.
  *
  * @since 0.0.0
  * @category models
  */
-export interface Node<I extends Inputs = Inputs, O extends Outputs = Outputs> {
-  readonly classType: string
+export interface Node<I extends Inputs = Inputs, O extends Outputs = Outputs, C extends string = string> {
+  readonly classType: C
   readonly title: string
   readonly inputs: I
   readonly outputs: O
@@ -759,10 +763,10 @@ export interface Node<I extends Inputs = Inputs, O extends Outputs = Outputs> {
 // What a class is called with. The inputs can be left out when every one of
 // them can. One signature, not two overloads, so that a wrong input is
 // reported against the inputs, not as a call that matches no overload.
-type CallArguments<I extends Inputs> =
+type CallArguments<I extends Inputs, C extends string> =
   object extends Values<I>
-    ? readonly [inputs?: Values<I>, title?: string | undefined]
-    : readonly [inputs: Values<I>, title?: string | undefined]
+    ? readonly [inputs?: Values<I, NamesOf<C>>, title?: string | undefined]
+    : readonly [inputs: Values<I, NamesOf<C>>, title?: string | undefined]
 
 /**
  * A node class as `node` makes one: a function, which holds what the class is.
@@ -775,8 +779,12 @@ type CallArguments<I extends Inputs> =
  * @since 0.0.6
  * @category models
  */
-export interface NodeClass<I extends Inputs = Inputs, O extends Outputs = Outputs> extends Node<I, O> {
-  (...args: CallArguments<I>): CalledNode<O>
+export interface NodeClass<
+  I extends Inputs = Inputs,
+  O extends Outputs = Outputs,
+  C extends string = string
+> extends Node<I, O, C> {
+  (...args: CallArguments<I, C>): CalledNode<O>
 }
 
 /**
@@ -804,18 +812,18 @@ export interface NodeClass<I extends Inputs = Inputs, O extends Outputs = Output
  * @since 0.0.0
  * @category constructors
  */
-export const node = <const I extends Inputs, const O extends Outputs>(
-  classType: string,
+export const node = <const I extends Inputs, const O extends Outputs, const C extends string = string>(
+  classType: C,
   definition: { readonly title?: string | undefined; readonly inputs: I; readonly outputs: O }
-): NodeClass<I, O> => {
-  const described: Node<I, O> = {
+): NodeClass<I, O, C> => {
+  const described: Node<I, O, C> = {
     classType,
     title: definition.title ?? classType,
     inputs: definition.inputs,
     outputs: definition.outputs
   }
   const make = Object.defineProperties(
-    (...[inputs, title]: CallArguments<I>): CalledNode<O> => {
+    (...[inputs, title]: CallArguments<I, C>): CalledNode<O> => {
       const call = { classType, title: title ?? described.title, inputs: sentAll("", described.inputs, inputs ?? {}) }
       return Object.assign(outputsOf(described.outputs, call), { [CallTypeId]: call })
     },
@@ -858,6 +866,26 @@ export const unchecked = (
 
 type TakesOf<X> = X extends Input<infer A> ? A : never
 
+// The names `ModelNames` has for a class, by input, and those for one of its
+// inputs: `unknown` when it has none.
+type NamesOf<C extends string> = C extends keyof ModelNames ? ModelNames[C] : unknown
+type NamesAt<N, K> = K extends keyof N ? N[K] : unknown
+
+// Any string, with the names `N` for an editor to suggest. It is a type of its
+// own because TypeScript drops the names when the union is written inside the
+// conditional type below.
+type Suggesting<N, A> = N | (string & {}) | Exclude<A, string>
+
+// What an input takes, `N` being the names known for it. They are suggested
+// only where the input takes any string, so a fixed choice stays one.
+type TakesNaming<X, N> = unknown extends N
+  ? TakesOf<X>
+  : X extends DynamicGroup<infer F>
+    ? ReadonlyArray<Values<F, N>>
+    : string extends TakesOf<X>
+      ? Suggesting<N, TakesOf<X>>
+      : TakesOf<X>
+
 // How `add` takes an input under its own name: not at all when it is a
 // dynamic input it cannot check, optionally when it can be left out, and
 // otherwise always.
@@ -872,15 +900,16 @@ type Given<I extends Inputs, K extends keyof I> = I[K] extends { readonly dynami
  * the omittable ones optionally. An Autogrow, a DynamicCombo or a DynamicGroup
  * takes what it expands into under its own name (see `autogrow`,
  * `dynamicCombo`, `dynamicGroup`); the inputs another dynamic input `slot`
- * expands into are given as any number of `slot.<name>` keys.
+ * expands into are given as any number of `slot.<name>` keys. `N` is the names
+ * to suggest for its files, as `ModelNames` has them for the class.
  *
  * @since 0.0.0
  * @category models
  */
-export type Values<I extends Inputs> = {
-  readonly [K in keyof I as Given<I, K> extends "required" ? K : never]: TakesOf<I[K]>
+export type Values<I extends Inputs, N = unknown> = {
+  readonly [K in keyof I as Given<I, K> extends "required" ? K : never]: TakesNaming<I[K], NamesAt<N, K>>
 } & {
-  readonly [K in keyof I as Given<I, K> extends "omittable" ? K : never]?: TakesOf<I[K]> | undefined
+  readonly [K in keyof I as Given<I, K> extends "omittable" ? K : never]?: TakesNaming<I[K], NamesAt<N, K>> | undefined
 } & {
   readonly [K in keyof I as Given<I, K> extends "never" ? `${K & string}.${string}` : never]?: unknown
 }
@@ -1144,14 +1173,14 @@ export interface AddOptions {
  * @category models
  */
 export interface Builder {
-  readonly add: <I extends Inputs, O extends Outputs>(
-    node: Node<I, O>,
-    inputs: Values<I>,
+  readonly add: <I extends Inputs, O extends Outputs, C extends string = string>(
+    node: Node<I, O, C>,
+    inputs: Values<I, NamesOf<C>>,
     options?: AddOptions
   ) => Handle<O>
-  readonly memo: <I extends Inputs, O extends Outputs>(
-    node: Node<I, O>,
-    inputs: Values<I>,
+  readonly memo: <I extends Inputs, O extends Outputs, C extends string = string>(
+    node: Node<I, O, C>,
+    inputs: Values<I, NamesOf<C>>,
     options?: AddOptions
   ) => Handle<O>
   readonly node: (classType: string, inputs: Readonly<Record<string, unknown>>, options?: AddOptions) => Untyped

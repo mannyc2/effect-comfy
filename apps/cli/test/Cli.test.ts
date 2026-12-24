@@ -29,6 +29,7 @@ import {
 import { SecureRandom } from "effect/crypto"
 import { Cookies, FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { CliError } from "effect/cli"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { TestClock, TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
@@ -38,6 +39,7 @@ import { ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "effect-comfy/wo
 import * as Cli from "../src/Cli.ts"
 import { ReadonlyTemplates, readonlyTemplates } from "../src/commands/mcp.ts"
 import { exposed, MissingToken, missingToken } from "../src/commands/serve.ts"
+import { environment } from "../src/internal/gitIgnore.ts"
 import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
 
 // The fake ComfyUI on Node's HTTP server, listening on a free port, with
@@ -127,6 +129,17 @@ const writeFiles = Effect.fnUntraced(function* (files: Record<string, string | U
   )
   return { directory, file: (name: string) => path.join(directory, name) }
 })
+
+/**
+ * Runs git in `cwd` and gives what it printed. The tests run in this repo's
+ * commit hook too, whose variables would have git work on this repo instead.
+ */
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  Effect.flatMap(ChildProcessSpawner.ChildProcessSpawner, (spawner) =>
+    spawner.string(
+      ChildProcess.make("git", args, { cwd, env: environment, extendEnv: true, forceKillAfter: "1 second" })
+    )
+  )
 
 /** Writes a workflow file in a temporary directory, which also takes the outputs. */
 const workflowFile = Effect.fnUntraced(function* (classType: string) {
@@ -918,6 +931,80 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const api = yield* Schema.decodeEffect(ApiJson)(live)
       assert.strictEqual(api["6"]?.inputs["text"], "a cat in a hat")
     }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "models writes the server's model names where git ignores them",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const { directory, file } = yield* writeFiles({ "object_info.json": yield* toJson(Samples.objectInfo) })
+        yield* git(directory, "init", "--quiet")
+        const status = git(directory, "status", "--porcelain", "--untracked-files=all", "src")
+        const out = file("src/models.d.ts")
+
+        yield* comfy(["models", "--out", out])
+        const source = yield* fs.readFileString(out)
+        assert.include(source, '| "sd_xl_base_1.0.safetensors"')
+        assert.strictEqual(yield* fs.readFileString(file("src/.gitignore")), "/models.d.ts\n")
+        assert.strictEqual(yield* status, "?? src/.gitignore\n")
+        const wrote = `wrote the model names of 1 node classes to ${out}`
+        assert.deepStrictEqual(yield* stderrLines, [
+          `added models.d.ts to ${file("src/.gitignore")}, to keep the names out of git`,
+          wrote
+        ])
+
+        // Again, from a saved node list: git ignores it by now.
+        yield* offline(["models", "--out", out, "--object-info", file("object_info.json")])
+        assert.strictEqual(yield* fs.readFileString(out), source)
+        assert.strictEqual(yield* fs.readFileString(file("src/.gitignore")), "/models.d.ts\n")
+        assert.deepStrictEqual(Array.drop(yield* stderrLines, 2), [wrote])
+      }).pipe(Effect.scoped),
+    20_000
+  )
+
+  it.effect(
+    "models keeps the .gitignore that is there, and adds nothing when another ignores the file",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const { directory, file } = yield* writeFiles({ ".gitignore": "node_modules\nlocal" })
+        const saved = ["--object-info", file("object_info.json")]
+        yield* fs.writeFileString(file("object_info.json"), yield* toJson({}))
+        // No repository yet: the names are kept out of the one that may come.
+        yield* offline(["models", "--out", file("models.d.ts"), ...saved])
+        yield* offline(["models", "--out", file("models.d.ts"), ...saved])
+        assert.strictEqual(yield* fs.readFileString(file(".gitignore")), "node_modules\nlocal\n/models.d.ts\n")
+        assert.deepStrictEqual(Array.takeRight(yield* stderrLines, 1), [
+          `wrote ${file("models.d.ts")}, which has no names: the server lists no model files`
+        ])
+
+        yield* git(directory, "init", "--quiet")
+        yield* offline(["models", "--out", file("local/models.d.ts"), ...saved])
+        assert.isTrue(yield* fs.exists(file("local/models.d.ts")))
+        assert.isFalse(yield* fs.exists(file("local/.gitignore")))
+      }).pipe(Effect.scoped),
+    20_000
+  )
+
+  it.effect(
+    "models refuses to write over a file git tracks, or one a build would compile",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const { directory, file } = yield* writeFiles({ "models.d.ts": "export {}\n" })
+        yield* git(directory, "init", "--quiet")
+        yield* git(directory, "add", "models.d.ts")
+        const failed = yield* Effect.flip(comfy(["models", "--out", file("models.d.ts")]))
+        assert.instanceOf(failed, RpcCli.ProcedureFailed)
+        assert.include(Array.join(yield* stderrLines, "\n"), `git tracks ${file("models.d.ts")}`)
+        assert.strictEqual(yield* fs.readFileString(file("models.d.ts")), "export {}\n")
+        assert.isFalse(yield* fs.exists(file(".gitignore")))
+
+        assert.instanceOf(yield* Effect.flip(comfy(["models", "--out", file("models.ts")])), CliError.ShowHelp)
+        assert.isFalse(yield* fs.exists(file("models.ts")))
+      }).pipe(Effect.scoped),
+    20_000
   )
 
   it.effect("convert prints every class the saved node list lacks, and passes the API format through", () =>

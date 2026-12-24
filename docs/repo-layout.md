@@ -108,7 +108,7 @@ packages/
     src/
       index.ts            "effect-comfy": ComfyRpcs, ComfyClient, ComfyHandlers, ...
       workflow/index.ts   "effect-comfy/workflow": the formats, node specs, templates
-      graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen and GraphCodegen
+      graph/index.ts      "effect-comfy/graph": Graph, NodeCodegen, ModelCodegen and GraphCodegen
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, Look, Theme, Frame and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
@@ -215,7 +215,7 @@ anything. The library now has nine entry points, chosen by what each one needs:
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `effect-comfy`          | `ComfyClient`, `ComfyConnection`, `ComfyError`, `ComfyEvents`, `ComfyHandlers`, `ComfyHost`, `ComfyLifecycle`, `ComfyPreflight`, `ComfyRpcs`, `ComfySchema`, `ComfyTrace`, `ComfyUploads`, `ImageInfo`, `PromptState`, `QueueState`, `RpcGuards`, `RunSse`, `UploadStream` | HTTP, sockets, RPC                                                      |
 | `effect-comfy/workflow` | `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                                                                                                                                     | `Schema` only                                                           |
-| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `NodeCodegen`                                                                                                                                                                                                                                     | `workflow`                                                              |
+| `effect-comfy/graph`    | `Graph`, `GraphCodegen`, `ModelCodegen`, `NodeCodegen`                                                                                                                                                                                                                     | `workflow`                                                              |
 | `effect-comfy/draw`     | `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                                         | `workflow`; effect-diagram and resvg, optional peers                    |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                  |
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                          |
@@ -336,6 +336,14 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `GraphCodegen` and `comfy to-ts` come out alone the same way, leaving `NodeCodegen` and
   `internal/nodeModule.ts`: delete `GraphCodegen.ts` and its test files above and `toTs.ts`, and
   drop its export line, the `to-ts` subcommand and its three tests.
+- **Model names (`ModelCodegen`, `ModelNames`, `comfy models`).** Goes with code generation above, or
+  alone. Delete `packages/effect-comfy/src/graph/ModelCodegen.ts` and `ModelNames.ts`,
+  `test/graph/ModelCodegen.test.ts`, `apps/cli/src/commands/models.ts` and
+  `apps/cli/src/internal/gitIgnore.ts`. Then drop the two export lines in `src/graph/index.ts`, and in
+  `Graph.ts` the types `NamesOf`, `NamesAt`, `Suggesting` and `TakesNaming`, whose uses become
+  `TakesOf`, with the second parameter of `Values`; the `models` subcommand in `apps/cli/src/Cli.ts`, its
+  three tests and the `git` helper in `apps/cli/test/Cli.test.ts`; and "Model names" in
+  `docs/workflows.md` with the paragraph in the package README.
 - **Recorded fixtures (`bun run fixtures:update`).** Delete `scripts/comfyui/`, `scripts/fixtures/`,
   `packages/effect-comfy/test/recorded/`, `packages/effect-comfy/test/fixtures/comfyui/` and
   `docs/fixtures.md`. Then drop the `fixtures:update` script from the root `package.json`, the lines in

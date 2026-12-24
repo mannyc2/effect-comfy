@@ -35,6 +35,7 @@ bun run comfy upload-image ./cat.png             # upload a local image to Comfy
 bun run comfy get-image ComfyUI_00001_.png --out ./cat-out.png  # download a stored file from ComfyUI
 bun run comfy codegen --out src/nodes.ts         # the server's node classes, as functions to call
 bun run comfy codegen --out src/nodes.ts --from-workflows workflow.json --classes KSampler  # just those
+bun run comfy models --out src/models.d.ts       # the server's model names, for your editor to suggest; git ignores it
 bun run comfy convert workflow.json --out workflow.api.json  # editor format to API format
 bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as code that calls src/nodes.ts
 bun run comfy draw workflow.json                 # a picture of a workflow to share: workflow.workflow.png
@@ -60,7 +61,7 @@ session cookie, and `--cookie-auth` lets that cookie open `/rpc`. A page on the 
 another origin of the same site needs `--allowed-origin https://app.example.com` (repeatable). A
 `--config` file takes `sessionPath`, `cookieAuth` and `allowedOrigins`, which the flags override.
 
-`codegen`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a
+`codegen`, `models`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a
 list saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a
 build step with no ComfyUI. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
