@@ -201,6 +201,7 @@ layer(FakeComfy.layerClientWith({ assets: true, assetHashing: true }), { buildPe
         yield* traced(Stream.runDrain(comfy("GetAssetContentStream", { id: uploaded.id })))
         yield* traced(comfy("UpdateAsset", { id: uploaded.id, name: `${secret}-new.txt`, userMetadata: { k: secret } }))
         yield* traced(comfy("ListAssetTags", { prefix: secret }))
+        yield* traced(comfy("RefineAssetTags", { tagsAll: [secret], nameContains: secret, limit: 10 }))
         yield* traced(comfy("AddAssetTags", { id: uploaded.id, tags: [`${secret}-added`] }))
         yield* traced(comfy("RemoveAssetTags", { id: uploaded.id, tags: [`${secret}-added`] }))
         yield* traced(comfy("DeleteAsset", { id: copy.id }))

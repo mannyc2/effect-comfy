@@ -68,6 +68,11 @@ layer(envWith({ assets: true, assetHashing: true }), { buildPerTest: true })("co
         Array.map((yield* printed(ComfySchema.AssetsPage)).assets, (asset) => asset.id),
         [made.id]
       )
+      yield* comfy(["refine-asset-tags", "--tags-all", '["input"]', "--limit", "2"])
+      assert.deepStrictEqual(yield* printed(Schema.Array(ComfySchema.TagCount)), [
+        { name: "input", count: 1 },
+        { name: "pets, small", count: 1 }
+      ])
       const out = `${directory}/saved/photo.png`
       yield* comfy(["get-asset-content", made.id, "--out", out])
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(out), FakeComfy.imageBytes))

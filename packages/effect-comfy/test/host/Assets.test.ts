@@ -58,6 +58,10 @@ const roundTrip = Effect.fnUntraced(function* (comfy: ComfyClient.ComfyClient["S
   })
   assert.deepStrictEqual((yield* comfy("RemoveAssetTags", { id, tags: ["grey"] })).removed, ["grey"])
   assert.deepStrictEqual((yield* comfy("ListAssetTags", { prefix: "pet" })).tags, [{ name: "pet", count: 2 }])
+  assert.deepStrictEqual(yield* comfy("RefineAssetTags", { tagsAll: ["pet"], limit: 2 }), [
+    { name: "pet", count: 2 },
+    { name: "input", count: 1 }
+  ])
   assert.strictEqual((yield* comfy("GetAsset", { id })).name, "Tom")
 
   yield* comfy("DeleteAsset", { id: again.id })

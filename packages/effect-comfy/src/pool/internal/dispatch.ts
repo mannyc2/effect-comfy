@@ -65,6 +65,7 @@ import {
   mergeNodeReplacements,
   mergeQueueMap,
   mergeQueues,
+  mergeRefinedAssetTags,
   orderJobs,
   routingRequestOf
 } from "./dispatchMerge.ts"
@@ -1490,6 +1491,26 @@ export const makeHandlers = (
       }
       const all = yield* fanOutRead(backends, (handle) => allTags(handle, payload), breaker)
       return mergeAssetTags(
+        Array.map(all, (item) => item.value),
+        payload
+      )
+    }),
+
+    RefineAssetTags: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.RefineAssetTags>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.RefineAssetTags(payload)
+        )
+      }
+      // Ask each backend for up to the API maximum (1000) so tags that rank
+      // just outside `payload.limit` on one backend still sum accurately across the pool.
+      const all = yield* fanOutRead(
+        backends,
+        (handle) => handle.procedures.RefineAssetTags({ ...payload, limit: maxTagsPage }),
+        breaker
+      )
+      return mergeRefinedAssetTags(
         Array.map(all, (item) => item.value),
         payload
       )

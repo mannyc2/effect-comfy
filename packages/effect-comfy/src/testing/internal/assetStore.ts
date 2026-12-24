@@ -7,7 +7,7 @@
  * no two are the same: as on a real server, two records made one after the
  * other sort in that order, even when a test's clock stands still.
  */
-import { Array, Data, HashSet, Option, Order, type Record, Result, Schema, String } from "effect"
+import { Array, Data, HashSet, Option, Order, Record, Result, Schema, String } from "effect"
 import type * as ComfySchema from "../../ComfySchema.ts"
 import { guessType } from "./answers.ts"
 import { modelsFolder, pathOf, refOf } from "./folders.ts"
@@ -374,17 +374,27 @@ const cursorAt = ({ id, number, text }: Position, { order, sort }: Page): Option
 
 const has = (asset: Asset, tag: string): boolean => Array.contains(asset.tags, tag)
 
+export interface AssetFilter {
+  readonly tagsAll: ReadonlyArray<string>
+  readonly tagsAny: ReadonlyArray<string>
+  readonly tagsNone: ReadonlyArray<string>
+  readonly nameContains: string
+}
+
+const matchingAssets = (store: Store, filter: AssetFilter): ReadonlyArray<Asset> =>
+  Array.filter(
+    store.assets,
+    (asset) =>
+      Array.every(filter.tagsAll, (tag) => has(asset, tag)) &&
+      (!Array.isReadonlyArrayNonEmpty(filter.tagsAny) || Array.some(filter.tagsAny, (tag) => has(asset, tag))) &&
+      !Array.some(filter.tagsNone, (tag) => has(asset, tag)) &&
+      String.includes(String.toLowerCase(asset.name), String.toLowerCase(filter.nameContains))
+  )
+
 /** `GET /api/assets`. */
 export const list = (store: Store, page: Page) =>
   Result.map(Result.transposeOption(Option.map(page.after, (after) => cursorPosition(after, page))), (after) => {
-    const matching = Array.filter(
-      store.assets,
-      (asset) =>
-        Array.every(page.tagsAll, (tag) => has(asset, tag)) &&
-        (!Array.isReadonlyArrayNonEmpty(page.tagsAny) || Array.some(page.tagsAny, (tag) => has(asset, tag))) &&
-        !Array.some(page.tagsNone, (tag) => has(asset, tag)) &&
-        String.includes(String.toLowerCase(asset.name), String.toLowerCase(page.nameContains))
-    )
+    const matching = matchingAssets(store, page)
     const order = page.order === "asc" ? byPosition : Order.flip(byPosition)
     const listed = Array.sort(
       Array.map(matching, (asset) => ({ asset, position: positionOf(store, asset, page.sort) })),
@@ -431,6 +441,28 @@ export const tags = (store: Store, { includeZero, limit, offset, order, prefix }
   )
   const shown = Array.take(Array.drop(listed, offset), limit)
   return { tags: shown, total: listed.length, has_more: offset + shown.length < listed.length }
+}
+
+export interface RefineTagsQuery extends AssetFilter {
+  readonly limit: number
+}
+
+/** `GET /api/assets/tags/refine`. */
+export const refineTags = (store: Store, query: RefineTagsQuery) => {
+  const matching = matchingAssets(store, query)
+  const byName = Order.mapInput(Python.strOrder, (tag: ComfySchema.TagCount) => tag.name)
+  const mostUsed = Order.mapInput(Order.flip(Order.Number), (tag: ComfySchema.TagCount) => tag.count)
+  const counts = Array.filter(
+    Array.map(Array.fromIterable(store.tagNames), (name) => ({
+      name,
+      count: Array.countBy(matching, (asset) => has(asset, name))
+    })),
+    (tag) => tag.count > 0
+  )
+  const shown = Array.take(Array.sort(counts, Order.combine(mostUsed, byName)), query.limit)
+  return {
+    tag_counts: Record.fromEntries(Array.map(shown, ({ count, name }) => [name, count] as const))
+  }
 }
 
 // -----------------------------------------------------------------------------

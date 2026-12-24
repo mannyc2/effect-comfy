@@ -135,8 +135,8 @@
  * - reads no `metadata` from a file, such as an image's size;
  * - hashes what a run writes at once, where ComfyUI does so in the background;
  * - words a refusal of a body or a query more briefly, under the same code;
- * - has no `GET /api/assets/tags/refine`, no EXR previews, and not the
- *   filters' older names, `include_tags` and `exclude_tags`.
+ * - has no EXR previews, and not the filters' older names, `include_tags` and
+ *   `exclude_tags`.
  *
  * `GET /node_replacements` answers `nodeReplacements`, ComfyUI's replacements
  * for some of its own nodes. The fake keeps a log as ComfyUI's `app/logger.py`

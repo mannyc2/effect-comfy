@@ -146,6 +146,23 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
       })
       const named = yield* comfy("ListAssetTags", { prefix: "of-", sortBy: "name_asc", offset: 2 })
       assert.deepStrictEqual([Array.map(named.tags, (tag) => tag.name), named.total], [["of-ccc", "of-dddd"], 4])
+
+      // RefineAssetTags fans out with max limit so shared tags sum accurately before applying limit.
+      const refined = yield* pool("RefineAssetTags", { tagsAll: ["input"], limit: 3 })
+      assert.deepStrictEqual(refined, [
+        { name: "input", count: 4 },
+        { name: "uploaded", count: 4 },
+        { name: "of-a", count: 1 }
+      ])
+      const refinedPinned = yield* pool("RefineAssetTags", { tagsAny: ["of-bb", "of-dddd"] }).pipe(
+        PoolRouting.withBackend("gpu-1")
+      )
+      assert.deepStrictEqual(refinedPinned, [
+        { name: "input", count: 2 },
+        { name: "uploaded", count: 2 },
+        { name: "of-bb", count: 1 },
+        { name: "of-dddd", count: 1 }
+      ])
     }).pipe(Effect.scoped)
   )
 
@@ -191,6 +208,10 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
       assert.strictEqual((yield* pool("GetAsset", { id: made.id })).name, "cat.txt")
       assert.deepStrictEqual(names(yield* pool("ListAssets", {})), ["cat.txt"])
       assert.strictEqual((yield* pool("ListAssetTags", {})).total, 2)
+      assert.deepStrictEqual(yield* pool("RefineAssetTags", { tagsAll: ["input"] }), [
+        { name: "input", count: 1 },
+        { name: "uploaded", count: 1 }
+      ])
       assert.isTrue(yield* pool("HasAssetHash", { hash }))
       assert.strictEqual((yield* pool("CreateAssetFromHash", { hash, name: "b" })).name, "b")
       const missing = yield* Effect.flip(pool("GetAsset", { id: nobody }))
@@ -296,7 +317,8 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
         yield* Effect.flip(pool("ListAssets", {})),
         yield* Effect.flip(comfy("GetAsset", { id: nobody })),
         yield* Effect.flip(comfy("UploadAsset", uploading("cat.txt"))),
-        yield* Effect.flip(pool("ListAssetTags", {}))
+        yield* Effect.flip(pool("ListAssetTags", {})),
+        yield* Effect.flip(pool("RefineAssetTags", {}))
       ]
       for (const error of errors) {
         assert.deepStrictEqual<unknown>(error, off)

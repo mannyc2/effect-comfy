@@ -351,6 +351,30 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       })
       const page = yield* comfy("ListAssetTags", { includeUnused: false, sortBy: "name_asc", limit: 1, offset: 1 })
       assert.deepStrictEqual(page, { tags: [{ name: "input", count: 1 }], total: 4, hasMore: true })
+
+      // RefineAssetTags counts tags on the filtered assets, sorted by count desc then name asc.
+      yield* comfy("AddAssetTags", { id, tags: ["0"] })
+      assert.deepStrictEqual(yield* comfy("RefineAssetTags", { nameContains: "CAT" }), [
+        { name: "0", count: 1 },
+        { name: "a, b", count: 1 },
+        { name: "small", count: 1 },
+        { name: "uploaded", count: 1 }
+      ])
+      assert.deepStrictEqual(yield* comfy("RefineAssetTags", { limit: 2 }), [
+        { name: "uploaded", count: 2 },
+        { name: "0", count: 1 }
+      ])
+      assert.deepStrictEqual(yield* comfy("RefineAssetTags", { tagsAll: ["input"] }), [
+        { name: "input", count: 1 },
+        { name: "uploaded", count: 1 }
+      ])
+      assert.deepStrictEqual(yield* comfy("RefineAssetTags", { tagsNone: ["small"] }), [
+        { name: "input", count: 1 },
+        { name: "uploaded", count: 1 }
+      ])
+      const conflict = yield* Effect.flip(comfy("RefineAssetTags", { tagsAll: ["a"], tagsNone: ["a"] }))
+      assert.instanceOf(conflict, ComfyError.AssetRefused)
+      assert.strictEqual(conflict.code, "INVALID_TAG_FILTER")
       assert.deepStrictEqual(
         yield* Effect.flip(comfy("AddAssetTags", { id, tags: ["missing"] })),
         refusal("SYSTEM_TAG_FORBIDDEN", "Tag 'missing' is system-managed and cannot be modified via the API")
@@ -546,6 +570,9 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       const response = yield* http.get("/api/assets?metadata_filter={}")
       assert.strictEqual(response.status, 400)
       assert.include(yield* response.text, "UNSUPPORTED_PARAM")
+      const refineUnsupported = yield* http.get("/api/assets/tags/refine?metadata_filter={}")
+      assert.strictEqual(refineUnsupported.status, 400)
+      assert.include(yield* refineUnsupported.text, "UNSUPPORTED_PARAM")
     })
   )
 })
@@ -592,6 +619,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("Assets that are off", (it)
         Effect.flip(comfy("UpdateAsset", { id, name: "x" })),
         Effect.flip(comfy("DeleteAsset", { id })),
         Effect.flip(comfy("ListAssetTags", {})),
+        Effect.flip(comfy("RefineAssetTags", {})),
         Effect.flip(comfy("AddAssetTags", { id, tags: ["x"] })),
         Effect.flip(comfy("RemoveAssetTags", { id, tags: ["x"] }))
       ])

@@ -47,6 +47,7 @@ import {
   ServerFeatures,
   SortOrder,
   SystemStats,
+  TagCount,
   TagSortBy,
   TemplateSource,
   Upload,
@@ -843,6 +844,36 @@ export const ListAssetTags = Rpc.make("ListAssetTags", {
   .annotate(Tool.Readonly, true)
 
 /**
+ * `GET /api/assets/tags/refine`: tag counts on the assets matching a tag or
+ * name filter, most used first (ties broken by tag name). Over several
+ * backends of a pool, each backend is asked for up to 1000 matching tags and
+ * their counts are summed before applying `limit`.
+ *
+ * @since 0.0.5
+ * @category rpcs
+ */
+export const RefineAssetTags = Rpc.make("RefineAssetTags", {
+  payload: {
+    tagsAll: filterTags.annotate({ description: "Only count tags on assets with every one of these tags" }),
+    tagsAny: filterTags.annotate({ description: "Only count tags on assets with at least one of these tags" }),
+    tagsNone: filterTags.annotate({ description: "Only count tags on assets with none of these tags" }),
+    nameContains: Schema.optional(Schema.String).annotate({
+      description: "Only count tags on assets whose name contains this text, in any case"
+    }),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).annotate({
+      description: "The most tags to return, up to 1000 (100 by default)"
+    })
+  },
+  success: Schema.Array(TagCount),
+  error: Schema.Union(AssetErrors)
+})
+  .annotate(
+    OpenRpc.Description,
+    "Count tags on the assets matching a tag or name filter, most used first, for narrowing an asset search."
+  )
+  .annotate(Tool.Readonly, true)
+
+/**
  * `POST /api/assets/{id}/tags`.
  *
  * @since 0.0.5
@@ -1296,6 +1327,7 @@ export class ComfyRpcs extends RpcGroup.make(
   UpdateAsset,
   DeleteAsset,
   ListAssetTags,
+  RefineAssetTags,
   AddAssetTags,
   RemoveAssetTags
 ) {}

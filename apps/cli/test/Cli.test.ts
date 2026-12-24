@@ -1174,7 +1174,8 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
           "GetAsset",
           "GetAssetContent",
           "HasAssetHash",
-          "ListAssetTags"
+          "ListAssetTags",
+          "RefineAssetTags"
         ])
       )
       assert.isTrue(Option.exists(tools, (all) => Array.every(all, (tool) => tool.annotations?.readOnlyHint === true)))

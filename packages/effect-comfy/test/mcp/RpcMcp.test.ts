@@ -417,6 +417,7 @@ layer(AssetsEnv, { buildPerTest: true })("asset MCP tools", (it) => {
         "UpdateAsset",
         "DeleteAsset",
         "ListAssetTags",
+        "RefineAssetTags",
         "AddAssetTags",
         "RemoveAssetTags"
       ]
@@ -430,7 +431,14 @@ layer(AssetsEnv, { buildPerTest: true })("asset MCP tools", (it) => {
       const [writes, reads] = Array.partition(tools, (tool) =>
         tool.annotations?.readOnlyHint === true ? Result.fail(tool.name) : Result.succeed(tool)
       )
-      assert.deepStrictEqual(reads, ["ListAssets", "GetAsset", "GetAssetContent", "HasAssetHash", "ListAssetTags"])
+      assert.deepStrictEqual(reads, [
+        "ListAssets",
+        "GetAsset",
+        "GetAssetContent",
+        "HasAssetHash",
+        "ListAssetTags",
+        "RefineAssetTags"
+      ])
       assert.deepStrictEqual(
         Array.map(writes, (tool) => [tool.name, tool.annotations?.destructiveHint]),
         [

@@ -287,12 +287,9 @@ const filterTags = (params: UrlParams.UrlParams, name: string): Result.Result<Re
     : Result.succeed(tags)
 }
 
-const listPage = Effect.fnUntraced(function* (): Effect.fn.Return<
-  AssetStore.Page,
-  Refusal,
-  HttpServerRequest.HttpServerRequest
-> {
-  const params = yield* queryParams
+const assetFilter = Effect.fnUntraced(function* (
+  params: UrlParams.UrlParams
+): Effect.fn.Return<AssetStore.AssetFilter, Refusal> {
   if (Option.isSome(UrlParams.getFirst(params, "metadata_filter"))) {
     return yield* new Refusal({
       status: 400,
@@ -300,10 +297,6 @@ const listPage = Effect.fnUntraced(function* (): Effect.fn.Return<
       message: "metadata_filter is no longer supported"
     })
   }
-  const limit = yield* Effect.fromResult(intBetween(params, "limit", { min: 1, max: 500, or: 20 }))
-  const offset = yield* Effect.fromResult(intBetween(params, "offset", { min: 0, max: Number.MAX_SAFE_INTEGER, or: 0 }))
-  const sort = yield* Effect.fromResult(oneOf(params, "sort", ComfySchema.AssetSortBy, "created_at"))
-  const order = yield* Effect.fromResult(oneOf(params, "order", ComfySchema.SortOrder, "desc"))
   const tagsAll = yield* Effect.fromResult(filterTags(params, "tags_all"))
   const tagsAny = yield* Effect.fromResult(filterTags(params, "tags_any"))
   const tagsNone = yield* Effect.fromResult(filterTags(params, "tags_none"))
@@ -319,13 +312,40 @@ const listPage = Effect.fnUntraced(function* (): Effect.fn.Return<
     tagsAll,
     tagsAny,
     tagsNone,
-    nameContains: Option.getOrElse(UrlParams.getFirst(params, "name_contains"), () => ""),
+    nameContains: Option.getOrElse(UrlParams.getFirst(params, "name_contains"), () => "")
+  }
+})
+
+const listPage = Effect.fnUntraced(function* (): Effect.fn.Return<
+  AssetStore.Page,
+  Refusal,
+  HttpServerRequest.HttpServerRequest
+> {
+  const params = yield* queryParams
+  const filter = yield* assetFilter(params)
+  const limit = yield* Effect.fromResult(intBetween(params, "limit", { min: 1, max: 500, or: 20 }))
+  const offset = yield* Effect.fromResult(intBetween(params, "offset", { min: 0, max: Number.MAX_SAFE_INTEGER, or: 0 }))
+  const sort = yield* Effect.fromResult(oneOf(params, "sort", ComfySchema.AssetSortBy, "created_at"))
+  const order = yield* Effect.fromResult(oneOf(params, "order", ComfySchema.SortOrder, "desc"))
+  return {
+    ...filter,
     limit,
     offset,
     after: UrlParams.getFirst(params, "after"),
     sort,
     order
   }
+})
+
+const refineTagsQuery = Effect.fnUntraced(function* (): Effect.fn.Return<
+  AssetStore.RefineTagsQuery,
+  Refusal,
+  HttpServerRequest.HttpServerRequest
+> {
+  const params = yield* queryParams
+  const filter = yield* assetFilter(params)
+  const limit = yield* Effect.fromResult(intBetween(params, "limit", { min: 1, max: 1000, or: 100 }))
+  return { ...filter, limit }
 })
 
 const tagsPage = Effect.fnUntraced(
@@ -798,6 +818,16 @@ export const Routes = Layer.mergeAll(
       const tags = yield* tagsToChange("remove", yield* sentJson)
       return json(yield* change(assets, (store, now) => AssetStore.removeTags(store, now, id, tags)))
     })
+  ),
+  HttpRouter.add(
+    "GET",
+    "/api/assets/tags/refine",
+    answer(
+      Effect.fnUntraced(function* ({ store }) {
+        const query = yield* refineTagsQuery()
+        return json(AssetStore.refineTags(yield* Ref.get(store), query))
+      })
+    )
   ),
   HttpRouter.add(
     "GET",

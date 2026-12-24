@@ -811,6 +811,11 @@ export const RawAssetTagsPage = Schema.Struct({
   has_more: Schema.Boolean
 })
 
+/** `GET /api/assets/tags/refine`. */
+export const RawTagHistogram = Schema.Struct({
+  tag_counts: Schema.Record(Schema.String, Schema.Int)
+})
+
 /** `POST /api/assets/{id}/tags`. */
 export const RawTagsAdded = Schema.Struct({ added: Names, already_present: Names, total_tags: Names })
 
@@ -858,6 +863,17 @@ export const toAssetsPage = (raw: typeof RawAssetsPage.Type): AssetsPage => ({
   hasMore: raw.has_more,
   nextCursor: raw.next_cursor
 })
+
+const byTagUse: Order.Order<TagCount> = Order.combine(
+  Order.flip(Order.mapInput(Order.Number, (tag: TagCount) => tag.count)),
+  Order.mapInput(String.Order, (tag: TagCount) => tag.name)
+)
+
+export const toRefinedTags = (raw: typeof RawTagHistogram.Type): ReadonlyArray<TagCount> =>
+  Array.sort(
+    Array.map(Record.toEntries(raw.tag_counts), ([name, count]): TagCount => ({ name, count })),
+    byTagUse
+  )
 
 export const toAssetTagsPage = (raw: typeof RawAssetTagsPage.Type): AssetTagsPage => ({
   tags: raw.tags,

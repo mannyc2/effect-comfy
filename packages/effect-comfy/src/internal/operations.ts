@@ -198,6 +198,7 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
     UpdateAsset: (update) => assets.update(update).pipe(mutating(changedAsset(update.id))),
     DeleteAsset: ({ id }) => assets.remove(id).pipe(mutating(changedAsset(id))),
     ListAssetTags: (query) => assets.tags(query),
+    RefineAssetTags: (query) => assets.refineTags(query),
     AddAssetTags: ({ id, tags }) => assets.addTags(id, tags).pipe(mutating(changedAsset(id))),
     RemoveAssetTags: ({ id, tags }) => assets.removeTags(id, tags).pipe(mutating(changedAsset(id)))
   }

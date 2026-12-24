@@ -23,6 +23,7 @@ import type {
   AssetTagsRemoved,
   CreatedAsset,
   SortOrder,
+  TagCount,
   TagSortBy
 } from "../ComfySchema.ts"
 import { byteStream } from "./files.ts"
@@ -52,6 +53,15 @@ export interface TagsQuery {
   readonly offset?: number | undefined
   readonly sortBy?: TagSortBy | undefined
   readonly includeUnused?: boolean | undefined
+}
+
+/** Which assets to count tags across (`GET /api/assets/tags/refine`). */
+export interface RefineTagsQuery {
+  readonly tagsAll?: ReadonlyArray<string> | undefined
+  readonly tagsAny?: ReadonlyArray<string> | undefined
+  readonly tagsNone?: ReadonlyArray<string> | undefined
+  readonly nameContains?: string | undefined
+  readonly limit?: number | undefined
 }
 
 interface Describing {
@@ -119,6 +129,7 @@ export class Assets extends Context.Service<
     readonly update: (update: AssetUpdate) => Effect.Effect<Asset, AssetNotFound | AssetError>
     readonly remove: (id: AssetId) => Effect.Effect<void, AssetNotFound | AssetError>
     readonly tags: (query: TagsQuery) => Effect.Effect<AssetTagsPage, AssetError>
+    readonly refineTags: (query: RefineTagsQuery) => Effect.Effect<ReadonlyArray<TagCount>, AssetError>
     readonly addTags: (
       id: AssetId,
       tags: ReadonlyArray<string>
@@ -292,6 +303,21 @@ export const layer: Layer.Layer<Assets, never, ComfyHttp> = Layer.effect(
       remove: (id) =>
         Effect.flatMap(send(HttpClientRequest.delete(assetUrl(id)), notFound(id)), (response) => drain(response)),
       tags,
+      refineTags: (query) =>
+        send(
+          HttpClientRequest.get("/api/assets/tags/refine", {
+            urlParams: {
+              tags_all: tagList(query.tagsAll),
+              tags_any: tagList(query.tagsAny),
+              tags_none: tagList(query.tagsNone),
+              name_contains: query.nameContains,
+              limit: query.limit
+            }
+          })
+        ).pipe(
+          Effect.flatMap((response) => decodeJson(response, Wire.RawTagHistogram)),
+          Effect.map((histogram) => Wire.toRefinedTags(histogram))
+        ),
       addTags: (id, added) =>
         changeTags("POST", id, added).pipe(
           Effect.flatMap((response) => decodeJson(response, Wire.RawTagsAdded)),

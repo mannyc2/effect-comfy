@@ -156,7 +156,8 @@ export const commands = [
   "HasAssetHash",
   "UpdateAsset",
   "DeleteAsset",
-  "ListAssetTags"
+  "ListAssetTags",
+  "RefineAssetTags"
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
@@ -213,6 +214,7 @@ export const tools = [
   "UpdateAsset",
   "DeleteAsset",
   "ListAssetTags",
+  "RefineAssetTags",
   "AddAssetTags",
   "RemoveAssetTags"
 ] as const satisfies ReadonlyArray<Tag>

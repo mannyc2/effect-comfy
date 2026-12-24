@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, DateTime } from "effect"
 import { ComfySchema } from "../../src/index.ts"
-import { mergeAssets, mergeAssetTags, orderJobs } from "../../src/pool/internal/dispatchMerge.ts"
+import { mergeAssets, mergeAssetTags, mergeRefinedAssetTags, orderJobs } from "../../src/pool/internal/dispatchMerge.ts"
 
 const idOf = (n: number) => ComfySchema.PromptId.make(`00000000-0000-4000-8000-00000000000${n}`)
 
@@ -126,5 +126,34 @@ describe("mergeAssetTags", () => {
       total: 4,
       hasMore: true
     })
+  })
+})
+
+describe("mergeRefinedAssetTags", () => {
+  it("sums refined counts across backends, orders by count desc then name asc, and limits", () => {
+    const perBackend = [
+      [
+        { name: "only-a", count: 3 },
+        { name: "shared", count: 2 },
+        { name: "tie-b", count: 1 }
+      ],
+      [
+        { name: "only-b", count: 3 },
+        { name: "shared", count: 2 },
+        { name: "tie-a", count: 1 }
+      ]
+    ]
+    assert.deepStrictEqual(mergeRefinedAssetTags(perBackend, { limit: 3 }), [
+      { name: "shared", count: 4 },
+      { name: "only-a", count: 3 },
+      { name: "only-b", count: 3 }
+    ])
+    assert.deepStrictEqual(mergeRefinedAssetTags(perBackend, {}), [
+      { name: "shared", count: 4 },
+      { name: "only-a", count: 3 },
+      { name: "only-b", count: 3 },
+      { name: "tie-a", count: 1 },
+      { name: "tie-b", count: 1 }
+    ])
   })
 })

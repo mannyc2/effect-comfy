@@ -135,6 +135,7 @@ ComfyUI's API (also served under `/api/...`):
 | `HEAD /api/assets/hash/{hash}`                   | `HasAssetHash({ hash })` → `boolean`                                                   | 404 → `false`                                                               |
 | `POST /api/assets/from-hash`                     | `CreateAssetFromHash({ hash, name?, tags?, ... })`                                     | needs `--enable-asset-hashing` too; a miss → `AssetBlobNotFound`            |
 | `GET /api/tags`                                  | `ListAssetTags({ prefix?, includeUnused?, sortBy?, limit?, offset? })`                 |                                                                             |
+| `GET /api/assets/tags/refine`                    | `RefineAssetTags({ tagsAll?, tagsAny?, tagsNone?, nameContains?, limit? })`            | tag counts on matching assets, most used first                              |
 | `POST`, `DELETE /api/assets/{id}/tags`           | `AddAssetTags({ id, tags })`, `RemoveAssetTags({ id, tags })`                          |                                                                             |
 | `WS /ws?clientId=`                               | `Run` and `Events` streams, below                                                      |                                                                             |
 | `PATCH /internal/logs/subscribe`, `logs` (WS)    | `SubscribeLogs({ backlog? })` → stream of `LogEntry`                                   | `GET /internal/logs/raw` first with `backlog`; ComfyUI's own frontend's     |
@@ -540,7 +541,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 `effect-comfy` entry point; each folder under `src/` is a subpath (`src/graph/` is
 `effect-comfy/graph`).
 
-- `src/ComfyRpcs.ts`: 49 procedures (the table above, without `GetQueueRemaining`, plus
+- `src/ComfyRpcs.ts`: 50 procedures (the table above, without `GetQueueRemaining`, plus
   `SearchNodes`, `ListModelFolders`, `ListJobs`, `GetJob`, `UploadMask`, `Run`,
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus

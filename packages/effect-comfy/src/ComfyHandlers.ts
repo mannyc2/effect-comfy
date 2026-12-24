@@ -277,6 +277,10 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
       procedures.ListAssetTags(payload),
       (page) => ({ "comfy.tag_count": page.tags.length, "comfy.tag_total": page.total })
     ),
+  RefineAssetTags: (payload) =>
+    call({ "comfy.limit": payload.limit }, procedures.RefineAssetTags(payload), (tags) => ({
+      "comfy.tag_count": tags.length
+    })),
   AddAssetTags: (payload) =>
     call(
       { "comfy.asset_id": payload.id, "comfy.tag_count": payload.tags.length },

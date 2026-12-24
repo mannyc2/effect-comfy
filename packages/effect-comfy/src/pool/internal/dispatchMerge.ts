@@ -162,6 +162,25 @@ export const mergeAssetTags = (
   }
 }
 
+/**
+ * Refined tag counts over several backends: sums each tag's count across all
+ * backends, orders most used first (ties by name), and takes `limit` (100 by
+ * default).
+ */
+export const mergeRefinedAssetTags = (
+  all: ReadonlyArray<ReadonlyArray<TagCount>>,
+  asked: { readonly limit?: number | undefined }
+): ReadonlyArray<TagCount> => {
+  const counts = Array.reduce(Array.flatten(all), HashMap.empty<string, number>(), (sums, { count, name }) =>
+    HashMap.set(sums, name, Option.getOrElse(HashMap.get(sums, name), () => 0) + count)
+  )
+  const sorted = Array.sort(
+    Array.map(Array.fromIterable(HashMap.entries(counts)), ([name, count]) => ({ name, count })),
+    byTagUse
+  )
+  return Array.take(sorted, asked.limit ?? 100)
+}
+
 const byBackendIdEntry: Order.Order<readonly [BackendId, Queue]> = Order.mapInput(String.Order, ([id]) => id)
 
 export const mergeQueues = (queues: ReadonlyArray<Queue>): Queue => ({
