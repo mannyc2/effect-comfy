@@ -1,19 +1,19 @@
 ComfyUI 0.48.0: 747 templates, 743 written as code
-nodes: 8615, unchecked: 520
+nodes: 8615, unchecked: 272
 
 3d_hunyuan3d-v2.1: 10 nodes, 1 unchecked: 10 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
 3d_hunyuan3d_image_to_model: 10 nodes, 1 unchecked: 82 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
 3d_hunyuan3d_multiview_to_model: 12 nodes, 1 unchecked: 83 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
 3d_hunyuan3d_multiview_to_model_turbo: 13 nodes, 1 unchecked: 67 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
-3d_idol_image_to_gaussian_splat: 25 nodes, 5 unchecked: 88:11 VAELoader (VAELoader does not take "idol_decoder_fp16.safetensors" for "vae_name"); 88:8 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 75 RenderSplat (RenderSplat does not take "#848484" for "background"); 67 SaveGLB (the workflow gives "image", which SaveGLB does not declare); 51 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
+3d_idol_image_to_gaussian_splat: 25 nodes, 3 unchecked: 75 RenderSplat (RenderSplat does not take "#848484" for "background"); 67 SaveGLB (the workflow gives "image", which SaveGLB does not declare); 51 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
 3d_moge_panorama_to_mesh: 10 nodes, 1 unchecked: 7 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
 3d_moge_perspective_to_mesh: 14 nodes, 1 unchecked: 21 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
-3d_pixal3d_multi_views: 65 nodes, 13 unchecked: 117 VAELoader (VAELoader does not take "trellis_2_shape_vae_bf16.safetensors" for "vae_name"); 118 VAELoader (VAELoader does not take "trellis_2_texture_vae_bf16.safetensors" for "vae_name"); 338 ImageCropV2 (ImageCropV2 does not take { x: 0, y: 0, width: 1669, height: 26... for "crop_region"); 312 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 341 ImageCropV2 (ImageCropV2 does not take { x: 1652, y: 0, width: 1492, height:... for "crop_region"); 342 ImageCropV2 (ImageCropV2 does not take { x: 3182, y: 0, width: 1476, height:... for "crop_region"); 345 ImageCropV2 (ImageCropV2 does not take { x: 4728, y: 0, width: 1608, height:... for "crop_region"); 349 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 350 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 352 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 246 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 323 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 372 Save3DAdvanced (Save3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state")
-3d_pixal3d_trellis2_image_to_model: 63 nodes, 6 unchecked: 117 VAELoader (VAELoader does not take "trellis_2_shape_vae_bf16.safetensors" for "vae_name"); 118 VAELoader (VAELoader does not take "trellis_2_texture_vae_bf16.safetensors" for "vae_name"); 312 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 246 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 322 Save3DAdvanced (Save3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 323 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state")
-3d_triposplat_image_to_gaussian_splat: 23 nodes, 4 unchecked: 88:11 VAELoader (VAELoader does not take "triposplat_vae_decoder_fp16.safetens... for "vae_name"); 88:8 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 75 RenderSplat (RenderSplat does not take "#848484" for "background"); 51 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
-3d_ultratex_texture_3d_model: 34 nodes, 4 unchecked: 8 VAELoader (VAELoader does not take "ultratex_flux2_vae_fp32.safetensors" for "vae_name"); 234 Load3DAdvanced (Load3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 13 RenderMesh (RenderMesh does not take "#ffffff" for "background"); 81 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
-Image_capybara_v0_1_image_edit: 19 nodes, 1 unchecked: 103:10 VAELoader (VAELoader does not take "hunyuanvideo15_vae_fp16.safetensors" for "vae_name")
-Image_capybara_v0_1_text_to_image: 14 nodes, 1 unchecked: 103:10 VAELoader (VAELoader does not take "hunyuanvideo15_vae_fp16.safetensors" for "vae_name")
+3d_pixal3d_multi_views: 65 nodes, 11 unchecked: 338 ImageCropV2 (ImageCropV2 does not take { x: 0, y: 0, width: 1669, height: 26... for "crop_region"); 312 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 341 ImageCropV2 (ImageCropV2 does not take { x: 1652, y: 0, width: 1492, height:... for "crop_region"); 342 ImageCropV2 (ImageCropV2 does not take { x: 3182, y: 0, width: 1476, height:... for "crop_region"); 345 ImageCropV2 (ImageCropV2 does not take { x: 4728, y: 0, width: 1608, height:... for "crop_region"); 349 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 350 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 352 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 246 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 323 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 372 Save3DAdvanced (Save3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state")
+3d_pixal3d_trellis2_image_to_model: 63 nodes, 4 unchecked: 312 ImageCropToMask (ImageCropToMask does not take "#000000" for "background"); 246 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 322 Save3DAdvanced (Save3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 323 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state")
+3d_triposplat_image_to_gaussian_splat: 23 nodes, 2 unchecked: 75 RenderSplat (RenderSplat does not take "#848484" for "background"); 51 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
+3d_ultratex_texture_3d_model: 34 nodes, 3 unchecked: 234 Load3DAdvanced (Load3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 13 RenderMesh (RenderMesh does not take "#ffffff" for "background"); 81 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
+Image_capybara_v0_1_image_edit: 19 nodes
+Image_capybara_v0_1_text_to_image: 14 nodes
 api_anthropic_claude: 3 nodes
 api_anthropic_claude_fable5: 8 nodes
 api_anthropic_claude_fable5_1: 8 nodes
@@ -430,17 +430,17 @@ api_wan_text_to_video: 3 nodes
 api_wavespeed_flshvsr_video_upscale: 3 nodes
 api_wavespeed_image_upscale: 4 nodes, 1 unchecked: 17 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 api_wavespeed_seedvr2_ai_image_fix: 4 nodes, 1 unchecked: 17 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-audio_ace_step1_5_xl_base: 11 nodes, 1 unchecked: 106 VAELoader (VAELoader does not take "ace_1.5_vae.safetensors" for "vae_name")
-audio_ace_step1_5_xl_sft: 11 nodes, 1 unchecked: 106 VAELoader (VAELoader does not take "ace_1.5_vae.safetensors" for "vae_name")
-audio_ace_step1_5_xl_turbo: 11 nodes, 1 unchecked: 106 VAELoader (VAELoader does not take "ace_1.5_vae.safetensors" for "vae_name")
+audio_ace_step1_5_xl_base: 11 nodes
+audio_ace_step1_5_xl_sft: 11 nodes
+audio_ace_step1_5_xl_turbo: 11 nodes
 audio_ace_step_1_5_checkpoint: 8 nodes
-audio_ace_step_1_5_split: 10 nodes, 1 unchecked: 106 VAELoader (VAELoader does not take "ace_1.5_vae.safetensors" for "vae_name")
-audio_ace_step_1_5_split_4b: 10 nodes, 1 unchecked: 106 VAELoader (VAELoader does not take "ace_1.5_vae.safetensors" for "vae_name")
-audio_ace_step_1_5_split_llm: 16 nodes, 1 unchecked: 2:106 VAELoader (VAELoader does not take "ace_1.5_vae.safetensors" for "vae_name")
+audio_ace_step_1_5_split: 10 nodes
+audio_ace_step_1_5_split_4b: 10 nodes
+audio_ace_step_1_5_split_llm: 16 nodes
 audio_ace_step_1_m2m_editing: 11 nodes
 audio_ace_step_1_t2a_instrumentals: 10 nodes
 audio_ace_step_1_t2a_song: 10 nodes
-audio_minimax_music_3: 12 nodes, 1 unchecked: 37:7 VAELoader (VAELoader does not take "minimax_music3_dav.safetensors" for "vae_name")
+audio_minimax_music_3: 12 nodes
 audio_stable_audio_3_medium: 21 nodes, 1 unchecked: 52:43 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4" and "option5", which CustomCombo does not declare)
 audio_stable_audio_3_medium_base: 21 nodes, 1 unchecked: 52:43 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4" and "option5", which CustomCombo does not declare)
 audio_stable_audio_example: 8 nodes
@@ -449,130 +449,130 @@ audio_yue2_text2music: 16 nodes
 basic_datatype_conversion: 20 nodes
 basic_image_color_adjustment: 69 nodes, 11 unchecked: 10:4 CurveEditor (CurveEditor does not take { points: [[0, 0], [0.389032863187525... for "curve"); 10:5 CurveEditor (CurveEditor does not take { points: [[0, 0], [0.514225520101127... for "curve"); 10:6 CurveEditor (CurveEditor does not take { points: [[0, 0], [0.424382330515178... for "curve"); 10:7 CurveEditor (CurveEditor does not take { points: [[0, 0], [1, 1]], interpola... for "curve"); 147:32 ColorToRGBInt (ColorToRGBInt does not take "#0a9299" for "color"); 147:146 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5" and "option6", which CustomCombo does not declare); 148:21 CustomCombo (the workflow gives "index", "option1", "option2" and "option3", which CustomCombo does not declare); 179:172 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4" and "option5", which CustomCombo does not declare); 160:159 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5" and "option6", which CustomCombo does not declare); 165:3 CustomCombo (the workflow gives "index", "option1", "option2" and "option3", which CustomCombo does not declare); 165:2 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5", "option6", "option7", "option8" and "option9", which CustomCombo does not declare)
 basic_mask_operations_and_compositing: 37 nodes
-basic_switch_node: 23 nodes, 1 unchecked: 64:53 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
+basic_switch_node: 23 nodes
 breeze_tts2_tts: 10 nodes, 1 unchecked: 29 RecordAudio (RecordAudio does not take "" for "audio")
 flux1_dev_uso_reference_image_gen: 20 nodes, 2 unchecked: 112:55:117 CLIPVisionEncode (the workflow leaves out "image", which CLIPVisionEncode needs); 112:56:119 CLIPVisionEncode (the workflow leaves out "image", which CLIPVisionEncode needs)
-flux1_krea_dev: 9 nodes, 1 unchecked: 200:64 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_canny_model_example: 13 nodes, 1 unchecked: 32 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_depth_lora_example: 25 nodes, 2 unchecked: 150:41:89 VAELoader (VAELoader does not take "vae-ft-mse-840000-ema-pruned.safeten... for "vae_name"); 150:32 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_dev_checkpoint_example: 9 nodes, 1 unchecked: 56:47 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_dev_full_text_to_image: 9 nodes, 1 unchecked: 194:45 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_fill_inpaint_example: 12 nodes, 1 unchecked: 47:32 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_fill_outpaint_example: 13 nodes, 1 unchecked: 32 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_kontext_dev_basic: 14 nodes, 1 unchecked: 192:39 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-flux_redux_model_example: 22 nodes, 1 unchecked: 10 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
+flux1_krea_dev: 9 nodes
+flux_canny_model_example: 13 nodes
+flux_depth_lora_example: 25 nodes
+flux_dev_checkpoint_example: 9 nodes
+flux_dev_full_text_to_image: 9 nodes
+flux_fill_inpaint_example: 12 nodes
+flux_fill_outpaint_example: 13 nodes
+flux_kontext_dev_basic: 14 nodes
+flux_redux_model_example: 22 nodes
 flux_schnell: 7 nodes
-flux_schnell_full_text_to_image: 9 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-hidream_e1_1: 16 nodes, 1 unchecked: 43 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-hidream_e1_full: 15 nodes, 1 unchecked: 43 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-hidream_i1_dev: 10 nodes, 1 unchecked: 55 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-hidream_i1_fast: 10 nodes, 1 unchecked: 81 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-hidream_i1_full: 10 nodes, 1 unchecked: 81 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-hunyuan_video_text_to_video: 15 nodes, 1 unchecked: 10 VAELoader (VAELoader does not take "hunyuan_video_vae_bf16.safetensors" for "vae_name")
-image-qwen_image_edit_2511_lora_inflation: 16 nodes, 1 unchecked: 89:10 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_anima_base_v1: 19 nodes, 1 unchecked: 90:72 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_anima_lllite_any_control_to_image: 27 nodes, 2 unchecked: 88:79 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 77 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_anima_lllite_depth_control_to_image: 28 nodes, 2 unchecked: 88:79 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 77 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_anima_lllite_image_inpainting: 25 nodes, 4 unchecked: 694 Painter (Painter does not take "#000000" for "bg_color"); 696 ResizeImageMaskNode (the workflow leaves out "input", which ResizeImageMaskNode needs); 88:79 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 77 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_anima_preview: 9 nodes, 1 unchecked: 60:15 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_boogu_image_0_1_edit: 15 nodes, 2 unchecked: 45:5 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name"); 53 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_boogu_image_0_1_edit_int8: 15 nodes, 2 unchecked: 45:5 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name"); 53 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_boogu_image_0_1_turbo_t2i: 10 nodes, 1 unchecked: 34:5 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
+flux_schnell_full_text_to_image: 9 nodes
+hidream_e1_1: 16 nodes
+hidream_e1_full: 15 nodes
+hidream_i1_dev: 10 nodes
+hidream_i1_fast: 10 nodes
+hidream_i1_full: 10 nodes
+hunyuan_video_text_to_video: 15 nodes
+image-qwen_image_edit_2511_lora_inflation: 16 nodes
+image_anima_base_v1: 19 nodes
+image_anima_lllite_any_control_to_image: 27 nodes, 1 unchecked: 77 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_anima_lllite_depth_control_to_image: 28 nodes, 1 unchecked: 77 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_anima_lllite_image_inpainting: 25 nodes, 3 unchecked: 694 Painter (Painter does not take "#000000" for "bg_color"); 696 ResizeImageMaskNode (the workflow leaves out "input", which ResizeImageMaskNode needs); 77 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_anima_preview: 9 nodes
+image_boogu_image_0_1_edit: 15 nodes, 1 unchecked: 53 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_boogu_image_0_1_edit_int8: 15 nodes, 1 unchecked: 53 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_boogu_image_0_1_turbo_t2i: 10 nodes
 image_chroma1_radiance_text_to_image: 16 nodes
-image_chroma_text_to_image: 15 nodes, 1 unchecked: 710 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_chrono_edit_14B: 24 nodes, 1 unchecked: 97:99 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-image_ernie_image: 20 nodes, 3 unchecked: 88:63 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 88:92 PreviewAny (PreviewAny does not take 1024 for "source"); 88:93 PreviewAny (PreviewAny does not take 1024 for "source")
-image_ernie_image_turbo: 20 nodes, 3 unchecked: 88:63 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 88:99 PreviewAny (PreviewAny does not take 1024 for "source"); 88:100 PreviewAny (PreviewAny does not take 1024 for "source")
-image_fibo2_edit_dev_pe: 16 nodes, 2 unchecked: 3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 24 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_fibo2_edit_turbo_pe: 16 nodes, 2 unchecked: 3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 24 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_firered_image_edit1_1: 22 nodes, 1 unchecked: 192:181 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_flux.1_fill_dev_OneReward: 14 nodes, 1 unchecked: 108:32 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_flux2: 24 nodes, 1 unchecked: 68:10 VAELoader (VAELoader does not take "full_encoder_small_decoder.safetensors" for "vae_name")
-image_flux2_fp8: 28 nodes, 1 unchecked: 62:10 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_flux2_klein_9b_kv_image_edit: 25 nodes, 1 unchecked: 127 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_flux2_klein_image_edit_4b_base: 20 nodes, 1 unchecked: 75:72 VAELoader (VAELoader does not take "full_encoder_small_decoder.safetensors" for "vae_name")
-image_flux2_klein_image_edit_4b_distilled: 20 nodes, 1 unchecked: 75:72 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_flux2_klein_image_edit_9b_base: 20 nodes, 1 unchecked: 75:72 VAELoader (VAELoader does not take "full_encoder_small_decoder.safetensors" for "vae_name")
-image_flux2_klein_image_edit_9b_distilled: 20 nodes, 1 unchecked: 75:72 VAELoader (VAELoader does not take "full_encoder_small_decoder.safetensors" for "vae_name")
-image_flux2_klein_text_to_image: 16 nodes, 1 unchecked: 75:72 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_flux2_text_to_image: 19 nodes, 1 unchecked: 98:10 VAELoader (VAELoader does not take "full_encoder_small_decoder.safetensors" for "vae_name")
-image_flux2_text_to_image_9b: 15 nodes, 1 unchecked: 75:72 VAELoader (VAELoader does not take "full_encoder_small_decoder.safetensors" for "vae_name")
-image_flux3_klein_distilled_image_edit: 21 nodes, 3 unchecked: 3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 33 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 512, y: 288, width: 224, height... for "editor_state"); 18 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_flux3_klein_distilled_t2i: 19 nodes, 2 unchecked: 23 CreateBoundingBoxes (CreateBoundingBoxes does not take [] for "editor_state"); 18:3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_flux3_klein_image_edit: 21 nodes, 3 unchecked: 3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 55 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 128, y: 192, width: 736, height... for "editor_state"); 18 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_flux3_klein_t2i: 19 nodes, 2 unchecked: 25 CreateBoundingBoxes (CreateBoundingBoxes does not take [] for "editor_state"); 18:3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
+image_chroma_text_to_image: 15 nodes
+image_chrono_edit_14B: 24 nodes
+image_ernie_image: 20 nodes, 2 unchecked: 88:92 PreviewAny (PreviewAny does not take 1024 for "source"); 88:93 PreviewAny (PreviewAny does not take 1024 for "source")
+image_ernie_image_turbo: 20 nodes, 2 unchecked: 88:99 PreviewAny (PreviewAny does not take 1024 for "source"); 88:100 PreviewAny (PreviewAny does not take 1024 for "source")
+image_fibo2_edit_dev_pe: 16 nodes, 1 unchecked: 24 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_fibo2_edit_turbo_pe: 16 nodes, 1 unchecked: 24 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_firered_image_edit1_1: 22 nodes
+image_flux.1_fill_dev_OneReward: 14 nodes
+image_flux2: 24 nodes
+image_flux2_fp8: 28 nodes
+image_flux2_klein_9b_kv_image_edit: 25 nodes
+image_flux2_klein_image_edit_4b_base: 20 nodes
+image_flux2_klein_image_edit_4b_distilled: 20 nodes
+image_flux2_klein_image_edit_9b_base: 20 nodes
+image_flux2_klein_image_edit_9b_distilled: 20 nodes
+image_flux2_klein_text_to_image: 16 nodes
+image_flux2_text_to_image: 19 nodes
+image_flux2_text_to_image_9b: 15 nodes
+image_flux3_klein_distilled_image_edit: 21 nodes, 2 unchecked: 33 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 512, y: 288, width: 224, height... for "editor_state"); 18 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_flux3_klein_distilled_t2i: 19 nodes, 1 unchecked: 23 CreateBoundingBoxes (CreateBoundingBoxes does not take [] for "editor_state")
+image_flux3_klein_image_edit: 21 nodes, 2 unchecked: 55 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 128, y: 192, width: 736, height... for "editor_state"); 18 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_flux3_klein_t2i: 19 nodes, 1 unchecked: 25 CreateBoundingBoxes (CreateBoundingBoxes does not take [] for "editor_state")
 image_hidream_o1: 33 nodes
 image_hidream_o1_dev: 32 nodes
-image_ideogram4_t2i: 39 nodes, 2 unchecked: 98:9 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 98:156 CustomCombo (the workflow gives "index", "option1", "option2", "option3" and "option4", which CustomCombo does not declare)
-image_ideogram4_t2i_int8: 43 nodes, 2 unchecked: 98:9 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 98:156 CustomCombo (the workflow gives "index", "option1", "option2", "option3" and "option4", which CustomCombo does not declare)
-image_ideogram_4_6_image_edit: 23 nodes, 2 unchecked: 3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 63 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_ideogram_4_6_text_to_image: 19 nodes, 1 unchecked: 3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_joyai_image_edit: 14 nodes, 2 unchecked: 170:5 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 181 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_kandinsky5_t2i: 10 nodes, 1 unchecked: 12:6 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_krea2_turbo_int8_image_style_reference: 26 nodes, 1 unchecked: 30:12 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_krea2_turbo_t2i: 22 nodes, 1 unchecked: 30:12 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_krea2_turbo_t2i_int8: 22 nodes, 1 unchecked: 30:12 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_lens_t2i: 18 nodes, 1 unchecked: 34:9 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_lens_turbo_t2i: 18 nodes, 1 unchecked: 34:9 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name")
-image_longcat_image_edit: 16 nodes, 2 unchecked: 22:3 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name"); 17 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_longcat_text_to_image: 13 nodes, 1 unchecked: 13:3 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_lotus_depth_v1_1: 14 nodes, 1 unchecked: 74:14 VAELoader (VAELoader does not take "vae-ft-mse-840000-ema-pruned.safeten... for "vae_name")
-image_mage_flow_edit_int8: 17 nodes, 1 unchecked: 12:4 VAELoader (VAELoader does not take "mage_flow_vae_bf16.safetensors" for "vae_name")
-image_mage_flow_edit_turbo_int8: 17 nodes, 1 unchecked: 12:4 VAELoader (VAELoader does not take "mage_flow_vae_bf16.safetensors" for "vae_name")
-image_mage_flow_t2i_int8: 8 nodes, 1 unchecked: 12:4 VAELoader (VAELoader does not take "mage_flow_vae_bf16.safetensors" for "vae_name")
-image_mage_flow_turbo_t2i_int8: 8 nodes, 1 unchecked: 12:4 VAELoader (VAELoader does not take "mage_flow_vae_bf16.safetensors" for "vae_name")
-image_marigold_v2_albedo_estimation: 16 nodes, 2 unchecked: 24:14 VAELoader (VAELoader does not take "marigold_v2_albedo_vae.safetensors" for "vae_name"); 21 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_marigold_v2_depth_estimation: 16 nodes, 2 unchecked: 24:14 VAELoader (VAELoader does not take "marigold_v2_depth_log_stage2_vae.saf... for "vae_name"); 21 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_marigold_v2_surface_normal_estimation: 16 nodes, 2 unchecked: 24:14 VAELoader (VAELoader does not take "marigold_v2_normals_vae.safetensors" for "vae_name"); 21 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_ming_image_01_design_image_edit: 89 nodes, 4 unchecked: 91 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 0, y: 0, width: 896, height: 11... for "editor_state"); 93 BuildJsonPromptIdeogram (BuildJsonPromptIdeogram does not take ["#E4B23C", "#2F5FA8", "#9E3B2E", "#8... for "color_palette"); 80:14 VAELoader (VAELoader does not take "ming_image_vae_bf16.safetensors" for "vae_name"); 80:68 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
-image_ming_image_01_design_t2i: 23 nodes, 2 unchecked: 80:68 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention"); 80:14 VAELoader (VAELoader does not take "ming_image_vae_bf16.safetensors" for "vae_name")
-image_minimax_h3_image_character_swap: 16 nodes, 2 unchecked: 31 VAELoader (VAELoader does not take "minimax_h3_image_vae_fp16.safetensors" for "vae_name"); 62 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_minimax_h3_image_edit: 23 nodes, 2 unchecked: 31 VAELoader (VAELoader does not take "minimax_h3_image_vae_fp16.safetensors" for "vae_name"); 62 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_minimax_h3_image_t2i: 18 nodes, 1 unchecked: 23:3 VAELoader (VAELoader does not take "minimax_h3_image_vae_fp16.safetensors" for "vae_name")
-image_minimax_h3_t2i: 17 nodes, 2 unchecked: 58:11 VAELoader (VAELoader does not take "minimax_h3_video_vae_fp16.safetensors" for "vae_name"); 58:44 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
-image_moss_image_base_t2i: 17 nodes, 1 unchecked: 18:3 VAELoader (VAELoader does not take "flux2-vae_small.safetensors" for "vae_name")
-image_moss_image_base_t2i_bboxes: 20 nodes, 2 unchecked: 34 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 154, y: 123, width: 748, height... for "editor_state"); 18:3 VAELoader (VAELoader does not take "flux2-vae_small.safetensors" for "vae_name")
-image_moss_image_color_depth_control: 25 nodes, 3 unchecked: 4 VAELoader (VAELoader does not take "flux2-vae_small.safetensors" for "vae_name"); 81 Painter (Painter does not take "#000000" for "bg_color"); 80 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_moss_image_edit: 15 nodes, 2 unchecked: 34 VAELoader (VAELoader does not take "flux2-vae_small.safetensors" for "vae_name"); 20 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_moss_image_t2i: 20 nodes, 2 unchecked: 25 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 0, y: 56, width: 1024, height: ... for "editor_state"); 18:3 VAELoader (VAELoader does not take "flux2-vae_small.safetensors" for "vae_name")
-image_moss_image_t2i_bboxes: 20 nodes, 2 unchecked: 25 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 0, y: 56, width: 1024, height: ... for "editor_state"); 18:3 VAELoader (VAELoader does not take "flux2-vae_small.safetensors" for "vae_name")
+image_ideogram4_t2i: 39 nodes, 1 unchecked: 98:156 CustomCombo (the workflow gives "index", "option1", "option2", "option3" and "option4", which CustomCombo does not declare)
+image_ideogram4_t2i_int8: 43 nodes, 1 unchecked: 98:156 CustomCombo (the workflow gives "index", "option1", "option2", "option3" and "option4", which CustomCombo does not declare)
+image_ideogram_4_6_image_edit: 23 nodes, 1 unchecked: 63 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_ideogram_4_6_text_to_image: 19 nodes
+image_joyai_image_edit: 14 nodes, 1 unchecked: 181 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_kandinsky5_t2i: 10 nodes
+image_krea2_turbo_int8_image_style_reference: 26 nodes
+image_krea2_turbo_t2i: 22 nodes
+image_krea2_turbo_t2i_int8: 22 nodes
+image_lens_t2i: 18 nodes
+image_lens_turbo_t2i: 18 nodes
+image_longcat_image_edit: 16 nodes, 1 unchecked: 17 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_longcat_text_to_image: 13 nodes
+image_lotus_depth_v1_1: 14 nodes
+image_mage_flow_edit_int8: 17 nodes
+image_mage_flow_edit_turbo_int8: 17 nodes
+image_mage_flow_t2i_int8: 8 nodes
+image_mage_flow_turbo_t2i_int8: 8 nodes
+image_marigold_v2_albedo_estimation: 16 nodes, 1 unchecked: 21 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_marigold_v2_depth_estimation: 16 nodes, 1 unchecked: 21 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_marigold_v2_surface_normal_estimation: 16 nodes, 1 unchecked: 21 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_ming_image_01_design_image_edit: 89 nodes, 3 unchecked: 91 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 0, y: 0, width: 896, height: 11... for "editor_state"); 93 BuildJsonPromptIdeogram (BuildJsonPromptIdeogram does not take ["#E4B23C", "#2F5FA8", "#9E3B2E", "#8... for "color_palette"); 80:68 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
+image_ming_image_01_design_t2i: 23 nodes, 1 unchecked: 80:68 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
+image_minimax_h3_image_character_swap: 16 nodes, 1 unchecked: 62 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_minimax_h3_image_edit: 23 nodes, 1 unchecked: 62 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_minimax_h3_image_t2i: 18 nodes
+image_minimax_h3_t2i: 17 nodes, 1 unchecked: 58:44 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
+image_moss_image_base_t2i: 17 nodes
+image_moss_image_base_t2i_bboxes: 20 nodes, 1 unchecked: 34 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 154, y: 123, width: 748, height... for "editor_state")
+image_moss_image_color_depth_control: 25 nodes, 2 unchecked: 81 Painter (Painter does not take "#000000" for "bg_color"); 80 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_moss_image_edit: 15 nodes, 1 unchecked: 20 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_moss_image_t2i: 20 nodes, 1 unchecked: 25 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 0, y: 56, width: 1024, height: ... for "editor_state")
+image_moss_image_t2i_bboxes: 20 nodes, 1 unchecked: 25 CreateBoundingBoxes (CreateBoundingBoxes does not take [{ x: 0, y: 56, width: 1024, height: ... for "editor_state")
 image_netayume_lumina_t2i: 14 nodes
-image_newbieimage_exp0_1-t2i: 15 nodes, 1 unchecked: 41:26 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_omnigen2_image_edit: 19 nodes, 1 unchecked: 13 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_omnigen2_t2i: 13 nodes, 1 unchecked: 42:13 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_ovis_text_to_image: 10 nodes, 1 unchecked: 57:40 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_p_h3_image_edit: 21 nodes, 2 unchecked: 3 VAELoader (VAELoader does not take "p-image-oss_vae_int8_convrot.safeten... for "vae_name"); 20 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_p_h3_t2i: 19 nodes, 1 unchecked: 29:3 VAELoader (VAELoader does not take "p-image-oss_vae_int8_convrot.safeten... for "vae_name")
+image_newbieimage_exp0_1-t2i: 15 nodes
+image_omnigen2_image_edit: 19 nodes
+image_omnigen2_t2i: 13 nodes
+image_ovis_text_to_image: 10 nodes
+image_p_h3_image_edit: 21 nodes, 1 unchecked: 20 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_p_h3_t2i: 19 nodes
 image_pixeldit_t2i: 10 nodes
-image_qwen_Image_2512: 19 nodes, 1 unchecked: 238:220 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_Image_2512_controlnet: 26 nodes, 1 unchecked: 86:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image: 19 nodes, 1 unchecked: 76:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_2512_with_2steps_lora: 11 nodes, 1 unchecked: 103 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_2_1_background_removal: 12 nodes, 2 unchecked: 459:454 VAELoader (VAELoader does not take "qwen_image_2.1_vae_bf16.safetensors" for "vae_name"); 472 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_qwen_image_2_1_image_edit: 19 nodes, 3 unchecked: 459:454 VAELoader (VAELoader does not take "qwen_image_2.1_vae_bf16.safetensors" for "vae_name"); 459:484 ComfySwitchNode (ComfySwitchNode does not take "Replace costumes for the character" for "on_false"); 472 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_qwen_image_2_1_t2i: 15 nodes, 2 unchecked: 459:454 VAELoader (VAELoader does not take "qwen_image_2.1_vae_bf16.safetensors" for "vae_name"); 459:474 ComfySwitchNode (ComfySwitchNode does not take "Greyscale fashion editorial portrait... for "on_false")
-image_qwen_image_2_1_turbo_image_edit: 22 nodes, 3 unchecked: 459:454 VAELoader (VAELoader does not take "qwen_image_2.1_vae_bf16.safetensors" for "vae_name"); 459:484 ComfySwitchNode (ComfySwitchNode does not take "Relight the scene as a clear moonlit... for "on_false"); 472 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-image_qwen_image_2_1_turbo_t2i: 19 nodes, 2 unchecked: 459:454 VAELoader (VAELoader does not take "qwen_image_2.1_vae_bf16.safetensors" for "vae_name"); 459:474 ComfySwitchNode (ComfySwitchNode does not take 'Underground techno event poster: bla... for "on_false")
-image_qwen_image_controlnet_patch: 16 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_edit: 22 nodes, 1 unchecked: 102:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_edit_2509: 22 nodes, 1 unchecked: 433:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_edit_2509_relight: 17 nodes, 1 unchecked: 10:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_edit_2511: 25 nodes, 1 unchecked: 170:146 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_edit_2511_int8: 24 nodes, 1 unchecked: 170:146 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_instantx_controlnet: 28 nodes, 2 unchecked: 112:14 VAELoader (VAELoader does not take "vae-ft-mse-840000-ema-pruned.safeten... for "vae_name"); 111:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_instantx_inpainting_controlnet: 22 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-image_qwen_image_layered: 19 nodes, 1 unchecked: 83:39 VAELoader (VAELoader does not take "qwen_image_layered_vae.safetensors" for "vae_name")
-image_qwen_image_layered_control: 18 nodes, 1 unchecked: 83:39 VAELoader (VAELoader does not take "qwen_image_layered_vae.safetensors" for "vae_name")
-image_qwen_image_union_control_lora: 26 nodes, 1 unchecked: 84:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+image_qwen_Image_2512: 19 nodes
+image_qwen_Image_2512_controlnet: 26 nodes
+image_qwen_image: 19 nodes
+image_qwen_image_2512_with_2steps_lora: 11 nodes
+image_qwen_image_2_1_background_removal: 12 nodes, 1 unchecked: 472 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_qwen_image_2_1_image_edit: 19 nodes, 2 unchecked: 459:484 ComfySwitchNode (ComfySwitchNode does not take "Replace costumes for the character" for "on_false"); 472 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_qwen_image_2_1_t2i: 15 nodes, 1 unchecked: 459:474 ComfySwitchNode (ComfySwitchNode does not take "Greyscale fashion editorial portrait... for "on_false")
+image_qwen_image_2_1_turbo_image_edit: 22 nodes, 2 unchecked: 459:484 ComfySwitchNode (ComfySwitchNode does not take "Relight the scene as a clear moonlit... for "on_false"); 472 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+image_qwen_image_2_1_turbo_t2i: 19 nodes, 1 unchecked: 459:474 ComfySwitchNode (ComfySwitchNode does not take 'Underground techno event poster: bla... for "on_false")
+image_qwen_image_controlnet_patch: 16 nodes
+image_qwen_image_edit: 22 nodes
+image_qwen_image_edit_2509: 22 nodes
+image_qwen_image_edit_2509_relight: 17 nodes
+image_qwen_image_edit_2511: 25 nodes
+image_qwen_image_edit_2511_int8: 24 nodes
+image_qwen_image_instantx_controlnet: 28 nodes
+image_qwen_image_instantx_inpainting_controlnet: 22 nodes
+image_qwen_image_layered: 19 nodes
+image_qwen_image_layered_control: 18 nodes
+image_qwen_image_union_control_lora: 26 nodes
 image_sdxl_simple: 7 nodes
 image_sensenova_u16_image_edit: 48 nodes, 1 unchecked: 83 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 image_sensenova_u16_t2i: 43 nodes
-image_to_video_wan: 14 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-image_z_image: 11 nodes, 1 unchecked: 76:63 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_z_image_int8: 11 nodes, 1 unchecked: 76:63 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_z_image_turbo: 10 nodes, 1 unchecked: 57:29 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_z_image_turbo_fun_union_controlnet: 16 nodes, 1 unchecked: 70:40 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-image_z_image_turbo_int8: 10 nodes, 1 unchecked: 57:29 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
+image_to_video_wan: 14 nodes
+image_z_image: 11 nodes
+image_z_image_int8: 11 nodes
+image_z_image_turbo: 10 nodes
+image_z_image_turbo_fun_union_controlnet: 16 nodes
+image_z_image_turbo_int8: 10 nodes
 llm_gemma4_text_gen: 7 nodes
 llm_qwen3_5_text_gen: 4 nodes
 llm_qwen3_text_gen: 3 nodes
@@ -581,7 +581,7 @@ ltxv_image_to_video: 13 nodes
 ltxv_text_to_video: 12 nodes
 sd3.5_large_blur: 10 nodes
 sd3.5_large_canny_controlnet_example: 13 nodes
-sd3.5_large_depth: 25 nodes, 1 unchecked: 68:89 VAELoader (VAELoader does not take "vae-ft-mse-840000-ema-pruned.safeten... for "vae_name")
+sd3.5_large_depth: 25 nodes
 sd3.5_simple_example: 7 nodes
 sdxl_refiner_prompt_example: 11 nodes
 sdxl_revision_text_prompts: 14 nodes
@@ -599,30 +599,30 @@ template_image_speech_to_video: 59 nodes
 template_ltx2_3_ic_lora_ingredients: 38 nodes, 2 unchecked: 129:211 ComfySwitchNode (ComfySwitchNode does not take '### Reference Sheet Description **To... for "on_false"); 129:101 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 template_ltx2_3_style_transition: 36 nodes, 1 unchecked: 139:101 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 template_product_placement: 10 nodes
-template_qwen_Image_2512_360_lora: 23 nodes, 1 unchecked: 238:220 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-template_qwen_image_edit_2511_systms_action: 25 nodes, 1 unchecked: 170:146 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-template_qwen_image_illustration_lora: 11 nodes, 1 unchecked: 76:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-template_qwen_multiangle.app: 26 nodes, 2 unchecked: 221 CameraAngle (the workflow leaves out "view", which CameraAngle would send as ""); 219:146 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+template_qwen_Image_2512_360_lora: 23 nodes
+template_qwen_image_edit_2511_systms_action: 25 nodes
+template_qwen_image_illustration_lora: 11 nodes
+template_qwen_multiangle.app: 26 nodes, 1 unchecked: 221 CameraAngle (the workflow leaves out "view", which CameraAngle would send as "")
 template_rob_realistic_2k_images_quick_variations: the editor's output has a node without a class
 template_seedance2_0_viral_videos_character_swap: 12 nodes
 template_seedance2_storyboard_to_video: 11 nodes
 template_seedance_2_0_plus_llm_prompt_helper: 8 nodes
 template_sferro21_product_ad.app: 5 nodes
 template_sirolim_image_script_video: 13 nodes
-template_sugar_coated_gummy_style_qwen: 13 nodes, 1 unchecked: 76:39 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-templates-1_click_multiple_character_angles-v1.0: 193 nodes, 8 unchecked: 427:221:146 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:246:223 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:271:248 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:296:273 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:321:298 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:346:323 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:371:348 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name"); 427:423:400 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
-templates-1_click_multiple_scene_angles-v1.0: 94 nodes, 1 unchecked: 48:9 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+template_sugar_coated_gummy_style_qwen: 13 nodes
+templates-1_click_multiple_character_angles-v1.0: 193 nodes
+templates-1_click_multiple_scene_angles-v1.0: 94 nodes
 templates-1_input-multiple_styles_prompt.app: 25 nodes
 templates-3D_logo_texture_animation: 12 nodes
-templates-6-key-frames: 84 nodes, 5 unchecked: 140:39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 228:223 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 245:240 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 262:257 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 279:274 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-templates-all_in_one-image_edit_models: 59 nodes, 3 unchecked: 3:72 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 90:10 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 128:142 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+templates-6-key-frames: 84 nodes
+templates-all_in_one-image_edit_models: 59 nodes
 templates-assemble_dieline: 3 nodes
 templates-car_product: 36 nodes
 templates-character_sheet: 7 nodes
 templates-color_illustration: 3 nodes
-templates-image_to_real: 14 nodes, 1 unchecked: 17:2 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+templates-image_to_real: 14 nodes
 templates-photo_to_product_vid: 16 nodes
-templates-portrait_light_migration: 24 nodes, 1 unchecked: 471:111 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+templates-portrait_light_migration: 24 nodes
 templates-product_ad-v2.0: 10 nodes
 templates-product_scene_relight: 10 nodes
 templates-subject_holding_product.app: 7 nodes
@@ -633,11 +633,11 @@ templates_3d_match_game_art_style.app: 13 nodes, 1 unchecked: 7 ImageCompare (Im
 templates_doc_workbox_poster_recreator: 6 nodes
 templates_graphic_design_recomposer: 8 nodes, 1 unchecked: 143:135 CustomCombo (the workflow gives "index", "option1", "option2" and "option3", which CustomCombo does not declare)
 templates_mjm_image_to_3d: 11 nodes, 2 unchecked: 24 Preview3DAdvanced (Preview3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state"); 28 SaveGLB (the workflow gives "image", which SaveGLB does not declare)
-templates_mjm_looped_restyler: 47 nodes, 2 unchecked: 89:91:54 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 89:73:70 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-templates_ohneis_i2v: 14 nodes, 1 unchecked: 57:29 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name")
-templates_rob_portrait_light_migration.app: 24 nodes, 1 unchecked: 469:111 VAELoader (VAELoader does not take "qwen_image_vae.safetensors" for "vae_name")
+templates_mjm_looped_restyler: 47 nodes
+templates_ohneis_i2v: 14 nodes
+templates_rob_portrait_light_migration.app: 24 nodes
 templates_rob_realistic_2k_images_quick_variations.app: the editor's output has a node without a class
-text_to_video_wan: 11 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
+text_to_video_wan: 11 nodes
 txt_to_image_to_video: 14 nodes
 utility-bria_remove_video_background: 3 nodes
 utility-gan_upscaler: 6 nodes
@@ -660,91 +660,91 @@ utility_moge_depth_estimation: 15 nodes
 utility_nanobanana_pro_ai_image_fix: 3 nodes
 utility_nanobanana_pro_illustration_upscale: 3 nodes
 utility_nanobanana_pro_product_upscale: 3 nodes
-utility_pid_latent_upscale_dit: 24 nodes, 2 unchecked: 95:29 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name"); 93 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+utility_pid_latent_upscale_dit: 24 nodes, 1 unchecked: 93 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 utility_recraft_creative_image_upscale: 4 nodes, 1 unchecked: 4 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 utility_recraft_crisp_image_upscale: 4 nodes, 1 unchecked: 4 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-utility_relayvsr_video_x2_upscale: 10 nodes, 2 unchecked: 202 Video Slice (the workflow leaves out "video", which Video Slice needs); 108:7 VAELoader (VAELoader does not take "relayvsr_flash_vae_x2_fp32.safetensors" for "vae_name")
-utility_relayvsr_video_x4_upscale: 10 nodes, 2 unchecked: 202 Video Slice (the workflow leaves out "video", which Video Slice needs); 108:7 VAELoader (VAELoader does not take "relayvsr_flash_vae_x4_fp32.safetensors" for "vae_name")
-utility_rmbg3_remove_background: 28 nodes, 2 unchecked: 146:3 VAELoader (VAELoader does not take "flux2-vae.safetensors" for "vae_name"); 24 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+utility_relayvsr_video_x2_upscale: 10 nodes, 1 unchecked: 202 Video Slice (the workflow leaves out "video", which Video Slice needs)
+utility_relayvsr_video_x4_upscale: 10 nodes, 1 unchecked: 202 Video Slice (the workflow leaves out "video", which Video Slice needs)
+utility_rmbg3_remove_background: 28 nodes, 1 unchecked: 24 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 utility_sam3d_body: 20 nodes, 1 unchecked: 143 Save3DAdvanced (Save3DAdvanced does not take "<filled by the editor's 3D viewer wh... for "viewport_state")
 utility_sdpose_multi_person: 13 nodes
 utility_sdpose_multi_person_video: 16 nodes
 utility_sdpose_ood_image_to_pose: 6 nodes
 utility_sdpose_ood_video_to_pose_map: 8 nodes
-utility_seedvr2_3b_int8_upscale_image: 13 nodes, 2 unchecked: 66:51 VAELoader (VAELoader does not take "seedvr2_ema_vae_fp16.safetensors" for "vae_name"); 65 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-utility_seedvr2_3b_int8_upscale_video: 20 nodes, 1 unchecked: 66:51 VAELoader (VAELoader does not take "seedvr2_ema_vae_fp16.safetensors" for "vae_name")
-utility_seedvr2_7b_int8_upscale_image: 13 nodes, 2 unchecked: 66:51 VAELoader (VAELoader does not take "seedvr2_ema_vae_fp16.safetensors" for "vae_name"); 65 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+utility_seedvr2_3b_int8_upscale_image: 13 nodes, 1 unchecked: 65 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+utility_seedvr2_3b_int8_upscale_video: 20 nodes
+utility_seedvr2_7b_int8_upscale_image: 13 nodes, 1 unchecked: 65 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 utility_topaz_illustration_upscale: 6 nodes, 1 unchecked: 8 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
 utility_video_frame_interpolation: 10 nodes
 utility_video_segment_sam3: 6 nodes
-utility_void_video_inpainting: 41 nodes, 1 unchecked: 167:3 VAELoader (VAELoader does not take "cogvideox_vae.safetensors" for "vae_name")
-utility_z_image_turbo_2k_upscaler.app: 16 nodes, 2 unchecked: 87:63 VAELoader (VAELoader does not take "ae.safetensors" for "vae_name"); 86 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-video_bernini_r_image_editing: 41 nodes, 3 unchecked: 76:7 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 76:54 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5" and "option6", which CustomCombo does not declare); 118 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
-video_bernini_r_video_editing: 44 nodes, 2 unchecked: 298:265 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 298:282 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5", "option6", "option7", "option8", "option9", "option10", "option11", "option12" and "option13", which CustomCombo does not declare)
-video_capybara_v0_1_image_to_video: 21 nodes, 1 unchecked: 103:10 VAELoader (VAELoader does not take "hunyuanvideo15_vae_fp16.safetensors" for "vae_name")
-video_capybara_v0_1_video_edit: 23 nodes, 1 unchecked: 103:10 VAELoader (VAELoader does not take "hunyuanvideo15_vae_fp16.safetensors" for "vae_name")
-video_causal_forcing_i2v: 17 nodes, 1 unchecked: 29:3 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_fasth3_ominiref_r2v: 22 nodes, 3 unchecked: 119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name"); 142 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
-video_fastpan2: 25 nodes, 1 unchecked: 4 VAELoader (VAELoader does not take "wan2.2_vae.safetensors" for "vae_name")
-video_fastvideo_fasth3_i2v: 22 nodes, 3 unchecked: 105:11 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 105:24 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name"); 105:128 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
-video_fastvideo_fasth3_t2v: 20 nodes, 3 unchecked: 105:11 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 105:24 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name"); 105:128 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
-video_humo: 16 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_hunyuan_video_1.5_720p_i2v: 18 nodes, 1 unchecked: 10 VAELoader (VAELoader does not take "hunyuanvideo15_vae_fp16.safetensors" for "vae_name")
-video_hunyuan_video_1.5_720p_t2v: 15 nodes, 1 unchecked: 10 VAELoader (VAELoader does not take "hunyuanvideo15_vae_fp16.safetensors" for "vae_name")
-video_kandinsky5_i2v: 17 nodes, 1 unchecked: 69:54 VAELoader (VAELoader does not take "hunyuan_video_vae_bf16.safetensors" for "vae_name")
-video_kandinsky5_t2v: 11 nodes, 1 unchecked: 12:6 VAELoader (VAELoader does not take "hunyuan_video_vae_bf16.safetensors" for "vae_name")
+utility_void_video_inpainting: 41 nodes
+utility_z_image_turbo_2k_upscaler.app: 16 nodes, 1 unchecked: 86 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+video_bernini_r_image_editing: 41 nodes, 2 unchecked: 76:54 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5" and "option6", which CustomCombo does not declare); 118 ImageCompare (ImageCompare does not take ["", ""] for "compare_view")
+video_bernini_r_video_editing: 44 nodes, 1 unchecked: 298:282 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5", "option6", "option7", "option8", "option9", "option10", "option11", "option12" and "option13", which CustomCombo does not declare)
+video_capybara_v0_1_image_to_video: 21 nodes
+video_capybara_v0_1_video_edit: 23 nodes
+video_causal_forcing_i2v: 17 nodes
+video_fasth3_ominiref_r2v: 22 nodes, 1 unchecked: 142 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
+video_fastpan2: 25 nodes
+video_fastvideo_fasth3_i2v: 22 nodes, 1 unchecked: 105:128 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
+video_fastvideo_fasth3_t2v: 20 nodes, 1 unchecked: 105:128 ModelAttentionBackend (ModelAttentionBackend does not take "comfy kitchen attention" for "attention")
+video_humo: 16 nodes
+video_hunyuan_video_1.5_720p_i2v: 18 nodes
+video_hunyuan_video_1.5_720p_t2v: 15 nodes
+video_kandinsky5_i2v: 17 nodes
+video_kandinsky5_t2v: 11 nodes
 video_ltx2_3_flf2v: 35 nodes, 1 unchecked: 129:101 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_3_i2v: 51 nodes, 1 unchecked: 320:305 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_3_ia2v: 55 nodes
 video_ltx2_3_ic_lora: 45 nodes, 2 unchecked: 129:211 ComfySwitchNode (ComfySwitchNode does not take "A slow forward dolly shot on a brigh... for "on_false"); 129:101 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_3_id_lora: 49 nodes, 1 unchecked: 340:348 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_3_t2v: 51 nodes, 1 unchecked: 267:214 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
-video_ltx2_5_flf2v: 42 nodes, 3 unchecked: 251:229 VAELoader (VAELoader does not take "ltx-2.5-video-vae-bf16.safetensors" for "vae_name"); 251:227 VAELoader (VAELoader does not take "ltx-2.5-audio-vae-bf16.safetensors" for "vae_name"); 251:197 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
-video_ltx2_5_i2v: 50 nodes, 3 unchecked: 398:385 VAELoader (VAELoader does not take "ltx-2.5-video-vae-bf16.safetensors" for "vae_name"); 398:386 VAELoader (VAELoader does not take "ltx-2.5-audio-vae-bf16.safetensors" for "vae_name"); 398:366 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
-video_ltx2_5_t2v: 44 nodes, 3 unchecked: 405:385 VAELoader (VAELoader does not take "ltx-2.5-video-vae-bf16.safetensors" for "vae_name"); 405:386 VAELoader (VAELoader does not take "ltx-2.5-audio-vae-bf16.safetensors" for "vae_name"); 405:366 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
+video_ltx2_5_flf2v: 42 nodes, 1 unchecked: 251:197 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
+video_ltx2_5_i2v: 50 nodes, 1 unchecked: 398:366 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
+video_ltx2_5_t2v: 44 nodes, 1 unchecked: 405:366 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_canny_to_video: 50 nodes, 1 unchecked: 143:111 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
-video_ltx2_depth_to_video: 61 nodes, 2 unchecked: 181:14 VAELoader (VAELoader does not take "vae-ft-mse-840000-ema-pruned.safeten... for "vae_name"); 143:111 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
+video_ltx2_depth_to_video: 61 nodes, 1 unchecked: 143:111 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_i2v: 41 nodes
 video_ltx2_i2v_distilled: 40 nodes
 video_ltx2_i2v_lora: 43 nodes, 2 unchecked: 75 SaveVideo (the workflow leaves out "video", which SaveVideo needs); 92:51 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_t2v: 36 nodes, 1 unchecked: 92:51 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
 video_ltx2_t2v_distilled: 34 nodes, 1 unchecked: 177:115 LTXVEmptyLatentAudio ("frame_rate" takes FLOAT, and its link gives INT)
-video_minimax_h3_fun_controlnet_union: 37 nodes, 2 unchecked: 119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_minimax_h3_i2v: 26 nodes, 3 unchecked: 119 ImageScaleToTotalPixels (the workflow leaves out "image", which ImageScaleToTotalPixels needs); 105:11 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 105:24 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_minimax_h3_i2v_continuation: 24 nodes, 2 unchecked: 105:11 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 105:24 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_minimax_h3_multiframe_reference: 37 nodes, 2 unchecked: 119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_minimax_h3_r2v: 26 nodes, 2 unchecked: 119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_minimax_h3_t2v: 23 nodes, 2 unchecked: 140:119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 140:120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_pika_h3_flex_fl2va: 24 nodes, 2 unchecked: 140:119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 140:120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_pika_h3_flex_ref2va: 21 nodes, 2 unchecked: 119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_pika_h3_flex_t2v: 22 nodes, 2 unchecked: 140:119 VAELoader (VAELoader does not take "minimax_h3_video_vae_int8_convrot.sa... for "vae_name"); 140:120 VAELoader (VAELoader does not take "minimax_h3_audio_vae_fp32.safetensors" for "vae_name")
-video_wan2.1_alpha_t2v_14B: 16 nodes, 2 unchecked: 39 VAELoader (VAELoader does not take "wan_alpha_2.1_vae_rgb_channel.safete... for "vae_name"); 51 VAELoader (VAELoader does not take "wan_alpha_2.1_vae_alpha_channel.safe... for "vae_name")
-video_wan2.1_fun_camera_v1.1_1.3B: 15 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2.1_fun_camera_v1.1_14B: 15 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan21_scail2_character_replacement: 94 nodes, 4 unchecked: 213:7 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 213:184 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b"); 262:217 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 262:241 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b")
-video_wan21_scail2_character_replacement_int8: 94 nodes, 4 unchecked: 213:7 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 213:184 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b"); 262:217 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 262:241 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b")
-video_wan2_1_infinitetalk: 47 nodes, 4 unchecked: 174 Painter (Painter does not take "#000000" for "bg_color"); 175 Painter (Painter does not take "#000000" for "bg_color"); 188:29 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 324:309 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name")
-video_wan2_2_14B_flf2v: 16 nodes, 1 unchecked: 79 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_14B_fun_camera: 16 nodes, 1 unchecked: 91 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_14B_fun_control: 17 nodes, 1 unchecked: 92 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_14B_fun_inpaint: 18 nodes, 1 unchecked: 92 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_14B_i2v: 32 nodes, 1 unchecked: 129:90 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_14B_s2v: 29 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_14B_t2v: 31 nodes, 1 unchecked: 128:73 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan2_2_5B_fun_control: 14 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan2.2_vae.safetensors" for "vae_name")
-video_wan2_2_5B_fun_inpaint: 13 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan2.2_vae.safetensors" for "vae_name")
-video_wan2_2_5B_ti2v: 11 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan2.2_vae.safetensors" for "vae_name")
-video_wan_animate2: 64 nodes, 1 unchecked: 672:584 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name")
-video_wan_animate2_distilled: 52 nodes, 1 unchecked: 261:7 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name")
-video_wan_ati: 15 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan_dancer: 72 nodes, 4 unchecked: 696:478 VAELoader (VAELoader does not take "Wan2_1_VAE_bf16.safetensors" for "vae_name"); 696:694 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4" and "option5", which CustomCombo does not declare); 696:695 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5" and "option6", which CustomCombo does not declare); 696:700 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5", "option6" and "option7", which CustomCombo does not declare)
-video_wan_vace_14B_ref2v: 14 nodes, 1 unchecked: 114 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan_vace_14B_t2v: 13 nodes, 1 unchecked: 105 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan_vace_14B_v2v: 16 nodes, 1 unchecked: 105 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan_vace_flf2v: 39 nodes, 1 unchecked: 220:39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wan_vace_inpainting: 39 nodes, 2 unchecked: 306:278 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name"); 306:308 ImageFromBatch (the workflow leaves out "image", which ImageFromBatch needs)
-video_wan_vace_outpainting: 24 nodes, 1 unchecked: 152 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-video_wanmove_480p: 31 nodes, 1 unchecked: 257:10 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-wan2.1_flf2v_720_f16: 16 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-wan2.1_fun_control: 21 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
-wan2.1_fun_inp: 18 nodes, 1 unchecked: 39 VAELoader (VAELoader does not take "wan_2.1_vae.safetensors" for "vae_name")
+video_minimax_h3_fun_controlnet_union: 37 nodes
+video_minimax_h3_i2v: 26 nodes, 1 unchecked: 119 ImageScaleToTotalPixels (the workflow leaves out "image", which ImageScaleToTotalPixels needs)
+video_minimax_h3_i2v_continuation: 24 nodes
+video_minimax_h3_multiframe_reference: 37 nodes
+video_minimax_h3_r2v: 26 nodes
+video_minimax_h3_t2v: 23 nodes
+video_pika_h3_flex_fl2va: 24 nodes
+video_pika_h3_flex_ref2va: 21 nodes
+video_pika_h3_flex_t2v: 22 nodes
+video_wan2.1_alpha_t2v_14B: 16 nodes
+video_wan2.1_fun_camera_v1.1_1.3B: 15 nodes
+video_wan2.1_fun_camera_v1.1_14B: 15 nodes
+video_wan21_scail2_character_replacement: 94 nodes, 2 unchecked: 213:184 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b"); 262:241 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b")
+video_wan21_scail2_character_replacement_int8: 94 nodes, 2 unchecked: 213:184 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b"); 262:241 ComfyMathExpression (ComfyMathExpression does not take 81 for "values.b")
+video_wan2_1_infinitetalk: 47 nodes, 2 unchecked: 174 Painter (Painter does not take "#000000" for "bg_color"); 175 Painter (Painter does not take "#000000" for "bg_color")
+video_wan2_2_14B_flf2v: 16 nodes
+video_wan2_2_14B_fun_camera: 16 nodes
+video_wan2_2_14B_fun_control: 17 nodes
+video_wan2_2_14B_fun_inpaint: 18 nodes
+video_wan2_2_14B_i2v: 32 nodes
+video_wan2_2_14B_s2v: 29 nodes
+video_wan2_2_14B_t2v: 31 nodes
+video_wan2_2_5B_fun_control: 14 nodes
+video_wan2_2_5B_fun_inpaint: 13 nodes
+video_wan2_2_5B_ti2v: 11 nodes
+video_wan_animate2: 64 nodes
+video_wan_animate2_distilled: 52 nodes
+video_wan_ati: 15 nodes
+video_wan_dancer: 72 nodes, 3 unchecked: 696:694 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4" and "option5", which CustomCombo does not declare); 696:695 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5" and "option6", which CustomCombo does not declare); 696:700 CustomCombo (the workflow gives "index", "option1", "option2", "option3", "option4", "option5", "option6" and "option7", which CustomCombo does not declare)
+video_wan_vace_14B_ref2v: 14 nodes
+video_wan_vace_14B_t2v: 13 nodes
+video_wan_vace_14B_v2v: 16 nodes
+video_wan_vace_flf2v: 39 nodes
+video_wan_vace_inpainting: 39 nodes, 1 unchecked: 306:308 ImageFromBatch (the workflow leaves out "image", which ImageFromBatch needs)
+video_wan_vace_outpainting: 24 nodes
+video_wanmove_480p: 31 nodes
+wan2.1_flf2v_720_f16: 16 nodes
+wan2.1_fun_control: 21 nodes
+wan2.1_fun_inp: 18 nodes

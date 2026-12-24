@@ -274,6 +274,25 @@ describe("GraphCodegen names", () => {
 })
 
 describe("GraphCodegen values", () => {
+  it.effect("checks a VAE's name as a file's when the server it was read from has none", () =>
+    Effect.gen(function* () {
+      const specs = {
+        VAELoader: NodeSpec.fromDefinition("VAELoader", {
+          name: "VAELoader",
+          input: { required: { vae_name: [["pixel_space"]] } },
+          output: ["VAE"]
+        })
+      }
+      const workflow: Record<string, ApiWorkflow.ApiNode> = {
+        "1": { class_type: "VAELoader", inputs: { vae_name: "made-up.safetensors" }, _meta: { title: "VAELoader" } }
+      }
+      const built = yield* rebuild(workflow, specs)
+      assert.include(built.source, 'Nodes.VAELoader({ vae_name: "made-up.safetensors" })')
+      assert.deepStrictEqual(built.unchecked, [])
+      assert.deepStrictEqual(canonical(built.workflow), canonical(workflow))
+    })
+  )
+
   it.effect("writes a list as the list, and other JSON as it is", () =>
     Effect.gen(function* () {
       const workflow: Record<string, ApiWorkflow.ApiNode> = {

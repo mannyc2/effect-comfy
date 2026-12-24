@@ -199,12 +199,13 @@ const looksLikeFile = (choice: string | number): boolean =>
 
 /**
  * Whether a choice list lists server files, and is written as any string
- * (`Graph.file`): it has an upload option, it is empty, or its choices look
- * like file names. A list of folders cannot be told from a fixed list, and
- * is written by its choices.
+ * (`Graph.file`): it has an upload option, its class is known to list files
+ * (`files`), it is empty, or its choices look like file names. A list of
+ * folders cannot be told from a fixed list, and is written by its choices.
  */
 export const isFileList = (combo: ComboSpec): boolean =>
   combo.upload !== undefined ||
+  combo.files === true ||
   !Array.isReadonlyArrayNonEmpty(combo.options) ||
   Array.some(combo.options, (choice) => looksLikeFile(choice))
 

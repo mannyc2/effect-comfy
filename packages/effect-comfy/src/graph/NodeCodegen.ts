@@ -12,16 +12,16 @@
  * files (model and image lists) are never written, so adding a model changes
  * nothing.
  *
- * Choice lists that list server files are typed as any string (`Graph.file`):
- * a list with an upload option, an empty list, or one whose choices look like
- * file names, with an extension (`SD1.5/model.safetensors`). A list of folders
- * cannot be told from a fixed list, and is typed by its choices. A class's
- * description and an input's tooltip become doc comments, so an editor shows
- * them on hover; they come from the server the module is generated from. A
- * character of the server's that takes no room on screen (a zero-width or
- * direction-changing character, a filler) is never written raw: a string
- * holds its escape, a doc comment the escape's text, and a name that holds
- * one is quoted or made an identifier without it.
+ * Choice lists that list server files are typed as any string (`Graph.file`): a
+ * list with an upload option, an empty list, one whose choices look like file
+ * names, with an extension (`SD1.5/model.safetensors`), or `VAELoader`'s, which
+ * is never empty. A list of folders cannot be told from a fixed list, and is
+ * typed by its choices. A class's description and an input's tooltip become doc
+ * comments, so an editor shows them on hover; they come from the server the
+ * module is generated from. A character of the server's that takes no room on
+ * screen (a zero-width or direction-changing character, a filler) is never
+ * written raw: a string holds its escape, a doc comment the escape's text, and
+ * a name that holds one is quoted or made an identifier without it.
  *
  * A project that uses a few dozen classes writes only those: `selectClasses`
  * picks them from a node list, and `fetchClasses` asks a server for each,

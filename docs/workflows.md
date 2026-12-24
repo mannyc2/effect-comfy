@@ -199,6 +199,7 @@ export type InputSpec =
       readonly upload?: "image" | "video" | "audio" | "model" // "model": a 3D model, `file_upload`
       readonly control: boolean
       readonly multiselect?: boolean // a MultiCombo, which takes a list of its options
+      readonly files?: boolean // the server's files, though they may not look like any (`VAELoader`)
     }
   | { readonly _tag: "DynamicCombo"; readonly options: ReadonlyArray<DynamicOption> } // takes one key
   | {
@@ -639,9 +640,11 @@ const { workflow, ids } = Graph.compile({
   server's model list into types makes them stale the day a model is added. saintno's comfyui-sdk
   does the former and that is its main weakness. A file name is one with an extension
   (`SD1.5/model.safetensors`); a slash alone is not, since fixed lists hold choices such as
-  `hed/pidi/scribble/ted`. A list of folders (the input subfolders `LoadImageDataSetFromFolder`
-  offers) cannot be told from a fixed list, so it is typed by the folders the server had. A value
-  input also takes an output of its type, for a value another node computes.
+  `hed/pidi/scribble/ted`. `VAELoader`'s `vae_name` is a file list by name: ComfyUI adds
+  `pixel_space` to the VAEs it finds, so on a server without any the list is neither empty nor of
+  file names. A list of folders (the input subfolders `LoadImageDataSetFromFolder` offers) cannot
+  be told from a fixed list, so it is typed by the folders the server had. A value input also takes
+  an output of its type, for a value another node computes.
 - **Defaults.** An input with a default can be left out or given as `undefined`; `Graph`
   sends the default, as the editor would. A default that may be `undefined`
   (`Graph.int({ default: seed })` with a `seed` read from somewhere) is none, in the types too, so
