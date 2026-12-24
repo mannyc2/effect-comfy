@@ -9,7 +9,7 @@ import type { BackendHandle, ComfyBackends } from "../ComfyBackends.ts"
 import { UploadNotCopied } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
-import { withGuardedBackend } from "./scatter.ts"
+import { withGuardedRead } from "./scatter.ts"
 import { internalsOf } from "./backendInternals.ts"
 
 /** How many files one write copies at a time. */
@@ -60,7 +60,7 @@ export const makeCopier = (
         const read = yield* Effect.firstSuccessOf(
           Array.map(sources, (from) =>
             Effect.mapBoth(
-              withGuardedBackend(backends, breaker, from, (handle) => handle.procedures.GetImage(file)),
+              withGuardedRead(backends, breaker, from, (handle) => handle.procedures.GetImage(file)),
               {
                 onSuccess: (bytes) => ({ from, bytes }),
                 onFailure: (cause) => new UploadNotCopied({ file, from, to, step: "download", cause })

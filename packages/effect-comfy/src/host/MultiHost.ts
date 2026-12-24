@@ -40,7 +40,7 @@ import { makeHandlers } from "../pool/internal/dispatch.ts"
 import { isReadyBackend } from "../pool/internal/eligibility.ts"
 import { canFailoverRead, runEffectWithFailover } from "../pool/internal/failover.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "../pool/internal/runtime.ts"
-import { locateImage, withBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
+import { locateImage, withCallBackend, withGuardedBackend } from "../pool/internal/scatter.ts"
 import { runHook } from "../pool/PoolHooks.ts"
 import * as PoolRouting from "../pool/PoolRouting.ts"
 import { BackendId } from "../pool/PoolSchema.ts"
@@ -300,7 +300,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                       circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
                       shouldFailover: (error) => canFailoverRead(error),
                       hooks,
-                      run: (id) => withBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
+                      run: (id) => withCallBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))
                     })
                   })
                 : locateImage(backends, directory, ref.success, breaker)

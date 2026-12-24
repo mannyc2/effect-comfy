@@ -57,11 +57,42 @@ export const withBackend = <A, E, R>(
 ) => Effect.scoped(Effect.flatMap(backends.get(id), (handle) => f(handle)))
 
 /**
- * Runs `f` with a scoped lease on `id`, guarded by `breaker` (when present)
- * and mapping any `CircuitBreakerError` into `NoAvailableBackend`.
- *
- * Notice `backends.get(id)` runs *inside* `executeWithCircuitMapped` so an
- * already-open circuit fails fast without building a fresh `LayerMap` entry.
+ * Says on the span of the current call which backends do its work: the last
+ * ones named stay, so a call that fails over ends up with the backend it ended
+ * on. Only for the call itself. What the pool reads for its own sake (which
+ * backend has a prompt, an upload to copy) names none.
+ */
+export const nameBackends = (ids: ReadonlyArray<BackendId>): Effect.Effect<void> =>
+  Array.match(ids, {
+    onEmpty: () => Effect.void,
+    onNonEmpty: (named) =>
+      Effect.annotateCurrentSpan(named.length === 1 ? { "comfy.backend": named[0] } : { "comfy.backends": named })
+  })
+
+/** A scoped lease on `id` to do the work of a call, whose span then names it. */
+export const leaseForCall = (backends: BackendsService, id: BackendId) =>
+  Effect.tap(backends.get(id), () => nameBackends([id]))
+
+/** Runs a call, or one attempt at it, with a scoped lease on `id` (`leaseForCall`). */
+export const withCallBackend = <A, E, R>(
+  backends: BackendsService,
+  id: BackendId,
+  f: (handle: BackendHandle) => Effect.Effect<A, E, R>
+) => Effect.scoped(Effect.flatMap(leaseForCall(backends, id), (handle) => f(handle)))
+
+// `backends.get(id)` runs *inside* `executeWithCircuitMapped`, so an
+// already-open circuit fails fast without building a fresh `LayerMap` entry.
+const guarded = <A, E, R>(
+  backends: BackendsService,
+  breaker: MaybeBreaker,
+  id: BackendId,
+  leased: Effect.Effect<A, E, R>
+) => Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) => executeWithCircuitMapped(breaker, key, leased))
+
+/**
+ * Runs a call with a scoped lease on `id` (`leaseForCall`), guarded by
+ * `breaker` (when present) and mapping any `CircuitBreakerError` into
+ * `NoAvailableBackend`.
  */
 export const withGuardedBackend = <A, E, R>(
   backends: BackendsService,
@@ -69,9 +100,16 @@ export const withGuardedBackend = <A, E, R>(
   id: BackendId,
   f: (handle: BackendHandle) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, R> =>
-  Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-    executeWithCircuitMapped(breaker, key, withBackend(backends, id, f))
-  )
+  guarded(backends, breaker, id, withCallBackend(backends, id, f))
+
+/** `withGuardedBackend` for a read the pool makes for a call, which its span names no backend for. */
+export const withGuardedRead = <A, E, R>(
+  backends: BackendsService,
+  breaker: MaybeBreaker,
+  id: BackendId,
+  f: (handle: BackendHandle) => Effect.Effect<A, E, R>
+): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, R> =>
+  guarded(backends, breaker, id, withBackend(backends, id, f))
 
 /**
  * Runs a single backend read through `breaker` using `internalsOf(backends).circuitKeyFor(id)`,
@@ -278,10 +316,10 @@ export const locateHistory = (
   promptId: PromptId,
   breaker: MaybeBreaker
 ): Effect.Effect<ReadonlyArray<HistoryEntry>, ComfyRequestError | NoAvailableBackend> =>
-  Effect.map(locateHistoryWithBackend(backends, directory, promptId, breaker), (found) =>
+  Effect.flatMap(locateHistoryWithBackend(backends, directory, promptId, breaker), (found) =>
     Option.match(found, {
-      onNone: () => Array.empty<HistoryEntry>(),
-      onSome: ({ entries }) => entries
+      onNone: () => Effect.succeed(Array.empty<HistoryEntry>()),
+      onSome: ({ backendId, entries }) => Effect.as(nameBackends([backendId]), entries)
     })
   )
 
@@ -409,7 +447,9 @@ export const locateImageStream = (
         Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
           executeWithCircuit(breaker, key, openAndClaim(id))
         ).pipe(Effect.catchTag("UnknownBackend", () => Effect.succeedNone))
-      return (yield* findHolder(backends, directory, ref, (id) => probe(id))).value
+      const { backendId, value } = yield* findHolder(backends, directory, ref, (id) => probe(id))
+      yield* nameBackends([backendId])
+      return value
     })
   )
 
@@ -475,7 +515,7 @@ export const findModelMetadata = (
   model: { readonly folder: string; readonly filename: string },
   breaker: MaybeBreaker
 ): Effect.Effect<ModelMetadata, ModelMetadataNotFound | ComfyRequestError | NoAvailableBackend> =>
-  Effect.map(
+  Effect.flatMap(
     findFirst(
       backends,
       breaker,
@@ -486,7 +526,7 @@ export const findModelMetadata = (
         ),
       Order.mapInput(Number.Order, (error: ModelMetadataNotFound) => foundRank[error.missing])
     ),
-    ({ value }) => value
+    ({ backendId, value }) => Effect.as(nameBackends([backendId]), value)
   )
 
 type AssetMiss = AssetNotFound | AssetRefused | AssetsDisabled | ComfyRequestError
@@ -572,9 +612,9 @@ export const hasAssetHash = (
   hash: AssetHash,
   breaker: MaybeBreaker
 ): Effect.Effect<boolean, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> =>
-  Effect.map(
+  Effect.flatMap(
     askForHash(backends, hash, breaker, (holds) => holds),
-    (holders) => Array.isReadonlyArrayNonEmpty(holders)
+    (holders) => Effect.as(nameBackends(holders), Array.isReadonlyArrayNonEmpty(holders))
   )
 
 /** Every backend that holds the bytes of `hash`; `AssetBlobNotFound` when none does. */
@@ -599,15 +639,18 @@ export const locateImage = (
   ref: ImageRequest,
   breaker: MaybeBreaker
 ): Effect.Effect<Uint8Array, ComfyRequestError | NoAvailableBackend> =>
-  Effect.map(findImage(backends, directory, ref, breaker), ({ bytes }) => bytes)
+  Effect.flatMap(findImage(backends, directory, ref, breaker), ({ backendId, bytes }) =>
+    Effect.as(nameBackends([backendId]), bytes)
+  )
 
 /**
  * Fans out a read across all registered backends with bounded concurrency.
  * Succeeds if at least one backend answers; fails with the first
  * `ComfyRequestError`, `NoAvailableBackend` or other error of the read when
- * every backend fails or has an open circuit.
+ * every backend fails or has an open circuit. Names no backend on the call's
+ * span: for a call that looks for the one that has something.
  */
-export const fanOutRead = Effect.fnUntraced(function* <A, E>(
+export const askAll = Effect.fnUntraced(function* <A, E>(
   backends: BackendsService,
   run: (handle: BackendHandle) => Effect.Effect<A, E>,
   breaker: MaybeBreaker
@@ -634,6 +677,13 @@ export const fanOutRead = Effect.fnUntraced(function* <A, E>(
   }
   return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
 })
+
+/** `askAll` for a call that merges the answers, whose span names the backends that gave one. */
+export const fanOutRead = <A, E>(
+  backends: BackendsService,
+  run: (handle: BackendHandle) => Effect.Effect<A, E>,
+  breaker: MaybeBreaker
+) => Effect.tap(askAll(backends, run, breaker), (answers) => nameBackends(Array.map(answers, ({ id }) => id)))
 
 /**
  * Partitions `promptIds` by their recorded owner in `PromptDirectory`, sending
@@ -679,6 +729,7 @@ export const scatterByPromptIds = Effect.fnUntraced(function* (
   }
 
   const targets = Array.fromIterable(HashMap.entries(plan))
+  yield* nameBackends(Array.sort(HashMap.keys(plan), Order.String))
   const results = yield* Effect.forEach(
     targets,
     ([id, ids]) =>

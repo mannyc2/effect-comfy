@@ -33,6 +33,7 @@ import {
   type TagCount,
   TemplateSource
 } from "../../ComfySchema.ts"
+import { withCallDetails } from "../../internal/callDetails.ts"
 import { isNotFound } from "../../internal/http.ts"
 import * as Wire from "../../internal/wire.ts"
 import type { ApiWorkflow } from "../../workflow/ApiWorkflow.ts"
@@ -43,6 +44,7 @@ import {
   BackendRequired,
   NoAvailableBackend,
   NoBackendReason,
+  type PoolError,
   type UnknownBackend,
   type UploadNotCopied
 } from "../PoolError.ts"
@@ -72,20 +74,25 @@ import {
 import { mergeEventStreams, mergeQueueStatusStreams } from "./dispatchStreams.ts"
 import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWithFailover } from "./failover.ts"
 import {
+  askAll,
   fanOutRead,
   findAsset,
   findHashHolders,
-  hasAssetHash,
-  locateHistory,
   findImage,
   findModelMetadata,
+  hasAssetHash,
+  leaseForCall,
+  locateHistory,
   locateImage,
   locateImageStream,
   locatePrompt,
+  nameBackends,
   SCATTER_CONCURRENCY,
   scatterByPromptIds,
   withBackend,
-  withGuardedBackend
+  withCallBackend,
+  withGuardedBackend,
+  withGuardedRead
 } from "./scatter.ts"
 import { isReadyBackend } from "./eligibility.ts"
 import { copyKey, makeCopier } from "./replicate.ts"
@@ -301,7 +308,7 @@ export const makeHandlers = (
       circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
       shouldFailover: (error) => canFailoverRead(error),
       hooks,
-      run: (id) => withBackend(backends, id, (handle) => run(handle))
+      run: (id) => withCallBackend(backends, id, (handle) => run(handle))
     })
   })
 
@@ -357,7 +364,7 @@ export const makeHandlers = (
             Effect.scoped(
               Effect.gen(function* () {
                 yield* acquirePlanSlot(primaryScope, backendId, stepIndex)
-                const handle = yield* backends.get(backendId)
+                const handle = yield* leaseForCall(backends, backendId)
                 return yield* run(handle, backendId)
               })
             ),
@@ -703,7 +710,7 @@ export const makeHandlers = (
             Stream.unwrap(
               Effect.gen(function* () {
                 yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, promptId)
-                const handle = yield* backends.get(backendId)
+                const handle = yield* leaseForCall(backends, backendId)
                 yield* copyUploads(plan.copies, handle)
                 return start(handle).pipe(
                   Stream.tap(
@@ -738,15 +745,14 @@ export const makeHandlers = (
         return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
       }
       if (ids.length === 1) {
-        const handle = yield* backends
-          .get(ids[0])
-          .pipe(
-            Effect.catchTag("UnknownBackend", () =>
-              Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) }))
-            )
+        const handle = yield* leaseForCall(backends, ids[0]).pipe(
+          Effect.catchTag("UnknownBackend", () =>
+            Effect.fail(new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) }))
           )
+        )
         return handle.procedures.QueueStatus(undefined)
       }
+      yield* nameBackends(ids)
       return mergeQueueStatusStreams(backends, ids, (map) => mergeQueueMap(map), Wire.sameQueue)
     })
   )
@@ -830,7 +836,7 @@ export const makeHandlers = (
     return value
   })
 
-  return {
+  return withCallDetails<PoolError, RoutingContext>({
     // --- System & discovery ---
 
     GetSystemStats: () => runSingle("GetSystemStats", (handle) => handle.procedures.GetSystemStats(undefined), true),
@@ -864,7 +870,7 @@ export const makeHandlers = (
         hooks,
         run: (id) =>
           Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
-            withBackend(backends, id, (handle) =>
+            withCallBackend(backends, id, (handle) =>
               Effect.map(handle.procedures.GetObjectInfo({ nodeClass }), (info) => ({ id, key, info }))
             )
           )
@@ -883,19 +889,22 @@ export const makeHandlers = (
       const results = yield* Effect.forEach(
         others,
         (other) =>
-          withGuardedBackend(backends, breaker, other, (handle) => handle.procedures.GetObjectInfo({ nodeClass })).pipe(
+          withGuardedRead(backends, breaker, other, (handle) => handle.procedures.GetObjectInfo({ nodeClass })).pipe(
             Effect.catchTags({
               UnknownBackend: () => Effect.succeed<ObjectInfo>({}),
               NoAvailableBackend: () => Effect.succeed<ObjectInfo>({}),
               ComfyRequestError: () => Effect.succeed<ObjectInfo>({})
-            })
+            }),
+            Effect.map((info) => ({ id: other, info }))
           ),
         { concurrency: SCATTER_CONCURRENCY }
       )
-      return Option.getOrElse(
-        Array.findFirst(results, (info) => !Record.isEmptyReadonlyRecord(info)),
-        () => primary.info
-      )
+      const having = Array.findFirst(results, ({ info }) => !Record.isEmptyReadonlyRecord(info))
+      if (Option.isNone(having)) {
+        return primary.info
+      }
+      yield* nameBackends([having.value.id])
+      return having.value.info
     }),
 
     SearchNodes: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.SearchNodes>) {
@@ -993,7 +1002,7 @@ export const makeHandlers = (
               Effect.scoped(
                 Effect.gen(function* () {
                   yield* acquirePlanSlot(plan.primaryScope, backendId, stepIndex, queueing.promptId)
-                  const handle = yield* backends.get(backendId)
+                  const handle = yield* leaseForCall(backends, backendId)
                   yield* copyUploads(plan.copies, handle)
                   const result = yield* handle.procedures.QueuePrompt(queueing)
                   if (!(stepIndex === 0 && plan.preserveExistingOwner)) {
@@ -1081,7 +1090,7 @@ export const makeHandlers = (
           return guardStreamOpenMapped(
             breaker,
             key,
-            Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.WatchPrompt(payload)))
+            Stream.unwrap(Effect.map(leaseForCall(backends, id), (handle) => handle.procedures.WatchPrompt(payload)))
           ).pipe(Stream.tap((event) => recordRunEvent(id, event)))
         })
       ),
@@ -1091,7 +1100,7 @@ export const makeHandlers = (
         Effect.gen(function* () {
           const ctx = yield* RoutingContext
           if (Option.isSome(ctx.backendId)) {
-            const handle = yield* backends.get(ctx.backendId.value)
+            const handle = yield* leaseForCall(backends, ctx.backendId.value)
             return handle.procedures.QueueStatus(undefined)
           }
           return mergedQueueStatus
@@ -1103,13 +1112,14 @@ export const makeHandlers = (
         Effect.gen(function* () {
           const direct = yield* pinnedOrSole(yield* RoutingContext)
           if (Option.isSome(direct)) {
-            const handle = yield* backends.get(direct.value)
+            const handle = yield* leaseForCall(backends, direct.value)
             return handle.procedures.Events(payload)
           }
           const ids = yield* backends.ids
           if (!Array.isReadonlyArrayNonEmpty(ids)) {
             return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
           }
+          yield* nameBackends(ids)
           return mergeEventStreams(backends, ids, payload, (_id, event) => event)
         })
       ),
@@ -1121,7 +1131,7 @@ export const makeHandlers = (
       Stream.unwrap(
         Effect.gen(function* () {
           const id = yield* singleOrRequire("SubscribeLogs", yield* RoutingContext)
-          const handle = yield* backends.get(id)
+          const handle = yield* leaseForCall(backends, id)
           return handle.procedures.SubscribeLogs(payload)
         })
       ),
@@ -1218,7 +1228,7 @@ export const makeHandlers = (
           return yield* new PromptNotFound({ promptId })
         }
       }
-      const all = yield* fanOutRead(
+      const all = yield* askAll(
         backends,
         (handle) =>
           handle.procedures.GetJob({ promptId }).pipe(
@@ -1229,6 +1239,7 @@ export const makeHandlers = (
       )
       const hit = Array.findFirst(all, (item) => Option.map(item.value, (detail) => ({ id: item.id, detail })))
       if (Option.isSome(hit)) {
+        yield* nameBackends([hit.value.id])
         yield* indexJob(hit.value.id, hit.value.detail)
         return hit.value.detail
       }
@@ -1264,7 +1275,7 @@ export const makeHandlers = (
             return guardStreamOpenMapped(
               breaker,
               yield* internalsOf(backends).circuitKeyFor(id),
-              Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref)))
+              Stream.unwrap(Effect.map(leaseForCall(backends, id), (handle) => handle.procedures.GetImageStream(ref)))
             )
           }
           if (options.storage === "shared") {
@@ -1284,7 +1295,9 @@ export const makeHandlers = (
               shouldFailover: (error) => canFailoverRead(error),
               hooks,
               run: (id) =>
-                Stream.unwrap(Effect.map(backends.get(id), (handle) => handle.procedures.GetImageStream(ref))),
+                Stream.unwrap(
+                  Effect.map(leaseForCall(backends, id), (handle) => handle.procedures.GetImageStream(ref))
+                ),
               onAttemptFailure: () => Effect.void
             })
           }
@@ -1424,9 +1437,14 @@ export const makeHandlers = (
 
     GetAsset: Effect.fnUntraced(function* ({ id }: Rpc.Payload<typeof ComfyRpcs.GetAsset>) {
       const direct = yield* pinnedOrSole(yield* RoutingContext)
-      return Option.isSome(direct)
-        ? yield* withGuardedBackend(backends, breaker, direct.value, (handle) => handle.procedures.GetAsset({ id }))
-        : (yield* findAsset(backends, id, breaker)).value
+      if (Option.isSome(direct)) {
+        return yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+          handle.procedures.GetAsset({ id })
+        )
+      }
+      const { backendId, value } = yield* findAsset(backends, id, breaker)
+      yield* nameBackends([backendId])
+      return value
     }),
 
     GetAssetContent: ({ id }: Rpc.Payload<typeof ComfyRpcs.GetAssetContent>) =>
@@ -1440,7 +1458,9 @@ export const makeHandlers = (
           return guardStreamOpenMapped(
             breaker,
             yield* internalsOf(backends).circuitKeyFor(holder),
-            Stream.unwrap(Effect.map(backends.get(holder), (handle) => handle.procedures.GetAssetContentStream({ id })))
+            Stream.unwrap(
+              Effect.map(leaseForCall(backends, holder), (handle) => handle.procedures.GetAssetContentStream({ id }))
+            )
           )
         })
       ),
@@ -1538,5 +1558,5 @@ export const makeHandlers = (
 
     RemoveAssetTags: (payload: Rpc.Payload<typeof ComfyRpcs.RemoveAssetTags>) =>
       onAssetHolder(payload.id, (handle) => handle.procedures.RemoveAssetTags(payload))
-  }
+  })
 }
