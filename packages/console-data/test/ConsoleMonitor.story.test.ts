@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Head, Query } from "effect/ui"
 import { Story } from "effect/ui/testing"
-import { ComfyError } from "effect-comfy"
+import { ComfyError, QueueState } from "effect-comfy"
 import {
   CancelQueued,
   ClearQueue,
@@ -45,13 +45,39 @@ describe("ConsoleMonitorLogic", () => {
       s.send(ConsoleMonitorMessage.SelectedTab({ tab: "queue" }))
         .send(ConsoleMonitorMessage.RequestedInterrupt())
         .expectExact(InterruptPrompt)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { target: { any: true } })
+      assert.deepStrictEqual(s.pending[0]?.command.args, { target: { promptId: p1 } })
       assert.strictEqual(s.model.busyAction, "interrupt")
 
       s.resolve(InterruptPrompt, undefined)
       assert.isNull(s.model.busyAction)
       assert.strictEqual(s.model.notice, "Interrupted running prompt")
       assert.isNull(s.model.error)
+    })
+  )
+
+  it.effect("interrupts whatever runs when the queue shows no prompt, or several, as running", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ConsoleMonitorLogic, {})
+      const interrupted = () => {
+        s.send(ConsoleMonitorMessage.RequestedInterrupt()).expectExact(InterruptPrompt)
+        const args = s.pending[0]?.command.args
+        s.resolve(InterruptPrompt, undefined)
+        return args
+      }
+      s.loaded("stats", sampleStats).loaded("queue", QueueState.fromQueue({ running: [], pending: [] }))
+      assert.deepStrictEqual(interrupted(), { target: { any: true } })
+      const running = [
+        { promptId: p1, number: 1 },
+        { promptId: p2, number: 2 }
+      ]
+      s.loaded("queue", QueueState.fromQueue({ running, pending: [] }))
+      assert.deepStrictEqual(interrupted(), { target: { any: true } })
+
+      // Once the queue cannot be read, the prompt it last showed may be over.
+      s.loaded("queue", sampleQueue)
+      assert.deepStrictEqual(interrupted(), { target: { promptId: p1 } })
+      s.loadFailed("queue", new ComfyError.ComfyRequestError({ reason: new ComfyError.ComfyUnreachable() }))
+      assert.deepStrictEqual(interrupted(), { target: { any: true } })
     })
   )
 
