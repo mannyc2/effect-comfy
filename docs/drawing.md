@@ -60,7 +60,7 @@ in `src/draw/internal/layout/`:
    the one that `cost.ts` finds the easiest to read in the picture that was asked for. Then it climbs
    from there: it tries each group in other shapes, and each node a column further or nearer and a little
    up or down, and keeps what makes the cost at least 0.01 lower. It stops when nothing does, or after
-   some hundreds of drawings, so a workflow of 40 nodes takes about half a second. No such step leads
+   some hundreds of drawings, so a workflow of 40 nodes takes about two thirds of a second. No such step leads
    from one row to two, so it climbs from the best of each number of rows that is close to the best of all.
 
 The frame helps too: where labels would be smaller than 9 pixels, `Frame` gives up to half of the room
@@ -79,9 +79,9 @@ variant of one was in both. The nodes were those of Nodes 2.0, without notes:
 
 | Picture        | Cost as saved | Cost with `tidy` | Labels under 9 px, as saved | With `tidy` |
 | -------------- | ------------- | ---------------- | --------------------------- | ----------- |
-| `og`, 1200x630 | 1.59          | 0.43             | 82%                         | 47%         |
-| `square`       | 1.58          | 0.37             | 83%                         | 36%         |
-| `vertical`     | 1.62          | 0.35             | 85%                         | 27%         |
+| `og`, 1200x630 | 1.59          | 0.42             | 82%                         | 47%         |
+| `square`       | 1.58          | 0.35             | 83%                         | 36%         |
+| `vertical`     | 1.62          | 0.32             | 85%                         | 26%         |
 
 The workflows are other people's, so they are not in this repo. A workflow of more than about 30 nodes
 stays too small to read at these sizes in any of the layouts.

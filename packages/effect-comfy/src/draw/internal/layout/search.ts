@@ -97,7 +97,7 @@ const plenty = 400
 const effort = 80_000
 
 // How much more than the best a start can cost for the climb to go from there too.
-const near = 0.15
+const near = 0.3
 
 // Where to try a part: in the column before or after its own, and a little or a
 // lot above or below where its wires run level.
