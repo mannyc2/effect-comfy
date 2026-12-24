@@ -28,6 +28,7 @@
     "check:dist": "node scripts/check-dist.ts",
     "comfy": "bun --conditions=@effect-comfy/source apps/cli/src/main.ts",
     "example": "bun --conditions=@effect-comfy/source",
+    "fake-comfy": "bun --conditions=@effect-comfy/source scripts/fake-comfy.ts",
     "release:plan": "alchemy plan alchemy.run.ts",
     "release": "alchemy deploy alchemy.run.ts --yes",
     "repo:plan": "alchemy plan alchemy.repo.ts --stage github",
