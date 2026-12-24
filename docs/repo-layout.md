@@ -219,7 +219,8 @@ anything. The library now has eight entry points, chosen by what each one needs:
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
-  `Template` shares with `Graph.validate` and `ComfyPreflight`; `internal/numbers.ts`, the
+  `Template` shares with `Graph.validate` and `ComfyPreflight`, and `apiGraph.ts` with
+  `GraphCodegen` as well; `internal/numbers.ts`, the
   numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
   `ComfyPreflight` share), `pool` the client and

@@ -892,22 +892,13 @@ const linkProblemsOf = (
   const runs = (node: string) => HashSet.has(running, node)
   const malformed = Array.filter(links.malformed, ({ node }) => runs(node))
   const missingSources = Array.filter(links.missing, ({ node }) => runs(node))
-  const missingOutputs = Array.filterMap(
-    Array.filter(links.links, ({ node }) => runs(node)),
-    (link) =>
-      Option.match(classOf(link.source), {
-        onNone: () => Result.failVoid,
-        onSome: ({ apiNode, spec }) =>
-          link.slot < spec.outputs.length
-            ? Result.failVoid
-            : Result.succeed(
-                Problem.cases.MissingOutput.make({
-                  ...link,
-                  classType: apiNode.class_type,
-                  outputs: spec.outputs.length
-                })
-              )
-      })
+  const missingOutputs = Array.map(
+    ApiGraph.missingOutputs(
+      nodes,
+      specs,
+      Array.filter(links.links, ({ node }) => runs(node))
+    ),
+    (missing) => Problem.cases.MissingOutput.make(missing)
   )
   const loops = Array.filter(ApiGraph.loops(links.graph), (loop) => Array.some(loop, (node) => runs(node)))
   const missingInputs = Array.flatMap(Record.keys(nodes), (node) =>
