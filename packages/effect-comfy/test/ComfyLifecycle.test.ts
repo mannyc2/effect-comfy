@@ -196,7 +196,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       const drain = yield* Effect.forkChild(ComfyLifecycle.drainWhenIdle({ timeout: "1 minute" }))
       yield* (yield* FakeComfy.Fake).release
       yield* Fiber.join(drain)
-      assert.deepStrictEqual(yield* comfy("GetQueue", undefined), { running: [], pending: [] })
+      assert.deepStrictEqual(yield* comfy("GetQueue"), { running: [], pending: [] })
     })
   )
 
@@ -308,7 +308,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyLifecycle", (it) => {
       yield* Layer.buildWithScope(ComfyLifecycle.layer({ drain: false }), scope)
       yield* comfy("QueuePrompt", { workflow: workflow("Busy") })
       yield* Scope.close(scope, Exit.void)
-      const { running, pending } = yield* comfy("GetQueue", undefined)
+      const { running, pending } = yield* comfy("GetQueue")
       assert.strictEqual(running.length + pending.length, 1)
     })
   )

@@ -45,7 +45,7 @@ const roundTripBinary = Effect.gen(function* () {
   assert.isTrue(Bytes.Equivalence(downloaded, FakeComfy.imageBytes))
   const streamed = yield* Stream.runCollect(comfy("GetImageStream", uploaded))
   assert.isTrue(Bytes.Equivalence(Bytes.concat(streamed), FakeComfy.imageBytes))
-  const stats = yield* comfy("GetSystemStats", undefined)
+  const stats = yield* comfy("GetSystemStats")
   assert.strictEqual(stats.system.os, "posix")
 })
 
@@ -359,7 +359,7 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           headers: { cookie, origin: httpOrigin }
         }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
       )
-      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined)).pipe(
+      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
         Effect.provide(sameOrigin)
       )
       assert.strictEqual(stats.system.os, "posix")
@@ -371,9 +371,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           headers: { cookie, origin: "https://studio.example" }
         }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
       )
-      const statsAllowed = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-        comfy("GetSystemStats", undefined)
-      ).pipe(Effect.provide(allowedOrigin))
+      const statsAllowed = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+        Effect.provide(allowedOrigin)
+      )
       assert.strictEqual(statsAllowed.system.os, "posix")
 
       // A cookie that holds the token itself opens only /images and /previews, not /rpc.
@@ -383,9 +383,10 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           headers: { cookie: `${ComfyHost.defaultCookieName}=${Redacted.value(secret)}`, origin: httpOrigin }
         }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
       )
-      const tokenRefused = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-        comfy("GetSystemStats", undefined)
-      ).pipe(Effect.provide(tokenCookie), Effect.flip)
+      const tokenRefused = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+        Effect.provide(tokenCookie),
+        Effect.flip
+      )
       assert.instanceOf(tokenRefused, ComfyError.ComfyRequestError)
       assert.strictEqual(tokenRefused.status, 401)
 
@@ -411,9 +412,10 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           headers: { cookie, origin: noCookieOrigin }
         }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
       )
-      const rejected = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-        comfy("GetSystemStats", undefined)
-      ).pipe(Effect.provide(cookieClient), Effect.flip)
+      const rejected = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+        Effect.provide(cookieClient),
+        Effect.flip
+      )
       assert.instanceOf(rejected, ComfyError.ComfyRequestError)
       assert.strictEqual(rejected.status, 401)
       const bearerClient = yield* Layer.build(
@@ -421,9 +423,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
           Layer.provide(NodeSocket.layerWebSocketConstructor)
         )
       )
-      const bearerStats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-        comfy("GetSystemStats", undefined)
-      ).pipe(Effect.provide(bearerClient))
+      const bearerStats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+        Effect.provide(bearerClient)
+      )
       assert.strictEqual(bearerStats.system.os, "posix")
     }).pipe(Effect.scoped)
   )
@@ -616,9 +618,9 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
             headers: { cookie, origin: baseOrigin }
           })
         )
-        const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-          comfy("GetSystemStats", undefined)
-        ).pipe(Effect.provide(httpClient))
+        const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+          Effect.provide(httpClient)
+        )
         assert.strictEqual(stats.system.os, "posix")
 
         const outputs = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
@@ -673,8 +675,8 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const hostUrl = yield* FakeComfy.hostUrl
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url: hostUrl, token: FakeComfy.token }))
       const comfy = Context.get(remote, ComfyClient.ComfyClient)
-      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), FakeComfy.serverFeatures)
-      assert.strictEqual(Record.size(yield* comfy("GetNodeReplacements", undefined)), 4)
+      assert.deepStrictEqual(yield* comfy("GetFeatures"), FakeComfy.serverFeatures)
+      assert.strictEqual(Record.size(yield* comfy("GetNodeReplacements")), 4)
       yield* fake.log("held\n")
       const logs = yield* Stream.runCollect(Stream.take(comfy("SubscribeLogs", { backlog: true }), 1))
       assert.deepStrictEqual(
@@ -977,13 +979,14 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const unauthorized = yield* Layer.build(
         ComfyClient.layerRemoteHttp({ url: rpcUrl.href, token: Redacted.make("wrong") })
       )
-      const refused = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-        comfy("GetSystemStats", undefined)
-      ).pipe(Effect.provide(unauthorized), Effect.flip)
+      const refused = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+        Effect.provide(unauthorized),
+        Effect.flip
+      )
       assert.instanceOf(refused, ComfyError.ComfyRequestError)
       assert.strictEqual(refused.status, 401)
       const authorized = yield* Layer.build(ComfyClient.layerRemoteHttp({ url: rpcUrl.href, token: secret }))
-      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined)).pipe(
+      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
         Effect.provide(authorized)
       )
       assert.strictEqual(stats.system.os, "posix")
@@ -1032,16 +1035,16 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost HTTP routes and serializ
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url: wsUrl, token: secret }))
       const comfy = Context.get(remote, ComfyClient.ComfyClient)
 
-      const first = yield* comfy("GetSystemStats", undefined)
+      const first = yield* comfy("GetSystemStats")
       assert.strictEqual(first.system.os, "posix")
 
-      const limited = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      const limited = yield* Effect.flip(comfy("GetSystemStats"))
       assert.instanceOf(limited, ComfyError.ComfyRequestError)
       assert.strictEqual(limited.status, 429)
       assert.isTrue(ComfyError.isTransient(limited))
 
       // Unlisted procedure is not throttled.
-      const folders = yield* comfy("ListModelFolders", undefined)
+      const folders = yield* comfy("ListModelFolders")
       assert.isAbove(folders.length, 0)
     }).pipe(Effect.scoped)
   )

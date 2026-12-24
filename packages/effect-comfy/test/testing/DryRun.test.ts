@@ -177,7 +177,7 @@ layer(sampleDryRun, { buildPerTest: true })("DryRun of the sample classes", (it)
         }
       ])
       const comfy = yield* ComfyClient.ComfyClient
-      assert.deepStrictEqual(yield* comfy("GetQueue", undefined), { running: [], pending: [] })
+      assert.deepStrictEqual(yield* comfy("GetQueue"), { running: [], pending: [] })
     })
   )
 
@@ -390,7 +390,7 @@ layer(sampleDryRun, { buildPerTest: true })("DryRun of the sample classes", (it)
   it.effect("has no model metadata and no replacements it was not given", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {})
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements"), {})
       assert.instanceOf(
         yield* Effect.flip(
           comfy("GetModelMetadata", { folder: "checkpoints", filename: "v1-5-pruned-emaonly.safetensors" })
@@ -532,8 +532,8 @@ layer(customDryRun, { buildPerTest: true })("DryRun of a custom server's classes
       assert.deepStrictEqual(yield* comfy("GetModelMetadata", { folder: "checkpoints", filename: "a.safetensors" }), {
         "modelspec.title": "A"
       })
-      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), { node_replacements: true })
-      assert.deepStrictEqual(Record.keys(yield* comfy("GetNodeReplacements", undefined)), ["OldLoadVideo"])
+      assert.deepStrictEqual(yield* comfy("GetFeatures"), { node_replacements: true })
+      assert.deepStrictEqual(Record.keys(yield* comfy("GetNodeReplacements")), ["OldLoadVideo"])
       yield* run(saving(node("OldLoadVideo", { video: "old.mp4" })))
     })
   )
@@ -552,11 +552,11 @@ layer(DryRun.layerFromClient.pipe(Layer.provide(ownServer)))("DryRun of a server
   it.effect("has the server's feature flags and node replacements", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), {
+      assert.deepStrictEqual(yield* comfy("GetFeatures"), {
         node_replacements: true,
         extension: { mine: 1 }
       })
-      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements"), {
         Old: [
           {
             newClass: "New",
@@ -582,7 +582,7 @@ layer(DryRun.layerFromClient.pipe(Layer.provideMerge(FakeComfy.layerClient)), { 
           "v1-5-pruned-emaonly.safetensors"
         ])
         assert.deepStrictEqual(Record.keys(yield* comfy("GetObjectInfo", {})), Record.keys(Samples.objectInfo))
-        assert.strictEqual((yield* comfy("GetSystemStats", undefined)).system.python_version, "3.12.9")
+        assert.strictEqual((yield* comfy("GetSystemStats")).system.python_version, "3.12.9")
         assert.deepStrictEqual(Record.keys(outputsOf(yield* run(Samples.txt2img))), ["9"])
         // The server itself queued nothing.
         assert.deepStrictEqual(yield* fake.submittedWorkflows, [])

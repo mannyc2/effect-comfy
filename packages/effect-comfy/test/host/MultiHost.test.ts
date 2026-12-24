@@ -169,11 +169,11 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       assert.strictEqual((yield* promptPostsOf(b1.fake)).length, 1)
 
       // Unknown backend -> typed UnknownBackend on ClusterClient, ErrorStatus 404 on layerComfyClient.
-      const typedErr = yield* Effect.flip(cluster("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-99")))
+      const typedErr = yield* Effect.flip(cluster("GetSystemStats").pipe(PoolRouting.withBackend("gpu-99")))
       assert.instanceOf(typedErr, PoolError.UnknownBackend)
       assert.strictEqual(typedErr.backendId, "gpu-99")
 
-      const comfyErr = yield* Effect.flip(comfy("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-99")))
+      const comfyErr = yield* Effect.flip(comfy("GetSystemStats").pipe(PoolRouting.withBackend("gpu-99")))
       assert.instanceOf(comfyErr, ComfyError.ComfyRequestError)
       assert.strictEqual(comfyErr.status, 404)
     }).pipe(Effect.scoped)
@@ -195,7 +195,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           ComfyClient.layerRemote({ url: host.pinnedRpcUrl("gpu-0"), token: FakeComfy.token })
         )
         const plain = Context.get(plainCtx, ComfyClient.ComfyClient)
-        const stats = yield* plain("GetSystemStats", undefined)
+        const stats = yield* plain("GetSystemStats")
         assert.strictEqual(stats.system.os, "posix")
 
         // Even if a caller passes x-comfy-backend: gpu-1 on /backends/gpu-0/rpc, it stays pinned to gpu-0!
@@ -207,14 +207,14 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         // known or not, so the answer tells nobody which backends exist.
         for (const backend of ["does-not-exist", "gpu-0"]) {
           const unauth = yield* makeClusterClient(host.pinnedRpcUrl(backend), { token: undefined })
-          const unauthErr = yield* Effect.flip(unauth("GetSystemStats", undefined))
+          const unauthErr = yield* Effect.flip(unauth("GetSystemStats"))
           assert.instanceOf(unauthErr, ComfyError.ComfyRequestError)
           assert.strictEqual(unauthErr.status, 401)
         }
 
         // Authenticated call on unknown pinned backend -> typed UnknownBackend.
         const badPin = yield* makeClusterClient(host.pinnedRpcUrl("does-not-exist"))
-        const badPinErr = yield* Effect.flip(badPin("GetSystemStats", undefined))
+        const badPinErr = yield* Effect.flip(badPin("GetSystemStats"))
         assert.instanceOf(badPinErr, PoolError.UnknownBackend)
         assert.strictEqual(badPinErr.backendId, "does-not-exist")
       }).pipe(Effect.scoped)
@@ -372,7 +372,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const pendingPid = yield* ComfySchema.randomPromptId
         yield* direct1("QueuePrompt", { workflow: workflow("Waits"), promptId: pendingPid })
         yield* cluster("CancelQueued", { promptIds: [pendingPid] })
-        const queueAfterCancel = yield* direct1("GetQueue", undefined)
+        const queueAfterCancel = yield* direct1("GetQueue")
         assert.isFalse(Array.some(queueAfterCancel.pending, (entry) => entry.promptId === pendingPid))
 
         // Interrupt({ promptId }) without x-comfy-backend interrupts running prompt on b0 (still unreleased!).
@@ -465,12 +465,12 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const comfy = yield* makeComfyClient(host.rpcUrl)
 
         for (const [name, call] of [
-          ["ClearQueue", cluster("ClearQueue", undefined)],
-          ["ClearHistory", cluster("ClearHistory", undefined)],
+          ["ClearQueue", cluster("ClearQueue")],
+          ["ClearHistory", cluster("ClearHistory")],
           ["FreeMemory", cluster("FreeMemory", {})],
           ["Interrupt", cluster("Interrupt", { any: true })],
-          ["GetSystemStats", cluster("GetSystemStats", undefined)],
-          ["ListWorkflows", cluster("ListWorkflows", undefined)]
+          ["GetSystemStats", cluster("GetSystemStats")],
+          ["ListWorkflows", cluster("ListWorkflows")]
         ] as const) {
           const err = yield* Effect.flip(call)
           assert.instanceOf(err, PoolError.BackendRequired, name)
@@ -479,7 +479,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         }
 
         // Location-transparent ComfyClient translates BackendRequired to 400.
-        const comfyErr = yield* Effect.flip(comfy("ClearQueue", undefined))
+        const comfyErr = yield* Effect.flip(comfy("ClearQueue"))
         assert.instanceOf(comfyErr, ComfyError.ComfyRequestError)
         assert.strictEqual(comfyErr.status, 400)
 
@@ -492,7 +492,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           { userdataBackend: gpu0 }
         )
         const userdataClient = yield* makeClusterClient(userdataHost.rpcUrl)
-        const workflows = yield* userdataClient("ListWorkflows", undefined)
+        const workflows = yield* userdataClient("ListWorkflows")
         assert.isTrue(Array.isReadonlyArrayNonEmpty(workflows))
 
         // Single-backend pool (layerFromConnection) routes EVERY procedure unscoped!
@@ -510,9 +510,9 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const singleCtx = yield* Layer.build(singleLayer)
         const singleBase = yield* serverBaseUrl.pipe(Effect.provide(singleCtx))
         const singleClient = yield* makeClusterClient(`ws://${singleBase.host}/rpc`)
-        assert.strictEqual((yield* singleClient("GetSystemStats", undefined)).system.os, "posix")
-        yield* singleClient("ClearQueue", undefined)
-        assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* singleClient("ListWorkflows", undefined)))
+        assert.strictEqual((yield* singleClient("GetSystemStats")).system.os, "posix")
+        yield* singleClient("ClearQueue")
+        assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* singleClient("ListWorkflows")))
       }).pipe(Effect.scoped)
   )
 
@@ -635,7 +635,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
 
       // The pinned RPC route takes the admin token too.
       const pinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"), { token: adminToken })
-      assert.strictEqual((yield* pinned("GetSystemStats", undefined)).system.os, "posix")
+      assert.strictEqual((yield* pinned("GetSystemStats")).system.os, "posix")
     }).pipe(Effect.scoped)
   )
 
@@ -682,13 +682,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       }
       // The user's token still reads the rest, the new reads among it.
       assert.deepStrictEqual(
-        yield* user("GetFeatures", undefined).pipe(PoolRouting.withBackend("gpu-1")),
+        yield* user("GetFeatures").pipe(PoolRouting.withBackend("gpu-1")),
         FakeComfy.serverFeatures
       )
-      assert.deepStrictEqual(
-        Record.keys(yield* user("GetNodeReplacements", undefined)),
-        Record.keys(FakeComfy.nodeReplacements)
-      )
+      assert.deepStrictEqual(Record.keys(yield* user("GetNodeReplacements")), Record.keys(FakeComfy.nodeReplacements))
       const admin = yield* makeClusterClient(host.rpcUrl, { token: adminToken })
       const adminPinned = yield* makeClusterClient(host.pinnedRpcUrl("gpu-1"), { token: adminToken })
       for (const logs of [yield* logsOf(admin).pipe(PoolRouting.withBackend("gpu-1")), yield* logsOf(adminPinned)]) {
@@ -722,7 +719,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         ["held\n"]
       )
       const control = yield* Layer.build(ClusterClient.layerControlRemote({ url: host.rpcUrl, token: adminToken }))
-      const listed = Context.get(control, ClusterClient.ClusterControl)("ListBackends", undefined)
+      const listed = Context.get(control, ClusterClient.ClusterControl)("ListBackends")
       assert.isTrue(Exit.isFailure(yield* Effect.exit(listed)))
     }).pipe(Effect.scoped)
   )
@@ -789,7 +786,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const baseUrl = yield* serverBaseUrl.pipe(Effect.provide(ctx))
       const cluster = yield* makeClusterClient(`ws://${baseUrl.host}/rpc`)
 
-      const rpcErr = yield* Effect.flip(cluster("GetSystemStats", undefined))
+      const rpcErr = yield* Effect.flip(cluster("GetSystemStats"))
       for (const text of [rpcErr.message, Formatter.format(rpcErr), Cause.pretty(Cause.fail(rpcErr))]) {
         assert.isFalse(String.includes(text, refusedAddress), text)
         assert.isFalse(String.includes(text, Redacted.value(FakeComfy.token)), text)
@@ -904,12 +901,12 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const cluster = yield* makeClusterClient(host.rpcUrl)
 
       // Model lists, embeddings, templates, and object_info aggregate/route cleanly.
-      assert.deepStrictEqual(yield* cluster("ListModelFolders", undefined), ["checkpoints", "loras", "vae"])
+      assert.deepStrictEqual(yield* cluster("ListModelFolders"), ["checkpoints", "loras", "vae"])
       assert.deepStrictEqual(yield* cluster("ListModels", { folder: "checkpoints" }), [
         "sd_xl_base_1.0.safetensors",
         "v1-5-pruned-emaonly.safetensors"
       ])
-      assert.deepStrictEqual(yield* cluster("ListEmbeddings", undefined), ["easynegative"])
+      assert.deepStrictEqual(yield* cluster("ListEmbeddings"), ["easynegative"])
       assert.deepStrictEqual(
         yield* cluster("GetModelMetadata", { folder: "checkpoints", filename: "sd_xl_base_1.0.safetensors" }),
         FakeComfy.modelMetadata["checkpoints"]?.["sd_xl_base_1.0.safetensors"]
@@ -937,7 +934,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       )
       assert.isTrue(Schema.is(ComfyError.ComfyRequestError)(gone) && gone.status === 404)
 
-      assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* cluster("ListTemplates", undefined)))
+      assert.isTrue(Array.isReadonlyArrayNonEmpty(yield* cluster("ListTemplates")))
       const ksampler = yield* cluster("GetObjectInfo", { nodeClass: "KSampler" })
       assert.isDefined(ksampler["KSampler"])
 
@@ -977,7 +974,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       assert.isFalse(Array.some(afterDelete, (e) => e.promptId === p0 || e.promptId === p1))
 
       // Pooled QueueStatus emits cleanly across the multi-backend pool.
-      const queueSnap = yield* Stream.runHead(cluster("QueueStatus", undefined))
+      const queueSnap = yield* Stream.runHead(cluster("QueueStatus"))
       assert.isTrue(Option.isSome(queueSnap))
 
       // Pooled GetQueue sees pending prompts across both GPUs.
@@ -989,7 +986,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       yield* cluster("QueuePrompt", { workflow: workflow("Waits"), promptId: wait1 }).pipe(
         PoolRouting.withBackend("gpu-1")
       )
-      const mergedQueue = yield* cluster("GetQueue", undefined)
+      const mergedQueue = yield* cluster("GetQueue")
       const queuedIds = Array.map([...mergedQueue.running, ...mergedQueue.pending], (entry) => entry.promptId)
       assert.isTrue(Array.contains(queuedIds, wait0))
       assert.isTrue(Array.contains(queuedIds, wait1))
@@ -1117,7 +1114,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.instanceOf(delErr.reason, ComfyError.ComfyUnreachable)
 
         // QueueStatus isolates failing gpu-1 and still emits live queue from gpu-0.
-        const queueHead = yield* Stream.runHead(cluster("QueueStatus", undefined))
+        const queueHead = yield* Stream.runHead(cluster("QueueStatus"))
         assert.isTrue(Option.isSome(queueHead))
       }).pipe(Effect.scoped)
   )
@@ -1390,7 +1387,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         assert.strictEqual(retried.promptId, droppedId)
         const gpu0History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(PoolRouting.withBackend("gpu-0"))
         const gpu1History = yield* cluster("GetHistory", { promptId: droppedId }).pipe(PoolRouting.withBackend("gpu-1"))
-        const gpu1Queue = yield* cluster("GetQueue", undefined).pipe(PoolRouting.withBackend("gpu-1"))
+        const gpu1Queue = yield* cluster("GetQueue").pipe(PoolRouting.withBackend("gpu-1"))
         assert.strictEqual(gpu0History.length, 1)
         assert.strictEqual(gpu1History.length, 0)
         assert.isFalse(
@@ -1595,7 +1592,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           headers: { cookie, origin }
         })
         assert.strictEqual(
-          (yield* browserCluster("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-0"))).system.os,
+          (yield* browserCluster("GetSystemStats").pipe(PoolRouting.withBackend("gpu-0"))).system.os,
           "posix"
         )
 
@@ -1603,7 +1600,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           token: undefined,
           headers: { cookie, origin: "https://studio.example" }
         })
-        assert.strictEqual((yield* browserPinned("GetSystemStats", undefined)).system.os, "posix")
+        assert.strictEqual((yield* browserPinned("GetSystemStats")).system.os, "posix")
 
         // Cross-origin CSWSH blocked with 403 on both /rpc and /backends/:backend/rpc
         for (const path of ["/rpc", "/backends/gpu-0/rpc"]) {
@@ -1622,10 +1619,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
             Layer.provide(NodeSocket.layerWebSocketConstructor)
           )
         )
-        assert.strictEqual(
-          (yield* Context.get(browserControl, ClusterClient.ClusterControl)("ListBackends", undefined)).length,
-          2
-        )
+        assert.strictEqual((yield* Context.get(browserControl, ClusterClient.ClusterControl)("ListBackends")).length, 2)
 
         // protocol: "http" + ClusterClient HTTP layers (cluster, comfy, control)
         const httpHost = yield* startMultiHost(
@@ -1641,7 +1635,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         )
         const clusterHttp = Context.get(clusterHttpCtx, ClusterClient.ClusterClient)
         assert.strictEqual(
-          (yield* clusterHttp("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-0"))).system.os,
+          (yield* clusterHttp("GetSystemStats").pipe(PoolRouting.withBackend("gpu-0"))).system.os,
           "posix"
         )
 
@@ -1656,10 +1650,10 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           ClusterClient.layerControlRemoteHttp({ url: httpRpcUrl, token: adminToken })
         )
         const controlHttp = Context.get(controlHttpCtx, ClusterClient.ClusterControl)
-        const backendsList = yield* controlHttp("ListBackends", undefined)
+        const backendsList = yield* controlHttp("ListBackends")
         assert.strictEqual(backendsList.length, 2)
         yield* controlHttp("DrainBackend", { backendId: gpu1 })
-        const afterDrain = yield* controlHttp("ListBackends", undefined)
+        const afterDrain = yield* controlHttp("ListBackends")
         const gpu1Snap = Option.getOrUndefined(Array.findFirst(afterDrain, (b) => b.id === gpu1))
         assert.isTrue(PoolSchema.BackendHealth.guards.Draining(gpu1Snap?.health))
       }).pipe(Effect.scoped)

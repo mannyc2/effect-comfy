@@ -102,7 +102,7 @@ const renderStep = Step.make("comfy-render", {
       )
     )
     // A pool of several servers has no one version to give.
-    const stats = yield* Effect.option(comfy("GetSystemStats", undefined))
+    const stats = yield* Effect.option(comfy("GetSystemStats"))
     const version = Option.flatMapNullishOr(stats, ({ system }) => system.comfyui_version)
     yield* Effect.forEach(Option.toArray(version), (found) => Step.annotate("comfyui", found), { discard: true })
     return { nodes: Record.filter(Record.fromEntries(nodes), (images) => Array.isReadonlyArrayNonEmpty(images)) }

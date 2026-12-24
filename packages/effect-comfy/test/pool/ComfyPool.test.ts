@@ -73,21 +73,19 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
       const directory = Context.get(ctx, PromptDirectory.PromptDirectory)
 
       // Unscoped GetSystemStats fails with typed BackendRequired on PoolClient and HTTP 400 on ComfyClient.
-      const typedReq = yield* Effect.flip(pool("GetSystemStats", undefined))
+      const typedReq = yield* Effect.flip(pool("GetSystemStats"))
       assert.instanceOf(typedReq, PoolError.BackendRequired)
       assert.deepStrictEqual(typedReq.availableBackends, [gpu0, gpu1])
 
-      const comfyReq = yield* Effect.flip(comfy("GetSystemStats", undefined))
+      const comfyReq = yield* Effect.flip(comfy("GetSystemStats"))
       assert.instanceOf(comfyReq, ComfyError.ComfyRequestError)
       assert.strictEqual(comfyReq.status, 400)
 
       // Unknown backend fails with typed UnknownBackend on PoolClient and HTTP 404 on ComfyClient.
-      const typedUnknown = yield* Effect.flip(pool("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-99")))
+      const typedUnknown = yield* Effect.flip(pool("GetSystemStats").pipe(PoolRouting.withBackend("gpu-99")))
       assert.instanceOf(typedUnknown, PoolError.UnknownBackend)
 
-      const comfyUnknown = yield* Effect.flip(
-        comfy("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-99"))
-      )
+      const comfyUnknown = yield* Effect.flip(comfy("GetSystemStats").pipe(PoolRouting.withBackend("gpu-99")))
       assert.instanceOf(comfyUnknown, ComfyError.ComfyRequestError)
       assert.strictEqual(comfyUnknown.status, 404)
 
@@ -100,7 +98,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
       assert.strictEqual(comfyTags.status, 503)
 
       // Pinned targeting works for both Effect and streaming calls.
-      const stats = yield* comfy("GetSystemStats", undefined).pipe(PoolRouting.withBackend("gpu-1"))
+      const stats = yield* comfy("GetSystemStats").pipe(PoolRouting.withBackend("gpu-1"))
       assert.strictEqual(stats.system.os, "posix")
 
       // Affinity header propagates on both unary Effect and streaming Run in-process.
@@ -187,9 +185,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool (in-process multi-backen
         [pool("QueuePrompt", { workflow: waiting, promptId }), comfy("QueuePrompt", { workflow: waiting, promptId })],
         { concurrency: 2, discard: true }
       )
-      const queues = yield* Effect.forEach([gpu0, gpu1], (id) =>
-        pool("GetQueue", undefined).pipe(PoolRouting.withBackend(id))
-      )
+      const queues = yield* Effect.forEach([gpu0, gpu1], (id) => pool("GetQueue").pipe(PoolRouting.withBackend(id)))
       const copies = Array.filter(
         Array.flatMap(queues, (queue) => [...queue.running, ...queue.pending]),
         (entry) => entry.promptId === promptId

@@ -36,7 +36,7 @@ export const serverClasses = Effect.gen(function* () {
   // server has, which is megabytes with many custom nodes. A class the server
   // lacks fails with `MissingNodeClasses`, naming it.
   const specs = yield* NodeCodegen.fetchClasses(nodeClasses, (nodeClass) => comfy("GetObjectInfo", { nodeClass }))
-  const { comfyui_version } = (yield* comfy("GetSystemStats", undefined)).system
+  const { comfyui_version } = (yield* comfy("GetSystemStats")).system
   return {
     specs,
     options: {

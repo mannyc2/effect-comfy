@@ -60,14 +60,14 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool server information", (it
   it.effect("reads the features of the backend named, and asks for one in a pool of several", () =>
     Effect.gen(function* () {
       const { comfy, pool } = yield* twoBackends({}, { features: { max_upload_size: 1024 } })
-      assert.isTrue(isBackendRequired(yield* Effect.flip(pool("GetFeatures", undefined)), "GetFeatures"))
-      const refused = yield* Effect.flip(comfy("GetFeatures", undefined))
+      assert.isTrue(isBackendRequired(yield* Effect.flip(pool("GetFeatures")), "GetFeatures"))
+      const refused = yield* Effect.flip(comfy("GetFeatures"))
       assert.isTrue(isRequestError(refused) && refused.status === 400)
       assert.deepStrictEqual(
-        yield* pool("GetFeatures", undefined).pipe(PoolRouting.withBackend("gpu-0")),
+        yield* pool("GetFeatures").pipe(PoolRouting.withBackend("gpu-0")),
         FakeComfy.serverFeatures
       )
-      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined).pipe(PoolRouting.withBackend("gpu-1")), {
+      assert.deepStrictEqual(yield* comfy("GetFeatures").pipe(PoolRouting.withBackend("gpu-1")), {
         max_upload_size: 1024
       })
     }).pipe(Effect.scoped)
@@ -76,7 +76,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool server information", (it
   it.effect("merges the node replacements of every backend, each new class once, or reads the one named", () =>
     Effect.gen(function* () {
       const { pool } = yield* twoBackends({}, { nodeReplacements: gpu1Replacements })
-      const merged = yield* pool("GetNodeReplacements", undefined)
+      const merged = yield* pool("GetNodeReplacements")
       assert.deepStrictEqual(Record.keys(merged), [
         "ResizeImagesByLongerEdge",
         "ImageBatch",
@@ -102,7 +102,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool server information", (it
           outputs: []
         }
       ])
-      const pinned = yield* pool("GetNodeReplacements", undefined).pipe(PoolRouting.withBackend("gpu-1"))
+      const pinned = yield* pool("GetNodeReplacements").pipe(PoolRouting.withBackend("gpu-1"))
       assert.deepStrictEqual(Record.keys(pinned), ["ImageBatch", "OldSampler"])
     }).pipe(Effect.scoped)
   )

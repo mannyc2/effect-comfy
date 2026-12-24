@@ -193,6 +193,28 @@ export const procedures = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>)
     })
   })
 
+type WithoutPayload<Rpcs extends Rpc.Any> = Rpcs extends Rpc.Any
+  ? undefined extends Rpc.PayloadConstructor<Rpcs>
+    ? Rpcs["_tag"]
+    : never
+  : never
+
+/**
+ * Effect's flat client, whose procedures without a payload can also be called
+ * by name alone: `comfy("GetQueue")`. Any flat client of the group is one,
+ * since a missing payload arrives as `undefined`, which is what they take.
+ */
+export interface Client<Rpcs extends Rpc.Any, E = never> extends RpcClient.RpcClient.Flat<Rpcs, E> {
+  // Effect's signature takes two type arguments. With one here,
+  // `typeof comfy<"ListAssets">` would pick this signature, which only the tags
+  // without a payload fit.
+  // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- `_Two` keeps `comfy<Tag>` meaning Effect's signature
+  <const Tag extends WithoutPayload<Rpcs>, _Two>(
+    tag: Tag,
+    payload?: undefined
+  ): RpcClient.RpcClient.Result<Rpc.ExtractTag<Rpcs, Tag>, E, false, false>
+}
+
 /** Erases a flat client's procedure tags and payloads while preserving its error union. */
 export const erase = <Rpcs extends Rpc.Any, E>(client: RpcClient.RpcClient.Flat<Rpcs, E>): Call<CallError<Rpcs> | E> =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the flat client is called with tags and payloads taken from the same group

@@ -217,14 +217,14 @@ layer(Layer.empty)("A host that closes the socket over a message that is too lar
       // More characters than the next one, but fewer bytes.
       const longer = yield* sending(comfy("QueuePrompt", { workflow: saying(String.repeat("a", 5000)) }))
       const largest = yield* sending(comfy("QueuePrompt", { workflow: saying(String.repeat("\u{20ac}", 3000)) }))
-      const last = yield* sending(comfy("GetQueue", undefined))
+      const last = yield* sending(comfy("GetQueue"))
       yield* close(1009)
       assert.deepStrictEqual(yield* Fiber.join(largest), tooLarge)
       for (const other of [run, longer, last]) {
         assert.deepStrictEqual(yield* Fiber.join(other), unreachable)
       }
       // Made before the socket is open again, so never sent.
-      assert.deepStrictEqual(yield* Effect.flip(comfy("GetQueue", undefined)), unreachable)
+      assert.deepStrictEqual(yield* Effect.flip(comfy("GetQueue")), unreachable)
 
       // The next socket's messages are measured on their own.
       yield* TestClock.adjust("1 second")

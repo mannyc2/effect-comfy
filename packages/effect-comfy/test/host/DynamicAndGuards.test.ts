@@ -96,7 +96,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
 
       // Pool now only lists gpu-1, and new calls route cleanly to gpu-1.
       assert.deepStrictEqual(yield* backends.ids, [gpu1])
-      yield* client("GetSystemStats", undefined)
+      yield* client("GetSystemStats")
 
       // Update gpu-1's weight/tags dynamically.
       const tagFast = PoolSchema.BackendTag.make("fast")
@@ -171,7 +171,7 @@ layer(PlatformLayer)("Phase 4: dynamic pools, rate limiting, metrics/Prometheus,
       assert.strictEqual(as429.status, 429)
 
       // Unlisted procedure (GetSystemStats) is NOT rate-limited.
-      yield* cluster("GetSystemStats", undefined)
+      yield* cluster("GetSystemStats")
     }).pipe(Effect.scoped)
   )
 

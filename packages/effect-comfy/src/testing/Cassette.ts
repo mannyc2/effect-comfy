@@ -384,7 +384,7 @@ const endOf = (codecs: Codecs, exit: Exit.Exit<unknown, unknown>, at: number, di
   })
 
 const makeRecorder = Effect.gen(function* () {
-  const call = ErasedRpc.erase(yield* ComfyClient)
+  const call = ErasedRpc.erase<RpcGroup.Rpcs<typeof ComfyRpcs>, never>(yield* ComfyClient)
   const calls = yield* Ref.make<ReadonlyArray<Call>>([])
   const update = (index: number, f: (recorded: Call) => Call) =>
     Ref.update(calls, (all) => Option.getOrElse(Array.modify(all, index, f), () => all))

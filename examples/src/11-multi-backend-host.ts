@@ -48,7 +48,7 @@ export const inspectAndQueue = (workflow: ApiWorkflow.ApiWorkflow) =>
   Effect.gen(function* () {
     const control = yield* ClusterClient.ClusterControl
     const cluster = yield* ClusterClient.ClusterClient
-    const backends = yield* control("ListBackends", undefined)
+    const backends = yield* control("ListBackends")
     const queued = yield* cluster("QueuePrompt", { workflow })
     const location = yield* control("LocatePrompt", { promptId: queued.promptId })
     return { backends, queued, location }
@@ -59,9 +59,7 @@ export const inspectAndQueue = (workflow: ApiWorkflow.ApiWorkflow) =>
  * explicit backend targeting (`PoolRouting.withBackend`).
  */
 export const statsOnBackend = (backendId: PoolSchema.BackendId) =>
-  Effect.flatMap(ComfyClient.ComfyClient, (client) =>
-    client("GetSystemStats", undefined).pipe(PoolRouting.withBackend(backendId))
-  )
+  Effect.flatMap(ComfyClient.ComfyClient, (client) => client("GetSystemStats").pipe(PoolRouting.withBackend(backendId)))
 
 export const program = Effect.gen(function* () {
   const token = yield* Config.Redacted("COMFY_HOST_TOKEN")

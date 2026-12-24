@@ -204,7 +204,7 @@ for (const version of Recording.recorded) {
 
     it.effect("no workflows folder yet is no workflows", () =>
       Effect.gen(function* () {
-        const listed = yield* against("workflows before any are saved", (comfy) => comfy("ListWorkflows", undefined))
+        const listed = yield* against("workflows before any are saved", (comfy) => comfy("ListWorkflows"))
         assert.deepStrictEqual(listed, [])
       })
     )

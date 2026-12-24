@@ -136,7 +136,7 @@ export const codegen = <E, R, EH = never, RH = never>(
               : NodeSpec.fromObjectInfo(yield* comfy("GetObjectInfo", {}))
             // Only a file that is written records the version. A host of
             // several backends has none of its own to give.
-            const comfyui = input.check ? undefined : (yield* comfy("GetSystemStats", undefined)).system.comfyui_version
+            const comfyui = input.check ? undefined : (yield* comfy("GetSystemStats")).system.comfyui_version
             return { specs, comfyui }
           })
         )

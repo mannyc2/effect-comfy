@@ -294,7 +294,7 @@ export const checkAll = Effect.fnUntraced(function* (
   // The server's folders are asked for only to place a model file it lacks.
   // When one cannot be listed, no folder is named: another could fit instead.
   const listings = Array.some(found, (problems) => Array.some(problems, (problem) => isPending(problem)))
-    ? yield* Effect.flatMap(comfy("ListModelFolders", undefined), (folders) =>
+    ? yield* Effect.flatMap(comfy("ListModelFolders"), (folders) =>
         Effect.forEach(
           folders,
           (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),

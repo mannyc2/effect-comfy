@@ -441,7 +441,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const url = String.replace(line, "comfy serve: RPC at ", "")
       const first = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
       const firstClient = Context.get(first, ComfyClient.ComfyClient)
-      const stats = yield* firstClient("GetSystemStats", undefined)
+      const stats = yield* firstClient("GetSystemStats")
       assert.strictEqual(stats.system.os, "posix")
 
       // A run in flight on the same connection when the oversized message is sent.
@@ -474,7 +474,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.isTrue(ComfyError.isTransient(lost))
 
       const second = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
-      const after = yield* Context.get(second, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      const after = yield* Context.get(second, ComfyClient.ComfyClient)("GetSystemStats")
       assert.strictEqual(after.system.os, "posix")
     }).pipe(Effect.scoped)
   )
@@ -488,7 +488,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       assert.deepStrictEqual(yield* stderrLines, [line])
       const url = String.replace(line, "comfy serve: RPC at ", "")
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
-      const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats")
       assert.strictEqual(stats.system.os, "posix")
       // Any answer means the port is open; a refused connection, that it is closed.
       const http = Context.get(yield* Layer.build(FetchHttpClient.layer), HttpClient.HttpClient)
@@ -531,7 +531,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
         // A page on the host's origin, and one on the origin it allows, send the cookie and no token.
         for (const page of [origin, "https://studio.example"]) {
           const browser = yield* Layer.build(ComfyClient.layerRemote({ url, headers: { cookie, origin: page } }))
-          const stats = yield* Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+          const stats = yield* Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats")
           assert.strictEqual(stats.system.os, "posix")
         }
         const elsewhere = yield* http.execute(
@@ -562,7 +562,7 @@ layer(Env, { buildPerTest: true })("comfy", (it) => {
       const browser = yield* Layer.build(
         ComfyClient.layerRemote({ url, headers: { cookie: Cookies.toCookieHeader(login.cookies), origin } })
       )
-      const refused = yield* Effect.flip(Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined))
+      const refused = yield* Effect.flip(Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats"))
       assert.instanceOf(refused, ComfyError.ComfyRequestError)
       assert.strictEqual(refused.status, 401)
     }).pipe(Effect.scoped)
@@ -1406,7 +1406,7 @@ layer(Layer.mergeAll(Fake, FetchHttpClient.layer, NodeServices.layer, TestConsol
       const line = yield* awaitStderr(/^comfy serve: RPC at/)
       const url = String.replace(line, "comfy serve: RPC at ", "")
       const remote = yield* Layer.build(ComfyClient.layerRemote({ url, token: Redacted.make("chosen") }))
-      const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats", undefined)
+      const stats = yield* Context.get(remote, ComfyClient.ComfyClient)("GetSystemStats")
       assert.strictEqual(stats.system.comfyui_version, FakeComfy.systemStats.system.comfyui_version)
     }).pipe(Effect.scoped)
   )
