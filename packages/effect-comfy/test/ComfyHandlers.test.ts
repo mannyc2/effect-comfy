@@ -3,8 +3,8 @@
  * fake ComfyUI: ids and counts, and nothing of the user's data.
  */
 import { assert, layer } from "@effect/vitest"
-import { Array, Effect, Formatter, Option, Predicate, Record, Stream, String, Tracer } from "effect"
-import { ComfyClient, ComfySchema } from "../src/index.ts"
+import { Array, Cause, Effect, Exit, Formatter, Option, Predicate, Record, Stream, String, Tracer } from "effect"
+import { ComfyClient, ComfyError, ComfySchema } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 
 // A tracer that keeps every span it makes, in the order it made them.
@@ -205,11 +205,25 @@ layer(FakeComfy.layerClientWith({ assets: true, assetHashing: true }), { buildPe
         yield* traced(comfy("AddAssetTags", { id: uploaded.id, tags: [`${secret}-added`] }))
         yield* traced(comfy("RemoveAssetTags", { id: uploaded.id, tags: [`${secret}-added`] }))
         yield* traced(comfy("DeleteAsset", { id: copy.id }))
+        const unknown = ComfySchema.AssetHash.make(`blake3:${String.repeat("0", 64)}`)
+        const missing = yield* traced(Effect.flip(comfy("CreateAssetFromHash", { hash: unknown })))
+        assert.deepStrictEqual<unknown>(missing, new ComfyError.AssetBlobNotFound({ hash: unknown }))
 
         assert.isAbove(spans.length, 0)
+        const failed = Array.filter(
+          spans,
+          (span) => Predicate.isTagged(span.status, "Ended") && Exit.isFailure(span.status.exit)
+        )
+        assert.isAbove(failed.length, 0)
         for (const span of spans) {
-          for (const needle of [secret, hash, digest, cursor]) {
+          // An exporter sends the messages of the errors a span ends with.
+          const messages =
+            Predicate.isTagged(span.status, "Ended") && Exit.isFailure(span.status.exit)
+              ? Array.map(Cause.prettyErrors(span.status.exit.cause), (error) => error.message)
+              : []
+          for (const needle of [secret, hash, digest, cursor, unknown]) {
             assert.notInclude(span.name, needle)
+            assert.notInclude(Array.join(messages, "\n"), needle)
             for (const [key, value] of span.attributes) {
               const text = Formatter.format(value)
               assert.isFalse(String.includes(text, needle), `${span.name} ${key}: ${text}`)

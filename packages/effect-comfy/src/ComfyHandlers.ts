@@ -29,7 +29,9 @@
  * queue number once `Queued` reports them. Under it, the requests to ComfyUI
  * have Effect's HTTP client spans, which hide the names of `GET /view`'s files
  * and what assets are looked for by, and leave out the requests that name a
- * saved workflow or an asset's content hash in their path. `ComfyTrace` makes
+ * saved workflow or an asset's content hash in their path. A call that fails
+ * ends its span with the error, whose message can quote ComfyUI's own, and that
+ * can name what was sent (an unknown tag, a missing file). `ComfyTrace` makes
  * spans of a run's nodes.
  *
  * @since 0.0.0

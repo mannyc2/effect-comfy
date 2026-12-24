@@ -822,7 +822,8 @@ export class AssetFileMissing extends Schema.TaggedError<AssetFileMissing, { rea
 /**
  * ComfyUI has no file with this hash, so `CreateAssetFromHash` had nothing to
  * make an asset of: send the bytes with `UploadAsset`. Files in ComfyUI's temp
- * folder, and those it has not hashed yet, count as not there.
+ * folder, and those it has not hashed yet, count as not there. The message
+ * leaves `hash` out, as a span records the message of the error it ends with.
  *
  * @since 0.0.5
  * @category errors
@@ -835,13 +836,14 @@ export class AssetBlobNotFound extends Schema.TaggedError<AssetBlobNotFound, { r
    * @since 0.0.5
    */
   override get message(): string {
-    return `ComfyUI has no file with the hash ${this.hash}`
+    return "ComfyUI has no file with this hash"
   }
 }
 
 /**
  * ComfyUI's Assets API is switched off, as it is unless ComfyUI was started
- * with `--enable-assets`. `CreateAssetFromHash` also needs
+ * with `--enable-assets`, or with `--windows-standalone-build`, which turns
+ * it on. `CreateAssetFromHash` also needs
  * `--enable-asset-hashing` (`feature: "hashing"`). Trying again changes
  * nothing until ComfyUI is started another way. `GetFeatures` tells before a
  * call whether assets are on, but not whether hashing is.
