@@ -5,14 +5,16 @@
 import { Array, Effect, HashMap, HashSet, Match, Number, Option, Order, Ref, Result, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import {
+  AssetBlobNotFound,
   type AssetNotFound,
-  type AssetRefused,
-  type AssetsDisabled,
+  AssetRefused,
+  AssetsDisabled,
   ComfyRequestError,
   type ModelMetadataNotFound
 } from "../../ComfyError.ts"
 import {
   type Asset,
+  type AssetHash,
   type AssetId,
   filesOf,
   type HistoryEntry,
@@ -92,20 +94,24 @@ export const withCircuitBackend = <A, E>(
   )
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
+const isAssetRefused = Schema.is(AssetRefused)
+const isAssetsDisabled = Schema.is(AssetsDisabled)
 
 const toScatterFailure = <E>(error: E | CircuitBreaker.CircuitBreakerError): E | NoAvailableBackend =>
   isCircuitBreakerError(error) ? circuitErrorToNoAvailableBackend(error) : error
 
-// Of the reasons no backend answered: a request that failed, then an open
-// circuit, which both may pass, then what a backend refused for good.
+// Of the reasons no backend answered: a non-404 request failure, then an open
+// circuit (which both may pass), then a concrete refusal (`AssetRefused`),
+// then `AssetsDisabled`, then anything else (such as a 404 from an older server).
 const firstScatterFailure = <E>(
   errors: Array.NonEmptyReadonlyArray<E | CircuitBreaker.CircuitBreakerError>
 ): E | NoAvailableBackend =>
   toScatterFailure(
     Option.getOrElse(
-      Option.orElse(
-        Array.findFirst(errors, (error) => isComfyRequestError(error)),
-        () => Array.findFirst(errors, (error) => isCircuitBreakerError(error))
+      Array.findFirst(errors, (error) => isComfyRequestError(error) && !isNotFound(error)).pipe(
+        Option.orElse(() => Array.findFirst(errors, (error) => isCircuitBreakerError(error))),
+        Option.orElse(() => Array.findFirst(errors, (error) => isAssetRefused(error))),
+        Option.orElse(() => Array.findFirst(errors, (error) => isAssetsDisabled(error)))
       ),
       () => errors[0]
     )
@@ -519,6 +525,119 @@ export const findAsset = (
       ),
     Order.mapInput(Number.Order, (miss: AssetMiss) => missRank(miss))
   )
+
+type HashProbeError = AssetsDisabled | AssetRefused | ComfyRequestError | CircuitBreaker.CircuitBreakerError
+
+// When no backend reported holding `hash`, surface any transport/circuit error
+// or refusal before trusting a `false` answer from the remaining backends.
+const hashProbeFailure = (
+  errors: ReadonlyArray<HashProbeError>,
+  hasFalseAnswer: boolean
+): Option.Option<AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> => {
+  const transient = Array.findFirst(
+    errors,
+    (error): error is ComfyRequestError => isComfyRequestError(error) && !isNotFound(error)
+  )
+  if (Option.isSome(transient)) {
+    return Option.some(transient.value)
+  }
+  const circuit = Array.findFirst(errors, (error) => isCircuitBreakerError(error))
+  if (Option.isSome(circuit)) {
+    return Option.some(circuitErrorToNoAvailableBackend(circuit.value))
+  }
+  const refused = Array.findFirst(errors, (error) => isAssetRefused(error))
+  if (Option.isSome(refused)) {
+    return Option.some(refused.value)
+  }
+  if (!hasFalseAnswer && Array.isReadonlyArrayNonEmpty(errors)) {
+    return Option.some(firstScatterFailure(errors))
+  }
+  return Option.none()
+}
+
+/**
+ * Checks whether any backend in the pool holds the bytes for `hash`, stopping
+ * at the first `true`. Refuses to return `false` when any backend could not be
+ * checked (transport failure or open circuit).
+ */
+export const hasAssetHash = Effect.fnUntraced(function* (
+  backends: BackendsService,
+  hash: AssetHash,
+  breaker: MaybeBreaker
+): Effect.fn.Return<boolean, AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend> {
+  const ids = yield* backends.ids
+  if (!Array.isReadonlyArrayNonEmpty(ids)) {
+    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  }
+  const probes = yield* Stream.fromIterable(ids).pipe(
+    Stream.mapEffect(
+      (id) =>
+        withCircuitBackend(backends, breaker, id, (handle) => handle.procedures.HasAssetHash({ hash })).pipe(
+          Effect.result
+        ),
+      { concurrency: SCATTER_CONCURRENCY, unordered: true }
+    ),
+    Stream.takeUntil((probe) => Result.isSuccess(probe) && Option.contains(probe.success, true)),
+    Stream.runCollect
+  )
+  const [answered, errors] = Array.separate(probes)
+  const values = Array.getSomes(answered)
+  if (Array.some(values, (has) => has)) {
+    return true
+  }
+  const failure = hashProbeFailure(errors, Array.isReadonlyArrayNonEmpty(values))
+  if (Option.isSome(failure)) {
+    return yield* failure.value
+  }
+  if (Array.isReadonlyArrayNonEmpty(values)) {
+    return false
+  }
+  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+})
+
+/**
+ * Finds every backend in the pool that holds the bytes for `hash`. Refuses to
+ * report `AssetBlobNotFound` when any backend could not be checked (transport
+ * failure or open circuit).
+ */
+export const findHashHolders = Effect.fnUntraced(function* (
+  backends: BackendsService,
+  hash: AssetHash,
+  breaker: MaybeBreaker
+): Effect.fn.Return<
+  Array.NonEmptyReadonlyArray<BackendId>,
+  AssetBlobNotFound | AssetsDisabled | AssetRefused | ComfyRequestError | NoAvailableBackend
+> {
+  const ids = yield* backends.ids
+  if (!Array.isReadonlyArrayNonEmpty(ids)) {
+    return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+  }
+  const probes = yield* Effect.forEach(
+    ids,
+    (id) =>
+      withCircuitBackend(backends, breaker, id, (handle) =>
+        Effect.map(handle.procedures.HasAssetHash({ hash }), (has) => ({ id, has }))
+      ).pipe(Effect.result),
+    { concurrency: SCATTER_CONCURRENCY }
+  )
+  const [answered, errors] = Array.separate(probes)
+  const present = Array.getSomes(answered)
+  const holders = Array.map(
+    Array.filter(present, (item) => item.has),
+    (item) => item.id
+  )
+  if (Array.isReadonlyArrayNonEmpty(holders)) {
+    return holders
+  }
+  const failure = hashProbeFailure(errors, Array.isReadonlyArrayNonEmpty(present))
+  if (Option.isSome(failure)) {
+    return yield* failure.value
+  }
+  if (Array.isReadonlyArrayNonEmpty(present)) {
+    return yield* new AssetBlobNotFound({ hash })
+  }
+  return yield* new NoAvailableBackend({ reason: NoBackendReason.cases.EmptyPool.make({}) })
+})
 
 /** Downloads `ref` in `storage: "local"` mode from whichever backend holds it (`findImage`). */
 export const locateImage = (

@@ -1,7 +1,7 @@
 /** The Assets API over several backends, each with an asset database of its own. */
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Context, Effect, Layer, Option, Queue, Record, Ref, Stream } from "effect"
+import { Array, Bytes, Context, Effect, Layer, Option, Queue, Record, Ref, Stream, String } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
@@ -195,7 +195,97 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
       assert.strictEqual((yield* pool("CreateAssetFromHash", { hash, name: "b" })).name, "b")
       const missing = yield* Effect.flip(pool("GetAsset", { id: nobody }))
       assert.deepStrictEqual<unknown>(missing, new ComfyError.AssetNotFound({ id: nobody }))
+      const refused = yield* Effect.flip(pool("ListAssets", { tagsAll: ["a"], tagsNone: ["a"] }))
+      assert.instanceOf(refused, ComfyError.AssetRefused)
+      assert.strictEqual(refused.code, "INVALID_TAG_FILTER")
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("refuses to report a hash missing when another backend is unreachable", () =>
+    Effect.gen(function* () {
+      const up = yield* fakeBackend(withAssets)
+      const downUrl = new URL("http://127.0.0.1:1")
+      const rejectingDown = Layer.effect(
+        HttpClient.HttpClient,
+        Effect.map(HttpClient.HttpClient, (client) =>
+          HttpClient.transform(client, (effect, request) =>
+            new URL(request.url).origin === downUrl.origin
+              ? Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request, description: "offline" })
+                  })
+                )
+              : effect
+          )
+        )
+      )
+      const backends = ComfyBackends.layer(
+        { "gpu-0": { connection: { baseUrl: downUrl } }, "gpu-1": { connection: { baseUrl: up.baseUrl } } },
+        { healthCheckInterval: false }
+      ).pipe(Layer.provide(rejectingDown))
+      const context = yield* Layer.build(
+        ComfyPool.layerClient().pipe(Layer.provide(Layer.mergeAll(backends, PromptDirectory.layerMemory(), inOrder)))
+      )
+      const pool = Context.get(context, ComfyPool.PoolClient)
+      const unknownHash = ComfySchema.AssetHash.make(`blake3:${String.repeat("0", 64)}`)
+
+      // Neither backend reports the hash, and gpu-0 could not be asked.
+      const hasError = yield* Effect.flip(pool("HasAssetHash", { hash: unknownHash }))
+      assert.instanceOf(hasError, ComfyError.ComfyRequestError)
+      const createError = yield* Effect.flip(pool("CreateAssetFromHash", { hash: unknownHash }))
+      assert.instanceOf(createError, ComfyError.ComfyRequestError)
+
+      // Once gpu-1 actually has the bytes, both succeed despite gpu-0 being unreachable.
+      const made = yield* up.own("UploadAsset", uploading("present.txt"))
+      const presentHash = Option.getOrThrow(Option.fromUndefinedOr(made.hash))
+      assert.isTrue(yield* pool("HasAssetHash", { hash: presentHash }))
+      const again = yield* pool("CreateAssetFromHash", { hash: presentHash, name: "present-copy.txt" })
+      assert.strictEqual(again.name, "present-copy.txt")
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect(
+    "enforces draining and routing tags on unpinned UploadAsset and CreateAssetFromHash in a 1-backend pool",
+    () =>
+      Effect.gen(function* () {
+        const only = yield* fakeBackend(withAssets)
+        const gpu0 = PoolSchema.BackendId.make("gpu-0")
+        const made = yield* only.own("UploadAsset", uploading("seed.txt"))
+        const hash = Option.getOrThrow(Option.fromUndefinedOr(made.hash))
+        const backendsLayer = ComfyBackends.layer(
+          { "gpu-0": { connection: { baseUrl: only.baseUrl }, tags: ["a100"] } },
+          { healthCheckInterval: false }
+        )
+        const context = yield* Layer.build(
+          ComfyPool.layerClient().pipe(
+            Layer.provideMerge(Layer.mergeAll(backendsLayer, PromptDirectory.layerMemory(), inOrder))
+          )
+        )
+        const backends = Context.get(context, ComfyBackends.ComfyBackends)
+        const pool = Context.get(context, ComfyPool.PoolClient)
+
+        // Unmatched routing tags are rejected even in a 1-backend pool.
+        const wrongTagUpload = yield* Effect.flip(
+          pool("UploadAsset", uploading("tagged.txt")).pipe(PoolRouting.withTags(["missing"]))
+        )
+        assert.instanceOf(wrongTagUpload, PoolError.NoAvailableBackend)
+        const wrongTagFromHash = yield* Effect.flip(
+          pool("CreateAssetFromHash", { hash }).pipe(PoolRouting.withTags(["missing"]))
+        )
+        assert.instanceOf(wrongTagFromHash, PoolError.NoAvailableBackend)
+
+        // Draining rejects unpinned writes, while explicit pinning still reaches gpu-0.
+        yield* backends.drain(gpu0)
+        assert.instanceOf(
+          yield* Effect.flip(pool("UploadAsset", uploading("drained.txt"))),
+          PoolError.NoAvailableBackend
+        )
+        assert.instanceOf(yield* Effect.flip(pool("CreateAssetFromHash", { hash })), PoolError.NoAvailableBackend)
+        const pinned = yield* pool("CreateAssetFromHash", { hash, name: "pinned.txt" }).pipe(
+          PoolRouting.withBackend(gpu0)
+        )
+        assert.strictEqual(pinned.name, "pinned.txt")
+      }).pipe(Effect.scoped)
   )
 
   it.effect("says the Assets API is off when no backend has it", () =>

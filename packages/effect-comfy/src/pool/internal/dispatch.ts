@@ -20,7 +20,7 @@ import {
 } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
 import type { Rpc } from "effect/rpc"
-import { AssetBlobNotFound, type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
+import { type ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
 import type * as ComfyRpcs from "../../ComfyRpcs.ts"
 import {
   type Asset,
@@ -73,6 +73,8 @@ import { canFailoverRead, canFailoverWrite, runEffectWithFailover, runStreamWith
 import {
   fanOutRead,
   findAsset,
+  findHashHolders,
+  hasAssetHash,
   locateHistory,
   findImage,
   findModelMetadata,
@@ -1425,24 +1427,26 @@ export const makeHandlers = (
         })
       ),
 
-    HasAssetHash: (payload: Rpc.Payload<typeof ComfyRpcs.HasAssetHash>) =>
-      fanOutMerged(
-        (handle) => handle.procedures.HasAssetHash(payload),
-        (all) => Array.some(all, (item) => item.value)
-      ),
+    HasAssetHash: Effect.fnUntraced(function* ({ hash }: Rpc.Payload<typeof ComfyRpcs.HasAssetHash>) {
+      const direct = yield* pinnedOrSole(yield* RoutingContext)
+      return Option.isSome(direct)
+        ? yield* withGuardedBackend(backends, breaker, direct.value, (handle) =>
+            handle.procedures.HasAssetHash({ hash })
+          )
+        : yield* hasAssetHash(backends, hash, breaker)
+    }),
 
     UploadAsset: Effect.fnUntraced(function* (payload: Rpc.Payload<typeof ComfyRpcs.UploadAsset>) {
       const ctx = yield* RoutingContext
       const upload = (handle: BackendHandle, id: BackendId) => recordAsset(id, handle.procedures.UploadAsset(payload))
-      const direct = yield* pinnedOrSole(ctx)
-      if (Option.isSome(direct)) {
-        const id = direct.value
-        yield* notifyRoute("UploadAsset", id, [id], Option.isSome(ctx.backendId))
+      if (Option.isSome(ctx.backendId)) {
+        const id = ctx.backendId.value
+        yield* notifyRoute("UploadAsset", id, [id], true)
         return yield* withGuardedBackend(backends, breaker, id, (handle) => upload(handle, id))
       }
-      return yield* runPooledWrite("UploadAsset", ctx, (handle, id) => upload(handle, id), {
-        among: yield* previewHolder(payload.previewId)
-      })
+      const ids = yield* backends.ids
+      const among = ids.length > 1 ? yield* previewHolder(payload.previewId) : Option.none()
+      return yield* runPooledWrite("UploadAsset", ctx, (handle, id) => upload(handle, id), { among })
     }),
 
     // The bytes are on the backends that say they have the hash, so the asset
@@ -1451,24 +1455,19 @@ export const makeHandlers = (
       const ctx = yield* RoutingContext
       const create = (handle: BackendHandle, id: BackendId) =>
         recordAsset(id, handle.procedures.CreateAssetFromHash(payload))
-      const direct = yield* pinnedOrSole(ctx)
-      if (Option.isSome(direct)) {
-        const id = direct.value
-        yield* notifyRoute("CreateAssetFromHash", id, [id], Option.isSome(ctx.backendId))
+      if (Option.isSome(ctx.backendId)) {
+        const id = ctx.backendId.value
+        yield* notifyRoute("CreateAssetFromHash", id, [id], true)
         return yield* withGuardedBackend(backends, breaker, id, (handle) => create(handle, id))
       }
-      const { hash } = payload
-      const answers = yield* fanOutRead(backends, (handle) => handle.procedures.HasAssetHash({ hash }), breaker)
-      const having = Array.map(
-        Array.filter(answers, (answer) => answer.value),
-        (answer) => answer.id
-      )
-      if (!Array.isReadonlyArrayNonEmpty(having)) {
-        return yield* new AssetBlobNotFound({ hash })
+      const ids = yield* backends.ids
+      if (ids.length <= 1) {
+        return yield* runPooledWrite("CreateAssetFromHash", ctx, (handle, id) => create(handle, id))
       }
+      const having = yield* findHashHolders(backends, payload.hash, breaker)
       const withPreview = Option.filter(
-        Option.map(yield* previewHolder(payload.previewId), (ids) => Array.intersection(having, ids)),
-        (ids) => Array.isReadonlyArrayNonEmpty(ids)
+        Option.map(yield* previewHolder(payload.previewId), (previewIds) => Array.intersection(having, previewIds)),
+        (matched) => Array.isReadonlyArrayNonEmpty(matched)
       )
       return yield* runPooledWrite("CreateAssetFromHash", ctx, (handle, id) => create(handle, id), {
         among: Option.orElse(withPreview, () => Option.some(having)),
