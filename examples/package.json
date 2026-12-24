@@ -6,7 +6,9 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@effect/ai-openai": "4.2.0",
     "@effect/platform-node": "4.2.0",
+    "@effect/sql-sqlite-node": "4.2.0",
     "effect": "4.2.0",
     "effect-comfy": "workspace:*"
   },
