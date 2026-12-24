@@ -1,61 +1,57 @@
 /**
- * Blurs the picture behind a window ahead, for a PNG: at an eighth of its size,
- * which leaves nothing out that such a blur would show, and takes a hundredth of
- * the time.
+ * Draws what is blurred behind a window ahead, for a PNG: the shadows and the
+ * picture, all at once and at half the size. That leaves nothing out that a blur
+ * would show, and blurs are most of the time that a PNG takes.
  */
 import * as Png from "@effect-diagram/render/Png"
 import * as Scene from "@effect-diagram/scene/Scene"
 import { Array, Effect, Option, Predicate, Record } from "effect"
 import { Base64 } from "effect/encoding"
-import { softening } from "./backdrop.ts"
 
-const COARSE = 8
+// A blur of this many pixels hides that there were no more of them.
+const LEAST = 1.5
 
 const isBlur = Predicate.isTagged("Blur")
 
-const isImage = Predicate.isTagged("Image")
+// Whether each mark is blurred, on its own or with its group, and in no other group.
+const blurredIn = ({ defs, groups = [] }: Scene.Scene, scale: number): Predicate.Predicate<Scene.Mark> => {
+  const isSoft = (name: Scene.Group["effect"]): boolean =>
+    Predicate.isString(name) &&
+    Option.exists(Record.get(defs?.effects ?? {}, name), (effect) => isBlur(effect) && effect.radius * scale >= LEAST)
+  const soft = new Set(
+    Array.flatMap(groups, ({ effect, id, parent }) => (parent === undefined && isSoft(effect) ? [id] : []))
+  )
+  return ({ group, paint }) => (group === undefined ? isSoft(paint?.effect) : soft.has(group))
+}
 
-// What there is to blur: a group with one image in it, and the effect of the group.
-const blurredIn = ({ defs, groups = [], marks }: Scene.Scene) =>
-  Option.gen(function* () {
-    const group = yield* Array.findFirst(groups, ({ effect }) => effect === softening)
-    const image = yield* Array.findFirst(marks, (mark): mark is Scene.Image => mark.group === group.id && isImage(mark))
-    const blur = yield* Option.filter(Record.get(defs?.effects ?? {}, softening), (effect) => isBlur(effect))
-    return { group, image, radius: blur.radius }
-  })
-
-/** The scene with an image that is blurred already in place of one that is to be. */
-export const softened = Effect.fnUntraced(function* (scene: Scene.Scene) {
-  const found = blurredIn(scene)
-  if (Option.isNone(found)) {
+/**
+ * The scene with one image in place of the first marks in a row that are blurred,
+ * for a PNG that has `scale` pixels to each of its units.
+ */
+export const softened = Effect.fnUntraced(function* (scene: Scene.Scene, scale: number) {
+  const coarse = Math.min(1, scale) / 2
+  const isBlurred = blurredIn(scene, coarse)
+  const [before, from] = Array.span(scene.marks, (mark) => !isBlurred(mark))
+  const [blurred, after] = Array.span(from, (mark) => isBlurred(mark))
+  if (!Array.isReadonlyArrayNonEmpty(blurred)) {
     return scene
   }
-  const { group, image, radius } = found.value
-  const small = {
-    width: Math.max(1, Math.ceil(scene.width / COARSE)),
-    height: Math.max(1, Math.ceil(scene.height / COARSE))
-  }
-  const [x, y, width, height] = [image.x / COARSE, image.y / COARSE, image.width / COARSE, image.height / COARSE]
   const drawn = yield* Png.write(
-    Scene.modify(Scene.empty(small.width, small.height), () => ({
-      marks: [{ ...image, x, y, width, height }],
-      groups: [group],
-      defs: { effects: { [softening]: { _tag: "Blur", radius: radius / COARSE } } }
-    })),
-    { scale: 1, background: "transparent" }
+    Scene.modify(scene, () => ({ marks: blurred })),
+    { scale: coarse, background: "transparent" }
   )
-  const shown: Scene.Image = {
-    ...image,
+  const { height, width } = scene
+  const { id, role } = Array.headNonEmpty(blurred)
+  const image: Scene.Image = {
+    _tag: "Image",
+    id,
+    role,
     x: 0,
     y: 0,
-    width: small.width * COARSE,
-    height: small.height * COARSE,
+    width,
+    height,
     href: `data:image/png;base64,${Base64.encode(drawn)}`,
-    fit: "fill",
-    natural: small
+    fit: "fill"
   }
-  return Scene.modify(scene, ({ groups = [], marks }) => ({
-    groups: Array.map(groups, (each) => (each === group ? { id: group.id } : each)),
-    marks: Array.map(marks, (mark) => (mark === image ? shown : mark))
-  }))
+  return Scene.modify(scene, () => ({ marks: [...before, image, ...after] }))
 })

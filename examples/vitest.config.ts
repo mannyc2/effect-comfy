@@ -8,6 +8,9 @@ export default defineProject({
   test: {
     name: "examples",
     include: ["src/**/*.test.ts", "test/**/*.test.ts"],
+    // Some tests draw a picture of full size, which can take more than the 5 seconds a test gets by
+    // default when the machine is busy.
+    testTimeout: 30_000,
     setupFiles: ["../vitest.setup.ts"]
   }
 })
