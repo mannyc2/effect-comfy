@@ -38,6 +38,7 @@ const guessWidgets = (node: EditorWorkflow.Node): ReadonlyArray<Widget> => {
       promoted: false,
       advanced: false,
       control: Option.none(),
+      height: Option.none(),
       kind:
         name === "control_after_generate"
           ? WidgetKind.Control({ mode: asText(value) })
@@ -73,6 +74,7 @@ export const plain = (name: string, label: string, kind: Kind): Widget => ({
   promoted: false,
   advanced: false,
   control: Option.none(),
+  height: Option.none(),
   kind
 })
 
@@ -195,7 +197,16 @@ const ownWidgets = (
           label: name,
           kind: (held: unknown) => guessedKind("*", held)
         }))
-        return { name, label: added.label, linked, promoted, advanced: false, control, kind: added.kind(holds) }
+        return {
+          name,
+          label: added.label,
+          linked,
+          promoted,
+          advanced: false,
+          control,
+          height: Option.none(),
+          kind: added.kind(holds)
+        }
       },
       onSome: (slot) => {
         const isShared = Array.contains(shared, name)
@@ -216,6 +227,7 @@ const ownWidgets = (
           promoted,
           advanced: slot.display?.advanced === true,
           control,
+          height: Option.none(),
           kind: inputKind(slot, {
             value: holds,
             values,

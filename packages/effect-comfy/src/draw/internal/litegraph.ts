@@ -15,8 +15,7 @@ import { isUnder } from "./slots.ts"
 // it.
 const line = widgetHeight + gap
 
-/** The height of a widget's row in a node so wide. */
-export const heightOf = (kind: WidgetKind, width: number): Height =>
+const kindHeight = (kind: WidgetKind, width: number): Height =>
   WidgetKind.$match(kind, {
     TextBox: () => ({ least: 50 }),
     Markdown: () => ({ least: 50 }),
@@ -46,8 +45,12 @@ export const heightOf = (kind: WidgetKind, width: number): Height =>
     Special: () => line
   })
 
+/** The height of a widget's row in a node so wide. */
+export const heightOf = ({ height, kind }: Pick<Widget, "height" | "kind">, width: number): Height =>
+  Option.getOrElse(height, () => kindHeight(kind, width))
+
 /** Whether a widget takes what is left of its node. */
-export const isGrowing = (kind: WidgetKind): boolean => !Predicate.isNumber(heightOf(kind, 0))
+export const isGrowing = (kind: WidgetKind): boolean => !Predicate.isNumber(kindHeight(kind, 0))
 
 // The names of the widgets that a node shows, those in a group of rows too.
 const namesOf = ({ widgets }: Node): ReadonlySet<string> =>
@@ -102,7 +105,7 @@ const isPicture = ({ kind }: Widget): boolean => WidgetKind.$is("Picture")(kind)
 const leastHeight = (node: Node): number => {
   const rows = Math.max(socketRows(node).length, node.outputs.length, 1) * rowHeight
   const widgets = Array.filter(node.widgets, (widget) => !isPicture(widget))
-  const heights = Array.map(widgets, ({ kind }) => heightOf(kind, 0))
+  const heights = Array.map(widgets, (widget) => heightOf(widget, 0))
   const growing = Array.filter(widgets, ({ kind }) => isGrowing(kind)).length
   return Array.isReadonlyArrayNonEmpty(heights) ? rows + least(heights) + growing * gap + 8 + 6 : rows + 6
 }

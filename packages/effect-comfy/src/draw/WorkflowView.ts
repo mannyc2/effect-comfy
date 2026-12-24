@@ -11,7 +11,7 @@
  *
  * `makePart` shows only some of a workflow, and `makeInside` what is in one of
  * its subgraphs. `withPictures`, `withHighlight`, `withFailure` and `withIds`
- * add to a view what the file does not say.
+ * add to a view what the file does not say, and `withoutNotes` leaves some out.
  *
  * @since 0.0.5
  */
@@ -195,6 +195,7 @@ export const WidgetKind: Data.TaggedEnum.Constructor<WidgetKind> = Kinds.WidgetK
  * whose own node shows it. `advanced` when Nodes 2.0 keeps it folded away, which
  * it does with no promoted one. `control` is what the editor does to its value
  * after each run, such as `randomize`, for one with a "control after generate".
+ * `height` is what a layout gave it in place of a share of the node's.
  *
  * @since 0.0.5
  * @category models
@@ -206,6 +207,7 @@ export interface Widget {
   readonly promoted: boolean
   readonly advanced: boolean
   readonly control: Option.Option<string>
+  readonly height: Option.Option<number>
   readonly kind: WidgetKind
 }
 
@@ -272,9 +274,21 @@ export interface Reroute extends Point {
 }
 
 /**
+ * A place that a layout leads a link through, and the way it runs there: 0 to
+ * the right, and a quarter turn, in radians, down.
+ *
+ * @since 0.0.6
+ * @category models
+ */
+export interface Bend extends Point {
+  readonly angle: number
+}
+
+/**
  * A link, from an output to an input, by way of the reroute dots in `through`.
  * One that is `hidden` shows as a label at each end, with the name it was given
- * or else its type.
+ * or else its type. `bends` are where a layout leads it around the nodes in its
+ * way, after its dots: the picture shows none there.
  *
  * @since 0.0.5
  * @category models
@@ -285,6 +299,7 @@ export interface Link {
   readonly from: End
   readonly to: End
   readonly through: ReadonlyArray<Reroute>
+  readonly bends: ReadonlyArray<Bend>
   readonly hidden: boolean
   readonly name: Option.Option<string>
   readonly faded: boolean
@@ -438,8 +453,7 @@ export const make = Effect.fnUntraced(function* (
       Option.isSome(subgraph) || Record.has(virtual, node.type) ? Option.none() : Record.get(specs, node.type)
     // The editor makes a note and a partner's node yellow, until the file says
     // otherwise.
-    const isYellow =
-      node.type === "Note" || node.type === "MarkdownNote" || Option.exists(spec, ({ apiNode }) => apiNode === true)
+    const isYellow = Names.isNote(node.type) || Option.exists(spec, ({ apiNode }) => apiNode === true)
     const held = Record.get(known, `${node.id}`)
     const shared = Array.map(Option.isSome(subgraph) ? (subgraph.value.inputs ?? []) : [], ({ name }) => name)
     const widgets = widgetsOf(node, spec, shared)
@@ -497,6 +511,7 @@ export const make = Effect.fnUntraced(function* (
     from: link.from,
     to,
     through: throughOf(link),
+    bends: [],
     ...presentationOf(link),
     faded: false
   })
@@ -845,6 +860,39 @@ export const withFailure = (view: WorkflowView, id: string): WorkflowView => {
     nodes: Array.map(view.nodes, (node) => (Option.contains(failed, node.id) ? { ...node, failed: true } : node))
   }
 }
+
+/**
+ * Whether a node is a note of the workflow's author, which runs nothing.
+ *
+ * @since 0.0.6
+ * @category guards
+ */
+export const isNote = ({ classType }: Node): boolean => Names.isNote(classType)
+
+/**
+ * The view without the notes of its author, for a picture of what runs. The
+ * `workflow` of the view keeps them.
+ *
+ * **Example** (Leaving out a note)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const file = { nodes: [{ id: 1, type: "Note", widgets_values: ["Try 30 steps"] }, { id: 2, type: "KSampler" }], links: [] }
+ * const view = Effect.runSync(WorkflowView.make(Effect.runSync(EditorWorkflow.decode(file)), {}))
+ *
+ * Array.map(WorkflowView.withoutNotes(view).nodes, ({ classType }) => classType) // => ["KSampler"]
+ * ```
+ *
+ * @since 0.0.6
+ * @category combinators
+ */
+export const withoutNotes = (view: WorkflowView): WorkflowView => ({
+  ...view,
+  nodes: Array.filter(view.nodes, (node) => !isNote(node))
+})
 
 /**
  * The view with each node's id on a badge above it, as the editor shows it when

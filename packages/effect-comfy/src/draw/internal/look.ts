@@ -32,9 +32,27 @@ export interface Placed {
 /** How wide a string is when it is set this way. */
 export type Measure = (text: string, type: Omit<Type, "color">) => number
 
-/** A look. Its nodes stand on a `shadow`, which is blurred by `blur`. */
+/**
+ * A look. Its nodes stand on a `shadow`, which is blurred by `blur`. A line of a
+ * text box is `line` high, and as wide as its node but for what is `beside` it.
+ * All else in the box is `above` high. `hidesLinked` when a widget that a link
+ * feeds is only a socket.
+ *
+ * `titleWidth` is how wide an open node is that shows its title whole, and
+ * `proseHeight` how high the Markdown of a node of that width is, up to about
+ * `most`. It draws the text to find out, so the pen is one to throw away.
+ */
 export interface Painter {
+  readonly textBox: { readonly line: number; readonly above: number; readonly beside: number }
   readonly arrange: (node: Node, measure: Measure) => Placed
   readonly drawNode: (pen: Pen, theme: Theme, placed: Placed) => void
+  readonly titleWidth: (node: Node, measure: Measure) => number
+  readonly proseHeight: (
+    pen: Pen,
+    theme: Theme,
+    text: string,
+    size: { readonly width: number; readonly most: number }
+  ) => number
   readonly blur: number
+  readonly hidesLinked: boolean
 }

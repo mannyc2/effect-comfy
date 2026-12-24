@@ -3,7 +3,7 @@
  */
 import { Console, Effect, Layer, Schema } from "effect"
 import { CliError } from "effect/cli"
-import { Fonts, WorkflowImage, type WorkflowView } from "effect-comfy/draw"
+import { Fonts, Layout, WorkflowImage, type WorkflowView } from "effect-comfy/draw"
 import { safeLines } from "./unusable.ts"
 
 /** The workflow could not be drawn; it says why. */
@@ -30,13 +30,15 @@ export const draw = Effect.fnUntraced(
     if (format === "svg") {
       return new TextEncoder().encode(yield* WorkflowImage.svg(view, options))
     }
-    for (const name of Fonts.missing(yield* WorkflowImage.scene(view, options), files)) {
+    const placed = yield* WorkflowImage.place(view, options)
+    const settled = { ...options, layout: Layout.saved }
+    for (const name of Fonts.missing(yield* WorkflowImage.scene(placed, settled), files)) {
       yield* Console.error(
         `The ${languages[name]} text is left blank: this machine has no typeface for it where one is usually kept. ` +
           "Pass a font file that has it with --font."
       )
     }
-    return yield* WorkflowImage.png(view, options)
+    return yield* WorkflowImage.png(placed, settled)
   },
   (self, _view, _options, { files }) =>
     Effect.scoped(

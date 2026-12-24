@@ -19,6 +19,13 @@ export * as Fonts from "./Fonts.ts"
 export * as Frame from "./Frame.ts"
 
 /**
+ * Where its nodes are: where their author put them, or laid out for a picture.
+ *
+ * @since 0.0.6
+ */
+export * as Layout from "./Layout.ts"
+
+/**
  * How its nodes look: as in ComfyUI's Nodes 2.0, or on its classic canvas.
  *
  * @since 0.0.5

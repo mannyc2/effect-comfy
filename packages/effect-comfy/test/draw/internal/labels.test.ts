@@ -30,6 +30,7 @@ const wire = (
     from: { nodeId: "1", slot },
     to: { nodeId: "2", slot: id },
     through: [],
+    bends: [],
     hidden: true,
     name: Option.fromUndefinedOr(name),
     faded: false,

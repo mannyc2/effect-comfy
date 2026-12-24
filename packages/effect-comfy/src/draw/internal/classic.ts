@@ -67,7 +67,7 @@ const place = (node: Node, measure: Measure): Omit<Placed, "badge" | "reach"> =>
   }
   const start = (slotRows > 0 ? slotRows * rowHeight + gap : 0) + 2
   const heights = divided(
-    Array.map(node.widgets, ({ kind }) => Litegraph.heightOf(kind, size.x)),
+    Array.map(node.widgets, (widget) => Litegraph.heightOf(widget, size.x)),
     size.y - start
   )
   const [bottom, widgets] = Array.mapAccum(
@@ -656,5 +656,12 @@ const drawSockets = (pen: Pen, theme: Theme, { inputs, node, outputs }: Placed):
 export const painter: Painter = {
   arrange,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
-  blur: 0.75
+  blur: 0.75,
+  hidesLinked: false,
+  textBox: { line: 11, above: 24, beside: 44 },
+  titleWidth: (node, measure) => Math.ceil(measure(Bodies.titleOn(node), titleType)) - titleRoom(node, 0),
+  proseHeight: (pen, theme, text, { most, width }) => {
+    const box = { x: 0, y: 0, width, height: most }
+    return Prose.draw(pen, text, inset(box), sheet(theme)) + 10
+  }
 }

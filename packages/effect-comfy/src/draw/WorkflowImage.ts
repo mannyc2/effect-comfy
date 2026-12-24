@@ -6,6 +6,7 @@
  * on a colored backdrop. The image holds the workflow too, so that it opens
  * when the file is dropped on ComfyUI's editor. `scene` gives the drawing
  * itself, an effect-diagram scene, to put in a diagram or a film of your own.
+ * `place` is the part of the work that finds where the nodes go.
  *
  * @since 0.0.5
  */
@@ -21,8 +22,10 @@ import * as Fonts from "./Fonts.ts"
 import * as Frame from "./Frame.ts"
 import { arrange, canvasFills, drawCanvas, drawWorkflow } from "./internal/compose.ts"
 import { isPanel } from "./internal/names.ts"
+import { laidOut } from "./internal/layout/view.ts"
 import * as Pen from "./internal/pen.ts"
 import * as Typeset from "./internal/typeset.ts"
+import * as Layout from "./Layout.ts"
 import * as Look from "./Look.ts"
 import * as Theme from "./Theme.ts"
 import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
@@ -30,6 +33,8 @@ import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
 /**
  * How a workflow is drawn.
  *
+ * - `layout`: `Layout.saved` unless given, with the nodes where they are in the
+ *   view. `Layout.tidy` is the easiest to read, and there are more.
  * - `look`: `Look.nodes2` unless given; `Look.classic` is the other.
  * - `theme`: `Theme.dark` unless given.
  * - `frame`: `Frame.window()` unless given.
@@ -47,6 +52,7 @@ import { type Picture, WidgetKind, type WorkflowView } from "./WorkflowView.ts"
  * @category models
  */
 export interface Options {
+  readonly layout?: Layout.Layout | undefined
   readonly look?: Look.Look | undefined
   readonly theme?: Theme.Theme | undefined
   readonly frame?: Frame.Frame | undefined
@@ -81,6 +87,9 @@ const failed = ({ reason }: Png.PngError | Text.FontError): DrawFailed => new Dr
 const LONGEST = 8000
 const MOST = 24_000_000
 
+// The shape of picture that a workflow is laid out for when none is asked for.
+const natural: Frame.Size = { width: 1600, height: 1000 }
+
 // How many pixels of a PNG there are to one of its scene, along each side.
 const sharpness = ({ height, width }: Frame.Size, { scale = 2 }: Options): number =>
   Math.min(scale, LONGEST / Math.max(width, height), Math.sqrt(MOST / (width * height)))
@@ -103,6 +112,51 @@ const sharpness = ({ height, width }: Frame.Size, { scale = 2 }: Options): numbe
  */
 export const fitsPng = ({ mime }: Picture): boolean =>
   mime === "image/png" || mime === "image/jpeg" || mime === "image/gif"
+
+/**
+ * The view with its nodes, links and groups where the `layout` of the options
+ * has them, for a picture with the rest of the options. The other functions do
+ * this themselves. It is for a caller that draws one layout more than once, with
+ * `Layout.saved`, or wants to know where things are.
+ *
+ * **Example** (Drawing one layout in two themes)
+ *
+ * ```ts import.meta.vitest
+ * import { NodeServices } from "@effect/platform-node"
+ * import { Effect } from "effect"
+ * import { Fonts, Layout, Theme, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow } from "effect-comfy/workflow"
+ *
+ * const drawn = Effect.gen(function* () {
+ *   const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(Samples.txt2imgEditor), {})
+ *   const placed = yield* WorkflowImage.place(view, { layout: Layout.tidy })
+ *   return yield* Effect.forEach([Theme.dark, Theme.light], (theme) => WorkflowImage.scene(placed, { theme }))
+ * })
+ * const scenes = await Effect.runPromise(drawn.pipe(Effect.provide(Fonts.layer), Effect.provide(NodeServices.layer)))
+ *
+ * scenes[0].width === scenes[1].width // => true
+ * ```
+ *
+ * @since 0.0.6
+ * @category drawing
+ */
+export const place = Effect.fnUntraced(function* (
+  view: WorkflowView,
+  { frame = Frame.window(), layout = Layout.saved, look = Look.nodes2, size, theme = Theme.dark }: Options
+): Effect.fn.Return<WorkflowView, DrawFailed, Text.Fonts> {
+  if (layout.style === "Saved") {
+    return view
+  }
+  const pen = Pen.make(yield* Effect.mapError(Typeset.measure, (error) => failed(error)))
+  const room = Option.some(size ?? natural)
+  return laidOut(view, layout.style, {
+    painter: look.painter,
+    theme,
+    pen,
+    scaleFor: (box) => frame.framing.arrange(box, room).scale
+  })
+})
 
 /**
  * A workflow as an effect-diagram scene.
@@ -140,7 +194,7 @@ export const scene = Effect.fnUntraced(function* (
   const { framing } = frame
   const { painter } = look
   const pen = Pen.make(yield* Effect.mapError(Typeset.measure, (error) => failed(error)))
-  const arranged = arrange(view, painter, (text, type) => pen.width(text, type))
+  const arranged = arrange(yield* place(view, options), painter, (text, type) => pen.width(text, type))
   const { bounds } = arranged
   const stage = framing.arrange(bounds, Option.fromUndefinedOr(size))
   // A file can have its nodes anywhere.
@@ -154,19 +208,19 @@ export const scene = Effect.fnUntraced(function* (
     y: canvas.y + canvas.height / 2 - (bounds.y + bounds.height / 2) * scale,
     scale
   }
-  const shown = {
+  const window = {
     x: (canvas.x - to.x) / scale,
     y: (canvas.y - to.y) / scale,
     width: canvas.width / scale,
     height: canvas.height / scale
   }
-  const isDrawable = Array.every([scale, to.x, to.y], (each) => Number.isFinite(each)) && Geometry.isFiniteBox(shown)
-  if (!isDrawable || Math.min(scale, shown.width, shown.height) <= 0) {
+  const isDrawable = Array.every([scale, to.x, to.y], (each) => Number.isFinite(each)) && Geometry.isFiniteBox(window)
+  if (!isDrawable || Math.min(scale, window.width, window.height) <= 0) {
     return yield* new DrawFailed({ reason: "its nodes are too far apart to fit in a picture" })
   }
   framing.draw(pen, theme, stage, {
     canvas: () =>
-      pen.group({ to }, () => drawCanvas(pen, theme, shown, scale * Math.min(1, sharpness(stage, options)))),
+      pen.group({ to }, () => drawCanvas(pen, theme, window, scale * Math.min(1, sharpness(stage, options)))),
     nodes: () => pen.group({ to }, () => drawWorkflow(pen, painter, theme, arranged))
   })
   const { effects, fills } = framing.defs(theme, stage)
