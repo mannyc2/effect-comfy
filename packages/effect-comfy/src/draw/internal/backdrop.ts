@@ -22,6 +22,3 @@ export interface Scenery {
 
 /** Fills the picture, before the window is drawn on it. */
 export type Painting = (pen: Pen, scenery: Scenery) => void
-
-/** The effect that `WorkflowImage.png` draws ahead at a small size, since it is slow at the size of the picture. */
-export const softening = "softened"

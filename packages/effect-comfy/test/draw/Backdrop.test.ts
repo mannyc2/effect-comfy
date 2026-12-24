@@ -185,13 +185,13 @@ layer(Env)("Backdrop", (it) => {
     })
   )
 
-  it.effect("blurs the picture at a small size for a PNG, which has every pixel of its own", () =>
+  it.effect("blurs what is behind the window at half the size for a PNG, which has every pixel of its own", () =>
     Effect.gen(function* () {
       const view = yield* viewOf({ nodes: [{ id: 9, type: "SaveImage", size: [300, 300] }] })
       const bytes = yield* WorkflowImage.png(view, { size: { width: 300, height: 200 }, scale: 1 })
       const picture = Option.getOrThrow(WorkflowView.picture(bytes))
       const { rasterize } = yield* Png.Rasterizer
-      const asked: Array<string> = []
+      const asked: Array<readonly [svg: string, scale: number | undefined]> = []
       const png = yield* WorkflowImage.png(WorkflowView.withPictures(view, { "9": picture }), {
         size,
         scale: 1,
@@ -200,21 +200,22 @@ layer(Env)("Backdrop", (it) => {
       }).pipe(
         Effect.provideService(Png.Rasterizer, {
           rasterize: (svg, options) => {
-            asked.push(svg)
+            asked.push([svg, options.scale])
             return rasterize(svg, options)
           }
         })
       )
       const { height, width } = Option.getOrThrow(WorkflowView.picture(png))
       assert.deepStrictEqual([width, height], [size.width, size.height])
-      const [first = "", second = "", ...others] = asked
-      assert.deepStrictEqual(others, [])
-      assert.include(first, 'width="150" height="79"')
-      assert.include(first, "<feGaussianBlur")
-      assert.include(second, 'width="1200" height="630"')
-      // The shadows of the window and of its node, and no other.
-      const plain = yield* WorkflowImage.svg(view, { size, embed: false })
-      assert.strictEqual(blurs(second), blurs(plain))
+      // The picture with the two shadows of the window, and then all else with the
+      // shadow of its node.
+      assert.deepStrictEqual(
+        Array.map(asked, ([svg, scale]) => [blurs(svg), scale]),
+        [
+          [3, 0.5],
+          [1, 1]
+        ]
+      )
     })
   )
 })
