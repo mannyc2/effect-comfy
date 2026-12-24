@@ -297,7 +297,8 @@ Any API workflow, built or exported from the editor, can be checked before it co
 required inputs, kinds, ranges, fixed choices, link types, loops and ComfyUI's dynamic inputs.
 `ComfyPreflight.check` runs the same check against the server's own definitions, asking only for
 the classes the workflow uses, and also finds the classes, model files and input images the server
-lacks, each with the nearest it has. Both report every problem at once:
+lacks, each with the nearest it has; `checkAll` gives a report for each of several workflows. They
+all report every problem at once:
 
 ```ts
 import { ComfyPreflight } from "effect-comfy"
