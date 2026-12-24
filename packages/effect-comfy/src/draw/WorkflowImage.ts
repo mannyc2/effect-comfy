@@ -366,6 +366,6 @@ export const layerWith = (
  * @since 0.0.5
  * @category layers
  */
-export const layer: Layer.Layer<Png.Rasterizer | Text.Fonts, DrawFailed, FileSystem.FileSystem | Path.Path> = layerWith(
-  Fonts.noFiles
-)
+export const layer: Layer.Layer<Png.Rasterizer | Text.Fonts, DrawFailed, FileSystem.FileSystem | Path.Path> =
+  // Pure, so that a bundler leaves resvg out of a page that only draws SVGs.
+  /* @__PURE__ */ layerWith(Fonts.noFiles)

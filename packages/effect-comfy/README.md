@@ -563,6 +563,16 @@ your own.
 `WorkflowGeometry.make` says where everything is in that picture, as data: each node with its sockets and
 widgets, the way of each link, and the groups. With it a page can point at a part of the picture.
 
+A web page can draw too, without a server that sees the workflow. It gives `Fonts.layerFrom` the typefaces,
+which are in this package's `fonts` folder (`effect-comfy/fonts/inter-400.ttf` and so on), and
+`WorkflowImage.svg` needs nothing else. A canvas can make a PNG of that, so such a page needs no resvg:
+
+```ts
+const fonts = Fonts.layerFrom((file) =>
+  Effect.tryPromise(async () => new Uint8Array(await (await fetch(`/fonts/${file}`)).arrayBuffer()))
+)
+```
+
 What is not in the picture:
 
 - what a custom node draws with JavaScript of its own: such a node shows its inputs and outputs, and

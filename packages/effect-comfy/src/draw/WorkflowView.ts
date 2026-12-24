@@ -425,6 +425,25 @@ export class AmbiguousName extends Schema.TaggedError<AmbiguousName, { readonly 
  * Array.map(view.nodes[2].widgets, ({ label }) => label) // => ["width", "height", "batch_size"]
  * ```
  *
+ * **Example** (Showing a class on its own, with its defaults)
+ *
+ * ```ts import.meta.vitest
+ * import { Array, Effect, Schema } from "effect"
+ * import { WorkflowView } from "effect-comfy/draw"
+ * import { Samples } from "effect-comfy/testing"
+ * import { EditorWorkflow, NodeSpec } from "effect-comfy/workflow"
+ *
+ * const specs = NodeSpec.fromObjectInfo(Schema.decodeUnknownSync(NodeSpec.ObjectInfo)(Samples.objectInfo))
+ * // A few classes have an input that only the editor can fill in, which this drops.
+ * const options = { unplaceable: "drop" } as const
+ * const alone = EditorWorkflow.fromApi({ "1": { class_type: "KSampler", inputs: {} } }, specs, options)
+ * const view = Effect.runSync(Effect.flatMap(alone, (editor) => WorkflowView.make(editor, specs)))
+ *
+ * view.nodes[0].inputs[0].label // => "model"
+ * view.nodes[0].outputs[0].label // => "LATENT"
+ * Array.map(view.nodes[0].widgets, ({ label }) => label).includes("sampler_name") // => true
+ * ```
+ *
  * @since 0.0.5
  * @category constructors
  */
