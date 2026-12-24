@@ -1,7 +1,9 @@
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Schema, String } from "effect"
-import { ComfyError, ComfySchema } from "../src/index.ts"
+import { type ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { badWorkflow, client, Env, generatedId, promptId, sentBodies, workflow } from "./ComfyRpcEnv.ts"
+
+const decodeInterrupt = Schema.decodeUnknownEffect(Schema.toCodecJson(ComfyRpcs.Interrupt.payloadSchema))
 
 layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
   it.effect("calls ComfyUI through the in-process client", () =>
@@ -45,6 +47,35 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
         []
       )
     }).pipe(Effect.scoped)
+  )
+
+  it.effect("Interrupt names the prompt to stop, or says it stops any", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* decodeInterrupt({ promptId }), { promptId })
+      assert.deepStrictEqual(yield* decodeInterrupt({ any: true }), { any: true })
+      const refusal = (input: unknown) => Effect.map(Effect.flip(decodeInterrupt(input)), (error) => error.message)
+      assert.include(yield* refusal({}), "Give promptId, or any to interrupt whatever runs")
+      assert.include(yield* refusal({ any: false }), "Give promptId, or any to interrupt whatever runs")
+      assert.include(yield* refusal({ promptId: undefined }), "Expected string")
+      assert.include(yield* refusal({ promptId, any: true }), "Give either promptId or any, not both")
+    })
+  )
+
+  it.effect("does not compile an Interrupt that leaves open what it stops", () =>
+    Effect.sync(() => {
+      const mistakes = [
+        // @ts-expect-error nothing says what to stop
+        (comfy: ComfyClient.ComfyClient["Service"]) => comfy("Interrupt", {}),
+        // @ts-expect-error an id that is not there stops no prompt
+        (comfy: ComfyClient.ComfyClient["Service"]) => comfy("Interrupt", { promptId: undefined }),
+        (comfy: ComfyClient.ComfyClient["Service"], found: ComfySchema.PromptId | undefined) =>
+          // @ts-expect-error the id may be missing
+          comfy("Interrupt", { promptId: found }),
+        // @ts-expect-error one prompt or any, not both
+        (comfy: ComfyClient.ComfyClient["Service"]) => comfy("Interrupt", { promptId, any: true })
+      ]
+      assert.lengthOf(mistakes, 4)
+    })
   )
 })
 

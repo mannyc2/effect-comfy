@@ -1,6 +1,6 @@
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Formatter, Layer, Option, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Formatter, Layer, Option, Ref, Schema, Stream, String } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientError, type HttpClientRequest, HttpClientResponse } from "effect/http"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import {
@@ -285,7 +285,8 @@ const twoBackendPool = (
       directory: Context.get(ctx, PromptDirectory.PromptDirectory),
       backends: Context.get(ctx, ComfyBackends.ComfyBackends),
       gpu0Url: a.connection.baseUrl,
-      gpu1Url: b.connection.baseUrl
+      gpu1Url: b.connection.baseUrl,
+      fakes: [a.fake, b.fake]
     }
   })
 
@@ -378,6 +379,44 @@ const fileOn = (client: ComfyClient.ComfyClient["Service"], ref: ComfySchema.Ima
     onSuccess: (bytes) => Array.fromIterable(bytes),
     onFailure: (error) => (isRequestError(error) ? `status ${error.status}` : Formatter.format(error))
   })
+
+layer(PlatformLayer, { buildPerTest: true })("ComfyPool interrupting", (it) => {
+  const interruptedPool = Effect.gen(function* () {
+    const { fakes, pool } = yield* twoBackendPool(orderedRouter(() => [gpu0, gpu1], []))
+    return {
+      pool,
+      // What each backend was asked to interrupt, gpu-0 first.
+      interrupts: Effect.forEach(fakes, (fake) =>
+        Effect.map(Ref.get(fake.posts), (posts) =>
+          Array.map(
+            Array.filter(posts, (post) => post.path === "/interrupt"),
+            (post) => post.body
+          )
+        )
+      )
+    }
+  })
+
+  it.effect("interrupts a prompt on the backend that has it, and asks no other", () =>
+    Effect.gen(function* () {
+      const { interrupts, pool } = yield* interruptedPool
+      const { promptId } = yield* pool("QueuePrompt", { workflow }).pipe(PoolRouting.withBackend("gpu-1"))
+      yield* pool("Interrupt", { promptId })
+      assert.deepStrictEqual(yield* interrupts, [[], [{ prompt_id: promptId }]])
+    })
+  )
+
+  it.effect("interrupts whatever runs only on the backend the caller names", () =>
+    Effect.gen(function* () {
+      const { interrupts, pool } = yield* interruptedPool
+      const error = yield* Effect.flip(pool("Interrupt", { any: true }))
+      assert.instanceOf(error, PoolError.BackendRequired)
+      assert.deepStrictEqual(yield* interrupts, [[], []])
+      yield* pool("Interrupt", { any: true }).pipe(PoolRouting.withBackend("gpu-1"))
+      assert.deepStrictEqual(yield* interrupts, [[], [{}]])
+    })
+  )
+})
 
 layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run needs", (it) => {
   it.effect("runs a write where the router puts it, copying there the files it loads", () =>

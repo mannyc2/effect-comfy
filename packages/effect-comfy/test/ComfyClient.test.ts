@@ -1302,7 +1302,7 @@ layer(Env, { buildPerTest: true })("REST procedures", (it) => {
       yield* comfy("CancelQueued", { promptIds: [promptIdOf("a"), promptIdOf("b")] })
       yield* comfy("ClearQueue", undefined)
       yield* comfy("Interrupt", { promptId: promptIdOf("a") })
-      yield* comfy("Interrupt", {})
+      yield* comfy("Interrupt", { any: true })
       yield* comfy("FreeMemory", {})
       yield* comfy("FreeMemory", { unloadModels: false })
       yield* comfy("DeleteHistory", { promptIds: [promptIdOf("c")] })

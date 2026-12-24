@@ -92,7 +92,7 @@ export class NoAvailableBackend extends Schema.TaggedError<NoAvailableBackend, {
 
 /**
  * A procedure that targets one specific ComfyUI server (such as `ClearQueue`,
- * `ClearHistory`, `FreeMemory`, `Interrupt` without `promptId`,
+ * `ClearHistory`, `FreeMemory`, `Interrupt` with `any`,
  * `GetSystemStats`, or unscoped local `*Workflow*` calls) was called without
  * `x-comfy-backend` against a pool with more than one backend.
  *

@@ -169,7 +169,9 @@ export const ConsoleMonitorLogic = ConsoleMonitorDef.logic({
       $.model.busyAction !== null
         ? $.model
         : $.evolve({ busyAction: "interrupt", notice: null, error: null }).run(
-            InterruptPrompt.make({}).pipe(Command.match(mapCommand("Interrupted running prompt")))
+            InterruptPrompt.make({ target: { any: true } }).pipe(
+              Command.match(mapCommand("Interrupted running prompt"))
+            )
           ),
     RequestedCancelPrompt: ($, { promptId }) =>
       $.model.busyAction !== null ? $.model : $.evolve(cancelPatch(promptId)).run(cancelCommand(promptId)),

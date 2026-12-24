@@ -945,24 +945,24 @@ export const makeHandlers = (
         mutates([ReactivityKeys.queue])
       ),
 
-    Interrupt: ({ promptId }: { readonly promptId?: PromptId | undefined }) =>
+    Interrupt: (target: Rpc.Payload<typeof ComfyRpcs.Interrupt>) =>
       Effect.gen(function* () {
         const ctx = yield* RoutingContext
         if (Option.isSome(ctx.backendId)) {
           yield* withGuardedBackend(backends, breaker, ctx.backendId.value, (handle) =>
-            handle.procedures.Interrupt({ promptId })
+            handle.procedures.Interrupt(target)
           )
           return
         }
-        if (promptId === undefined) {
+        if (target.promptId === undefined) {
           const id = yield* singleOrRequire("Interrupt", ctx)
-          yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.Interrupt({ promptId }))
+          yield* withGuardedBackend(backends, breaker, id, (handle) => handle.procedures.Interrupt(target))
           return
         }
-        const owner = yield* locatePrompt(backends, directory, promptId, breaker)
+        const owner = yield* locatePrompt(backends, directory, target.promptId, breaker)
         if (Option.isSome(owner)) {
           yield* withGuardedBackend(backends, breaker, owner.value, (handle) =>
-            handle.procedures.Interrupt({ promptId })
+            handle.procedures.Interrupt(target)
           ).pipe(Effect.catchTag("UnknownBackend", () => Effect.void))
         }
       }).pipe(mutates([ReactivityKeys.queue, ReactivityKeys.history])),

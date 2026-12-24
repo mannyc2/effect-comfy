@@ -45,7 +45,7 @@ describe("ConsoleMonitorLogic", () => {
       s.send(ConsoleMonitorMessage.SelectedTab({ tab: "queue" }))
         .send(ConsoleMonitorMessage.RequestedInterrupt())
         .expectExact(InterruptPrompt)
-      assert.deepStrictEqual(s.pending[0]?.command.args, {})
+      assert.deepStrictEqual(s.pending[0]?.command.args, { target: { any: true } })
       assert.strictEqual(s.model.busyAction, "interrupt")
 
       s.resolve(InterruptPrompt, undefined)
