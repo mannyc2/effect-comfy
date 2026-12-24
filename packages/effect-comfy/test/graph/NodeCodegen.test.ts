@@ -63,6 +63,18 @@ const outputsOf = (names: ReadonlyArray<string>) =>
     Pick: spec("Pick", { outputs: Array.map(names, (name) => ({ name, type: "IMAGE", isList: false })) })
   }).source
 
+// The module for a server whose `VAELoader` lists `names`, and another class
+// with an input of that name.
+const vaeLoaderListing = (names: ReadonlyArray<string>) =>
+  NodeCodegen.generate({
+    VAELoader: NodeSpec.fromDefinition("VAELoader", {
+      name: "VAELoader",
+      input: { required: { vae_name: [names] } },
+      output: ["VAE"]
+    }),
+    SpaceMode: spec("SpaceMode", { inputs: [choice("vae_name", names)] })
+  })
+
 // The generated declaration of one class: the module puts a blank line between them.
 const declarationOf = (source: string, classType: string) =>
   Option.getOrElse(
@@ -206,6 +218,22 @@ describe("NodeCodegen", () => {
     )
     assert.include(source, "checkpoint: Graph.file(),")
     assert.include(source, "windows: Graph.file(),\n")
+  })
+
+  it("writes VAELoader the same whichever files its server has, as a list of files", () => {
+    // ComfyUI lists `pixel_space` besides the VAEs it finds, and `taesd` when it finds its halves.
+    const none = vaeLoaderListing(["pixel_space"])
+    assert.include(declarationOf(none.source, "VAELoader"), "vae_name: Graph.file()")
+    assert.strictEqual(none.hashes["VAELoader"], vaeLoaderListing(["taesd", "pixel_space"]).hashes["VAELoader"])
+    assert.strictEqual(
+      none.hashes["VAELoader"],
+      vaeLoaderListing(["made-up.safetensors", "pixel_space"]).hashes["VAELoader"]
+    )
+    // Another class's list of such names is as fixed as it looks.
+    assert.include(
+      declarationOf(none.source, "SpaceMode"),
+      'vae_name: Graph.combo(["pixel_space"], { default: "pixel_space" })'
+    )
   })
 
   it("writes a DynamicCombo with each option's inputs, in optional when it can be left out", () => {
