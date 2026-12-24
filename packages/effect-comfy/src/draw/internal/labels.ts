@@ -54,8 +54,8 @@ interface Stack extends Pick<Label, "link" | "side" | "end" | "socket"> {
 // The editor settles labels in this order, so that one in the way of another
 // is always the one that keeps its place.
 const inOrder = Array.sortBy<ReadonlyArray<Stack>>(
-  Order.mapInput(Order.Number, ({ end }) => numeric(end.node)),
-  Order.mapInput(Order.String, ({ end }) => end.node),
+  Order.mapInput(Order.Number, ({ end }) => numeric(end.nodeId)),
+  Order.mapInput(Order.String, ({ end }) => end.nodeId),
   Order.mapInput(Order.Number, ({ side }) => (side === "Output" ? 0 : 1)),
   Order.mapInput(Order.Number, ({ socket }) => socket.y),
   Order.mapInput(Order.Number, ({ end }) => end.slot),
@@ -66,13 +66,13 @@ const inOrder = Array.sortBy<ReadonlyArray<Stack>>(
 const stacksOf = (wires: ReadonlyArray<Wire>): ReadonlyArray<Stack> => {
   const ends = Array.flatMap(
     Array.filter(wires, ({ link }) => link.hidden),
-    ({ from, link, to }) => [
+    ({ from, link, to }: Wire) => [
       { link, side: "Output" as const, end: link.from, socket: from },
       { link, side: "Input" as const, end: link.to, socket: to }
     ]
   )
   const shared = Array.groupBy(ends, ({ end, link, side }) =>
-    Array.join([side, end.node, `${end.slot}`, Option.getOrElse(link.name, () => "")], "/")
+    Array.join([side, end.nodeId, `${end.slot}`, Option.getOrElse(link.name, () => "")], "/")
   )
   return inOrder(
     Array.map(Record.values(shared), (each) => {
@@ -102,7 +102,7 @@ export const labelsOf = (wires: ReadonlyArray<Wire>, measure: Measure): Readonly
     const width = measure(text, type) + 2 * padding
     const x = side === "Output" ? socket.x + fromSocket : socket.x - fromSocket - width
     const box = (y: number): Box => ({ x, y, width, height })
-    const above = Option.filter(Array.last(labels), (last) => last.end.node === end.node && last.side === side)
+    const above = Option.filter(Array.last(labels), (last) => last.end.nodeId === end.nodeId && last.side === side)
     let y = Math.max(
       socket.y - height / 2,
       Option.match(above, { onNone: () => -Infinity, onSome: (last) => last.box.y })

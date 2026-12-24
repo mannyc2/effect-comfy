@@ -37,7 +37,7 @@ const procedures = ["GetSystemStats", "GetQueue", "ListModels", "ClearQueue", "I
 
 // What a `paint` run prints as it goes.
 const describeEvent = ComfySchema.RunEvent.match({
-  Queued: ({ number }) => Option.some(`Queued as #${number}`),
+  Queued: ({ queueNumber }) => Option.some(`Queued as #${queueNumber}`),
   Started: () => Option.none(),
   Cached: () => Option.none(),
   Executing: () => Option.none(),

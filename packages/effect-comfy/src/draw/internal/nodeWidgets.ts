@@ -297,12 +297,12 @@ export const widgetsOf = (
   const nodesById = new Map(Array.map(nodes, (node) => [`${node.id}`, node] as const))
 
   // The widget that a link goes to, none for one of a class that is not known.
-  const widgetAt = ({ node, slot }: End): Option.Option<EditorWorkflow.NodeWidget> =>
-    Option.flatMap(Option.fromUndefinedOr(nodesById.get(node)), (target) =>
+  const widgetAt = ({ nodeId, slot }: End): Option.Option<EditorWorkflow.NodeWidget> =>
+    Option.flatMap(Option.fromUndefinedOr(nodesById.get(nodeId)), (target) =>
       Option.flatMap(
         Option.flatMap(Array.get(target.inputs ?? [], slot), (input) => decodeWidgetName(input.widget)),
         ({ name }) =>
-          Option.flatMap(Record.get(known, node), (widgets) =>
+          Option.flatMap(Record.get(known, nodeId), (widgets) =>
             Array.findFirst(widgets, (widget) => widget.name === name)
           )
       )
@@ -311,8 +311,8 @@ export const widgetsOf = (
   // What the value of a PrimitiveNode goes to, by the node: the first of its links counts.
   const primitiveTarget = lookup(
     Array.map(
-      Array.filter(links, ({ from }) => nodesById.get(from.node)?.type === "PrimitiveNode"),
-      ({ from, to }) => [from.node, widgetAt(to)] as const
+      Array.filter(links, ({ from }) => nodesById.get(from.nodeId)?.type === "PrimitiveNode"),
+      ({ from, to }) => [from.nodeId, widgetAt(to)] as const
     )
   )
 

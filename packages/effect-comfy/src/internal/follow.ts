@@ -72,26 +72,26 @@ export const react = (prompt: Followed, event: ServerEvent): Reaction => {
     // `node: null` comes after ComfyUI wrote the history. Without a prompt
     // id it could be this prompt's end, so the history says.
     Executing: (e) =>
-      e.node === null
+      e.nodeId === null
         ? e.promptId === undefined || ours(e.promptId)
           ? check
           : skip
         : ours(e.promptId)
-          ? emit(RunEvent.cases.Executing.make({ promptId, node: e.node }))
+          ? emit(RunEvent.cases.Executing.make({ promptId, nodeId: e.nodeId }))
           : skip,
     Progress: (e) =>
       ours(e.promptId)
-        ? emit(RunEvent.cases.Progress.make({ promptId, node: e.node, value: e.value, max: e.max }))
+        ? emit(RunEvent.cases.Progress.make({ promptId, nodeId: e.nodeId, value: e.value, max: e.max }))
         : skip,
     ProgressState: (e) =>
       ours(e.promptId) ? emit(RunEvent.cases.ProgressState.make({ promptId, nodes: e.nodes })) : skip,
     Preview: (e) =>
       prompt.previews && ours(e.promptId)
-        ? emit(RunEvent.cases.Preview.make({ promptId, node: e.node, format: e.format, image: e.image }))
+        ? emit(RunEvent.cases.Preview.make({ promptId, nodeId: e.nodeId, format: e.format, image: e.image }))
         : skip,
     Executed: (e) =>
       ours(e.promptId) && e.output !== null
-        ? emit(RunEvent.cases.Executed.make({ promptId, node: e.node, output: e.output }))
+        ? emit(RunEvent.cases.Executed.make({ promptId, nodeId: e.nodeId, output: e.output }))
         : skip,
     ExecutionSuccess: () => skip,
     ExecutionError: (e) =>

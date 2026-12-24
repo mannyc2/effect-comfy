@@ -90,7 +90,7 @@ layer(Env, { buildPerTest: true })("RpcMcp", (it) => {
     Effect.gen(function* () {
       const session = yield* mcp
       const ok = yield* session.callTool({ name: "QueuePrompt", arguments: { workflow } })
-      assert.deepStrictEqual(ok.structuredContent, { promptId: generatedId, number: 0 })
+      assert.deepStrictEqual(ok.structuredContent, { promptId: generatedId, queueNumber: 0 })
       const failed = yield* session.callTool({ name: "QueuePrompt", arguments: { workflow: badWorkflow } })
       assert.isTrue(failed.isError)
       // The whole error, not only its message: the agent needs the node errors to fix the workflow.

@@ -48,12 +48,12 @@ export const formatSystemSummary = (stats: ComfySchema.SystemStats, separator = 
   }`
 
 /**
- * Formats one queue entry label (`#<number> <promptId>`).
+ * Formats one queue entry label (`#<queueNumber> <promptId>`).
  *
  * @since 0.0.0
  * @category formatting
  */
-export const formatQueueEntry = (entry: ComfySchema.QueueEntry): string => `#${entry.number} ${entry.promptId}`
+export const formatQueueEntry = (entry: ComfySchema.QueueEntry): string => `#${entry.queueNumber} ${entry.promptId}`
 
 /**
  * Summarizes a `QueueState` snapshot into a short status line.

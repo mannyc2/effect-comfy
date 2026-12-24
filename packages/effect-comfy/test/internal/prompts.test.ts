@@ -176,7 +176,7 @@ describe("Prompts.queuePrompt", () => {
               Option.map(queued, (entry) => entry.number),
               () => Record.get(after.history, promptId)
             )
-            assert.deepStrictEqual(number, Option.some(exit.value.number))
+            assert.deepStrictEqual(number, Option.some(exit.value.queueNumber))
           } else {
             assert.isTrue(
               Option.exists(Exit.findErrorOption(exit), (error) => Schema.is(ComfyError.ComfyRequestError)(error))
@@ -260,7 +260,7 @@ describe("Prompts.run", () => {
       // with no node, which asks for the history.
       yield* comfy.send([
         ComfyEvents.ServerEvent.cases.ExecutionError.make({ ...failure, message: "out of memory" }),
-        ComfyEvents.ServerEvent.cases.Executing.make({ promptId, node: null })
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId, nodeId: null })
       ])
       assert.deepStrictEqual(
         yield* Effect.flip(Queue.collect(events)),
@@ -282,13 +282,13 @@ describe("Prompts.run", () => {
       // An unattributed `executing` with `node: null` (e.g. an earlier prompt
       // finishing) arrives in the same batch ahead of our prompt's events.
       yield* comfy.send([
-        ComfyEvents.ServerEvent.cases.Executing.make({ promptId: undefined, node: null }),
-        ComfyEvents.ServerEvent.cases.Executed.make({ promptId, node: "9", output }),
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId: undefined, nodeId: null }),
+        ComfyEvents.ServerEvent.cases.Executed.make({ promptId, nodeId: "9", output }),
         ComfyEvents.ServerEvent.cases.ExecutionError.make({ ...failure, message: "out of memory" })
       ])
       assert.deepStrictEqual(
         yield* Queue.take(events),
-        ComfySchema.RunEvent.cases.Executed.make({ promptId, node: "9", output })
+        ComfySchema.RunEvent.cases.Executed.make({ promptId, nodeId: "9", output })
       )
       assert.deepStrictEqual(
         yield* Effect.flip(Queue.collect(events)),
@@ -325,8 +325,8 @@ describe("Prompts.run", () => {
       const first = yield* Queue.take(events)
       const promptId = ComfySchema.RunEvent.guards.Queued(first) ? first.promptId : assert.fail("not Queued")
       yield* comfy.send([
-        ComfyEvents.ServerEvent.cases.Executing.make({ promptId: undefined, node: null }),
-        ComfyEvents.ServerEvent.cases.Executing.make({ promptId, node: null })
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId: undefined, nodeId: null }),
+        ComfyEvents.ServerEvent.cases.Executing.make({ promptId, nodeId: null })
       ])
       const rest = yield* Queue.collect(events)
       assert.deepStrictEqual(rest, [ComfySchema.RunEvent.cases.Succeeded.make({ promptId, outputs: {} })])
@@ -394,10 +394,10 @@ describe("A workflow ComfyUI queues without some of its outputs", () => {
       const comfy = yield* leavesOut
       const workflow = { "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "gone.safetensors" } } }
       const queued = yield* comfy.prompts.queuePrompt({ workflow })
-      assert.deepStrictEqual(queued, { promptId: queued.promptId, number: 1, nodeErrors: leftOutReport })
+      assert.deepStrictEqual(queued, { promptId: queued.promptId, queueNumber: 1, nodeErrors: leftOutReport })
       // A workflow queued whole has no report.
       const whole = yield* comfy.prompts.queuePrompt({ workflow: {} })
-      assert.deepStrictEqual(whole, { promptId: whole.promptId, number: 1 })
+      assert.deepStrictEqual(whole, { promptId: whole.promptId, queueNumber: 1 })
 
       const events = yield* Stream.toQueue(comfy.prompts.run({ workflow: Effect.succeed(workflow) }), {
         capacity: "unbounded"
@@ -485,7 +485,7 @@ describe("A validation report a custom node or another server wrote", () => {
         { nodeId: "5", classType: "", inputName: "image", file: "cat.png" }
       ])
       const queued = yield* comfy.prompts.queuePrompt({ workflow: {} })
-      assert.deepStrictEqual(queued, { promptId: queued.promptId, number: 1, nodeErrors: oddReportRead })
+      assert.deepStrictEqual(queued, { promptId: queued.promptId, queueNumber: 1, nodeErrors: oddReportRead })
     }).pipe(Effect.scoped)
   )
 })
@@ -522,10 +522,13 @@ describe("Prompts.queueStatus", () => {
       for (const value of [1, 2]) {
         yield* TestClock.adjust("3 seconds")
         yield* comfy.send([
-          ComfyEvents.ServerEvent.cases.Progress.make({ promptId: running, node: "3", value, max: 20 })
+          ComfyEvents.ServerEvent.cases.Progress.make({ promptId: running, nodeId: "3", value, max: 20 })
         ])
       }
-      assert.deepStrictEqual(yield* Queue.take(queues), { running: [], pending: [{ promptId: queued, number: 0 }] })
+      assert.deepStrictEqual(yield* Queue.take(queues), {
+        running: [],
+        pending: [{ promptId: queued, queueNumber: 0 }]
+      })
     }).pipe(Effect.scoped)
   )
 

@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Option, Schema } from "effect"
+import { Array, DateTime, Effect, Option, Schema } from "effect"
+import { SchemaBinary } from "effect/encoding"
 import { ComfyEvents, ComfySchema } from "../src/index.ts"
 import * as Wire from "../src/internal/wire.ts"
 
@@ -47,7 +48,7 @@ describe("NodeOutput", () => {
           Option.fromNullishOr(Wire.toJobDetail(job, false).outputs),
           Option.map(
             Option.filter(executed, (event) => ComfyEvents.ServerEvent.guards.Executed(event)),
-            (event) => ({ [event.node]: event.output })
+            (event) => ({ [event.nodeId]: event.output })
           )
         ],
         [Option.some({ "9": output }), Option.some({ "9": output }), Option.some({ "9": output })]
@@ -100,4 +101,41 @@ describe("fileRef", () => {
       assert.deepStrictEqual(ComfySchema.fileRef(value), { filename, subfolder, type })
     })
   }
+})
+
+// The jobs ComfyUI lists as made at these times.
+const pageOf = (...created: ReadonlyArray<number>) =>
+  Effect.map(
+    Schema.decodeEffect(Wire.RawJobsListResponse)({
+      jobs: Array.map(created, (create_time) => ({
+        id: promptId,
+        status: "completed" as const,
+        priority: 4,
+        create_time
+      })),
+      pagination: { offset: 0, limit: null, total: created.length, has_more: false }
+    }),
+    (raw) => Wire.toJobsPage(raw, false)
+  )
+
+describe("JobEntry", () => {
+  it.effect("reads times in milliseconds, and leaves out one that is no date without losing the page", () =>
+    Effect.gen(function* () {
+      const { jobs } = yield* pageOf(1_764_000_000_000, 1_764_000_000_000.7, 8_640_000_000_000_001)
+      const job = { id: promptId, status: "completed" as const, queueNumber: 4 }
+      const createTime = DateTime.makeUnsafe("2025-11-24T16:00:00Z")
+      assert.deepStrictEqual(jobs, [{ ...job, createTime }, { ...job, createTime }, job])
+    })
+  )
+
+  it.effect("goes through a host as JSON and as binary with its times", () =>
+    Effect.gen(function* () {
+      const { jobs } = yield* pageOf(1_764_000_000_123.7)
+      const schema = Schema.Array(ComfySchema.JobEntry)
+      const json = Schema.fromJsonString(Schema.toCodecJson(schema))
+      assert.deepStrictEqual(yield* Schema.decodeEffect(json)(yield* Schema.encodeEffect(json)(jobs)), jobs)
+      const binary = SchemaBinary.toCodec(schema)
+      assert.deepStrictEqual(yield* Schema.decodeEffect(binary)(yield* Schema.encodeEffect(binary)(jobs)), jobs)
+    })
+  )
 })

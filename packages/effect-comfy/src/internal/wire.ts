@@ -217,8 +217,8 @@ export const toNodeErrors = (raw: unknown, keepTracebacks: boolean): NodeErrors 
 export const toQueued = (accepted: typeof PromptAccepted.Type, keepTracebacks: boolean): Queued => {
   const nodeErrors = toNodeErrors(accepted.node_errors, keepTracebacks)
   return Record.isEmptyReadonlyRecord(nodeErrors)
-    ? { promptId: accepted.prompt_id, number: accepted.number }
-    : { promptId: accepted.prompt_id, number: accepted.number, nodeErrors }
+    ? { promptId: accepted.prompt_id, queueNumber: accepted.number }
+    : { promptId: accepted.prompt_id, queueNumber: accepted.number, nodeErrors }
 }
 
 /**
@@ -256,11 +256,11 @@ const decodeExtraData = Schema.decodeUnknownOption(
 export const queuedBy = (item: typeof QueueItem.Type, clientId: string): boolean =>
   Option.exists(decodeExtraData(item[3]), (extra) => extra.client_id === clientId)
 
-const toEntry = ([number, promptId]: typeof QueueItem.Type): QueueEntry => ({ promptId, number })
+const toEntry = ([queueNumber, promptId]: typeof QueueItem.Type): QueueEntry => ({ promptId, queueNumber })
 
 /** The order prompts run in: by number, then id. */
-export const byQueueOrder: Order.Order<{ readonly number: number; readonly promptId: string }> = Order.Struct({
-  number: Order.Number,
+export const byQueueOrder: Order.Order<{ readonly queueNumber: number; readonly promptId: string }> = Order.Struct({
+  queueNumber: Order.Number,
   promptId: Order.String
 })
 
@@ -322,10 +322,10 @@ const RawExecutionError = Schema.Struct({
 const decodeExecutionError = Schema.decodeUnknownOption(RawExecutionError)
 
 const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
-  const [number, promptId] = raw.prompt
+  const [queueNumber, promptId] = raw.prompt
   const { outputs } = raw
   if (raw.status?.status_str === "success") {
-    return HistoryEntry.cases.Succeeded.make({ promptId, number, outputs })
+    return HistoryEntry.cases.Succeeded.make({ promptId, queueNumber, outputs })
   }
   const messages = raw.status?.messages ?? []
   const message = (type: string) =>
@@ -333,12 +333,12 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
   // ComfyUI records an interrupt as an error with an `execution_interrupted` message.
   return Option.match(message("execution_interrupted"), {
     onSome: (interrupted) =>
-      HistoryEntry.cases.Interrupted.make({ promptId, number, outputs, nodeId: interrupted.node_id }),
+      HistoryEntry.cases.Interrupted.make({ promptId, queueNumber, outputs, nodeId: interrupted.node_id }),
     onNone: () => {
       const error = Option.getOrElse(message("execution_error"), (): typeof RawExecutionError.Type => ({}))
       return HistoryEntry.cases.Failed.make({
         promptId,
-        number,
+        queueNumber,
         outputs,
         nodeId: error.node_id,
         nodeType: error.node_type,
@@ -435,13 +435,29 @@ const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobE
   ...(keepTracebacks && raw.traceback !== undefined ? { traceback: raw.traceback } : {})
 })
 
+// A time in milliseconds since 1970. One too far off for a date is left out,
+// rather than failing every job listed with it.
+const jobTime = (millis: number | undefined): DateTime.Utc | undefined =>
+  millis === undefined ? undefined : Option.getOrUndefined(DateTime.make(millis))
+
+const toJobTimes = (
+  raw: typeof RawJobEntry.Type
+): Pick<JobEntry, "createTime" | "executionStartTime" | "executionEndTime"> => {
+  const createTime = jobTime(raw.create_time)
+  const executionStartTime = jobTime(raw.execution_start_time)
+  const executionEndTime = jobTime(raw.execution_end_time)
+  return {
+    ...(createTime === undefined ? {} : { createTime }),
+    ...(executionStartTime === undefined ? {} : { executionStartTime }),
+    ...(executionEndTime === undefined ? {} : { executionEndTime })
+  }
+}
+
 const toJobEntry = (raw: typeof RawJobEntry.Type, keepTracebacks: boolean): JobEntry => ({
   id: raw.id,
   status: raw.status,
-  ...(raw.priority === undefined ? {} : { priority: raw.priority }),
-  ...(raw.create_time === undefined ? {} : { createTime: raw.create_time }),
-  ...(raw.execution_start_time === undefined ? {} : { executionStartTime: raw.execution_start_time }),
-  ...(raw.execution_end_time === undefined ? {} : { executionEndTime: raw.execution_end_time }),
+  ...(raw.priority === undefined ? {} : { queueNumber: raw.priority }),
+  ...toJobTimes(raw),
   ...(raw.workflow_id === undefined ? {} : { workflowId: raw.workflow_id }),
   ...(raw.outputs_count === undefined ? {} : { outputsCount: raw.outputs_count }),
   ...(raw.previewable_outputs_count === undefined ? {} : { previewableOutputsCount: raw.previewable_outputs_count }),

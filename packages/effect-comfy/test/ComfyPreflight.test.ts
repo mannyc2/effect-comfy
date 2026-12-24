@@ -80,13 +80,13 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
         "11": node("NoSuchNode", {})
       })
       assert.deepStrictEqual(report.problems, [
-        Problem.cases.UnknownNodeClass.make({ node: "3", classType: "KSamplr", closest: ["KSampler"] }),
+        Problem.cases.UnknownNodeClass.make({ nodeId: "3", classType: "KSamplr", closest: ["KSampler"] }),
         Problem.cases.UnknownNodeClass.make({
-          node: "10",
+          nodeId: "10",
           classType: "LoadCheckpoint",
           closest: ["CheckpointLoaderSimple"]
         }),
-        Problem.cases.UnknownNodeClass.make({ node: "11", classType: "NoSuchNode", closest: [] })
+        Problem.cases.UnknownNodeClass.make({ nodeId: "11", classType: "NoSuchNode", closest: [] })
       ])
       assert.deepStrictEqual(
         Array.map(report.problems, (problem) => ComfyPreflight.describeProblem(problem)),
@@ -104,7 +104,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
       const report = yield* checked(withCheckpoint("sd_xl_base.safetensors"))
       assert.deepStrictEqual(report.problems, [
         Problem.cases.MissingModel.make({
-          node: "4",
+          nodeId: "4",
           classType: "CheckpointLoaderSimple",
           input: "ckpt_name",
           file: "sd_xl_base.safetensors",
@@ -127,7 +127,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyPreflight", (it) => {
       const comfy = yield* ComfyClient.ComfyClient
       assert.deepStrictEqual((yield* checked(withImage("cats.png"))).problems, [
         Problem.cases.MissingInputFile.make({
-          node: "1",
+          nodeId: "1",
           classType: "LoadImage",
           input: "image",
           file: "cats.png",
@@ -266,7 +266,7 @@ layer(FakeComfy.layerClientWith({ models: { checkpoints, unet: checkpoints, lora
         const report = yield* checked(withCheckpoint("sd_xl_base.safetensors"))
         assert.deepStrictEqual(report.problems, [
           Problem.cases.MissingModel.make({
-            node: "4",
+            nodeId: "4",
             classType: "CheckpointLoaderSimple",
             input: "ckpt_name",
             file: "sd_xl_base.safetensors",
@@ -308,7 +308,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPreflight with a model folder
       const report = yield* Effect.provideContext(checked(withCheckpoint("sd_xl_base.safetensors")), context)
       assert.deepStrictEqual(report.problems, [
         Problem.cases.MissingModel.make({
-          node: "4",
+          nodeId: "4",
           classType: "CheckpointLoaderSimple",
           input: "ckpt_name",
           file: "sd_xl_base.safetensors",

@@ -64,7 +64,7 @@ export const byNodeSummaryName: Order.Order<NodeSummary> = Order.mapInput(String
 // one with no creation time was created at 0.
 const jobDuration = (job: JobEntry): number =>
   job.executionStartTime !== undefined && job.executionEndTime !== undefined
-    ? job.executionEndTime - job.executionStartTime
+    ? DateTime.toEpochMillis(job.executionEndTime) - DateTime.toEpochMillis(job.executionStartTime)
     : 0
 
 /** The order `GET /api/jobs` sorts by, with the job id breaking ties across backends. */
@@ -72,7 +72,9 @@ export const orderJobs = (sortBy: JobSortBy | undefined, sortOrder: SortOrder | 
   const asc: Order.Order<JobEntry> = Order.combine(
     sortBy === "execution_duration"
       ? Order.mapInput(Order.Number, (job: JobEntry) => jobDuration(job))
-      : Order.mapInput(Order.Number, (job: JobEntry) => job.createTime ?? 0),
+      : Order.mapInput(Order.Number, (job: JobEntry) =>
+          job.createTime === undefined ? 0 : DateTime.toEpochMillis(job.createTime)
+        ),
     Order.mapInput(String.Order, (job) => job.id)
   )
   return sortOrder === "asc" ? asc : Order.flip(asc)

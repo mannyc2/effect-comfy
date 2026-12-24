@@ -5,7 +5,7 @@ import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
 const promptId = ComfySchema.PromptId.make("00000000-0000-4000-8000-000000000001")
 
 // A prompt ComfyUI queued whole, with no report.
-const queuedWhole: ComfySchema.Queued = { promptId, number: 1 }
+const queuedWhole: ComfySchema.Queued = { promptId, queueNumber: 1 }
 
 const failed = (exceptionType: string | undefined, message: string) =>
   new ComfyError.RunFailed({ promptId, message, ...(exceptionType === undefined ? {} : { exceptionType }) })
@@ -70,7 +70,7 @@ describe("validationIssues", () => {
         ["10", "LoadImage", "required_input_missing"]
       ]
     )
-    const queued: ComfySchema.Queued = { promptId, number: 1, nodeErrors: report }
+    const queued: ComfySchema.Queued = { promptId, queueNumber: 1, nodeErrors: report }
     assert.deepStrictEqual(ComfyError.validationIssues(queued), fromError)
     assert.deepStrictEqual(ComfyError.validationIssues(queuedWhole), [])
     assert.deepStrictEqual(ComfyError.validationIssues(PromptState.initial), [])

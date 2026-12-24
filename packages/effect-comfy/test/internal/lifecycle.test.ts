@@ -31,7 +31,7 @@ const checks = Effect.fnUntraced(function* (answers: Array.NonEmptyReadonlyArray
 
 const settings = { timeout: Duration.seconds(10), interval: Duration.seconds(1), nodes: ["KSampler", "SaveImage"] }
 
-const entry = (id: string, number: number) => ({ promptId: ComfySchema.PromptId.make(id), number })
+const entry = (id: string, queueNumber: number) => ({ promptId: ComfySchema.PromptId.make(id), queueNumber })
 const busy: ComfySchema.Queue = { running: [entry("a", 1)], pending: [entry("b", 2), entry("c", 3)] }
 const running: ComfySchema.Queue = { running: [entry("a", 1)], pending: [] }
 const empty: ComfySchema.Queue = { running: [], pending: [] }

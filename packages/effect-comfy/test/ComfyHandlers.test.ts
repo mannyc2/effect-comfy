@@ -48,7 +48,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
       assert.strictEqual(queueing.attributes.get("comfy.node_count"), 7)
       assert.strictEqual(queueing.attributes.get("comfy.front"), true)
       assert.strictEqual(queueing.attributes.get("comfy.prompt_id"), queued.promptId)
-      assert.strictEqual(queueing.attributes.get("comfy.queue_number"), queued.number)
+      assert.strictEqual(queueing.attributes.get("comfy.queue_number"), queued.queueNumber)
       // The inner steps nest under the call's span, which is the only one.
       const posting = Array.findFirst(spans, (span) => span.name === "Prompts.queuePrompt")
       assert.strictEqual(Option.getOrUndefined(Option.map(posting, (span) => parentOf(span))), queueing.spanId)
@@ -66,7 +66,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
       const run = served(spans, "Run")
       assert.strictEqual(run.attributes.get("comfy.node_count"), 7)
       assert.strictEqual(run.attributes.get("comfy.prompt_id"), ran.promptId)
-      assert.strictEqual(run.attributes.get("comfy.queue_number"), ran.number)
+      assert.strictEqual(run.attributes.get("comfy.queue_number"), ran.queueNumber)
       // Left out, as the call left them out.
       assert.isFalse(run.attributes.has("comfy.front"))
       assert.isFalse(run.attributes.has("comfy.output_count"))

@@ -245,9 +245,9 @@ describe("WorkflowView.makeInside", () => {
       assert.deepStrictEqual(
         Array.map(view.links, ({ from, id, to }) => [id, from, to]),
         [
-          ["1", { node: "-10", slot: 0 }, { node: "4", slot: yield* slotOf("image") }],
-          ["2", { node: "-10", slot: 1 }, { node: "4", slot: yield* slotOf("scale_by") }],
-          ["3", { node: "4", slot: 0 }, { node: "-20", slot: 0 }]
+          ["1", { nodeId: "-10", slot: 0 }, { nodeId: "4", slot: yield* slotOf("image") }],
+          ["2", { nodeId: "-10", slot: 1 }, { nodeId: "4", slot: yield* slotOf("scale_by") }],
+          ["3", { nodeId: "4", slot: 0 }, { nodeId: "-20", slot: 0 }]
         ]
       )
       // Whoever opens the image gets all of the workflow.
@@ -291,7 +291,7 @@ describe("WorkflowView.makeInside", () => {
         ]
       )
       assert.deepStrictEqual(
-        Array.map(view.links, ({ from, to }) => `${from.node}.${from.slot} > ${to.node}`),
+        Array.map(view.links, ({ from, to }) => `${from.nodeId}.${from.slot} > ${to.nodeId}`),
         ["-10.0 > 4", "-10.2 > 4", "-10.1 > 4", "4.0 > -20"]
       )
       // What an image of it opens as is the file as it was.

@@ -29,7 +29,7 @@
  * the work left: the bar never moves back, and from then on it moves with the
  * steps. Of nodes that run at the same time, each one's steps count, from the
  * states ComfyUI reports (`ProgressState`); from a version that reports none,
- * only those of `currentNode` do. A node that leads to no output never runs,
+ * only those of `currentNodeId` do. A node that leads to no output never runs,
  * so the bar reaches 1 when the prompt succeeds.
  *
  * A node inside a loop counts once too, however many turns the loop takes:
@@ -62,7 +62,7 @@ export const Status = Schema.Literals(["idle", "queued", "running", "succeeded",
 export type Status = typeof Status.Type
 
 /**
- * The latest step progress a node reported, `node` being ComfyUI's id for it (a
+ * The latest step progress a node reported, `nodeId` being ComfyUI's id for it (a
  * loop's copy of a node has its own). A fold that knows when each event arrived
  * also keeps the bar's first reading, `firstValue` at `firstAt` (milliseconds
  * since the epoch), which the step rate is counted from.
@@ -71,7 +71,7 @@ export type Status = typeof Status.Type
  * @category models
  */
 export const Progress = Schema.Struct({
-  node: Schema.NullOr(Schema.String),
+  nodeId: Schema.NullOr(Schema.String),
   value: Schema.Finite,
   max: Schema.Finite,
   firstValue: Schema.optional(Schema.Finite),
@@ -101,7 +101,7 @@ export type Progress = typeof Progress.Type
  * - `runningSince`: when each node that is running was first seen running, by
  *   its id in the workflow, in milliseconds since the epoch. ComfyUI runs
  *   nodes that wait on something else, as API nodes do, at the same time.
- * - `nodeStartedAt`: the same for `currentNode`, while it runs.
+ * - `nodeStartedAt`: the same for `currentNodeId`, while it runs.
  * - `nodeMs`: how long each node ran, by its id in the workflow, in
  *   milliseconds, from the states ComfyUI reports (`ProgressState`). From a
  *   version that reports none, a node runs until the next one starts. A node
@@ -134,7 +134,7 @@ export const PromptState = Schema.Struct({
   nodeErrors: Schema.optional(NodeErrors),
   cachedNodes: Schema.Array(Schema.String),
   finishedNodes: Schema.optional(Schema.Array(Schema.String)),
-  currentNode: Schema.optional(Schema.String),
+  currentNodeId: Schema.optional(Schema.String),
   currentNodeClass: Schema.optional(Schema.String),
   currentNodeTitle: Schema.optional(Schema.String),
   progress: Schema.optional(Progress),
@@ -150,7 +150,7 @@ export const PromptState = Schema.Struct({
   previewCount: Schema.Int,
   outputs: Outputs,
   failure: Schema.optional(NodeFailure),
-  interruptedAt: Schema.optional(Schema.String)
+  interruptedNodeId: Schema.optional(Schema.String)
 })
 
 /**
@@ -199,7 +199,7 @@ export const initial: PromptState = {
 const withoutProgress = (state: PromptState): PromptState => Struct.omit(state, ["progress", "stepsPerSecond"])
 const withoutRunning = (state: PromptState): PromptState =>
   Struct.omit(state, [
-    "currentNode",
+    "currentNodeId",
     "currentNodeClass",
     "currentNodeTitle",
     "progress",
@@ -236,11 +236,11 @@ const toNodeFailure = ({
 // What the event itself says.
 const apply = (state: PromptState, event: RunEvent): PromptState =>
   RunEvent.match(event, {
-    Queued: ({ nodeErrors, number, promptId }): PromptState => ({
+    Queued: ({ nodeErrors, queueNumber, promptId }): PromptState => ({
       ...state,
       status: "queued",
       promptId,
-      queueNumber: number,
+      queueNumber,
       ...(nodeErrors === undefined ? {} : { nodeErrors })
     }),
     Started: ({ promptId }): PromptState => ({
@@ -258,25 +258,27 @@ const apply = (state: PromptState, event: RunEvent): PromptState =>
     }),
     // The node before has finished, unless ComfyUI reports that it runs on: one
     // that waits on an API does while others run.
-    Executing: ({ node, promptId }): PromptState => ({
+    Executing: ({ nodeId, promptId }): PromptState => ({
       ...withoutProgress(state),
       status: "running",
       promptId,
-      currentNode: node,
+      currentNodeId: nodeId,
       ...finishing(
         state,
-        state.currentNode === undefined || state.currentNode === node || reportedRunning(state, state.currentNode)
+        state.currentNodeId === undefined ||
+          state.currentNodeId === nodeId ||
+          reportedRunning(state, state.currentNodeId)
           ? []
-          : [state.currentNode]
+          : [state.currentNodeId]
       )
     }),
     // A watch that began while the node ran saw no `Executing` for it.
-    Progress: ({ max, node, promptId, value }): PromptState => ({
+    Progress: ({ max, nodeId, promptId, value }): PromptState => ({
       ...Struct.omit(state, ["stepsPerSecond"]),
       status: "running",
       promptId,
-      ...(state.currentNode === undefined && node !== null ? { currentNode: node } : {}),
-      progress: { node, value, max }
+      ...(state.currentNodeId === undefined && nodeId !== null ? { currentNodeId: nodeId } : {}),
+      progress: { nodeId, value, max }
     }),
     // ComfyUI reports a cached node finished too.
     ProgressState: ({ nodes, promptId }): PromptState => ({
@@ -298,25 +300,25 @@ const apply = (state: PromptState, event: RunEvent): PromptState =>
       promptId,
       previewCount: state.previewCount + 1
     }),
-    Executed: ({ node, output, promptId }): PromptState => ({
+    Executed: ({ nodeId, output, promptId }): PromptState => ({
       ...state,
       status: "running",
       promptId,
-      outputs: { ...state.outputs, [node]: output }
+      outputs: { ...state.outputs, [nodeId]: output }
     }),
     Succeeded: ({ outputs, promptId }): PromptState => ({
       ...withoutRunning(state),
       status: "succeeded",
       promptId,
       outputs,
-      ...finishing(state, state.currentNode === undefined ? [] : [state.currentNode])
+      ...finishing(state, state.currentNodeId === undefined ? [] : [state.currentNodeId])
     })
   })
 
 // The running node's class and title, read again only when the node changes.
 const named = (before: PromptState, after: PromptState, workflow: ApiWorkflow | undefined): PromptState => {
-  const current = after.currentNode
-  if (current === undefined || (current === before.currentNode && after.currentNodeClass !== undefined)) {
+  const current = after.currentNodeId
+  if (current === undefined || (current === before.currentNodeId && after.currentNodeClass !== undefined)) {
     return after
   }
   const unnamed = Struct.omit(after, ["currentNodeClass", "currentNodeTitle"])
@@ -336,8 +338,8 @@ type Bar = Pick<Progress, "value" | "max">
 // that run at the same time take turns in `progress`, so the bar of one it does
 // not show is read from the states.
 const barOf = (state: PromptState, id: string): Bar | undefined => {
-  const { currentNode, nodes, progress } = state
-  const shown = id === currentNode && (progress?.node === null || progress?.node === id) ? progress : undefined
+  const { currentNodeId, nodes, progress } = state
+  const shown = id === currentNodeId && (progress?.nodeId === null || progress?.nodeId === id) ? progress : undefined
   return Option.getOrUndefined(
     Array.findFirst([...Array.fromNullishOr(shown), ...Option.toArray(Record.get(nodes, id))], (bar) => bar.max > 0)
   )
@@ -362,7 +364,7 @@ const workLeft = (bar: Bar | undefined): number => (bar === undefined ? 1 : Math
 
 // One that names no node is the running node's, as the one before is.
 const ofAnotherNode = (before: Progress, after: Progress): boolean =>
-  before.node !== null && after.node !== null && before.node !== after.node
+  before.nodeId !== null && after.nodeId !== null && before.nodeId !== after.nodeId
 
 // A node's bar that is not its bar before: of another length, or one that
 // started again.
@@ -438,7 +440,7 @@ const nodesTimed = (
   const nodeMs = Array.reduce(at === undefined ? [] : stopped, before.nodeMs ?? {}, (times, [id, start]) =>
     Record.set(times, id, Option.getOrElse(Record.get(times, id), () => 0) + Math.max(0, (at ?? start) - start))
   )
-  const nodeStartedAt = Option.flatMap(Option.fromNullishOr(after.currentNode), (id) =>
+  const nodeStartedAt = Option.flatMap(Option.fromNullishOr(after.currentNodeId), (id) =>
     Record.get(runningSince, shownAs(after.nodes, id))
   )
   return {
@@ -456,13 +458,15 @@ const barsBeside = (before: PromptState, after: PromptState, event: RunEvent): R
   const { nodes } = RunEvent.guards.ProgressState(event) ? event : after
   const runsOn = (id: string): boolean =>
     Record.isEmptyReadonlyRecord(after.nodes)
-      ? id === after.currentNode
+      ? id === after.currentNodeId
       : Option.exists(Record.get(nodes, id), ({ state }) => state === "running")
   return after.status === "running"
     ? Array.filter(
         [...(before.otherProgress ?? []), ...Array.fromNullishOr(before.progress)],
         (bar) =>
-          bar.node !== null && runsOn(bar.node) && (after.progress === undefined || ofAnotherNode(bar, after.progress))
+          bar.nodeId !== null &&
+          runsOn(bar.nodeId) &&
+          (after.progress === undefined || ofAnotherNode(bar, after.progress))
       )
     : []
 }
@@ -511,10 +515,10 @@ const timed = (before: PromptState, after: PromptState, event: RunEvent, at: num
  *
  * const promptId = ComfySchema.PromptId.make("p1")
  * const events = [
- *   ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 0 }),
+ *   ComfySchema.RunEvent.cases.Queued.make({ promptId, queueNumber: 0 }),
  *   ComfySchema.RunEvent.cases.Started.make({ promptId }),
- *   ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" }),
- *   ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 10, max: 20 }),
+ *   ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
+ *   ComfySchema.RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 10, max: 20 }),
  *   ComfySchema.RunEvent.cases.Succeeded.make({ promptId, outputs: { "9": { text: ["done"] } } })
  * ]
  *
@@ -537,9 +541,9 @@ const timed = (before: PromptState, after: PromptState, event: RunEvent, at: num
  * const events: ReadonlyArray<readonly [at: number, event: ComfySchema.RunEvent]> = [
  *   [0, ComfySchema.RunEvent.cases.Started.make({ promptId })],
  *   [0, ComfySchema.RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })],
- *   [100, ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" })],
- *   [2000, ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
- *   [3000, ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })]
+ *   [100, ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+ *   [2000, ComfySchema.RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })],
+ *   [3000, ComfySchema.RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 4 })]
  * ]
  *
  * const state = Array.reduce(events, PromptState.initial, (state, [at, event]) =>
@@ -565,7 +569,7 @@ export const reduce = (state: PromptState, event: RunEvent, options?: ReduceOpti
   const weighedAfter = workflow === undefined ? after : weighed(state, after, workflow)
   const running = runningNodes(event, {
     running: Record.keys(state.runningSince ?? {}),
-    current: after.currentNode,
+    current: after.currentNodeId,
     nodes: after.nodes
   })
   const nodesAfter = nodesTimed(state, weighedAfter, running, at)
@@ -617,7 +621,7 @@ export const fail = (
       ...stopped,
       status: "interrupted",
       promptId: interrupted.promptId,
-      ...(interrupted.nodeId === undefined ? {} : { interruptedAt: interrupted.nodeId })
+      ...(interrupted.nodeId === undefined ? {} : { interruptedNodeId: interrupted.nodeId })
     })
   })
 }
@@ -632,7 +636,7 @@ export const fail = (
  *
  * const entry = ComfySchema.HistoryEntry.cases.Succeeded.make({
  *   promptId: ComfySchema.PromptId.make("p1"),
- *   number: 4,
+ *   queueNumber: 4,
  *   outputs: { "9": { text: ["ok"] } }
  * })
  *
@@ -644,28 +648,28 @@ export const fail = (
  */
 export const fromHistory = (entry: HistoryEntry): PromptState =>
   HistoryEntry.match(entry, {
-    Succeeded: ({ number, outputs, promptId }): PromptState => ({
+    Succeeded: ({ queueNumber, outputs, promptId }): PromptState => ({
       ...initial,
       status: "succeeded",
       promptId,
-      queueNumber: number,
+      queueNumber,
       outputs
     }),
     Failed: (failed): PromptState => ({
       ...initial,
       status: "failed",
       promptId: failed.promptId,
-      queueNumber: failed.number,
+      queueNumber: failed.queueNumber,
       outputs: failed.outputs,
       failure: toNodeFailure(failed)
     }),
-    Interrupted: ({ nodeId, number, outputs, promptId }): PromptState => ({
+    Interrupted: ({ nodeId, queueNumber, outputs, promptId }): PromptState => ({
       ...initial,
       status: "interrupted",
       promptId,
-      queueNumber: number,
+      queueNumber,
       outputs,
-      ...(nodeId === undefined ? {} : { interruptedAt: nodeId })
+      ...(nodeId === undefined ? {} : { interruptedNodeId: nodeId })
     })
   })
 
@@ -689,7 +693,7 @@ const isTerminalRunError = (error: unknown): error is RunFailed | RunInterrupted
  *
  * const promptId = ComfySchema.PromptId.make("p1")
  * const events = Stream.make(
- *   ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 0 }),
+ *   ComfySchema.RunEvent.cases.Queued.make({ promptId, queueNumber: 0 }),
  *   ComfySchema.RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
  * )
  *

@@ -197,11 +197,11 @@ export const fromSpec = (spec: NodeSpec.NodeSpec): Class => ({
 // Problems
 // -----------------------------------------------------------------------------
 
-const Where = { node: Schema.String, classType: Schema.String, input: Schema.String }
+const Where = { nodeId: Schema.String, classType: Schema.String, input: Schema.String }
 
 /** The problems both checks find. */
 export const offlineCases = {
-  UnknownNodeClass: { node: Schema.String, classType: Schema.String, closest: Schema.Array(Schema.String) },
+  UnknownNodeClass: { nodeId: Schema.String, classType: Schema.String, closest: Schema.Array(Schema.String) },
   MissingInput: Where,
   WrongKind: { ...Where, type: Schema.String, value: Schema.Unknown },
   NotInteger: { ...Where, value: Schema.Finite },
@@ -235,7 +235,7 @@ export const offlineCases = {
 
 /** The problems only a server's definitions show. */
 export const liveCases = {
-  MalformedNode: { node: Schema.String, message: Schema.String },
+  MalformedNode: { nodeId: Schema.String, message: Schema.String },
   NoOutputNode: {},
   MissingModel: { ...Where, file: Schema.String, choices: Choices, folder: Schema.optional(Schema.String) },
   MissingInputFile: { ...Where, file: Schema.String, choices: Choices }
@@ -329,67 +329,67 @@ export const describe =
   (unknown: { readonly lacks: string; readonly otherwise: (node: string) => string }) =>
   (problem: Problem): string =>
     Problem.match(problem, {
-      UnknownNodeClass: ({ classType, closest, node }) =>
-        `Node ${node} is a ${classType}, ${unknown.lacks}. ${Array.match(closest, {
-          onEmpty: () => unknown.otherwise(node),
+      UnknownNodeClass: ({ classType, closest, nodeId }) =>
+        `Node ${nodeId} is a ${classType}, ${unknown.lacks}. ${Array.match(closest, {
+          onEmpty: () => unknown.otherwise(nodeId),
           onNonEmpty: (nearest) =>
             `Did you mean ${listed(
               Array.map(nearest, (each) => shown(each)),
               "or"
             )}?`
         })}`,
-      MissingInput: ({ classType, input, node }) =>
-        `${of(node, classType)} requires ${input}, which it neither links nor gives a value. Link it to another node's output or give it a value.`,
-      WrongKind: ({ classType, input, node, type, value }) =>
-        `${of(node, classType)}'s ${input} is ${ApiGraph.isLink(value) ? `a link to node ${value[0]}` : shown(value)}, but takes ${kindOf(type)} (${type}). Give it that.`,
-      NotInteger: ({ classType, input, node, value }) =>
-        `${of(node, classType)}'s ${input} is ${value}, but takes a whole number: ComfyUI would cut it to ${Math.trunc(value)}. Give it a whole number.`,
-      BelowMin: ({ classType, input, min, node, value }) =>
-        `${of(node, classType)}'s ${input} is ${value}, below its minimum of ${min}. Give it ${min} or more.`,
-      AboveMax: ({ classType, input, max, node, value }) =>
-        `${of(node, classType)}'s ${input} is ${value}, above its maximum of ${max}. Give it ${max} or less.`,
-      UnknownChoice: ({ choices, classType, input, node, value }) =>
-        `${of(node, classType)}'s ${input} is ${shown(value)}, which is not one of its choices. ${offer(choices)}`,
-      UnknownOption: ({ choices, classType, input, node, value }) =>
-        `${of(node, classType)}'s ${input} is ${shown(value)}, which is not one of its options. ${offer(choices)}`,
-      MalformedLink: ({ classType, input, node }) =>
-        `${of(node, classType)}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]; a list value is sent as { "__value__": [...] }.`,
-      MissingSource: ({ classType, input, node, source }) =>
-        `${of(node, classType)}'s ${input} is linked to node ${source}, which the workflow does not have. Link it to a node that is there.`,
-      MissingOutput: ({ classType, input, node, outputs, slot, source, sourceClass }) =>
-        `${of(node, classType)}'s ${input} is linked to output ${slot} of node ${source} (${sourceClass}), which ${
+      MissingInput: ({ classType, input, nodeId }) =>
+        `${of(nodeId, classType)} requires ${input}, which it neither links nor gives a value. Link it to another node's output or give it a value.`,
+      WrongKind: ({ classType, input, nodeId, type, value }) =>
+        `${of(nodeId, classType)}'s ${input} is ${ApiGraph.isLink(value) ? `a link to node ${value[0]}` : shown(value)}, but takes ${kindOf(type)} (${type}). Give it that.`,
+      NotInteger: ({ classType, input, nodeId, value }) =>
+        `${of(nodeId, classType)}'s ${input} is ${value}, but takes a whole number: ComfyUI would cut it to ${Math.trunc(value)}. Give it a whole number.`,
+      BelowMin: ({ classType, input, min, nodeId, value }) =>
+        `${of(nodeId, classType)}'s ${input} is ${value}, below its minimum of ${min}. Give it ${min} or more.`,
+      AboveMax: ({ classType, input, max, nodeId, value }) =>
+        `${of(nodeId, classType)}'s ${input} is ${value}, above its maximum of ${max}. Give it ${max} or less.`,
+      UnknownChoice: ({ choices, classType, input, nodeId, value }) =>
+        `${of(nodeId, classType)}'s ${input} is ${shown(value)}, which is not one of its choices. ${offer(choices)}`,
+      UnknownOption: ({ choices, classType, input, nodeId, value }) =>
+        `${of(nodeId, classType)}'s ${input} is ${shown(value)}, which is not one of its options. ${offer(choices)}`,
+      MalformedLink: ({ classType, input, nodeId }) =>
+        `${of(nodeId, classType)}'s ${input} holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0]; a list value is sent as { "__value__": [...] }.`,
+      MissingSource: ({ classType, input, nodeId, source }) =>
+        `${of(nodeId, classType)}'s ${input} is linked to node ${source}, which the workflow does not have. Link it to a node that is there.`,
+      MissingOutput: ({ classType, input, nodeId, outputs, slot, source, sourceClass }) =>
+        `${of(nodeId, classType)}'s ${input} is linked to output ${slot} of node ${source} (${sourceClass}), which ${
           outputs === 0 ? "has no outputs" : outputs === 1 ? "has only output 0" : `has outputs 0 to ${outputs - 1}`
         }. Link it to an output that is there.`,
-      TypeMismatch: ({ classType, expected, input, node, received, slot, source, sourceClass }) =>
-        `${of(node, classType)}'s ${input} takes ${expected}, but is linked to output ${slot} of node ${source} (${sourceClass}), which gives ${received}. Link it to an output of a type it takes.`,
+      TypeMismatch: ({ classType, expected, input, nodeId, received, slot, source, sourceClass }) =>
+        `${of(nodeId, classType)}'s ${input} takes ${expected}, but is linked to output ${slot} of node ${source} (${sourceClass}), which gives ${received}. Link it to an output of a type it takes.`,
       Loop: ({ nodes }) =>
         `${nodes.length === 1 ? `Node ${nodes[0]} feeds itself` : `Nodes ${Array.join(nodes, ", ")} feed each other`} in a loop, which ComfyUI cannot run. Remove one of the links.`,
-      TooFewCopies: ({ classType, input, min, missing, node }) =>
-        `${of(node, classType)}'s ${input} takes at least ${min} inputs, and ${listed(missing, "and")} ${
+      TooFewCopies: ({ classType, input, min, missing, nodeId }) =>
+        `${of(nodeId, classType)}'s ${input} takes at least ${min} inputs, and ${listed(missing, "and")} ${
           missing.length === 1 ? "is" : "are"
         } missing. Link or set ${missing.length === 1 ? "it" : "them"}.`,
-      TooFewRows: ({ classType, input, min, node, rows }) =>
-        `${of(node, classType)}'s ${input} has ${rows} ${rows === 1 ? "row" : "rows"}, but takes at least ${min}. Add ${
+      TooFewRows: ({ classType, input, min, nodeId, rows }) =>
+        `${of(nodeId, classType)}'s ${input} has ${rows} ${rows === 1 ? "row" : "rows"}, but takes at least ${min}. Add ${
           min - rows === 1 ? "a row" : "rows"
         }.`,
-      TooManyRows: ({ classType, input, max, node, row }) =>
-        `${of(node, classType)}'s ${input} has a row numbered ${row}, but takes at most ${max} rows, numbered 0 to ${
+      TooManyRows: ({ classType, input, max, nodeId, row }) =>
+        `${of(nodeId, classType)}'s ${input} has a row numbered ${row}, but takes at most ${max} rows, numbered 0 to ${
           max - 1
         }. Remove the rows past ${max - 1}.`,
-      UnknownRowInput: ({ classType, fields, group, input, node }) =>
-        `${of(node, classType)} sets ${input}, which names no field of a row of ${group}: a row's fields are ${group}.<row>.<field>, with <row> a number from 0 written without leading zeros and <field> ${
+      UnknownRowInput: ({ classType, fields, group, input, nodeId }) =>
+        `${of(nodeId, classType)} sets ${input}, which names no field of a row of ${group}: a row's fields are ${group}.<row>.<field>, with <row> a number from 0 written without leading zeros and <field> ${
           fields.length === 1 ? listed(fields, "or") : `one of ${listed(fields, "or")}`
         }.`,
-      MalformedNode: ({ message, node }) =>
-        `Node ${node} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
+      MalformedNode: ({ message, nodeId }) =>
+        `Node ${nodeId} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
       NoOutputNode: () =>
         "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
-      MissingModel: ({ choices, classType, file, folder, input, node }) =>
-        `${of(node, classType)}'s ${input} is ${shown(file)}, a model file the server does not have${
+      MissingModel: ({ choices, classType, file, folder, input, nodeId }) =>
+        `${of(nodeId, classType)}'s ${input} is ${shown(file)}, a model file the server does not have${
           folder === undefined ? "" : ` in its ${folder} folder`
         }. ${Choices.guards.Closest(choices) ? offer(choices) : `Put the file in the server's ${folder ?? "model"} folder, or use one it has.`}`,
-      MissingInputFile: ({ choices, classType, file, input, node }) =>
-        `${of(node, classType)}'s ${input} is ${shown(file)}, which is not in the server's input folder. ${
+      MissingInputFile: ({ choices, classType, file, input, nodeId }) =>
+        `${of(nodeId, classType)}'s ${input} is ${shown(file)}, which is not in the server's input folder. ${
           Choices.guards.Closest(choices) ? `${offer(choices)} ` : ""
         }Upload the file (UploadImage) before queueing the workflow.`
     })
@@ -400,7 +400,7 @@ export const describe =
 
 /** A value given to an input of fixed or listed choices that is not one of them. */
 export interface Miss {
-  readonly node: string
+  readonly nodeId: string
   readonly classType: string
   readonly input: string
   readonly value: NodeSpec.Choice
@@ -411,7 +411,7 @@ export interface Miss {
 /** A value not among an input's choices, as a problem that names its nearest choices. */
 export const notInList = (miss: Miss): OfflineProblem =>
   OfflineProblem.cases.UnknownChoice.make({
-    node: miss.node,
+    nodeId: miss.nodeId,
     classType: miss.classType,
     input: miss.input,
     value: miss.value,
@@ -425,7 +425,7 @@ interface Context<P> {
 }
 
 interface At {
-  readonly node: string
+  readonly nodeId: string
   readonly classType: string
 }
 
@@ -785,16 +785,16 @@ export const check = <P>(
     )
   )
   return [
-    ...Array.flatMap(Record.toEntries(workflow), ([node, { class_type: classType, inputs }]) =>
+    ...Array.flatMap(Record.toEntries(workflow), ([nodeId, { class_type: classType, inputs }]) =>
       Option.match(classOf(classType), {
         onNone: (): ReadonlyArray<OfflineProblem | P> => [
           OfflineProblem.cases.UnknownNodeClass.make({
-            node,
+            nodeId,
             classType,
             closest: suggested.get(classType) ?? []
           })
         ],
-        onSome: (spec) => checkInputs(context, { node, classType }, "", spec.inputs, inputs)
+        onSome: (spec) => checkInputs(context, { nodeId, classType }, "", spec.inputs, inputs)
       })
     ),
     ...Array.map(ApiGraph.loops(ApiGraph.fromNodes(workflow).graph), (nodes) =>

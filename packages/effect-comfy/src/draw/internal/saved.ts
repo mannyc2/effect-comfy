@@ -119,15 +119,15 @@ export const linkOf = (link: EditorWorkflow.Link): SavedLink =>
     ? {
         id: link[0],
         type: typeText(link[5]),
-        from: { node: `${link[1]}`, slot: link[2] },
-        to: { node: `${link[3]}`, slot: link[4] },
+        from: { nodeId: `${link[1]}`, slot: link[2] },
+        to: { nodeId: `${link[3]}`, slot: link[4] },
         last: Option.none()
       }
     : {
         id: link.id,
         type: typeText(link["type"]),
-        from: { node: `${link.origin_id}`, slot: link.origin_slot },
-        to: { node: `${link.target_id}`, slot: link.target_slot },
+        from: { nodeId: `${link.origin_id}`, slot: link.origin_slot },
+        to: { nodeId: `${link.target_id}`, slot: link.target_slot },
         last: decodeNumber(link["parentId"])
       }
 

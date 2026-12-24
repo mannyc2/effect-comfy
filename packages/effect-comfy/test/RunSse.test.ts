@@ -137,7 +137,7 @@ const Routes = Layer.mergeAll(
       Stream.make(
         ComfySchema.RunEvent.cases.Queued.make({
           promptId: promptIdOf("partial"),
-          number: 1,
+          queueNumber: 1,
           nodeErrors: checkpointIssue({ inputName: "ckpt_name", traceback })
         })
       ),
@@ -152,7 +152,7 @@ const Routes = Layer.mergeAll(
         Stream.make(
           ComfySchema.RunEvent.cases.Queued.make({
             promptId: promptIdOf("partial"),
-            number: 1,
+            queueNumber: 1,
             nodeErrors: checkpointIssue({ inputName: "ckpt_name", traceback })
           })
         )
@@ -297,7 +297,7 @@ layer(Env, { buildPerTest: true })("RunSse", (it) => {
         yield* decodeEvent(partial[0]?.data),
         ComfySchema.RunEvent.cases.Queued.make({
           promptId: promptIdOf("partial"),
-          number: 1,
+          queueNumber: 1,
           nodeErrors: checkpointIssue({ inputName: "ckpt_name" })
         })
       )

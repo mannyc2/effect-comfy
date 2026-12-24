@@ -35,8 +35,8 @@ export const sampleStats: ComfySchema.SystemStats = {
 
 /** @since 0.0.0 */
 export const sampleQueue: QueueState.QueueState = QueueState.fromQueue({
-  running: [{ promptId: p1, number: 1 }],
-  pending: [{ promptId: p2, number: 2 }]
+  running: [{ promptId: p1, queueNumber: 1 }],
+  pending: [{ promptId: p2, queueNumber: 2 }]
 })
 
 /**

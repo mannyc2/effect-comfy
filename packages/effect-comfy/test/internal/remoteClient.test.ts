@@ -254,7 +254,7 @@ layer(Layer.empty)("A host that closes the socket over a message that is too lar
         Effect.flip(Stream.runDrain(comfy("Run", { workflow: saying(String.repeat("a", 5000)) })))
       )
       const { id: requestId } = yield* decodeRequest(yield* messageSent)
-      const queued = { _tag: "Queued", promptId: "00000000-0000-4000-8000-000000000000", number: 1 }
+      const queued = { _tag: "Queued", promptId: "00000000-0000-4000-8000-000000000000", queueNumber: 1 }
       yield* answer(yield* encodeMessage({ _tag: "Chunk", requestId, values: [queued] }))
       // The client acknowledges the event.
       yield* messageSent

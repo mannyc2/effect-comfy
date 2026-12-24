@@ -296,7 +296,7 @@ export const panelSlots = (
 export const slotsAt = (panel: string, ends: ReadonlyArray<End>): ReadonlySet<number> =>
   new Set(
     Array.map(
-      Array.filter(ends, ({ node }) => node === panel),
+      Array.filter(ends, ({ nodeId }) => nodeId === panel),
       ({ slot }) => slot
     )
   )

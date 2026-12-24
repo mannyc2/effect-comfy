@@ -76,7 +76,7 @@ export type Problem = typeof Problem.Type
  * import { Template } from "effect-comfy/workflow"
  *
  * const problem = ComfyPreflight.Problem.cases.MissingModel.make({
- *   node: "4",
+ *   nodeId: "4",
  *   classType: "CheckpointLoaderSimple",
  *   input: "ckpt_name",
  *   file: "sd_xl_base.safetensors",
@@ -168,7 +168,7 @@ const nodesOf = (
   const [nodes, malformed] = Array.partition(Record.toEntries(workflow), ([node, value]) =>
     Result.match(decodeNode(value), {
       onSuccess: (apiNode) => Result.succeed([node, apiNode] as const),
-      onFailure: (error) => Result.fail(Problem.cases.MalformedNode.make({ node, message: error.message }))
+      onFailure: (error) => Result.fail(Problem.cases.MalformedNode.make({ nodeId: node, message: error.message }))
     })
   )
   return { nodes: Record.fromEntries(nodes), malformed }
@@ -178,7 +178,7 @@ const nodesOf = (
 // input the editor uploads to, a model file for a list of files or a name
 // that reads as one, else a choice.
 const missed = (miss: Validation.Miss): Problem | Pending => {
-  const where = { node: miss.node, classType: miss.classType, input: miss.input }
+  const where = { nodeId: miss.nodeId, classType: miss.classType, input: miss.input }
   const choices = Validation.choicesFor(miss.value, miss.options)
   if (Predicate.isString(miss.value) && miss.files === "upload") {
     return Problem.cases.MissingInputFile.make({ ...where, file: miss.value, choices })
@@ -246,7 +246,7 @@ const lacksOutputNode = (
  *   ComfyPreflight.checkAll(workflows).pipe(Effect.provide(FakeComfy.layerClient))
  * )
  * reports.map((report) => report.problems.map((problem) => problem._tag)) // => [[], ["UnknownNodeClass"]]
- * reports[1]?.problems[0] // => { _tag: "UnknownNodeClass", node: "1", classType: "KSamplr", closest: ["KSampler"] }
+ * reports[1]?.problems[0] // => { _tag: "UnknownNodeClass", nodeId: "1", classType: "KSamplr", closest: ["KSampler"] }
  * ```
  *
  * @since 0.0.5

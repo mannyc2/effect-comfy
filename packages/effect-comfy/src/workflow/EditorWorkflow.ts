@@ -323,7 +323,7 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
 // -----------------------------------------------------------------------------
 
 /**
- * One reason a workflow cannot be converted. `node` is the id the node has in
+ * One reason a workflow cannot be converted. `nodeId` is the id the node has in
  * the API format (`"12:5"` inside a subgraph).
  *
  * From the editor's format (`toApi`):
@@ -372,15 +372,15 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
 export const Problem = Schema.TaggedUnion({
   Malformed: { message: Schema.String },
   GroupNodes: {},
-  UnknownNodeClass: { node: Schema.String, classType: Schema.String },
-  WidgetsMismatch: { node: Schema.String, classType: Schema.String, expected: Schema.Int, actual: Schema.Int },
-  QueueTimeValue: { node: Schema.String, input: Schema.String, reason: Schema.String },
-  Unresolved: { node: Schema.String, input: Schema.String, reason: Schema.String },
-  EditorOnlyClass: { node: Schema.String, classType: Schema.String },
-  MalformedLink: { node: Schema.String, input: Schema.String },
-  MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  UnknownNodeClass: { nodeId: Schema.String, classType: Schema.String },
+  WidgetsMismatch: { nodeId: Schema.String, classType: Schema.String, expected: Schema.Int, actual: Schema.Int },
+  QueueTimeValue: { nodeId: Schema.String, input: Schema.String, reason: Schema.String },
+  Unresolved: { nodeId: Schema.String, input: Schema.String, reason: Schema.String },
+  EditorOnlyClass: { nodeId: Schema.String, classType: Schema.String },
+  MalformedLink: { nodeId: Schema.String, input: Schema.String },
+  MissingSource: { nodeId: Schema.String, input: Schema.String, source: Schema.String },
   MissingOutput: {
-    node: Schema.String,
+    nodeId: Schema.String,
     input: Schema.String,
     source: Schema.String,
     sourceClass: Schema.String,
@@ -388,8 +388,8 @@ export const Problem = Schema.TaggedUnion({
     outputs: Schema.Int
   },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
-  UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
-  Unplaceable: { node: Schema.String, input: Schema.String, reason: Schema.String }
+  UnknownInput: { nodeId: Schema.String, classType: Schema.String, input: Schema.String },
+  Unplaceable: { nodeId: Schema.String, input: Schema.String, reason: Schema.String }
 })
 
 /**
@@ -407,7 +407,7 @@ export type Problem = typeof Problem.Type
  * import { EditorWorkflow } from "effect-comfy/workflow"
  *
  * const problem = EditorWorkflow.Problem.cases.WidgetsMismatch.make({
- *   node: "5",
+ *   nodeId: "5",
  *   classType: "EmptyLatentImage",
  *   expected: 3,
  *   actual: 2
@@ -424,21 +424,21 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
     `This is not a workflow in ComfyUI's editor format: ${message}. Save it from ComfyUI again (File > Save).`,
   GroupNodes: () =>
     "This workflow uses legacy group nodes. Open it in ComfyUI and save it again to turn them into subgraphs.",
-  UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
-  WidgetsMismatch: ({ actual, classType, expected, node }) =>
-    `Node ${node} (${classType}) saved ${actual} widget values where its class has ${expected}. Open it in ComfyUI and save it again.`,
-  QueueTimeValue: ({ input, node, reason }) => `Node ${node}'s ${input}: ${reason}.`,
-  Unresolved: ({ input, node, reason }) =>
-    `Node ${node}'s ${input}: ${reason}. Reconnect it in ComfyUI and save the workflow again.`,
-  EditorOnlyClass: ({ classType, node }) =>
-    `Node ${node} is a ${classType}, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it.`,
-  MalformedLink: ({ input, node }) => Format.malformedLink(node, input),
-  MissingSource: ({ input, node, source }) => Format.missingSource(node, input, source),
+  UnknownNodeClass: ({ classType, nodeId }) => Format.unknownNodeClass(nodeId, classType),
+  WidgetsMismatch: ({ actual, classType, expected, nodeId }) =>
+    `Node ${nodeId} (${classType}) saved ${actual} widget values where its class has ${expected}. Open it in ComfyUI and save it again.`,
+  QueueTimeValue: ({ input, nodeId, reason }) => `Node ${nodeId}'s ${input}: ${reason}.`,
+  Unresolved: ({ input, nodeId, reason }) =>
+    `Node ${nodeId}'s ${input}: ${reason}. Reconnect it in ComfyUI and save the workflow again.`,
+  EditorOnlyClass: ({ classType, nodeId }) =>
+    `Node ${nodeId} is a ${classType}, the name of an editor-only class that replaces the server's in the editor and is never queued, so the editor cannot hold it.`,
+  MalformedLink: ({ input, nodeId }) => Format.malformedLink(nodeId, input),
+  MissingSource: ({ input, nodeId, source }) => Format.missingSource(nodeId, input, source),
   MissingOutput: (link) => Format.missingOutput(link),
   Loop: ({ nodes }) => Format.loop(nodes),
-  UnknownInput: ({ classType, input, node }) =>
-    `Node ${node} sets "${input}", which ${classType} does not have in the editor, so the editor would not send it. Remove it, or update the node to the version that has it.`,
-  Unplaceable: ({ input, node, reason }) => `Node ${node}'s ${input}: ${reason}.`
+  UnknownInput: ({ classType, input, nodeId }) =>
+    `Node ${nodeId} sets "${input}", which ${classType} does not have in the editor, so the editor would not send it. Remove it, or update the node to the version that has it.`,
+  Unplaceable: ({ input, nodeId, reason }) => `Node ${nodeId}'s ${input}: ${reason}.`
 })
 
 /**
@@ -552,7 +552,7 @@ export const settings = (
 /**
  * What an editor-only node's output stands for.
  *
- * - `Follow`: whatever feeds input `input` of node `node` in the same graph
+ * - `Follow`: whatever feeds input `input` of node `nodeId` in the same graph
  *   (a Reroute follows its own input).
  * - `Value`: a value for the widget of an input it is linked to (a
  *   PrimitiveNode's). As in the editor, an input it reaches through another
@@ -565,7 +565,7 @@ export const settings = (
  * @category virtual nodes
  */
 export const Resolution = Schema.TaggedUnion({
-  Follow: { node: NodeId, input: Schema.Int },
+  Follow: { nodeId: NodeId, input: Schema.Int },
   Value: { value: Schema.Unknown },
   Nothing: {},
   Unresolved: { reason: Schema.String }
@@ -591,7 +591,7 @@ const isList = Schema.is(Schema.Array(Schema.Unknown))
 const firstWidgetValue = (node: Node): Option.Option<unknown> =>
   isList(node.widgets_values) ? Array.get(node.widgets_values, 0) : Option.none()
 
-const followSameSlot: VirtualNode = (node, slot) => Resolution.cases.Follow.make({ node: node.id, input: slot })
+const followSameSlot: VirtualNode = (node, slot) => Resolution.cases.Follow.make({ nodeId: node.id, input: slot })
 
 const nothing: VirtualNode = () => Resolution.cases.Nothing.make({})
 
@@ -631,7 +631,7 @@ export const builtinVirtualNodes: Readonly<Record<string, VirtualNode>> = {
             ),
             {
               onNone: () => Resolution.cases.Unresolved.make({ reason: `no SetNode is named "${name}"` }),
-              onSome: (set) => Resolution.cases.Follow.make({ node: set.id, input: 0 })
+              onSome: (set) => Resolution.cases.Follow.make({ nodeId: set.id, input: 0 })
             }
           )
       }
@@ -1765,7 +1765,7 @@ const followingNode = (
     onSome: (handler) =>
       Resolution.match(handler(conversion.restoreNamed ? restoredByName(node) : node, slot, siblings.nodes), {
         Follow: (follow) =>
-          Option.match(Option.fromUndefinedOr(siblings.vertices.get(`${follow.node}`)), {
+          Option.match(Option.fromUndefinedOr(siblings.vertices.get(`${follow.nodeId}`)), {
             onNone: () => noSource,
             onSome: (target) => feeding(conversion, target, follow.input, type, seen)
           }),
@@ -2330,7 +2330,7 @@ const readWidgets = (
       return named === undefined
         ? Result.fail(
             Problem.cases.WidgetsMismatch.make({
-              node: id,
+              nodeId: id,
               classType: spec.classType,
               expected: read.layout.entries.length,
               actual: values.length
@@ -3701,7 +3701,7 @@ const convertNode = (
   const value = (slot: NodeSpec.InputSlot, raw: unknown): Result.Result<unknown, Problem> =>
     Result.mapBoth(queued(spec.classType, slot, raw), {
       onSuccess: (sent) => wrapList(sent),
-      onFailure: (reason) => Problem.cases.QueueTimeValue.make({ node: id, input: slot.name, reason })
+      onFailure: (reason) => Problem.cases.QueueTimeValue.make({ nodeId: id, input: slot.name, reason })
     })
   // Input `name` read from what feeds it: a link, a value given by `read`, a
   // subgraph's widget value, which the editor sends as it is, or `otherwise`
@@ -3719,7 +3719,7 @@ const convertNode = (
         Promoted: ({ value: given }) => Option.some(Result.succeed(wrapList(given))),
         Nothing: () => otherwise(),
         Failed: ({ reason }) =>
-          Option.some(Result.fail(Problem.cases.Unresolved.make({ node: id, input: name, reason })))
+          Option.some(Result.fail(Problem.cases.Unresolved.make({ nodeId: id, input: name, reason })))
       }),
       (result) => Result.map(result, (resolved): ApiInput => [name, resolved])
     )
@@ -3736,7 +3736,7 @@ const convertNode = (
       Computed: () => Option.none(),
       Nothing: () => Option.none(),
       QueueTime: ({ reason }) =>
-        Option.some(Result.fail(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason })))
+        Option.some(Result.fail(Problem.cases.QueueTimeValue.make({ nodeId: id, input: name, reason })))
     })
   // An input of a type the converter knows no widget for can still have one,
   // a custom node's own, whose value the node saved by name.
@@ -3864,7 +3864,7 @@ const convertGraph = (
           return Result.succeed(
             Option.match(Record.get(conversion.specs, node.type), {
               onNone: () =>
-                Result.fail(Array.of(Problem.cases.UnknownNodeClass.make({ node: id, classType: node.type }))),
+                Result.fail(Array.of(Problem.cases.UnknownNodeClass.make({ nodeId: id, classType: node.type }))),
               onSome: (spec) => convertNode(conversion, vertex, found, spec)
             })
           )
@@ -4095,7 +4095,7 @@ const draftNode = (
   const misplaced = new Set<string>()
   const unplaceable = (input: string, reason: string) => {
     misplaced.add(input)
-    problems.push(Problem.cases.Unplaceable.make({ node: id, input, reason }))
+    problems.push(Problem.cases.Unplaceable.make({ nodeId: id, input, reason }))
   }
 
   const socket = (name: string, type: string, widget: boolean, label = Option.none<string>()): Socket => ({
@@ -4191,7 +4191,7 @@ const draftNode = (
     }
     const heldFor = (input: NodeSpec.InputSlot, given: unknown): unknown =>
       Result.getOrElse(holdingFor(spec.classType, input, given), (reason) => {
-        problems.push(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason }))
+        problems.push(Problem.cases.QueueTimeValue.make({ nodeId: id, input: name, reason }))
         return unwrapList(given)
       })
     const holds = Sends.$match(widget.drawn.sends, {
@@ -4236,7 +4236,7 @@ const draftNode = (
       },
       QueueTime: ({ reason }) => {
         if (!linked) {
-          problems.push(Problem.cases.QueueTimeValue.make({ node: id, input: name, reason }))
+          problems.push(Problem.cases.QueueTimeValue.make({ nodeId: id, input: name, reason }))
         }
         return startsAt(slot)
       }
@@ -4258,7 +4258,7 @@ const draftNode = (
         "it is a socket in the editor, which takes a link, not a value; link it to a node that outputs the value, such as PrimitiveInt"
       )
     } else {
-      problems.push(Problem.cases.UnknownInput.make({ node: id, classType: spec.classType, input: name }))
+      problems.push(Problem.cases.UnknownInput.make({ nodeId: id, classType: spec.classType, input: name }))
     }
   }
 
@@ -4434,9 +4434,9 @@ const editorOf = (
     ([id, node]): readonly [draft: Option.Option<Draft>, problems: ReadonlyArray<Problem>] => {
       const { class_type: classType } = node
       return Record.has(virtual, classType)
-        ? [Option.none(), [Problem.cases.EditorOnlyClass.make({ node: id, classType })]]
+        ? [Option.none(), [Problem.cases.EditorOnlyClass.make({ nodeId: id, classType })]]
         : Option.match(Record.get(specs, classType), {
-            onNone: () => [Option.none(), [Problem.cases.UnknownNodeClass.make({ node: id, classType })]],
+            onNone: () => [Option.none(), [Problem.cases.UnknownNodeClass.make({ nodeId: id, classType })]],
             onSome: (spec) => {
               const [draft, problems] = draftNode(id, node, spec, control)
               return [Option.some(draft), problems]

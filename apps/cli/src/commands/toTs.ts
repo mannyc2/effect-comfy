@@ -123,8 +123,8 @@ export const toTs = <E, R, EH = never, RH = never>(
         })
         yield* Effect.forEach(
           unchecked,
-          ({ node, classType, reason }) =>
-            Console.error(`node ${node} (${classType}) is written with graph.node, unchecked: ${reason}`),
+          ({ nodeId, classType, reason }) =>
+            Console.error(`node ${nodeId} (${classType}) is written with graph.node, unchecked: ${reason}`),
           { discard: true }
         )
         if (Option.isNone(input.out)) {

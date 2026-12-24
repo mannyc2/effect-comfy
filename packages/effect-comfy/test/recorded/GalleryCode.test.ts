@@ -137,7 +137,7 @@ for (const version of Recording.recorded) {
                 const file = path.join(code, `${index}.ts`)
                 yield* fs.writeFileString(file, source)
                 const nodes = `${Record.size(workflow)} node${Record.size(workflow) === 1 ? "" : "s"}`
-                const notes = Array.map(unchecked, (node) => `${node.node} ${node.classType} (${node.reason})`)
+                const notes = Array.map(unchecked, (node) => `${node.nodeId} ${node.classType} (${node.reason})`)
                 const line = Array.isReadonlyArrayNonEmpty(notes)
                   ? `${name}: ${nodes}, ${notes.length} unchecked: ${Array.join(notes, "; ")}`
                   : `${name}: ${nodes}`

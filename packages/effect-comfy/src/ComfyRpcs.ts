@@ -262,8 +262,9 @@ export const ListEmbeddings = Rpc.make("ListEmbeddings", {
 
 // Optional `POST /prompt` metadata and scheduling fields shared across QueuePrompt, Run, and RunTemplate.
 const promptOptions = {
-  number: Schema.optional(Schema.Finite).annotate({
-    description: "Explicit queue priority number (lower numbers run sooner). ComfyUI ignores front when number is given"
+  queueNumber: Schema.optional(Schema.Finite).annotate({
+    description:
+      "Explicit queue priority number (lower numbers run sooner). ComfyUI ignores front when queueNumber is given"
   }),
   extraData: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)).annotate({
     description:
@@ -285,7 +286,7 @@ export const QueuePrompt = Rpc.make("QueuePrompt", {
   payload: {
     workflow: ApiWorkflow,
     front: Schema.optional(Schema.Boolean).annotate({
-      description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when number is given"
+      description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when queueNumber is given"
     }),
     promptId: Schema.optional(NewPromptId).annotate({
       description: "A lowercase UUID to queue the workflow under; one is generated when it is left out"
@@ -935,7 +936,7 @@ export const RemoveAssetTags = Rpc.make("RemoveAssetTags", {
 // How a run is queued and followed, the same for a workflow and a template.
 const queueing = {
   front: Schema.optional(Schema.Boolean).annotate({
-    description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when number is given"
+    description: "Queue ahead of the prompts already waiting. ComfyUI ignores it when queueNumber is given"
   }),
   promptId: Schema.optional(NewPromptId).annotate({
     description:

@@ -18,9 +18,9 @@ export interface Wire {
   readonly input: string
 }
 
-/** The input of `node` that output `slot` of `source` feeds. */
+/** The input of node `nodeId` that output `slot` of `source` feeds. */
 export interface Link {
-  readonly node: string
+  readonly nodeId: string
   readonly input: string
   readonly source: string
   readonly slot: number
@@ -28,7 +28,7 @@ export interface Link {
 
 /** An input that holds a list that is no link. */
 export interface Malformed {
-  readonly node: string
+  readonly nodeId: string
   readonly input: string
 }
 
@@ -40,7 +40,7 @@ export interface MissingOutput extends Link {
 
 /** A link whose source node is not in the workflow. */
 export interface MissingSource {
-  readonly node: string
+  readonly nodeId: string
   readonly input: string
   readonly source: string
 }
@@ -69,19 +69,19 @@ export const asLink = (value: unknown): Option.Option<readonly [source: string, 
 export const fromNodes = (
   nodes: Readonly<Record<string, { readonly inputs: Readonly<Record<string, unknown>> }>>
 ): ApiGraph => {
-  const lists = Array.flatMap(Record.toEntries(nodes), ([node, { inputs }]) =>
+  const lists = Array.flatMap(Record.toEntries(nodes), ([nodeId, { inputs }]) =>
     Array.filterMap(Record.toEntries(inputs), ([input, value]) =>
-      Array.isArray(value) ? Result.succeed({ node, input, value }) : Result.failVoid
+      Array.isArray(value) ? Result.succeed({ nodeId, input, value }) : Result.failVoid
     )
   )
-  const [links, malformed] = Array.partition(lists, ({ input, node, value }): Result.Result<Link, Malformed> =>
-    isLink(value) ? Result.succeed({ node, input, source: value[0], slot: value[1] }) : Result.fail({ node, input })
+  const [links, malformed] = Array.partition(lists, ({ input, nodeId, value }): Result.Result<Link, Malformed> =>
+    isLink(value) ? Result.succeed({ nodeId, input, source: value[0], slot: value[1] }) : Result.fail({ nodeId, input })
   )
   const graph = Graph.directed<string, Wire>((mutable) => {
     const indexOf = Record.map(nodes, (_, node) => Graph.addNode(mutable, node))
     for (const link of links) {
       // `Record.get` reads own keys only, so a link to "toString" finds no node.
-      const ends = Option.all([Record.get(indexOf, link.source), Record.get(indexOf, link.node)])
+      const ends = Option.all([Record.get(indexOf, link.source), Record.get(indexOf, link.nodeId)])
       if (Option.isSome(ends)) {
         Graph.addEdge(mutable, ends.value[0], ends.value[1], { slot: link.slot, input: link.input })
       }
@@ -91,8 +91,8 @@ export const fromNodes = (
     graph,
     links,
     malformed,
-    missing: Array.filterMap(links, ({ input, node, source }) =>
-      Record.has(nodes, source) ? Result.failVoid : Result.succeed({ node, input, source })
+    missing: Array.filterMap(links, ({ input, nodeId, source }) =>
+      Record.has(nodes, source) ? Result.failVoid : Result.succeed({ nodeId, input, source })
     )
   }
 }

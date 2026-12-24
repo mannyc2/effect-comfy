@@ -108,7 +108,7 @@ layer(sampleDryRun, { buildPerTest: true })("DryRun of the sample classes", (it)
       assert.isTrue(Option.exists(Array.last(events), (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
       assert.deepStrictEqual(
         Array.filterMap(events, (event) =>
-          ComfySchema.RunEvent.guards.Executing(event) ? Result.succeed(event.node) : Result.failVoid
+          ComfySchema.RunEvent.guards.Executing(event) ? Result.succeed(event.nodeId) : Result.failVoid
         ),
         ["4", "6", "7", "5", "3", "8", "9"]
       )

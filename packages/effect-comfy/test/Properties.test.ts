@@ -54,7 +54,7 @@ describe("follow.react", () => {
       const reaction = react({ promptId: followed, previews, own }, event)
       const ends =
         ComfyEvents.ServerEvent.isAnyOf(["ExecutionError", "ExecutionInterrupted"])(event) ||
-        (ComfyEvents.ServerEvent.guards.Executing(event) && event.node === null)
+        (ComfyEvents.ServerEvent.guards.Executing(event) && event.nodeId === null)
       return !ends || !Reaction.$is("Skip")(reaction)
     }
   )
@@ -68,7 +68,7 @@ describe("Template.make", () => {
       assert.isFalse(Exit.hasDies(exit))
       if (Exit.isSuccess(exit)) {
         for (const parameter of exit.value.parameters) {
-          assert.isTrue(Record.has(workflow, parameter.node))
+          assert.isTrue(Record.has(workflow, parameter.nodeId))
         }
       }
     })
@@ -76,7 +76,7 @@ describe("Template.make", () => {
 })
 
 const sorted = (entries: ReadonlyArray<ComfySchema.QueueEntry>) =>
-  Array.every(Array.zip(entries, Array.drop(entries, 1)), ([a, b]) => a.number <= b.number)
+  Array.every(Array.zip(entries, Array.drop(entries, 1)), ([a, b]) => a.queueNumber <= b.queueNumber)
 
 describe("wire", () => {
   // Planted bug: toQueue kept ComfyUI's order, which is not the queue order.

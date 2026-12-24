@@ -107,10 +107,10 @@ export const ServerEvent = Schema.TaggedUnion({
   Status: { queueRemaining: Schema.Finite },
   ExecutionStart: { promptId: PromptId },
   ExecutionCached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
-  Executing: { promptId: Schema.optional(PromptId), node: Schema.NullOr(Schema.String) },
+  Executing: { promptId: Schema.optional(PromptId), nodeId: Schema.NullOr(Schema.String) },
   Progress: {
     promptId: Schema.optional(PromptId),
-    node: Schema.NullOr(Schema.String),
+    nodeId: Schema.NullOr(Schema.String),
     value: Schema.Finite,
     max: Schema.Finite
   },
@@ -120,13 +120,13 @@ export const ServerEvent = Schema.TaggedUnion({
   },
   Preview: {
     promptId: PromptId,
-    node: Schema.String,
+    nodeId: Schema.String,
     format: ImageFormat,
     image: Schema.Uint8Array
   },
   UnlabeledPreview: { format: ImageFormat, image: Schema.Uint8Array },
-  ProgressText: { promptId: Schema.optional(PromptId), node: Schema.String, text: Schema.String },
-  Executed: { promptId: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) },
+  ProgressText: { promptId: Schema.optional(PromptId), nodeId: Schema.String, text: Schema.String },
+  Executed: { promptId: PromptId, nodeId: Schema.String, output: Schema.NullOr(NodeOutput) },
   ExecutionSuccess: { promptId: PromptId },
   ExecutionError: { ...raised, exceptionType: Schema.String },
   ExecutionBlocked: raised,
@@ -170,15 +170,15 @@ export const ServerEvent = Schema.TaggedUnion({
   ChatWaiting: {
     promptId: PromptId,
     requestId: Schema.String,
-    node: Schema.String,
-    inputNode: Schema.String,
-    generatorNode: Schema.String,
+    nodeId: Schema.String,
+    inputNodeId: Schema.String,
+    generatorNodeId: Schema.String,
     filename: Schema.String,
     history: Schema.Array(ChatMessage),
     assetsEnabled: Schema.Boolean
   },
-  ChatInputClosed: { promptId: PromptId, requestId: Schema.String, node: Schema.String },
-  ChatOutput: { promptId: PromptId, node: Schema.String, message: ChatMessage },
+  ChatInputClosed: { promptId: PromptId, requestId: Schema.String, nodeId: Schema.String },
+  ChatOutput: { promptId: PromptId, nodeId: Schema.String, message: ChatMessage },
   Other: { type: Schema.String, data: Schema.Unknown }
 })
 
@@ -261,7 +261,7 @@ const TextFrame = Schema.fromJsonString(
     message(
       "executing",
       Schema.Struct({ prompt_id: Schema.optional(PromptId), node: Schema.NullOr(Schema.String) }),
-      (data) => ServerEvent.cases.Executing.make({ promptId: data.prompt_id, node: data.node })
+      (data) => ServerEvent.cases.Executing.make({ promptId: data.prompt_id, nodeId: data.node })
     ),
     message(
       "progress",
@@ -274,7 +274,7 @@ const TextFrame = Schema.fromJsonString(
       (data) =>
         ServerEvent.cases.Progress.make({
           promptId: data.prompt_id,
-          node: data.node ?? null,
+          nodeId: data.node ?? null,
           value: data.value,
           max: data.max
         })
@@ -302,7 +302,7 @@ const TextFrame = Schema.fromJsonString(
     message(
       "executed",
       Schema.Struct({ prompt_id: PromptId, node: Schema.String, output: Schema.NullOr(NodeOutput) }),
-      (data) => ServerEvent.cases.Executed.make({ promptId: data.prompt_id, node: data.node, output: data.output })
+      (data) => ServerEvent.cases.Executed.make({ promptId: data.prompt_id, nodeId: data.node, output: data.output })
     ),
     message("execution_success", PromptOnly, (data) =>
       ServerEvent.cases.ExecutionSuccess.make({ promptId: data.prompt_id })
@@ -429,9 +429,9 @@ const TextFrame = Schema.fromJsonString(
         ServerEvent.cases.ChatWaiting.make({
           promptId: data.prompt_id,
           requestId: data.request_id,
-          node: data.node_id,
-          inputNode: data.input_node_id,
-          generatorNode: data.generator_node_id,
+          nodeId: data.node_id,
+          inputNodeId: data.input_node_id,
+          generatorNodeId: data.generator_node_id,
           filename: data.filename,
           history: Array.map(data.history, (entry) => chatMessage(entry)),
           assetsEnabled: data.assets_enabled
@@ -444,14 +444,18 @@ const TextFrame = Schema.fromJsonString(
         ServerEvent.cases.ChatInputClosed.make({
           promptId: data.prompt_id,
           requestId: data.request_id,
-          node: data.node_id
+          nodeId: data.node_id
         })
     ),
     message(
       "chat.output",
       Schema.Struct({ ...RawChatMessage.fields, prompt_id: PromptId, node_id: Schema.String }),
       (data) =>
-        ServerEvent.cases.ChatOutput.make({ promptId: data.prompt_id, node: data.node_id, message: chatMessage(data) })
+        ServerEvent.cases.ChatOutput.make({
+          promptId: data.prompt_id,
+          nodeId: data.node_id,
+          message: chatMessage(data)
+        })
     )
   ])
 )
@@ -536,7 +540,7 @@ const decodeLabeledPreview = (body: Uint8Array): Option.Option<ServerEvent> =>
     Option.map(decodeMetadata(json), (meta) =>
       ServerEvent.cases.Preview.make({
         promptId: meta.prompt_id,
-        node: meta.display_node_id ?? meta.node_id,
+        nodeId: meta.display_node_id ?? meta.node_id,
         format: meta.image_type === "image/png" ? "png" : "jpeg",
         image: image.slice()
       })
@@ -572,12 +576,13 @@ const decodeUnlabeledPreview = (body: Uint8Array): Option.Option<ServerEvent> =>
 const decodeProgressText = (body: Uint8Array): Option.Option<ServerEvent> =>
   Option.map(splitPrefixed(body), ([first, rest]) =>
     Option.match(splitPrefixed(rest), {
-      onNone: () => ServerEvent.cases.ProgressText.make({ promptId: undefined, node: first, text: utf8.decode(rest) }),
+      onNone: () =>
+        ServerEvent.cases.ProgressText.make({ promptId: undefined, nodeId: first, text: utf8.decode(rest) }),
       onSome: ([node, text]) =>
         ServerEvent.cases.ProgressText.make({
           // ComfyUI sends an empty prompt id for text sent outside a run.
           promptId: first === "" ? undefined : PromptId.make(first),
-          node,
+          nodeId: node,
           text: utf8.decode(text)
         })
     })

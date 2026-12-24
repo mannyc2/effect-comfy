@@ -580,9 +580,9 @@ const signaturesOf = (sides: readonly [Side, Side]): readonly [Signatures, Signa
         Array.map(
           Option.getOrElse(Record.get(side.readers, id), () => []),
           (link) => {
-            const signature = looped(link.node, id) ? undefined : down.get(link.node)
+            const signature = looped(link.nodeId, id) ? undefined : down.get(link.nodeId)
             return Predicate.isUndefined(signature)
-              ? ([-1, classOf(link.node), link.input, link.slot] as const)
+              ? ([-1, classOf(link.nodeId), link.input, link.slot] as const)
               : ([signature, "", link.input, link.slot] as const)
           }
         ),

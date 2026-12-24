@@ -11,9 +11,9 @@ const job = (
 ): ComfySchema.JobEntry => ({
   id: idOf(n),
   status: "completed",
-  ...(times.created === undefined ? {} : { createTime: times.created }),
-  ...(times.started === undefined ? {} : { executionStartTime: times.started }),
-  ...(times.ended === undefined ? {} : { executionEndTime: times.ended })
+  ...(times.created === undefined ? {} : { createTime: DateTime.makeUnsafe(times.created) }),
+  ...(times.started === undefined ? {} : { executionStartTime: DateTime.makeUnsafe(times.started) }),
+  ...(times.ended === undefined ? {} : { executionEndTime: DateTime.makeUnsafe(times.ended) })
 })
 
 // Ran 40 ms; ran 10 ms; never started, so 0; ran 95 ms, with no creation

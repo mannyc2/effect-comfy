@@ -67,7 +67,7 @@ export const makeIndexer = (backends: ComfyBackends["Service"], directory: Promp
     }
     if (RunEvent.guards.Executed(event)) {
       return Effect.forEach(
-        filesOf({ [event.node]: event.output }),
+        filesOf({ [event.nodeId]: event.output }),
         (ref) => directory.recordArtifact(ref, backendId),
         { discard: true }
       )

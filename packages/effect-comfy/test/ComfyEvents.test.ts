@@ -22,7 +22,7 @@ const decodeBytes = (...parts: ReadonlyArray<ReadonlyArray<number>>) =>
   ComfyEvents.decodeFrame(Uint8Array.from(Array.flatten(parts)))
 
 const progressText = (text: string, id?: ComfySchema.PromptId) =>
-  Option.some(cases.ProgressText.make({ promptId: id, node: "10:3", text }))
+  Option.some(cases.ProgressText.make({ promptId: id, nodeId: "10:3", text }))
 
 const jpeg = [0xff, 0xd8, 0xff, 0xe0, 1, 2]
 const png = [0x89, 0x50, 0x4e, 0x47, 1, 2]
@@ -173,9 +173,9 @@ describe("ComfyEvents.decodeFrame, text messages", () => {
           cases.ChatWaiting.make({
             promptId,
             requestId: "r1",
-            node: "3",
-            inputNode: "1",
-            generatorNode: "2",
+            nodeId: "3",
+            inputNodeId: "1",
+            generatorNodeId: "2",
             filename: "chat-001",
             history: [{ messageId: "m0", kind: "user", text: "hi", replacements: [], mediaTags: [] }],
             assetsEnabled: true
@@ -197,7 +197,7 @@ describe("ComfyEvents.decodeFrame, text messages", () => {
         Option.some(
           cases.ChatOutput.make({
             promptId,
-            node: "3",
+            nodeId: "3",
             message: {
               messageId: "m1",
               kind: "assistant",
@@ -210,7 +210,7 @@ describe("ComfyEvents.decodeFrame, text messages", () => {
       )
       assert.deepStrictEqual(
         decodeText("chat.input_closed", { prompt_id: promptId, request_id: "r1", node_id: "3" }),
-        Option.some(cases.ChatInputClosed.make({ promptId, requestId: "r1", node: "3" }))
+        Option.some(cases.ChatInputClosed.make({ promptId, requestId: "r1", nodeId: "3" }))
       )
     })
   )

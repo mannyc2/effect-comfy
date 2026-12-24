@@ -68,7 +68,7 @@ describe("Template.make", () => {
       const text = template.parameters[10]
       assert.deepStrictEqual(text?.names, ["Positive.text"])
       assert.strictEqual(text?.value, "a cat in a hat")
-      assert.deepStrictEqual(template.outputs, [{ node: "9", classType: "SaveImage", title: "Save Image" }])
+      assert.deepStrictEqual(template.outputs, [{ nodeId: "9", classType: "SaveImage", title: "Save Image" }])
     })
   )
 
@@ -100,9 +100,9 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "MalformedNode", node: "11", message: "Expected object" },
-        { _tag: "UnknownInput", node: "5", classType: "EmptyLatentImage", input: "widht" },
-        { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
+        { _tag: "MalformedNode", nodeId: "11", message: "Expected object" },
+        { _tag: "UnknownInput", nodeId: "5", classType: "EmptyLatentImage", input: "widht" },
+        { _tag: "UnknownNodeClass", nodeId: "10", classType: "UpscaleModelLoader" },
         {
           _tag: "UnknownChoice",
           name: "4.ckpt_name",
@@ -133,7 +133,7 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "MissingSource", node: "5", input: "images", source: "9" },
+        { _tag: "MissingSource", nodeId: "5", input: "images", source: "9" },
         { _tag: "Loop", nodes: ["2", "3"] },
         { _tag: "Loop", nodes: ["4"] }
       ])
@@ -174,21 +174,21 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "MalformedLink", node: "2", input: "image" },
-        { _tag: "MalformedLink", node: "3", input: "image" },
-        { _tag: "MalformedLink", node: "4", input: "image" },
-        { _tag: "MalformedLink", node: "5", input: "image" },
+        { _tag: "MalformedLink", nodeId: "2", input: "image" },
+        { _tag: "MalformedLink", nodeId: "3", input: "image" },
+        { _tag: "MalformedLink", nodeId: "4", input: "image" },
+        { _tag: "MalformedLink", nodeId: "5", input: "image" },
         {
           _tag: "MissingOutput",
-          node: "6",
+          nodeId: "6",
           input: "image",
           source: "1",
           sourceClass: "LoadImage",
           slot: 2,
           outputs: 2
         },
-        { _tag: "MissingInput", node: "7", classType: "ImageScaleBy", input: "image" },
-        { _tag: "MissingInput", node: "9", classType: "SaveImage", input: "images" }
+        { _tag: "MissingInput", nodeId: "7", classType: "ImageScaleBy", input: "image" },
+        { _tag: "MissingInput", nodeId: "9", classType: "SaveImage", input: "images" }
       ])
       assert.strictEqual(
         Template.describeProblem(problems[4] ?? assert.fail("no missing output")),
@@ -218,10 +218,10 @@ describe("Template.make", () => {
       }
       const whole = yield* make(workflow, undefined, { outputs: ["Whole"] })
       assert.deepStrictEqual(
-        Array.map(whole.outputs, ({ node }) => node),
+        Array.map(whole.outputs, ({ nodeId }) => nodeId),
         ["2", "4"]
       )
-      const missingOutput = { node: "3", input: "image", source: "1", sourceClass: "LoadImage", slot: 7, outputs: 2 }
+      const missingOutput = { nodeId: "3", input: "image", source: "1", sourceClass: "LoadImage", slot: 7, outputs: 2 }
       assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs: ["Scaled"] })), [
         { _tag: "MissingOutput", ...missingOutput }
       ])
@@ -246,10 +246,10 @@ describe("Template.make", () => {
       const unknown = yield* problemsOf(
         make({ ...scaled, "3": { class_type: "SaveImageWebsocket", inputs: { images: ["2", 0] } } })
       )
-      assert.deepStrictEqual(unknown, [{ _tag: "UnknownNodeClass", node: "3", classType: "SaveImageWebsocket" }])
+      assert.deepStrictEqual(unknown, [{ _tag: "UnknownNodeClass", nodeId: "3", classType: "SaveImageWebsocket" }])
       const malformed = yield* problemsOf(make({ ...scaled, "3": { class_type: "SaveImage", inputs: "images" } }))
       assert.deepStrictEqual(
-        Array.map(malformed, (problem) => Template.Problem.guards.MalformedNode(problem) && problem.node),
+        Array.map(malformed, (problem) => Template.Problem.guards.MalformedNode(problem) && problem.nodeId),
         ["3"]
       )
     })
@@ -268,15 +268,15 @@ describe("Template.make", () => {
       }
       const template = yield* make(workflow)
       assert.deepStrictEqual(
-        Array.map(template.outputs, ({ node }) => node),
+        Array.map(template.outputs, ({ nodeId }) => nodeId),
         ["2", "4"]
       )
       const problems = yield* problemsOf(
         make({ ...workflow, "2": { class_type: "SaveImage", inputs: { filename_prefix: "whole" } } })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "MissingInput", node: "2", classType: "SaveImage", input: "images" },
-        { _tag: "MissingInput", node: "3", classType: "ImageScaleBy", input: "image" }
+        { _tag: "MissingInput", nodeId: "2", classType: "SaveImage", input: "images" },
+        { _tag: "MissingInput", nodeId: "3", classType: "ImageScaleBy", input: "image" }
       ])
     })
   )
@@ -296,8 +296,8 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(withMissingSource, [
-        { _tag: "MissingSource", node: "3", input: "images", source: "99" },
-        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+        { _tag: "MissingSource", nodeId: "3", input: "images", source: "99" },
+        { _tag: "MissingInput", nodeId: "1", classType: "ImageScaleBy", input: "image" }
       ])
 
       const withMalformed = yield* problemsOf(
@@ -307,8 +307,8 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(withMalformed, [
-        { _tag: "MalformedLink", node: "3", input: "images" },
-        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+        { _tag: "MalformedLink", nodeId: "3", input: "images" },
+        { _tag: "MissingInput", nodeId: "1", classType: "ImageScaleBy", input: "image" }
       ])
 
       const withMissingOutput = yield* problemsOf(
@@ -321,14 +321,14 @@ describe("Template.make", () => {
       assert.deepStrictEqual(withMissingOutput, [
         {
           _tag: "MissingOutput",
-          node: "4",
+          nodeId: "4",
           input: "images",
           source: "3",
           sourceClass: "LoadImage",
           slot: 5,
           outputs: 2
         },
-        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+        { _tag: "MissingInput", nodeId: "1", classType: "ImageScaleBy", input: "image" }
       ])
 
       const withLoop = yield* problemsOf(
@@ -339,7 +339,7 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(withLoop, [
-        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" },
+        { _tag: "MissingInput", nodeId: "1", classType: "ImageScaleBy", input: "image" },
         { _tag: "Loop", nodes: ["3"] }
       ])
 
@@ -351,8 +351,8 @@ describe("Template.make", () => {
         })
       )
       assert.deepStrictEqual(withUnknownClass, [
-        { _tag: "UnknownNodeClass", node: "3", classType: "CustomImage" },
-        { _tag: "MissingInput", node: "1", classType: "ImageScaleBy", input: "image" }
+        { _tag: "UnknownNodeClass", nodeId: "3", classType: "CustomImage" },
+        { _tag: "MissingInput", nodeId: "1", classType: "ImageScaleBy", input: "image" }
       ])
     })
   )
@@ -377,19 +377,19 @@ describe("Template.make", () => {
       // Targeting only the complete output succeeds, while template.outputs keeps all outputs.
       const onlyComplete = yield* make(workflow, undefined, { outputs: ["Whole"] })
       assert.deepStrictEqual(
-        Array.map(onlyComplete.outputs, ({ node }) => node),
+        Array.map(onlyComplete.outputs, ({ nodeId }) => nodeId),
         ["2", "4"]
       )
 
       // Targeting only the incomplete output reports MissingInput.
       assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs: ["Scaled"] })), [
-        { _tag: "MissingInput", node: "3", classType: "ImageScaleBy", input: "image" }
+        { _tag: "MissingInput", nodeId: "3", classType: "ImageScaleBy", input: "image" }
       ])
 
       // Targeting both succeeds because at least one targeted output is complete.
       const both = yield* make(workflow, undefined, { outputs: ["Whole", "Scaled"] })
       assert.deepStrictEqual(
-        Array.map(both.outputs, ({ node }) => node),
+        Array.map(both.outputs, ({ nodeId }) => nodeId),
         ["2", "4"]
       )
 
@@ -447,7 +447,7 @@ describe("Template.make", () => {
         )
       )
       assert.deepStrictEqual(withUnknownClass, [
-        { _tag: "UnknownNodeClass", node: "6", classType: "MissingOutputClass" },
+        { _tag: "UnknownNodeClass", nodeId: "6", classType: "MissingOutputClass" },
         { _tag: "AmbiguousName", name: "Whole", candidates: ["2", "5"] }
       ])
     })
@@ -553,8 +553,8 @@ describe("Template.make", () => {
           ),
           [
             // Past `max`, and a name it does not grow: ComfyUI reads neither.
-            Template.Problem.cases.UnknownInput.make({ node: "1", classType: "Mix", input: "weights.weight3" }),
-            Template.Problem.cases.UnknownInput.make({ node: "1", classType: "Mix", input: "weights.w1" })
+            Template.Problem.cases.UnknownInput.make({ nodeId: "1", classType: "Mix", input: "weights.weight3" }),
+            Template.Problem.cases.UnknownInput.make({ nodeId: "1", classType: "Mix", input: "weights.w1" })
           ]
         )
         assert.deepStrictEqual(
@@ -568,7 +568,7 @@ describe("Template.make", () => {
             )
           ),
           // The second of the two it requires, as ComfyUI reports it.
-          [Template.Problem.cases.MissingInput.make({ node: "2", classType: "Batch", input: "images.image1" })]
+          [Template.Problem.cases.MissingInput.make({ nodeId: "2", classType: "Batch", input: "images.image1" })]
         )
       })
   )
@@ -750,11 +750,11 @@ describe("Template.make", () => {
         }
       })
       assert.deepStrictEqual(yield* problemsOf(Template.make({ "1": { class_type: "ComboNode", inputs: {} } }, all)), [
-        { _tag: "MissingInput", node: "1", classType: "ComboNode", input: "mode" }
+        { _tag: "MissingInput", nodeId: "1", classType: "ComboNode", input: "mode" }
       ])
       assert.deepStrictEqual(
         yield* problemsOf(Template.make({ "1": { class_type: "ComboNode", inputs: { mode: "nested" } } }, all)),
-        [{ _tag: "MissingInput", node: "1", classType: "ComboNode", input: "mode.codec" }]
+        [{ _tag: "MissingInput", nodeId: "1", classType: "ComboNode", input: "mode.codec" }]
       )
       const optionalOmitted = yield* Template.make({ "1": { class_type: "ComboNode", inputs: { mode: "plain" } } }, all)
       assert.deepStrictEqual(optionalOmitted.parameters, [])
@@ -994,15 +994,15 @@ describe("Template.describeProblem", () => {
       "The workflow's effect-comfy settings cannot be read: Expected string. Fix them, or remove them to use the defaults."
     ],
     MalformedNode: [
-      Template.Problem.cases.MalformedNode.make({ node: "11", message: "Expected object" }),
+      Template.Problem.cases.MalformedNode.make({ nodeId: "11", message: "Expected object" }),
       "Node 11 is not a ComfyUI node: Expected object. Export the workflow from ComfyUI again."
     ],
     UnknownNodeClass: [
-      Template.Problem.cases.UnknownNodeClass.make({ node: "10", classType: "UpscaleModelLoader" }),
+      Template.Problem.cases.UnknownNodeClass.make({ nodeId: "10", classType: "UpscaleModelLoader" }),
       "Node 10 is a UpscaleModelLoader, which this server does not have. Install the custom node that provides it, or remove node 10."
     ],
     UnknownInput: [
-      Template.Problem.cases.UnknownInput.make({ node: "5", classType: "EmptyLatentImage", input: "widht" }),
+      Template.Problem.cases.UnknownInput.make({ nodeId: "5", classType: "EmptyLatentImage", input: "widht" }),
       'Node 5 sets "widht", which EmptyLatentImage does not have. Remove it, or update the node to the version that has it.'
     ],
     NoOutputNode: [
@@ -1010,16 +1010,16 @@ describe("Template.describeProblem", () => {
       "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep."
     ],
     MalformedLink: [
-      Template.Problem.cases.MalformedLink.make({ node: "3", input: "model" }),
+      Template.Problem.cases.MalformedLink.make({ nodeId: "3", input: "model" }),
       'Node 3\'s model holds a list that is not a link, and ComfyUI reads every list as one. A link is the id of a node and the number of one of its outputs, such as ["4", 0].'
     ],
     MissingSource: [
-      Template.Problem.cases.MissingSource.make({ node: "3", input: "model", source: "40" }),
+      Template.Problem.cases.MissingSource.make({ nodeId: "3", input: "model", source: "40" }),
       "Node 3's model is linked to node 40, which this workflow does not have. Link it to a node that is there."
     ],
     MissingOutput: [
       Template.Problem.cases.MissingOutput.make({
-        node: "6",
+        nodeId: "6",
         input: "clip",
         source: "4",
         sourceClass: "CheckpointLoaderSimple",
@@ -1029,7 +1029,7 @@ describe("Template.describeProblem", () => {
       "Node 6's clip is linked to output 3 of node 4 (CheckpointLoaderSimple), which has outputs 0 to 2. Link it to an output that is there."
     ],
     MissingInput: [
-      Template.Problem.cases.MissingInput.make({ node: "9", classType: "SaveImage", input: "images" }),
+      Template.Problem.cases.MissingInput.make({ nodeId: "9", classType: "SaveImage", input: "images" }),
       "Node 9 (SaveImage) requires images, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API)."
     ],
     Loop: [

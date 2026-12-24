@@ -128,16 +128,16 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const spans = yield* traceOf([
         [0, reported({ "1": "running" })],
-        [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+        [0, RunEvent.cases.Executing.make({ promptId, nodeId: "1" })],
         [10, reported({ "1": "running", "2": "running" })],
-        [10, RunEvent.cases.Executing.make({ promptId, node: "2" })],
-        [1000, RunEvent.cases.Progress.make({ promptId, node: "1", value: 1, max: 3 })],
-        [2000, RunEvent.cases.Progress.make({ promptId, node: "2", value: 5, max: 5 })],
-        [3000, RunEvent.cases.Progress.make({ promptId, node: "1", value: 3, max: 3 })],
+        [10, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
+        [1000, RunEvent.cases.Progress.make({ promptId, nodeId: "1", value: 1, max: 3 })],
+        [2000, RunEvent.cases.Progress.make({ promptId, nodeId: "2", value: 5, max: 5 })],
+        [3000, RunEvent.cases.Progress.make({ promptId, nodeId: "1", value: 3, max: 3 })],
         [5000, reported({ "1": "running", "2": "finished" })],
         [30_000, reported({ "1": "finished", "2": "finished" })],
         [30_001, reported({ "1": "finished", "2": "finished", "3": "running" })],
-        [30_001, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+        [30_001, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
         [31_001, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
       ])
       assert.deepStrictEqual(nodeTimes(spans), [
@@ -156,17 +156,17 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const spans = yield* traceOf([
         [0, reported({ "8": "running" })],
-        [0, RunEvent.cases.Executing.make({ promptId, node: "8" })],
+        [0, RunEvent.cases.Executing.make({ promptId, nodeId: "8" })],
         // A helper of the loop's own, which ComfyUI shows as the node that starts it.
         [50, reported({ "8": "running", "8.0.0.iteration_0": ["running", "8"] })],
         [60, reported({ "8": "running", "8.0.0.iteration_0": ["finished", "8"] })],
         [100, reported({ "8": "running", [turn(0)]: ["running", "3"] })],
-        [100, RunEvent.cases.Executing.make({ promptId, node: turn(0) })],
-        [600, RunEvent.cases.Progress.make({ promptId, node: turn(0), value: 2, max: 2 })],
+        [100, RunEvent.cases.Executing.make({ promptId, nodeId: turn(0) })],
+        [600, RunEvent.cases.Progress.make({ promptId, nodeId: turn(0), value: 2, max: 2 })],
         [1100, reported({ "8": "running", [turn(0)]: ["finished", "3"] })],
         [1200, reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] })],
-        [1200, RunEvent.cases.Executing.make({ promptId, node: turn(1) })],
-        [2200, RunEvent.cases.Progress.make({ promptId, node: turn(1), value: 1, max: 2 })],
+        [1200, RunEvent.cases.Executing.make({ promptId, nodeId: turn(1) })],
+        [2200, RunEvent.cases.Progress.make({ promptId, nodeId: turn(1), value: 1, max: 2 })],
         [3200, reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })],
         [3300, reported({ "8": "finished", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })]
       ])
@@ -192,11 +192,11 @@ describe("ComfyTrace.run", () => {
       const spans = yield* traceOf([
         [0, reported({ [turn(0)]: ["running", "3"] })],
         [100, reported(both)],
-        [200, RunEvent.cases.Progress.make({ promptId, node: turn(0), value: 2, max: 4 })],
-        [300, RunEvent.cases.Progress.make({ promptId, node: turn(1), value: 1, max: 4 })],
-        [400, RunEvent.cases.Progress.make({ promptId, node: turn(0), value: 4, max: 4 })],
+        [200, RunEvent.cases.Progress.make({ promptId, nodeId: turn(0), value: 2, max: 4 })],
+        [300, RunEvent.cases.Progress.make({ promptId, nodeId: turn(1), value: 1, max: 4 })],
+        [400, RunEvent.cases.Progress.make({ promptId, nodeId: turn(0), value: 4, max: 4 })],
         [500, reported({ [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] })],
-        [600, RunEvent.cases.Progress.make({ promptId, node: turn(1), value: 4, max: 4 })],
+        [600, RunEvent.cases.Progress.make({ promptId, nodeId: turn(1), value: 4, max: 4 })],
         [700, reported({ [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })]
       ])
       assert.deepStrictEqual(nodeTimes(spans), [["3", 0, 700]])
@@ -210,7 +210,7 @@ describe("ComfyTrace.run", () => {
   it.effect("keeps the span of a turn a watch finds running, under the workflow's node once ComfyUI names it", () =>
     Effect.gen(function* () {
       const spans = yield* traceOf([
-        [500, RunEvent.cases.Progress.make({ promptId, node: turn(0), value: 1, max: 4 })],
+        [500, RunEvent.cases.Progress.make({ promptId, nodeId: turn(0), value: 1, max: 4 })],
         [600, reported({ "8": "running", "8.0.0.a": ["running", "8"], [turn(0)]: ["running", "3"] })],
         [1100, reported({ "8": "running", "8.0.0.a": ["finished", "8"], [turn(0)]: ["finished", "3"] })],
         [1200, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
@@ -231,7 +231,7 @@ describe("ComfyTrace.run", () => {
       const spans = yield* traceOf([
         [0, reported({ "1": "running" })],
         [50, reported({ "1": "running", "1.0.0.a": ["running", "1"] })],
-        [50, RunEvent.cases.Executing.make({ promptId, node: "1.0.0.a" })],
+        [50, RunEvent.cases.Executing.make({ promptId, nodeId: "1.0.0.a" })],
         [950, reported({ "1": "running", "1.0.0.a": ["finished", "1"] })],
         [1000, reported({ "1": "finished", "1.0.0.a": ["finished", "1"] })]
       ])
@@ -244,13 +244,13 @@ describe("ComfyTrace.run", () => {
       // ComfyUI leaves a node that went back to waiting out of its reports.
       const spans = yield* traceOf([
         [0, reported({ "2": "running" })],
-        [0, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+        [0, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
         [10, reported({})],
         [20, reported({ "1": "running" })],
-        [20, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+        [20, RunEvent.cases.Executing.make({ promptId, nodeId: "1" })],
         [5020, reported({ "1": "finished" })],
         [5030, reported({ "1": "finished", "2": "running" })],
-        [5030, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+        [5030, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
         [5130, reported({ "1": "finished", "2": "finished" })]
       ])
       assert.deepStrictEqual(nodeTimes(spans), [
@@ -267,8 +267,8 @@ describe("ComfyTrace.run", () => {
       // ended after ComfyUI told the new socket the node it started last.
       const spans = yield* traceOf([
         [0, reported({ "3": "running" })],
-        [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
-        [8000, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+        [0, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+        [8000, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
         [9000, reported({ "3": "finished", "1": "finished", "2": "running" })],
         [9100, reported({ "3": "finished", "1": "finished", "2": "finished" })],
         [9100, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
@@ -283,9 +283,9 @@ describe("ComfyTrace.run", () => {
   it.effect("runs a node until the next one starts when ComfyUI reports no states", () =>
     Effect.gen(function* () {
       const spans = yield* traceOf([
-        [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
-        [1000, RunEvent.cases.Executing.make({ promptId, node: "2" })],
-        [1500, RunEvent.cases.Progress.make({ promptId, node: null, value: 1, max: 1 })],
+        [0, RunEvent.cases.Executing.make({ promptId, nodeId: "1" })],
+        [1000, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
+        [1500, RunEvent.cases.Progress.make({ promptId, nodeId: null, value: 1, max: 1 })],
         [3000, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
       ])
       assert.deepStrictEqual(nodeTimes(spans), [
@@ -335,18 +335,18 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       const events = timed([
-        ["0 millis", RunEvent.cases.Queued.make({ promptId, number: 7 })],
+        ["0 millis", RunEvent.cases.Queued.make({ promptId, queueNumber: 7 })],
         ["2 seconds", RunEvent.cases.Started.make({ promptId })],
         ["0 millis", RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })],
         ["1 second", reported({ "3": "running" })],
-        ["0 millis", RunEvent.cases.Executing.make({ promptId, node: "3" })],
-        ["2 seconds", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 4 })],
-        ["2 seconds", RunEvent.cases.Progress.make({ promptId, node: "3", value: 4, max: 4 })],
+        ["0 millis", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+        ["2 seconds", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 4 })],
+        ["2 seconds", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 4, max: 4 })],
         ["500 millis", reported({ "3": "finished" })],
         ["500 millis", reported({ "3": "finished", "9": "running" })],
-        ["0 millis", RunEvent.cases.Executing.make({ promptId, node: "9" })],
-        ["1 second", RunEvent.cases.Executed.make({ promptId, node: "9", output: { text: ["done"] } })],
+        ["0 millis", RunEvent.cases.Executing.make({ promptId, nodeId: "9" })],
+        ["1 second", RunEvent.cases.Executed.make({ promptId, nodeId: "9", output: { text: ["done"] } })],
         ["0 millis", RunEvent.cases.Succeeded.make({ promptId, outputs: { "9": { text: ["done"] } } })]
       ])
 
@@ -428,11 +428,11 @@ describe("ComfyTrace.run", () => {
       })
       const events = timed(
         [
-          ["0 millis", RunEvent.cases.Queued.make({ promptId, number: 1 })],
+          ["0 millis", RunEvent.cases.Queued.make({ promptId, queueNumber: 1 })],
           ["1 second", RunEvent.cases.Started.make({ promptId })],
-          ["0 millis", RunEvent.cases.Executing.make({ promptId, node: "4" })],
-          ["1 second", RunEvent.cases.Executing.make({ promptId, node: "3" })],
-          ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })]
+          ["0 millis", RunEvent.cases.Executing.make({ promptId, nodeId: "4" })],
+          ["1 second", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+          ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })]
         ],
         Stream.fromEffect(Effect.andThen(TestClock.adjust("1 second"), Effect.fail(failure)))
       )
@@ -460,7 +460,7 @@ describe("ComfyTrace.run", () => {
       const { spans, tracer } = recording()
       const gone = new ComfyError.PromptNotFound({ promptId })
       const events = timed(
-        [["0 millis", RunEvent.cases.Queued.make({ promptId, number: 2 })]],
+        [["0 millis", RunEvent.cases.Queued.make({ promptId, queueNumber: 2 })]],
         Stream.fromEffect(Effect.andThen(TestClock.adjust("3 seconds"), Effect.fail(gone)))
       )
 
@@ -481,9 +481,9 @@ describe("ComfyTrace.run", () => {
       const { spans, tracer } = recording()
       // A watch that began while node 3 ran: its first event is a step.
       const events = timed([
-        ["0 millis", RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: null, value: 4, max: 4 })],
-        ["1 second", RunEvent.cases.Executing.make({ promptId, node: "9" })],
+        ["0 millis", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 4 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: null, value: 4, max: 4 })],
+        ["1 second", RunEvent.cases.Executing.make({ promptId, nodeId: "9" })],
         ["1 second", RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
       ])
 
@@ -514,14 +514,14 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       const events = timed([
-        ["0 millis", RunEvent.cases.Executing.make({ promptId, node: "3" })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 2 })],
+        ["0 millis", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 2 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 2 })],
         // A second bar, of another length.
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 3 })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 3 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 3 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 3 })],
         // A third, of the same length, that starts again.
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 3 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 3 })],
         ["0 millis", RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
       ])
 
@@ -537,10 +537,10 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       const events = timed([
-        ["0 millis", RunEvent.cases.Queued.make({ promptId, number: 1 })],
+        ["0 millis", RunEvent.cases.Queued.make({ promptId, queueNumber: 1 })],
         ["1 second", RunEvent.cases.Started.make({ promptId })],
-        ["1 second", RunEvent.cases.Executing.make({ promptId, node: "3" })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })]
+        ["1 second", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })]
       ])
 
       yield* Stream.runDrain(Stream.take(events.pipe(ComfyTrace.run({ workflow })), 3)).pipe(Effect.withTracer(tracer))
@@ -592,7 +592,7 @@ describe("ComfyTrace.run", () => {
           return span
         }
       })
-      const events = timed([["0 millis", RunEvent.cases.Executing.make({ promptId, node: "3" })]], Stream.never)
+      const events = timed([["0 millis", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })]], Stream.never)
       const run = yield* Effect.forkChild(
         Stream.runDrain(events.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(interrupting))
       )
@@ -606,8 +606,8 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       const events = timed([
-        ["0 millis", RunEvent.cases.Queued.make({ promptId, number: 1 })],
-        ["1 second", RunEvent.cases.Executed.make({ promptId, node: "9", output: {} })],
+        ["0 millis", RunEvent.cases.Queued.make({ promptId, queueNumber: 1 })],
+        ["1 second", RunEvent.cases.Executed.make({ promptId, nodeId: "9", output: {} })],
         ["1 second", RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
       ])
       yield* Stream.runDrain(events.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(tracer))
@@ -619,7 +619,7 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       const events = Stream.concat(
-        timed([["10 seconds", RunEvent.cases.Executing.make({ promptId, node: "3" })]]),
+        timed([["10 seconds", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })]]),
         Stream.fromEffect(Effect.as(TestClock.setTime(1000), RunEvent.cases.Succeeded.make({ promptId, outputs: {} })))
       )
       yield* Stream.runDrain(events.pipe(ComfyTrace.run({ workflow }))).pipe(Effect.withTracer(tracer))
@@ -632,9 +632,9 @@ describe("ComfyTrace.run", () => {
     Effect.gen(function* () {
       const { spans, tracer } = recording()
       const events = timed([
-        ["1 second", RunEvent.cases.Executing.make({ promptId, node: "3" })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 })],
-        ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 2 })],
+        ["1 second", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 2 })],
+        ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 2 })],
         ["1 second", RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
       ])
 
