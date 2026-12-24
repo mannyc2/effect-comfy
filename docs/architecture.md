@@ -432,8 +432,10 @@ The contract decides the operations; the client keeps its plain service API.
   - `ComfyClient.layerFromHandlers`: the same wiring over handlers the caller provides. With
     `ComfyClient.layerHandlers`, which pass each call on to another `ComfyClient`, and
     `ComfyRpcs.toLayerHandler`, it replaces how one procedure is answered in front of any client.
-    Both layers are fresh, so such clients stack. A `ComfyHost` builds its own handlers and does
-    not take replaced ones.
+    Both layers are fresh, so such clients stack. A replaced handler has to be made fresh by whoever
+    writes it (`Layer.fresh`): it holds the client underneath, and memoized it would answer for a
+    second client with the first one's server. A `ComfyHost` builds its own handlers and does not
+    take replaced ones.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
     only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host

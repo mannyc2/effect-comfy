@@ -128,6 +128,10 @@ export type Handlers = Rpc.ToHandler<RpcGroup.Rpcs<typeof ComfyRpcs>>
  * itself does not come back through the handlers: `RunTemplate` queues its
  * prompt without calling `Run`, so replace both to change every run.
  *
+ * Make a replaced handler with `Layer.fresh`, as below. A layer used twice in a
+ * program is built once, so a handler that is not fresh, in front of the clients
+ * of two servers, sends the calls of both to the first one's server.
+ *
  * **Example** (Freeing GPU memory and running once more when a run is out of it)
  *
  * ```ts import.meta.vitest
@@ -135,19 +139,21 @@ export type Handlers = Rpc.ToHandler<RpcGroup.Rpcs<typeof ComfyRpcs>>
  * import { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "effect-comfy"
  * import { FakeComfy, Samples } from "effect-comfy/testing"
  *
- * const RetryRun = ComfyRpcs.ComfyRpcs.toLayerHandler(
- *   "Run",
- *   Effect.map(ComfyClient.ComfyClient, (comfy) => (payload) =>
- *     Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
- *       ComfyError.isOutOfMemory(error)
- *         ? Stream.unwrap(
- *             Effect.as(
- *               comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
- *               // The prompt that failed keeps its id, so the second one needs its own.
- *               comfy("Run", { ...payload, promptId: undefined })
+ * const RetryRun = Layer.fresh(
+ *   ComfyRpcs.ComfyRpcs.toLayerHandler(
+ *     "Run",
+ *     Effect.map(ComfyClient.ComfyClient, (comfy) => (payload) =>
+ *       Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
+ *         ComfyError.isOutOfMemory(error)
+ *           ? Stream.unwrap(
+ *               Effect.as(
+ *                 comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+ *                 // The prompt that failed keeps its id, so the second one needs its own.
+ *                 comfy("Run", { ...payload, promptId: undefined })
+ *               )
  *             )
- *           )
- *         : Stream.fail(error)
+ *           : Stream.fail(error)
+ *       )
  *     )
  *   )
  * )

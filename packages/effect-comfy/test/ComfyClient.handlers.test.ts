@@ -111,16 +111,53 @@ layer(Env, { buildPerTest: true })("ComfyClient.layerFromHandlers", (it) => {
   )
 })
 
-// Without a server in the environment, so that each backend gets its own.
-layer(Layer.empty)("ComfyClient.layerFromHandlers over a pool", (it) => {
+// A ComfyUI of its own, and where it is.
+const comfyUi = Effect.map(Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHttpServer))), (context) => ({
+  fake: Context.get(context, FakeComfy.Fake),
+  connection: { baseUrl: Context.get(context, ComfyConnection.ComfyConnection).baseUrl }
+}))
+
+/** The clients of two servers in one program. */
+class First extends Context.Service<First, ComfyClient.ComfyClient["Service"]>()("effect-comfy/test/First") {}
+class Second extends Context.Service<Second, ComfyClient.ComfyClient["Service"]>()("effect-comfy/test/Second") {}
+
+// One layer in front of both clients, as `RetryRun` in `layerFromHandlers`' example is.
+const PassOnRun = Layer.fresh(
+  Group.toLayerHandler(
+    "Run",
+    Effect.map(ComfyClient.ComfyClient, (comfy) => (payload) => comfy("Run", payload))
+  )
+)
+
+const clientOf = (connection: ComfyConnection.Options) =>
+  ComfyClient.layerFromHandlers.pipe(
+    Layer.provide(PassOnRun),
+    Layer.provide(ComfyClient.layerHandlers),
+    Layer.provide(ComfyClient.layer(connection))
+  )
+
+// Without a server in the environment, so that each client gets its own.
+layer(Layer.empty)("ComfyClient.layerFromHandlers over several servers", (it) => {
+  it.effect("sends each client's runs to its own server when one fresh handler is in front of two", () =>
+    Effect.gen(function* () {
+      const [first, second] = [yield* comfyUi, yield* comfyUi]
+      const services = yield* Layer.build(
+        Layer.mergeAll(
+          Layer.effect(First, Effect.service(ComfyClient.ComfyClient)).pipe(Layer.provide(clientOf(first.connection))),
+          Layer.effect(Second, Effect.service(ComfyClient.ComfyClient)).pipe(Layer.provide(clientOf(second.connection)))
+        ).pipe(Layer.provide([FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor]))
+      )
+      yield* Stream.runDrain(Context.get(services, First)("Run", { workflow: Samples.txt2img }))
+      yield* Stream.runDrain(Context.get(services, Second)("Run", { workflow: Samples.upscale }))
+      assert.deepStrictEqual(yield* first.fake.submittedWorkflows, [Samples.txt2img])
+      assert.deepStrictEqual(yield* second.fake.submittedWorkflows, [Samples.upscale])
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("goes in front of a pool's client, which still routes by the caller's headers", () =>
     Effect.gen(function* () {
-      const backend = Effect.map(Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHttpServer))), (context) => ({
-        fake: Context.get(context, FakeComfy.Fake),
-        connection: { baseUrl: Context.get(context, ComfyConnection.ComfyConnection).baseUrl }
-      }))
-      const first = yield* backend
-      const second = yield* backend
+      const first = yield* comfyUi
+      const second = yield* comfyUi
       const Pool = ComfyPool.layerComfyClient().pipe(
         Layer.provide(
           ComfyBackends.layer(

@@ -335,21 +335,23 @@ errors. This one frees GPU memory and runs once more when a run is out of it, ov
 or a pool alike:
 
 ```ts
-const RetryRun = ComfyRpcs.ComfyRpcs.toLayerHandler(
-  "Run",
-  Effect.map(
-    ComfyClient.ComfyClient,
-    (comfy) => (payload) =>
-      Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
-        ComfyError.isOutOfMemory(error)
-          ? Stream.unwrap(
-              Effect.as(
-                comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
-                comfy("Run", { ...payload, promptId: undefined })
+const RetryRun = Layer.fresh(
+  ComfyRpcs.ComfyRpcs.toLayerHandler(
+    "Run",
+    Effect.map(
+      ComfyClient.ComfyClient,
+      (comfy) => (payload) =>
+        Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
+          ComfyError.isOutOfMemory(error)
+            ? Stream.unwrap(
+                Effect.as(
+                  comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+                  comfy("Run", { ...payload, promptId: undefined })
+                )
               )
-            )
-          : Stream.fail(error)
-      )
+            : Stream.fail(error)
+        )
+    )
   )
 )
 
@@ -360,7 +362,9 @@ const Retrying = ComfyClient.layerFromHandlers.pipe(
 )
 ```
 
-`RunTemplate` queues its prompt without calling `Run`, so replace both to change every run.
+Keep the `Layer.fresh`: a layer used twice in a program is built once, so without it a handler in
+front of the clients of two servers sends the runs of both to the first one's server. `RunTemplate`
+queues its prompt without calling `Run`, so replace both to change every run.
 
 To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
 `Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
