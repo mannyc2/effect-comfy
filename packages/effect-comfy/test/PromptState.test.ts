@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, type Duration, Effect, Exit, Option, Record, Schema, Stream, String } from "effect"
+import { Array, type Duration, Effect, Exit, Number, Option, Record, Schema, Stream, String, Struct } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
 import { promptId, reported, turn } from "./reported.ts"
@@ -62,6 +62,35 @@ const ratesOf = (states: ReadonlyArray<PromptState.PromptState>) =>
     ),
     ({ progress, stepsPerSecond }) => [progress?.node, stepsPerSecond]
   )
+
+/** A node as it starts, reports a step (its value and max) or ends. */
+type Told = readonly [node: string, state: "running" | "finished", value?: number, max?: number]
+
+// What ComfyUI sends of them: the states of all the nodes so far, with the bar
+// of each, and then the node that starts or its step.
+const asComfyUI = (told: ReadonlyArray<Told>): ReadonlyArray<ComfySchema.RunEvent> =>
+  Array.flatMap(told, ([node, state, value, max = 1], i) => [
+    RunEvent.cases.ProgressState.make({
+      promptId,
+      nodes: Record.fromEntries(
+        Array.map(Array.take(told, i + 1), ([id, reached, at = 0, of = 1]) => [
+          id,
+          { nodeId: id, displayNodeId: id, realNodeId: id, state: reached, value: at, max: of }
+        ])
+      )
+    }),
+    ...(state === "finished"
+      ? []
+      : [value === undefined ? RunEvent.cases.Executing.make({ promptId, node }) : step(node, value, max)])
+  ])
+
+// The overall progress after each event.
+const sharesOf = (events: ReadonlyArray<ComfySchema.RunEvent>, options: PromptState.ReduceOptions) =>
+  Array.map(Array.drop(scanned(events, options), 1), (state) => state.overallProgress ?? -1)
+
+// Shares as they compare: fractions added up in another order differ in the
+// last digits.
+const rounded = (shares: ReadonlyArray<number>) => Array.map(shares, (share) => Number.round(share, 9))
 
 const finalOf = <A>(all: ReadonlyArray<A>): A => Option.getOrElse(Array.last(all), () => assert.fail("no snapshot"))
 
@@ -457,7 +486,117 @@ describe("PromptState", () => {
     assert.strictEqual(watched.currentNode, "3")
     assert.strictEqual(watched.currentNodeTitle, "Sampler")
     assert.closeTo(watched.overallProgress ?? -1, 3 / 7, 1e-9)
+    // One report tells it of two nodes that ended and of a step of the third.
+    const report = Array.takeRight(
+      asComfyUI([
+        ["4", "finished"],
+        ["6", "finished"],
+        ["3", "running", 1, 4]
+      ]),
+      2
+    )
+    // Half the nodes, then one of the 5 pieces of work in the other half.
+    assert.deepStrictEqual(rounded(sharesOf(report, { workflow })), [0.6, 0.6])
     assert.strictEqual(finalOf(scanned([RunEvent.cases.Cached.make({ promptId, nodes: ["4"] })])).status, "running")
+  })
+
+  it("counts the steps of every node that runs at the same time in the overall progress", () => {
+    const three = Struct.pick(workflow, ["4", "6", "3"])
+    const events = asComfyUI([
+      ["4", "running"],
+      ["4", "running", 1, 4],
+      ["6", "running"],
+      ["6", "running", 1, 10],
+      ["4", "running", 2, 4],
+      ["6", "running", 2, 10],
+      ["4", "running", 3, 4],
+      ["6", "running", 3, 10],
+      ["4", "running", 4, 4],
+      ["6", "running", 4, 10],
+      ["4", "finished", 4, 4],
+      ["6", "running", 10, 10]
+    ])
+    const shares = sharesOf(events, { workflow: three })
+    // The first of 4 steps, beside two nodes not started. Then 14 are left: 3
+    // of "4", the 10 of "6", and one for "3".
+    const [first, each] = [1 / 6, 5 / 6 / 14]
+    const atSteps = Array.map(
+      Array.filter(Array.zip(events, shares), ([event]) => !RunEvent.guards.ProgressState(event)),
+      ([, share]) => share
+    )
+    const counted = [1, 2, 3, 4, 5, 6, 7, 13]
+    assert.deepStrictEqual(
+      rounded(atSteps),
+      rounded([0, first, first, ...Array.map(counted, (steps) => first + steps * each)])
+    )
+    Array.forEach(Array.zip(shares, Array.drop(shares, 1)), ([before, after]) => assert.isAtMost(before, after))
+  })
+
+  it("gives a run of one node at a time the same overall progress with ComfyUI's states and without", () => {
+    const events = [
+      ...asComfyUI([
+        ["4", "running"],
+        ["4", "finished"],
+        ["6", "running"],
+        // Two bars, one after the other.
+        ["6", "running", 1, 2],
+        ["6", "running", 2, 2],
+        ["6", "running", 1, 2],
+        ["6", "finished", 2, 2],
+        ["3", "running"],
+        ["3", "running", 1, 4],
+        ["3", "running", 3, 4],
+        ["3", "finished", 4, 4],
+        ["9", "running"]
+      ]),
+      RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
+    ]
+    const isState = (event: ComfySchema.RunEvent) => RunEvent.guards.ProgressState(event)
+    const withStates = Array.filter(Array.zip(events, sharesOf(events, { workflow })), ([event]) => !isState(event))
+    const without = sharesOf(
+      Array.filter(events, (event) => !isState(event)),
+      { workflow }
+    )
+    assert.deepStrictEqual(
+      Array.map(withStates, ([, share]) => share),
+      without
+    )
+  })
+
+  it("counts a node in a loop once in the overall progress, when the loop has ended", () => {
+    const looped = {
+      "8": { class_type: "Loop", inputs: {} },
+      "3": { class_type: "KSampler", inputs: {} },
+      "9": { class_type: "SaveImage", inputs: {} }
+    }
+    const shares = sharesOf(
+      [
+        reported({ "8": "running" }),
+        reported({ "8": "running", [turn(0)]: ["running", "3"] }),
+        RunEvent.cases.Executing.make({ promptId, node: turn(0) }),
+        step(turn(0), 1, 2),
+        reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] }),
+        RunEvent.cases.Executing.make({ promptId, node: turn(1) }),
+        step(turn(1), 2, 2),
+        reported({ "8": "finished", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] }),
+        RunEvent.cases.Executing.make({ promptId, node: "9" })
+      ],
+      { workflow: looped }
+    )
+    assert.deepStrictEqual(rounded(shares), rounded([0, 0, 0, 0, 0, 0, 0, 2 / 3, 2 / 3]))
+  })
+
+  it("counts no step twice when ComfyUI names the node again, as it does after a reconnect", () => {
+    const events = [
+      ...asComfyUI([
+        ["3", "running"],
+        ["3", "running", 2, 4]
+      ]),
+      RunEvent.cases.Executing.make({ promptId, node: "3" }),
+      step("3", 3, 4)
+    ]
+    // Of the sampler's four steps and the three other nodes.
+    assert.deepStrictEqual(rounded(sharesOf(events, { workflow })), rounded([0, 0, 2 / 7, 2 / 7, 2 / 7, 3 / 7]))
   })
 
   it("times the prompt from when it started, and the running node's steps from its first", () => {

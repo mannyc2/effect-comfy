@@ -131,7 +131,8 @@ const cpu = comfy("Events", {}).pipe(
 running node, `elapsedMs`, and the latest `progress` with that node's `stepsPerSecond`. Given the
 workflow, a snapshot also names the running node's class and title and has `overallProgress`, from 0
 to 1, in which a node counts once, or by its steps once it reports them, and cached nodes count as
-done.
+done. Nodes that run at the same time each count their steps. A node in a loop counts once, when the
+whole loop has ended, since ComfyUI does not say how many turns it will take.
 `nodeMs` holds how long each node ran, by its id in the workflow, to see where a run's time goes or
 compare two versions of a workflow. A node in a loop has the time of all its turns, and the node that
 starts the loop the time of the whole loop. Nodes that ran at the same time, as API nodes do, each

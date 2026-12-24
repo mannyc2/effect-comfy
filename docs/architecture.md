@@ -641,7 +641,10 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   server that sends no states is timed from one `Executing` to the next. Given the workflow, it
   carries `currentNodeClass`, `currentNodeTitle` and `overallProgress`, the share of the workflow
   done: a node counts once until it reports steps and then by its steps, a cached node counts as
-  done, and the share never moves back. `finishedNodes` lists the nodes that ran to the end.
+  done, and the share never moves back. The steps of every running node count, read from `nodes`, so
+  it needs neither the time of the events nor `otherProgress`. Only the workflow's own ids count: a
+  node in a loop is one node whatever the number of turns, which ComfyUI does not tell, and is done
+  when the node that starts the loop is. `finishedNodes` lists the nodes that ran to the end.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
   `ComfyRpcs.ReactivityKeys` whenever `Reactivity` is provided. `QueuePrompt`
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
