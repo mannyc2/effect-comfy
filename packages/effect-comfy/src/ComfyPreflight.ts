@@ -3,11 +3,13 @@
  * would refuse, or could not run, costs no prompt and no GPU time.
  *
  * `check` asks the server, through `ComfyClient`, for the node classes the
- * workflows use and no others, then checks each workflow as
+ * workflow uses and no others, then checks the workflow as
  * `Graph.validate` does (the same check, over the server's definitions)
  * and against what only the server knows: the classes it has, the model
  * files in its folders and the files in its input folder. `checkOrFail` fails
- * with the report instead, to `yield*` before queueing.
+ * with the report instead, to `yield*` before queueing. `checkAll` and
+ * `checkAllOrFail` do the same for several workflows, and ask for a class they
+ * share once.
  *
  * It needs only a `ComfyClient`, so it checks against one ComfyUI, a host or
  * a pool alike. Through a pool's, a class counts when any backend has it,
@@ -225,7 +227,32 @@ const lacksOutputNode = (
     Option.exists(classOf(node.class_type), (nodeClass) => nodeClass.outputNode === true)
   )
 
-const reportsOf = Effect.fnUntraced(function* (
+/**
+ * Checks several workflows as `check` does one, and gives a report for each,
+ * in the order of `workflows`: the first report is the first workflow's. It
+ * asks the server for each node class once, and for its classes' names and
+ * its model folders at most once, however many of the workflows need them.
+ *
+ * **Example** (Finding which of several workflows the server cannot run)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from "effect"
+ * import { ComfyPreflight } from "effect-comfy"
+ * import { FakeComfy, Samples } from "effect-comfy/testing"
+ *
+ * const workflows = [Samples.txt2img, { "1": { class_type: "KSamplr", inputs: {} } }]
+ *
+ * const reports = await Effect.runPromise(
+ *   ComfyPreflight.checkAll(workflows).pipe(Effect.provide(FakeComfy.layerClient))
+ * )
+ * reports.map((report) => report.problems.map((problem) => problem._tag)) // => [[], ["UnknownClass"]]
+ * reports[1]?.problems[0] // => { _tag: "UnknownClass", node: "1", classType: "KSamplr", closest: ["KSampler"] }
+ * ```
+ *
+ * @since 0.0.5
+ * @category checking
+ */
+export const checkAll = Effect.fnUntraced(function* (
   workflows: ReadonlyArray<ApiWorkflow>
 ): Effect.fn.Return<ReadonlyArray<Report>, ComfyRequestError, ComfyClient> {
   const comfy = yield* ComfyClient
@@ -287,16 +314,12 @@ const reportsOf = Effect.fnUntraced(function* (
   }))
 })
 
-const isWorkflowList = (input: ReadonlyArray<ApiWorkflow> | ApiWorkflow): input is ReadonlyArray<ApiWorkflow> =>
-  Array.isArray(input)
-
 /**
- * Checks a workflow, or several at once, against the ComfyUI the client
- * reaches, and reports every problem it finds in each: a report for the
- * workflow, or one for each of a list of them, in order. It asks the server
- * for the node classes the workflows use, once each, and for its classes'
- * names only when one is missing (to suggest the nearest), and for its model
- * folders only when a model file is missing (to name the folder it goes in).
+ * Checks a workflow against the ComfyUI the client reaches, and reports every
+ * problem it finds. It asks the server for the node classes the workflow uses,
+ * once each, and for its classes' names only when one is missing (to suggest
+ * the nearest), and for its model folders only when a model file is missing
+ * (to name the folder it goes in). For several workflows, use `checkAll`.
  *
  * Its checks are `Graph.validate`'s, over the server's definitions, so it
  * shares their limits (see `Graph.validate`), except that it knows each
@@ -324,40 +347,48 @@ const isWorkflowList = (input: ReadonlyArray<ApiWorkflow> | ApiWorkflow): input 
  * report.problems.map((problem) => ComfyPreflight.describeProblem(problem)) // => ['Node 4 (CheckpointLoaderSimple)\'s ckpt_name is "sd_xl_base.safetensors", a model file the server does not have in its checkpoints folder. Did you mean "sd_xl_base_1.0.safetensors"?']
  * ```
  *
- * **Example** (Checking several workflows at once)
+ * @since 0.0.4
+ * @category checking
+ */
+export const check = (workflow: ApiWorkflow): Effect.Effect<Report, ComfyRequestError, ComfyClient> =>
+  Effect.map(checkAll([workflow]), (reports) => Option.getOrElse(Array.head(reports), () => ({ problems: [] })))
+
+/**
+ * Checks several workflows as `checkAll` does, and fails with
+ * `PreflightFailed` when any has a problem. The error holds the report of
+ * every workflow, in order, and its message says which one each problem is in.
+ *
+ * **Example** (Refusing a batch before any of it is queued)
  *
  * ```ts import.meta.vitest
  * import { Effect } from "effect"
  * import { ComfyPreflight } from "effect-comfy"
  * import { FakeComfy, Samples } from "effect-comfy/testing"
  *
- * const reports = await Effect.runPromise(
- *   ComfyPreflight.check([Samples.txt2img, { "1": { class_type: "KSamplr", inputs: {} } }]).pipe(
- *     Effect.provide(FakeComfy.layerClient)
- *   )
+ * const small = { ...Samples.txt2img, "5": { class_type: "EmptyLatentImage", inputs: { width: 8, height: 512, batch_size: 1 } } }
+ *
+ * const error = await Effect.runPromise(
+ *   Effect.flip(ComfyPreflight.checkAllOrFail([Samples.txt2img, small])).pipe(Effect.provide(FakeComfy.layerClient))
  * )
- * reports.map((report) => report.problems.map((problem) => problem._tag)) // => [[], ["UnknownClass"]]
- * reports[1]?.problems[0] // => { _tag: "UnknownClass", node: "1", classType: "KSamplr", closest: ["KSampler"] }
+ * error.message // => "Workflow 2: Node 5 (EmptyLatentImage)'s width is 8, below its minimum of 16. Give it 16 or more."
  * ```
  *
- * @since 0.0.4
+ * @since 0.0.5
  * @category checking
  */
-export function check(
+export const checkAllOrFail = (
   workflows: ReadonlyArray<ApiWorkflow>
-): Effect.Effect<ReadonlyArray<Report>, ComfyRequestError, ComfyClient>
-export function check(workflow: ApiWorkflow): Effect.Effect<Report, ComfyRequestError, ComfyClient>
-export function check(
-  input: ReadonlyArray<ApiWorkflow> | ApiWorkflow
-): Effect.Effect<ReadonlyArray<Report> | Report, ComfyRequestError, ComfyClient> {
-  return isWorkflowList(input)
-    ? reportsOf(input)
-    : Effect.map(reportsOf([input]), (reports) => Option.getOrElse(Array.head(reports), () => ({ problems: [] })))
-}
+): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient> =>
+  Effect.flatMap(checkAll(workflows), (reports) =>
+    Array.isReadonlyArrayNonEmpty(reports) &&
+    Array.some(reports, (report) => Array.isReadonlyArrayNonEmpty(report.problems))
+      ? Effect.fail(new PreflightFailed({ reports }))
+      : Effect.void
+  )
 
 /**
- * Checks as `check` does, and fails with `PreflightFailed`, holding every
- * report, when a workflow has a problem: a step to `yield*` before queueing.
+ * Checks a workflow as `check` does, and fails with `PreflightFailed`, holding
+ * its report, when it has a problem: a step to `yield*` before queueing.
  *
  * **Example** (Refusing a workflow before it is queued)
  *
@@ -377,19 +408,6 @@ export function check(
  * @since 0.0.4
  * @category checking
  */
-export function checkOrFail(
-  workflows: ReadonlyArray<ApiWorkflow>
-): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient>
-export function checkOrFail(
+export const checkOrFail = (
   workflow: ApiWorkflow
-): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient>
-export function checkOrFail(
-  input: ReadonlyArray<ApiWorkflow> | ApiWorkflow
-): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient> {
-  return Effect.flatMap(reportsOf(isWorkflowList(input) ? input : [input]), (reports) =>
-    Array.isReadonlyArrayNonEmpty(reports) &&
-    Array.some(reports, (report) => Array.isReadonlyArrayNonEmpty(report.problems))
-      ? Effect.fail(new PreflightFailed({ reports }))
-      : Effect.void
-  )
-}
+): Effect.Effect<void, PreflightFailed | ComfyRequestError, ComfyClient> => checkAllOrFail([workflow])

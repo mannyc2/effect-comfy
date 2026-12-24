@@ -631,15 +631,17 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
 - `src/PromptState.ts`, `src/QueueState.ts`: pure snapshot reducers folding `RunEvent` (including
   cumulative `nodes` from `ProgressState`) and `QueueStatus` streams for live UIs and optimistic
   queue updates. Given the time of each event (`fold` reads Effect's `Clock`), a prompt's state
-  carries `startedAt`, `elapsedMs` and the running node's `stepsPerSecond`, counted from its first
-  step so that loading a model is not counted, `runningSince` for the running nodes (`nodeStartedAt`
-  for `currentNode`), and `nodeMs`, how long each node ran. Those come from the states in
-  `ProgressState`, since ComfyUI runs nodes that wait on an API at the same time, and are kept by
-  display id, which is the workflow's node for each copy a loop makes. A server that sends no states
-  is timed from one `Executing` to the next. Given the workflow, it carries `currentNodeClass`,
-  `currentNodeTitle` and `overallProgress`, the share of the workflow done: a node counts once
-  until it reports steps and then by its steps, a cached node counts as done, and the share never
-  moves back. `finishedNodes` lists the nodes that ran to the end.
+  carries `startedAt`, `elapsedMs` and the `stepsPerSecond` of the node whose `progress` it shows,
+  counted from that node's first step so that loading a model is not counted. Nodes that run at the
+  same time take turns in `progress`, so `otherProgress` keeps the bars of those still running that it
+  does not show: a snapshot is all the reducer remembers. It also carries `runningSince` for the
+  running nodes (`nodeStartedAt` for `currentNode`), and `nodeMs`, how long each node ran. Those
+  come from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
+  time, and are kept by display id, which is the workflow's node for each copy a loop makes. A
+  server that sends no states is timed from one `Executing` to the next. Given the workflow, it
+  carries `currentNodeClass`, `currentNodeTitle` and `overallProgress`, the share of the workflow
+  done: a node counts once until it reports steps and then by its steps, a cached node counts as
+  done, and the share never moves back. `finishedNodes` lists the nodes that ran to the end.
 - `src/ComfyHandlers.ts`: every procedure against ComfyUI's REST API and WebSocket, invalidating
   `ComfyRpcs.ReactivityKeys` whenever `Reactivity` is provided. `QueuePrompt`
   and `Run` always send a `prompt_id` (the caller's, or a fresh UUID from `SecureRandom`) and the
@@ -652,10 +654,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   requests, whose path names a saved workflow.
 - `src/ComfyTrace.ts`: `run`, an opt-in stream combinator that turns a run's `RunEvent`s into
   spans: `comfy.run`, `comfy.queue_wait` until ComfyUI starts the prompt, and a
-  `comfy.node.<ClassType>` per node (`comfy.node` when no workflow names its class) with
+  `comfy.node.<ClassType>` each time a node runs (`comfy.node` when no workflow names its class) with
   `comfy.node_id`, `comfy.cached`, `comfy.steps`, `comfy.duration_ms` and
-  `comfy.steps_per_second`, timed by when each event arrives. A failure or interruption ends the
-  open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
+  `comfy.steps_per_second`, timed by when each event arrives. Which nodes run is read as for
+  `PromptState` (`internal/runningNodes.ts`), so a node's spans add up to its `nodeMs`: one for each
+  turn of a loop, and one over the whole loop for the node that starts it. A failure or interruption
+  ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
   `layerFromHandlers`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
@@ -701,12 +705,12 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   keeps them, dropped when the `ComfyConnection` connects again, and `retryStale`, which runs an
   effect once more when ComfyUI lost a file it uploaded (see "Uploads named by their content").
   `test/ComfyUploads.test.ts` tests it over `FakeComfy` and over a pool of two.
-- `src/ComfyPreflight.ts`: `check` and `checkOrFail`, a workflow or several checked against the
-  server `ComfyClient` reaches before they are queued: the node classes the workflows use (asked
-  for once each), the values their definitions refuse, and the model files and input images the
-  server lacks, each with the nearest it has. The check itself is `src/internal/validation.ts`,
-  which `Graph.validate` runs offline over generated node classes ("Validating a workflow" in
-  [workflows.md](workflows.md)).
+- `src/ComfyPreflight.ts`: `check` and `checkOrFail` for one workflow, `checkAll` and
+  `checkAllOrFail` for several, against the server `ComfyClient` reaches before they are queued: the
+  node classes the workflows use (asked for once each), the values their definitions refuse, and the
+  model files and input images the server lacks, each with the nearest it has. The check itself is
+  `src/internal/validation.ts`, which `Graph.validate` runs offline over generated node classes
+  ("Validating a workflow" in [workflows.md](workflows.md)).
 - `src/workflow/`: what needs no server. `ApiWorkflow` (the API format, and reading and changing
   one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
   workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in

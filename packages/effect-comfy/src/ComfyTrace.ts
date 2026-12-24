@@ -17,15 +17,31 @@
  * - `comfy.queue_wait`: from `Queued` to the first event that shows the
  *   prompt running. A `WatchPrompt` of a prompt that already runs gets a short
  *   one, from its `Queued` to its next event.
- * - `comfy.node.<class_type>`: each node that ran or came from the cache, from
- *   its `Executing` to the event that shows it finished (ComfyUI's
- *   `progress_state`, the next node's `Executing`, or `Succeeded`), with
- *   `comfy.node_id`, `comfy.class_type`, `comfy.cached`, `comfy.duration_ms`
- *   and, for a node that reported steps, `comfy.steps` (the steps it did, over
- *   each of its progress bars) and `comfy.steps_per_second`. The rate is
- *   counted from the node's first step to its last, so the time before the
- *   first (a sampler loading its model) does not count. A cached node's span
- *   takes no time.
+ * - `comfy.node.<class_type>`: each time a node ran, and each node that came
+ *   from the cache, with `comfy.node_id` (its id in the workflow),
+ *   `comfy.class_type`, `comfy.cached`, `comfy.duration_ms` and, for a node
+ *   that reported steps, `comfy.steps` (the steps it did, over each of its
+ *   progress bars) and `comfy.steps_per_second`. The rate is counted from the
+ *   node's first step to its last, so the time before the first (a sampler
+ *   loading its model) does not count. A cached node's span takes no time.
+ *
+ * A node's span lasts while ComfyUI reports it running (`ProgressState`), so
+ * the spans of nodes that run at the same time, as API nodes do, overlap. From
+ * a version that reports no states, it lasts until the next node's `Executing`
+ * or `Succeeded`. A node has a span for each time it ran, which add up to its
+ * `nodeMs` in `PromptState`:
+ *
+ * - In a loop, a node has a span for each turn, and the node that starts the
+ *   loop one over all of them. Turns of a node that overlap share one.
+ * - A node that expands into others has one span over them all.
+ * - A node that had to wait for an input it asked for has one span before the
+ *   wait and one after.
+ *
+ * What ComfyUI sent while the WebSocket was down is lost: a node that ended
+ * then has a span until the first event after, one that started then has it
+ * from that event, and one that did both has none. When the stream fails or
+ * stops, every span still open ends with that, also those of the nodes that ran
+ * beside the one that failed, which a `RunFailed` names.
  *
  * The class of a node comes from the workflow, which the caller of `Run` has.
  * Without it, as for a `WatchPrompt`, a node's span is `comfy.node`, named by
@@ -39,8 +55,9 @@
  *
  * @since 0.0.4
  */
-import { BigInt, Clock, Effect, Exit, Function, Option, Record, Ref, References, Stream, Tracer } from "effect"
-import { RunEvent } from "./ComfySchema.ts"
+import { Array, BigInt, Clock, Effect, Exit, Function, Option, Record, Ref, References, Stream, Tracer } from "effect"
+import { type NodeProgress, RunEvent } from "./ComfySchema.ts"
+import { runningNodes, shownAs } from "./internal/runningNodes.ts"
 import { nodeOf } from "./internal/workflowNode.ts"
 import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 
@@ -61,31 +78,42 @@ interface Trace {
   readonly workflow: ApiWorkflow | undefined
 }
 
-// A node's span while it runs, and its progress so far: the steps of its
-// bars before the one it shows now, and its first and last readings.
+interface Bar {
+  readonly value: number
+  readonly max: number
+}
+
+// A node's span while it runs, and its progress so far: the bar it shows now,
+// the steps of those before, and its first and last readings. A loop's copies
+// of the node, and the nodes it expanded into, may each show one, so the bars
+// are kept by ComfyUI's own ids.
 interface Running {
   readonly span: Tracer.Span
   readonly earlierSteps: number
-  readonly bar: { readonly value: number; readonly max: number } | undefined
+  readonly bars: Record.ReadonlyRecord<string, Bar>
   readonly first: { readonly steps: number; readonly at: bigint } | undefined
   readonly lastAt: bigint
 }
 
 interface Tracking {
   readonly queueWait: Tracer.Span | undefined
-  readonly running: Readonly<Record<string, Running>>
-  // The node of the latest `Executing`, which a progress event without one is about.
+  // By the node's id in the workflow.
+  readonly running: Record.ReadonlyRecord<string, Running>
+  // The node ComfyUI named last, which a progress event without one is about.
   readonly current: string | undefined
+  // The last state ComfyUI reported of each node.
+  readonly nodes: Record.ReadonlyRecord<string, NodeProgress>
 }
 
-const untracked: Tracking = { queueWait: undefined, running: {}, current: undefined }
+const untracked: Tracking = { queueWait: undefined, running: {}, current: undefined, nodes: {} }
 
 // When an event arrived, as Effect times a span: zero when timing is off.
 const now = Effect.flatMap(References.TracerTimingEnabled, (timing) =>
   timing ? Clock.currentTimeNanos : Effect.succeed(0n)
 )
 
-const stepsOf = (node: Running): number => node.earlierSteps + (node.bar?.value ?? 0)
+const stepsOf = (node: Pick<Running, "bars" | "earlierSteps">): number =>
+  Array.reduce(Record.values(node.bars), node.earlierSteps, (steps, bar) => steps + bar.value)
 
 // Ends a span at `at`, or at its start when that is later: `at` is read before
 // the span is made, and the system clock can be set back.
@@ -107,39 +135,35 @@ const endNode = (node: Running, at: bigint, exit: Exit.Exit<unknown, unknown>): 
     endSpan(span, at, exit)
   })
 
-// A progress reading. A bar of another length, or one that went back, is
-// the node's next bar.
-const read = (node: Running, value: number, max: number, at: bigint): Running => {
-  const earlierSteps =
-    node.bar !== undefined && (max !== node.bar.max || value < node.bar.value)
-      ? node.earlierSteps + node.bar.value
-      : node.earlierSteps
+// A progress reading of `source`, ComfyUI's id. A bar of another length, or one
+// that went back, is its next bar.
+const read = (node: Running, source: string, { max, value }: Bar, at: bigint): Running => {
+  const replaced = Option.filter(Record.get(node.bars, source), (bar) => max !== bar.max || value < bar.value)
+  const earlierSteps = node.earlierSteps + Option.match(replaced, { onNone: () => 0, onSome: (bar) => bar.value })
+  const bars = Record.set(node.bars, source, { value, max })
   return {
     ...node,
     earlierSteps,
-    bar: { value, max },
-    first: node.first ?? { steps: earlierSteps + value, at },
+    bars,
+    first: node.first ?? { steps: stepsOf({ earlierSteps, bars }), at },
     lastAt: at
   }
 }
 
-const nodeSpan = (trace: Trace, id: string, cached: boolean): Effect.Effect<Tracer.Span> => {
-  const classType = Option.map(
-    trace.workflow === undefined ? Option.none() : nodeOf(trace.workflow, id),
-    (node) => node.class_type
+const classOf = (trace: Trace, id: string): Option.Option<string> =>
+  Option.map(trace.workflow === undefined ? Option.none() : nodeOf(trace.workflow, id), (node) => node.class_type)
+
+// What names a node, by its id in the workflow.
+const namesOf = (trace: Trace, id: string): Record.ReadonlyRecord<string, string> => ({
+  "comfy.node_id": id,
+  ...Option.match(classOf(trace, id), { onNone: () => ({}), onSome: (name) => ({ "comfy.class_type": name }) })
+})
+
+const nodeSpan = (trace: Trace, id: string, cached: boolean): Effect.Effect<Tracer.Span> =>
+  Effect.makeSpan(
+    Option.match(classOf(trace, id), { onNone: () => "comfy.node", onSome: (name) => `comfy.node.${name}` }),
+    { parent: trace.run, attributes: { ...namesOf(trace, id), "comfy.cached": cached } }
   )
-  return Effect.makeSpan(
-    Option.match(classType, { onNone: () => "comfy.node", onSome: (name) => `comfy.node.${name}` }),
-    {
-      parent: trace.run,
-      attributes: {
-        "comfy.node_id": id,
-        "comfy.cached": cached,
-        ...Option.match(classType, { onNone: () => ({}), onSome: (name) => ({ "comfy.class_type": name }) })
-      }
-    }
-  )
-}
 
 // The prompt runs: it waits in the queue no more.
 const started = (state: Tracking, at: bigint): Effect.Effect<Tracking> =>
@@ -150,28 +174,46 @@ const started = (state: Tracking, at: bigint): Effect.Effect<Tracking> =>
     return { ...state, queueWait: undefined }
   })
 
-const finished = Effect.fnUntraced(function* (state: Tracking, id: string, at: bigint) {
-  const node = Record.get(state.running, id)
-  if (Option.isNone(node)) {
-    return state
-  }
-  yield* endNode(node.value, at, Exit.void)
-  return {
-    ...state,
-    running: Record.remove(state.running, id),
-    current: state.current === id ? undefined : state.current
-  }
-})
+// A watch that began while a loop ran may know a copy by its own id only, until
+// ComfyUI reports which node shows it.
+const renamed = (trace: Trace, state: Tracking, nodes: Tracking["nodes"]): Effect.Effect<Tracking["running"]> =>
+  Effect.sync(() => {
+    for (const [id, node] of Record.toEntries(state.running)) {
+      const shown = shownAs(nodes, id)
+      if (shown !== id) {
+        for (const [key, value] of Record.toEntries(namesOf(trace, shown))) {
+          node.span.attribute(key, value)
+        }
+      }
+    }
+    return Record.mapKeys(state.running, (id) => shownAs(nodes, id))
+  })
 
-// ComfyUI runs one node at a time, so the one before has finished.
-const executing = Effect.fnUntraced(function* (trace: Trace, state: Tracking, id: string, at: bigint) {
-  const before = state.current === undefined || state.current === id ? state : yield* finished(state, state.current, at)
-  if (Record.has(before.running, id)) {
-    return { ...before, current: id }
-  }
-  const span = yield* nodeSpan(trace, id, false)
-  const node: Running = { span, earlierSteps: 0, bar: undefined, first: undefined, lastAt: at }
-  return { ...before, running: Record.set(before.running, id, node), current: id }
+// Ends the span of each node that stopped, and starts one for each that began.
+const followed = Effect.fnUntraced(function* (trace: Trace, state: Tracking, event: RunEvent, at: bigint) {
+  const nodes = RunEvent.guards.ProgressState(event) ? { ...state.nodes, ...event.nodes } : state.nodes
+  const current = RunEvent.guards.Executing(event)
+    ? event.node
+    : RunEvent.guards.Progress(event)
+      ? (state.current ?? event.node ?? undefined)
+      : state.current
+  const ids = runningNodes(event, { running: Record.keys(state.running), current, nodes })
+  const before = yield* renamed(trace, state, nodes)
+  yield* Effect.forEach(
+    Record.values(Record.filter(before, (_, id) => !Array.contains(ids, id))),
+    (node) => endNode(node, at, Exit.void),
+    { discard: true }
+  )
+  const begun = yield* Effect.forEach(
+    Array.filter(ids, (id) => !Record.has(before, id)),
+    (id) =>
+      Effect.map(nodeSpan(trace, id, false), (span): readonly [id: string, node: Running] => [
+        id,
+        { span, earlierSteps: 0, bars: {}, first: undefined, lastAt: at }
+      ])
+  )
+  const running = { ...Record.filter(before, (_, id) => Array.contains(ids, id)), ...Record.fromEntries(begun) }
+  return { ...state, running, current, nodes }
 })
 
 const cached = (trace: Trace, ids: ReadonlyArray<string>): Effect.Effect<void> =>
@@ -187,59 +229,38 @@ const cached = (trace: Trace, ids: ReadonlyArray<string>): Effect.Effect<void> =
     { discard: true }
   )
 
-const progress = Effect.fnUntraced(function* (
-  trace: Trace,
-  state: Tracking,
-  reading: { readonly node: string | null; readonly value: number; readonly max: number },
-  at: bigint
-) {
-  const id = reading.node ?? state.current
-  if (id === undefined) {
+const progress = (state: Tracking, reading: Bar & { readonly node: string | null }, at: bigint): Tracking => {
+  const source = reading.node ?? state.current
+  if (source === undefined) {
     return state
   }
-  // A watch that began while the node ran saw no `Executing` for it.
-  const open = Record.has(state.running, id) ? state : yield* executing(trace, state, id, at)
-  const running = Record.modify(open.running, id, (node) => read(node, reading.value, reading.max, at))
-  return { ...open, running: Option.getOrElse(running, () => open.running) }
+  const running = Record.modify(state.running, shownAs(state.nodes, source), (node) => read(node, source, reading, at))
+  return { ...state, running: Option.getOrElse(running, () => state.running) }
+}
+
+const queued = Effect.fnUntraced(function* (trace: Trace, state: Tracking, number: number) {
+  trace.run.attribute("comfy.queue_number", number)
+  if (state.queueWait !== undefined) {
+    return state
+  }
+  const queueWait = yield* Effect.makeSpan("comfy.queue_wait", {
+    parent: trace.run,
+    attributes: { "comfy.queue_number": number }
+  })
+  return { ...state, queueWait }
 })
 
-const finishAll = (state: Tracking, ids: ReadonlyArray<string>, at: bigint): Effect.Effect<Tracking> =>
-  Effect.reduce(
-    ids,
-    () => state,
-    (left, id) => finished(left, id, at)
-  )
-
-const react = (trace: Trace, state: Tracking, event: RunEvent, at: bigint): Effect.Effect<Tracking> =>
-  RunEvent.match(event, {
-    Queued: ({ number }) =>
-      Effect.flatMap(
-        Effect.sync(() => trace.run.attribute("comfy.queue_number", number)),
-        (): Effect.Effect<Tracking> =>
-          state.queueWait === undefined
-            ? Effect.map(
-                Effect.makeSpan("comfy.queue_wait", {
-                  parent: trace.run,
-                  attributes: { "comfy.queue_number": number }
-                }),
-                (queueWait) => ({ ...state, queueWait })
-              )
-            : Effect.succeed(state)
-      ),
-    Started: () => started(state, at),
-    Cached: ({ nodes }) => Effect.tap(started(state, at), () => cached(trace, nodes)),
-    Executing: ({ node }) => Effect.flatMap(started(state, at), (running) => executing(trace, running, node, at)),
-    Progress: (reading) => Effect.flatMap(started(state, at), (running) => progress(trace, running, reading, at)),
-    // ComfyUI reports a node finished as soon as it is, the last one included.
-    ProgressState: ({ nodes }) =>
-      Effect.flatMap(started(state, at), (running) =>
-        finishAll(running, Record.keys(Record.filter(nodes, (node) => node.state === "finished")), at)
-      ),
-    Preview: () => started(state, at),
-    Executed: () => started(state, at),
-    Succeeded: () =>
-      Effect.flatMap(started(state, at), (running) => finishAll(running, Record.keys(running.running), at))
-  })
+const react = Effect.fnUntraced(function* (trace: Trace, state: Tracking, event: RunEvent, at: bigint) {
+  if (RunEvent.guards.Queued(event)) {
+    return yield* queued(trace, state, event.number)
+  }
+  const begun = yield* started(state, at)
+  if (RunEvent.guards.Cached(event)) {
+    yield* cached(trace, event.nodes)
+  }
+  const after = yield* followed(trace, begun, event, at)
+  return RunEvent.guards.Progress(event) ? progress(after, event, at) : after
+})
 
 const observe = Effect.fnUntraced(function* (trace: Trace, tracking: Ref.Ref<Tracking>, event: RunEvent) {
   const at = yield* now
@@ -288,9 +309,9 @@ const traced = <E, R>(
 
 /**
  * Traces a run as it streams: `comfy.run` over the whole stream,
- * `comfy.queue_wait` while the prompt waits, and one `comfy.node.<class_type>`
- * for each node, as the module doc describes. The events pass through as
- * they are.
+ * `comfy.queue_wait` while the prompt waits, and a `comfy.node.<class_type>`
+ * each time a node runs, as the module doc describes. The events pass through
+ * as they are.
  *
  * **Example** (Tracing a run of the fake ComfyUI)
  *

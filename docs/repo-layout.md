@@ -377,8 +377,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
 - **Run tracing (`ComfyTrace`).** Delete `packages/effect-comfy/src/ComfyTrace.ts` and
   `packages/effect-comfy/test/ComfyTrace.test.ts`, drop its line in `src/index.ts` and its mention
   in `ComfyHandlers`' module doc, the README and `docs/effect-audit.md`. `src/internal/workflowNode.ts`
-  stays for `PromptState`, and the handlers' own span attributes stay, since `RpcServer` makes
-  those spans.
+  and `src/internal/runningNodes.ts` stay for `PromptState`, and the handlers' own span attributes
+  stay, since `RpcServer` makes those spans.
 - **The Effect UI spike (`packages/console-data`, `apps/console`, `apps/tui`, `apps/native`).**
   All four are private and nothing in `packages/effect-comfy` or `apps/cli` imports them. Delete
   those four folders, remove their project references from `tsconfig.json` and

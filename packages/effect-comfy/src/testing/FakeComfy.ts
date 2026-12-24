@@ -1313,11 +1313,13 @@ const fakeLayer = (options: Options) =>
             Ref.update(messages, (all) => [...all, [type, data] as const]),
             deliver(type, data)
           )
-        const nodeState = (value: number, max: number) =>
-          sendOrBroadcast("progress_state", {
-            prompt_id: promptId,
-            nodes: { "3": progressEntry(promptId, "3", value, max, "running") }
-          })
+        // ComfyUI's progress registry: each node that started, as it stands.
+        const started = yield* Ref.make<Readonly<Record<string, unknown>>>({})
+        const showProgress = (node: string, value: number, max: number, phase: "running" | "finished") =>
+          Effect.flatMap(
+            Ref.updateAndGet(started, (all) => Record.set(all, node, progressEntry(promptId, node, value, max, phase))),
+            (all) => sendOrBroadcast("progress_state", { prompt_id: promptId, nodes: all })
+          )
         // A node starts: ComfyUI tells the prompt's client, and keeps the node to
         // tell that client again should it reconnect.
         const executing = (node: string) =>
@@ -1375,16 +1377,7 @@ const fakeLayer = (options: Options) =>
             Array.dedupe([...Array.filter(runOrder(workflow), (node) => HashSet.has(needed, node)), ...named]),
             (node) => !Array.contains(job.failedOutputs, node)
           )
-          // ComfyUI's progress registry: each node that started, as it stands.
-          const started = yield* Ref.make<Readonly<Record<string, unknown>>>({})
           const ran = yield* Ref.make<ReadonlyArray<string>>([])
-          const showProgress = (node: string, value: number, max: number, phase: "running" | "finished") =>
-            Effect.flatMap(
-              Ref.updateAndGet(started, (all) =>
-                Record.set(all, node, progressEntry(promptId, node, value, max, phase))
-              ),
-              (all) => sendOrBroadcast("progress_state", { prompt_id: promptId, nodes: all })
-            )
           const interrupted = Effect.map(SubscriptionRef.get(state.prompts), (prompts) => prompts.interrupted)
           // The history keeps the outputs of the nodes that finished, and where each came from.
           const end = (status: { readonly status_str: string; readonly completed: boolean }) =>
@@ -1494,8 +1487,8 @@ const fakeLayer = (options: Options) =>
           return
         }
         yield* record("execution_cached", { nodes: ["4"], prompt_id: promptId, timestamp })
+        yield* showProgress("3", 0, 1, "running")
         yield* executing("3")
-        yield* nodeState(0, 1)
 
         if (picks(job.scenarios, "Fails")) {
           const err: StoredError = {
@@ -1516,8 +1509,8 @@ const fakeLayer = (options: Options) =>
           yield* finish({}, failedStatus)
           return
         }
+        yield* showProgress("3", 1, 2, "running")
         yield* sendOrBroadcast("progress", { value: 1, max: 2, prompt_id: promptId, node: "3" })
-        yield* nodeState(1, 2)
 
         if (picks(job.scenarios, "Interrupted") || (picks(job.scenarios, "Busy") && (yield* busy))) {
           yield* record(
@@ -1528,14 +1521,18 @@ const fakeLayer = (options: Options) =>
           yield* finish({}, failedStatus)
           return
         }
+        yield* showProgress("3", 2, 2, "running")
         yield* sendTo(
           state,
           job.clientId,
           previewFrame(promptId, "3", job.workflow, { format: "jpeg", image: previewBytes })
         )
         yield* sendOrBroadcast("progress", { value: 2, max: 2, prompt_id: promptId, node: "3" })
+        yield* showProgress("3", 2, 2, "finished")
+        yield* showProgress("9", 0, 1, "running")
         yield* executing("9")
         yield* send("executed", { node: "9", display_node: "9", output, prompt_id: promptId })
+        yield* showProgress("9", 1, 1, "finished")
         yield* record("execution_success", { prompt_id: promptId, timestamp })
         yield* Ref.update(state.succeeded, (keys) => HashSet.add(keys, key))
         yield* finish({ "9": output }, succeededStatus)
