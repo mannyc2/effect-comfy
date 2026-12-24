@@ -52,6 +52,8 @@ import type { Choice, UploadKind } from "../workflow/NodeSpec.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
+import { dependencyOrder } from "../internal/dependencyOrder.ts"
+import { byNameAndPosition } from "../internal/nodeOutputs.ts"
 import * as Numbers from "../internal/numbers.ts"
 import * as Validation from "../internal/validation.ts"
 import { hashOf } from "./internal/fingerprint.ts"
@@ -824,7 +826,12 @@ export const node = <const I extends Inputs, const O extends Outputs, const C ex
   }
   const make = Object.defineProperties(
     (...[inputs, title]: CallArguments<I, C>): CalledNode<O> => {
-      const call = { classType, title: title ?? described.title, inputs: sentAll("", described.inputs, inputs ?? {}) }
+      const call: Call<O> = {
+        classType,
+        title: title ?? described.title,
+        inputs: sentAll("", described.inputs, inputs ?? {}),
+        outputs: described.outputs
+      }
       return Object.assign(outputsOf(described.outputs, call), { [CallTypeId]: call })
     },
     // The name a log shows it by, and what JSON holds of it, which for a
@@ -860,7 +867,7 @@ export const unchecked = (
   inputs: Readonly<Record<string, unknown>> = {},
   title: string = classType
 ): UncheckedNode => {
-  const call = { classType, title, inputs: sentAsGiven(inputs) }
+  const call: Call<undefined> = { classType, title, inputs: sentAsGiven(inputs), outputs: undefined }
   return { [CallTypeId]: call, output: (slot) => outputAt(call, slot) }
 }
 
@@ -1012,27 +1019,30 @@ export type CallTypeId = typeof CallTypeId
 /**
  * One call of a node class: the node it makes, before it is in a workflow.
  * `inputs` is what the node sends, by the names ComfyUI reads, its defaults
- * filled in, with an `Output` where it reads another node.
+ * filled in, with an `Output` where it reads another node. `outputs` is its
+ * class's, or `undefined` for a node `unchecked` makes.
  *
  * @since 0.0.6
  * @category models
  */
-export interface Call {
+export interface Call<out O extends Outputs | undefined = Outputs | undefined> {
   readonly classType: string
   readonly title: string
   readonly inputs: ReadonlyArray<readonly [name: string, value: unknown]>
+  readonly outputs: O
 }
 
 /**
  * A node made by calling its class, which `compile` takes. It never changes
  * and belongs to no workflow, so it can be read by any number of nodes and
- * compiled into any number of workflows, and it has no id until it is.
+ * compiled into any number of workflows, and it has no id until it is. `O` is
+ * its class's outputs, or `undefined` for a node `unchecked` makes.
  *
  * @since 0.0.6
  * @category models
  */
-export interface Called {
-  readonly [CallTypeId]: Call
+export interface Called<out O extends Outputs | undefined = Outputs | undefined> {
+  readonly [CallTypeId]: Call<O>
 }
 
 /**
@@ -1041,7 +1051,7 @@ export interface Called {
  * @since 0.0.6
  * @category models
  */
-export type CalledNode<O extends Outputs> = Called & NodeOutputs<O>
+export type CalledNode<O extends Outputs> = Called<O> & NodeOutputs<O>
 
 /**
  * A node `unchecked` makes. Its outputs are taken by slot and link to any
@@ -1050,7 +1060,7 @@ export type CalledNode<O extends Outputs> = Called & NodeOutputs<O>
  * @since 0.0.6
  * @category models
  */
-export interface UncheckedNode extends Called {
+export interface UncheckedNode extends Called<undefined> {
   readonly output: (slot: number) => Output<never>
 }
 
@@ -1397,21 +1407,10 @@ const identity = (classType: string, inputs: ReadonlyArray<Sent>): string =>
 
 const bySentName = Order.mapInput(Order.String, ([name]: Sent) => name)
 
-// The outputs of a node of a class with `outputs`, which is not an array:
-// three of ComfyUI's classes have an output called `length`. The positions are
-// hidden, so that the keys are the outputs' names.
+// The outputs of a node of a class with `outputs`.
 const outputsOf = <O extends Outputs>(outputs: O, source: string | Call): NodeOutputs<O> => {
-  const named = Record.fromEntries(Array.map(outputs, ([name], slot) => [name, outputAt(source, slot)]))
-  const all = outputs.length === 1 ? { ...named, ...outputAt(source, 0) } : named
-  if (Array.isReadonlyArrayNonEmpty(outputs)) {
-    const inOrder = Array.map(outputs, (_, slot) =>
-      Option.getOrElse(Record.get(named, `${slot}`), () => outputAt(source, slot))
-    )
-    Object.defineProperties(all, {
-      ...Record.fromEntries(Array.map(inOrder, (output, slot) => [`${slot}`, { value: output }])),
-      [Symbol.iterator]: { value: () => inOrder[Symbol.iterator]() }
-    })
-  }
+  const named = byNameAndPosition(outputs, (slot) => outputAt(source, slot))
+  const all = outputs.length === 1 ? Object.assign(named, outputAt(source, 0)) : named
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the properties above are NodeOutputs<O>'s, which TypeScript cannot follow through a mapped tuple
   return all as NodeOutputs<O>
 }
@@ -1428,26 +1427,6 @@ const sourcesOf = (call: Call): ReadonlyArray<Call> =>
     const source = isOutput(value) ? value[OutputTypeId].node : ""
     return Predicate.isString(source) ? Result.failVoid : Result.succeed(source)
   })
-
-// Every call that `call` reads from, through any number of links, that has no
-// id yet, each after the calls it reads from itself. It keeps its own list of
-// what is left, as a workflow in a long chain is deeper than the call stack.
-const sourcesFirst = (call: Call, placed: ReadonlyMap<Call, string>): Iterable<Call> => {
-  const ordered = new Set<Call>()
-  const left = Array.reverse(sourcesOf(call))
-  for (let next = left.at(-1); next !== undefined; next = left.at(-1)) {
-    const unplaced = Array.filter(sourcesOf(next), (source) => !placed.has(source) && !ordered.has(source))
-    if (Array.isReadonlyArrayNonEmpty(unplaced)) {
-      left.push(...Array.reverse(unplaced))
-    } else {
-      left.pop()
-      if (!placed.has(next)) {
-        ordered.add(next)
-      }
-    }
-  }
-  return ordered
-}
 
 /**
  * What `compile` returns: the workflow, in the API format, and the id each
@@ -1694,7 +1673,12 @@ const building = (options: BuildOptions | undefined): Building => {
     if (known !== undefined) {
       return known
     }
-    for (const source of sourcesFirst(call, placed)) {
+    const sources = dependencyOrder(
+      call,
+      (each) => sourcesOf(each),
+      (each) => placed.has(each)
+    )
+    for (const source of sources) {
       placeOne(source)
     }
     return placeOne(call)
