@@ -59,7 +59,8 @@ export type ScoreInfo = typeof ScoreInfo.Type
  * One case, tried with one arm, one time. `caseHash` tells whether the case
  * was edited between two reports. `error` says why the cell gave no output.
  * `steps` are the calls that made its output, and `scorerSteps` those its
- * scorers made, such as a judge's.
+ * scorers made, such as a judge's. Both list the calls made inside a step
+ * before that step, told apart by `within`.
  *
  * @since 0.0.5
  * @category models

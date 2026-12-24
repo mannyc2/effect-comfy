@@ -560,9 +560,16 @@ const compare = ({
 
 const incomparable = (reason: string): Comparison => Comparison.cases.Incomparable.make({ reason })
 
+// A step that is read back calls no others, so those it called when it was made say nothing of how cells differ.
+const outermost = (steps: ReadonlyArray<StepCall>): ReadonlyArray<StepCall> =>
+  Array.filter(steps, ({ within }) => within === undefined)
+
 const sideOf = (report: Report, arm: string, name: string): Side => ({
   name,
-  cells: Array.filter(report.cells, ({ armId }) => armId === arm)
+  cells: Array.map(
+    Array.filter(report.cells, ({ armId }) => armId === arm),
+    (cell) => ({ ...cell, steps: outermost(cell.steps), scorerSteps: outermost(cell.scorerSteps) })
+  )
 })
 
 /**

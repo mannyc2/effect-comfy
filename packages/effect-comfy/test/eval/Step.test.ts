@@ -1,6 +1,6 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node"
 import { assert, describe, layer } from "@effect/vitest"
-import { Array, Context, Effect, Exit, FileSystem, Layer, Ref, Schema, Stream, String } from "effect"
+import { Array, Context, Effect, Exit, Fiber, FileSystem, Latch, Layer, Ref, Schema, Stream, String } from "effect"
 import { Decision, DecisionModel, LanguageModel, Model, Prompt } from "effect/ai"
 import { KeyValueStore } from "effect/persistence"
 import { Artifact, EvalError, Step } from "../../src/eval/index.ts"
@@ -93,7 +93,7 @@ describe("Step", () => {
           version: 1,
           payload: {},
           success: Schema.Finite,
-          run: () => Effect.succeed(1)
+          run: () => Effect.as(Step.annotate("cost", 0.5), 1)
         })
         const outer = Step.make("outer", {
           version: 1,
@@ -111,15 +111,79 @@ describe("Step", () => {
         )
         yield* newRun(seen)
         yield* newRun(seen)
-        const [made, kept] = yield* Ref.get(calls)
+        const [within, made, kept] = yield* Ref.get(calls)
         assert.deepStrictEqual(
           [made?.step, made?.kept, made?.notes],
           ["outer", false, { server: "1.2", cost: 0.25, tokens: "NaN" }]
         )
         // How it was made is kept with it, so the two differ in nothing else.
         assert.deepStrictEqual(kept, made && { ...made, kept: true })
-        assert.strictEqual((yield* Ref.get(calls)).length, 2)
+        // The call it made itself is listed with it, and not when it is read back, which makes none.
+        assert.deepStrictEqual(
+          [within?.step, within?.kept, within?.notes, within?.within],
+          ["inner", false, { cost: 0.5 }, made?.key]
+        )
+        assert.strictEqual((yield* Ref.get(calls)).length, 3)
       })
+    )
+
+    it.effect("lists what a step made before it failed", () =>
+      Effect.gen(function* () {
+        const calls = yield* Ref.make<ReadonlyArray<Step.StepCall>>([])
+        const paid = Step.make("paid", {
+          version: 1,
+          payload: {},
+          success: Schema.Finite,
+          run: () => Effect.as(Step.annotate("cost", 0.5), 1)
+        })
+        const chain = Step.make("chain", {
+          version: 1,
+          payload: {},
+          success: Schema.Finite,
+          run: () => Effect.andThen(paid({}), Effect.fail("busy" as const))
+        })
+        const seen = Effect.provideService(chain({}), OnStepCall, (call) =>
+          Ref.update(calls, (all) => Array.append(all, call))
+        )
+        assert.strictEqual(yield* newRun(Effect.flip(seen)), "busy")
+        assert.deepStrictEqual(
+          Array.map(yield* Ref.get(calls), ({ kept, notes, step }) => [step, kept, notes]),
+          [["paid", false, { cost: 0.5 }]]
+        )
+      })
+    )
+
+    it.effect("lists a call as made for the one that waited, when the one that started it was interrupted", () =>
+      newRun(
+        Effect.gen(function* () {
+          const calls = yield* Ref.make<ReadonlyArray<Step.StepCall>>([])
+          const [started, joined, gate] = yield* Effect.all([Latch.make(), Latch.make(), Latch.make()])
+          const slow = Step.make("slow", {
+            version: 1,
+            payload: {},
+            success: Schema.Finite,
+            run: () =>
+              Step.annotate("cost", 0.25).pipe(Effect.andThen(started.open), Effect.andThen(gate.await), Effect.as(7))
+          })
+          const seen = Effect.provideService(slow({}), OnStepCall, (call) =>
+            Ref.update(calls, (all) => Array.append(all, call))
+          )
+          const first = yield* Effect.forkChild(seen)
+          yield* started.await
+          // The last thing a call does before it joins the run is to ask for the step's cache.
+          const cache = yield* Step.StepCache
+          const waits = Step.StepCache.of({ ...cache, once: (built) => Effect.tap(cache.once(built), joined.open) })
+          const second = yield* Effect.forkChild(Effect.provideService(seen, Step.StepCache, waits))
+          yield* joined.await
+          yield* Fiber.interrupt(first)
+          yield* gate.open
+          assert.strictEqual(yield* Fiber.join(second), 7)
+          assert.deepStrictEqual(
+            Array.map(yield* Ref.get(calls), ({ kept, notes, step }) => [step, kept, notes]),
+            [["slow", false, { cost: 0.25 }]]
+          )
+        })
+      )
     )
   })
 

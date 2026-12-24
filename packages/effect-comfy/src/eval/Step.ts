@@ -9,6 +9,7 @@
  * @since 0.0.5
  */
 import {
+  Array,
   Context,
   DateTime,
   Duration,
@@ -16,7 +17,9 @@ import {
   Equal,
   Exit,
   Hash,
+  HashMap,
   Layer,
+  Option,
   Predicate,
   PrimaryKey,
   Ref,
@@ -30,11 +33,19 @@ import { canonical } from "./internal/json.ts"
 import { OnAnnotation, OnStepCall } from "./internal/records.ts"
 
 /**
- * One call of a step, as a report lists it. `key` is the hash its result is
- * kept under. `kept` says it was not made for this call: it was read back, or
- * made for an equal call at the same time. `madeAt`, `millis` and `notes` are
- * of when it was made: the time, how long it took, and what `Step.annotate`
- * said. So what a run cost is what its calls that are not `kept` noted.
+ * One call of a step, as a report lists it.
+ *
+ * - `key` is the hash its result is kept under.
+ * - `kept` says that another call lists it as made, or an earlier run did: it
+ *   was read back, or made for an equal call at the same time.
+ * - `madeAt`, `millis` and `notes` are of when it was made: the time, how long
+ *   it took, and what `Step.annotate` said.
+ * - `within` is the key of the call that made this one, for a step called by
+ *   another. It is listed only when that one was made or tried, since a result
+ *   that is read back calls nothing.
+ *
+ * So what a run cost is what its calls that are not `kept` noted, except for
+ * calls that failed or were interrupted, which are not listed.
  *
  * @since 0.0.5
  * @category models
@@ -45,7 +56,8 @@ export const StepCall = Schema.Struct({
   kept: Schema.Boolean,
   madeAt: Schema.DateTimeUtcFromString,
   millis: Schema.Finite,
-  notes: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite]))
+  notes: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Finite])),
+  within: Schema.optional(Schema.String)
 })
 
 /**
@@ -149,15 +161,13 @@ class Request<Payload, A extends Schema.Constraint, E extends Schema.Constraint>
   readonly [Persistable.symbol]: { readonly success: A; readonly error: E }
   readonly key: string
   readonly payload: Payload
-  readonly made: Ref.Ref<boolean>
   constructor(
     schemas: { readonly success: A; readonly error: E },
-    request: { readonly key: string; readonly payload: Payload; readonly made: Ref.Ref<boolean> }
+    request: { readonly key: string; readonly payload: Payload }
   ) {
     this[Persistable.symbol] = schemas
     this.key = request.key
     this.payload = request.payload
-    this.made = request.made
   }
   [PrimaryKey.symbol](): string {
     return this.key
@@ -169,6 +179,10 @@ class Request<Payload, A extends Schema.Constraint, E extends Schema.Constraint>
     return Hash.string(this.key)
   }
 }
+
+// What this program made and no call has listed yet: by key, the calls that were made inside it. The first call to end
+// lists them, which is another one than started it when that was interrupted.
+type Unlisted = Ref.Ref<HashMap.HashMap<string, ReadonlyArray<StepCall>>>
 
 // A picture in a payload counts by its hash, so making a key reads none.
 const byHash = Artifacts.of({
@@ -229,31 +243,43 @@ export const make = <const Fields extends Schema.Struct.Fields, A extends Schema
   const schemas = { success: Made(success), error: FailedOf<E>() }
   type Call = Request<Schema.Struct<Fields>["Type"], typeof schemas.success, typeof schemas.error>
 
-  const run = Effect.fnUntraced(function* (call: Call) {
-    yield* Ref.set(call.made, true)
+  const run = Effect.fnUntraced(function* (call: Call, unlisted: Unlisted) {
     const notes = yield* Ref.make<StepCall["notes"]>({})
+    const inner = yield* Ref.make<ReadonlyArray<StepCall>>([])
     const madeAt = yield* DateTime.now
     const [took, value] = yield* options.run(call.payload).pipe(
       Effect.mapError((error) => new Failed(error)),
       Effect.provideService(OnAnnotation, (key, text) => Ref.update(notes, (all) => ({ ...all, [key]: text }))),
-      // A step called inside this one is this one's business: read back, it would not be called.
-      Effect.provideService(OnStepCall, () => Effect.void),
-      Effect.timed
+      Effect.provideService(OnStepCall, (each) =>
+        Ref.update(inner, (all) => Array.append(all, { within: call.key, ...each }))
+      ),
+      Effect.timed,
+      // Also when it failed: the calls it made before that ended well, and cost what they cost.
+      Effect.onExit((exit) =>
+        Exit.hasInterrupts(exit)
+          ? Effect.void
+          : Effect.flatMap(Ref.get(inner), (calls) => Ref.update(unlisted, (all) => HashMap.set(all, call.key, calls)))
+      )
     )
     return { value, madeAt, millis: Duration.toMillis(took), notes: yield* Ref.get(notes) }
   })
 
-  class Cache extends Context.Service<Cache, PersistedCache.PersistedCache<Call, R>>()(
-    `effect-comfy/eval/Step/${name}`
-  ) {}
-  const CacheLive = Layer.effect(
-    Cache,
-    PersistedCache.make((call: Call) => run(call), {
-      storeId: name,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-      // Memory only holds the calls under way, for equal ones to join. The store holds the rest.
-      inMemoryTTL: () => Duration.zero,
-      requireServicesAt: "lookup"
+  class Results extends Context.Service<
+    Results,
+    { readonly cache: PersistedCache.PersistedCache<Call, R>; readonly unlisted: Unlisted }
+  >()(`effect-comfy/eval/Step/${name}`) {}
+  const ResultsLive = Layer.effect(
+    Results,
+    Effect.gen(function* () {
+      const unlisted: Unlisted = yield* Ref.make(HashMap.empty<string, ReadonlyArray<StepCall>>())
+      const cache = yield* PersistedCache.make((call: Call) => run(call, unlisted), {
+        storeId: name,
+        timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+        // Memory only holds the calls under way, for equal ones to join. The store holds the rest.
+        inMemoryTTL: () => Duration.zero,
+        requireServicesAt: "lookup"
+      })
+      return Results.of({ cache, unlisted })
     })
   )
 
@@ -265,20 +291,22 @@ export const make = <const Fields extends Schema.Struct.Fields, A extends Schema
       )
     )
     const key = yield* hash([name, options.version, json])
-    const made = yield* Ref.make(false)
-    const cache = Context.get(yield* once(CacheLive), Cache)
-    const { value, ...making } = yield* cache
-      .get(new Request(schemas, { key, payload, made }))
-      .pipe(
-        Effect.mapError((error) =>
-          error instanceof Failed
-            ? error.error
-            : new StoreError({ message: `The result of step ${name} could not be read or kept`, cause: error })
-        )
-      )
-    const kept = !(yield* Ref.get(made))
-    yield* Effect.annotateCurrentSpan({ key, kept })
+    const { cache, unlisted } = Context.get(yield* once(ResultsLive), Results)
+    const exit = yield* Effect.exit(cache.get(new Request(schemas, { key, payload })))
+    const made = yield* Ref.modify(unlisted, (all) => [HashMap.get(all, key), HashMap.remove(all, key)])
     const onStepCall = yield* OnStepCall
+    yield* Effect.forEach(
+      Option.getOrElse(made, () => []),
+      (each) => onStepCall(each),
+      { discard: true }
+    )
+    const { value, ...making } = yield* Effect.mapError(exit, (error) =>
+      error instanceof Failed
+        ? error.error
+        : new StoreError({ message: `The result of step ${name} could not be read or kept`, cause: error })
+    )
+    const kept = Option.isNone(made)
+    yield* Effect.annotateCurrentSpan({ key, kept })
     yield* onStepCall({ step: name, key, kept, ...making })
     return value
   })

@@ -13,7 +13,7 @@ import * as Artifact from "./Artifact.ts"
 import type { StoreError } from "./EvalError.ts"
 import { artifactsIn } from "./internal/artifacts.ts"
 import { failureText } from "./internal/failure.ts"
-import { canonical } from "./internal/json.ts"
+import { canonical, notJson } from "./internal/json.ts"
 import { OnStepCall } from "./internal/records.ts"
 import type * as Report from "./Report.ts"
 import type { Scorer } from "./Scorer.ts"
@@ -134,8 +134,9 @@ interface Identified {
  * it should not make twice, it makes with a `Step`.
  *
  * - Each case and trial has an `id`, by which cells are paired, and anything
- *   else besides. A case is compared with its older self by its JSON, so a
- *   photo in one is an `Artifact`.
+ *   else besides. A case is compared with its older self by its JSON, so it
+ *   holds nothing else: a photo in one is an `Artifact`, and a date a text.
+ *   Running an eval with another case dies before anything is made.
  * - `arms` are the versions by name, such as two system messages, or two
  *   settings of a workflow.
  * - `trials` has one entry for a single try. What differs between tries, such
@@ -211,6 +212,18 @@ const checkNames = (named: Readonly<Record<string, ReadonlyArray<string>>>): Eff
     { discard: true }
   )
 
+// A case is compared with its older self by its JSON, so an edit to what that doesn't say would go unseen.
+const checkCases = (cases: ReadonlyArray<Identified>): Effect.Effect<void> =>
+  Effect.forEach(
+    cases,
+    (each) =>
+      Array.match(notJson(each), {
+        onEmpty: () => Effect.void,
+        onNonEmpty: (paths) => Effect.die(new Error(`Case ${each.id} is not JSON: ${Array.join(paths, ", ")}`))
+      }),
+    { discard: true }
+  )
+
 // Every cell of an eval, in the order they start.
 const cellsOf = <Case, ArmId extends string, Arm, Trial, Output, E, R>(
   self: Eval<Case, ArmId, Arm, Trial, Output, E, R>
@@ -254,6 +267,7 @@ const prepare = Effect.fnUntraced(function* <
     scores: Array.flatMap(options.scorers, ({ names }) => names),
     grades: Array.flatMap(options.scorers, ({ gradeNames }) => gradeNames)
   })
+  yield* checkCases(self.cases)
   const madeAt = yield* DateTime.now
   const scores = yield* Effect.forEach(options.scorers, ({ names, onFailure, source }) =>
     Effect.map(source, (made) =>

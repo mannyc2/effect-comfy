@@ -3,6 +3,7 @@ import {
   Array,
   Cause,
   Context,
+  DateTime,
   Effect,
   Exit,
   Fiber,
@@ -369,6 +370,76 @@ describe("Eval.run", () => {
         const whole = Eval.make({ name: "whole", ...two, run: () => Effect.void })
         const unread = Scorer.grade("unread", () => unreadable, { scores: { size: ({ length }) => length } })
         assert.instanceOf(yield* Effect.flip(Eval.run(whole, { scorers: [unread] })), EvalError.StoreError)
+      })
+    )
+
+    it.effect("reports what every call cost, those made inside a step too", () =>
+      Effect.gen(function* () {
+        const ask = Step.make("ask", {
+          version: 1,
+          payload: { n: Schema.Finite },
+          success: Schema.Finite,
+          run: ({ n }) => Effect.as(Step.annotate("cost", 0.25), n)
+        })
+        const chain = Step.make("chain", {
+          version: 1,
+          payload: { n: Schema.Finite },
+          success: Schema.Finite,
+          run: ({ n }) => Effect.andThen(Step.annotate("cost", 0.5), ask({ n }))
+        })
+        const run = Eval.run(Eval.make({ name: "nested", ...two, run: (cell) => chain({ n: cell.arm }) }), {
+          scorers: []
+        })
+        const cost = ({ report }: Effect.Success<typeof run>) =>
+          Array.reduce(
+            Array.flatMap(report.cells, ({ steps }) => steps),
+            0,
+            (sum, { kept, notes }) => (kept ? sum : sum + Number(notes["cost"] ?? 0))
+          )
+        // Two arms, for two cases alike.
+        assert.strictEqual(cost(yield* run), 1.5)
+        assert.strictEqual(cost(yield* run), 0)
+      })
+    )
+
+    it.effect("takes an output with a large file in it, which it does not look through", () =>
+      Effect.gen(function* () {
+        const video = new Uint8Array(24 * 1024 * 1024)
+        const { report } = yield* Eval.run(Eval.make({ name: "video", ...two, run: () => Effect.succeed({ video }) }), {
+          scorers: [Scorer.make("size", (cell) => cell.output.video.length)]
+        })
+        assert.deepStrictEqual(report.cells[0]?.scores["size"], Score.cases.Number.make({ value: video.length }))
+      })
+    )
+
+    it.effect("dies for a case that is not JSON, before it makes anything", () =>
+      Effect.gen(function* () {
+        const runs = yield* Ref.make(0)
+        const run = (given: object) =>
+          Effect.exit(
+            Eval.run(
+              Eval.make({
+                name: "json",
+                ...two,
+                cases: [{ id: "x", given }],
+                run: () => Ref.update(runs, (n) => n + 1)
+              }),
+              { scorers: [] }
+            )
+          )
+        const day = DateTime.toDateUtc(DateTime.makeUnsafe("2026-12-24T00:00:00Z"))
+        const odd = [
+          [{ day }, "given.day"],
+          [{ seen: [new Map([["a", 1]])] }, "given.seen[0]"],
+          [{ check: () => true, size: Number.NaN }, "given.check, given.size"],
+          [{ photo: new Uint8Array(1) }, "given.photo"]
+        ] as const
+        yield* Effect.forEach(odd, ([given, where]) =>
+          Effect.map(run(given), (exit) => assert.include(said(exit), `Case x is not JSON: ${where}`))
+        )
+        assert.strictEqual(yield* Ref.get(runs), 0)
+        const photo = new Artifact.Artifact({ hash: "a", mediaType: "image/png", size: 1 })
+        assert.isTrue(Exit.isSuccess(yield* run({ photo, note: undefined, facts: {}, objects: ["cat", null] })))
       })
     )
 

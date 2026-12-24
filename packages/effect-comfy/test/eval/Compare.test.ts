@@ -286,6 +286,15 @@ Made but not scored: 0 of the baseline's and 6 of the candidate's (p = 0.031).`
     ])
   })
 
+  it("does not tell arms apart by the calls made inside a step, which one that is read back does not make", () => {
+    const cells = Array.flatMap(cases, (caseId) => [
+      cell({ caseId, armId: "old", steps: [{ ...step("inner"), within: caseId }, step(caseId)], scores: number(1) }),
+      cell({ caseId, armId: "new", steps: [step(caseId)], scores: number(1) })
+    ])
+    const alike = Compare.arms(report(cells), "old", "new", "good")
+    assert.isTrue(Compare.Comparison.guards.Numbers(alike) && alike.verdict === "identical")
+  })
+
   it("warns that a score is not the headline", () => {
     const cells = Array.flatMap(cases, (caseId, index) => [
       cell({ caseId, armId: "old", scores: number(0.5) }),

@@ -379,16 +379,21 @@ its output, and each step's key, time, notes and whether it was read back. So a 
 show its pictures, and people's labels or a second judge can be added later.
 
 The steps that made the output (`steps`) are listed apart from those its scorers called (`scorerSteps`).
-Only the first say whether two arms were made alike. What a run cost is in the notes of both, for the
-calls that were not read back. A call that failed is not listed, so neither is its cost.
+Only the first say whether two arms were made alike. A step that calls another has that call listed
+too, with the outer call's key in `within`, in the run that made it. Comparisons pass over those: when
+the outer step is read back, there are none.
+
+What a run cost is in the notes of both, for the calls that are not `kept`. Of equal calls at one time,
+one is listed as made and the others as `kept`, even when the one that started it was interrupted. A
+call that failed is not listed, so neither is its cost, but the calls that ended well inside it are.
 
 It holds no other outputs and no grades, so `run` and a judge can return anything without a schema for
-it. To get those again,
-use the cells `Eval.run` gives, or run the eval: each step is read back. Texts written by an arm that
+it. To get those again, use the cells `Eval.run` gives, or run the eval: each step is read back. Texts written by an arm that
 is no longer in the code can't be made again, though its scores and pictures remain.
 
-A case is compared with its older self by a hash, so it must be JSON. A photo in a case is an
-`Artifact`.
+A case is compared with its older self by a hash of its JSON, so it must hold nothing else: a photo in
+it is an `Artifact`, and a date is a text. `Eval.run` dies, before it makes anything, for a case with a
+`Date`, a `Map`, a function, `NaN` or bytes in it, whose edits would go unseen.
 
 ## Ideas taken from other tools
 
