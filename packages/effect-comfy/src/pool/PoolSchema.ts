@@ -133,6 +133,10 @@ export type CircuitState = typeof CircuitState.Type
  * Public, wire-safe snapshot of one ComfyUI backend in the pool. Intentionally
  * omits `baseUrl`, credentials, and internal hostnames.
  *
+ * `vramTotal` and `vramFree` are the memory of the backend's GPUs together, and
+ * absent until a health probe reads it. Both are 0 for a ComfyUI without a GPU,
+ * which itself reports the machine's RAM.
+ *
  * @since 0.0.3
  * @category models
  */

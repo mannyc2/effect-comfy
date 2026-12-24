@@ -13,11 +13,11 @@
  *
  * @since 0.0.3
  */
-import { Array, Effect, HashSet, Layer, Metric, Ref, Stream } from "effect"
+import { Array, Effect, HashSet, Layer, Metric, Option, Ref, Stream } from "effect"
 import type { HttpRouter } from "effect/http"
 import { PrometheusMetrics } from "effect/observability"
 import { ComfyBackends } from "../pool/ComfyBackends.ts"
-import { isReadyBackend } from "../pool/internal/eligibility.ts"
+import { isReadyBackend, isWithoutGpu } from "../pool/internal/eligibility.ts"
 import { PoolHooks, runHook } from "../pool/PoolHooks.ts"
 import { BackendHealth, type BackendId, type BackendSnapshot } from "../pool/PoolSchema.ts"
 
@@ -63,7 +63,7 @@ export const metrics = {
     description: "Number of in-flight pooled slots reserved on a backend"
   }),
   backendVramFreeBytes: Metric.gauge("comfy_backend_vram_free_bytes", {
-    description: "Most recently observed free VRAM in bytes on a backend"
+    description: "Most recently observed free VRAM in bytes on a backend, with no series for one without a GPU"
   }),
   backendHealthy: Metric.gauge("comfy_backend_healthy", {
     description: "1 if the backend is eligible to serve work, 0 if draining, unhealthy, or circuit-open"
@@ -141,6 +141,11 @@ interface TrackedGauges {
   readonly vramIds: HashSet.HashSet<BackendId>
 }
 
+// None for a backend without a GPU, rather than 0: that would read as a GPU
+// whose memory is full.
+const vramFreeMetric = (snapshot: BackendSnapshot): Option.Option<number> =>
+  isWithoutGpu(snapshot) ? Option.none() : Option.fromUndefinedOr(snapshot.vramFree)
+
 const syncBackendGauges = (
   trackedRef: Ref.Ref<TrackedGauges>,
   snapshots: ReadonlyArray<BackendSnapshot>
@@ -149,7 +154,7 @@ const syncBackendGauges = (
     const activeIds = HashSet.fromIterable(Array.map(snapshots, (snap) => snap.id))
     const vramIds = HashSet.fromIterable(
       Array.map(
-        Array.filter(snapshots, (snap) => snap.vramFree !== undefined),
+        Array.filter(snapshots, (snap) => Option.isSome(vramFreeMetric(snap))),
         (snap) => snap.id
       )
     )
@@ -176,9 +181,10 @@ const syncBackendGauges = (
             Metric.update(Metric.withAttributes(metrics.backendQueuePending, attrs), snap.queuePending),
             Metric.update(Metric.withAttributes(metrics.backendInFlight, attrs), snap.inFlight),
             Metric.update(Metric.withAttributes(metrics.backendHealthy, attrs), isHealthyMetric(snap)),
-            snap.vramFree === undefined
-              ? Effect.void
-              : Metric.update(Metric.withAttributes(metrics.backendVramFreeBytes, attrs), snap.vramFree)
+            Option.match(vramFreeMetric(snap), {
+              onNone: () => Effect.void,
+              onSome: (free) => Metric.update(Metric.withAttributes(metrics.backendVramFreeBytes, attrs), free)
+            })
           ],
           { discard: true }
         )
@@ -192,7 +198,7 @@ const syncBackendGauges = (
  * Effect `Metric` gauges (`queue_running`, `queue_pending`, `in_flight`,
  * `vram_free_bytes`, `healthy`) updated for the lifetime of the pool scope,
  * removing stale series when a backend deregisters, stops reporting VRAM, or
- * the layer scope closes.
+ * the layer scope closes. A backend without a GPU has no `vram_free_bytes`.
  *
  * @since 0.0.3
  * @category layers
