@@ -580,17 +580,17 @@ const playable = (recorded: Call, index: number): Effect.Effect<Playable, string
   if (codecs === undefined) {
     return Effect.fail(`${where}: ComfyRpcs has no such procedure`)
   }
-  return Effect.mapError(
-    Effect.map(
-      Effect.all([
-        Effect.forEach(recorded.elements ?? [], (element) =>
-          Effect.map(codecs.decodeSuccess(element.value), (value) => ({ value, at: element.at }))
-        ),
-        endingOf(codecs, recorded.end)
-      ]),
-      ([elements, ending]) => ({ recorded, elements, ending })
-    ),
-    (error) => `${where}: ${error.message}`
+  return Effect.mapBoth(
+    Effect.all([
+      Effect.forEach(recorded.elements ?? [], (element) =>
+        Effect.map(codecs.decodeSuccess(element.value), (value) => ({ value, at: element.at }))
+      ),
+      endingOf(codecs, recorded.end)
+    ]),
+    {
+      onSuccess: ([elements, ending]) => ({ recorded, elements, ending }),
+      onFailure: (error) => `${where}: ${error.message}`
+    }
   )
 }
 

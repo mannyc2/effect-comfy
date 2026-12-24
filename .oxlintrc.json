@@ -17,6 +17,12 @@
   "ignorePatterns": ["**/dist/**", "**/node_modules/**", "repos/**"],
   "rules": {
     "no-console": "error",
+    "max-params": [
+      "error",
+      {
+        "max": 5
+      }
+    ],
     "import/no-cycle": "error",
     "typescript/consistent-type-imports": [
       "error",
@@ -52,6 +58,7 @@
     "unicorn/throw-new-error": "off",
     "effecttsgo/unstable-api-usage": "off",
     "effecttsgo/experimental-api-usage": "off",
+    "effecttsgo/map-map-error-to-map-both": "error",
     "effect/noEffectRunInTests": "error",
     "effect/noPromiseChainsInTests": "error",
     "effect/noFixedWaitInTests": "error",
@@ -96,7 +103,8 @@
     "effect-comfy/no-point-free": "error",
     "effect-comfy/data-first": "error",
     "effect-comfy/no-invisible-characters": "error",
-    "effect-comfy/well-formed": "error"
+    "effect-comfy/well-formed": "error",
+    "effect-comfy/no-throwaway-result": "error"
   },
   "overrides": [
     {

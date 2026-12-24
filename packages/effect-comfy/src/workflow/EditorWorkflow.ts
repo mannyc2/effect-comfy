@@ -1714,7 +1714,7 @@ const following = (
               )
             : fed
         },
-        Node: (node) => followingNode(conversion, vertex, node, slot, type, next)
+        Node: (node) => followingNode(conversion, node, output, type, next)
       })
   })
 }
@@ -1741,9 +1741,8 @@ const readsAsActive = (node: Node): boolean =>
 
 const followingNode = (
   conversion: Conversion,
-  vertex: Graph.NodeIndex,
   { id, node, siblings }: Data.TaggedEnum.Value<Vertex, "Node">,
-  slot: number,
+  [vertex, slot]: readonly [vertex: Graph.NodeIndex, slot: number],
   type: string,
   seen: Followed
 ): Source => {
@@ -2067,10 +2066,7 @@ const addedWidgets = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [name: st
   ...(Array.some(spec.inputs, (slot) => slot.name === "upload")
     ? []
     : Array.map(
-        Array.take(
-          Array.filterMap(spec.inputs, (slot) => Result.fromOption(uploadButton(slot), () => undefined)),
-          1
-        ),
+        Array.take(Array.getSomes(Array.map(spec.inputs, (slot) => uploadButton(slot))), 1),
         (button) => ["upload", button] as const
       ))
 ]
@@ -4002,11 +3998,8 @@ const keptNames = (
 // workflow's order, as the editor gives a node a new id (`freeAfter`), or the
 // name it keeps.
 const editorIds = (ids: ReadonlyArray<string>, nodeIds: "number" | "keep"): ReadonlyMap<string, NodeId> => {
-  const kept = Array.filterMap(ids, (id) =>
-    Result.fromOption(
-      Option.map(decodeCountedId(id), (number) => [id, number] as const),
-      () => undefined
-    )
+  const kept = Array.getSomes(
+    Array.map(ids, (id) => Option.map(decodeCountedId(id), (number) => [id, number] as const))
   )
   const keeps = new Set(Array.map(kept, ([id]) => id))
   const others = Array.filter(ids, (id) => !keeps.has(id))
@@ -4326,13 +4319,12 @@ const packKeys = ["cnr_id", "aux_id", "ver"] as const
 // the node's properties (`graphToPrompt`).
 const packOf = ({ _meta: meta }: ApiNode): Readonly<Record<string, string>> =>
   Record.fromEntries(
-    Array.filterMap(packKeys, (key) =>
-      Result.fromOption(
+    Array.getSomes(
+      Array.map(packKeys, (key) =>
         Option.map(
           Option.filter(Record.get(meta ?? {}, key), (value) => Predicate.isString(value)),
           (value) => [key, value] as const
-        ),
-        () => undefined
+        )
       )
     )
   )

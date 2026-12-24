@@ -328,14 +328,13 @@ const dynamicValueOf = (slot: NodeSpec.InputSlot, inputs: Readonly<Record<string
   if (!NodeSpec.InputSpec.guards.DynamicGroup(slot.spec)) {
     return explicit
   }
-  const indices = Array.filterMap(Record.keys(inputs), (key) =>
-    Result.fromOption(
+  const indices = Array.getSomes(
+    Array.map(Record.keys(inputs), (key) =>
       Option.flatMap(stripCombo(slot.name, key), (rest) =>
         Option.flatMap(String.indexOf(rest, "."), (dot) =>
           dot + 1 < rest.length ? decodeRowIndex(String.slice(rest, 0, dot)) : Option.none()
         )
-      ),
-      () => undefined
+      )
     )
   )
   if (!Array.isReadonlyArrayNonEmpty(indices)) {

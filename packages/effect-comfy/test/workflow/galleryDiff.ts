@@ -85,14 +85,13 @@ export const describeShard = (shard: number) => {
                 assert.strictEqual(renumbered.paired.length, Record.size(workflow))
                 // The first number input of each node that has one, changed to
                 // one it cannot equal.
-                const numbers = Array.filterMap(Record.toEntries(workflow), ([id, each]) =>
-                  Result.fromOption(
+                const numbers = Array.getSomes(
+                  Array.map(Record.toEntries(workflow), ([id, each]) =>
                     Array.findFirst(Record.toEntries(each.inputs), ([input, value]) =>
                       Predicate.isNumber(value)
                         ? Option.some({ id, classType: each.class_type, input, value, next: value === 0 ? 1 : -value })
                         : Option.none()
-                    ),
-                    () => undefined
+                    )
                   )
                 )
                 for (const { id, classType, input, value, next } of numbers) {

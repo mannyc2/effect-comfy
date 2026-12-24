@@ -105,13 +105,10 @@ const published = Effect.fnUntraced(function* (root: string) {
       Option.match(text, { onNone: () => Result.failVoid, onSome: (json) => Result.succeed([dir, json] as const) })
     ),
     ([dir, json]) =>
-      Effect.map(
-        Effect.mapError(
-          decodeManifest(json),
-          (error) => new CheckError({ step: `read ${dir}`, message: error.message })
-        ),
-        (manifest): Package => ({ dir, manifest })
-      )
+      Effect.mapBoth(decodeManifest(json), {
+        onSuccess: (manifest): Package => ({ dir, manifest }),
+        onFailure: (error) => new CheckError({ step: `read ${dir}`, message: error.message })
+      })
   )
   return Array.filter(all, (pkg) => pkg.manifest.private !== true)
 })

@@ -492,12 +492,7 @@ const sideOf = (nodes: Nodes): Side => {
   const { ids, loopOf } = ApiGraph.sourcesFirst(graph)
   return {
     nodes,
-    sorted: Array.filterMap(ids, (id) =>
-      Result.fromOption(
-        Option.map(Record.get(nodes, id), (node): Entry => [id, node]),
-        () => undefined
-      )
-    ),
+    sorted: Array.getSomes(Array.map(ids, (id) => Option.map(Record.get(nodes, id), (node): Entry => [id, node]))),
     loopOf,
     readers: Array.groupBy(links, (link) => link.source)
   }
@@ -810,10 +805,9 @@ export const diff = (before: Nodes, after: Nodes): Diff => {
     }
   }
 
-  const paired = Array.filterMap(Record.keys(before), (b) =>
-    Result.fromOption(
-      Option.map(Option.fromUndefinedOr(pairs.get(b)), (a) => ({ before: b, after: a })),
-      () => undefined
+  const paired = Array.getSomes(
+    Array.map(Record.keys(before), (b) =>
+      Option.map(Option.fromUndefinedOr(pairs.get(b)), (a) => ({ before: b, after: a }))
     )
   )
   return {

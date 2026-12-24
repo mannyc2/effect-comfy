@@ -223,8 +223,7 @@ const drawPair = (
   pen: Pen,
   theme: Theme,
   box: Box,
-  label: string,
-  value: string,
+  [label, value]: readonly [label: string, value: string],
   padding: { readonly left: number; readonly right: number }
 ): void => {
   const labelType: Type = { ...textType, color: theme.classic.label }
@@ -272,7 +271,7 @@ const drawIdle = (pen: Pen, theme: Theme, { box, widget: { kind, label } }: Plac
   const row: Box = { ...box, height: widgetHeight }
   pen.faded(0.5, () => {
     drawPill(pen, theme, row, "none")
-    drawPair(pen, theme, row, label, "", WidgetKind.$is("Control")(kind) ? arrows : { left: 0, right: 0 })
+    drawPair(pen, theme, row, [label, ""], WidgetKind.$is("Control")(kind) ? arrows : { left: 0, right: 0 })
   })
 }
 
@@ -296,21 +295,21 @@ const drawWidget = (pen: Pen, theme: Theme, { box: area, widget }: PlacedWidget)
     Number: ({ highest, lowest, places, value }) => {
       drawPill(pen, theme, box)
       drawArrows(pen, theme, box, !lowest, !highest)
-      drawPair(pen, theme, box, label, written(value, places), arrows)
+      drawPair(pen, theme, box, [label, written(value, places)], arrows)
     },
     Choice: ({ first, last, text }) => {
       drawPill(pen, theme, box)
       drawArrows(pen, theme, box, !first, !last)
-      drawPair(pen, theme, box, label, text, arrows)
+      drawPair(pen, theme, box, [label, text], arrows)
     },
     Control: ({ mode }) => {
       drawPill(pen, theme, box)
       drawArrows(pen, theme, box, mode !== "fixed", mode !== "randomize")
-      drawPair(pen, theme, box, label, mode, arrows)
+      drawPair(pen, theme, box, [label, mode], arrows)
     },
     Text: ({ text }) => {
       drawPill(pen, theme, box)
-      drawPair(pen, theme, box, label, text, { left: 0, right: 0 })
+      drawPair(pen, theme, box, [label, text], { left: 0, right: 0 })
     },
     Slider: ({ places, share, value }) => {
       const bar = { x: box.x + margin, y: box.y, width: box.width - 2 * margin, height: box.height }

@@ -43,8 +43,8 @@ export const replaceNodes = (
   classes: Readonly<Record<string, unknown>>
 ): Readonly<Record<string, unknown>> => {
   const known = Wire.toNodeReplacements(replacements)
-  const applied = Record.filterMap(workflow, (value) =>
-    Result.fromOption(
+  const applied = Record.getSomes(
+    Record.map(workflow, (value) =>
       Option.flatMap(decodeNode(value), (node) =>
         Record.has(classes, node.class_type)
           ? Option.none()
@@ -55,8 +55,7 @@ export const replaceNodes = (
               ),
               (replacement) => ({ node, replacement })
             )
-      ),
-      () => undefined
+      )
     )
   )
   if (Record.isEmptyReadonlyRecord(applied)) {

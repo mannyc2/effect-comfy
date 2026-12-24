@@ -1372,7 +1372,7 @@ const fakeLayer = (options: Options) =>
           // The history keeps the outputs of the nodes that finished, and where each came from.
           const end = (status: { readonly status_str: string; readonly completed: boolean }) =>
             Effect.flatMap(Ref.get(shown), (sent) => {
-              const kept = Record.filterMap(outputs, (_, node) => Result.fromOption(Record.get(sent, node), () => node))
+              const kept = Record.getSomes(Record.map(outputs, (_, node) => Record.get(sent, node)))
               return finish(
                 kept,
                 status,
