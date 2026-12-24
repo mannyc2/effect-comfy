@@ -94,22 +94,29 @@ export const layerMetrics: Layer.Layer<PoolHooks> = Layer.effect(
           ),
           runHook(outer, (service) => service.onRouteDecision?.(decision))
         ),
-      onFailover: (from, to, reason) =>
-        Effect.andThen(
-          Metric.update(Metric.withAttributes(metrics.failoversTotal, { from, to, reason }), 1),
-          runHook(outer, (service) => service.onFailover?.(from, to, reason))
-        ),
-      onBackendHealthChange: (id, from, to) =>
+      onFailover: (failover) =>
         Effect.andThen(
           Metric.update(
-            Metric.withAttributes(metrics.healthTransitionsTotal, {
-              backend: id,
-              from: healthLabel(from),
-              to: healthLabel(to)
+            Metric.withAttributes(metrics.failoversTotal, {
+              from: failover.from,
+              to: failover.to,
+              reason: failover.reason
             }),
             1
           ),
-          runHook(outer, (service) => service.onBackendHealthChange?.(id, from, to))
+          runHook(outer, (service) => service.onFailover?.(failover))
+        ),
+      onBackendHealthChange: (change) =>
+        Effect.andThen(
+          Metric.update(
+            Metric.withAttributes(metrics.healthTransitionsTotal, {
+              backend: change.backendId,
+              from: healthLabel(change.from),
+              to: healthLabel(change.to)
+            }),
+            1
+          ),
+          runHook(outer, (service) => service.onBackendHealthChange?.(change))
         )
     })
   )

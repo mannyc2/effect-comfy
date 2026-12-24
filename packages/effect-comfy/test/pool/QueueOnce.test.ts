@@ -3,7 +3,7 @@
 // `QueuePrompt` and `Run`, which the pool dispatches in code of their own.
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Stream } from "effect"
+import { Array, Cause, Context, Deferred, Effect, Exit, Fiber, Layer, MutableRef, Option, Stream } from "effect"
 import {
   FetchHttpClient,
   HttpClient,
@@ -17,6 +17,7 @@ import { ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, ComfyPool, ComfyRouter, PoolError, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -113,6 +114,13 @@ const poolOf = (network: (sent: Sent, answer: Answer) => Answer) =>
     }
   })
 
+// A client of a pool, built on its own.
+const clientOf = (service: ComfyBackends.ComfyBackends["Service"]) =>
+  Effect.map(
+    Layer.build(ComfyPool.layerClient().pipe(Layer.provide(Layer.succeed(ComfyBackends.ComfyBackends, service)))),
+    (context) => Context.get(context, ComfyPool.PoolClient)
+  )
+
 layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once", (it) => {
   it.effect.each(procedures)(
     "$procedure sends a prompt whose answer was lost to no other backend, however often its open circuit refuses the retry",
@@ -157,6 +165,49 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
       })
   )
 
+  // Each client is built on its own, so all they share is what the service carries.
+  it.effect.each(procedures)(
+    "$procedure sent through two clients at once is queued once, on a pool that was passed on or copied",
+    ({ send }) =>
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>()
+        const answers = yield* Deferred.make<void>()
+        const { backends, queuedOn } = yield* poolOf((sent, answer) =>
+          isQueue(sent)
+            ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(answers)), Effect.andThen(answer))
+            : answer
+        )
+        const passedOn = yield* clientOf(backends)
+        const copied = yield* clientOf({ ...backends, drain: () => Effect.void })
+
+        const first = yield* Effect.forkChild(send(passedOn))
+        yield* Deferred.await(reached)
+        const second = yield* Effect.forkChild(send(copied))
+        yield* Effect.forEach(Array.range(1, 50), () => Effect.yieldNow, { discard: true })
+        yield* Deferred.succeed(answers, undefined)
+        yield* Fiber.join(first)
+        yield* Fiber.join(second)
+        const { "gpu-0": onGpu0, "gpu-1": onGpu1 } = yield* queuedOn
+        assert.strictEqual(onGpu0 + onGpu1, 1)
+      })
+  )
+
+  it.effect(
+    "a client of a pool made by hand, without what keeps a prompt from being queued twice, does not start",
+    () =>
+      Effect.gen(function* () {
+        const { backends } = yield* poolOf((_, answer) => answer)
+        const { "~effect-comfy/pool/ComfyBackends": _, ...byHand } = backends
+        const exit = yield* Effect.exit(
+          Layer.build(ComfyPool.layerClient().pipe(Layer.provide(Layer.succeed(ComfyBackends.ComfyBackends, byHand))))
+        )
+        assert.isTrue(Exit.isFailure(exit))
+        if (Exit.isFailure(exit)) {
+          assert.instanceOf(Cause.squash(exit.cause), ComfyConnection.InvalidOption)
+        }
+      })
+  )
+
   it.effect.each(procedures)(
     "$procedure gives back its slot on a backend whose circuit refused it before it queues on the next",
     ({ send }) =>
@@ -174,7 +225,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool queueing a prompt once",
 
         // The pool offers no prompt to a backend whose circuit is open. One
         // half open it does, and the circuit refuses it while its probe runs.
-        const breaker = yield* Effect.fromOption(yield* backends.circuitBreaker)
+        const breaker = yield* Effect.fromOption(yield* internalsOf(backends).circuitBreaker)
         const key = ComfyBackends.circuitKey(gpu0)
         yield* Effect.flip(breaker.execute(Effect.fail("down"), { key }))
         yield* TestClock.adjust(openDuration)

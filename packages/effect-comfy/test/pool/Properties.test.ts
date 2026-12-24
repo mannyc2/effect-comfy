@@ -7,6 +7,7 @@ import { Array, Context, Effect, HashMap, Layer, Option, Record, Schema, String 
 import { FetchHttpClient } from "effect/http"
 import { ComfySchema } from "../../src/index.ts"
 import { ComfyBackends, ComfyRouter, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
+import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -57,7 +58,7 @@ describe("effect-comfy/pool properties", () => {
             batch,
             (slot) => {
               const promptId = Option.getOrElse(Array.get(promptIds, slot), () => promptIds[0])
-              return backends
+              return internalsOf(backends)
                 .reserveWithPlan((plan) =>
                   directory.getOrReserve(
                     promptId,

@@ -158,8 +158,6 @@ export interface RoutingMetadata {
   readonly tags: ReadonlyArray<string>
   /** Optional affinity key parsed from `x-comfy-affinity`. */
   readonly affinityKey: Option.Option<string>
-  /** True when the call arrived on a pinned `/backends/:backend/rpc` route. */
-  readonly pinned: boolean
 }
 
 /**
@@ -267,8 +265,7 @@ export const layerRouting = (options: RoutingOptions): Layer.Layer<Routing> =>
           return yield* Effect.provideService(effect, RoutingContext, {
             backendId: Option.some(backendId),
             tags: [],
-            affinityKey: Option.none(),
-            pinned: true
+            affinityKey: Option.none()
           })
         }
         const header = Headers.get(headers, backendHeader)
@@ -278,8 +275,7 @@ export const layerRouting = (options: RoutingOptions): Layer.Layer<Routing> =>
         return yield* Effect.provideService(effect, RoutingContext, {
           backendId,
           tags: parseTags(headers),
-          affinityKey: parseAffinity(headers),
-          pinned: false
+          affinityKey: parseAffinity(headers)
         })
       })
     )

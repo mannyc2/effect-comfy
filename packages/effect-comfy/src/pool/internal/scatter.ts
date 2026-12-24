@@ -35,6 +35,7 @@ import {
   isCircuitBreakerError,
   openStream
 } from "./circuit.ts"
+import { internalsOf } from "./backendInternals.ts"
 
 /** Maximum number of backends probed or fanned out to concurrently. */
 export const SCATTER_CONCURRENCY = 8
@@ -68,12 +69,12 @@ export const withGuardedBackend = <A, E, R>(
   id: BackendId,
   f: (handle: BackendHandle) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | UnknownBackend | NoAvailableBackend, R> =>
-  Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+  Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
     executeWithCircuitMapped(breaker, key, withBackend(backends, id, f))
   )
 
 /**
- * Runs a single backend read through `breaker` using `backends.circuitKeyFor(id)`,
+ * Runs a single backend read through `breaker` using `internalsOf(backends).circuitKeyFor(id)`,
  * collapsing `UnknownBackend` to `Option.none()` while keeping the read's own
  * errors and `CircuitBreakerError` in the error channel.
  */
@@ -83,7 +84,7 @@ export const withCircuitBackend = <A, E>(
   id: BackendId,
   f: (handle: BackendHandle) => Effect.Effect<A, E>
 ): Effect.Effect<Option.Option<A>, E | CircuitBreaker.CircuitBreakerError> =>
-  Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+  Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
     executeWithCircuit(breaker, key, withBackend(backends, id, f))
   ).pipe(
     Effect.asSome,
@@ -405,9 +406,9 @@ export const locateImageStream = (
           )
         )
       const probe = (id: BackendId) =>
-        Effect.flatMap(backends.circuitKeyFor(id), (key) => executeWithCircuit(breaker, key, openAndClaim(id))).pipe(
-          Effect.catchTag("UnknownBackend", () => Effect.succeedNone)
-        )
+        Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
+          executeWithCircuit(breaker, key, openAndClaim(id))
+        ).pipe(Effect.catchTag("UnknownBackend", () => Effect.succeedNone))
       return (yield* findHolder(backends, directory, ref, (id) => probe(id))).value
     })
   )

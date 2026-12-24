@@ -34,6 +34,7 @@ import {
   type PromptLocation,
   type PromptPlace
 } from "../HostSchema.ts"
+import { internalsOf } from "../../pool/internal/backendInternals.ts"
 
 const isComfyRequestError = Schema.is(ComfyRequestError)
 const sameClusterQueue = Schema.toEquivalence(Schema.Array(ClusterQueueEntry))
@@ -152,7 +153,7 @@ export const makeClusterHandlers = (
           answered,
           ({ id, value: queue }) =>
             Effect.andThen(
-              backends.reportQueue(id, queue.running.length, queue.pending.length),
+              internalsOf(backends).reportQueue(id, queue.running.length, queue.pending.length),
               Effect.forEach(
                 [...queue.running, ...queue.pending],
                 (entry) => directory.set(entry.promptId, { backendId: id, uncertain: false, recordedAt }),
@@ -189,7 +190,7 @@ export const makeClusterHandlers = (
           if (!(yield* backends.has(id))) {
             return yield* new UnknownBackend({ backendId: id })
           }
-          const entries = yield* Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+          const entries = yield* Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
             executeWithCircuit(
               breaker,
               key,
@@ -306,7 +307,7 @@ export const makeClusterHandlers = (
         const entries = yield* Effect.forEach(
           ids,
           (id) =>
-            Effect.flatMap(backends.circuitKeyFor(id), (key) =>
+            Effect.flatMap(internalsOf(backends).circuitKeyFor(id), (key) =>
               executeWithCircuit(
                 breaker,
                 key,

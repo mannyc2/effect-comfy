@@ -15,6 +15,7 @@ import {
 } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
+import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -502,7 +503,9 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
       const queued = yield* pool("QueuePrompt", { workflow: loading(uploaded.filename) }).pipe(
         PoolRouting.withTags(["big"])
       )
-      assert.isTrue(Option.exists(yield* backends.directory.get(queued.promptId), (entry) => entry.backendId === gpu1))
+      assert.isTrue(
+        Option.exists(yield* internalsOf(backends).directory.get(queued.promptId), (entry) => entry.backendId === gpu1)
+      )
       const gpu1Own = Context.get(
         yield* Layer.build(ComfyClient.layer({ baseUrl: b.connection.baseUrl })),
         ComfyClient.ComfyClient
@@ -635,7 +638,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool routing by what a run ne
         Layer.succeed(
           PoolHooks.PoolHooks,
           PoolHooks.PoolHooks.of({
-            onFailover: (from, to) =>
+            onFailover: ({ from, to }) =>
               Effect.sync(() => {
                 failovers.push(`${from} -> ${to}`)
               })

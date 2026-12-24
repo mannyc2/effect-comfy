@@ -27,6 +27,7 @@ import { ComfyBackends, PoolError, PoolHooks, PoolSchema } from "../../src/pool/
 import { FakeComfy } from "../../src/testing/index.ts"
 import { nodeHttpServer } from "../FakeComfyNode.ts"
 import { listen } from "../listen.ts"
+import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -325,7 +326,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
 
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const pair = yield* backends.reserveWithPlan((plan) =>
+          const pair = yield* internalsOf(backends).reserveWithPlan((plan) =>
             Effect.gen(function* () {
               const first = yield* plan(() => Effect.succeed([gpu0, gpu1] as const))
               const second = yield* plan(() => Effect.succeed([gpu1, gpu0] as const))
@@ -368,7 +369,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       const hooksLayer = Layer.succeed(
         PoolHooks.PoolHooks,
         PoolHooks.PoolHooks.of({
-          onBackendHealthChange: (id, from, to) =>
+          onBackendHealthChange: ({ backendId: id, from, to }) =>
             Effect.sync(() => {
               transitions.push([id, healthLabel(from), healthLabel(to)])
             })
@@ -501,7 +502,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       const hooksLayer = Layer.succeed(
         PoolHooks.PoolHooks,
         PoolHooks.PoolHooks.of({
-          onBackendHealthChange: (id, from, to) =>
+          onBackendHealthChange: ({ backendId: id, from, to }) =>
             Effect.sync(() => {
               transitions.push([id, healthLabel(from), healthLabel(to)])
             })
@@ -519,7 +520,7 @@ layer(PlatformLayer)("ComfyBackends", (it) => {
       )
       const backends = Context.get(poolCtx, ComfyBackends.ComfyBackends)
       const breaker = Context.get(poolCtx, CircuitBreaker.CircuitBreaker)
-      assert.isTrue(Option.isSome(yield* backends.circuitBreaker))
+      assert.isTrue(Option.isSome(yield* internalsOf(backends).circuitBreaker))
 
       // Failing probe trips the circuit Open and marks gpu-0 Unhealthy.
       yield* backends.probe(gpu0)

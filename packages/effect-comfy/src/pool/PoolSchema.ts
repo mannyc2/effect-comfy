@@ -10,7 +10,6 @@
  */
 import { Schema } from "effect"
 import { ConnectionState } from "../ComfyConnection.ts"
-import { PromptId } from "../ComfySchema.ts"
 
 // -----------------------------------------------------------------------------
 // Identifiers
@@ -180,20 +179,3 @@ export const PromptOwner = Schema.Struct({
  * @category models
  */
 export type PromptOwner = typeof PromptOwner.Type
-
-/**
- * One prompt recorded in a `PromptDirectory`, paired with its `PromptId`.
- *
- * @since 0.0.3
- * @category models
- */
-export const PromptOwnership = Schema.Struct({
-  promptId: PromptId,
-  ...PromptOwner.fields
-})
-
-/**
- * @since 0.0.3
- * @category models
- */
-export type PromptOwnership = typeof PromptOwnership.Type

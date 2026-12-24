@@ -10,12 +10,13 @@ import { UploadNotCopied } from "../PoolError.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { withGuardedBackend } from "./scatter.ts"
+import { internalsOf } from "./backendInternals.ts"
 
 /** How many files one write copies at a time. */
 export const COPY_CONCURRENCY = 4
 
 /**
- * One file on one backend, as `ComfyBackends.copyGate` keys what writes it
+ * One file on one backend, as `BackendInternals.copyGate` keys what writes it
  * there: a copy, or an upload through the pool.
  */
 export const copyKey = (file: ImageRef, to: BackendId): string =>
@@ -46,7 +47,7 @@ export const makeCopier = (
     Effect.scoped(
       Effect.gen(function* () {
         const to = target.id
-        yield* Effect.asVoid(backends.copyGate(copyKey(file, to), holds(file, to)))
+        yield* Effect.asVoid(internalsOf(backends).copyGate(copyKey(file, to), holds(file, to)))
         const found = yield* directory.getArtifact(file)
         if (Option.isNone(found) || Array.contains(found.value.holders, to)) {
           return

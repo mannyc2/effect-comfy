@@ -25,7 +25,7 @@ import {
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
 import { type NoAvailableBackend, UploadNotCopied } from "../PoolError.ts"
-import { type PoolHooks, runHook } from "../PoolHooks.ts"
+import { type Failover as FailoverEvent, type PoolHooks, runHook } from "../PoolHooks.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import {
   type CircuitStepFailure,
@@ -151,7 +151,11 @@ const makePlan = (
     }))
   )
 
+/** The call that is tried on each backend, as `PoolHooks.onFailover` names it. */
+type FailoverCall = Pick<FailoverEvent, "procedure" | "promptId">
+
 const makeFailoverObserver = (
+  call: FailoverCall,
   candidates: Array.NonEmptyReadonlyArray<BackendId>,
   hooks: Option.Option<PoolHooks["Service"]>
 ) =>
@@ -186,7 +190,7 @@ const makeFailoverObserver = (
                 Option.match(prev, {
                   onNone: () => Effect.void,
                   onSome: ([from, reason]) =>
-                    runHook(hooks, (service) => service.onFailover?.(from, nextId.value, reason))
+                    runHook(hooks, (service) => service.onFailover?.({ ...call, from, to: nextId.value, reason }))
                 })
               )
             },
@@ -197,6 +201,7 @@ const makeFailoverObserver = (
 
 /** A call to try on each of `candidates` in turn, and which errors hand it to the next. */
 interface Failover<Attempt> {
+  readonly call: FailoverCall
   readonly candidates: Array.NonEmptyReadonlyArray<BackendId>
   readonly breaker: Option.Option<CircuitBreaker.CircuitBreaker>
   readonly circuitKeyFor: (id: BackendId) => Effect.Effect<string>
@@ -210,11 +215,12 @@ type OnAttemptFailure = (id: BackendId, stepIndex: number, error: unknown) => Ef
 /**
  * Runs a candidate-dependent `Effect` across `candidates` using `ExecutionPlan`
  * and optional `CircuitBreaker`, failing over only when `shouldFailover(error)`
- * is true, firing `HostHooks.onFailover` on transitions, and mapping any
+ * is true, firing `PoolHooks.onFailover` on transitions, and mapping any
  * terminal `CircuitBreakerError` into `NoAvailableBackend`.
  */
 export const runEffectWithFailover = <A, E>({
   breaker,
+  call,
   candidates,
   circuitKeyFor,
   hooks,
@@ -227,7 +233,7 @@ export const runEffectWithFailover = <A, E>({
 > =>
   Effect.gen(function* () {
     const plan = makePlan(candidates, shouldFailover)
-    const onEvent = yield* makeFailoverObserver(candidates, hooks)
+    const onEvent = yield* makeFailoverObserver(call, candidates, hooks)
     const stepEffect = Effect.gen(function* () {
       const id = yield* SelectedBackend
       const meta = yield* ExecutionPlan.CurrentMetadata
@@ -248,6 +254,7 @@ export const runEffectWithFailover = <A, E>({
  */
 export const runStreamWithFailover = <A, E>({
   breaker,
+  call,
   candidates,
   circuitKeyFor,
   hooks,
@@ -261,7 +268,7 @@ export const runStreamWithFailover = <A, E>({
   Stream.unwrap(
     Effect.gen(function* () {
       const plan = makePlan(candidates, shouldFailover)
-      const onEvent = yield* makeFailoverObserver(candidates, hooks)
+      const onEvent = yield* makeFailoverObserver(call, candidates, hooks)
       const stepStream = Stream.unwrap(
         Effect.gen(function* () {
           const id = yield* SelectedBackend

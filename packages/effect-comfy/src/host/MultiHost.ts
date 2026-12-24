@@ -48,6 +48,7 @@ import * as RpcGuards from "../RpcGuards.ts"
 import * as ClusterRpcs from "./ClusterRpcs.ts"
 import * as HostGuards from "./HostGuards.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
+import { internalsOf } from "../pool/internal/backendInternals.ts"
 
 /**
  * `ComfyRpcs` as `MultiHost` serves it: `ComfyPool.PooledRpcs` behind
@@ -293,9 +294,10 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
                       })
                     )
                     return yield* runEffectWithFailover({
+                      call: { procedure: "GetImage" },
                       candidates,
                       breaker,
-                      circuitKeyFor: (id) => backends.circuitKeyFor(id),
+                      circuitKeyFor: (id) => internalsOf(backends).circuitKeyFor(id),
                       shouldFailover: (error) => canFailoverRead(error),
                       hooks,
                       run: (id) => withBackend(backends, id, (handle) => handle.procedures.GetImage(ref.success))

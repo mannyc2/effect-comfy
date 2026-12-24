@@ -357,8 +357,8 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     draining, and `inFlight` slots via `TxSubscriptionRef`.
   - `ComfyRouter` ranks eligible backends in preference order via pluggable layers (`layerLeastLoaded` with
     optional Power of Two Choices, smooth weighted `layerRoundRobin` over `TxRef`, `layerConsistentHash`,
-    `layerCapabilityFilter`, `layerPinned`, or custom), composing atomically inside `Effect.tx` via
-    `ComfyBackends.reserveWithPlan`.
+    `layerCapabilityFilter`, `layerPinned`, or custom), composing atomically inside `Effect.tx` as
+    the pool reserves a slot.
   - Opt-in `CircuitBreaker` (`ComfyBackends.layerCircuitBreaker` or any `effect/persistence` `CircuitBreaker`
     layer provided to `ComfyBackends`) classifies only transient failures (`ComfyError.isTransient`, ignoring
     user workflow errors) and pairs with `ExecutionPlan` (`Effect.withExecutionPlan` /
@@ -367,9 +367,10 @@ and opt-in `healthEndpoints` on `ComfyHost`):
     `PoolHooks.PoolHooks` observes health transitions, route decisions, and failovers via `Effect.serviceOption`.
   - `PromptDirectory` tracks `PromptId -> BackendId`, and each file the pool knows of with every backend
     holding it, in bounded TTL STM maps (`TxHashMap` + `TxQueue`, or durable `layerKeyValueStore`), composing
-    inside `Effect.tx` with `ComfyBackends.reserveWithPlan` and a per-`promptId` queueing gate so retries and
+    inside `Effect.tx` with the pool's slot reservation and a per-`promptId` queueing gate so retries and
     concurrent duplicates execute at most once across the fleet. The gate and the default in-memory directory
-    belong to the `ComfyBackends` instance, so every client of one pool shares them, and no two pools do.
+    belong to the `ComfyBackends` service, in its one internal member, so every client of one pool shares
+    them, also one built over a copy of the service, and no two pools do.
   - Under `storage: "local"`, uploads travel with the writes that load them. A write goes where the router
     puts it, as any other does; before it is queued on a backend (the first candidate, or each one failover
     moves to), every upload it loads that the backend lacks is copied there from a backend holding it: `GET

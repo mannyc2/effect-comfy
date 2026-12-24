@@ -260,9 +260,9 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
         hooks: Layer.succeed(
           PoolHooks.PoolHooks,
           PoolHooks.PoolHooks.of({
-            onFailover: (from, to, reason) =>
+            onFailover: ({ from, procedure, promptId, reason, to }) =>
               Effect.sync(() => {
-                failovers.push(`${from} -> ${to}: ${reason}`)
+                failovers.push(`${procedure} ${promptId ?? "without an id"}, ${from} -> ${to}: ${reason}`)
               })
           })
         )
@@ -270,9 +270,10 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
       const a = yield* pool("UploadImage", { image: first, filename: "a.png" }).pipe(PoolRouting.withBackend("gpu-0"))
       const b = yield* pool("UploadImage", { image: second, filename: "b.png" }).pipe(PoolRouting.withBackend("gpu-0"))
 
+      const promptId = yield* ComfySchema.randomPromptId
       const queued = yield* pool("QueuePrompt", { workflow: loading(a.filename) })
       assert.isTrue(Option.exists(yield* directory.get(queued.promptId), (owner) => owner.backendId === gpu2))
-      const events = yield* Stream.runCollect(pool("Run", { workflow: loading(b.filename) }))
+      const events = yield* Stream.runCollect(pool("Run", { workflow: loading(b.filename), promptId }))
       assert.isTrue(Array.some(events, (event) => ComfySchema.RunEvent.guards.Succeeded(event)))
 
       assert.deepStrictEqual(yield* fileOn(gpu2, a), Array.fromIterable(first))
@@ -281,8 +282,8 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
       assert.deepStrictEqual(yield* directory.locateArtifact(b), [gpu0, gpu2])
       assert.strictEqual(sentTo(gpu1, "queue"), 0)
       assert.deepStrictEqual(failovers, [
-        "gpu-1 -> gpu-2: UploadNotCopied(upload)",
-        "gpu-1 -> gpu-2: UploadNotCopied(upload)"
+        "QueuePrompt without an id, gpu-1 -> gpu-2: UploadNotCopied(upload)",
+        `Run ${promptId}, gpu-1 -> gpu-2: UploadNotCopied(upload)`
       ])
     }).pipe(Effect.scoped)
   )
@@ -346,7 +347,7 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool copying uploads between 
         .pipe(PoolRouting.withBackend("gpu-0"))
       const notWritten = yield* Effect.flip(
         Stream.runDrain(
-          unwritable.pool("Run", { workflow: loading(b.filename) }).pipe(PoolRouting.withBackend("gpu-1"))
+          unwritable.pool("Run", { workflow: loading(b.filename), promptId }).pipe(PoolRouting.withBackend("gpu-1"))
         )
       )
       assert.instanceOf(notWritten, PoolError.UploadNotCopied)

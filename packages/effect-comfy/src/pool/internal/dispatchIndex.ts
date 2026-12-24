@@ -8,10 +8,11 @@ import type { ComfyBackends } from "../ComfyBackends.ts"
 import type { BackendId } from "../PoolSchema.ts"
 import type { PromptDirectory } from "../PromptDirectory.ts"
 import { recordOutputs } from "./scatter.ts"
+import { internalsOf } from "./backendInternals.ts"
 
 export const makeIndexer = (backends: ComfyBackends["Service"], directory: PromptDirectory["Service"]) => {
   const indexQueue = Effect.fnUntraced(function* (id: BackendId, queue: Queue) {
-    yield* backends.reportQueue(id, queue.running.length, queue.pending.length)
+    yield* internalsOf(backends).reportQueue(id, queue.running.length, queue.pending.length)
     const entries = [...queue.running, ...queue.pending]
     if (!Array.isReadonlyArrayNonEmpty(entries)) {
       return

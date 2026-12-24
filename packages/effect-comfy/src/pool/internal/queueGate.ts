@@ -15,10 +15,10 @@ export type Gate<K> = (
   settled: Effect.Effect<boolean>
 ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>
 
-/** Holds a call that queues `promptId` while another one does; see `ComfyBackends.queueGate`. */
+/** Holds a call that queues `promptId` while another one does; see `BackendInternals.queueGate`. */
 export type QueueGate = Gate<PromptId>
 
-/** Holds a call that copies an upload to a backend while another one does; see `ComfyBackends.copyGate`. */
+/** Holds a call that copies an upload to a backend while another one does; see `BackendInternals.copyGate`. */
 export type CopyGate = Gate<string>
 
 /** A gate of its own: the calls it holds are the ones that share it. */

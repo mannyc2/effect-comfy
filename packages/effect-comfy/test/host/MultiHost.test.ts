@@ -40,6 +40,7 @@ import { ClusterClient, MultiHost } from "../../src/host/index.ts"
 import { ComfyBackends, ComfyRouter, PoolError, PoolHooks, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
 import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { nodeHttpServer, refusedAddress, refusingHttpClient } from "../FakeComfyNode.ts"
+import { internalsOf } from "../../src/pool/internal/backendInternals.ts"
 
 const PlatformLayer = Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor)
 
@@ -1172,7 +1173,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const hooksLayer = Layer.succeed(
           PoolHooks.PoolHooks,
           PoolHooks.PoolHooks.of({
-            onFailover: (from, to, reason) =>
+            onFailover: ({ from, reason, to }) =>
               Effect.sync(() => {
                 failovers.push([from, to, reason])
               })
@@ -1336,7 +1337,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
         const hooksLayer = Layer.succeed(
           PoolHooks.PoolHooks,
           PoolHooks.PoolHooks.of({
-            onFailover: (from, to, reason) =>
+            onFailover: ({ from, reason, to }) =>
               Effect.sync(() => {
                 failovers.push([from, to, reason])
               })
@@ -1495,7 +1496,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
       const outputs = yield* ComfySchema.outputsOf(cluster("Run", { workflow: workflow("KSampler") }))
       assert.deepStrictEqual(ComfySchema.imagesOf(outputs), [FakeComfy.outputImage])
       const backends = Context.get(ctx, ComfyBackends.ComfyBackends)
-      assert.isTrue(Option.isNone(yield* backends.circuitBreaker))
+      assert.isTrue(Option.isNone(yield* internalsOf(backends).circuitBreaker))
       assert.strictEqual((yield* backends.snapshot(gpu0)).circuit, undefined)
     }).pipe(Effect.scoped)
   )

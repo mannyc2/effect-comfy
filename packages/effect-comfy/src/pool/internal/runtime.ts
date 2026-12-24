@@ -12,6 +12,7 @@ import { PoolHooks } from "../PoolHooks.ts"
 import type { BackendId, StorageMode } from "../PoolSchema.ts"
 import * as PromptDirectory from "../PromptDirectory.ts"
 import { canonicalRef } from "./uploads.ts"
+import { internalsOf } from "./backendInternals.ts"
 
 /** Options shared by `ComfyPool` handlers and `MultiHost`. */
 export interface PoolDispatchConfig {
@@ -56,14 +57,17 @@ const canonicalArtifacts = (
 export const resolvePoolRuntime = Effect.fnUntraced(function* (options?: PoolDispatchConfig) {
   const backends = yield* ComfyBackends
   const directory = canonicalArtifacts(
-    Option.getOrElse(yield* Effect.serviceOption(PromptDirectory.PromptDirectory), () => backends.directory)
+    Option.getOrElse(
+      yield* Effect.serviceOption(PromptDirectory.PromptDirectory),
+      () => internalsOf(backends).directory
+    )
   )
   const existingRouter = yield* Effect.serviceOption(ComfyRouter.ComfyRouter)
   const router = Option.isSome(existingRouter)
     ? existingRouter.value
     : Context.get(yield* Layer.build(ComfyRouter.layerLeastLoaded()), ComfyRouter.ComfyRouter)
   const hooks = yield* Effect.serviceOption(PoolHooks)
-  const breaker = yield* backends.circuitBreaker
+  const breaker = yield* internalsOf(backends).circuitBreaker
   const storage: StorageMode = options?.storage ?? "local"
   const userdataBackend = options?.userdataBackend
 
