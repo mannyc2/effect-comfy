@@ -7,7 +7,7 @@ import { FetchHttpClient } from "effect/http"
 import { TestConsole } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfySchema } from "effect-comfy"
 import { RpcCli } from "effect-comfy/cli"
-import { FakeComfy } from "effect-comfy/testing"
+import { FakeComfy, Samples } from "effect-comfy/testing"
 import * as Cli from "../src/Cli.ts"
 import { writeDownload } from "../src/internal/download.ts"
 import { ephemeralLoopbackServer, nodeServer } from "./nodeServer.ts"
@@ -71,6 +71,23 @@ layer(envWith({ assets: true, assetHashing: true }), { buildPerTest: true })("co
       const out = `${directory}/saved/photo.png`
       yield* comfy(["get-asset-content", made.id, "--out", out])
       assert.isTrue(Bytes.Equivalence(yield* fs.readFile(out), FakeComfy.imageBytes))
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("exposes run output asset ids in CLI list-jobs, get-job and get-history", () =>
+    Effect.gen(function* () {
+      const client = yield* ComfyClient.ComfyClient
+      const outputs = yield* ComfySchema.outputsOf(client("Run", { workflow: Samples.txt2img }))
+      const [image] = ComfySchema.imagesOf(outputs)
+      assert.isDefined(image?.id)
+      yield* comfy(["list-jobs"])
+      const jobs = yield* printed(ComfySchema.JobsPage)
+      assert.strictEqual(jobs.jobs[0]?.previewOutput?.id, image.id)
+      const jobId = Option.getOrThrow(Option.fromUndefinedOr(jobs.jobs[0]?.id))
+      yield* comfy(["get-job", "--job-id", jobId])
+      const detail = yield* printed(ComfySchema.JobDetail)
+      assert.strictEqual(detail.previewOutput?.id, image.id)
+      assert.strictEqual(ComfySchema.imagesOf(detail.outputs ?? {})[0]?.id, image.id)
     }).pipe(Effect.scoped)
   )
 

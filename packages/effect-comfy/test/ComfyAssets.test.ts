@@ -1,7 +1,7 @@
 /** ComfyUI's Assets API, through a client of one ComfyUI. */
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, DateTime, Effect, Option, Record, Ref, Stream, String } from "effect"
-import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../src/index.ts"
+import { Array, Bytes, DateTime, Effect, Option, Queue, Ref, Stream, String } from "effect"
+import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfySchema, PromptState } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { blake3 } from "../src/testing/internal/blake3.ts"
 
@@ -424,41 +424,92 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
     })
   )
 
-  it.effect("makes an asset of each file a run writes, with the prompt's id", () =>
+  it.effect("makes an asset of each file a run writes, and exposes its id on every output surface", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      const run = (workflow: typeof Samples.txt2img) =>
-        Effect.map(Stream.runCollect(comfy("Run", { workflow })), (events) =>
-          Array.findFirst(events, (event) =>
-            ComfySchema.RunEvent.guards.Queued(event) ? Option.some(event.promptId) : Option.none()
-          )
+      const subscription = yield* (yield* ComfyConnection.ComfyConnection).events
+      const serverEvents = yield* Stream.toQueue(Stream.fromSubscription(subscription), { capacity: "unbounded" })
+      const run = (workflow: typeof Samples.txt2img) => Stream.runCollect(comfy("Run", { workflow }))
+
+      const firstEvents = yield* run(Samples.txt2img)
+      const first = Option.getOrThrow(
+        Array.findFirst(firstEvents, (event) =>
+          ComfySchema.RunEvent.guards.Queued(event) ? Option.some(event.promptId) : Option.none()
         )
-      const first = Option.getOrThrow(yield* run(Samples.txt2img))
+      )
       const [made] = (yield* comfy("ListAssets", { tagsAll: ["output"] })).assets
       assert.isDefined(made)
+      const expectedRef: ComfySchema.ImageRef = { ...FakeComfy.outputImage, id: made.id }
       assert.deepStrictEqual(
-        [made?.name, made?.jobId, made?.tags, made?.hash],
+        [made.name, made.jobId, made.tags, made.hash],
         [FakeComfy.outputImage.filename, first, ["output"], hashOf(FakeComfy.imageBytes)]
       )
-      assert.deepStrictEqual(
-        Option.flatMap(Option.fromUndefinedOr(made), (asset) => ComfySchema.assetFile(asset)),
-        Option.some(FakeComfy.outputImage)
+      assert.deepStrictEqual(ComfySchema.assetFile(made), Option.some(FakeComfy.outputImage))
+
+      // RunEvent.Executed, RunEvent.Succeeded, PromptState.fold, and ServerEvent.Executed carry the asset id.
+      const executed = Option.getOrThrow(
+        Array.findFirst(firstEvents, (event) =>
+          ComfySchema.RunEvent.guards.Executed(event) ? Option.some(event) : Option.none()
+        )
       )
-      // The history names the asset, and the file as before.
+      assert.deepStrictEqual(ComfySchema.imagesOf({ [executed.node]: executed.output }), [expectedRef])
+      assert.deepStrictEqual(ComfySchema.filesOf({ [executed.node]: executed.output }), [expectedRef])
+      const folded = Array.reduce(firstEvents, PromptState.initial, (state, event) => PromptState.reduce(state, event))
+      assert.deepStrictEqual(ComfySchema.imagesOf(folded.outputs), [expectedRef])
+
+      const rawServerEvents = yield* Queue.takeAll(serverEvents)
+      const wsExecuted = Option.getOrThrow(
+        Array.findFirst(rawServerEvents, (event) =>
+          ComfyEvents.ServerEvent.guards.Executed(event) && event.output !== null
+            ? Option.some(event.output)
+            : Option.none()
+        )
+      )
+      assert.deepStrictEqual(ComfySchema.imagesOf({ "9": wsExecuted }), [expectedRef])
+
+      // History, WatchPrompt, PromptState.fromHistory, ListJobs and GetJob carry the typed AssetId.
       const [entry] = yield* comfy("GetHistory", { promptId: first })
       assert.isDefined(entry)
-      assert.deepStrictEqual(ComfySchema.imagesOf(entry?.outputs ?? {}), [FakeComfy.outputImage])
-      assert.deepInclude(Record.values(entry?.outputs ?? {}), {
-        images: [{ ...FakeComfy.outputImage, id: made?.id }]
-      })
+      assert.deepStrictEqual(ComfySchema.imagesOf(entry.outputs), [expectedRef])
+      assert.deepStrictEqual(ComfySchema.filesOf(entry.outputs), [expectedRef])
+      assert.deepStrictEqual(ComfySchema.imagesOf(PromptState.fromHistory(entry).outputs), [expectedRef])
+      const watched = yield* ComfySchema.outputsOf(comfy("WatchPrompt", { promptId: first }))
+      assert.deepStrictEqual(ComfySchema.imagesOf(watched), [expectedRef])
+
+      const jobs = yield* comfy("ListJobs", {})
+      const listedJob = Array.findFirst(jobs.jobs, (job) => job.id === first)
+      const listedAssetId: ComfySchema.AssetId | undefined = Option.getOrThrow(listedJob).previewOutput?.id
+      assert.strictEqual(listedAssetId, made.id)
+      const detail = yield* comfy("GetJob", { jobId: first })
+      assert.strictEqual(detail.previewOutput?.id, made.id)
+      assert.deepStrictEqual(ComfySchema.imagesOf(detail.outputs ?? {}), [expectedRef])
+
+      // An output ImageRef with `id` passes straight to GetImage and GetAsset.
+      assert.isTrue(Bytes.Equivalence(yield* comfy("GetImage", expectedRef), FakeComfy.imageBytes))
+      assert.strictEqual(
+        (yield* comfy("GetAsset", { id: Option.getOrThrow(Option.fromUndefinedOr(expectedRef.id)) })).id,
+        made.id
+      )
+
+      // A custom node's non-UUID `id` is omitted rather than dropping the file.
+      const customOutputs: ComfySchema.Outputs = {
+        "9": { images: [{ ...FakeComfy.outputImage, id: "not-a-uuid" }] }
+      }
+      assert.deepStrictEqual(ComfySchema.imagesOf(customOutputs), [FakeComfy.outputImage])
+
       // Run again, the prompt is cached whole, and its file gets another asset.
-      const second = Option.getOrThrow(yield* run(Samples.txt2img))
+      const secondEvents = yield* run(Samples.txt2img)
+      const second = Option.getOrThrow(
+        Array.findFirst(secondEvents, (event) =>
+          ComfySchema.RunEvent.guards.Queued(event) ? Option.some(event.promptId) : Option.none()
+        )
+      )
       const both = yield* comfy("ListAssets", { tagsAll: ["output"] })
       assert.deepStrictEqual(
         Array.map(both.assets, (asset) => asset.jobId),
         [second, first]
       )
-    })
+    }).pipe(Effect.scoped)
   )
 
   it.effect("makes an asset of what UploadImage stores", () =>
@@ -554,8 +605,23 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("Assets that are off", (it)
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
       const { http } = yield* ComfyConnection.ComfyConnection
-      const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img }))
-      assert.deepStrictEqual(Record.values(outputs), [{ images: [FakeComfy.outputImage] }])
+      const events = yield* Stream.runCollect(comfy("Run", { workflow: Samples.txt2img }))
+      const promptId = Option.getOrThrow(
+        Array.findFirst(events, (event) =>
+          ComfySchema.RunEvent.guards.Queued(event) ? Option.some(event.promptId) : Option.none()
+        )
+      )
+      const succeeded = Option.getOrThrow(
+        Array.findFirst(events, (event) =>
+          ComfySchema.RunEvent.guards.Succeeded(event) ? Option.some(event.outputs) : Option.none()
+        )
+      )
+      assert.deepStrictEqual(ComfySchema.imagesOf(succeeded), [FakeComfy.outputImage])
+      assert.isUndefined(ComfySchema.imagesOf(succeeded)[0]?.id)
+      const [entry] = yield* comfy("GetHistory", { promptId })
+      assert.deepStrictEqual(ComfySchema.imagesOf(entry?.outputs ?? {}), [FakeComfy.outputImage])
+      const job = yield* comfy("GetJob", { jobId: promptId })
+      assert.isUndefined(job.previewOutput?.id)
       const getHash = yield* http.get(`/api/assets/hash/${hashOf(cat)}`)
       assert.strictEqual(getHash.status, 404)
     })

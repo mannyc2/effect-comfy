@@ -121,8 +121,15 @@ const canonicalSubfolder = (subfolder: string): string =>
     "/"
   )
 
-/** `ref` with its subfolder written one way, so that the pool keys each file once. */
-export const canonicalRef = (ref: ImageRef): ImageRef => ({ ...ref, subfolder: canonicalSubfolder(ref.subfolder) })
+/**
+ * `ref` with its subfolder written one way and without any per-run asset `id`,
+ * so that the pool keys each file once.
+ */
+export const canonicalRef = (ref: ImageRef): ImageRef => ({
+  filename: ref.filename,
+  subfolder: canonicalSubfolder(ref.subfolder),
+  type: ref.type
+})
 
 /**
  * The file `value` names when an input that loads a file holds it, as ComfyUI

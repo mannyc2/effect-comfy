@@ -466,7 +466,9 @@ export const ClearHistory = Rpc.make("ClearHistory", { error: ComfyRequestError 
 
 // What `GET /view` is asked for, the same whether it is read whole or as a stream.
 const viewing = {
-  ...ImageRef.fields,
+  filename: Schema.String,
+  subfolder: Schema.String,
+  type: FolderType,
   channel: Schema.optional(ImageChannel).annotate({
     description:
       'Have ComfyUI write the image anew as a PNG of its colors ("rgb") or of its alpha on black ("a"); left out, the file as stored'

@@ -7,7 +7,7 @@ import { Reactivity } from "effect/reactivity"
 import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../../src/index.ts"
 import { ClusterClient, ClusterRpcs, MultiHost } from "../../src/host/index.ts"
 import { ComfyBackends, PoolRouting, PoolSchema } from "../../src/pool/index.ts"
-import { FakeComfy } from "../../src/testing/index.ts"
+import { FakeComfy, Samples } from "../../src/testing/index.ts"
 import { hostThrough, nodeHttpServer } from "../FakeComfyNode.ts"
 import { listen } from "../listen.ts"
 
@@ -66,6 +66,27 @@ const roundTrip = Effect.fnUntraced(function* (comfy: ComfyClient.ComfyClient["S
   assert.deepStrictEqual<unknown>(gone, new ComfyError.AssetNotFound({ id }))
   const goneStream = yield* Effect.flip(Stream.runDrain(comfy("GetAssetContentStream", { id })))
   assert.deepStrictEqual<unknown>(goneStream, new ComfyError.AssetNotFound({ id }))
+
+  // Run outputs carry the asset id through the host on Run, GetHistory, and GetJob.
+  const events = yield* Stream.runCollect(comfy("Run", { workflow: Samples.txt2img }))
+  const promptId = Option.getOrThrow(
+    Array.findFirst(events, (event) =>
+      ComfySchema.RunEvent.guards.Queued(event) ? Option.some(event.promptId) : Option.none()
+    )
+  )
+  const outputs = Option.getOrThrow(
+    Array.findFirst(events, (event) =>
+      ComfySchema.RunEvent.guards.Succeeded(event) ? Option.some(event.outputs) : Option.none()
+    )
+  )
+  const [image] = ComfySchema.imagesOf(outputs)
+  assert.isDefined(image?.id)
+  const [history] = yield* comfy("GetHistory", { promptId })
+  assert.strictEqual(ComfySchema.imagesOf(history?.outputs ?? {})[0]?.id, image.id)
+  const job = yield* comfy("GetJob", { jobId: promptId })
+  assert.strictEqual(job.previewOutput?.id, image.id)
+  assert.strictEqual(ComfySchema.imagesOf(job.outputs ?? {})[0]?.id, image.id)
+  yield* comfy("DeleteAsset", { id: image.id })
 })
 
 layer(PlatformLayer, { buildPerTest: true })("ComfyHost assets", (it) => {

@@ -26,6 +26,7 @@ import {
   type AssetTagsRemoved,
   type CreatedAsset,
   type ExtraInfo,
+  FolderType,
   GalleryEntry,
   type GalleryName,
   HistoryEntry,
@@ -370,6 +371,32 @@ const RawJobError = Schema.Struct({
   traceback: NullAsMissing(Schema.Array(Schema.String))
 })
 
+// A field read with its type when present and matching, or left out when sent
+// with another type or `null`, rather than failing the enclosing object.
+const typedField = <S extends Schema.Top>(schema: S) => {
+  const isMatch = Schema.is(schema)
+  return Schema.optional(Schema.Unknown).pipe(
+    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
+      decode: SchemaGetter.transformOptional((value) => Option.filter(value, (field) => isMatch(field))),
+      encode: SchemaGetter.passthroughSubtype()
+    })
+  )
+}
+
+const RawJobPreviewOutput = Schema.StructWithRest(
+  Schema.Struct({
+    id: typedField(AssetId),
+    filename: typedField(Schema.String),
+    subfolder: typedField(Schema.String),
+    type: typedField(FolderType),
+    nodeId: typedField(Schema.String),
+    mediaType: typedField(Schema.String),
+    content: typedField(Schema.String),
+    truncated: typedField(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
 // ComfyUI drops every key whose value is `None` (`prune_dict`).
 const rawJobFields = {
   id: PromptId,
@@ -381,7 +408,7 @@ const rawJobFields = {
   workflow_id: NullAsMissing(Schema.String),
   outputs_count: NullAsMissing(Schema.Int),
   previewable_outputs_count: NullAsMissing(Schema.Int),
-  preview_output: NullAsMissing(Schema.Record(Schema.String, Schema.Unknown)),
+  preview_output: NullAsMissing(RawJobPreviewOutput),
   execution_error: NullAsMissing(RawJobError)
 }
 
@@ -652,25 +679,13 @@ export const galleryUrl = (name: GalleryName, module: GalleryName | undefined): 
 // Feature flags
 // -----------------------------------------------------------------------------
 
-// A flag `ServerFeatures` reads with a type: one sent with a value of another
-// type is left out, rather than failing every flag with it.
-const flagOf = <S extends Schema.Top>(schema: S) => {
-  const isFlag = Schema.is(schema)
-  return Schema.optional(Schema.Unknown).pipe(
-    Schema.decodeTo(Schema.optional(Schema.toType(schema)), {
-      decode: SchemaGetter.transformOptional((value) => Option.filter(value, (flag) => isFlag(flag))),
-      encode: SchemaGetter.passthroughSubtype()
-    })
-  )
-}
-
 /** What `GET /features` sends, as `ServerFeatures`. */
 export const RawServerFeatures = Schema.StructWithRest(
   Schema.Struct({
-    supports_preview_metadata: flagOf(Schema.Boolean),
-    max_upload_size: flagOf(Schema.Finite),
-    node_replacements: flagOf(Schema.Boolean),
-    assets: flagOf(Schema.Boolean)
+    supports_preview_metadata: typedField(Schema.Boolean),
+    max_upload_size: typedField(Schema.Finite),
+    node_replacements: typedField(Schema.Boolean),
+    assets: typedField(Schema.Boolean)
   }),
   [Schema.Record(Schema.String, Schema.Unknown)]
 )

@@ -594,7 +594,9 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   what the caller got wrong; an answer without an envelope, or a 5xx, stays a `ComfyRequestError`. ComfyUI
   can filter the list by tag and by name, not by MIME type or hash; `HasAssetHash` looks a hash up.
   `ComfySchema.assetFile` gives the `ImageRef` of an asset in the input, output or temp folder, whose
-  `filePath` a `LoadImage` takes: a node takes no hash and no asset id. `UploadImage` and `ComfyUploads`
+  `filePath` a `LoadImage` takes: a node takes no hash and no asset id. Output `ImageRef`s (from
+  `executed` events, `Run`, `WatchPrompt`, `GetHistory`, and `ListJobs`/`GetJob` `previewOutput` and
+  `outputs`) carry `id: AssetId` when assets are enabled, and omit it when assets are off. `UploadImage` and `ComfyUploads`
   stay on `/upload/image` (see "Uploads named by their content"), since assets are off by default and
   `POST /api/assets` cannot guarantee a loadable `input` path for every file or subfolder. In a pool each backend has records of its own:
   a call by id goes to the backend that has the asset, the first page of a list and the tags are merged

@@ -125,6 +125,27 @@ export const GalleryName = Schema.String.check(isRelativePath).pipe(Schema.brand
  */
 export type GalleryName = typeof GalleryName.Type
 
+/**
+ * The id ComfyUI gives an asset's record: a UUID in lowercase. Branded, so a
+ * prompt id or a hash cannot be passed where an asset id is expected. With the
+ * Assets API on (`--enable-assets`), ComfyUI also puts it, as `id`, on every
+ * output file in `executed` messages, history and jobs.
+ *
+ * @since 0.0.5
+ * @category identifiers
+ */
+export const AssetId = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, {
+    expected: "a lowercase UUID"
+  })
+).pipe(Schema.brand("AssetId"))
+
+/**
+ * @since 0.0.5
+ * @category identifiers
+ */
+export type AssetId = typeof AssetId.Type
+
 // -----------------------------------------------------------------------------
 // Models
 // -----------------------------------------------------------------------------
@@ -346,6 +367,9 @@ export type FolderType = typeof FolderType.Type
 
 /**
  * Where ComfyUI keeps a file: the folder type, a subfolder and a file name.
+ * With ComfyUI's Assets API on (`--enable-assets`), an output file in
+ * `executed` messages, history and jobs also carries `id`, the id of the asset
+ * ComfyUI made for it; `id` is absent when assets are off and on uploads.
  *
  * @since 0.0.0
  * @category models
@@ -353,7 +377,8 @@ export type FolderType = typeof FolderType.Type
 export const ImageRef = Schema.Struct({
   filename: Schema.String,
   subfolder: Schema.String,
-  type: FolderType
+  type: FolderType,
+  id: Schema.optional(AssetId)
 })
 
 /**
@@ -451,11 +476,35 @@ export const Outputs = Schema.Record(Schema.String, NodeOutput)
  */
 export type Outputs = typeof Outputs.Type
 
-const decodeImage = Schema.decodeUnknownOption(ImageRef)
+const decodeOutputImage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    filename: Schema.String,
+    subfolder: Schema.String,
+    type: FolderType,
+    id: Schema.optional(Schema.Unknown)
+  })
+)
+const decodeAssetId = Schema.decodeUnknownOption(AssetId)
 
-// The `ImageRef`s in one value of a node's output, when it is a list.
+// The `ImageRef`s in one value of a node's output, when it is a list. Keeps a
+// valid `AssetId` when ComfyUI attached one and omits any non-UUID `id` from a
+// custom node rather than dropping the file.
 const refsIn = (value: NodeOutput[string] | undefined): ReadonlyArray<ImageRef> =>
-  Array.isArray(value) ? Array.getSomes(Array.map(value, (entry) => decodeImage(entry))) : []
+  Array.isArray(value)
+    ? Array.getSomes(
+        Array.map(value, (entry) =>
+          Option.map(decodeOutputImage(entry), ({ filename, id, subfolder, type }): ImageRef =>
+            Option.match(
+              Option.flatMap(Option.fromUndefinedOr(id), (raw) => decodeAssetId(raw)),
+              {
+                onNone: () => ({ filename, subfolder, type }),
+                onSome: (valid) => ({ filename, subfolder, type, id: valid })
+              }
+            )
+          )
+        )
+      )
+    : []
 
 /**
  * Which files `imagesOf` and `filesOf` give: those of one node (by id, such
@@ -821,12 +870,44 @@ export const JobError = Schema.Struct({
 export type JobError = typeof JobError.Type
 
 /**
+ * The output ComfyUI's editor shows for a finished job (`preview_output` on
+ * `GET /api/jobs` and `GET /api/jobs/{job_id}`). For a file output it carries
+ * `filename`, `subfolder`, `type`, `nodeId`, `mediaType`, and (when
+ * `--enable-assets` is on) `id`, the asset id; for a text preview it carries
+ * `content`, `truncated`, `nodeId`, and `mediaType`. Any other fields ComfyUI
+ * or a custom node attached are kept as-is.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const JobPreviewOutput = Schema.StructWithRest(
+  Schema.Struct({
+    id: Schema.optional(AssetId),
+    filename: Schema.optional(Schema.String),
+    subfolder: Schema.optional(Schema.String),
+    type: Schema.optional(FolderType),
+    nodeId: Schema.optional(Schema.String),
+    mediaType: Schema.optional(Schema.String),
+    content: Schema.optional(Schema.String),
+    truncated: Schema.optional(Schema.Boolean)
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)]
+)
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type JobPreviewOutput = typeof JobPreviewOutput.Type
+
+/**
  * One job from `GET /api/jobs`. `priority` is the prompt's queue `number`.
  * `createTime` and the execution times are milliseconds since 1970;
  * `createTime` is set on every prompt queued through `POST /prompt`, and the
  * execution times once the prompt has run. A job still queued or running has
  * no outputs yet; `previewOutput` is the output ComfyUI's editor shows for it,
- * with the node it came from (`nodeId`) and its kind (`mediaType`).
+ * with the node it came from (`nodeId`), its kind (`mediaType`), and its asset
+ * `id` when ComfyUI's Assets API is on.
  *
  * @since 0.0.3
  * @category models
@@ -841,7 +922,7 @@ export const JobEntry = Schema.Struct({
   workflowId: Schema.optional(Schema.String),
   outputsCount: Schema.optional(Schema.Int),
   previewableOutputsCount: Schema.optional(Schema.Int),
-  previewOutput: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  previewOutput: Schema.optional(JobPreviewOutput),
   executionError: Schema.optional(JobError)
 })
 
@@ -1167,27 +1248,6 @@ export type Upload = typeof Upload.Type
 // -----------------------------------------------------------------------------
 // Assets
 // -----------------------------------------------------------------------------
-
-/**
- * The id ComfyUI gives an asset's record: a UUID in lowercase. Branded, so a
- * prompt id or a hash cannot be passed where an asset id is expected. With the
- * Assets API on, ComfyUI also puts it, as `id`, in the file entries of a run's
- * outputs.
- *
- * @since 0.0.5
- * @category identifiers
- */
-export const AssetId = Schema.String.check(
-  Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, {
-    expected: "a lowercase UUID"
-  })
-).pipe(Schema.brand("AssetId"))
-
-/**
- * @since 0.0.5
- * @category identifiers
- */
-export type AssetId = typeof AssetId.Type
 
 /**
  * The hash of an asset's bytes as ComfyUI writes it: `blake3:`, then the

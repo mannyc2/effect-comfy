@@ -313,8 +313,16 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool assets", (it) => {
         "1": { class_type: "LoadImage", inputs: { image } },
         "2": { class_type: "SaveImage", inputs: { images: ["1", 0] } }
       }
-      yield* Stream.runDrain(pool("Run", { workflow }).pipe(PoolRouting.withBackend("gpu-1")))
+      const outputs = yield* ComfySchema.outputsOf(pool("Run", { workflow }).pipe(PoolRouting.withBackend("gpu-1")))
       assert.lengthOf(yield* second.fake.uploads, 1)
+      const [out] = ComfySchema.imagesOf(outputs)
+      assert.isDefined(out?.id)
+      // Pool lookup works both by asset id and by file ref (with or without id).
+      assert.strictEqual((yield* pool("GetAsset", { id: out.id })).name, FakeComfy.outputImage.filename)
+      assert.isTrue(Bytes.Equivalence(yield* pool("GetImage", out), FakeComfy.imageBytes))
+      assert.isTrue(Bytes.Equivalence(yield* pool("GetImage", FakeComfy.outputImage), FakeComfy.imageBytes))
+      const jobs = yield* pool("ListJobs", {})
+      assert.strictEqual(jobs.jobs[0]?.previewOutput?.id, out.id)
     }).pipe(Effect.scoped)
   )
 })
