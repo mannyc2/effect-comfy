@@ -34,7 +34,14 @@ const docs = Effect.gen(function* () {
     Array.filter(yield* fs.readDirectory("docs"), (name) => String.endsWith(name, ".md")),
     (name) => `docs/${name}`
   )
-  return ["AGENTS.md", "README.md", "packages/effect-comfy/README.md", "apps/cli/README.md", ...notes]
+  return [
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "packages/effect-comfy/README.md",
+    "apps/cli/README.md",
+    ...notes
+  ]
 })
 
 layer(NodeServices.layer)("docs", (it) => {
@@ -57,9 +64,9 @@ layer(NodeServices.layer)("docs", (it) => {
       )
       assert.strictEqual(cli.engines?.node, root.engines?.node, "engines.node in apps/cli/package.json")
 
-      // AGENTS.md's stack table: each backticked tool against its pin.
-      const agents = yield* read("AGENTS.md")
-      const table = String.split(String.split(agents, "## Stack")[1] ?? "", "\n\n")[1] ?? ""
+      // CONTRIBUTING.md's stack table: each backticked tool against its pin.
+      const contributing = yield* read("CONTRIBUTING.md")
+      const table = String.split(String.split(contributing, "## Stack")[1] ?? "", "\n\n")[1] ?? ""
       const rows = Array.drop(String.split(table, "\n"), 2)
       assert.isAbove(rows.length, 5)
       for (const row of rows) {
@@ -67,17 +74,17 @@ layer(NodeServices.layer)("docs", (it) => {
         const names = Array.map(matches(tools, /`([^`]+)`/g), (match) => match[1] ?? "")
         const named = String.split(versions, " / ")
         if (tools === "Bun") {
-          assert.strictEqual(versions, bun, "Bun in AGENTS.md")
+          assert.strictEqual(versions, bun, "Bun in CONTRIBUTING.md")
           continue
         }
         // One version for the row, or one for each tool.
         assert.include([1, names.length], named.length, row)
         Array.forEach(names, (name, index) => {
-          assert.strictEqual(named.length === 1 ? named[0] : named[index], pins[name], `${name} in AGENTS.md`)
+          assert.strictEqual(named.length === 1 ? named[0] : named[index], pins[name], `${name} in CONTRIBUTING.md`)
         })
       }
-      assert.include(agents, `peer dependency \`^${peer}\``)
-      assert.include(agents, `Node \`>=${String.replace(node, /\.0$/, "")}\``)
+      assert.include(contributing, `peer dependency \`^${peer}\``)
+      assert.include(contributing, `Node \`>=${String.replace(node, /\.0$/, "")}\``)
 
       // Every `effect@x.y.z` in the docs, and what they say users need.
       for (const path of yield* docs) {
@@ -96,7 +103,7 @@ layer(NodeServices.layer)("docs", (it) => {
       assert.include(readme, `Node ${String.replace(node, /\.0$/, "")} or newer`)
       // CI runs the tests on the oldest Node the packages support.
       assert.include(yield* read(".github/workflows/ci.yml"), `node-version: ${node}\n`)
-      assert.include(agents, `on Node ${node}, the oldest`)
+      assert.include(contributing, `on Node ${node}, the oldest`)
     })
   )
 })
