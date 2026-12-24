@@ -183,7 +183,7 @@ describe("Template.make", () => {
           node: "6",
           input: "image",
           source: "1",
-          classType: "LoadImage",
+          sourceClass: "LoadImage",
           slot: 2,
           outputs: 2
         },
@@ -221,7 +221,7 @@ describe("Template.make", () => {
         Array.map(whole.outputs, ({ node }) => node),
         ["2", "4"]
       )
-      const missingOutput = { node: "3", input: "image", source: "1", classType: "LoadImage", slot: 7, outputs: 2 }
+      const missingOutput = { node: "3", input: "image", source: "1", sourceClass: "LoadImage", slot: 7, outputs: 2 }
       assert.deepStrictEqual(yield* problemsOf(make(workflow, undefined, { outputs: ["Scaled"] })), [
         { _tag: "MissingOutput", ...missingOutput }
       ])
@@ -324,7 +324,7 @@ describe("Template.make", () => {
           node: "4",
           input: "images",
           source: "3",
-          classType: "LoadImage",
+          sourceClass: "LoadImage",
           slot: 5,
           outputs: 2
         },
@@ -1022,7 +1022,7 @@ describe("Template.describeProblem", () => {
         node: "6",
         input: "clip",
         source: "4",
-        classType: "CheckpointLoaderSimple",
+        sourceClass: "CheckpointLoaderSimple",
         slot: 3,
         outputs: 3
       }),

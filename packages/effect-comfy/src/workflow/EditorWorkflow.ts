@@ -356,7 +356,7 @@ export const isEditorFormat: (workflow: unknown) => boolean = Format.isEditorFor
  *   a link.
  * - `MissingSource`: an input is linked to a node the workflow does not have.
  * - `MissingOutput`: an input is linked to an output that its source node's
- *   class does not have; `outputs` is how many it has.
+ *   class (`sourceClass`) does not have; `outputs` is how many it has.
  * - `Loop`: `nodes` feed each other in a loop, which ComfyUI cannot run.
  * - `UnknownInput`: the node sets an input that it does not have in the
  *   editor: one its class does not declare, or that the option its
@@ -383,7 +383,7 @@ export const Problem = Schema.TaggedUnion({
     node: Schema.String,
     input: Schema.String,
     source: Schema.String,
-    classType: Schema.String,
+    sourceClass: Schema.String,
     slot: Schema.Int,
     outputs: Schema.Int
   },
@@ -1896,7 +1896,7 @@ const editorWidgets: Readonly<Record<string, Drawn>> = {
   AUDIO_UI: unsent(),
   CAMERA_ANGLE_VIEW: unsent(holding),
   // How many rows a DynamicGroup holds, followed by the rows' fields
-  // (`NodeSpec.optionInputs`), in a hidden widget (`dynamicGroupWidget.ts`).
+  // (`NodeSpec.expandedInputs`), in a hidden widget (`dynamicGroupWidget.ts`).
   COMFY_DYNAMICGROUP_V3: { ...unsent(holding), socketless: true },
   IMAGEUPLOAD: imageUpload,
   AUDIOUPLOAD: audioUpload,
@@ -2159,7 +2159,7 @@ const leftBehind = (
   before: Option.Option<unknown> = widgetDefault(slot)
 ): ReadonlyArray<Placed> =>
   NodeSpec.InputSpec.guards.DynamicCombo(slot.spec)
-    ? Array.flatMap(NodeSpec.optionInputs(slot, Option.getOrUndefined(before)), (input) => {
+    ? Array.flatMap(NodeSpec.expandedInputs(slot, Option.getOrUndefined(before)), (input) => {
         const beside = Option.match(drawn(input), {
           onNone: () => [],
           onSome: ({ saves, sends }) => (Sends.$is("Held")(sends) ? Array.drop(saves, 1) : [])
@@ -2199,7 +2199,7 @@ const placeInputs = (
       saves > 0
         ? Option.match(valueAt(saved, at, slot), {
             onNone: () => [],
-            onSome: (value) => NodeSpec.optionInputs(slot, value)
+            onSome: (value) => NodeSpec.expandedInputs(slot, value)
           })
         : []
     const within = NodeSpec.InputSpec.guards.DynamicGroup(slot.spec) ? "InRow" : "InOption"
@@ -2796,7 +2796,7 @@ const itemsIn = (
   least: number,
   saved: ReadonlyArray<InputSlot>
 ): ReadonlyArray<NodeSpec.InputSlot> => {
-  const all = NodeSpec.optionInputs(list, undefined)
+  const all = NodeSpec.expandedInputs(list, undefined)
   const places = new Map(Array.map(all, ({ name }, index) => [name, index] as const))
   const last = Array.reduce(saved, least, (most, input) =>
     Math.max(most, (places.get(input.name) ?? -1) + (isLinked(input) ? 1 : 0))
@@ -4110,7 +4110,7 @@ const draftNode = (
   const linkOnly = (name: string): boolean =>
     Array.some(layout.inputs, (slot) =>
       NodeSpec.InputSpec.guards.Autogrow(slot.spec)
-        ? Array.some(NodeSpec.optionInputs(slot, undefined), (copy) => copy.name === name)
+        ? Array.some(NodeSpec.expandedInputs(slot, undefined), (copy) => copy.name === name)
         : NodeSpec.InputSpec.guards.Dynamic(slot.spec)
           ? String.startsWith(name, `${slot.name}.`)
           : slot.name === name && Option.isNone(drawn(slot))
@@ -4121,7 +4121,7 @@ const draftNode = (
   // a widget's, unless it has none; or the input's own.
   const socketsOf = (slot: NodeSpec.InputSlot): ReadonlyArray<Socket> => {
     if (NodeSpec.InputSpec.guards.Autogrow(slot.spec)) {
-      const copies = NodeSpec.optionInputs(slot, undefined)
+      const copies = NodeSpec.expandedInputs(slot, undefined)
       const last = Array.reduce(copies, -1, (found, copy, index) => (links.has(copy.name) ? index : found))
       // Each copy shows the name it has in the Autogrow (`a`, `image0`).
       return Array.map(Array.take(copies, Math.max(last + 1, slot.spec.min) + 1), (copy) =>

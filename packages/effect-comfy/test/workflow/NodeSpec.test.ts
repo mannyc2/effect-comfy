@@ -41,18 +41,18 @@ const remoteOf = (remote: unknown) => {
 
 // The names of what comes with an input that holds this, and what each is called.
 const labelsOf = (slot: NodeSpec.InputSlot, value: unknown) =>
-  Array.map(NodeSpec.optionInputs(slot, value), ({ display, name }) => [name, display?.label])
+  Array.map(NodeSpec.expandedInputs(slot, value), ({ display, name }) => [name, display?.label])
 
 const decoded = (spec: NodeSpec.InputSpec, value: unknown) =>
   Option.flatMap(NodeSpec.valueSchema(spec), (schema) => Schema.decodeUnknownOption(schema)(value))
 
 // The inputs a DynamicGroup holding `count` adds: their names, and whether each is required.
 const rowsOf = (group: NodeSpec.InputSlot, count: unknown): ReadonlyArray<readonly [string, boolean]> =>
-  Array.map(NodeSpec.optionInputs(group, count), (slot) => [slot.name, slot.required] as const)
+  Array.map(NodeSpec.expandedInputs(group, count), (slot) => [slot.name, slot.required] as const)
 
 // What the fields of two such rows are called.
 const rowLabels = (group: NodeSpec.InputSlot): ReadonlyArray<string | undefined> =>
-  Array.map(NodeSpec.optionInputs(group, 2), ({ display }) => display?.label)
+  Array.map(NodeSpec.expandedInputs(group, 2), ({ display }) => display?.label)
 
 // Whether a class with this in its definition is a partner's.
 const isPartners = (given: { readonly api_node?: boolean | null }) =>
@@ -178,7 +178,7 @@ describe("NodeSpec", () => {
       required: true
     })
     assert.isFalse(NodeSpec.takesValue(images.spec))
-    const copies = NodeSpec.optionInputs(images, undefined)
+    const copies = NodeSpec.expandedInputs(images, undefined)
     assert.strictEqual(copies.length, 50)
     assert.deepStrictEqual(
       Array.map(Array.take(copies, 3), (slot) => [slot.name, slot.required, slot.spec]),
@@ -205,7 +205,7 @@ describe("NodeSpec", () => {
       true
     )
     assert.deepStrictEqual(
-      Array.map(NodeSpec.optionInputs(values, undefined), (slot) => [slot.name, slot.required, slot.forceInput]),
+      Array.map(NodeSpec.expandedInputs(values, undefined), (slot) => [slot.name, slot.required, slot.forceInput]),
       [
         ["values.a", false, true],
         ["values.b", false, true]
@@ -224,7 +224,7 @@ describe("NodeSpec", () => {
       true
     )
     assert.isTrue(NodeSpec.InputSpec.guards.Autogrow(references.spec))
-    assert.isFalse(Array.some(NodeSpec.optionInputs(references, undefined), (slot) => slot.required))
+    assert.isFalse(Array.some(NodeSpec.expandedInputs(references, undefined), (slot) => slot.required))
     // Names win over a prefix, as ComfyUI reads them; a template with neither,
     // or with no input, is not an Autogrow this module can read.
     const both = NodeSpec.inputSlot(
@@ -236,7 +236,7 @@ describe("NodeSpec", () => {
       true
     )
     assert.deepStrictEqual(
-      Array.map(NodeSpec.optionInputs(both, undefined), (slot) => slot.name),
+      Array.map(NodeSpec.expandedInputs(both, undefined), (slot) => slot.name),
       ["both.x"]
     )
     for (const template of [
@@ -299,11 +299,11 @@ describe("NodeSpec", () => {
     const steps = { required: { count: ["INT", { display_name: "Steps", advanced: true }] } }
     const stages = NodeSpec.inputSlot("stages", ["COMFY_DYNAMICGROUP_V3", { template: steps }], true)
     assert.deepStrictEqual(rowLabels(stages), ["stages #1 Steps", "stages #2 Steps"])
-    assert.deepStrictEqual(NodeSpec.optionInputs(stages, 1)[0]?.display, { label: "stages #1 Steps", advanced: true })
+    assert.deepStrictEqual(NodeSpec.expandedInputs(stages, 1)[0]?.display, { label: "stages #1 Steps", advanced: true })
     // The group's count is saved, never sent.
     assert.isFalse(NodeSpec.takesValue(loras.spec))
     assert.deepStrictEqual(
-      Array.map(NodeSpec.optionInputs(loras, 1), (slot) => slot.spec),
+      Array.map(NodeSpec.expandedInputs(loras, 1), (slot) => slot.spec),
       [
         { _tag: "Combo", options: [], default: undefined, upload: undefined, control: false },
         { _tag: "Float", default: 1, min: -100, max: 100, step: 0.01, control: false },
@@ -320,7 +320,7 @@ describe("NodeSpec", () => {
     // No more than the editor allocates, which refuses to load more: 256
     // rows, or fewer of a group of many fields (3 widgets each, and 1 a row,
     // within 4096).
-    assert.strictEqual(NodeSpec.optionInputs(loras, 1e9).length, 256 * 3)
+    assert.strictEqual(NodeSpec.expandedInputs(loras, 1e9).length, 256 * 3)
     const wide = NodeSpec.inputSlot(
       "wide",
       [
@@ -329,18 +329,18 @@ describe("NodeSpec", () => {
       ],
       false
     )
-    assert.strictEqual(NodeSpec.optionInputs(wide, 1e9).length, 13 * 100)
+    assert.strictEqual(NodeSpec.expandedInputs(wide, 1e9).length, 13 * 100)
     // Without `min` or `max`, a group takes from no rows to ComfyUI's 20, and
     // holds none until it is given some.
     assert.deepStrictEqual(
       Array.map([wide.spec], (spec) => (NodeSpec.InputSpec.guards.DynamicGroup(spec) ? [spec.min, spec.max] : [])),
       [[0, 20]]
     )
-    assert.deepStrictEqual(NodeSpec.optionInputs(wide, undefined), [])
+    assert.deepStrictEqual(NodeSpec.expandedInputs(wide, undefined), [])
     // A group without a template it can read has no rows.
     const unread = NodeSpec.inputSlot("rows", ["COMFY_DYNAMICGROUP_V3", {}], true)
     assert.deepStrictEqual(unread.spec, { _tag: "Dynamic", type: "COMFY_DYNAMICGROUP_V3" })
-    assert.deepStrictEqual(NodeSpec.optionInputs(unread, 3), [])
+    assert.deepStrictEqual(NodeSpec.expandedInputs(unread, 3), [])
     const isGroup = Schema.is(NodeSpec.InputSpec)
     assert.isTrue(isGroup({ _tag: "DynamicGroup", min: 0, max: 1, required: {}, optional: {} }))
     assert.isFalse(isGroup({ _tag: "DynamicGroup", min: -1, max: 1, required: {}, optional: {} }))
@@ -374,7 +374,7 @@ describe("NodeSpec", () => {
       true
     )
     assert.deepStrictEqual(labelsOf(engine, "pro"), [["engine.size", "size"]])
-    assert.strictEqual(NodeSpec.optionInputs(engine, "pro")[0]?.display?.advanced, true)
+    assert.strictEqual(NodeSpec.expandedInputs(engine, "pro")[0]?.display?.advanced, true)
     const template = {
       input: { required: { image: ["IMAGE", { display_name: "a picture" }] } },
       prefix: "image",

@@ -35,14 +35,14 @@ import * as NodeSpec from "./workflow/NodeSpec.ts"
 
 /**
  * One thing wrong with a workflow, as `check` finds it. Besides the problems
- * `Graph.validate` finds (see `Graph.Problem`: `UnknownClass`,
+ * `Graph.validate` finds (see `Graph.Problem`: `UnknownNodeClass`,
  * `MissingInput`, `WrongKind`, `NotInteger`, `BelowMin`, `AboveMax`,
- * `NotInList`, `UnknownOption`, `MalformedLink`, `MissingSource`,
+ * `UnknownChoice`, `UnknownOption`, `MalformedLink`, `MissingSource`,
  * `MissingOutput`, `TypeMismatch`, `Loop`, `TooFewCopies`, `TooFewRows`,
  * `TooManyRows`, `UnknownRowInput`), here checked against the server's
  * definitions:
  *
- * - `UnknownClass`: the server has no such class (a custom node it lacks);
+ * - `UnknownNodeClass`: the server has no such class (a custom node it lacks);
  *   `closest` holds the server's class names nearest to it.
  * - `MalformedNode`: an entry of the workflow is not a node.
  * - `NoOutputNode`: no node saves or shows a result, so ComfyUI would run
@@ -245,8 +245,8 @@ const lacksOutputNode = (
  * const reports = await Effect.runPromise(
  *   ComfyPreflight.checkAll(workflows).pipe(Effect.provide(FakeComfy.layerClient))
  * )
- * reports.map((report) => report.problems.map((problem) => problem._tag)) // => [[], ["UnknownClass"]]
- * reports[1]?.problems[0] // => { _tag: "UnknownClass", node: "1", classType: "KSamplr", closest: ["KSampler"] }
+ * reports.map((report) => report.problems.map((problem) => problem._tag)) // => [[], ["UnknownNodeClass"]]
+ * reports[1]?.problems[0] // => { _tag: "UnknownNodeClass", node: "1", classType: "KSamplr", closest: ["KSampler"] }
  * ```
  *
  * @since 0.0.5

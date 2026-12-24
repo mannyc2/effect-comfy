@@ -362,7 +362,7 @@ const factsOf = (
         ? []
         : notInList(each.miss.input, each.miss.value)
       : Validation.OfflineProblem.match(each, {
-          UnknownClass: () => [],
+          UnknownNodeClass: () => [],
           MissingInput: ({ input }) => missing(input),
           TooFewCopies: ({ missing: names }) => Array.flatMap(names, (input) => missing(input)),
           WrongKind: ({ input, type, value }) =>
@@ -387,7 +387,7 @@ const factsOf = (
               extra_info: withConfig(input, { received_value: value })
             }),
           // A `Missed` says so, with the value as it was given.
-          NotInList: () => [],
+          UnknownChoice: () => [],
           UnknownOption: ({ input, value }) => notInList(input, value),
           MalformedLink: ({ input }) => {
             const value = valueOf(input)

@@ -40,7 +40,7 @@ const combos = (spec: NodeSpec.NodeSpec): ReadonlyArray<readonly [input: string,
     if (NodeSpec.InputSpec.guards.Combo(slot.spec)) {
       return [[slot.name, slot.spec.options.length] as const]
     }
-    return Array.filterMap(NodeSpec.optionInputs(slot, 1), (field) =>
+    return Array.filterMap(NodeSpec.expandedInputs(slot, 1), (field) =>
       NodeSpec.InputSpec.guards.Combo(field.spec)
         ? Result.succeed([
             String.replace(field.name, `${slot.name}.0.`, `${slot.name}.*.`),

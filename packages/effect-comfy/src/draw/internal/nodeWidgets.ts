@@ -277,7 +277,7 @@ export const isFitted = (
           const isLeft =
             Array.some(linked, ({ name }) => name === slot.name) &&
             !Array.some(linked, ({ name }) => isUnder(name, slot.name))
-          const adds = Array.isReadonlyArrayNonEmpty(NodeSpec.optionInputs(slot, Option.getOrUndefined(value)))
+          const adds = Array.isReadonlyArrayNonEmpty(NodeSpec.expandedInputs(slot, Option.getOrUndefined(value)))
           return isLeft === adds
         })
     )

@@ -1965,7 +1965,7 @@ describe("EditorWorkflow.describeProblem", () => {
         node: "2",
         input: "image",
         source: "1",
-        classType: "LoadImage",
+        sourceClass: "LoadImage",
         slot: 4,
         outputs: 2
       }),

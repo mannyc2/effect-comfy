@@ -267,7 +267,7 @@ const MAX_LISTED_CHOICES = 10
  *   a link.
  * - `MissingSource`: an input is linked to a node the workflow does not have.
  * - `MissingOutput`: an input is linked to an output that its source node's
- *   class does not have; `outputs` is how many it has.
+ *   class (`sourceClass`) does not have; `outputs` is how many it has.
  * - `MissingInput`: a required input that takes no value a template can set
  *   is missing: a link, a DynamicCombo, or a widget only the editor fills,
  *   such as a 3D viewer's state (`NodeSpec` reads both links and those
@@ -317,7 +317,7 @@ export const Problem = Schema.TaggedUnion({
     node: Schema.String,
     input: Schema.String,
     source: Schema.String,
-    classType: Schema.String,
+    sourceClass: Schema.String,
     slot: Schema.Int,
     outputs: Schema.Int
   },
@@ -753,7 +753,7 @@ const decodeRowIndex = Schema.decodeUnknownOption(
   )
 )
 
-// The value `NodeSpec.optionInputs` needs for `slot`: a DynamicGroup's row
+// The value `NodeSpec.expandedInputs` needs for `slot`: a DynamicGroup's row
 // count from the dotted rows `inputs` holds (`loras.0.lora_name`,
 // `loras.1.lora_name`, ..., since the editor never sends the count itself),
 // or the slot's own value for a DynamicCombo.
@@ -789,7 +789,7 @@ const expandedOf = (
   slot: NodeSpec.InputSlot,
   inputs: Readonly<Record<string, unknown>>
 ): ReadonlyArray<NodeSpec.InputSlot> => {
-  const expanded = NodeSpec.optionInputs(slot, dynamicValueOf(slot, inputs))
+  const expanded = NodeSpec.expandedInputs(slot, dynamicValueOf(slot, inputs))
   return NodeSpec.InputSpec.guards.Autogrow(slot.spec)
     ? Array.filter(expanded, (copy) => copy.required || Record.has(inputs, copy.name))
     : expanded

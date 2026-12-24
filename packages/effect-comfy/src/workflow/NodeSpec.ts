@@ -150,7 +150,7 @@ export type RemoteChoices = typeof RemoteChoices.Type
 /**
  * One choice of a DynamicCombo input: its key, and the inputs choosing it
  * adds, as ComfyUI defines them (raw, so a choice can hold another
- * DynamicCombo). `optionInputs` reads them.
+ * DynamicCombo). `expandedInputs` reads them.
  *
  * @since 0.0.0
  * @category models
@@ -204,7 +204,7 @@ export type AutogrowNames = typeof AutogrowNames.Type
  *   asks the server for them.
  * - `DynamicCombo` (`COMFY_DYNAMICCOMBO_V3`): one of its `options`' keys.
  *   The inputs of the option it holds follow it, named under it
- *   (`format.codec`, see `optionInputs`).
+ *   (`format.codec`, see `expandedInputs`).
  * - `DynamicGroup` (`COMFY_DYNAMICGROUP_V3`): rows of the same fields, its
  *   `required` and `optional` inputs (raw, as ComfyUI defines them), named
  *   under it and the row's index (`loras.0.strength`). ComfyUI takes from
@@ -295,7 +295,7 @@ export type ColorStop = typeof ColorStop.Type
  * How the editor shows an input's widget, where its class says so.
  *
  * - `label`: what it calls the input in place of its name. One that another adds
- *   (`optionInputs`) always has a label: `codec` for `format.codec`, or with its
+ *   (`expandedInputs`) always has a label: `codec` for `format.codec`, or with its
  *   row for a field of a DynamicGroup (`LoRA #2 strength`).
  * - `widget`: which widget it draws a number with: `slider`, `gradientslider`,
  *   `number`, `color`, or a name of the class's own.
@@ -902,25 +902,25 @@ const rowCount = (group: Extract<InputSpec, { readonly _tag: "DynamicGroup" }>, 
  * const auto = { key: "auto", inputs: { required: { codec: [["h264", "vp9"]] }, optional: { crf: ["INT"] } } }
  * const format = NodeSpec.inputSlot("format", ["COMFY_DYNAMICCOMBO_V3", { options: [auto, { key: "copy" }] }], true)
  *
- * Array.map(NodeSpec.optionInputs(format, "auto"), (slot) => slot.name) // => ["format.codec", "format.crf"]
- * NodeSpec.optionInputs(format, "gif") // => []
+ * Array.map(NodeSpec.expandedInputs(format, "auto"), (slot) => slot.name) // => ["format.codec", "format.crf"]
+ * NodeSpec.expandedInputs(format, "gif") // => []
  *
  * const template = { required: { strength: ["FLOAT"] } }
  * const loras = NodeSpec.inputSlot("loras", ["COMFY_DYNAMICGROUP_V3", { template, min: 1 }], true)
  *
- * Array.map(NodeSpec.optionInputs(loras, 2), (slot) => slot.name) // => ["loras.0.strength", "loras.1.strength"]
- * Array.map(NodeSpec.optionInputs(loras, 0), (slot) => slot.name) // => ["loras.0.strength"]
+ * Array.map(NodeSpec.expandedInputs(loras, 2), (slot) => slot.name) // => ["loras.0.strength", "loras.1.strength"]
+ * Array.map(NodeSpec.expandedInputs(loras, 0), (slot) => slot.name) // => ["loras.0.strength"]
  *
  * const image = { template: { input: { required: { image: ["IMAGE"] } }, prefix: "image", min: 1, max: 2 } }
  * const images = NodeSpec.inputSlot("images", ["COMFY_AUTOGROW_V3", image], true)
  *
- * Array.map(NodeSpec.optionInputs(images, undefined), (slot) => [slot.name, slot.required]) // => [["images.image0", true], ["images.image1", false]]
+ * Array.map(NodeSpec.expandedInputs(images, undefined), (slot) => [slot.name, slot.required]) // => [["images.image0", true], ["images.image1", false]]
  * ```
  *
  * @since 0.0.0
  * @category decoding
  */
-export const optionInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> =>
+export const expandedInputs = (slot: InputSlot, value: unknown): ReadonlyArray<InputSlot> =>
   InputSpec.match(slot.spec, {
     DynamicCombo: ({ options }) =>
       Option.match(
