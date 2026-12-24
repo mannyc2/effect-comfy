@@ -68,7 +68,8 @@ export const PromptRejected = Schema.Struct({
 
 const isJsonObject = Schema.is(AnyWorkflow)
 
-const scrubTraceback = (value: unknown): unknown => {
+/** `withoutTracebacks` for a value that may be no record, such as what a custom node sends. */
+export const scrubTraceback = (value: unknown): unknown => {
   if (Array.isArray(value)) {
     return Array.map(value, (item) => scrubTraceback(item))
   }

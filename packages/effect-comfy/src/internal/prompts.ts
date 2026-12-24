@@ -175,8 +175,8 @@ export const CallerGone = Context.Reference<(cause: Cause.Cause<unknown>) => boo
 
 /**
  * Whether validation reports (a rejection's `nodeErrors` and `extraInfo`, a
- * `Queued`'s `nodeErrors`) and jobs keep ComfyUI's Python `traceback`
- * entries. `ComfyHost` turns it off: tracebacks carry server file paths that
+ * `Queued`'s `nodeErrors`), jobs and custom nodes' messages keep their Python
+ * `traceback` entries. `ComfyHost` turns it off: tracebacks carry server file paths that
  * the host's callers must not learn, while error types, messages, details and
  * input names stay.
  */

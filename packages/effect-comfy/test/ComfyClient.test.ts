@@ -2346,6 +2346,37 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
     }).pipe(Effect.scoped)
   )
 
+  it.effect("keeps a traceback a custom node sends in process but drops it through the host", () =>
+    Effect.gen(function* () {
+      const fake = yield* FakeComfy.Fake
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const traceback = ['  File "/home/alice/ComfyUI/custom_nodes/x.py", line 3, in run\n']
+      const sent = { node: "3", error: "boom", traceback, causes: [{ kind: "lookup", traceback }] }
+      // What a client's `Events` gives of the message.
+      const received = <E, R>(clientLayer: Layer.Layer<ComfyClient.ComfyClient, E, R>) =>
+        Effect.gen(function* () {
+          const comfy = Context.get(yield* Layer.build(clientLayer), ComfyClient.ComfyClient)
+          const others = Stream.filter(comfy("Events", {}), (event) => ComfyEvents.ServerEvent.guards.Other(event))
+          return yield* Effect.raceFirst(
+            Stream.runHead(others),
+            Effect.andThen(
+              Effect.repeat(fake.send("x.failed", sent), Schedule.spaced("20 millis")).pipe(TestClock.withLive),
+              Effect.never
+            )
+          )
+        })
+      const { Other } = ComfyEvents.ServerEvent.cases
+      assert.deepStrictEqual(
+        yield* received(ComfyClient.layer({ baseUrl })),
+        Option.some(Other.make({ type: "x.failed", data: sent }))
+      )
+      assert.deepStrictEqual(
+        yield* received(ComfyClient.layerRemote({ url: yield* FakeComfy.hostUrl, token: FakeComfy.token })),
+        Option.some(Other.make({ type: "x.failed", data: { node: "3", error: "boom", causes: [{ kind: "lookup" }] } }))
+      )
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("keeps validation tracebacks in process but drops them through the host", () =>
     Effect.gen(function* () {
       const { baseUrl } = yield* ComfyConnection.ComfyConnection

@@ -228,8 +228,9 @@ How the handlers do it:
   error answers, and the body says why it refused. A host drops the body, since an error page (a
   proxy's, say) can name ComfyUI's address, and drops Python `traceback` entries from validation
   reports (each node's issues in `nodeErrors`, on both rejected prompts and queued prompts with
-  outputs left out, and a rejection's own `extraInfo`) so server paths stay off the wire while
-  error types, messages, details and input names remain.
+  outputs left out, and a rejection's own `extraInfo`), jobs, and the data of custom nodes' messages
+  (`Other`), so server paths stay off the wire while error types, messages, details and input names
+  remain.
 - A validation report is read part by part (`internal/wire.ts`), not with one schema: a custom
   node may write any `extra_info`, or an issue missing a field, and refusing the whole answer as
   an `InvalidAnswer` would hide which node failed. A field that cannot be read is `""` or left
