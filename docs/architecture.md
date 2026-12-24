@@ -281,7 +281,8 @@ How the handlers do it:
   ComfyUI accepts, and a lost answer to that post is looked up ignoring the earlier run's history
   entry, told apart by its queue number. One that failed is reported as it failed; running it
   again takes a new id. The workflow is made, and a template's files uploaded, only when it is
-  queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again.
+  queued, so a retry of a `RunTemplate` that finds its prompt uploads nothing again. The workflow it
+  sends for the files ComfyUI saves is made there too, since it names the uploaded files.
 - Events are read in batches, through a `Queue` (`Stream.toQueue`): a take that times out
   consumes nothing, where one from the `PubSub` subscription would lose what it had taken.
   `executing` with no node (the end of a prompt), a reconnect, and, for prompts another client
@@ -769,7 +770,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   one: `findNodes`, `findSingle`, `followLink`, `prune`, `patch`, and `diff`, which pairs two
   workflows' nodes by what they are rather than by id, as "Reading and editing an API workflow" in
   [workflows.md](workflows.md) describes), `EditorWorkflow` (the editor's format and its
-  conversion to the API format and back, `toApi` and `fromApi`), `NodeSpec` (`/object_info` as
+  conversion to the API format and back, `toApi` and `fromApi`, and `withValues`, which writes a
+  prompt's values into the workflow it came from), `NodeSpec` (`/object_info` as
   specs), `PngMetadata` and `Template`.
 - `src/graph/Graph.ts`, `src/graph/NodeCodegen.ts`: writing a workflow by calling node classes
   (`Graph.compile`) and changing one with the typed builder (`Graph.build`), with `Graph.validate`, the

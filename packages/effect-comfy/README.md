@@ -231,6 +231,10 @@ const portrait = ComfySchema.TemplateSource.cases.Saved.make({
 comfy("RunTemplate", { source: portrait, params: { "Positive.text": "a fox in the snow" } })
 ```
 
+Drop an image it saved into ComfyUI and the workflow opens as you laid it out, with the values that
+image was made with. As with an image made in ComfyUI, whoever has the file can read the workflow, its
+notes included; `extraData: { extra_pnginfo: {} }` leaves it out, and the prompt stays.
+
 `ListWorkflows` and `ListTemplates` list what there is, and `DescribeTemplate` lists a workflow's
 inputs and output nodes; `Template.outputNodes` finds one of those by its title in that answer, for
 `ComfySchema.imagesOf` to read the images of. `GetWorkflow`, `SaveWorkflow`, `MoveWorkflow` and `DeleteWorkflow` manage saved workflows,
@@ -238,6 +242,7 @@ never replacing one unless asked to. `EditorWorkflow.toApi` (from `effect-comfy/
 converts the editor's format to the API format in your own code, given the classes' `NodeSpec`s,
 and `EditorWorkflow.fromApi` converts back, laying the nodes out, so that a workflow written with
 `Graph` or taken from a prompt can be opened in the editor or saved with `SaveWorkflow`.
+`EditorWorkflow.withValues` writes the values of a prompt into the saved workflow it came from.
 
 To write a new workflow in TypeScript, call the node classes that `comfy codegen` generates from
 your server: all of them, or just those you name or your workflows use (`--classes`,
