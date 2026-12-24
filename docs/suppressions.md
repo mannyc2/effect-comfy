@@ -15,6 +15,13 @@ The list should only shrink.
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAll`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAllOrFail`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: one workflow goes to `checkOrFail`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the case has no `reqest`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the arm has no `stile`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the output has no `positve`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: a text is not a score: `Scorer.label` makes a label of it
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: no scorer gives `word`
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the step must be told which style
+- `packages/effect-comfy/test/eval/Eval.types.test.ts`, `@ts-expect-error`: the report has no arm `v7`
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: a MODEL output does not go where CLIP goes
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: `text` has no default, so it must be given
 - `packages/effect-comfy/test/graph/Graph.test.ts`, `@ts-expect-error`: not one of the upscale methods

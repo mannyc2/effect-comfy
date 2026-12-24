@@ -7,3 +7,6 @@ coverage/
 
 # Alchemy local state
 .alchemy/
+
+# What examples/src/13-compare-prompts.ts keeps
+evals.db*
