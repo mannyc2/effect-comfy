@@ -1,6 +1,6 @@
 /**
  * Reads the top-level declarations, exports and imports of one of this repo's
- * own `.ts` files, for `no-point-free` in `plugin.ts`, which asks whether a
+ * own `.ts` files, for the `no-point-free` rule, which asks whether a
  * name a file imports from another is a function, or a value built by
  * `Schema.TaggedUnion` and the like.
  *
