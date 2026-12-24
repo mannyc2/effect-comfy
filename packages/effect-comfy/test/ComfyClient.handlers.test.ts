@@ -2,12 +2,10 @@ import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import { Context, Effect, Layer, Queue, Stream } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyRpcs, ComfySchema } from "../src/index.ts"
+import { ComfyClient, ComfyConnection, ComfyError, ComfySchema } from "../src/index.ts"
 import { ComfyBackends, ComfyPool, PoolRouting, PromptDirectory } from "../src/pool/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
 import { FakeComfyNode, nodeHttpServer } from "./FakeComfyNode.ts"
-
-const { ComfyRpcs: Group } = ComfyRpcs
 
 /** The names and headers of the calls that reached a client, for the handlers below to note. */
 class Seen extends Context.Service<Seen, Queue.Queue<string>>()("effect-comfy/test/Seen") {}
@@ -16,30 +14,15 @@ const SeenLive = Layer.effect(Seen, Queue.unbounded<string>())
 
 // Notes each run and each read of the queue under `name`, then passes it on.
 const noting = (name: string) =>
-  ComfyClient.layerFromHandlers.pipe(
-    Layer.provide([
-      Group.toLayerHandler(
-        "Run",
-        Effect.gen(function* () {
-          const comfy = yield* ComfyClient.ComfyClient
-          const seen = yield* Seen
-          return (payload) => Stream.onStart(comfy("Run", payload), Queue.offer(seen, `${name} Run`))
-        })
-      ),
-      Group.toLayerHandler(
-        "GetQueue",
-        Effect.gen(function* () {
-          const comfy = yield* ComfyClient.ComfyClient
-          const seen = yield* Seen
-          return (_, { headers }) =>
-            Effect.andThen(
-              Queue.offer(seen, `${name} GetQueue ${headers["x-tenant"] ?? "no tenant"}`),
-              comfy("GetQueue", undefined, { headers })
-            )
-        })
-      )
-    ]),
-    Layer.provide(ComfyClient.layerHandlers)
+  ComfyClient.layerReplacing((comfy) =>
+    Effect.map(Effect.service(Seen), (seen): ComfyClient.Replacements => ({
+      Run: (payload) => Stream.onStart(comfy("Run", payload), Queue.offer(seen, `${name} Run`)),
+      GetQueue: (_, { headers }) =>
+        Effect.andThen(
+          Queue.offer(seen, `${name} GetQueue ${headers["x-tenant"] ?? "no tenant"}`),
+          comfy("GetQueue", undefined, { headers })
+        )
+    }))
   )
 
 const over = <E, R>(client: Layer.Layer<ComfyClient.ComfyClient, E, R>) =>
@@ -47,7 +30,7 @@ const over = <E, R>(client: Layer.Layer<ComfyClient.ComfyClient, E, R>) =>
 
 const Env = over(ComfyClient.layerFromConnection).pipe(Layer.provideMerge(FakeComfyNode))
 
-layer(Env, { buildPerTest: true })("ComfyClient.layerFromHandlers", (it) => {
+layer(Env, { buildPerTest: true })("ComfyClient.layerReplacing", (it) => {
   it.effect("answers with the handlers in front, each calling the client behind it, and passes headers on", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
@@ -99,6 +82,24 @@ layer(Env, { buildPerTest: true })("ComfyClient.layerFromHandlers", (it) => {
     })
   )
 
+  it.effect("replaces nothing with a handler given as undefined", () =>
+    Effect.gen(function* () {
+      // Callers without `exactOptionalPropertyTypes` can write this, so the types here do not allow it.
+      const unset: object = { GetQueue: undefined }
+      const services = yield* Layer.build(ComfyClient.layerReplacing(() => unset))
+      const { pending, running } = yield* Context.get(services, ComfyClient.ComfyClient)("GetQueue", undefined)
+      assert.deepStrictEqual([running, pending], [[], []])
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("fails to build with the error of the effect that makes the handlers", () =>
+    Effect.gen(function* () {
+      const error = new ComfyError.WorkflowNotFound({ path: ComfySchema.WorkflowPath.make("none.json") })
+      const failed = yield* Effect.flip(Layer.build(ComfyClient.layerReplacing(() => Effect.fail(error))))
+      assert.strictEqual(failed, error)
+    }).pipe(Effect.scoped)
+  )
+
   it.effect("goes in front of a host's client", () =>
     Effect.gen(function* () {
       const services = yield* Layer.build(
@@ -121,24 +122,14 @@ const comfyUi = Effect.map(Layer.build(FakeComfy.layer.pipe(Layer.provide(nodeHt
 class First extends Context.Service<First, ComfyClient.ComfyClient["Service"]>()("effect-comfy/test/First") {}
 class Second extends Context.Service<Second, ComfyClient.ComfyClient["Service"]>()("effect-comfy/test/Second") {}
 
-// One layer in front of both clients, as `RetryRun` in `layerFromHandlers`' example is.
-const PassOnRun = Layer.fresh(
-  Group.toLayerHandler(
-    "Run",
-    Effect.map(ComfyClient.ComfyClient, (comfy) => (payload) => comfy("Run", payload))
-  )
-)
+// One layer in front of both clients, as `Retrying` in `layerReplacing`'s example is.
+const PassOnRun = ComfyClient.layerReplacing((comfy) => ({ Run: (payload) => comfy("Run", payload) }))
 
-const clientOf = (connection: ComfyConnection.Options) =>
-  ComfyClient.layerFromHandlers.pipe(
-    Layer.provide(PassOnRun),
-    Layer.provide(ComfyClient.layerHandlers),
-    Layer.provide(ComfyClient.layer(connection))
-  )
+const clientOf = (connection: ComfyConnection.Options) => PassOnRun.pipe(Layer.provide(ComfyClient.layer(connection)))
 
 // Without a server in the environment, so that each client gets its own.
-layer(Layer.empty)("ComfyClient.layerFromHandlers over several servers", (it) => {
-  it.effect("sends each client's runs to its own server when one fresh handler is in front of two", () =>
+layer(Layer.empty)("ComfyClient.layerReplacing over several servers", (it) => {
+  it.effect("sends each client's runs to its own server when one layer is in front of two", () =>
     Effect.gen(function* () {
       const [first, second] = [yield* comfyUi, yield* comfyUi]
       const services = yield* Layer.build(
@@ -176,3 +167,12 @@ layer(Layer.empty)("ComfyClient.layerFromHandlers over several servers", (it) =>
     }).pipe(Effect.scoped)
   )
 })
+
+// @ts-expect-error a replaced procedure keeps its answer
+ComfyClient.layerReplacing(() => ({ GetQueue: () => Effect.succeed("busy") }))
+
+// @ts-expect-error a replaced procedure keeps its errors
+ComfyClient.layerReplacing(() => ({ GetQueue: () => Effect.fail("busy") }))
+
+// @ts-expect-error only a procedure of `ComfyRpcs` can be replaced
+ComfyClient.layerReplacing(() => ({ GetQueues: () => Effect.never }))

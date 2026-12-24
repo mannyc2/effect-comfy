@@ -229,20 +229,27 @@ export type Handlers<Rpcs extends Rpc.Any> = {
 
 /**
  * Handlers for `group` that answer every call with `client`'s answer to it,
- * passing on the headers the call came with.
+ * passing on the headers the call came with, but for those `replaced` has. One
+ * given as `undefined` replaces nothing.
  */
-export const forwarding = <Rpcs extends Rpc.Any>(
+export const replacing = <Rpcs extends Rpc.Any>(
   group: RpcGroup.RpcGroup<Rpcs>,
-  client: RpcClient.RpcClient.Flat<Rpcs>
+  client: RpcClient.RpcClient.Flat<Rpcs>,
+  replaced: Partial<Handlers<Rpcs>>
 ): Handlers<Rpcs> => {
   const call = erase(client)
   const handlers = Record.fromEntries(
     Array.map(Array.fromIterable(group.requests.keys()), (tag) => [
       tag,
-      (payload: unknown, { headers }: { readonly headers: Headers.Headers }) => call(tag, payload, { headers })
+      Option.getOrElse(
+        Option.filter(Record.get<string, unknown>(replaced, tag), (handler) => Predicate.isNotUndefined(handler)),
+        () =>
+          (payload: unknown, { headers }: { readonly headers: Headers.Headers }) =>
+            call(tag, payload, { headers })
+      )
     ])
   )
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each handler calls the procedure it is named after, on a client of the same group
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each handler is the caller's own for its procedure, or calls that procedure on a client of the same group
   return handlers as unknown as Handlers<Rpcs>
 }
 

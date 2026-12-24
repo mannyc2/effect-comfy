@@ -460,13 +460,11 @@ The contract decides the operations; the client keeps its plain service API.
     directly. This is what most library users want.
   - `ComfyClient.layerFromConnection`: the same, over a `ComfyConnection` provided from outside,
     so the client and a `ComfyHost` can share one WebSocket and client id.
-  - `ComfyClient.layerFromHandlers`: the same wiring over handlers the caller provides. With
-    `ComfyClient.layerHandlers`, which pass each call on to another `ComfyClient`, and
-    `ComfyRpcs.toLayerHandler`, it replaces how one procedure is answered in front of any client.
-    Both layers are fresh, so such clients stack. A replaced handler has to be made fresh by whoever
-    writes it (`Layer.fresh`): it holds the client underneath, and memoized it would answer for a
-    second client with the first one's server. A `ComfyHost` builds its own handlers and does not
-    take replaced ones.
+  - `ComfyClient.layerReplacing`: the same wiring in front of any other `ComfyClient`. It answers the
+    procedures the caller replaces and passes every other call on. The layer is fresh, its handlers
+    included, so such clients stack, and one such layer can go in front of two servers' clients: the
+    handlers hold the client underneath, and memoized they would answer for the second client with
+    the first one's server. A `ComfyHost` builds its own handlers and does not take replaced ones.
   - `ComfyClient.layerRemote`: `RpcClient.make` over a WebSocket to a `ComfyHost`, mapping what
     only a host fails with into `ComfyRequestError`: a refused token is an `ErrorStatus` 401 and
     a host that cannot be reached `ComfyUnreachable`. A protocol defect stays a defect. The host
@@ -708,7 +706,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   turn of a loop, and one over the whole loop for the node that starts it. A failure or interruption
   ends the open spans with it. It wraps any stream of `RunEvent` (`ComfyClient`, a pool, a remote host).
 - `src/ComfyClient.ts`, `src/ComfyHost.ts`: the client's layers (`layer`, `layerFromConnection`,
-  `layerFromHandlers`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
+  `layerReplacing`, `layerRemote`, and `layerRemoteHttp`) and the host. Both `ComfyHost.layer` and remote clients
   accept an optional `serialization` layer (default `RpcSerialization.layerJson` for WebSocket,
   `RpcSerialization.layerNdjson` for HTTP, or `RpcSerialization.layerSchemaBinary()` for binary
   transfers) and custom `headers`. `ComfyHost.layer` supports `protocol: "websocket" | "http"`,
