@@ -3,10 +3,16 @@
  * and on which ComfyUI, how long each node took, what came from the cache, and
  * how it ended (`RunRecord`). `comfy run` keeps one of each run. A program
  * records nothing unless it passes a run through `RunRecorder.record`, and
- * reads what is kept with `RunRecords`.
+ * reads what is kept with `RunRecords`. `RunDiff` compares two records, and
+ * `RunTimeline` makes one into a timeline.
  *
  * @since 0.0.6
  */
+
+/**
+ * @since 0.0.6
+ */
+export * as RunDiff from "./RunDiff.ts"
 
 /**
  * @since 0.0.6
@@ -22,3 +28,8 @@ export * as RunRecorder from "./RunRecorder.ts"
  * @since 0.0.6
  */
 export * as RunRecords from "./RunRecords.ts"
+
+/**
+ * @since 0.0.6
+ */
+export * as RunTimeline from "./RunTimeline.ts"

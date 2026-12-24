@@ -163,7 +163,8 @@ folder where `comfy run` keeps its own: settings and model names, timings, what 
 ended. Prompts and any other text that may not be a setting are hidden
 ([what is shown](https://github.com/mannyc2/effect-comfy/blob/main/docs/run-records.md)). Nothing is
 recorded without it, and a record that cannot be written changes nothing about the run. `RunRecords` reads
-the records:
+the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes one into a timeline that
+[Perfetto](https://ui.perfetto.dev) opens, as `comfy trace` does:
 
 ```ts
 import { RunRecord, RunRecorder, RunRecords } from "effect-comfy/records"
@@ -592,7 +593,7 @@ What is not in the picture:
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
 | `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Look`, `Theme`, `Frame` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                                   |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes), `ModelCodegen` (what `comfy models` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                      |
-| `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format                                                                        |
+| `effect-comfy/records`  | A file for each run that says how it went: `RunRecorder` writes them, `RunRecords` keeps and finds them, `RunRecord` is the format, `RunDiff` compares two, and `RunTimeline` exports one                 |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
 | `effect-comfy/testing`  | `FakeComfy`, a fake ComfyUI to test against, on your server or in memory, `Samples`, the data it serves, `DryRun`, your code run without a GPU, and `Cassette`, a ComfyUI's answers recorded and replayed |

@@ -19,8 +19,8 @@
  *
  * @since 0.0.6
  */
-import { DateTime, Effect, Predicate, Schema, String } from "effect"
-import { markPrefix } from "./internal/hiding.ts"
+import { Array, DateTime, Effect, Option, Order, Predicate, Record, Schema, String } from "effect"
+import { isLoraRow, isModelFile, markPrefix } from "./internal/hiding.ts"
 
 const ms = Schema.Finite
 
@@ -312,6 +312,106 @@ export const statusOf = (record: RunRecord, now: DateTime.DateTime): Status =>
         Refused: (): Status => "refused",
         Broken: (): Status => "broken"
       })
+
+/**
+ * Where the time of a run went, in milliseconds.
+ *
+ * - `total`: from its start to its end, or as far as it is known to have got.
+ * - `preparing`: until ComfyUI had queued it: the client read the workflow,
+ *   checked it, and sent its files.
+ * - `waiting`: in ComfyUI's queue, once it was in it.
+ * - `running`: from then on, once it ran.
+ * - `outsideNodes`: the part of `running` in which no node ran. Absent when
+ *   the record left out some turns of a long loop.
+ *
+ * @since 0.0.6
+ * @category models
+ */
+export const Times = Schema.Struct({
+  total: ms,
+  preparing: ms,
+  waiting: Schema.optional(ms),
+  running: Schema.optional(ms),
+  outsideNodes: Schema.optional(ms)
+})
+
+/**
+ * @since 0.0.6
+ * @category models
+ */
+export type Times = typeof Times.Type
+
+/**
+ * How long after its start a run is known to have lasted: until its end, until
+ * `now` while it runs, and until its record was last written when it is lost.
+ *
+ * @since 0.0.6
+ * @category getters
+ */
+export const lastedMs = (record: RunRecord, now: DateTime.DateTime): number => {
+  const seen = statusOf(record, now) === "running" ? now : record.writtenAt
+  // The clock on the wall may have been set back since.
+  return (
+    record.ended ??
+    Math.max(record.lastEvent ?? 0, DateTime.toEpochMillis(seen) - DateTime.toEpochMillis(record.startedAt))
+  )
+}
+
+// How much of the time any of these turns covers: nodes can run at once.
+const covered = (turns: ReadonlyArray<Pick<Turn, "end" | "start">>): number =>
+  Array.reduce(
+    Array.sortWith(turns, ({ start }) => start, Order.Number),
+    { ms: 0, until: 0 },
+    ({ ms: before, until }, { end, start }) => ({
+      ms: before + Math.max(0, end - Math.max(start, until)),
+      until: Math.max(until, end)
+    })
+  ).ms
+
+/**
+ * Where the time of a run went, as far as it is known at `now`.
+ *
+ * @since 0.0.6
+ * @category getters
+ */
+export const timesOf = (record: RunRecord, now: DateTime.DateTime): Times => {
+  const total = lastedMs(record, now)
+  const { queued, running, turns, turnsLeftOut } = record
+  const active = Array.getSomes(
+    Array.map(Record.values(record.nodes), ({ since }) =>
+      Option.map(Option.fromUndefinedOr(since), (start) => ({ start, end: total }))
+    )
+  )
+  return {
+    total,
+    preparing: queued ?? running ?? total,
+    waiting: queued === undefined ? undefined : (running ?? total) - queued,
+    running: running === undefined ? undefined : total - running,
+    outsideNodes:
+      running === undefined || turnsLeftOut !== undefined
+        ? undefined
+        : Math.max(0, total - running - covered([...turns, ...active]))
+  }
+}
+
+/**
+ * The model files a run used, in the order its workflow names them.
+ *
+ * @since 0.0.6
+ * @category getters
+ */
+export const modelsOf = ({ workflow = {} }: RunRecord): ReadonlyArray<string> =>
+  Array.dedupe(
+    Array.flatMap(Record.values(workflow), ({ inputs }) =>
+      Array.getSomes(
+        Array.map(Record.values(inputs), (value) => {
+          // A row of a LoRA list holds its file one level down.
+          const file = isLoraRow(value) ? (value.on ? value.lora : null) : value
+          return Predicate.isString(file) && isModelFile(file) ? Option.some(file) : Option.none()
+        })
+      )
+    )
+  )
 
 /**
  * The steps a node did in a second, from its first step on, or `undefined`

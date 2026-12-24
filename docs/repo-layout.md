@@ -112,7 +112,7 @@ packages/
       draw/index.ts       "effect-comfy/draw": WorkflowView, WorkflowImage, Look, Theme, Frame and Fonts
       pool/index.ts       "effect-comfy/pool": in-process ComfyBackends, ComfyPool, ComfyRouter, PromptDirectory, PoolRouting, PoolAffinity, PoolLifecycle
       host/index.ts       "effect-comfy/host": multi-backend MultiHost, ClusterRpcs, ClusterClient, HostObservability
-      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder and RunRecords
+      records/index.ts    "effect-comfy/records": RunRecord, RunRecorder, RunRecords, RunDiff and RunTimeline
       cli/index.ts        "effect-comfy/cli": RpcCli
       mcp/index.ts        "effect-comfy/mcp": RpcMcp and TemplateTools
       eval/index.ts       "effect-comfy/eval": Eval, Step, Scorer, Compare, ComfyEval (not published yet)
@@ -220,7 +220,7 @@ anything. The library now has ten entry points, chosen by what each one needs:
 | `effect-comfy/draw`     | `Fonts`, `Frame`, `Look`, `Theme`, `WorkflowImage`, `WorkflowView`                                                                                                                                                                                                         | `workflow`; effect-diagram and resvg, optional peers                    |
 | `effect-comfy/pool`     | `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PoolAffinity`, `PoolError`, `PoolHooks`, `PoolLifecycle`, `PoolRouting`, `PoolSchema`, `PromptDirectory`                                                                                                                     | the client, `workflow`                                                  |
 | `effect-comfy/host`     | `ClusterClient`, `ClusterRpcs`, `HostGuards`, `HostObservability`, `HostSchema`, `MultiHost`                                                                                                                                                                               | the client, `pool`, `workflow`                                          |
-| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`                                                                                                                                                                                                                                   | the client, `workflow`; a `FileSystem`                                  |
+| `effect-comfy/records`  | `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`                                                                                                                                                                                                         | the client, `workflow`; a `FileSystem`                                  |
 | `effect-comfy/cli`      | `RpcCli`                                                                                                                                                                                                                                                                   | `effect/cli`, any `RpcGroup`                                            |
 | `effect-comfy/mcp`      | `RpcMcp`, `TemplateTools`                                                                                                                                                                                                                                                  | `effect/ai`; the client for `TemplateTools`                             |
 | `effect-comfy/eval`     | `Artifact`, `ComfyEval`, `Compare`, `Eval`, `EvalError`, `Report`, `Scorer`, `Step` (not published yet)                                                                                                                                                                    | `effect/ai`; the client and `workflow` for `ComfyEval`                  |
@@ -411,10 +411,11 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   `test/ImageInfo.test.ts`, then drop the export line in `src/index.ts`, the test "the image ComfyUI
   saved has the size its EmptyImage made" and its import in `test/recorded/Recorded.test.ts`, the
   paragraph in the package README and the `ImageInfo` line in `docs/effect-audit.md`'s `Bytes` row.
-- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`).** Delete
+- **Run records (`effect-comfy/records`: `RunRecord`, `RunRecorder`, `RunRecords`, `RunDiff`, `RunTimeline`).** Delete
   `packages/effect-comfy/src/records/`, `packages/effect-comfy/test/records/`,
   `packages/effect-comfy/test/fixtures/records/`, `packages/effect-comfy/test/recorded/RecordSettings.test.ts`,
-  `apps/cli/test/records.test.ts` and `docs/run-records.md`. Then drop the `./records` entry from the
+  `apps/cli/test/records.test.ts`, `apps/cli/test/trace.test.ts`, `apps/cli/test/recording.ts`,
+  `apps/cli/src/commands/trace.ts`, `apps/cli/src/internal/traceText.ts` and `docs/run-records.md`. Then drop the `./records` entry from the
   package's `exports`; the `src/records/**` override and the `**/records/**` groups in `.oxlintrc.json`; the
   `records` option in `apps/cli/src/Cli.ts` and `main.ts`; in `apps/cli/src/commands/run.ts` the `--record`
   flag, `sourceOf`, `destination`, `asPrinted` and `recorded`, with `comfyRecord` in `internal/config.ts`; and

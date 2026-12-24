@@ -75,7 +75,19 @@ leaves one too, up to where it got. Prompts are hidden, and so is every other te
 setting. The newest 500 are kept.
 
 `comfy run --no-record` leaves none, and `COMFY_RECORD=false` turns them off for good. `COMFY_RECORD_DIR`
-names another folder. [docs/run-records.md](./docs/run-records.md) says what is shown and what is hidden.
+names another folder. `comfy trace` reads them, without asking ComfyUI anything:
+
+```sh
+bun run comfy trace list                         # the runs, the newest first
+bun run comfy trace show                         # the last run: what ran where, each node's time, why it failed
+bun run comfy trace show 5f0c1a                  # another one, by its id in the list
+bun run comfy trace diff                         # the last two: what changed, where the time went, what ran again
+bun run comfy trace now                          # what each run in progress is doing
+bun run comfy trace export --out run.json        # a timeline to open at https://ui.perfetto.dev
+```
+
+All but `export`, which writes JSON anyway, take `--json`. [docs/run-records.md](./docs/run-records.md) says
+what a record shows and what it hides.
 
 ### Drawing a workflow
 

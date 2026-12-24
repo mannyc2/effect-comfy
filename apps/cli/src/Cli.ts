@@ -39,6 +39,8 @@
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
  *   TypeScript that calls the node classes in the module `codegen`
  *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
+ * - `comfy trace`: reads those records: `list`, `show`, `diff`, `now` and
+ *   `export`, a timeline for Perfetto.
  * - `comfy draw <workflow>`: draws a workflow the way the editor shows it, as
  *   a PNG or an SVG written to `--out` or a PNG on the clipboard (`--copy`).
  *   The workflow is a file as for `run`, one on stdin (`-`), one saved in
@@ -123,6 +125,7 @@ import { models } from "./commands/models.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
+import { trace, type TraceUnavailable } from "./commands/trace.ts"
 import type { NotCopied } from "./internal/clipboard.ts"
 import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
 import type { NotDrawn } from "./internal/drawImage.ts"
@@ -435,6 +438,7 @@ export type Failure<E> =
   | ComfyError.WorkflowNotFound
   | PngMetadata.InvalidPng
   | Unusable
+  | TraceUnavailable
   | NotDrawn
   | NotCopied
 
@@ -456,8 +460,9 @@ export interface Options<E, EC, RC, EN, RN> {
   /** What single-backend `serve` serves (`layerConnection`), built only by `serve`. */
   readonly connection: Layer.Layer<ComfyConnection.ComfyConnection, EN, RN>
   /**
-   * Where `run` keeps its records, which for the binary is
-   * `RunRecords.layer`. Left out, it keeps none.
+   * Where `run` keeps its records and `trace` reads them, which for the
+   * binary is `RunRecords.layer`. Left out, `run` keeps none, and there is no
+   * `trace`.
    */
   readonly records?: Layer.Layer<RunRecords.RunRecords, never, FileSystem.FileSystem | Path.Path> | undefined
 }
@@ -509,6 +514,7 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       ),
       Serve.serve({ server: options.server, connection: options.connection }),
       Backends.backends,
+      ...(options.records === undefined ? [] : [Command.provide(trace, options.records)]),
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(models(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),

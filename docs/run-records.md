@@ -56,6 +56,23 @@ file `key` next to the records. **A record can be given to someone else, but nev
 who has both can test guesses, though not read a text back. Without the file a new key is made. Marks of
 different keys say nothing about each other, which a record's `key` field tells.
 
+## Reading them
+
+`comfy trace list`, `show`, `diff`, `now` and `export` read the records of this computer, and ask ComfyUI
+nothing. A run is named by any part of its id that no other has, by the start of its prompt id, or as `last`,
+`last-1` and so on.
+
+- ComfyUI doesn't say why it ran a node again, so `diff` guesses and says so: an input of the node changed, a
+  node it reads from did, the runs went to different ComfyUIs, or ComfyUI was restarted (0.48 and later
+  tell). Otherwise it says that the reason isn't known, and lists what it can be.
+- `now` knows of the runs that `comfy run` follows on this computer, not of what else ComfyUI has to do. A
+  record is up to a second old, and up to five while nothing happens.
+- The times are those at which events arrived. A node's time has the loading of its model in it, which for a
+  sampler is most of the time before its first step.
+
+In a program, `RunRecords` finds the records, `RunDiff.compare` compares two, and `RunTimeline.trace` makes the
+timeline.
+
 ## When a record is written
 
 At the start, when ComfyUI has queued the prompt, about once a second while something happens, every 5

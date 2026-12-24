@@ -90,6 +90,9 @@ export const errorMessage = (mark: Mark, message: string): Effect.Effect<string>
 // someone keeps their files.
 const modelFile = /^(?![~\\/])[^\p{Cc}:*?"<>|]{1,250}\.(?:safetensors|sft|ckpt|pt2?|pth|bin|pkl|gguf|onnx)$/iu
 
+/** Whether a text is a model file's name, wherever it is. */
+export const isModelFile = (text: string): boolean => modelFile.test(text)
+
 // How ComfyUI's loaders and well-known custom ones name the inputs that take a
 // model file: `ckpt_name`, `clip_name2`, `loras.0.lora_name`, `lora_01`. A text
 // input is not one, such as the prompts `clip_l` and `clip_g`, even when what
@@ -98,7 +101,7 @@ const loaderInput =
   /(?:ckpt|checkpoint|lora|vae|unet|clip|model|encoder|control_?net|gligen|hypernetwork|upscaler|gguf|bg_removal)(?:_(?:name|file|path))?_?\d*$/i
 
 const isShownText = (input: string, value: string): boolean =>
-  String.isEmpty(value) || isSetting(input, value) || (loaderInput.test(input) && modelFile.test(value))
+  String.isEmpty(value) || isSetting(input, value) || (loaderInput.test(input) && isModelFile(value))
 
 const isPlain = Schema.is(Schema.Union([Schema.Finite, Schema.Boolean, Schema.Null]))
 
@@ -111,7 +114,8 @@ const LoraRow = Schema.Struct({
   strengthTwo: Schema.optionalKey(Schema.NullOr(Schema.Finite))
 })
 const hasRowShape = Schema.is(LoraRow)
-const isLoraRow = (value: unknown): value is typeof LoraRow.Type =>
+/** Whether a value is a row of a LoRA list, which shows its file. */
+export const isLoraRow = (value: unknown): value is typeof LoraRow.Type =>
   hasRowShape(value) && Array.every(Struct.keys(value), (key) => Record.has(LoraRow.fields, key))
 
 const toJson = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
