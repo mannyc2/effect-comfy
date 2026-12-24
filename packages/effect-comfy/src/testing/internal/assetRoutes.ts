@@ -116,7 +116,7 @@ export const registerUpload = Effect.fnUntraced(function* (
         userMetadata: {},
         mimeType: Option.getOrElse(guessType(name), () => "application/octet-stream"),
         previewId: undefined,
-        jobId: undefined
+        promptId: undefined
       })
     )
   )
@@ -142,7 +142,7 @@ const decodeEntry = Schema.decodeUnknownOption(Schema.Record(Schema.String, Sche
 export const registerOutput = Effect.fnUntraced(function* (
   assets: Shape,
   output: ComfySchema.NodeOutput,
-  jobId: string
+  promptId: string
 ): Effect.fn.Return<ComfySchema.NodeOutput> {
   if (!assets.enabled) {
     return output
@@ -171,7 +171,7 @@ export const registerOutput = Effect.fnUntraced(function* (
           userMetadata: {},
           mimeType: Option.getOrUndefined(guessType(name)),
           previewId: undefined,
-          jobId
+          promptId
         })
       )
     )
@@ -581,7 +581,7 @@ const createFromHash = Effect.fnUntraced(function* (assets: Shape, { hash, name,
       ...described,
       id,
       name: recordName(name ?? digest, digest),
-      jobId: undefined
+      promptId: undefined
     })
   )
   return yield* created(assets, asset)
@@ -637,7 +637,7 @@ const upload = Effect.fnUntraced(function* (assets: Shape) {
     id: yield* Python.uuid4,
     name: recordName(givenName ?? clientName, "upload"),
     tags: Array.union(spec.tags, ["uploaded"]),
-    jobId: undefined
+    promptId: undefined
   }
   // Bytes ComfyUI has already, wherever they are, are not written again.
   const known = AssetStore.byHash(yield* Ref.get(assets.store), `blake3:${digest}`)

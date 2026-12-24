@@ -45,7 +45,7 @@ interface Described {
   readonly userMetadata: Readonly<Record<string, unknown>>
   readonly mimeType: string | undefined
   readonly previewId: string | undefined
-  readonly jobId: string | undefined
+  readonly promptId: string | undefined
 }
 
 /** One asset. Several can be of the same file. */
@@ -556,8 +556,8 @@ export const toJson = (store: Store, asset: Asset) => {
     tags: sorted(asset.tags),
     ...previewOf(store, asset),
     user_metadata: asset.userMetadata,
-    job_id: asset.jobId,
-    prompt_id: asset.jobId,
+    job_id: asset.promptId,
+    prompt_id: asset.promptId,
     created_at: Python.isoformat(asset.createdAt),
     updated_at: Python.isoformat(asset.updatedAt),
     last_access_time: asset.lastAccessedAt === undefined ? undefined : Python.isoformat(asset.lastAccessedAt)

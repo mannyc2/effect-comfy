@@ -1397,7 +1397,7 @@ export type AssetTag = typeof AssetTag.Type
  *   and `previewId` the asset it shows when that is another one.
  * - `userMetadata` is what a caller stored with it, and `metadata` what
  *   ComfyUI read from the file.
- * - `jobId` is the prompt whose run wrote the file.
+ * - `promptId` is the prompt whose run wrote the file.
  *
  * @since 0.0.5
  * @category models
@@ -1416,7 +1416,7 @@ export const Asset = Schema.Struct({
   previewId: Schema.optional(AssetId),
   userMetadata: Schema.Record(Schema.String, Schema.Unknown),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-  jobId: Schema.optional(PromptId),
+  promptId: Schema.optional(PromptId),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   lastAccessedAt: Schema.optional(Schema.DateTimeUtc)

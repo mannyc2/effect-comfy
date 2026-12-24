@@ -16,6 +16,7 @@ const otherNames: Readonly<Record<string, string>> = {
   interruptedAt: "interruptedNodeId",
   number: "queueNumber",
   priority: "queueNumber",
+  jobId: "promptId",
   nodeType: "classType",
   lastAccessTime: "lastAccessedAt",
   missingNodes: "missingNodeClasses"

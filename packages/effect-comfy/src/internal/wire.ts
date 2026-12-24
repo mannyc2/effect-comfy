@@ -838,7 +838,7 @@ export const toAsset = (raw: typeof RawAsset.Type): Asset => ({
   previewId: raw.preview_id,
   userMetadata: raw.user_metadata,
   metadata: raw.metadata,
-  jobId: raw.job_id,
+  promptId: raw.job_id,
   createdAt: raw.created_at,
   updatedAt: raw.updated_at,
   lastAccessedAt: raw.last_access_time

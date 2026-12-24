@@ -93,7 +93,7 @@ describe("Assets", () => {
       assert.deepStrictEqual([page.total, page.hasMore, page.nextCursor], [29, true, nextCursor])
       const [run, upload] = page.assets
       assert.deepStrictEqual(
-        [run?.id, run?.jobId, run?.metadata?.["width"], run?.lastAccessedAt],
+        [run?.id, run?.promptId, run?.metadata?.["width"], run?.lastAccessedAt],
         [id, ComfySchema.PromptId.make("ebb08e08-5077-4fd4-9fd0-5fb6e37003f5"), 8, undefined]
       )
       // ComfyUI's times are UTC, and do not say so.
