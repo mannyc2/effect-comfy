@@ -38,6 +38,7 @@ commit that moves `repos/effect` to the matching `effect@<version>` tag.
 | `@effect/doctest`                 | 4.2.0             | Runs the examples in the library's JSDoc as tests             |
 | `alchemy` + `@alchemy.run/github` | 2.0.0-beta.88     | Release stack                                                 |
 | `oxlint-plugin-effect`            | 0.32.4            | Community Effect lint rules (tests, error handling)           |
+| `effect-oxlint`                   | 0.5.1             | What the repo's own lint rules are written with               |
 | `lefthook`                        | 2.2.4             | Pre-commit gate                                               |
 | Bun                               | 1.4.5             | Package manager and script runner                             |
 
@@ -58,10 +59,25 @@ Alchemy is in beta; pin it exactly and read its changelog before bumping.
   Its full preset is stricter (no comments, no ternaries), so add its rules one at a time.
   `noPositionalLogArguments` stays off: Effect attaches a `Cause` passed after the message to the log
   entry, as Effect's own code does with `Effect.logWarning("...", cause)`.
-- **`effect-comfy/*`**: the repo's own, in `scripts/lint/plugin.ts`, which explains each one, with tests
-  in `scripts/lint/plugin.test.ts`. `no-invisible-characters` reads its set of characters from
+- **`effect-comfy/*`**: the repo's own, one file per rule in `scripts/lint/rules/`, which explains it.
+  `no-invisible-characters` reads its set of characters from
   `packages/effect-comfy/src/internal/invisible.ts`, which `NodeCodegen` escapes with, so a generated
   module passes the rule.
+
+The repo's own rules are written with [`effect-oxlint`](https://github.com/mpsuesser/effect-oxlint) on
+npm. The repository of `oxlint-plugin-effect` has the same name, but is another project.
+
+To add a rule, write its file, add its line to `scripts/lint/plugin.ts`, its cases to
+`scripts/lint/plugin.test.ts`, which run through oxlint's own `RuleTester`, and its entry to
+`.oxlintrc.json`.
+
+- When what is wrong is wrong wherever it is written, `forbid` (`scripts/lint/forbid.ts`) makes the
+  rule from a message and selectors, as in `well-formed`.
+- When it depends on what a name is imported from, read `bindings.ts`, as `search-params` does, or
+  `callees.ts` to know what a call gives back, as `no-point-free` does. `effect-oxlint`'s `Rule.ban...`
+  helpers and `AST` matchers compare names only, so they take a local `Effect` for Effect's.
+- Return a visitor built with `Visitor.on` and `Visitor.merge`. The object literal that the package's
+  README returns does not type-check under `exactOptionalPropertyTypes`.
 
 ## Releasing
 
