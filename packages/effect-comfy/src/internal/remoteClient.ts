@@ -7,6 +7,7 @@ import {
   Duration,
   Effect,
   Layer,
+  MutableRef,
   Option,
   Predicate,
   Record,
@@ -16,7 +17,7 @@ import {
   SynchronizedRef
 } from "effect"
 import { FetchHttpClient, Headers, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
-import { type Rpc, RpcClient, type RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
+import { type Rpc, RpcClient, RpcClientError, type RpcSchema, RpcSerialization } from "effect/rpc"
 import { Socket } from "effect/socket"
 import type { ComfyRequestError } from "../ComfyError.ts"
 import { type CallError, erase, flatClient } from "./erasedRpc.ts"
@@ -138,10 +139,104 @@ const tellingRefusals = Effect.fnUntraced(function* (
   return Socket.make({ reader, writer: socket.writer })
 })
 
+// The WebSocket close code for a message larger than the other side takes
+// (RFC 6455 section 7.4.1); `ws` closes with it past its `maxPayload`.
+const messageTooBig = 1009
+
+const isTooBig = (reason: unknown): boolean =>
+  Predicate.isTagged(reason, "SocketCloseError") &&
+  Predicate.hasProperty(reason, "code") &&
+  reason.code === messageTooBig
+
+// The largest message a connection has sent, and the call that sent it: none
+// for an `Ack`, an `Interrupt` or a ping, or once the host has answered it.
+interface LargestMessage {
+  readonly bytes: number
+  readonly requestId: Option.Option<string | number>
+}
+
+const nothingSent: LargestMessage = { bytes: 0, requestId: Option.none() }
+
+const utf8 = new TextEncoder()
+
+const requestIdOf = (message: unknown): Option.Option<string | number> =>
+  Predicate.isTagged(message, "Request") &&
+  Predicate.hasProperty(message, "id") &&
+  (Predicate.isString(message.id) || Predicate.isNumber(message.id))
+    ? Option.some(message.id)
+    : Option.none()
+
+// Notes in `largest` each message that is larger than those before it. The
+// limit counts bytes, so text is measured as the socket sends it; a character
+// is at most three bytes, which spares most messages a second encoding.
+const measuring = (
+  serialization: RpcSerialization.RpcSerialization["Service"],
+  largest: MutableRef.MutableRef<LargestMessage>
+) =>
+  RpcSerialization.RpcSerialization.of({
+    ...serialization,
+    makeUnsafe: (options) => {
+      const parser = serialization.makeUnsafe(options)
+      return {
+        decode: (data) => parser.decode(data),
+        encode: (message) => {
+          const encoded = parser.encode(message)
+          const before = MutableRef.get(largest).bytes
+          if (encoded !== undefined && (Predicate.isString(encoded) ? encoded.length * 3 : encoded.length) > before) {
+            const bytes = Predicate.isString(encoded) ? utf8.encode(encoded).length : encoded.length
+            if (bytes > before) {
+              MutableRef.set(largest, { bytes, requestId: requestIdOf(message) })
+            }
+          }
+          return encoded
+        }
+      }
+    }
+  })
+
+// A host closes the socket over a message larger than it accepts without
+// saying which one, and every call in flight ends with it. The largest message
+// sent is at least as large as the refused one, so the host cannot have taken
+// it: its call alone fails as refused, with a `SocketWriteError`. The others
+// keep the close as their error, since the host may have done what they asked.
+// A stream the host has begun to answer is among them: it took that message, so
+// a proxy closed the socket over one of the host's.
+const tellingTooBig = (
+  protocol: RpcClient.Protocol["Service"],
+  largest: MutableRef.MutableRef<LargestMessage>
+): RpcClient.Protocol["Service"] => ({
+  ...protocol,
+  run: (clientId, deliver) =>
+    protocol.run(clientId, (response) => {
+      if (Predicate.isTagged(response, "Chunk")) {
+        const { bytes, requestId } = MutableRef.get(largest)
+        if (Option.contains(requestId, response.requestId)) {
+          MutableRef.set(largest, { bytes, requestId: Option.none() })
+        }
+      }
+      // A message that does not decode leaves the socket open.
+      if (
+        !Predicate.isTagged(response, "ClientProtocolError") ||
+        Predicate.isTagged(response.error.reason, "RpcClientDefect")
+      ) {
+        return deliver(response)
+      }
+      const { reason } = response.error
+      const { requestId } = MutableRef.getAndSet(largest, nothingSent)
+      if (!isTooBig(reason) || Option.isNone(requestId)) {
+        return deliver(response)
+      }
+      const refused = new RpcClientError.RpcClientError({ reason: new Socket.SocketWriteError({ cause: reason }) })
+      return Effect.andThen(deliver({ ...response, error: refused, requestIds: [requestId.value] }), deliver(response))
+    })
+})
+
 /**
  * Builds an `RpcClient.Protocol` layer over an authenticated WebSocket. When
  * an `HttpClient` is provided too, a socket the host refused fails as an HTTP
- * call refused with that status does (see `tellingRefusals`).
+ * call refused with that status does (see `tellingRefusals`). A socket the
+ * host closed over a message larger than it accepts fails that message's call
+ * alone as too large (see `tellingTooBig`).
  */
 export const socketProtocolLayer = (
   options: SocketProtocolOptions
@@ -158,7 +253,17 @@ export const socketProtocolLayer = (
       return Option.isSome(http) ? yield* tellingRefusals(opened, http.value, options.url, headers) : opened
     })
   )
-  return RpcClient.layerProtocolSocket().pipe(
+  const protocol = Effect.gen(function* () {
+    const largest = MutableRef.make(nothingSent)
+    const serialization = measuring(yield* RpcSerialization.RpcSerialization, largest)
+    const plain = yield* Effect.provideService(
+      RpcClient.makeProtocolSocket(),
+      RpcSerialization.RpcSerialization,
+      serialization
+    )
+    return tellingTooBig(plain, largest)
+  })
+  return Layer.effect(RpcClient.Protocol, protocol).pipe(
     Layer.provide([socket, options.serialization ?? RpcSerialization.layerJson])
   )
 }
@@ -197,10 +302,6 @@ const statusMessage = (status: number): string =>
         ? "The request is larger than the ComfyUI host accepts"
         : `The ComfyUI host answered ${status}`
 
-// The WebSocket close code for a message larger than the other side takes
-// (RFC 6455 section 7.4.1); `ws` closes with it past its `maxPayload`.
-const messageTooBig = 1009
-
 // The status of an HTTP call the host answered with a bare status, or of a
 // WebSocket it refused (`tellingRefusals`).
 const answeredStatus = (error: RpcClientError.RpcClientError): number | undefined =>
@@ -212,19 +313,20 @@ const answeredStatus = (error: RpcClientError.RpcClientError): number | undefine
 /**
  * Maps an `RpcClientError` to `ComfyUnreachable`, or to `ErrorStatus` when the
  * host answered an HTTP call with a bare status or refused the WebSocket,
- * dying on a protocol defect. A socket the host closed because a message was
- * too large is no outage either: it is a 413 that names the limit, so the
- * caller sends less or raises it.
+ * dying on a protocol defect. A call whose own message was too large for the
+ * host is no outage either: it is a 413 that names the limit, so the caller
+ * sends less or raises it. The calls that message took down with it are
+ * `ComfyUnreachable`: ComfyUI may have done what they asked.
  */
 export const mapRpcClientError = (error: RpcClientError.RpcClientError): Effect.Effect<never, ComfyRequestError> => {
   if (Predicate.isTagged(error.reason, "RpcClientDefect")) {
     return Effect.die(error)
   }
-  if (Predicate.isTagged(error.reason, "SocketCloseError") && error.reason.code === messageTooBig) {
+  if (Predicate.isTagged(error.reason, "SocketWriteError") && isTooBig(error.reason.cause)) {
     return Effect.fail(
       errorStatus(
         413,
-        "The host closed the connection because a message was larger than it accepts; comfy serve sets that limit with --max-payload"
+        "The host closed the connection because this request was larger than it accepts; comfy serve sets that limit with --max-payload"
       )
     )
   }

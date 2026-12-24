@@ -219,7 +219,8 @@ anything. The library now has eight entry points, chosen by what each one needs:
 
 - **Dependencies go one way.** `workflow` imports nothing above it but the root's pure helpers
   (`internal/nullAsMissing.ts`; `internal/closest.ts` and `internal/apiGraph.ts`, which
-  `Template` shares with `Graph.validate` and `ComfyPreflight`; `internal/numbers.ts`, the
+  `Template` shares with `Graph.validate` and `ComfyPreflight`, and `apiGraph.ts` with
+  `GraphCodegen` as well; `internal/numbers.ts`, the
   numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
   `ComfyPreflight` share), `pool` the client and
@@ -243,6 +244,22 @@ anything. The library now has eight entry points, chosen by what each one needs:
   both ways, in one module: they need the schema's private classes as values, and `fromApi` writes
   widgets from the same tables `toApi` reads them with, so splitting it would need a re-export layer
   that hides the docs.
+
+## Adding a package or a subpath
+
+- **A package** is a folder under `packages/` with `package.json`, `tsconfig.json` (`extends
+  ../../tsconfig.base.json`, `include: ["src"]`) and `vitest.config.ts`, plus a reference in the root
+  `tsconfig.json` and in `tsconfig.tests.json`. Its `exports` list the `@effect-comfy/source` condition
+  first, pointing at `src/`.
+- **A subpath** is a folder under `src/` with an `index.ts` barrel and its own entry in `exports`
+  (`"./workflow": { "@effect-comfy/source": "./src/workflow/index.ts", ... }`), the way `effect/rpc` is
+  `src/rpc/index.ts`. Give it its own `no-restricted-imports` override in `.oxlintrc.json`: an override
+  replaces the rule's settings rather than adding to them, so it has to list every pattern.
+- **Private code** of a subpath lives in its own `internal/`. Every subpath may use the pure helpers in
+  the root's `internal/`. `host` is the one subpath that reads another's: it serves the pool over the
+  network, so it uses `pool/internal/` (the dispatcher, the runtime, the scatter reads) rather than a
+  public copy of them.
+- **Relative imports** use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.
 
 ## Removing an optional part
 
