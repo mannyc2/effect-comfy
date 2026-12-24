@@ -39,10 +39,19 @@ import {
   HttpClientResponse,
   type HttpServer
 } from "effect/http"
-import { RpcClient } from "effect/rpc"
+import { Rpc, RpcClient, RpcGroup } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
-import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../src/index.ts"
+import {
+  ComfyClient,
+  ComfyConnection,
+  ComfyError,
+  ComfyEvents,
+  ComfyHandlers,
+  ComfyRpcs,
+  ComfySchema
+} from "../src/index.ts"
+import { socketProtocolLayer } from "../src/internal/remoteClient.ts"
 import { Graph } from "../src/graph/index.ts"
 import { ApiWorkflow, EditorWorkflow, Template } from "../src/workflow/index.ts"
 import { FakeComfy } from "../src/testing/index.ts"
@@ -2084,6 +2093,33 @@ const remote = (token: typeof FakeComfy.token | undefined) =>
     Effect.map((context) => Context.get(context, ComfyClient.ComfyClient))
   )
 
+// Two procedures as 0.0.4 has them: its `Events` knows only these cases.
+const known = ComfyEvents.ServerEvent.cases
+const RpcsOf004 = RpcGroup.make(
+  ComfyRpcs.GetSystemStats,
+  Rpc.make("Events", {
+    payload: ComfyRpcs.Events.payloadSchema,
+    success: Schema.Union([
+      known.Connected,
+      known.Status,
+      known.ExecutionStart,
+      known.ExecutionCached,
+      known.Executing,
+      known.Progress,
+      known.ProgressState,
+      known.Preview,
+      known.Executed,
+      known.ExecutionSuccess,
+      known.ExecutionError,
+      known.ExecutionBlocked,
+      known.ExecutionInterrupted,
+      known.Logs
+    ]),
+    error: ComfyError.ComfyRequestError,
+    stream: true
+  })
+)
+
 // `remote`, built as if no `HttpClient` were provided.
 const remoteWithoutHttpClient = (token: typeof FakeComfy.token | undefined) =>
   Effect.updateContext(
@@ -2343,6 +2379,23 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
       const error = expectError(ComfyError.ComfyRequestError, yield* Effect.flip(hosted("DescribeTemplate", missing)))
       assert.strictEqual(error.status, 404)
       assert.isUndefined(error.body)
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("ends the Events of a 0.0.4 client at the first event it does not know, and none of its other calls", () =>
+    Effect.gen(function* () {
+      const protocol = yield* Layer.build(
+        socketProtocolLayer({ url: yield* FakeComfy.hostUrl, token: FakeComfy.token })
+      )
+      const old = yield* Effect.provide(RpcClient.make(RpcsOf004, { flatten: true }), protocol)
+      const seen = yield* Ref.make<ReadonlyArray<ComfyEvents.ServerEvent>>([])
+      const exit = yield* Effect.exit(
+        Stream.runForEach(old("Events", {}), (event) => Ref.update(seen, (events) => Array.append(events, event)))
+      )
+      // `FeatureFlags` comes next.
+      assert.deepStrictEqual(yield* Ref.get(seen), [known.Connected.make({}), known.Status.make({ queueRemaining: 0 })])
+      assert.isTrue(Exit.hasDies(exit))
+      yield* old("GetSystemStats", undefined)
     }).pipe(Effect.scoped)
   )
 

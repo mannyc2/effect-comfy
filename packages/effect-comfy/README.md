@@ -328,6 +328,11 @@ drives the adapters:
 `ComfyClient.layerFromConnection` runs the client over a `ComfyConnection` you provide, so it can
 share one connection with a `ComfyHost` in the same process.
 
+Update a host's clients along with it. The `Events` stream of a 0.0.4 client ends at the first event
+0.0.4 does not know, which a newer host sends as soon as it connects to ComfyUI (`FeatureFlags`). It
+ends with a defect, so `Effect.catchTag` and a retry of typed errors do not see it. The client's other
+calls, `Run` among them, go on.
+
 To change what a call does for every caller, replace its handler. `ComfyClient.layerHandlers` passes
 each call on to the client you have, `ComfyRpcs.toLayerHandler` answers one procedure your way, and
 `ComfyClient.layerFromHandlers` makes a `ComfyClient` of the two, with the same payloads, answers and

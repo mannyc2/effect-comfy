@@ -220,6 +220,10 @@ How the handlers do it:
   ComfyUI does not answer (below), and a remote `ComfyClient` reconnects its RPC socket, failing
   the calls made meanwhile with `ComfyUnreachable` rather than holding them. Nothing else retries,
   so a caller that wraps a call in `Effect.retry` owns that retry.
+- `Events` sends `ServerEvent`, a closed union, so a client older than its host cannot decode a case
+  added since: its stream ends there, with a defect, and its other calls go on. That is how a 0.0.4
+  client's `Events` ends at `FeatureFlags`. A message no version has a case for is `Other`, but a
+  message that gets a case of its own later ends the streams of the clients that knew it as `Other`.
 - A failed request is a `ComfyRequestError` whose `reason` is `ComfyUnreachable`, `ErrorStatus`
   or `InvalidAnswer` (`Effect.catchReason` picks one). Its messages are written in
   `internal/http.ts`, never taken from the `HttpClientError`, so no message names ComfyUI's
