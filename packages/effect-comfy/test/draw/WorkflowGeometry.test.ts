@@ -146,6 +146,27 @@ layer(Env)("WorkflowGeometry", (it) => {
     })
   )
 
+  it.effect("has a place for the socket of a widget only when a link feeds it", () =>
+    Effect.gen(function* () {
+      const inputs = [
+        { name: "width", type: "INT", widget: { name: "width" }, link: 5 },
+        { name: "height", type: "INT", widget: { name: "height" }, link: null }
+      ]
+      const view = yield* viewOf(fed({ inputs }))
+      for (const look of Record.values(looks)) {
+        const node = yield* byId(yield* WorkflowGeometry.make(view, { look }), "2")
+        assert.deepStrictEqual(
+          Array.map(node.inputs, ({ at, name }) => [name, Option.isSome(at)]),
+          [
+            ["width", true],
+            ["height", false],
+            ["batch_size", false]
+          ]
+        )
+      }
+    })
+  )
+
   it.effect("has a hidden link without a path", () =>
     Effect.gen(function* () {
       const view = yield* viewOf(fed())

@@ -119,7 +119,8 @@ export interface Group {
 /**
  * The picture that a workflow is in. A point of the canvas is in it at its own `x`
  * and `y` times `scale`, and then `x` and `y` further. These are the pixels of an
- * SVG; a PNG has as many times more as the `scale` of its options says.
+ * SVG. A PNG has as many times more as it is wider than `width`, which can be less
+ * than the `scale` of its options, since the size of a PNG is limited.
  *
  * @since 0.0.7
  * @category models
