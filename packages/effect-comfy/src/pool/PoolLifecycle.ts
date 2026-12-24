@@ -49,7 +49,7 @@ import { BackendId } from "./PoolSchema.ts"
 
 /**
  * The backend was not ready within `timeout`. `lastError` is why the last
- * check failed when the backend's ComfyUI did not answer it; `missingNodes`
+ * check failed when the backend's ComfyUI did not answer it; `missingNodeClasses`
  * the node classes the last answer lacked. Both are empty when no check
  * ended in time.
  *
@@ -62,7 +62,7 @@ export class BackendNotReady extends Schema.TaggedError<BackendNotReady, { reado
     backendId: BackendId,
     timeout: Schema.Duration,
     lastError: Schema.optional(ComfyRequestError),
-    missingNodes: Schema.Array(Schema.String)
+    missingNodeClasses: Schema.Array(Schema.String)
   }
 ) {
   /**
@@ -101,7 +101,7 @@ export class BackendNotIdle extends Schema.TaggedError<BackendNotIdle, { readonl
 
 /**
  * Waits until backend `id` answers with its node classes, every class of
- * `nodes` among them, and with the queue and stats a health probe reads: at
+ * `nodeClasses` among them, and with the queue and stats a health probe reads: at
  * once, then every `interval`, for at most `timeout` in all, then fails with
  * `BackendNotReady`. Once it is ready, its circuit
  * is reset and it is probed, so the pool routes to it at once, unless it is
@@ -124,7 +124,7 @@ export class BackendNotIdle extends Schema.TaggedError<BackendNotIdle, { readonl
  *   const { baseUrl } = yield* ComfyConnection.ComfyConnection
  *   const pool = ComfyBackends.layer({ "gpu-0": { connection: { baseUrl } } }, { healthCheckInterval: false })
  *   return yield* Effect.gen(function* () {
- *     yield* PoolLifecycle.waitUntilReady(gpu, { nodes: ["KSampler"] })
+ *     yield* PoolLifecycle.waitUntilReady(gpu, { nodeClasses: ["KSampler"] })
  *     const backends = yield* ComfyBackends.ComfyBackends
  *     return (yield* backends.snapshot(gpu)).health._tag
  *   }).pipe(Effect.provide(pool))
@@ -170,7 +170,7 @@ export const waitUntilReady = Effect.fnUntraced(function* (
         backendId: id,
         timeout: settings.timeout,
         ...Option.match(last.lastError, { onNone: () => ({}), onSome: (lastError) => ({ lastError }) }),
-        missingNodes: last.missingNodes
+        missingNodeClasses: last.missingNodeClasses
       })
   )
   // The probes that failed while the backend started count against it, and

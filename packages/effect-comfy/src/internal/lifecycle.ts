@@ -14,7 +14,7 @@ import type { Queue } from "../ComfySchema.ts"
 export interface ReadySettings {
   readonly timeout: Duration.Duration
   readonly interval: Duration.Duration
-  readonly nodes: ReadonlyArray<string>
+  readonly nodeClasses: ReadonlyArray<string>
 }
 
 // A booting GPU image (drivers, custom nodes, their imports) takes minutes
@@ -42,14 +42,14 @@ export const readySettings = Effect.fnUntraced(function* (
     | {
         readonly timeout?: Duration.Input | undefined
         readonly interval?: Duration.Input | undefined
-        readonly nodes?: ReadonlyArray<string> | undefined
+        readonly nodeClasses?: ReadonlyArray<string> | undefined
       }
     | undefined
 ): Effect.fn.Return<ReadySettings> {
   return {
     timeout: yield* positive("timeout", options?.timeout ?? defaultReadyTimeout),
     interval: yield* positive("interval", options?.interval ?? defaultInterval),
-    nodes: options?.nodes ?? []
+    nodeClasses: options?.nodeClasses ?? []
   }
 })
 
@@ -64,18 +64,18 @@ export const drainTimeout = (options: { readonly timeout?: Duration.Input | unde
  */
 export interface LastCheck {
   readonly lastError: Option.Option<ComfyRequestError>
-  readonly missingNodes: ReadonlyArray<string>
+  readonly missingNodeClasses: ReadonlyArray<string>
 }
 
 /** What the last check found, as the end of an error's message. */
 export const readinessMessage = (error: {
   readonly timeout: Duration.Duration
   readonly lastError?: ComfyRequestError | undefined
-  readonly missingNodes: ReadonlyArray<string>
+  readonly missingNodeClasses: ReadonlyArray<string>
 }): string => {
   const within = `within ${Duration.format(error.timeout)}`
-  if (Array.isReadonlyArrayNonEmpty(error.missingNodes)) {
-    return `answered without the node classes ${Array.join(error.missingNodes, ", ")} ${within}`
+  if (Array.isReadonlyArrayNonEmpty(error.missingNodeClasses)) {
+    return `answered without the node classes ${Array.join(error.missingNodeClasses, ", ")} ${within}`
   }
   return error.lastError === undefined
     ? `did not answer ${within}`
@@ -93,8 +93,8 @@ const isNotYet = Schema.is(NotYet)
 const isRequestError = Schema.is(ComfyRequestError)
 
 /**
- * Asks `nodeClasses` (whether ComfyUI has a class, from its `/object_info`)
- * at once, then every `interval`, until an answer has each of `nodes`, for
+ * Asks `hasClass` (whether ComfyUI has a node class, from its `/object_info`)
+ * at once, then every `interval`, until an answer has each of `nodeClasses`, for
  * at most `timeout` in all: a check still waiting at the deadline is
  * stopped. A check fails with a `ComfyRequestError` while nothing listens
  * (or a proxy in front of a booting ComfyUI answers 502), and is asked
@@ -102,23 +102,26 @@ const isRequestError = Schema.is(ComfyRequestError)
  * with `notReady` of what the last check found.
  */
 export const untilReady = <E, E2>(
-  nodeClasses: Effect.Effect<(nodeClass: string) => boolean, ComfyRequestError | E>,
+  hasClass: Effect.Effect<(nodeClass: string) => boolean, ComfyRequestError | E>,
   settings: ReadySettings,
   notReady: (last: LastCheck) => E2
 ): Effect.Effect<void, Exclude<E, ComfyRequestError> | E2> =>
   Effect.gen(function* () {
-    const last = yield* Ref.make<LastCheck>({ lastError: Option.none(), missingNodes: [] })
+    const last = yield* Ref.make<LastCheck>({ lastError: Option.none(), missingNodeClasses: [] })
     const giveUp = Effect.flatMap(Ref.get(last), (found) => Effect.fail(notReady(found)))
-    const check = nodeClasses.pipe(
+    const check = hasClass.pipe(
       Effect.catchIf(
         (error) => isRequestError(error),
         (error) =>
-          Effect.andThen(Ref.set(last, { lastError: Option.some(error), missingNodes: [] }), Effect.fail(new NotYet()))
+          Effect.andThen(
+            Ref.set(last, { lastError: Option.some(error), missingNodeClasses: [] }),
+            Effect.fail(new NotYet())
+          )
       ),
       Effect.flatMap((has) => {
-        const missingNodes = Array.filter(settings.nodes, (nodeClass) => !has(nodeClass))
-        return Array.isReadonlyArrayNonEmpty(missingNodes)
-          ? Effect.andThen(Ref.set(last, { lastError: Option.none(), missingNodes }), Effect.fail(new NotYet()))
+        const missingNodeClasses = Array.filter(settings.nodeClasses, (nodeClass) => !has(nodeClass))
+        return Array.isReadonlyArrayNonEmpty(missingNodeClasses)
+          ? Effect.andThen(Ref.set(last, { lastError: Option.none(), missingNodeClasses }), Effect.fail(new NotYet()))
           : Effect.void
       })
     )

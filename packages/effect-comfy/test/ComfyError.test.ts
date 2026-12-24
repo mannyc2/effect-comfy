@@ -214,7 +214,7 @@ describe("isOutOfMemory", () => {
     assert.isFalse(ComfyError.isOutOfMemory(failed(undefined, "ComfyUI reported the prompt as failed")))
     // A job's error and a snapshot's failure read the same way.
     assert.isTrue(
-      ComfyError.isOutOfMemory({ nodeId: "3", nodeType: "KSampler", exceptionType: "MemoryError", message: "" })
+      ComfyError.isOutOfMemory({ nodeId: "3", classType: "KSampler", exceptionType: "MemoryError", message: "" })
     )
   })
 })

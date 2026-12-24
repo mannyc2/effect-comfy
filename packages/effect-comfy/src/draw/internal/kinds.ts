@@ -172,7 +172,7 @@ const isModel = ({ isInner, node }: Owner, name: string): boolean =>
 const choiceKind = (
   value: unknown,
   options: ReadonlyArray<unknown>,
-  { file, model = false }: { readonly file?: NodeSpec.Upload | undefined; readonly model?: boolean } = {}
+  { file, model = false }: { readonly file?: NodeSpec.UploadKind | undefined; readonly model?: boolean } = {}
 ): WidgetKind => {
   const alone = options.length < 2
   return WidgetKind.Choice({

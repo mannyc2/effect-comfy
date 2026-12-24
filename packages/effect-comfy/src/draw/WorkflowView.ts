@@ -158,7 +158,7 @@ export type WidgetKind = Data.TaggedEnum<{
     readonly text: string
     readonly first: boolean
     readonly last: boolean
-    readonly file: Option.Option<NodeSpec.Upload>
+    readonly file: Option.Option<NodeSpec.UploadKind>
     readonly model: boolean
   }
   Control: { readonly mode: string }

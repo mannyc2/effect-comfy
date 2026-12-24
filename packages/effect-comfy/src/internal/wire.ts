@@ -341,7 +341,7 @@ const toHistoryEntry = (raw: typeof RawHistoryItem.Type): HistoryEntry => {
         queueNumber,
         outputs,
         nodeId: error.node_id,
-        nodeType: error.node_type,
+        classType: error.node_type,
         exceptionType: error.exception_type,
         message: error.exception_message ?? "ComfyUI reported the prompt as failed"
       })
@@ -429,7 +429,7 @@ export const RawJobDetailResponse = Schema.Struct({
 
 const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobError => ({
   nodeId: raw.node_id,
-  nodeType: raw.node_type,
+  classType: raw.node_type,
   exceptionType: raw.exception_type,
   message: raw.exception_message,
   ...(keepTracebacks && raw.traceback !== undefined ? { traceback: raw.traceback } : {})
@@ -841,7 +841,7 @@ export const toAsset = (raw: typeof RawAsset.Type): Asset => ({
   jobId: raw.job_id,
   createdAt: raw.created_at,
   updatedAt: raw.updated_at,
-  lastAccessTime: raw.last_access_time
+  lastAccessedAt: raw.last_access_time
 })
 
 export const toCreatedAsset = (raw: typeof RawCreatedAsset.Type): CreatedAsset => ({

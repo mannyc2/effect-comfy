@@ -182,7 +182,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       yield* PoolLifecycle.join(
         gpu0,
         { connection: { baseUrl: pool.a.baseUrl } },
-        { ready: { nodes: ["KSampler", "SaveImage"] }, warmup: [workflow("KSampler")] }
+        { ready: { nodeClasses: ["KSampler", "SaveImage"] }, warmup: [workflow("KSampler")] }
       ).pipe(Effect.provide(pool.context))
       assert.deepStrictEqual(yield* pool.a.fake.submittedWorkflows, [workflow("KSampler")])
       assert.strictEqual(yield* healthOf(pool.backends, gpu0), "Healthy")
@@ -389,7 +389,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
           PoolLifecycle.join(
             gpu0,
             { connection: { baseUrl: pool.a.baseUrl } },
-            { ready: { timeout: "1 minute", interval: "1 hour", nodes: ["KSampler", "SAM2Segment"] } }
+            { ready: { timeout: "1 minute", interval: "1 hour", nodeClasses: ["KSampler", "SAM2Segment"] } }
           ).pipe(Effect.provide(pool.context))
         )
       )
@@ -397,7 +397,7 @@ layer(NodeSocket.layerWebSocketConstructor)("PoolLifecycle", (it) => {
       yield* untilSleepBeyond(60_000)
       yield* TestClock.adjust("1 minute")
       const error = expectError(PoolLifecycle.BackendNotReady, yield* Fiber.join(joining))
-      assert.deepStrictEqual(error.missingNodes, ["SAM2Segment"])
+      assert.deepStrictEqual(error.missingNodeClasses, ["SAM2Segment"])
       assert.isUndefined(error.lastError)
       assert.deepStrictEqual(yield* pool.backends.ids, [])
     }).pipe(Effect.scoped)

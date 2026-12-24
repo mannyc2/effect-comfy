@@ -135,7 +135,7 @@ export const program = generateImage({ prompt: "a lighthouse on a cliff at dawn,
       // and `formatValidationError` puts that in a line per input.
       Console.error(`ComfyUI rejected the workflow: ${ComfyError.formatValidationError(error)}`),
     RunFailed: (error) =>
-      Console.error(`Node ${error.nodeId ?? "?"} (${error.nodeType ?? "?"}) failed: ${error.message}`)
+      Console.error(`Node ${error.nodeId ?? "?"} (${error.classType ?? "?"}) failed: ${error.message}`)
   })
 )
 

@@ -60,7 +60,7 @@ export interface ReadyOptions {
    * Node classes ComfyUI must have before it counts as ready, such as the
    * custom nodes the workflows to come use. Left out, any answer will do.
    */
-  readonly nodes?: ReadonlyArray<string> | undefined
+  readonly nodeClasses?: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -79,7 +79,7 @@ export interface DrainOptions {
 
 /**
  * ComfyUI was not ready within `timeout`. `lastError` is why the last check
- * failed when ComfyUI did not answer it; `missingNodes` the node classes the
+ * failed when ComfyUI did not answer it; `missingNodeClasses` the node classes the
  * last answer lacked. Both are empty when no check ended in time, as when
  * ComfyUI took the connection and never answered.
  *
@@ -89,7 +89,7 @@ export interface DrainOptions {
 export class NotReady extends Schema.TaggedError<NotReady, { readonly brand: unique symbol }>()("NotReady", {
   timeout: Schema.Duration,
   lastError: Schema.optional(ComfyRequestError),
-  missingNodes: Schema.Array(Schema.String)
+  missingNodeClasses: Schema.Array(Schema.String)
 }) {
   /**
    * @since 0.0.4
@@ -129,7 +129,7 @@ export type WarmupError = ComfyRequestError | PromptValidationError | PromptNotF
 
 /**
  * Waits until the ComfyUI `ComfyClient` reaches answers `GET /object_info`
- * with every class of `nodes`: at once, then every `interval`, for at most
+ * with every class of `nodeClasses`: at once, then every `interval`, for at most
  * `timeout` in all. A check ComfyUI does not answer (nothing listens yet, or
  * a proxy in front answers 502) is tried again; when time runs out it fails
  * with `NotReady`, saying what the last check found.
@@ -141,7 +141,7 @@ export type WarmupError = ComfyRequestError | PromptValidationError | PromptNotF
  * import { ComfyLifecycle } from "effect-comfy"
  * import { FakeComfy } from "effect-comfy/testing"
  *
- * const ready = ComfyLifecycle.waitUntilReady({ timeout: "2 minutes", nodes: ["KSampler", "SaveImage"] })
+ * const ready = ComfyLifecycle.waitUntilReady({ timeout: "2 minutes", nodeClasses: ["KSampler", "SaveImage"] })
  *
  * await Effect.runPromise(Effect.provide(ready, FakeComfy.layerClient)) // => undefined
  * ```
@@ -161,7 +161,7 @@ export const waitUntilReady = Effect.fnUntraced(function* (
       new NotReady({
         timeout: settings.timeout,
         ...Option.match(last.lastError, { onNone: () => ({}), onSome: (lastError) => ({ lastError }) }),
-        missingNodes: last.missingNodes
+        missingNodeClasses: last.missingNodeClasses
       })
   )
 })

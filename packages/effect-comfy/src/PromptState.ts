@@ -220,15 +220,15 @@ const toNodeFailure = ({
   exceptionType,
   message,
   nodeId,
-  nodeType
+  classType
 }: {
   readonly nodeId?: string | undefined
-  readonly nodeType?: string | undefined
+  readonly classType?: string | undefined
   readonly exceptionType?: string | undefined
   readonly message: string
 }): NodeFailure => ({
   ...(nodeId === undefined ? {} : { nodeId }),
-  ...(nodeType === undefined ? {} : { nodeType }),
+  ...(classType === undefined ? {} : { classType }),
   ...(exceptionType === undefined ? {} : { exceptionType }),
   message
 })

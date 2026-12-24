@@ -100,7 +100,7 @@ const assetOrders: Readonly<Record<AssetSortBy, Order.Order<Asset>>> = {
   created_at: Order.mapInput(DateTime.Order, (asset) => asset.createdAt),
   updated_at: Order.mapInput(DateTime.Order, (asset) => asset.updatedAt),
   last_access_time: Order.mapInput(Option.makeOrder(DateTime.Order), (asset) =>
-    Option.fromUndefinedOr(asset.lastAccessTime)
+    Option.fromUndefinedOr(asset.lastAccessedAt)
   )
 }
 

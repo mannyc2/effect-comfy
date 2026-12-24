@@ -43,7 +43,7 @@
  * @since 0.0.0
  */
 import { Array, Formatter, Match, Option, Order, Predicate, Record, Result, Schema, String, Tuple } from "effect"
-import type { Choice, Upload } from "../workflow/NodeSpec.ts"
+import type { Choice, UploadKind } from "../workflow/NodeSpec.ts"
 import * as ApiWorkflow from "../workflow/ApiWorkflow.ts"
 import type { ApiNode } from "../workflow/ApiWorkflow.ts"
 import * as ApiGraph from "../internal/apiGraph.ts"
@@ -141,7 +141,7 @@ export interface Input<out A = unknown, out Omittable extends boolean = boolean>
   readonly max?: number | undefined
   readonly control?: boolean | undefined
   readonly options?: ReadonlyArray<Choice> | undefined
-  readonly upload?: Upload | undefined
+  readonly upload?: UploadKind | undefined
   readonly [InputType]?: { readonly takes: A; readonly omittable: Omittable }
 }
 
@@ -453,7 +453,9 @@ export const combo = <
  * @since 0.0.0
  * @category inputs
  */
-export const file = (options?: { readonly upload?: Upload | undefined }): Input<string | Output<"COMBO">, false> => ({
+export const file = (options?: {
+  readonly upload?: UploadKind | undefined
+}): Input<string | Output<"COMBO">, false> => ({
   type: "COMBO",
   required: true,
   ...options

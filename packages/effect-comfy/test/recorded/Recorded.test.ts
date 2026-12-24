@@ -205,7 +205,7 @@ for (const version of Recording.recorded) {
         const steps = yield* follow(yield* Recording.Recording, "error", promptId(3))
         const failure = Option.getOrElse(Array.head(Array.getFailures(steps)), () => assert.fail("no failure"))
         assert.instanceOf(failure, RunFailed)
-        assert.strictEqual(failure.nodeType, "RegexReplace")
+        assert.strictEqual(failure.classType, "RegexReplace")
       })
     )
 
@@ -358,7 +358,7 @@ for (const version of Recording.recorded) {
           assert.isDefined(done.workflow)
           assert.isDefined(done.executionStatus)
           const error = (yield* detail("the failed job")).executionError
-          assert.strictEqual(error?.nodeType, "RegexReplace")
+          assert.strictEqual(error?.classType, "RegexReplace")
           assert.isDefined(error?.traceback)
           assert.strictEqual((yield* detail("the cancelled job")).status, "cancelled")
 

@@ -221,7 +221,7 @@ it.effect("keeps no traceback lines and no key from an answer", () =>
       const error = yield* Effect.flip(
         ComfySchema.outputsOf(comfy("Run", { workflow: { "1": { class_type: "Boom", inputs: {} } }, promptId }))
       )
-      return { error, job: yield* comfy("GetJob", { jobId: promptId }) }
+      return { error, job: yield* comfy("GetJob", { promptId }) }
     })
     const [seen, cassette] = yield* within(
       Effect.all([failing, recorder]),

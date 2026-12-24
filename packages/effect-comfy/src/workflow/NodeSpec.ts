@@ -105,13 +105,13 @@ export type Choice = typeof Choice.Type
  * @since 0.0.0
  * @category models
  */
-export const Upload = Schema.Literals(["image", "video", "audio", "model"])
+export const UploadKind = Schema.Literals(["image", "video", "audio", "model"])
 
 /**
  * @since 0.0.0
  * @category models
  */
-export type Upload = typeof Upload.Type
+export type UploadKind = typeof UploadKind.Type
 
 const Bound = Schema.optional(Schema.Finite)
 
@@ -245,7 +245,7 @@ export const InputSpec = Schema.TaggedUnion({
   Combo: {
     options: Schema.Array(Choice),
     default: Schema.optional(Choice),
-    upload: Schema.optional(Upload),
+    upload: Schema.optional(UploadKind),
     control: Schema.Boolean,
     multiselect: Schema.optional(Schema.Boolean),
     remote: Schema.optional(RemoteChoices)
@@ -574,7 +574,7 @@ const controlModeOf = (options: RawOptions): ControlMode =>
 
 // The option that marks each kind, in the order they are tried. An animated
 // image uploads like any other image.
-const uploadOptions: ReadonlyArray<readonly [option: keyof RawOptions, kind: Upload]> = [
+const uploadOptions: ReadonlyArray<readonly [option: keyof RawOptions, kind: UploadKind]> = [
   ["animated_image_upload", "image"],
   ["image_upload", "image"],
   ["video_upload", "video"],
@@ -582,7 +582,7 @@ const uploadOptions: ReadonlyArray<readonly [option: keyof RawOptions, kind: Upl
   ["file_upload", "model"]
 ]
 
-const uploadOf = (options: RawOptions): Upload | undefined =>
+const uploadOf = (options: RawOptions): UploadKind | undefined =>
   Option.getOrUndefined(
     Array.findFirst(uploadOptions, ([option, kind]) => (options[option] === true ? Option.some(kind) : Option.none()))
   )
