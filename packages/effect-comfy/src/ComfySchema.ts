@@ -683,7 +683,7 @@ export const filesOf = (outputs: Outputs, filter?: FileFilter): ReadonlyArray<Im
  */
 export const QueueEntry = Schema.Struct({
   promptId: PromptId,
-  number: Schema.Finite
+  queueNumber: Schema.Finite
 })
 
 /**
@@ -863,7 +863,7 @@ export const NodeFailure = Schema.Struct({
 export type NodeFailure = typeof NodeFailure.Type
 
 // What the history holds for every prompt that finished, however it ended.
-const finished = { promptId: PromptId, number: Schema.Finite, outputs: Outputs }
+const finished = { promptId: PromptId, queueNumber: Schema.Finite, outputs: Outputs }
 
 /**
  * A finished prompt from `GET /history`, by how it ended. `outputs` holds what
@@ -987,13 +987,13 @@ export const JobPreviewOutput = Schema.StructWithRest(
 export type JobPreviewOutput = typeof JobPreviewOutput.Type
 
 /**
- * One job from `GET /api/jobs`. `priority` is the prompt's queue `number`.
- * `createTime` and the execution times are milliseconds since 1970;
- * `createTime` is set on every prompt queued through `POST /prompt`, and the
- * execution times once the prompt has run. A job still queued or running has
- * no outputs yet; `previewOutput` is the output ComfyUI's editor shows for it,
- * with the node it came from (`nodeId`), its kind (`mediaType`), and its asset
- * `id` when ComfyUI's Assets API is on.
+ * One job from `GET /api/jobs`. `queueNumber` is what ComfyUI calls the job's
+ * `priority`: the number the prompt was queued under. `createTime` is set on
+ * every prompt queued through `POST /prompt`, and the execution times once the
+ * prompt has run. A job still queued or running has no outputs yet;
+ * `previewOutput` is the output ComfyUI's editor shows for it, with the node it
+ * came from (`nodeId`), its kind (`mediaType`), and its asset `id` when
+ * ComfyUI's Assets API is on.
  *
  * @since 0.0.3
  * @category models
@@ -1001,10 +1001,10 @@ export type JobPreviewOutput = typeof JobPreviewOutput.Type
 export const JobEntry = Schema.Struct({
   id: PromptId,
   status: JobStatus,
-  priority: Schema.optional(Schema.Finite),
-  createTime: Schema.optional(Schema.Finite),
-  executionStartTime: Schema.optional(Schema.Finite),
-  executionEndTime: Schema.optional(Schema.Finite),
+  queueNumber: Schema.optional(Schema.Finite),
+  createTime: Schema.optional(Schema.DateTimeUtc),
+  executionStartTime: Schema.optional(Schema.DateTimeUtc),
+  executionEndTime: Schema.optional(Schema.DateTimeUtc),
   workflowId: Schema.optional(Schema.String),
   outputsCount: Schema.optional(Schema.Int),
   previewableOutputsCount: Schema.optional(Schema.Int),
@@ -1161,7 +1161,7 @@ export type NodeProgress = typeof NodeProgress.Type
  * `WatchPrompt` emit these and end with `Succeeded`, or fail with `RunFailed`
  * or `RunInterrupted`.
  *
- * - `Queued`: in the queue under `number`, with the `nodeErrors` of a workflow
+ * - `Queued`: in the queue under `queueNumber`, with the `nodeErrors` of a workflow
  *   ComfyUI queued without some of its outputs (see `Queued`).
  * - `Started`: ComfyUI began running it.
  * - `Cached`: these nodes' results came from the cache.
@@ -1181,10 +1181,10 @@ export const RunEvent = Schema.TaggedUnion({
   Queued: Queued.fields,
   Started: { promptId: PromptId },
   Cached: { promptId: PromptId, nodes: Schema.Array(Schema.String) },
-  Executing: { promptId: PromptId, node: Schema.String },
+  Executing: { promptId: PromptId, nodeId: Schema.String },
   Progress: {
     promptId: PromptId,
-    node: Schema.NullOr(Schema.String),
+    nodeId: Schema.NullOr(Schema.String),
     value: Schema.Finite,
     max: Schema.Finite
   },
@@ -1194,11 +1194,11 @@ export const RunEvent = Schema.TaggedUnion({
   },
   Preview: {
     promptId: PromptId,
-    node: Schema.String,
+    nodeId: Schema.String,
     format: Schema.Literals(["jpeg", "png"]),
     image: Schema.Uint8Array
   },
-  Executed: { promptId: PromptId, node: Schema.String, output: NodeOutput },
+  Executed: { promptId: PromptId, nodeId: Schema.String, output: NodeOutput },
   Succeeded: { promptId: PromptId, outputs: Outputs }
 })
 

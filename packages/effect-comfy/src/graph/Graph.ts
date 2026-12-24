@@ -1584,7 +1584,7 @@ export type Problem = typeof Problem.Type
  * ```ts import.meta.vitest
  * import { Graph } from "effect-comfy/graph"
  *
- * const problem = Graph.Problem.cases.AboveMax.make({ node: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
+ * const problem = Graph.Problem.cases.AboveMax.make({ nodeId: "3", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
  *
  * Graph.describeProblem(problem) // => "Node 3 (KSampler)'s denoise is 1.5, above its maximum of 1. Give it 1 or less."
  * ```

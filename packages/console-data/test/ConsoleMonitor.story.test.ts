@@ -67,8 +67,8 @@ describe("ConsoleMonitorLogic", () => {
       s.loaded("stats", sampleStats).loaded("queue", QueueState.fromQueue({ running: [], pending: [] }))
       assert.deepStrictEqual(interrupted(), { target: { any: true } })
       const running = [
-        { promptId: p1, number: 1 },
-        { promptId: p2, number: 2 }
+        { promptId: p1, queueNumber: 1 },
+        { promptId: p2, queueNumber: 2 }
       ]
       s.loaded("queue", QueueState.fromQueue({ running, pending: [] }))
       assert.deepStrictEqual(interrupted(), { target: { any: true } })

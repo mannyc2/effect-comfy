@@ -202,11 +202,11 @@ const isMissed = (found: Found): found is Missed => Predicate.isTagged(found, "M
 
 const nodeOfFound = (found: Found): Option.Option<string> =>
   isMissed(found)
-    ? Option.some(found.miss.node)
+    ? Option.some(found.miss.nodeId)
     : // The walk finds a loop itself, as ComfyUI does.
       Validation.OfflineProblem.guards.Loop(found)
       ? Option.none()
-      : Option.some(found.node)
+      : Option.some(found.nodeId)
 
 // A list value, which a workflow holds as `{ "__value__": [...] }`.
 const decodeWrapped = Schema.decodeUnknownOption(Schema.Struct({ __value__: Schema.Unknown }))

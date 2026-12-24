@@ -411,9 +411,9 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
       const promptId = ComfySchema.PromptId.make("p")
       assert.deepStrictEqual(
         yield* Queue.take(events),
-        cases.ChatInputClosed.make({ promptId, requestId: "r", node: "3" })
+        cases.ChatInputClosed.make({ promptId, requestId: "r", nodeId: "3" })
       )
-      const text = { node: "9", text: "Status: Queued" }
+      const text = { nodeId: "9", text: "Status: Queued" }
       assert.deepStrictEqual(yield* Queue.take(events), cases.ProgressText.make({ promptId, ...text }))
       assert.deepStrictEqual(yield* Queue.take(events), cases.ProgressText.make({ promptId: undefined, ...text }))
       assert.deepStrictEqual(yield* Queue.take(events), cases.Status.make({ queueRemaining: 7 }))

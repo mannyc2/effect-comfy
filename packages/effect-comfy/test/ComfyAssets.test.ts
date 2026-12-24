@@ -476,8 +476,8 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
           ComfySchema.RunEvent.guards.Executed(event) ? Option.some(event) : Option.none()
         )
       )
-      assert.deepStrictEqual(ComfySchema.imagesOf({ [executed.node]: executed.output }), [expectedRef])
-      assert.deepStrictEqual(ComfySchema.filesOf({ [executed.node]: executed.output }), [expectedRef])
+      assert.deepStrictEqual(ComfySchema.imagesOf({ [executed.nodeId]: executed.output }), [expectedRef])
+      assert.deepStrictEqual(ComfySchema.filesOf({ [executed.nodeId]: executed.output }), [expectedRef])
       const folded = Array.reduce(firstEvents, PromptState.initial, (state, event) => PromptState.reduce(state, event))
       assert.deepStrictEqual(ComfySchema.imagesOf(folded.outputs), [expectedRef])
 

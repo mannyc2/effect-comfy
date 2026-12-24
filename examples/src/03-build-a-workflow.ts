@@ -101,13 +101,13 @@ export const program = Effect.gen(function* () {
   })
   yield* Console.log(
     "Output nodes:",
-    Array.map(description.outputs, (output) => output.title ?? output.node)
+    Array.map(description.outputs, (output) => output.title ?? output.nodeId)
   )
 
   // Then run it as any other workflow.
   return yield* comfy("Run", { workflow }).pipe(
     Stream.runForEach((event) =>
-      ComfySchema.RunEvent.guards.Executed(event) ? Console.log(`node ${event.node}:`, event.output) : Effect.void
+      ComfySchema.RunEvent.guards.Executed(event) ? Console.log(`node ${event.nodeId}:`, event.output) : Effect.void
     )
   )
 }).pipe(

@@ -193,9 +193,9 @@ const renamed = (trace: Trace, state: Tracking, nodes: Tracking["nodes"]): Effec
 const followed = Effect.fnUntraced(function* (trace: Trace, state: Tracking, event: RunEvent, at: bigint) {
   const nodes = RunEvent.guards.ProgressState(event) ? { ...state.nodes, ...event.nodes } : state.nodes
   const current = RunEvent.guards.Executing(event)
-    ? event.node
+    ? event.nodeId
     : RunEvent.guards.Progress(event)
-      ? (state.current ?? event.node ?? undefined)
+      ? (state.current ?? event.nodeId ?? undefined)
       : state.current
   const ids = runningNodes(event, { running: Record.keys(state.running), current, nodes })
   const before = yield* renamed(trace, state, nodes)
@@ -229,8 +229,8 @@ const cached = (trace: Trace, ids: ReadonlyArray<string>): Effect.Effect<void> =
     { discard: true }
   )
 
-const progress = (state: Tracking, reading: Bar & { readonly node: string | null }, at: bigint): Tracking => {
-  const source = reading.node ?? state.current
+const progress = (state: Tracking, reading: Bar & { readonly nodeId: string | null }, at: bigint): Tracking => {
+  const source = reading.nodeId ?? state.current
   if (source === undefined) {
     return state
   }
@@ -252,7 +252,7 @@ const queued = Effect.fnUntraced(function* (trace: Trace, state: Tracking, numbe
 
 const react = Effect.fnUntraced(function* (trace: Trace, state: Tracking, event: RunEvent, at: bigint) {
   if (RunEvent.guards.Queued(event)) {
-    return yield* queued(trace, state, event.number)
+    return yield* queued(trace, state, event.queueNumber)
   }
   const begun = yield* started(state, at)
   if (RunEvent.guards.Cached(event)) {

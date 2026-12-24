@@ -303,7 +303,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
                   parameters: Array.map(template.parameters, (parameter) => ({
                     ...parameter,
                     value: Option.getOrUndefined(
-                      Option.flatMap(Record.get(applied, parameter.node), (node) =>
+                      Option.flatMap(Record.get(applied, parameter.nodeId), (node) =>
                         Record.get(node.inputs, parameter.input)
                       )
                     )
@@ -317,7 +317,7 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
             promptId: payload.promptId,
             previews: payload.previews,
             outputs,
-            number: payload.number,
+            queueNumber: payload.queueNumber,
             extraData: payload.extraData,
             workflowMetadata: payload.workflowMetadata
           })

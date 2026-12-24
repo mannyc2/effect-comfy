@@ -257,7 +257,7 @@ export interface Node {
  * @category models
  */
 export interface End {
-  readonly node: string
+  readonly nodeId: string
   readonly slot: number
 }
 
@@ -522,7 +522,7 @@ export const make = Effect.fnUntraced(function* (
             Option.flatMap(saved, ({ link: id }) =>
               Option.map(
                 Predicate.isNotNullish(id) ? Option.fromUndefinedOr(linksById.get(id)) : Option.none(),
-                (link) => linkTo(link, { node: view.id, slot })
+                (link) => linkTo(link, { nodeId: view.id, slot })
               )
             )
           )
@@ -530,7 +530,7 @@ export const make = Effect.fnUntraced(function* (
       ),
       // What feeds the outputs of a subgraph only the links say.
       ...Array.map(
-        Array.filter(links, ({ to }) => to.node === outputsId),
+        Array.filter(links, ({ to }) => to.nodeId === outputsId),
         (link) => linkTo(link, link.to)
       )
     ],
@@ -811,7 +811,7 @@ export const withHighlight = (
       nodes: Array.map(view.nodes, (node) => ({ ...node, faded: !nodes.has(node.id) })),
       links: Array.map(view.links, (link) => ({
         ...link,
-        faded: !nodes.has(link.from.node) || !nodes.has(link.to.node)
+        faded: !nodes.has(link.from.nodeId) || !nodes.has(link.to.nodeId)
       })),
       groups: Array.map(view.groups, (group) => ({ ...group, faded: !groups.has(group.index) }))
     }

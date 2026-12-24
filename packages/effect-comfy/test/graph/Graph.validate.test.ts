@@ -138,22 +138,22 @@ describe("Graph.validate", () => {
 
   it("reports a class the node classes lack, with the classes nearest to it by name or title", () => {
     assert.deepStrictEqual(Graph.validate({ "1": node("KSamplr", {}), "2": node("LoadCheckpoint", {}) }, Nodes), [
-      Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "KSamplr", closest: ["KSampler"] }),
+      Graph.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "KSamplr", closest: ["KSampler"] }),
       Graph.Problem.cases.UnknownNodeClass.make({
-        node: "2",
+        nodeId: "2",
         classType: "LoadCheckpoint",
         closest: ["CheckpointLoaderSimple"]
       })
     ])
     assert.deepStrictEqual(validate({ "1": node("Nothing", {}) }), [
-      Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "Nothing", closest: [] })
+      Graph.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "Nothing", closest: [] })
     ])
   })
 
   it("reports a required input missing, a default notwithstanding, and not an optional one", () => {
     assert.deepStrictEqual(validate(changed("5", { denoise: undefined, steps: undefined })), [
-      Graph.Problem.cases.MissingInput.make({ node: "5", classType: "KSampler", input: "steps" }),
-      Graph.Problem.cases.MissingInput.make({ node: "5", classType: "KSampler", input: "denoise" })
+      Graph.Problem.cases.MissingInput.make({ nodeId: "5", classType: "KSampler", input: "steps" }),
+      Graph.Problem.cases.MissingInput.make({ nodeId: "5", classType: "KSampler", input: "denoise" })
     ])
     assert.deepStrictEqual(
       validate({ ...txt2img, "8": node("ImageScaleBy", { image: ["6", 0], upscale_method: "area", scale_by: 2 }) }),
@@ -168,28 +168,28 @@ describe("Graph.validate", () => {
     }
     assert.deepStrictEqual(validate({ ...workflow, "2": node("CLIPTextEncode", { text: 5, clip: ["1", 1] }) }), [
       Graph.Problem.cases.WrongKind.make({
-        node: "2",
+        nodeId: "2",
         classType: "CLIPTextEncode",
         input: "text",
         type: "STRING",
         value: 5
       }),
       Graph.Problem.cases.WrongKind.make({
-        node: "8",
+        nodeId: "8",
         classType: "ImageScaleBy",
         input: "upscale_method",
         type: "COMBO",
         value: { pick: "area" }
       }),
       Graph.Problem.cases.WrongKind.make({
-        node: "8",
+        nodeId: "8",
         classType: "ImageScaleBy",
         input: "scale_by",
         type: "FLOAT",
         value: "2"
       }),
       Graph.Problem.cases.WrongKind.make({
-        node: "8",
+        nodeId: "8",
         classType: "ImageScaleBy",
         input: "sharpen",
         type: "BOOLEAN",
@@ -197,31 +197,43 @@ describe("Graph.validate", () => {
       })
     ])
     assert.deepStrictEqual(validate(changed("5", { steps: "20" })), [
-      Graph.Problem.cases.WrongKind.make({ node: "5", classType: "KSampler", input: "steps", type: "INT", value: "20" })
+      Graph.Problem.cases.WrongKind.make({
+        nodeId: "5",
+        classType: "KSampler",
+        input: "steps",
+        type: "INT",
+        value: "20"
+      })
     ])
   })
 
   it("reports a fraction for an integer, and a number past either bound", () => {
     assert.deepStrictEqual(validate(changed("5", { steps: 2.5, denoise: 1.5 })), [
-      Graph.Problem.cases.NotInteger.make({ node: "5", classType: "KSampler", input: "steps", value: 2.5 }),
-      Graph.Problem.cases.AboveMax.make({ node: "5", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
+      Graph.Problem.cases.NotInteger.make({ nodeId: "5", classType: "KSampler", input: "steps", value: 2.5 }),
+      Graph.Problem.cases.AboveMax.make({ nodeId: "5", classType: "KSampler", input: "denoise", value: 1.5, max: 1 })
     ])
     assert.deepStrictEqual(validate(changed("4", { width: 8 })), [
-      Graph.Problem.cases.BelowMin.make({ node: "4", classType: "EmptyLatentImage", input: "width", value: 8, min: 16 })
+      Graph.Problem.cases.BelowMin.make({
+        nodeId: "4",
+        classType: "EmptyLatentImage",
+        input: "width",
+        value: 8,
+        min: 16
+      })
     ])
   })
 
   it("reports a value not among a combo's choices, with the nearest or all of them", () => {
     assert.deepStrictEqual(validate(changed("5", { sampler_name: "eulr", scheduler: "linear" })), [
       Graph.Problem.cases.UnknownChoice.make({
-        node: "5",
+        nodeId: "5",
         classType: "KSampler",
         input: "sampler_name",
         value: "eulr",
         choices: Template.Choices.cases.Closest.make({ choices: ["euler"] })
       }),
       Graph.Problem.cases.UnknownChoice.make({
-        node: "5",
+        nodeId: "5",
         classType: "KSampler",
         input: "scheduler",
         value: "linear",
@@ -245,15 +257,15 @@ describe("Graph.validate", () => {
 
   it("reports a list that is no link, a link to a node or an output that is not there, and one of another type", () => {
     assert.deepStrictEqual(validate(changed("6", { samples: ["5"], vae: ["1", "2"] })), [
-      Graph.Problem.cases.MalformedLink.make({ node: "6", classType: "VAEDecode", input: "samples" }),
-      Graph.Problem.cases.MalformedLink.make({ node: "6", classType: "VAEDecode", input: "vae" })
+      Graph.Problem.cases.MalformedLink.make({ nodeId: "6", classType: "VAEDecode", input: "samples" }),
+      Graph.Problem.cases.MalformedLink.make({ nodeId: "6", classType: "VAEDecode", input: "vae" })
     ])
     assert.deepStrictEqual(validate(changed("7", { images: ["99", 0] })), [
-      Graph.Problem.cases.MissingSource.make({ node: "7", classType: "SaveImage", input: "images", source: "99" })
+      Graph.Problem.cases.MissingSource.make({ nodeId: "7", classType: "SaveImage", input: "images", source: "99" })
     ])
     assert.deepStrictEqual(validate(changed("7", { images: ["6", 1] })), [
       Graph.Problem.cases.MissingOutput.make({
-        node: "7",
+        nodeId: "7",
         classType: "SaveImage",
         input: "images",
         source: "6",
@@ -264,7 +276,7 @@ describe("Graph.validate", () => {
     ])
     assert.deepStrictEqual(validate(changed("5", { model: ["1", 1], steps: ["1", 0] })), [
       Graph.Problem.cases.TypeMismatch.make({
-        node: "5",
+        nodeId: "5",
         classType: "KSampler",
         input: "model",
         source: "1",
@@ -274,7 +286,7 @@ describe("Graph.validate", () => {
         expected: "MODEL"
       }),
       Graph.Problem.cases.TypeMismatch.make({
-        node: "5",
+        nodeId: "5",
         classType: "KSampler",
         input: "steps",
         source: "1",
@@ -291,7 +303,7 @@ describe("Graph.validate", () => {
     assert.deepStrictEqual(validate(linked(["1", 1], ["2", 0])), [])
     assert.deepStrictEqual(validate(linked(["2", 0], ["1", 0])), [
       Graph.Problem.cases.TypeMismatch.make({
-        node: "3",
+        nodeId: "3",
         classType: "ExampleDynamic",
         input: "either",
         source: "2",
@@ -305,7 +317,7 @@ describe("Graph.validate", () => {
 
   it("does not check a link from a node whose class is unknown, which is reported itself", () => {
     assert.deepStrictEqual(validate({ ...txt2img, "1": node("Mystery", {}) }), [
-      Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "Mystery", closest: [] })
+      Graph.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "Mystery", closest: [] })
     ])
   })
 
@@ -324,14 +336,14 @@ describe("Graph.validate", () => {
     assert.deepStrictEqual(validate(batched({ "images.image0": ["1", 0], "images.image1": ["1", 0] })), [])
     assert.deepStrictEqual(validate(batched({ "images.image1": ["1", 0], "images.image3": ["1", 1] })), [
       Graph.Problem.cases.TooFewCopies.make({
-        node: "2",
+        nodeId: "2",
         classType: "BatchImagesNode",
         input: "images",
         min: 2,
         missing: ["images.image0"]
       }),
       Graph.Problem.cases.TypeMismatch.make({
-        node: "2",
+        nodeId: "2",
         classType: "BatchImagesNode",
         input: "images.image3",
         source: "1",
@@ -347,7 +359,7 @@ describe("Graph.validate", () => {
     assert.deepStrictEqual(validate(saved({ format: "png", "format.compression": 6 })), [])
     assert.deepStrictEqual(validate(saved({ format: "png", "format.compression": 12 })), [
       Graph.Problem.cases.AboveMax.make({
-        node: "2",
+        nodeId: "2",
         classType: "SaveImageAdvanced",
         input: "format.compression",
         value: 12,
@@ -355,11 +367,11 @@ describe("Graph.validate", () => {
       })
     ])
     assert.deepStrictEqual(validate(saved({ format: "exr" })), [
-      Graph.Problem.cases.MissingInput.make({ node: "2", classType: "SaveImageAdvanced", input: "format.bit_depth" })
+      Graph.Problem.cases.MissingInput.make({ nodeId: "2", classType: "SaveImageAdvanced", input: "format.bit_depth" })
     ])
     assert.deepStrictEqual(validate(saved({ format: "gif", "format.compression": 6 })), [
       Graph.Problem.cases.UnknownOption.make({
-        node: "2",
+        nodeId: "2",
         classType: "SaveImageAdvanced",
         input: "format",
         value: "gif",
@@ -368,7 +380,7 @@ describe("Graph.validate", () => {
     ])
     assert.deepStrictEqual(validate(saved({ format: ["1", 0] })), [
       Graph.Problem.cases.WrongKind.make({
-        node: "2",
+        nodeId: "2",
         classType: "SaveImageAdvanced",
         input: "format",
         type: "COMFY_DYNAMICCOMBO_V3",
@@ -376,12 +388,12 @@ describe("Graph.validate", () => {
       })
     ])
     assert.deepStrictEqual(validate(saved({})), [
-      Graph.Problem.cases.MissingInput.make({ node: "2", classType: "SaveImageAdvanced", input: "format" })
+      Graph.Problem.cases.MissingInput.make({ nodeId: "2", classType: "SaveImageAdvanced", input: "format" })
     ])
   })
 
   it("reports a DynamicGroup with too few rows, a row past its last, a name that is no row's field, and checks each row", () => {
-    const at = { node: "2", classType: "LoadLoraModel" }
+    const at = { nodeId: "2", classType: "LoadLoraModel" }
     assert.deepStrictEqual(validate(withLoras({ "loras.0.lora_name": "a.safetensors", "loras.2.strength": 0.5 })), [
       Graph.Problem.cases.MissingInput.make({ ...at, input: "loras.2.lora_name" })
     ])
@@ -433,7 +445,7 @@ describe("Graph.validate", () => {
       outputs: []
     })
     const inputs = { "images.a": undefined, "loras.0.strength": undefined, "loras.x": undefined }
-    const at = { node: "1", classType: "Batch" }
+    const at = { nodeId: "1", classType: "Batch" }
     assert.deepStrictEqual(Graph.validate({ "1": { class_type: "Batch", inputs } }, { Batch: Grown }), [
       Graph.Problem.cases.TooFewCopies.make({ ...at, input: "images", min: 1, missing: ["images.a"] }),
       Graph.Problem.cases.TooFewRows.make({ ...at, input: "loras", rows: 0, min: 1 })
@@ -452,7 +464,7 @@ describe("Graph.validate", () => {
     assert.deepStrictEqual(
       problems,
       Array.map(["1", "2"], (id) =>
-        Graph.Problem.cases.MissingSource.make({ node: id, classType: "Odd", input: "weird", source: "3" })
+        Graph.Problem.cases.MissingSource.make({ nodeId: id, classType: "Odd", input: "weird", source: "3" })
       )
     )
     const fromImage = Graph.validate(
@@ -464,7 +476,7 @@ describe("Graph.validate", () => {
     )
     assert.deepStrictEqual(fromImage, [
       Graph.Problem.cases.TypeMismatch.make({
-        node: "2",
+        nodeId: "2",
         classType: "Odd",
         input: "text",
         source: "1",
@@ -486,7 +498,7 @@ describe("Graph.validate", () => {
     ])
     assert.strictEqual(
       Graph.describeProblem(
-        Graph.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "Nothing", closest: [] })
+        Graph.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "Nothing", closest: [] })
       ),
       "Node 1 is a Nothing, a class the node classes it was checked against do not have. Generate the node classes again (comfy codegen) from a server that has it, or remove node 1."
     )
@@ -573,13 +585,13 @@ for (const version of Recording.recorded) {
             ["UnknownNodeClass"]
           )
           assert.deepStrictEqual(Graph.validate(yield* promptOf(recording, "reject a required input missing"), nodes), [
-            Graph.Problem.cases.MissingInput.make({ node: "1", classType: "SaveImage", input: "images" })
+            Graph.Problem.cases.MissingInput.make({ nodeId: "1", classType: "SaveImage", input: "images" })
           ])
           assert.deepStrictEqual(
             Graph.validate(yield* promptOf(recording, "reject a link to a node that is not there"), nodes),
             [
               Graph.Problem.cases.MissingSource.make({
-                node: "1",
+                nodeId: "1",
                 classType: "SaveImage",
                 input: "images",
                 source: "99"
@@ -592,21 +604,21 @@ for (const version of Recording.recorded) {
             Graph.validate(yield* promptOf(recording, "reject values out of range or not among the choices"), nodes),
             [
               Graph.Problem.cases.BelowMin.make({
-                node: "1",
+                nodeId: "1",
                 classType: "EmptyImage",
                 input: "width",
                 value: 0,
                 min: 1
               }),
               Graph.Problem.cases.UnknownChoice.make({
-                node: "3",
+                nodeId: "3",
                 classType: "ColorTransfer",
                 input: "method",
                 value: "nope",
                 choices: Template.Choices.cases.All.make({ choices: Recording.colorTransferMethods(version) })
               }),
               Graph.Problem.cases.UnknownOption.make({
-                node: "3",
+                nodeId: "3",
                 classType: "ColorTransfer",
                 input: "source_stats",
                 value: "nope",

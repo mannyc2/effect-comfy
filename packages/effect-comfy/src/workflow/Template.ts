@@ -87,7 +87,7 @@ export type Settings = typeof Settings.Type
  * (`loras.0.lora_name`, `loras.1.lora_name`); the DynamicCombo or
  * DynamicGroup itself is not, since it decides which inputs the node has.
  *
- * - `address`: `<node>.<input>`, always unique.
+ * - `address`: `<nodeId>.<input>`, always unique.
  * - `names`: the other names it answers to: `<title>.<input>` when its node's
  *   title is unique and that is no input's address, and the names its
  *   settings give it.
@@ -99,7 +99,7 @@ export type Settings = typeof Settings.Type
  */
 export const Parameter = Schema.Struct({
   address: Schema.String,
-  node: Schema.String,
+  nodeId: Schema.String,
   input: Schema.String,
   classType: Schema.String,
   title: Schema.optional(Schema.String),
@@ -123,7 +123,7 @@ export type Parameter = typeof Parameter.Type
  * @category models
  */
 export const OutputNode = Schema.Struct({
-  node: Schema.String,
+  nodeId: Schema.String,
   classType: Schema.String,
   title: Schema.optional(Schema.String)
 })
@@ -194,7 +194,7 @@ export type Description = typeof Description.Type
  * const description = Template.describe(template)
  *
  * description.description // => "A cat in a hat"
- * description.outputs // => [{ node: "9", classType: "SaveImage", title: "Save Image" }]
+ * description.outputs // => [{ nodeId: "9", classType: "SaveImage", title: "Save Image" }]
  * Predicate.hasProperty(description, "workflow") // => false
  * ```
  *
@@ -307,21 +307,21 @@ const MAX_LISTED_CHOICES = 10
 export const Problem = Schema.TaggedUnion({
   EditorFormat: {},
   BadSettings: { message: Schema.String },
-  MalformedNode: { node: Schema.String, message: Schema.String },
-  UnknownNodeClass: { node: Schema.String, classType: Schema.String },
-  UnknownInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  MalformedNode: { nodeId: Schema.String, message: Schema.String },
+  UnknownNodeClass: { nodeId: Schema.String, classType: Schema.String },
+  UnknownInput: { nodeId: Schema.String, classType: Schema.String, input: Schema.String },
   NoOutputNode: {},
-  MalformedLink: { node: Schema.String, input: Schema.String },
-  MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  MalformedLink: { nodeId: Schema.String, input: Schema.String },
+  MissingSource: { nodeId: Schema.String, input: Schema.String, source: Schema.String },
   MissingOutput: {
-    node: Schema.String,
+    nodeId: Schema.String,
     input: Schema.String,
     source: Schema.String,
     sourceClass: Schema.String,
     slot: Schema.Int,
     outputs: Schema.Int
   },
-  MissingInput: { node: Schema.String, classType: Schema.String, input: Schema.String },
+  MissingInput: { nodeId: Schema.String, classType: Schema.String, input: Schema.String },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) },
   UnknownName: { name: Schema.String, closest: NearestNames },
   AmbiguousName: { name: Schema.String, candidates: Schema.Array(Schema.String) },
@@ -430,18 +430,18 @@ export const describeProblem: (problem: Problem) => string = Problem.match({
     "This workflow is in the editor's format (File > Save). Export it in the API format (File > Export (API)), or convert it with EditorWorkflow.toApi.",
   BadSettings: ({ message }) =>
     `The workflow's ${settingsKey} settings cannot be read: ${message}. Fix them, or remove them to use the defaults.`,
-  MalformedNode: ({ message, node }) =>
-    `Node ${node} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
-  UnknownNodeClass: ({ classType, node }) => Format.unknownNodeClass(node, classType),
-  UnknownInput: ({ classType, input, node }) =>
-    `Node ${node} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
+  MalformedNode: ({ message, nodeId }) =>
+    `Node ${nodeId} is not a ComfyUI node: ${message}. Export the workflow from ComfyUI again.`,
+  UnknownNodeClass: ({ classType, nodeId }) => Format.unknownNodeClass(nodeId, classType),
+  UnknownInput: ({ classType, input, nodeId }) =>
+    `Node ${nodeId} sets "${input}", which ${classType} does not have. Remove it, or update the node to the version that has it.`,
   NoOutputNode: () =>
     "The workflow has no output node, one that saves or shows a result (such as SaveImage or PreviewImage), so ComfyUI would run nothing and refuses it. Add one, linked to the result to keep.",
-  MalformedLink: ({ input, node }) => Format.malformedLink(node, input),
-  MissingSource: ({ input, node, source }) => Format.missingSource(node, input, source),
+  MalformedLink: ({ input, nodeId }) => Format.malformedLink(nodeId, input),
+  MissingSource: ({ input, nodeId, source }) => Format.missingSource(nodeId, input, source),
   MissingOutput: (link) => Format.missingOutput(link),
-  MissingInput: ({ classType, input, node }) =>
-    `Node ${node} (${classType}) requires ${input}, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API).`,
+  MissingInput: ({ classType, input, nodeId }) =>
+    `Node ${nodeId} (${classType}) requires ${input}, which the workflow neither links nor gives a value. Link it to another node's output, or, when the editor fills it (a 3D viewer's state, say), export the workflow from the editor with File > Export (API).`,
   Loop: ({ nodes }) => Format.loop(nodes),
   UnknownName: ({ closest, name }) =>
     `"${name}" names no input of this workflow. ${suggest(closest, "List the parameters to see the names it takes.")}`,
@@ -660,7 +660,7 @@ const nameIndex = (
   const fromParameters = Array.flatMap(parameters, (parameter) =>
     Array.map(
       [parameter.address, ...parameter.names],
-      (name) => [name, targetOf(parameter.node, parameter.input)] as const
+      (name) => [name, targetOf(parameter.nodeId, parameter.input)] as const
     )
   )
   return Record.map(
@@ -820,7 +820,7 @@ const parametersOf = (
     problems: [
       ...Array.filterMap(Record.keys(apiNode.inputs), (input) =>
         isUndeclared(spec, input)
-          ? Result.succeed(Problem.cases.UnknownInput.make({ node, classType: apiNode.class_type, input }))
+          ? Result.succeed(Problem.cases.UnknownInput.make({ nodeId: node, classType: apiNode.class_type, input }))
           : Result.failVoid
       ),
       // A DynamicCombo that holds none of its options' keys: ComfyUI then
@@ -851,7 +851,7 @@ const parametersOf = (
       }
       return Result.succeed<Parameter>({
         address: addressOf(node, slot.name),
-        node,
+        nodeId: node,
         input: slot.name,
         classType: apiNode.class_type,
         title,
@@ -890,13 +890,13 @@ const linkProblemsOf = (
     )
   const running = HashSet.fromIterable(ApiGraph.upstream(links.graph, ends))
   const runs = (node: string) => HashSet.has(running, node)
-  const malformed = Array.filter(links.malformed, ({ node }) => runs(node))
-  const missingSources = Array.filter(links.missing, ({ node }) => runs(node))
+  const malformed = Array.filter(links.malformed, ({ nodeId }) => runs(nodeId))
+  const missingSources = Array.filter(links.missing, ({ nodeId }) => runs(nodeId))
   const missingOutputs = Array.map(
     ApiGraph.missingOutputs(
       nodes,
       specs,
-      Array.filter(links.links, ({ node }) => runs(node))
+      Array.filter(links.links, ({ nodeId }) => runs(nodeId))
     ),
     (missing) => Problem.cases.MissingOutput.make(missing)
   )
@@ -911,7 +911,7 @@ const linkProblemsOf = (
               (NodeSpec.InputSpec.guards.Link(slot.spec) || isDynamicCombo(slot)) &&
               !Record.has(apiNode.inputs, slot.name)
                 ? Result.succeed(
-                    Problem.cases.MissingInput.make({ node, classType: apiNode.class_type, input: slot.name })
+                    Problem.cases.MissingInput.make({ nodeId: node, classType: apiNode.class_type, input: slot.name })
                   )
                 : Result.failVoid
             )
@@ -919,10 +919,10 @@ const linkProblemsOf = (
       : []
   )
   const incomplete = HashSet.fromIterable([
-    ...Array.map(missingInputs, ({ node }) => node),
-    ...Array.map(links.malformed, ({ node }) => node),
-    ...Array.map(links.missing, ({ node }) => node),
-    ...Array.map(missingOutputs, ({ node }) => node),
+    ...Array.map(missingInputs, ({ nodeId }) => nodeId),
+    ...Array.map(links.malformed, ({ nodeId }) => nodeId),
+    ...Array.map(links.missing, ({ nodeId }) => nodeId),
+    ...Array.map(missingOutputs, ({ nodeId }) => nodeId),
     ...Array.flatten(loops),
     ...Array.filter(Record.keys(nodes), (node) => Option.isNone(classOf(node)))
   ])
@@ -939,7 +939,7 @@ const linkProblemsOf = (
 }
 
 const outputNode = (outputs: ReadonlyArray<OutputNode>, name: string): Result.Result<string, Problem> => {
-  if (Array.some(outputs, (output) => output.node === name)) {
+  if (Array.some(outputs, (output) => output.nodeId === name)) {
     return Result.succeed(name)
   }
   const titled = Array.filter(outputs, (output) => output.title === name)
@@ -947,23 +947,23 @@ const outputNode = (outputs: ReadonlyArray<OutputNode>, name: string): Result.Re
     // One name for each output node near it: its title when that is as near
     // as its id and names no other output node (by title or id), otherwise its id.
     const namesOf = (output: OutputNode): ReadonlyArray<string> =>
-      Predicate.isUndefined(output.title) ? [output.node] : [output.title, output.node]
+      Predicate.isUndefined(output.title) ? [output.nodeId] : [output.title, output.nodeId]
     const uniquelyNamed = (output: OutputNode): ReadonlyArray<string> =>
       Array.filter(
         namesOf(output),
         (each) =>
-          each === output.node ||
-          !Array.some(outputs, (other) => other !== output && (other.title === each || other.node === each))
+          each === output.nodeId ||
+          !Array.some(outputs, (other) => other !== output && (other.title === each || other.nodeId === each))
       )
     const closest = Array.map(
       Closest.closest(name, outputs, (output) => namesOf(output)),
-      (output) => Option.getOrElse(Closest.nearestText(name, uniquelyNamed(output)), () => output.node)
+      (output) => Option.getOrElse(Closest.nearestText(name, uniquelyNamed(output)), () => output.nodeId)
     )
     return Result.fail(Problem.cases.UnknownOutput.make({ name, closest }))
   }
   return titled.length === 1
-    ? Result.succeed(titled[0].node)
-    : Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: Array.map(titled, (output) => output.node) }))
+    ? Result.succeed(titled[0].nodeId)
+    : Result.fail(Problem.cases.AmbiguousName.make({ name, candidates: Array.map(titled, (output) => output.nodeId) }))
 }
 
 const resolveOutputs = (
@@ -987,7 +987,7 @@ const selectOutputs = (
     return {
       noOutputNode: Array.isReadonlyArrayEmpty(outputs) && allClassesKnown,
       problems: [],
-      checked: Array.map(outputs, ({ node }) => node)
+      checked: Array.map(outputs, ({ nodeId }) => nodeId)
     }
   }
   if (Array.isReadonlyArrayEmpty(requested)) {
@@ -1018,7 +1018,7 @@ const withValues = (
   values: ReadonlyArray<{ readonly parameter: Parameter; readonly value: unknown }>
 ): Record<string, ApiNode> =>
   Record.map(workflow, (apiNode, node) => {
-    const own = Array.filter(values, ({ parameter }) => parameter.node === node)
+    const own = Array.filter(values, ({ parameter }) => parameter.nodeId === node)
     return Array.isReadonlyArrayNonEmpty(own)
       ? {
           ...apiNode,
@@ -1160,7 +1160,7 @@ export const make: (
   }
   const decoded = Array.map(Record.toEntries(workflow), ([node, entry]) =>
     Result.mapBoth(decodeNode(entry), {
-      onFailure: (error) => Problem.cases.MalformedNode.make({ node, message: error.message }),
+      onFailure: (error) => Problem.cases.MalformedNode.make({ nodeId: node, message: error.message }),
       onSuccess: (apiNode) => [node, apiNode] as const
     })
   )
@@ -1178,15 +1178,15 @@ export const make: (
     Option.match(Record.get(specs, apiNode.class_type), {
       onNone: () => ({
         parameters: [],
-        problems: [Problem.cases.UnknownNodeClass.make({ node, classType: apiNode.class_type })]
+        problems: [Problem.cases.UnknownNodeClass.make({ nodeId: node, classType: apiNode.class_type })]
       }),
       onSome: (spec) =>
         parametersOf(node, apiNode, spec, Option.contains(Record.get(titleCounts, titleOf(apiNode) ?? ""), 1))
     })
   )
-  const outputs = Array.filterMap(Record.toEntries(nodes), ([node, apiNode]) =>
+  const outputs = Array.filterMap(Record.toEntries(nodes), ([nodeId, apiNode]) =>
     Option.exists(Record.get(specs, apiNode.class_type), (spec) => spec.outputNode)
-      ? Result.succeed({ node, classType: apiNode.class_type, title: titleOf(apiNode) })
+      ? Result.succeed({ nodeId, classType: apiNode.class_type, title: titleOf(apiNode) })
       : Result.failVoid
   )
   const allFound = Array.flatMap(read, ({ parameters }) => parameters)

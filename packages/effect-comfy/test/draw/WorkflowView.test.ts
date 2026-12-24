@@ -105,7 +105,7 @@ describe("WorkflowView.make", () => {
         ]
       )
       assert.deepStrictEqual(
-        Array.map(links, ({ from, to }) => [from.node, to.node]),
+        Array.map(links, ({ from, to }) => [from.nodeId, to.nodeId]),
         [["3", "4"]]
       )
     })
@@ -374,8 +374,8 @@ describe("WorkflowView.make", () => {
           {
             id: "5",
             type: "IMAGE",
-            from: { node: "1", slot: 0 },
-            to: { node: "2", slot: 0 },
+            from: { nodeId: "1", slot: 0 },
+            to: { nodeId: "2", slot: 0 },
             through,
             hidden: false,
             name: Option.none(),

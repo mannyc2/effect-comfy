@@ -474,7 +474,7 @@ describe("EditorWorkflow.fromApi", () => {
         EditorWorkflow.fromApi(video({ model: "v3", "model.seed": 10, watermark: true }), classes)
       )
       assert.deepStrictEqual(problems, [
-        EditorWorkflow.Problem.cases.UnknownInput.make({ node: "1", classType: "Video", input: "model.seed" })
+        EditorWorkflow.Problem.cases.UnknownInput.make({ nodeId: "1", classType: "Video", input: "model.seed" })
       ])
     })
   )
@@ -754,17 +754,17 @@ describe("EditorWorkflow.fromApi", () => {
         }),
         [
           EditorWorkflow.Problem.cases.Unplaceable.make({
-            node: "1",
+            nodeId: "1",
             input: "index",
             reason: "the editor works this out from the node's other widgets when it queues, and sends another value"
           }),
           EditorWorkflow.Problem.cases.Unplaceable.make({
-            node: "3",
+            nodeId: "3",
             input: "image",
             reason: "the editor sends a value of its own for this widget"
           }),
           EditorWorkflow.Problem.cases.Unplaceable.make({
-            node: "4",
+            nodeId: "4",
             input: "player",
             reason: "the editor saves this widget's value but never sends it"
           })
@@ -785,15 +785,15 @@ describe("EditorWorkflow.fromApi", () => {
       const rewrites =
         "the editor rewrites dynamic prompts when it queues, and cannot send a backslash before {, nor one at the end"
       assert.deepStrictEqual(problems, [
-        EditorWorkflow.Problem.cases.QueueTimeValue.make({ node: "2", input: "text", reason: rewrites }),
-        EditorWorkflow.Problem.cases.QueueTimeValue.make({ node: "3", input: "text", reason: rewrites }),
+        EditorWorkflow.Problem.cases.QueueTimeValue.make({ nodeId: "2", input: "text", reason: rewrites }),
+        EditorWorkflow.Problem.cases.QueueTimeValue.make({ nodeId: "3", input: "text", reason: rewrites }),
         EditorWorkflow.Problem.cases.QueueTimeValue.make({
-          node: "4",
+          nodeId: "4",
           input: "image",
           reason: "the editor takes a picture with the webcam for this when it queues; load one with LoadImage instead"
         }),
         EditorWorkflow.Problem.cases.QueueTimeValue.make({
-          node: "5",
+          nodeId: "5",
           input: "filename_prefix",
           reason: "the editor fills in %date:\u{2026}% patterns here when it queues; write the prefix it should send"
         })
@@ -841,7 +841,7 @@ describe("EditorWorkflow.fromApi", () => {
       )
       assert.deepStrictEqual(refused.problems, [
         EditorWorkflow.Problem.cases.QueueTimeValue.make({
-          node: "1",
+          nodeId: "1",
           input: "filename_prefix",
           reason: "the editor fills in %date:\u{2026}% patterns here when it queues; write the prefix it should send"
         })
@@ -887,7 +887,7 @@ describe("EditorWorkflow.fromApi", () => {
       })
       assert.deepStrictEqual(problems, [
         EditorWorkflow.Problem.cases.Unplaceable.make({
-          node: "2",
+          nodeId: "2",
           input: "format",
           reason: "ComfyUI matches a link to none of its options, and the editor holds one of them"
         })
@@ -910,20 +910,20 @@ describe("EditorWorkflow.fromApi", () => {
         }),
         [
           EditorWorkflow.Problem.cases.Unplaceable.make({
-            node: "1",
+            nodeId: "1",
             input: "upload",
             reason: "its widget has no socket in the editor, so no link can reach it"
           }),
-          EditorWorkflow.Problem.cases.Unplaceable.make({ node: "2", input: "image", reason: socket }),
-          EditorWorkflow.Problem.cases.Unplaceable.make({ node: "3", input: "values.b", reason: socket }),
-          EditorWorkflow.Problem.cases.UnknownInput.make({ node: "3", classType: "StringFormat", input: "values.e" }),
-          EditorWorkflow.Problem.cases.Unplaceable.make({ node: "4", input: "images.image0", reason: socket }),
+          EditorWorkflow.Problem.cases.Unplaceable.make({ nodeId: "2", input: "image", reason: socket }),
+          EditorWorkflow.Problem.cases.Unplaceable.make({ nodeId: "3", input: "values.b", reason: socket }),
+          EditorWorkflow.Problem.cases.UnknownInput.make({ nodeId: "3", classType: "StringFormat", input: "values.e" }),
+          EditorWorkflow.Problem.cases.Unplaceable.make({ nodeId: "4", input: "images.image0", reason: socket }),
           EditorWorkflow.Problem.cases.Unplaceable.make({
-            node: "5",
+            nodeId: "5",
             input: "loras",
             reason: "its widget has no socket in the editor, so no link can reach it"
           }),
-          EditorWorkflow.Problem.cases.UnknownInput.make({ node: "6", classType: "KSampler", input: "seeds" })
+          EditorWorkflow.Problem.cases.UnknownInput.make({ nodeId: "6", classType: "KSampler", input: "seeds" })
         ]
       )
     })
@@ -984,8 +984,8 @@ describe("EditorWorkflow.fromApi", () => {
         )
       )
       assert.deepStrictEqual(refused.problems, [
-        EditorWorkflow.Problem.cases.UnknownNodeClass.make({ node: "1", classType: "NotInstalled" }),
-        EditorWorkflow.Problem.cases.EditorOnlyClass.make({ node: "2", classType: "Reroute" }),
+        EditorWorkflow.Problem.cases.UnknownNodeClass.make({ nodeId: "1", classType: "NotInstalled" }),
+        EditorWorkflow.Problem.cases.EditorOnlyClass.make({ nodeId: "2", classType: "Reroute" }),
         EditorWorkflow.Problem.cases.Loop.make({ nodes: ["3", "4"] })
       ])
     })
@@ -1005,12 +1005,12 @@ describe("EditorWorkflow.fromApi", () => {
           "8": { class_type: "ImageScaleBy", inputs: { image: ["7", 0], upscale_method: "area", scale_by: 2 } }
         }),
         [
-          EditorWorkflow.Problem.cases.UnknownNodeClass.make({ node: "2", classType: "NotInstalled" }),
-          EditorWorkflow.Problem.cases.EditorOnlyClass.make({ node: "3", classType: "Reroute" }),
-          EditorWorkflow.Problem.cases.MalformedLink.make({ node: "4", input: "images" }),
-          EditorWorkflow.Problem.cases.MissingSource.make({ node: "5", input: "images", source: "9" }),
+          EditorWorkflow.Problem.cases.UnknownNodeClass.make({ nodeId: "2", classType: "NotInstalled" }),
+          EditorWorkflow.Problem.cases.EditorOnlyClass.make({ nodeId: "3", classType: "Reroute" }),
+          EditorWorkflow.Problem.cases.MalformedLink.make({ nodeId: "4", input: "images" }),
+          EditorWorkflow.Problem.cases.MissingSource.make({ nodeId: "5", input: "images", source: "9" }),
           EditorWorkflow.Problem.cases.MissingOutput.make({
-            node: "6",
+            nodeId: "6",
             input: "images",
             source: "1",
             sourceClass: "LoadImage",

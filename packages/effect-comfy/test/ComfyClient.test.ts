@@ -91,11 +91,11 @@ const tags = (events: ReadonlyArray<ComfySchema.RunEvent>) =>
       Queued: () => "Queued",
       Started: () => "Started",
       Cached: () => "Cached",
-      Executing: (e) => `Executing ${e.node}`,
+      Executing: (e) => `Executing ${e.nodeId}`,
       Progress: (e) => `Progress ${e.value}/${e.max}`,
       ProgressState: (e) => `ProgressState ${Record.keys(e.nodes).length}`,
-      Preview: (e) => `Preview ${e.node}`,
-      Executed: (e) => `Executed ${e.node}`,
+      Preview: (e) => `Preview ${e.nodeId}`,
+      Executed: (e) => `Executed ${e.nodeId}`,
       Succeeded: () => "Succeeded"
     })
   )
@@ -1753,7 +1753,9 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       yield* fake.dropSockets
       yield* TestClock.adjust("30 seconds")
       assert.deepStrictEqual(yield* Effect.flip(Queue.collect(run)), unreachable)
-      assert.deepStrictEqual((yield* comfy("GetQueue")).pending, [{ promptId: queued.promptId, number: queued.number }])
+      assert.deepStrictEqual((yield* comfy("GetQueue")).pending, [
+        { promptId: queued.promptId, queueNumber: queued.queueNumber }
+      ])
     }).pipe(Effect.scoped)
   )
 
@@ -1828,7 +1830,7 @@ layer(Env, { buildPerTest: true })("A run over a network that fails", (it) => {
       })
       yield* TestClock.adjust("5 seconds")
       yield* fake.release
-      yield* waitFor(seen, (event) => ComfyEvents.ServerEvent.guards.Executing(event) && event.node === null)
+      yield* waitFor(seen, (event) => ComfyEvents.ServerEvent.guards.Executing(event) && event.nodeId === null)
       yield* Deferred.succeed(finished, undefined)
       assert.deepStrictEqual(tags(yield* Queue.collect(run)), [
         "ProgressState 1",
@@ -2008,7 +2010,7 @@ layer(Env, { buildPerTest: true })("WatchPrompt", (it) => {
         Effect.forkScoped
       )
       const [queued] = yield* Queue.takeN(events, 1)
-      assert.deepStrictEqual(queued, ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 0 }))
+      assert.deepStrictEqual(queued, ComfySchema.RunEvent.cases.Queued.make({ promptId, queueNumber: 0 }))
       yield* fake.release
       yield* Fiber.join(fiber)
       const rest = yield* Queue.takeAll(events)
@@ -2452,10 +2454,10 @@ layer(FakeComfyNode, { buildPerTest: true })("ComfyHost", (it) => {
 
       const events = yield* Fiber.join(heard)
       assert.deepInclude(events, ExecutionStart.make({ promptId }))
-      assert.deepInclude(events, ProgressText.make({ promptId, node: "9", text: "Dear Alice," }))
+      assert.deepInclude(events, ProgressText.make({ promptId, nodeId: "9", text: "Dear Alice," }))
       assert.deepInclude(
         events,
-        ChatOutput.make({ promptId, node: "9", message: { ...message, messageId: "m1", mediaTags: [] } })
+        ChatOutput.make({ promptId, nodeId: "9", message: { ...message, messageId: "m1", mediaTags: [] } })
       )
     }).pipe(Effect.scoped)
   )
@@ -2872,7 +2874,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
       const { classRequests } = yield* FakeComfy.Fake
       const description = yield* comfy("DescribeTemplate", { source: inline(txt2img) })
       assert.strictEqual(description.parameters.length, 13)
-      assert.deepStrictEqual(description.outputs, [{ node: "9", classType: "SaveImage", title: "Save Image" }])
+      assert.deepStrictEqual(description.outputs, [{ nodeId: "9", classType: "SaveImage", title: "Save Image" }])
       yield* comfy("DescribeTemplate", { source: inline(txt2img) })
       assert.strictEqual((yield* classRequests).length, 6)
 
@@ -2907,7 +2909,7 @@ layer(Env, { buildPerTest: true })("DescribeTemplate", (it) => {
         })
       )
       assert.deepStrictEqual(problems, [
-        { _tag: "UnknownNodeClass", node: "10", classType: "UpscaleModelLoader" },
+        { _tag: "UnknownNodeClass", nodeId: "10", classType: "UpscaleModelLoader" },
         { _tag: "UnknownName", name: "Prompt.text", closest: [] }
       ])
     }).pipe(Effect.scoped)
@@ -3190,7 +3192,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         EditorWorkflow.ConversionFailed,
         yield* Effect.flip(comfy("DescribeTemplate", { source: inline(editorWithAddedNode(["hi"])) }))
       )
-      assert.deepStrictEqual(missing.problems, [{ _tag: "UnknownNodeClass", node: "1", classType: "AddedNode" }])
+      assert.deepStrictEqual(missing.problems, [{ _tag: "UnknownNodeClass", nodeId: "1", classType: "AddedNode" }])
       assert.deepStrictEqual(
         Array.filter(MutableRef.get(fetched), (name) => name === "SaveImage"),
         ["SaveImage"]
@@ -3277,7 +3279,7 @@ layer(Env, { buildPerTest: true })("RunTemplate", (it) => {
         Stream.runDrain(comfy("RunTemplate", { source: inline(partial), outputs: ["Scaled"], uploads }))
       )
       assert.deepStrictEqual(incomplete, [
-        { _tag: "MissingInput", node: "2", classType: "ImageScaleBy", input: "image" }
+        { _tag: "MissingInput", nodeId: "2", classType: "ImageScaleBy", input: "image" }
       ])
       assert.deepStrictEqual(yield* uploadBodies, [])
       assert.deepStrictEqual(yield* posted("/prompt"), [])
@@ -3593,7 +3595,7 @@ layer(Env, { buildPerTest: true })(
       }).pipe(Effect.scoped)
     )
 
-    it.effect("forwards outputs, number, extraData and workflowMetadata on QueuePrompt, Run and RunTemplate", () =>
+    it.effect("forwards outputs, queueNumber, extraData and workflowMetadata on QueuePrompt, Run and RunTemplate", () =>
       Effect.gen(function* () {
         const comfy = yield* client
         const PromptBody = Schema.Struct({
@@ -3608,14 +3610,14 @@ layer(Env, { buildPerTest: true })(
           comfy("Run", {
             workflow: workflow("KSampler"),
             outputs: ["9"],
-            number: -1,
+            queueNumber: -1,
             extraData: { run_tag: "r-1" }
           })
         )
         yield* ComfySchema.outputsOf(
           comfy("RunTemplate", {
             source: ComfySchema.TemplateSource.cases.Inline.make({ workflow: txt2img }),
-            number: 42,
+            queueNumber: 42,
             extraData: { tpl_tag: "tpl-1" },
             workflowMetadata: { name: "txt2img" }
           })
@@ -3623,7 +3625,7 @@ layer(Env, { buildPerTest: true })(
         yield* comfy("QueuePrompt", {
           workflow: workflow("Waits"),
           outputs: ["9"],
-          number: 7,
+          queueNumber: 7,
           extraData: { trace_id: "t-1", extra_pnginfo: { workflow: { title: "demo" } } },
           workflowMetadata: { tag: "v1", title: "demo" }
         })

@@ -34,7 +34,7 @@ export const arrange = (view: WorkflowView, painter: Painter, measure: Measure):
   const wires = Array.getSomes(
     Array.map(view.links, (link) =>
       Option.map(
-        Option.all([place(link.from.node, "outputs", link.from.slot), place(link.to.node, "inputs", link.to.slot)]),
+        Option.all([place(link.from.nodeId, "outputs", link.from.slot), place(link.to.nodeId, "inputs", link.to.slot)]),
         ([from, to]): Wire => ({ link, from, to })
       )
     )

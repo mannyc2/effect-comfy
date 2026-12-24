@@ -48,8 +48,8 @@ export const initial: QueueState = {
  * import { ComfySchema, QueueState } from "effect-comfy"
  *
  * const state = QueueState.fromQueue({
- *   running: [{ promptId: ComfySchema.PromptId.make("p1"), number: 0 }],
- *   pending: [{ promptId: ComfySchema.PromptId.make("p2"), number: 1 }]
+ *   running: [{ promptId: ComfySchema.PromptId.make("p1"), queueNumber: 0 }],
+ *   pending: [{ promptId: ComfySchema.PromptId.make("p2"), queueNumber: 1 }]
  * })
  *
  * state.remaining // => 2
@@ -76,8 +76,8 @@ export const fromQueue = (queue: Queue): QueueState => ({
  * const p1 = ComfySchema.PromptId.make("p1")
  * const p2 = ComfySchema.PromptId.make("p2")
  * const before = QueueState.fromQueue({
- *   running: [{ promptId: p1, number: 0 }],
- *   pending: [{ promptId: p2, number: 1 }]
+ *   running: [{ promptId: p1, queueNumber: 0 }],
+ *   pending: [{ promptId: p2, queueNumber: 1 }]
  * })
  *
  * const after = QueueState.withoutQueued(before, [p1, p2])
@@ -108,8 +108,8 @@ export const withoutQueued = (state: QueueState, promptIds: ReadonlyArray<Prompt
  * import { ComfySchema, QueueState } from "effect-comfy"
  *
  * const before = QueueState.fromQueue({
- *   running: [{ promptId: ComfySchema.PromptId.make("p1"), number: 0 }],
- *   pending: [{ promptId: ComfySchema.PromptId.make("p2"), number: 1 }]
+ *   running: [{ promptId: ComfySchema.PromptId.make("p1"), queueNumber: 0 }],
+ *   pending: [{ promptId: ComfySchema.PromptId.make("p2"), queueNumber: 1 }]
  * })
  *
  * const after = QueueState.clearPending(before)

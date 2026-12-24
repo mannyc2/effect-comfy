@@ -12,7 +12,7 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
       const stats = yield* comfy("GetSystemStats", undefined)
       assert.strictEqual(stats.devices[0]?.type, "cuda")
       const queued = yield* comfy("QueuePrompt", { workflow })
-      assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), number: 0 })
+      assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), queueNumber: 0 })
       const rejected = yield* comfy("QueuePrompt", { workflow: badWorkflow }).pipe(Effect.flip)
       assert.instanceOf(rejected, ComfyError.PromptValidationError)
     }).pipe(Effect.scoped)
@@ -21,7 +21,7 @@ layer(Env, { buildPerTest: true })("ComfyRpcs", (it) => {
   it.effect("queues under the caller's prompt id, which must be a UUID as ComfyUI's validate_job_id takes it", () =>
     Effect.gen(function* () {
       const comfy = yield* client
-      assert.deepStrictEqual(yield* comfy("QueuePrompt", { workflow, promptId }), { promptId, number: 0 })
+      assert.deepStrictEqual(yield* comfy("QueuePrompt", { workflow, promptId }), { promptId, queueNumber: 0 })
       const isNew = Schema.is(ComfySchema.NewPromptId)
       // `str(uuid.UUID(id)) == id`: lowercase and hyphenated, of any version and variant.
       const taken = [
@@ -96,7 +96,7 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsReply" } }, promptId })
-      assert.deepStrictEqual(queued, { promptId, number: 0 })
+      assert.deepStrictEqual(queued, { promptId, queueNumber: 0 })
       assert.strictEqual((yield* sentBodies).length, 1)
     }).pipe(Effect.scoped)
   )
@@ -105,7 +105,7 @@ layer(Env, { buildPerTest: true })("QueuePrompt retries", (it) => {
     Effect.gen(function* () {
       const comfy = yield* client
       const queued = yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "DropsRequest" } } })
-      assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), number: 0 })
+      assert.deepStrictEqual(queued, { promptId: ComfySchema.PromptId.make(generatedId), queueNumber: 0 })
       // The first request never reached ComfyUI; the second arrived under the same id.
       const bodies = yield* sentBodies
       assert.strictEqual(bodies.length, 1)

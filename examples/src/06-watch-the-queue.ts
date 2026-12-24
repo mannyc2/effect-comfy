@@ -18,17 +18,17 @@ import { ComfyClient, ComfySchema } from "effect-comfy"
 const describeQueue = (queue: ComfySchema.Queue) => {
   const running = Option.match(Array.head(queue.running), {
     onNone: () => "idle",
-    onSome: (entry) => `running #${entry.number}`
+    onSome: (entry) => `running #${entry.queueNumber}`
   })
   return `${running}, ${queue.pending.length} pending`
 }
 
 // A line for each event of the running prompt.
 const describeEvent = ComfySchema.RunEvent.match({
-  Queued: ({ number }) => `  #${number} queued`,
+  Queued: ({ queueNumber }) => `  #${queueNumber} queued`,
   Started: () => "  started",
   Cached: ({ nodes }) => `  reused ${nodes.length} cached node(s)`,
-  Executing: ({ node }) => `  running node ${node}`,
+  Executing: ({ nodeId }) => `  running node ${nodeId}`,
   Progress: ({ value, max }) => `    ${value}/${max}`,
   // ComfyUI reports every node that has started: running, finished or failed.
   ProgressState: ({ nodes }) => {
@@ -36,7 +36,7 @@ const describeEvent = ComfySchema.RunEvent.match({
     return `    ${Array.countBy(started, (node) => node.state === "finished")} of ${started.length} started node(s) finished`
   },
   Preview: () => "    preview",
-  Executed: ({ node }) => `  node ${node} finished`,
+  Executed: ({ nodeId }) => `  node ${nodeId} finished`,
   Succeeded: () => "  done"
 })
 

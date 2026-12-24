@@ -168,13 +168,13 @@ Two streaming procedures cover it:
 
 ```ts
 const RunEvent = Schema.Union([
-  Schema.TaggedStruct("Queued", { promptId: Schema.String, number: Schema.Int }),
+  Schema.TaggedStruct("Queued", { promptId: Schema.String, queueNumber: Schema.Int }),
   Schema.TaggedStruct("Started", { promptId: Schema.String }),
   Schema.TaggedStruct("Cached", { nodes: Schema.Array(Schema.String) }),
-  Schema.TaggedStruct("Executing", { node: Schema.String }),
-  Schema.TaggedStruct("Progress", { node: Schema.String, value: Schema.Int, max: Schema.Int }),
+  Schema.TaggedStruct("Executing", { nodeId: Schema.String }),
+  Schema.TaggedStruct("Progress", { nodeId: Schema.String, value: Schema.Int, max: Schema.Int }),
   Schema.TaggedStruct("Preview", { format: Schema.Literals(["jpeg", "png"]), image: Schema.Uint8Array }),
-  Schema.TaggedStruct("Executed", { node: Schema.String, output: NodeOutput }),
+  Schema.TaggedStruct("Executed", { nodeId: Schema.String, output: NodeOutput }),
   Schema.TaggedStruct("Succeeded", { outputs: Schema.Record(Schema.String, NodeOutput) })
 ])
 
@@ -578,7 +578,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   `WatchPrompt`, `QueueStatus`, `Events`, and the template and saved workflow procedures in
   [workflows.md](workflows.md)), annotated with `OpenRpc.Description` and MCP hints, plus
   `ReactivityKeys`. `QueuePrompt` and `Run` take an optional `promptId` (`NewPromptId`),
-  `outputs` (`partial_execution_targets`), `number`, `extraData`, and `workflowMetadata`;
+  `outputs` (`partial_execution_targets`), `queueNumber`, `extraData`, and `workflowMetadata`;
   `GetImage` accepts an optional `channel` (`rgb` or `a`, which ComfyUI writes anew as a PNG).
   `GetModelMetadata` reads a `.safetensors` file's `__metadata__` (`ComfySchema.ModelMetadata`, a
   record of strings). ComfyUI answers 404 for every reason it has none, so on a 404 the handler lists
@@ -675,7 +675,7 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   counted from that node's first step so that loading a model is not counted. Nodes that run at the
   same time take turns in `progress`, so `otherProgress` keeps the bars of those still running that it
   does not show: a snapshot is all the reducer remembers. It also carries `runningSince` for the
-  running nodes (`nodeStartedAt` for `currentNode`), and `nodeMs`, how long each node ran. Those
+  running nodes (`nodeStartedAt` for `currentNodeId`), and `nodeMs`, how long each node ran. Those
   come from the states in `ProgressState`, since ComfyUI runs nodes that wait on an API at the same
   time, and are kept by display id, which is the workflow's node for each copy a loop makes. A
   server that sends no states is timed from one `Executing` to the next. Given the workflow, it

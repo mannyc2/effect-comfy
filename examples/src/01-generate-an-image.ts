@@ -55,18 +55,18 @@ export class NoCheckpoint extends Schema.TaggedError<NoCheckpoint, { readonly br
 // One line per event. `RunEvent.match` is exhaustive: a new kind of event in
 // a later version of effect-comfy is a compile error here, not a silent gap.
 const describe = ComfySchema.RunEvent.match({
-  Queued: ({ number }) => `queued as #${number}`,
+  Queued: ({ queueNumber }) => `queued as #${queueNumber}`,
   Started: () => "started",
   Cached: ({ nodes }) => `reused ${nodes.length} cached node(s)`,
-  Executing: ({ node }) => `running node ${node}`,
+  Executing: ({ nodeId }) => `running node ${nodeId}`,
   Progress: ({ value, max }) => `  ${value}/${max}`,
   // ComfyUI reports every node that has started: running, finished or failed.
   ProgressState: ({ nodes }) => {
     const started = Record.values(nodes)
     return `  ${Array.countBy(started, (node) => node.state === "finished")} of ${started.length} started node(s) finished`
   },
-  Preview: ({ node }) => `preview from node ${node}`,
-  Executed: ({ node }) => `node ${node} finished`,
+  Preview: ({ nodeId }) => `preview from node ${nodeId}`,
+  Executed: ({ nodeId }) => `node ${nodeId} finished`,
   Succeeded: () => "done"
 })
 

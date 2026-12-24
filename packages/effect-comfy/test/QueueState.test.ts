@@ -12,22 +12,22 @@ const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.toCodecJson(
 describe("QueueState", () => {
   it("builds a snapshot from a Queue and supports optimistic removals", () => {
     const snapshot = QueueState.fromQueue({
-      running: [{ promptId: p1, number: 0 }],
+      running: [{ promptId: p1, queueNumber: 0 }],
       pending: [
-        { promptId: p2, number: 1 },
-        { promptId: p3, number: 2 }
+        { promptId: p2, queueNumber: 1 },
+        { promptId: p3, queueNumber: 2 }
       ]
     })
     assert.strictEqual(snapshot.remaining, 3)
 
     // Removing a running prompt id leaves running untouched.
     const removed = QueueState.withoutQueued(snapshot, [p1, p2])
-    assert.deepStrictEqual(removed.running, [{ promptId: p1, number: 0 }])
-    assert.deepStrictEqual(removed.pending, [{ promptId: p3, number: 2 }])
+    assert.deepStrictEqual(removed.running, [{ promptId: p1, queueNumber: 0 }])
+    assert.deepStrictEqual(removed.pending, [{ promptId: p3, queueNumber: 2 }])
     assert.strictEqual(removed.remaining, 2)
 
     const cleared = QueueState.clearPending(snapshot)
-    assert.deepStrictEqual(cleared.running, [{ promptId: p1, number: 0 }])
+    assert.deepStrictEqual(cleared.running, [{ promptId: p1, queueNumber: 0 }])
     assert.deepStrictEqual(cleared.pending, [])
     assert.strictEqual(cleared.remaining, 1)
   })
@@ -38,7 +38,7 @@ describe("QueueState", () => {
         QueueState.fromStream(
           Stream.make(
             { running: [], pending: [] },
-            { running: [{ promptId: p1, number: 0 }], pending: [{ promptId: p2, number: 1 }] }
+            { running: [{ promptId: p1, queueNumber: 0 }], pending: [{ promptId: p2, queueNumber: 1 }] }
           )
         )
       )

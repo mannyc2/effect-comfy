@@ -314,9 +314,9 @@ for (const version of Recording.recorded) {
           assert.deepStrictEqual(all.pagination, { offset: 0, total: 4, hasMore: false })
           // Each job's number in the queue, and when it was queued, as the
           // recorder fixes every time (`scripts/fixtures/Session.ts`).
-          const queued = 1_764_000_000_000
+          const queued = DateTime.makeUnsafe(1_764_000_000_000)
           assert.deepStrictEqual(
-            Array.map(all.jobs, (job) => [job.priority, job.createTime]),
+            Array.map(all.jobs, (job) => [job.queueNumber, job.createTime]),
             [
               [3, queued],
               [2, queued],
@@ -366,7 +366,11 @@ for (const version of Recording.recorded) {
           const { exchanges } = yield* recording.transcript("interrupt")
           const running = yield* jobsPage(exchanges, "jobs while running")
           assert.deepStrictEqual(
-            Array.map(Array.take(running.jobs, 2), (job) => [`${job.id} ${job.status}`, job.priority, job.createTime]),
+            Array.map(Array.take(running.jobs, 2), (job) => [
+              `${job.id} ${job.status}`,
+              job.queueNumber,
+              job.createTime
+            ]),
             [
               [`${promptId(5)} pending`, 4, queued],
               [`${cancelled} in_progress`, 3, queued]

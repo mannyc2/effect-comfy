@@ -51,7 +51,8 @@ const timedScan = (
   Array.scan(events, PromptState.initial, (state, [at, event]) => PromptState.reduce(state, event, { at }))
 
 // A step of a node's progress bar.
-const step = (node: string, value: number, max: number) => RunEvent.cases.Progress.make({ promptId, node, value, max })
+const step = (nodeId: string, value: number, max: number) =>
+  RunEvent.cases.Progress.make({ promptId, nodeId, value, max })
 
 // The node whose progress each new reading shows, and its rate.
 const ratesOf = (states: ReadonlyArray<PromptState.PromptState>) =>
@@ -60,7 +61,7 @@ const ratesOf = (states: ReadonlyArray<PromptState.PromptState>) =>
       Array.filter(states, (state) => state.progress !== undefined),
       (a, b) => a.progress === b.progress
     ),
-    ({ progress, stepsPerSecond }) => [progress?.node, stepsPerSecond]
+    ({ progress, stepsPerSecond }) => [progress?.nodeId, stepsPerSecond]
   )
 
 /** A node as it starts, reports a step (its value and max) or ends. */
@@ -81,7 +82,7 @@ const asComfyUI = (told: ReadonlyArray<Told>): ReadonlyArray<ComfySchema.RunEven
     }),
     ...(state === "finished"
       ? []
-      : [value === undefined ? RunEvent.cases.Executing.make({ promptId, node }) : step(node, value, max)])
+      : [value === undefined ? RunEvent.cases.Executing.make({ promptId, nodeId: node }) : step(node, value, max)])
   ])
 
 // The overall progress after each event.
@@ -107,21 +108,21 @@ const timed = <E = never>(
 describe("PromptState", () => {
   it("folds a full RunEvent lifecycle into snapshots", () => {
     const events: ReadonlyArray<ComfySchema.RunEvent> = [
-      ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 3, nodeErrors }),
+      ComfySchema.RunEvent.cases.Queued.make({ promptId, queueNumber: 3, nodeErrors }),
       ComfySchema.RunEvent.cases.Started.make({ promptId }),
       ComfySchema.RunEvent.cases.Cached.make({ promptId, nodes: ["4", "6"] }),
-      ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" }),
-      ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 5, max: 20 }),
+      ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
+      ComfySchema.RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 5, max: 20 }),
       ComfySchema.RunEvent.cases.Preview.make({
         promptId,
-        node: "3",
+        nodeId: "3",
         format: "jpeg",
         image: new Uint8Array([1, 2, 3])
       }),
-      ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "8" }),
+      ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "8" }),
       ComfySchema.RunEvent.cases.Executed.make({
         promptId,
-        node: "9",
+        nodeId: "9",
         output: { images: [{ filename: "a.png", subfolder: "", type: "output" }] }
       }),
       ComfySchema.RunEvent.cases.Succeeded.make({
@@ -138,17 +139,17 @@ describe("PromptState", () => {
     assert.deepStrictEqual(states[1]?.nodeErrors, nodeErrors)
     assert.strictEqual(states[2]?.status, "running")
     assert.deepStrictEqual(states[3]?.cachedNodes, ["4", "6"])
-    assert.strictEqual(states[4]?.currentNode, "3")
-    assert.deepStrictEqual(states[5]?.progress, { node: "3", value: 5, max: 20 })
+    assert.strictEqual(states[4]?.currentNodeId, "3")
+    assert.deepStrictEqual(states[5]?.progress, { nodeId: "3", value: 5, max: 20 })
     assert.strictEqual(states[6]?.previewCount, 1)
     // Moving to a new node clears the previous node's progress bar.
-    assert.strictEqual(states[7]?.currentNode, "8")
+    assert.strictEqual(states[7]?.currentNodeId, "8")
     assert.isUndefined(states[7]?.progress)
     assert.deepStrictEqual(states[8]?.outputs, {
       "9": { images: [{ filename: "a.png", subfolder: "", type: "output" }] }
     })
     assert.strictEqual(states[9]?.status, "succeeded")
-    assert.isUndefined(states[9]?.currentNode)
+    assert.isUndefined(states[9]?.currentNodeId)
     assert.isUndefined(states[9]?.progress)
     assert.strictEqual(states[9]?.previewCount, 1)
   })
@@ -220,8 +221,8 @@ describe("PromptState", () => {
 
   it("records RunFailed and RunInterrupted terminal states", () => {
     const running = PromptState.reduce(
-      PromptState.reduce(PromptState.initial, ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" })),
-      ComfySchema.RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 10 })
+      PromptState.reduce(PromptState.initial, ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "3" })),
+      ComfySchema.RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 10 })
     )
 
     const failed = PromptState.fail(
@@ -235,7 +236,7 @@ describe("PromptState", () => {
       })
     )
     assert.strictEqual(failed.status, "failed")
-    assert.isUndefined(failed.currentNode)
+    assert.isUndefined(failed.currentNodeId)
     assert.isUndefined(failed.progress)
     assert.deepStrictEqual(failed.failure, {
       nodeId: "3",
@@ -246,14 +247,16 @@ describe("PromptState", () => {
 
     const interrupted = PromptState.fail(running, new ComfyError.RunInterrupted({ promptId, nodeId: "3" }))
     assert.strictEqual(interrupted.status, "interrupted")
-    assert.strictEqual(interrupted.interruptedAt, "3")
-    assert.isUndefined(interrupted.currentNode)
+    assert.strictEqual(interrupted.interruptedNodeId, "3")
+    assert.isUndefined(interrupted.currentNodeId)
     assert.isUndefined(interrupted.progress)
   })
 
   it("constructs terminal states from HistoryEntry variants", () => {
     const outputs: ComfySchema.Outputs = { "9": { text: ["ok"] } }
-    const ok = PromptState.fromHistory(ComfySchema.HistoryEntry.cases.Succeeded.make({ promptId, number: 1, outputs }))
+    const ok = PromptState.fromHistory(
+      ComfySchema.HistoryEntry.cases.Succeeded.make({ promptId, queueNumber: 1, outputs })
+    )
     assert.strictEqual(ok.status, "succeeded")
     assert.strictEqual(ok.queueNumber, 1)
     assert.deepStrictEqual(ok.outputs, outputs)
@@ -261,7 +264,7 @@ describe("PromptState", () => {
     const err = PromptState.fromHistory(
       ComfySchema.HistoryEntry.cases.Failed.make({
         promptId,
-        number: 2,
+        queueNumber: 2,
         outputs: {},
         nodeId: "3",
         message: "boom"
@@ -271,20 +274,20 @@ describe("PromptState", () => {
     assert.deepStrictEqual(err.failure, { nodeId: "3", message: "boom" })
 
     const stopped = PromptState.fromHistory(
-      ComfySchema.HistoryEntry.cases.Interrupted.make({ promptId, number: 3, outputs: {}, nodeId: "7" })
+      ComfySchema.HistoryEntry.cases.Interrupted.make({ promptId, queueNumber: 3, outputs: {}, nodeId: "7" })
     )
     assert.strictEqual(stopped.status, "interrupted")
-    assert.strictEqual(stopped.interruptedAt, "7")
+    assert.strictEqual(stopped.interruptedNodeId, "7")
   })
 
   it.effect("folds a RunEvent stream and round-trips through JSON for hydration, validation report included", () =>
     Effect.gen(function* () {
       const stream = PromptState.fold(
         Stream.make(
-          ComfySchema.RunEvent.cases.Queued.make({ promptId, number: 0, nodeErrors }),
+          ComfySchema.RunEvent.cases.Queued.make({ promptId, queueNumber: 0, nodeErrors }),
           ComfySchema.RunEvent.cases.Preview.make({
             promptId,
-            node: "3",
+            nodeId: "3",
             format: "png",
             image: new Uint8Array([0x89, 0x50])
           }),
@@ -311,7 +314,7 @@ describe("PromptState", () => {
       Effect.gen(function* () {
         const failedStream = PromptState.fold(
           Stream.concat(
-            Stream.make(ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "3" })),
+            Stream.make(ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "3" })),
             Stream.fail(
               new ComfyError.RunFailed({
                 promptId,
@@ -337,7 +340,7 @@ describe("PromptState", () => {
 
         const interruptedStream = PromptState.fold(
           Stream.concat(
-            Stream.make(ComfySchema.RunEvent.cases.Executing.make({ promptId, node: "7" })),
+            Stream.make(ComfySchema.RunEvent.cases.Executing.make({ promptId, nodeId: "7" })),
             Stream.fail(new ComfyError.RunInterrupted({ promptId, nodeId: "7" }))
           )
         )
@@ -346,7 +349,7 @@ describe("PromptState", () => {
           Array.map(interruptedStates, (state) => state.status),
           ["idle", "running", "interrupted"]
         )
-        assert.strictEqual(interruptedStates[interruptedStates.length - 1]?.interruptedAt, "7")
+        assert.strictEqual(interruptedStates[interruptedStates.length - 1]?.interruptedNodeId, "7")
 
         const transportError = new ComfyError.ComfyRequestError({
           reason: new ComfyError.ComfyUnreachable()
@@ -359,10 +362,10 @@ describe("PromptState", () => {
   it("names the running node from the workflow, and forgets it when the node changes or the prompt ends", () => {
     const states = scanned(
       [
-        RunEvent.cases.Executing.make({ promptId, node: "3" }),
-        RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 }),
-        RunEvent.cases.Executing.make({ promptId, node: "9" }),
-        RunEvent.cases.Executing.make({ promptId, node: "12:3" }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
+        RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 2 }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "9" }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "12:3" }),
         RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
       ],
       { workflow }
@@ -383,10 +386,10 @@ describe("PromptState", () => {
     const named = states[1] ?? assert.fail("no snapshot")
     const progressed = PromptState.reduce(
       named,
-      RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 2 })
+      RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 2 })
     )
     assert.strictEqual(progressed.currentNodeClass, "KSampler")
-    const moved = PromptState.reduce(progressed, RunEvent.cases.Executing.make({ promptId, node: "9" }))
+    const moved = PromptState.reduce(progressed, RunEvent.cases.Executing.make({ promptId, nodeId: "9" }))
     assert.isUndefined(moved.currentNodeClass)
     assert.isUndefined(moved.currentNodeTitle)
   })
@@ -394,7 +397,7 @@ describe("PromptState", () => {
   it("lists the nodes that ran to the end, without the cached ones", () => {
     const states = scanned([
       RunEvent.cases.Cached.make({ promptId, nodes: ["4"] }),
-      RunEvent.cases.Executing.make({ promptId, node: "3" }),
+      RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
       // ComfyUI reports the cached node finished too.
       RunEvent.cases.ProgressState.make({
         promptId,
@@ -403,8 +406,8 @@ describe("PromptState", () => {
           "3": { nodeId: "3", state: "finished", value: 20, max: 20 }
         }
       }),
-      RunEvent.cases.Executing.make({ promptId, node: "8" }),
-      RunEvent.cases.Executing.make({ promptId, node: "9" }),
+      RunEvent.cases.Executing.make({ promptId, nodeId: "8" }),
+      RunEvent.cases.Executing.make({ promptId, nodeId: "9" }),
       RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
     ])
     assert.deepStrictEqual(
@@ -418,16 +421,16 @@ describe("PromptState", () => {
       [
         RunEvent.cases.Started.make({ promptId }),
         RunEvent.cases.Cached.make({ promptId, nodes: ["4"] }),
-        RunEvent.cases.Executing.make({ promptId, node: "6" }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "6" }),
         // The encoder reports no steps: it counts once.
-        RunEvent.cases.Executing.make({ promptId, node: "3" }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
         // The sampler's 4 steps share what is left of the bar with the one node after it.
-        RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 }),
-        RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 }),
+        RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 }),
+        RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 4 }),
         // A node the workflow does not have moves nothing, and ends the sampler a step early.
-        RunEvent.cases.Executing.make({ promptId, node: "12:3" }),
-        RunEvent.cases.Progress.make({ promptId, node: "12:3", value: 5, max: 10 }),
-        RunEvent.cases.Executing.make({ promptId, node: "9" }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "12:3" }),
+        RunEvent.cases.Progress.make({ promptId, nodeId: "12:3", value: 5, max: 10 }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: "9" }),
         RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
       ],
       { workflow }
@@ -451,24 +454,24 @@ describe("PromptState", () => {
 
   it("keeps the overall progress when the running node's bar goes away before its end", () => {
     const steps = [
-      RunEvent.cases.Executing.make({ promptId, node: "3" }),
-      RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 100 })
+      RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
+      RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 100 })
     ]
     const shareAfter = (event: ComfySchema.RunEvent) =>
       finalOf(scanned([...steps, event], { workflow })).overallProgress ?? -1
     const share = finalOf(scanned(steps, { workflow })).overallProgress ?? -1
     assert.closeTo(share, 2 / 103, 1e-9)
-    assert.strictEqual(shareAfter(RunEvent.cases.Executing.make({ promptId, node: "3" })), share)
-    assert.strictEqual(shareAfter(RunEvent.cases.Progress.make({ promptId, node: "3", value: 0, max: 0 })), share)
-    assert.strictEqual(shareAfter(RunEvent.cases.Progress.make({ promptId, node: "12:3", value: 1, max: 4 })), share)
+    assert.strictEqual(shareAfter(RunEvent.cases.Executing.make({ promptId, nodeId: "3" })), share)
+    assert.strictEqual(shareAfter(RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 0, max: 0 })), share)
+    assert.strictEqual(shareAfter(RunEvent.cases.Progress.make({ promptId, nodeId: "12:3", value: 1, max: 4 })), share)
   })
 
   it("takes a bar that names no node for the running node's", () => {
     const states = Array.scan(
       [
-        [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
-        [1000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
-        [2000, RunEvent.cases.Progress.make({ promptId, node: null, value: 3, max: 4 })]
+        [0, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+        [1000, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })],
+        [2000, RunEvent.cases.Progress.make({ promptId, nodeId: null, value: 3, max: 4 })]
       ] as const,
       PromptState.initial,
       (state, [at, event]) => PromptState.reduce(state, event, { at, workflow })
@@ -481,9 +484,9 @@ describe("PromptState", () => {
 
   it("names and weighs the node a watch that began mid-run first hears of, and counts Cached as running", () => {
     const watched = finalOf(
-      scanned([RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })], { workflow })
+      scanned([RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 4 })], { workflow })
     )
-    assert.strictEqual(watched.currentNode, "3")
+    assert.strictEqual(watched.currentNodeId, "3")
     assert.strictEqual(watched.currentNodeTitle, "Sampler")
     assert.closeTo(watched.overallProgress ?? -1, 3 / 7, 1e-9)
     // One report tells it of two nodes that ended and of a step of the third.
@@ -573,13 +576,13 @@ describe("PromptState", () => {
       [
         reported({ "8": "running" }),
         reported({ "8": "running", [turn(0)]: ["running", "3"] }),
-        RunEvent.cases.Executing.make({ promptId, node: turn(0) }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: turn(0) }),
         step(turn(0), 1, 2),
         reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] }),
-        RunEvent.cases.Executing.make({ promptId, node: turn(1) }),
+        RunEvent.cases.Executing.make({ promptId, nodeId: turn(1) }),
         step(turn(1), 2, 2),
         reported({ "8": "finished", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] }),
-        RunEvent.cases.Executing.make({ promptId, node: "9" })
+        RunEvent.cases.Executing.make({ promptId, nodeId: "9" })
       ],
       { workflow: looped }
     )
@@ -592,7 +595,7 @@ describe("PromptState", () => {
         ["3", "running"],
         ["3", "running", 2, 4]
       ]),
-      RunEvent.cases.Executing.make({ promptId, node: "3" }),
+      RunEvent.cases.Executing.make({ promptId, nodeId: "3" }),
       step("3", 3, 4)
     ]
     // Of the sampler's four steps and the three other nodes.
@@ -601,16 +604,16 @@ describe("PromptState", () => {
 
   it("times the prompt from when it started, and the running node's steps from its first", () => {
     const states = timedScan([
-      [1000, RunEvent.cases.Queued.make({ promptId, number: 1 })],
+      [1000, RunEvent.cases.Queued.make({ promptId, queueNumber: 1 })],
       [1500, RunEvent.cases.Started.make({ promptId })],
-      [2000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [2000, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
       // Loading the model came before the first step, which the rate counts from.
-      [4000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 10 })],
-      [6000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 5, max: 10 })],
-      [6500, RunEvent.cases.Preview.make({ promptId, node: "3", format: "jpeg", image: new Uint8Array([1]) })],
+      [4000, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 10 })],
+      [6000, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 5, max: 10 })],
+      [6500, RunEvent.cases.Preview.make({ promptId, nodeId: "3", format: "jpeg", image: new Uint8Array([1]) })],
       // The bar starts again: so does its rate.
-      [7000, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 10 })],
-      [8000, RunEvent.cases.Executing.make({ promptId, node: "9" })],
+      [7000, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 10 })],
+      [8000, RunEvent.cases.Executing.make({ promptId, nodeId: "9" })],
       [9000, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
     ])
     assert.deepStrictEqual(
@@ -629,13 +632,13 @@ describe("PromptState", () => {
         [1500, 7500, undefined]
       ]
     )
-    assert.deepStrictEqual(states[5]?.progress, { node: "3", value: 5, max: 10, firstValue: 1, firstAt: 4000 })
-    assert.deepStrictEqual(states[7]?.progress, { node: "3", value: 1, max: 10, firstValue: 1, firstAt: 7000 })
+    assert.deepStrictEqual(states[5]?.progress, { nodeId: "3", value: 5, max: 10, firstValue: 1, firstAt: 4000 })
+    assert.deepStrictEqual(states[7]?.progress, { nodeId: "3", value: 1, max: 10, firstValue: 1, firstAt: 7000 })
 
     // A watch that began while the prompt ran starts the clock at the first event that shows it running.
     const watched = timedScan([
-      [5000, RunEvent.cases.Queued.make({ promptId, number: 1 })],
-      [5200, RunEvent.cases.Progress.make({ promptId, node: "3", value: 7, max: 10 })]
+      [5000, RunEvent.cases.Queued.make({ promptId, queueNumber: 1 })],
+      [5200, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 7, max: 10 })]
     ])
     assert.strictEqual(finalOf(watched).startedAt, 5200)
 
@@ -652,24 +655,24 @@ describe("PromptState", () => {
     const untimed = finalOf(
       scanned([
         RunEvent.cases.Started.make({ promptId }),
-        RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 10 }),
-        RunEvent.cases.Progress.make({ promptId, node: "3", value: 5, max: 10 })
+        RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 10 }),
+        RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 5, max: 10 })
       ])
     )
     assert.isUndefined(untimed.startedAt)
     assert.isUndefined(untimed.elapsedMs)
     assert.isUndefined(untimed.stepsPerSecond)
-    assert.deepStrictEqual(untimed.progress, { node: "3", value: 5, max: 10 })
+    assert.deepStrictEqual(untimed.progress, { nodeId: "3", value: 5, max: 10 })
   })
 
   it("gives the rate of the node whose progress it shows, over that node's own steps, while others report theirs", () => {
     const states = timedScan([
       [0, reported({ "1": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "1" })],
       [1000, step("1", 1, 10)],
       // A node that starts beside it takes nothing from its rate.
       [1500, reported({ "1": "running", "2": "running" })],
-      [1500, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [1500, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
       [2000, step("1", 3, 10)],
       [2500, step("2", 1, 4)],
       [4000, step("1", 7, 10)],
@@ -691,9 +694,9 @@ describe("PromptState", () => {
     const both = { [turn(0)]: ["running", "3"], [turn(1)]: ["running", "3"] } as const
     const states = timedScan([
       [0, reported({ [turn(0)]: ["running", "3"] })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: turn(0) })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: turn(0) })],
       [100, reported(both)],
-      [100, RunEvent.cases.Executing.make({ promptId, node: turn(1) })],
+      [100, RunEvent.cases.Executing.make({ promptId, nodeId: turn(1) })],
       [1000, step(turn(0), 1, 8)],
       [1500, step(turn(1), 1, 8)],
       [2000, step(turn(0), 5, 8)],
@@ -713,9 +716,9 @@ describe("PromptState", () => {
   it("goes on with a node's rate when ComfyUI names the node again, as it does after a reconnect", () => {
     const states = timedScan([
       [0, reported({ "3": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
       [1000, step("3", 1, 10)],
-      [2000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [2000, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
       [5000, step("3", 9, 10)]
     ])
     assert.deepStrictEqual(ratesOf(states), [
@@ -734,7 +737,7 @@ describe("PromptState", () => {
       const finished = reported({ "1": "running", ...before, [turn(n)]: ["finished", "3"] })
       return [
         [at, running],
-        [at, RunEvent.cases.Executing.make({ promptId, node: turn(n) })],
+        [at, RunEvent.cases.Executing.make({ promptId, nodeId: turn(n) })],
         [at + 200, step(turn(n), 1, 3)],
         [at + 300, step("1", n + 1, 50)],
         [at + 700, step(turn(n), 2, 3)],
@@ -749,7 +752,7 @@ describe("PromptState", () => {
     )
     const last = finalOf(states)
     assert.deepStrictEqual(
-      Array.map(last.otherProgress ?? [], ({ node }) => node),
+      Array.map(last.otherProgress ?? [], ({ nodeId }) => nodeId),
       ["1"]
     )
 
@@ -762,9 +765,9 @@ describe("PromptState", () => {
 
     // Without states, a node that starts means that the one before has ended.
     const unreported = timedScan([
-      [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "1" })],
       [100, step("1", 1, 4)],
-      [200, RunEvent.cases.Executing.make({ promptId, node: "3" })]
+      [200, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })]
     ])
     assert.isUndefined(finalOf(unreported).otherProgress)
   })
@@ -790,14 +793,14 @@ describe("PromptState", () => {
     const states = timedScan([
       [1000, RunEvent.cases.Started.make({ promptId })],
       [1100, RunEvent.cases.Cached.make({ promptId, nodes: ["5"] })],
-      [1200, RunEvent.cases.Executing.make({ promptId, node: "4" })],
-      [3200, RunEvent.cases.Executing.make({ promptId, node: "3" })],
-      [3700, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 })],
+      [1200, RunEvent.cases.Executing.make({ promptId, nodeId: "4" })],
+      [3200, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+      [3700, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 2 })],
       // Told again of the node that runs, it runs on.
-      [4000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
-      [8200, RunEvent.cases.Executing.make({ promptId, node: "9" })],
+      [4000, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+      [8200, RunEvent.cases.Executing.make({ promptId, nodeId: "9" })],
       // A node run a second time, as one that expands into others is.
-      [8300, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [8300, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
       [8400, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
     ])
     assert.deepStrictEqual(
@@ -822,7 +825,7 @@ describe("PromptState", () => {
     assert.isUndefined(stopped.nodeStartedAt)
 
     // An event whose time is not known times no node, nor the one after it.
-    const untimed = PromptState.reduce(sampling, RunEvent.cases.Executing.make({ promptId, node: "9" }))
+    const untimed = PromptState.reduce(sampling, RunEvent.cases.Executing.make({ promptId, nodeId: "9" }))
     assert.isUndefined(untimed.nodeStartedAt)
     const after = PromptState.reduce(untimed, RunEvent.cases.Succeeded.make({ promptId, outputs: {} }), { at: 9000 })
     assert.deepStrictEqual(after.nodeMs, { "4": 2000 })
@@ -833,13 +836,13 @@ describe("PromptState", () => {
     // waits for together, then one that takes both their results.
     const states = timedScan([
       [0, reported({ "1": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "1" })],
       [10, reported({ "1": "running", "2": "running" })],
-      [10, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [10, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
       [5000, reported({ "1": "running", "2": "finished" })],
       [30_000, reported({ "1": "finished", "2": "finished" })],
       [30_001, reported({ "1": "finished", "2": "finished", "3": "running" })],
-      [30_001, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [30_001, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
       [31_001, reported({ "1": "finished", "2": "finished", "3": "finished" })],
       [31_050, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
     ])
@@ -859,10 +862,10 @@ describe("PromptState", () => {
   it("ends a node's time when ComfyUI reports it finished, not when the next one starts", () => {
     const states = timedScan([
       [0, reported({ "5": "finished", "4": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "4" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "4" })],
       [1000, reported({ "5": "finished", "4": "finished" })],
       [9000, reported({ "5": "finished", "4": "finished", "3": "running" })],
-      [9000, RunEvent.cases.Executing.make({ promptId, node: "3" })]
+      [9000, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })]
     ])
     // The node that came from the cache, "5", never ran.
     assert.deepStrictEqual(finalOf(states).nodeMs, { "4": 1000 })
@@ -878,12 +881,12 @@ describe("PromptState", () => {
     // "8" starts a loop over "3", and runs until every turn of it has.
     const states = timedScan([
       [0, reported({ "8": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "8" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "8" })],
       [100, reported({ "8": "running", [turn(0)]: ["running", "3"] })],
-      [100, RunEvent.cases.Executing.make({ promptId, node: turn(0) })],
+      [100, RunEvent.cases.Executing.make({ promptId, nodeId: turn(0) })],
       [1100, reported({ "8": "running", [turn(0)]: ["finished", "3"] })],
       [1200, reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] })],
-      [1200, RunEvent.cases.Executing.make({ promptId, node: turn(1) })],
+      [1200, RunEvent.cases.Executing.make({ promptId, nodeId: turn(1) })],
       [3200, reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })],
       [3300, reported({ "8": "finished", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })]
     ])
@@ -891,7 +894,7 @@ describe("PromptState", () => {
     assert.deepStrictEqual(finalOf(states).nodeMs, { "3": 3000, "8": 3300 })
     // A watch that began during a turn knew the copy by its own id at first.
     const watched = timedScan([
-      [500, RunEvent.cases.Progress.make({ promptId, node: turn(0), value: 1, max: 4 })],
+      [500, RunEvent.cases.Progress.make({ promptId, nodeId: turn(0), value: 1, max: 4 })],
       [600, reported({ "8": "running", [turn(0)]: ["running", "3"] })],
       [1100, reported({ "8": "running", [turn(0)]: ["finished", "3"] })]
     ])
@@ -912,13 +915,13 @@ describe("PromptState", () => {
     // ComfyUI leaves a node that went back to waiting out of its reports.
     const states = timedScan([
       [0, reported({ "2": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
       [10, reported({})],
       [20, reported({ "4": "running" })],
-      [20, RunEvent.cases.Executing.make({ promptId, node: "4" })],
+      [20, RunEvent.cases.Executing.make({ promptId, nodeId: "4" })],
       [5020, reported({ "4": "finished" })],
       [5030, reported({ "4": "finished", "2": "running" })],
-      [5030, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [5030, RunEvent.cases.Executing.make({ promptId, nodeId: "2" })],
       [5130, reported({ "4": "finished", "2": "finished" })]
     ])
     assert.isUndefined(states[5]?.finishedNodes)
@@ -930,7 +933,7 @@ describe("PromptState", () => {
     // "3" ended while it was down, "8" ran and ended, and "9" started.
     const states = timedScan([
       [0, reported({ "3": "running" })],
-      [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [0, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
       [9000, reported({ "3": "finished", "8": "finished", "9": "running" })],
       [9100, reported({ "3": "finished", "8": "finished", "9": "finished" })],
       [9100, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
@@ -945,9 +948,9 @@ describe("PromptState", () => {
       const events = timed(
         [
           ["0 millis", RunEvent.cases.Started.make({ promptId })],
-          ["1 second", RunEvent.cases.Executing.make({ promptId, node: "3" })],
-          ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
-          ["1 second", RunEvent.cases.Progress.make({ promptId, node: "3", value: 3, max: 4 })]
+          ["1 second", RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+          ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })],
+          ["1 second", RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 3, max: 4 })]
         ],
         Stream.fromEffect(
           Effect.andThen(
@@ -968,29 +971,29 @@ describe("PromptState", () => {
     })
   )
 
-  it.effect("decodes a snapshot written without the new fields, and round-trips one with them", () =>
+  it.effect("decodes a snapshot written without the optional fields, and round-trips one with them", () =>
     Effect.gen(function* () {
-      const older: PromptState.PromptState = {
+      const bare: PromptState.PromptState = {
         status: "running",
         cachedNodes: [],
-        currentNode: "3",
-        progress: { node: "3", value: 1, max: 2 },
+        currentNodeId: "3",
+        progress: { nodeId: "3", value: 1, max: 2 },
         nodes: {},
         previewCount: 0,
         outputs: {}
       }
-      // As a snapshot stored before 0.0.4 reads.
-      const stored = `{"status":"running","cachedNodes":[],"currentNode":"3","progress":{"node":"3","value":1,"max":2},"nodes":{},"previewCount":0,"outputs":{}}`
-      assert.deepStrictEqual(yield* decodeJson(stored), older)
+      // As a fold that knows neither the times nor the workflow leaves it.
+      const stored = `{"status":"running","cachedNodes":[],"currentNodeId":"3","progress":{"nodeId":"3","value":1,"max":2},"nodes":{},"previewCount":0,"outputs":{}}`
+      assert.deepStrictEqual(yield* decodeJson(stored), bare)
 
       const newer = finalOf(
         Array.scan(
           [
             [0, RunEvent.cases.Started.make({ promptId })],
-            [10, RunEvent.cases.Executing.make({ promptId, node: "6" })],
-            [20, RunEvent.cases.Executing.make({ promptId, node: "3" })],
-            [30, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 4 })],
-            [40, RunEvent.cases.Progress.make({ promptId, node: "3", value: 2, max: 4 })]
+            [10, RunEvent.cases.Executing.make({ promptId, nodeId: "6" })],
+            [20, RunEvent.cases.Executing.make({ promptId, nodeId: "3" })],
+            [30, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 1, max: 4 })],
+            [40, RunEvent.cases.Progress.make({ promptId, nodeId: "3", value: 2, max: 4 })]
           ] as const,
           PromptState.initial,
           (state, [at, event]) => PromptState.reduce(state, event, { at, workflow })

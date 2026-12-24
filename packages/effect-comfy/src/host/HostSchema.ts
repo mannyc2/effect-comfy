@@ -37,7 +37,7 @@ export const ClusterQueueEntry = Schema.Struct({
   backendId: BackendId,
   state: ClusterQueueState,
   promptId: PromptId,
-  number: Schema.Finite
+  queueNumber: Schema.Finite
 })
 
 /**

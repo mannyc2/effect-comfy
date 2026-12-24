@@ -27,8 +27,8 @@ const wire = (
   link: {
     id: `${id}`,
     type: "IMAGE",
-    from: { node: "1", slot },
-    to: { node: "2", slot: id },
+    from: { nodeId: "1", slot },
+    to: { nodeId: "2", slot: id },
     through: [],
     hidden: true,
     name: Option.fromUndefinedOr(name),

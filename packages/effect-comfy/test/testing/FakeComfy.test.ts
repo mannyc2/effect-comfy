@@ -1604,16 +1604,16 @@ const runOf = (workflow: Readonly<Record<string, unknown>>, promptId: ComfySchem
 const { guards } = ComfySchema.RunEvent
 
 const executingOf = (ran: Ran) =>
-  Array.filterMap(ran.events, (event) => (guards.Executing(event) ? Result.succeed(event.node) : Result.failVoid))
+  Array.filterMap(ran.events, (event) => (guards.Executing(event) ? Result.succeed(event.nodeId) : Result.failVoid))
 
 const progressOf = (ran: Ran) =>
   Array.filterMap(ran.events, (event) =>
-    guards.Progress(event) ? Result.succeed([event.node, event.value, event.max] as const) : Result.failVoid
+    guards.Progress(event) ? Result.succeed([event.nodeId, event.value, event.max] as const) : Result.failVoid
   )
 
 const executedOf = (ran: Ran) =>
   Array.filterMap(ran.events, (event) =>
-    guards.Executed(event) ? Result.succeed([event.node, event.output] as const) : Result.failVoid
+    guards.Executed(event) ? Result.succeed([event.nodeId, event.output] as const) : Result.failVoid
   )
 
 const outputsOfRun = (ran: Ran) =>
@@ -1757,7 +1757,7 @@ const runCases: ReadonlyArray<RunCase> = [
             [
               ComfySchema.RunEvent.cases.Preview.make({
                 promptId,
-                node: "3",
+                nodeId: "3",
                 format: "png",
                 image: FakeComfy.imageBytes
               })

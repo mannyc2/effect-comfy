@@ -74,7 +74,7 @@ const follow = <E>(asked: Attributes, events: Stream.Stream<RunEvent, E>): Strea
       annotate(asked),
       Stream.tap(events, (event) =>
         RunEvent.guards.Queued(event)
-          ? annotate({ "comfy.prompt_id": event.promptId, "comfy.queue_number": event.number })
+          ? annotate({ "comfy.prompt_id": event.promptId, "comfy.queue_number": event.queueNumber })
           : Effect.void
       )
     )
@@ -134,7 +134,7 @@ const annotated = (procedures: BackendProcedures): BackendProcedures => ({
   QueuePrompt: (payload) =>
     call({ ...queueing(payload), ...nodeCount(payload.workflow) }, procedures.QueuePrompt(payload), (queued) => ({
       "comfy.prompt_id": queued.promptId,
-      "comfy.queue_number": queued.number,
+      "comfy.queue_number": queued.queueNumber,
       "comfy.node_error_count": queued.nodeErrors === undefined ? undefined : Record.size(queued.nodeErrors)
     })),
   GetQueue: (payload) =>

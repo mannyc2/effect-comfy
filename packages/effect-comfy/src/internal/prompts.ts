@@ -109,7 +109,7 @@ export interface Queueing {
   readonly front?: boolean | undefined
   readonly promptId?: PromptId | undefined
   readonly outputs?: ReadonlyArray<string> | undefined
-  readonly number?: number | undefined
+  readonly queueNumber?: number | undefined
   readonly extraData?: Readonly<Record<string, unknown>> | undefined
   readonly workflowMetadata?: Readonly<Record<string, string>> | undefined
 }
@@ -207,7 +207,7 @@ const Place = Data.taggedEnum<Place>()
 const entryOf = (place: Place): QueueEntry =>
   Place.$match(place, {
     Queued: ({ entry }) => entry,
-    Finished: ({ entry }) => QueueEntry.make({ promptId: entry.promptId, number: entry.number })
+    Finished: ({ entry }) => QueueEntry.make({ promptId: entry.promptId, queueNumber: entry.queueNumber })
   })
 
 const wasInterrupted = (place: Place): boolean =>
@@ -288,7 +288,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       if (Option.isSome(inQueue)) {
         return Option.some<Place>(Place.Queued(inQueue.value))
       }
-      const entry = Option.filter(yield* finished(promptId), (found) => found.number !== earlier)
+      const entry = Option.filter(yield* finished(promptId), (found) => found.queueNumber !== earlier)
       return Option.map(entry, (found): Place => Place.Finished({ entry: found }))
     })
 
@@ -328,7 +328,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
         // Prompt events go only to the socket with this client id.
         client_id: connection.clientId,
         partial_execution_targets: queueing.outputs,
-        number: queueing.number,
+        number: queueing.queueNumber,
         extra_data: queueing.extraData,
         workflow_metadata: queueing.workflowMetadata
       }
@@ -439,7 +439,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
 
           const ended = Effect.map(finished(prompt.promptId), (entry) =>
             Option.map(
-              Option.filter(entry, (found) => found.number === number),
+              Option.filter(entry, (found) => found.queueNumber === number),
               (found) => finish(found)
             )
           )
@@ -517,7 +517,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
     ): Stream.Stream<RunEvent, FollowError> =>
       Place.$match(place, {
         Queued: ({ entry, own }) =>
-          follow(subscription, { promptId: entry.promptId, previews, own }, entry.number).pipe(
+          follow(subscription, { promptId: entry.promptId, previews, own }, entry.queueNumber).pipe(
             Stream.tap((step) => (isLast(step) ? ended : Effect.void)),
             toEvents,
             Stream.prepend([RunEvent.cases.Queued.make(entry)])
@@ -538,7 +538,7 @@ export const layer: Layer.Layer<Prompts, never, ComfyConnection | ComfyHttp> = L
       }
       const workflow = yield* running.workflow
       yield* posting
-      const earlier = Option.getOrUndefined(Option.map(found, (place) => entryOf(place).number))
+      const earlier = Option.getOrUndefined(Option.map(found, (place) => entryOf(place).queueNumber))
       return Place.Queued({ entry: yield* queueAs(promptId, { ...running, workflow }, earlier), own: true })
     })
 

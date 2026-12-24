@@ -106,13 +106,13 @@ export interface Options {
 
 /**
  * A node written with `graph.node`, whose inputs the compiler does not
- * check, and why. `node` is its id in the workflow given.
+ * check, and why. `nodeId` is its id in the workflow given.
  *
  * @since 0.0.4
  * @category models
  */
 export interface Unchecked {
-  readonly node: string
+  readonly nodeId: string
   readonly classType: string
   readonly reason: string
 }
@@ -133,7 +133,7 @@ export interface Generated {
 // -----------------------------------------------------------------------------
 
 /**
- * One reason a workflow cannot be written as code. `node` is the id of the
+ * One reason a workflow cannot be written as code. `nodeId` is the id of the
  * node whose `input` is at fault.
  *
  * - `MissingSource`: the input links to `source`, which the workflow lacks.
@@ -148,16 +148,16 @@ export interface Generated {
  * @category errors
  */
 export const Problem = Schema.TaggedUnion({
-  MissingSource: { node: Schema.String, input: Schema.String, source: Schema.String },
+  MissingSource: { nodeId: Schema.String, input: Schema.String, source: Schema.String },
   MissingOutput: {
-    node: Schema.String,
+    nodeId: Schema.String,
     input: Schema.String,
     source: Schema.String,
     sourceClass: Schema.String,
     slot: Schema.Int,
     outputs: Schema.Int
   },
-  MalformedLink: { node: Schema.String, input: Schema.String },
+  MalformedLink: { nodeId: Schema.String, input: Schema.String },
   Loop: { nodes: Schema.NonEmptyArray(Schema.String) }
 })
 
@@ -175,7 +175,7 @@ export type Problem = typeof Problem.Type
  * ```ts import.meta.vitest
  * import { GraphCodegen } from "effect-comfy/graph"
  *
- * const problem = GraphCodegen.Problem.cases.MissingSource.make({ node: "3", input: "model", source: "4" })
+ * const problem = GraphCodegen.Problem.cases.MissingSource.make({ nodeId: "3", input: "model", source: "4" })
  *
  * GraphCodegen.describeProblem(problem) // => "Node 3's model links to node 4, which the workflow does not have. Link it to a node it has."
  * ```
@@ -184,12 +184,12 @@ export type Problem = typeof Problem.Type
  * @category errors
  */
 export const describeProblem: (problem: Problem) => string = Problem.match({
-  MissingSource: ({ input, node, source }) =>
-    `Node ${node}'s ${input} links to node ${source}, which the workflow does not have. Link it to a node it has.`,
-  MissingOutput: ({ input, node, outputs, slot, source, sourceClass }) =>
-    `Node ${node}'s ${input} links to output ${slot} of node ${source}, but ${sourceClass} has ${outputs} output${outputs === 1 ? "" : "s"}, numbered from 0.`,
-  MalformedLink: ({ input, node }) =>
-    `Node ${node}'s ${input} holds a list that is not a link ([node, output]). ComfyUI reads every list as a link; send a list value as { "__value__": [...] }.`,
+  MissingSource: ({ input, nodeId, source }) =>
+    `Node ${nodeId}'s ${input} links to node ${source}, which the workflow does not have. Link it to a node it has.`,
+  MissingOutput: ({ input, nodeId, outputs, slot, source, sourceClass }) =>
+    `Node ${nodeId}'s ${input} links to output ${slot} of node ${source}, but ${sourceClass} has ${outputs} output${outputs === 1 ? "" : "s"}, numbered from 0.`,
+  MalformedLink: ({ input, nodeId }) =>
+    `Node ${nodeId}'s ${input} holds a list that is not a link ([node, output]). ComfyUI reads every list as a link; send a list value as { "__value__": [...] }.`,
   Loop: ({ nodes }) =>
     nodes.length === 1
       ? `Node ${nodes[0]} reads from itself, which ComfyUI cannot run. Break the loop.`
@@ -229,7 +229,7 @@ type Link = readonly [source: string, slot: number]
 // next. `Graph.topo` gives such an order too, but another one, which would
 // move the statements of code already generated.
 const ordered = (ids: ReadonlyArray<string>, links: ReadonlyArray<ApiGraph.Link>): ReadonlyArray<string> => {
-  const linksInto = Array.groupBy(links, ({ node }) => node)
+  const linksInto = Array.groupBy(links, ({ nodeId }) => nodeId)
   const placed = new Set<string>()
   const ready = (id: string) =>
     !placed.has(id) &&
@@ -1035,7 +1035,7 @@ const write = (
         })
       )
     } else {
-      unchecked.push({ node: id, classType: node.class_type, reason: read.failure })
+      unchecked.push({ nodeId: id, classType: node.class_type, reason: read.failure })
       statements.push(
         statementCode({
           comment: Option.some(read.failure),
@@ -1107,7 +1107,7 @@ const write = (
  * const { source, unchecked } = Effect.runSync(GraphCodegen.generate(workflow, {}))
  *
  * String.includes(source, 'const madeUp = graph.node("MadeUp", { strength: 2 })') // => true
- * unchecked // => [{ node: "1", classType: "MadeUp", reason: '"MadeUp" is not in the node list' }]
+ * unchecked // => [{ nodeId: "1", classType: "MadeUp", reason: '"MadeUp" is not in the node list' }]
  * ```
  *
  * **Example** (Refusing nodes that read from each other in a loop)

@@ -51,7 +51,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
     Effect.gen(function* () {
       yield* runCli(["queue-prompt", "--workflow", workflowJson, "--front", "true"], both)
       const [line] = yield* TestConsole.logLines
-      assert.deepStrictEqual(yield* parseJson(line), { promptId: generatedId, number: 0 })
+      assert.deepStrictEqual(yield* parseJson(line), { promptId: generatedId, queueNumber: 0 })
       assert.deepStrictEqual(yield* sentBodies, [
         { prompt: workflow, front: true, prompt_id: generatedId, client_id: generatedId }
       ])

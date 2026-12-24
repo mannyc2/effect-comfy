@@ -23,14 +23,14 @@ export const missingSource = (node: string, input: string, source: string): stri
 
 /** An API-format input linked to output `slot` of a class that has `outputs` outputs. */
 export const missingOutput = (link: {
-  readonly node: string
+  readonly nodeId: string
   readonly input: string
   readonly source: string
   readonly sourceClass: string
   readonly slot: number
   readonly outputs: number
 }): string =>
-  `Node ${link.node}'s ${link.input} is linked to output ${link.slot} of node ${link.source} (${link.sourceClass}), which ${
+  `Node ${link.nodeId}'s ${link.input} is linked to output ${link.slot} of node ${link.source} (${link.sourceClass}), which ${
     link.outputs === 0
       ? "has no outputs"
       : link.outputs === 1

@@ -69,13 +69,13 @@ const queueToClusterEntries = (backendId: BackendId, queue: Queue): ReadonlyArra
     backendId,
     state: "running",
     promptId: entry.promptId,
-    number: entry.number
+    queueNumber: entry.queueNumber
   })),
   ...Array.map(queue.pending, (entry): ClusterQueueEntry => ({
     backendId,
     state: "pending",
     promptId: entry.promptId,
-    number: entry.number
+    queueNumber: entry.queueNumber
   }))
 ]
 
