@@ -9,71 +9,19 @@
  */
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Effect, Layer, Option, Record, Schema, String } from "effect"
-import { HttpClient, HttpClientResponse } from "effect/http"
-import { Socket } from "effect/socket"
+import { Array, Effect, Layer, Option, Record, Schema, String } from "effect"
 import { PromptId, WorkflowPath } from "../../src/ComfySchema.ts"
-import { ComfyClient, ComfyError, type ComfySchema } from "../../src/index.ts"
+import { type ComfyClient, ComfyError, type ComfySchema } from "../../src/index.ts"
 import { Samples } from "../../src/testing/index.ts"
 import { EditorWorkflow } from "../../src/workflow/index.ts"
 import * as Recording from "./Recording.ts"
-
-const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
-
-// What ComfyUI answered, as a web response.
-const responseOf = (exchange: Recording.Exchange): Response => {
-  const { status, contentType, body } = exchange.response
-  const text = Recording.Body.match(body, {
-    Json: ({ value }) => Option.getOrElse(encodeJson(value), () => ""),
-    Text: ({ value }) => value,
-    Bytes: () => null,
-    Empty: () => null
-  })
-  return new Response(text, { status, headers: contentType === undefined ? {} : { "content-type": contentType } })
-}
-
-const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split(url, "?"))}`
-
-// ComfyUI as it answered `exchange`, to a client that asks the same route.
-const answering = (exchange: Recording.Exchange) =>
-  HttpClient.make((request) => {
-    const asked = routeOf(request.method, new URL(request.url).pathname)
-    const recorded = routeOf(exchange.request.method, exchange.request.url)
-    return asked === recorded
-      ? Effect.succeed(HttpClientResponse.fromWeb(request, responseOf(exchange)))
-      : Effect.die(`the client asked ${asked}, but "${exchange.name}" was ${recorded}`)
-  })
-
-// A WebSocket that never opens: none of these calls needs one.
-const closed: Socket.WebSocketLike = {
-  readyState: 3,
-  addEventListener: () => undefined,
-  removeEventListener: () => undefined,
-  close: () => undefined,
-  send: () => undefined
-}
-const noSocket = Layer.succeed(Socket.WebSocketConstructor, () => closed)
+import { callAgainst, promptId } from "./replay.ts"
 
 /** Calls the client against ComfyUI's recorded answer to the request named `name`. */
 const against = <A, E>(name: string, call: (comfy: ComfyClient.ComfyClient["Service"]) => Effect.Effect<A, E>) =>
-  Effect.gen(function* () {
-    const recording = yield* Recording.Recording
-    const exchange = Option.getOrElse(
-      Array.findFirst(recording.http, (e) => e.name === name),
-      () => assert.fail(`no exchange ${name}`)
-    )
-    const client = ComfyClient.layer({ baseUrl: new URL("http://comfy.test") }).pipe(
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, answering(exchange))),
-      Layer.provide(noSocket)
-    )
-    const services = yield* Layer.build(client)
-    return yield* call(Context.get(services, ComfyClient.ComfyClient))
-  }).pipe(Effect.scoped)
+  Effect.flatMap(Recording.Recording, (recording) => callAgainst(recording, name, call))
 
 const path = (text: string) => WorkflowPath.make(text)
-
-/** The id of the recorder's prompt `n` (`scripts/fixtures/Scenarios.ts`). */
-const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 
 // A rejection as ComfyUI writes it. It is read here, rather than through the
 // client's own schemas, and the client's error is written back in ComfyUI's

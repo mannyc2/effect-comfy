@@ -17,11 +17,8 @@ import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
 import {
   Array,
-  Context,
   DateTime,
-  Deferred,
   Effect,
-  Fiber,
   Layer,
   MutableHashMap,
   Option,
@@ -30,13 +27,9 @@ import {
   Record,
   Result,
   Schema,
-  SchemaIssue,
-  Stream,
   String
 } from "effect"
-import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
-import { Socket } from "effect/socket"
-import { decodeFrame } from "../../src/ComfyEvents.ts"
+import { HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import {
   AssetHash,
   AssetId,
@@ -47,32 +40,31 @@ import {
   RunEvent,
   SystemStats
 } from "../../src/ComfySchema.ts"
-import { ComfyClient, ComfyConnection, ComfyError } from "../../src/index.ts"
-import * as Follow from "../../src/internal/follow.ts"
+import { type ComfyClient, ComfyConnection, ComfyError } from "../../src/index.ts"
 import * as Wire from "../../src/internal/wire.ts"
 import { fakeComfyNodeWith } from "../FakeComfyNode.ts"
 import * as Recording from "./Recording.ts"
+import {
+  bodyOf,
+  callAgainst,
+  decode,
+  exchange,
+  firstQueued,
+  follow,
+  formOf,
+  jsonBody,
+  promptId,
+  type Read,
+  runOnFake,
+  same,
+  savedImage,
+  scenarioLines,
+  unread
+} from "./replay.ts"
 
-const encodeJson = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown))
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
-const decodeFrameJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Recording.Frame))
-
-const promptId = (n: number) => `00000000-0000-4000-8000-${String.padStart(`${n}`, 12, "0")}`
 const missingAssetId = AssetId.make("00000000-0000-4000-b000-000000000099")
 const missingAssetHash = AssetHash.make(`blake3:${String.repeat("0", 64)}`)
 const wrongAssetHash = AssetHash.make(`blake3:${String.repeat("f", 64)}`)
-const savedImage = "fixture_00001_.png"
-
-const exchange = (exchanges: ReadonlyArray<Recording.Exchange>, name: string) =>
-  Option.getOrElse(
-    Array.findFirst(exchanges, (e) => e.name === name),
-    () => assert.fail(`no exchange ${name}`)
-  )
-
-const jsonBody = (e: Recording.Exchange): unknown =>
-  Recording.Body.guards.Json(e.response.body) ? e.response.body.value : assert.fail(`${e.name} has no JSON body`)
-
-const decode = <A>(schema: Schema.Decoder<A>, value: unknown) => Schema.decodeUnknownEffect(schema)(value)
 
 const assertRefused = (error: unknown, expectedCode: string, label: string) => {
   assert.instanceOf(error, ComfyError.AssetRefused, label)
@@ -91,11 +83,9 @@ const pageNames = (value: unknown) =>
 // Unread-key inspection (same convention as `Recorded.test.ts`)
 // -----------------------------------------------------------------------------
 
-interface Reader {
+interface Reader extends Read {
   readonly matches: (method: string, path: string, status: number) => boolean
   readonly label: string
-  readonly schema: Schema.Decoder<unknown>
-  readonly keyed: boolean
 }
 
 const isAssetIdPath = (path: string) =>
@@ -202,115 +192,12 @@ const readers: ReadonlyArray<Reader> = [
   }
 ]
 
-const unreadKey = "unread key"
-const byKind = SchemaIssue.makeFormatterStandardSchemaV1({
-  leafHook: (issue) => (Predicate.isTagged(issue, "UnexpectedKey") ? unreadKey : "other")
-})
-const isId = (key: string) => /^\d+$/.test(key) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/.test(key)
-const showPath = (path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>, keyed: boolean) =>
-  Array.join(
-    Array.map(path, (segment, i) => {
-      const key = Predicate.hasProperty(segment, "key") ? segment.key : segment
-      if (Predicate.isNumber(key)) {
-        return "[]"
-      }
-      const text = Predicate.isString(key) ? key : key.toString()
-      return i === 0 && keyed ? "{key}" : isId(text) ? "{id}" : text
-    }),
-    "."
-  )
-
-const unread = (reader: Reader, value: unknown): ReadonlyArray<string> =>
-  Result.match(Schema.decodeUnknownResult(reader.schema)(value, { errors: "all", onExcessProperty: "error" }), {
-    onSuccess: () => [],
-    onFailure: (error) =>
-      Array.filterMap(byKind(error.issue).issues, ({ message, path }) =>
-        message === unreadKey
-          ? Result.succeed(`${reader.label}: ${showPath(path ?? [], reader.keyed)}`)
-          : Result.failVoid
-      )
-  })
-
 // -----------------------------------------------------------------------------
-// Transcript follower
+// The client against a recorded answer
 // -----------------------------------------------------------------------------
-
-const follow = Effect.fnUntraced(function* (scenario: string, id: string) {
-  const recording = yield* Recording.AssetsRecording
-  const transcript = yield* recording.transcript(scenario)
-  const events = Array.getSomes(
-    Array.map(transcript.frames, (frame) =>
-      "binary" in frame ? Option.none() : Option.flatMap(encodeJson(frame), (text) => decodeFrame(text))
-    )
-  )
-  const followed: Follow.Followed = { promptId: PromptId.make(id), previews: true, own: true }
-  const finished = Effect.gen(function* () {
-    const answer = Option.getOrElse(
-      Array.findFirst(recording.http, (e) => e.request.url === `/history/${id}`),
-      () => assert.fail(`no history of ${id}`)
-    )
-    const history = yield* decode(Wire.RawHistory, jsonBody(answer))
-    return Follow.finish(
-      Option.getOrElse(Wire.historyEntry(history, id), () => assert.fail(`${id} is not in its history`))
-    )
-  })
-  const last = events.length - 1
-  const steps = yield* Effect.forEach(events, (event, i) =>
-    Follow.Reaction.$match(Follow.react(followed, event), {
-      Emit: ({ step }) => Effect.succeedSome(step),
-      Skip: () => Effect.succeedNone,
-      Check: () => (i === last ? Effect.asSome(finished) : Effect.succeedNone)
-    })
-  )
-  return Array.getSomes(steps)
-})
-
-// -----------------------------------------------------------------------------
-// Error replay harness (same route check as `Errors.test.ts`)
-// -----------------------------------------------------------------------------
-
-const responseOf = (ex: Recording.Exchange): Response => {
-  const { status, contentType, body } = ex.response
-  const text = Recording.Body.match(body, {
-    Json: ({ value }) => Option.getOrElse(encodeJson(value), () => ""),
-    Text: ({ value }) => value,
-    Bytes: () => null,
-    Empty: () => null
-  })
-  return new Response(text, { status, headers: contentType === undefined ? {} : { "content-type": contentType } })
-}
-
-const routeOf = (method: string, url: string) => `${method} ${Array.headNonEmpty(String.split(url, "?"))}`
-
-const answering = (ex: Recording.Exchange) =>
-  HttpClient.make((request) => {
-    const asked = routeOf(request.method, new URL(request.url).pathname)
-    const recorded = routeOf(ex.request.method, ex.request.url)
-    return asked === recorded
-      ? Effect.succeed(HttpClientResponse.fromWeb(request, responseOf(ex)))
-      : Effect.die(`the client asked ${asked}, but "${ex.name}" was ${recorded}`)
-  })
-
-const closed: Socket.WebSocketLike = {
-  readyState: 3,
-  addEventListener: () => undefined,
-  removeEventListener: () => undefined,
-  close: () => undefined,
-  send: () => undefined
-}
-const noSocket = Layer.succeed(Socket.WebSocketConstructor, () => closed)
 
 const against = <A, E>(name: string, call: (comfy: ComfyClient.ComfyClient["Service"]) => Effect.Effect<A, E>) =>
-  Effect.gen(function* () {
-    const recording = yield* Recording.AssetsRecording
-    const ex = exchange(recording.http, name)
-    const client = ComfyClient.layer({ baseUrl: new URL("http://comfy.test") }).pipe(
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, answering(ex))),
-      Layer.provide(noSocket)
-    )
-    const services = yield* Layer.build(client)
-    return yield* call(Context.get(services, ComfyClient.ComfyClient))
-  }).pipe(Effect.scoped)
+  Effect.flatMap(Recording.AssetsRecording, (recording) => callAgainst(recording, name, call))
 
 const assetIdFromUrl = (ex: Recording.Exchange): AssetId => {
   const match = /\/api\/assets\/([0-9a-f-]{36})/.exec(ex.request.url)
@@ -331,61 +218,14 @@ const FormField = Schema.Union([
   Schema.Struct({ file: Schema.String, bytes: Schema.Int, contentType: Schema.optional(Schema.String) })
 ])
 const decodeForm = Schema.decodeUnknownEffect(Schema.Record(Schema.String, FormField))
-const decodeObject = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) }))
 const decodeIdField = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }))
 const decodeNextCursor = Schema.decodeUnknownOption(Schema.Struct({ next_cursor: Schema.String }))
-const Ends = Schema.Struct({
-  type: Schema.Literal("executing"),
-  data: Schema.Struct({ node: Schema.Null, prompt_id: Schema.String })
-})
-const isEnd = Schema.is(Ends)
-const flagsText = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({ type: "feature_flags", data: {} })
-
-const bodyOf = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
-  const bytes = new Uint8Array(yield* Effect.orDie(response.arrayBuffer))
-  const contentType = response.headers["content-type"] ?? ""
-  if (bytes.length === 0) {
-    return Recording.Body.cases.Empty.make({})
-  }
-  const text = new TextDecoder().decode(bytes)
-  if (String.startsWith(contentType, "application/json")) {
-    return Option.match(decodeJson(text), {
-      onNone: () => Recording.Body.cases.Text.make({ value: text }),
-      onSome: (value) => Recording.Body.cases.Json.make({ value })
-    })
-  }
-  return String.startsWith(contentType, "text/")
-    ? Recording.Body.cases.Text.make({ value: text })
-    : Recording.Body.cases.Bytes.make({ size: bytes.length })
-})
-
-const formOf = (body: Recording.Body): string =>
-  Recording.Body.match(body, {
-    Json: ({ value }) => {
-      const code = decodeErrorCode(value)
-      if (Option.isSome(code)) {
-        return `json error(${code.value.error.code})`
-      }
-      return Array.isArray(value)
-        ? value.length === 0
-          ? "json []"
-          : "json list"
-        : Predicate.isObject(value)
-          ? Record.isEmptyRecord(value)
-            ? "json {}"
-            : "json object"
-          : Predicate.isString(value)
-            ? "json string"
-            : Predicate.isNumber(value)
-              ? "json number"
-              : Predicate.isBoolean(value)
-                ? "json boolean"
-                : "json null"
-    },
-    Text: () => "text",
-    Bytes: () => "bytes",
-    Empty: () => "empty"
+// The form of a body, and of a refusal its code too.
+const refusalFormOf = (body: Recording.Body): string =>
+  Option.match(Recording.Body.guards.Json(body) ? decodeErrorCode(body.value) : Option.none(), {
+    onNone: () => formOf(body),
+    onSome: ({ error }) => `json error(${error.code})`
   })
 
 const substituteString = (
@@ -465,76 +305,13 @@ const buildReplayRequest = Effect.fnUntraced(function* (
   return HttpClientRequest.setBody(plain, HttpBody.formDataRecord(Record.fromEntries(entries)))
 })
 
-const binaryFrame = (bytes: Uint8Array): Recording.Frame => {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  return { binary: { event: bytes.length >= 4 ? view.getUint32(0) : -1, bytes: bytes.length } }
-}
-
-const firstQueued = (transcript: Recording.Transcript): Readonly<Record<string, unknown>> =>
-  Option.getOrElse(
-    Array.findFirst(transcript.exchanges, (ex) => {
-      const body = ex.request.body
-      return ex.request.method === "POST" &&
-        ex.request.url === "/prompt" &&
-        body !== undefined &&
-        Recording.Body.guards.Json(body)
-        ? decodeObject(body.value)
-        : Option.none()
-    }),
-    () => ({})
-  )
-
-const runScenarioOnFake = Effect.fnUntraced(
-  function* (transcript: Recording.Transcript, base: URL) {
-    const queued = firstQueued(transcript)
-    const id = Predicate.isString(queued.prompt_id) ? queued.prompt_id : promptId(1)
-    const clientId = transcript.clientId
-    const url = new URL(`/ws?clientId=${clientId}`, base)
-    url.protocol = "ws:"
-    const socket = yield* Socket.makeWebSocket(url.href)
-    const writer = yield* socket.writer
-    const reader = yield* Effect.orDie(socket.reader)
-    yield* Effect.orDie(Effect.flatMap(flagsText, (text) => writer.write(text)))
-    const greeted = yield* Deferred.make<void>()
-    const frames = yield* Stream.fromPull(Effect.succeed(reader.pull)).pipe(
-      Stream.mapEffect((raw) => (Predicate.isString(raw) ? decodeFrameJson(raw) : Effect.succeed(binaryFrame(raw)))),
-      Stream.tap((frame) =>
-        Recording.frameType(frame) === "status" ? Deferred.succeed(greeted, undefined) : Effect.void
-      ),
-      Stream.takeUntil((frame) => isEnd(frame) && frame.data.prompt_id === id),
-      Stream.runCollect,
-      Effect.orDie,
-      Effect.forkScoped
-    )
-    yield* Deferred.await(greeted)
-    const client = yield* HttpClient.HttpClient
-    yield* Effect.orDie(
-      client.execute(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(new URL("/prompt", base)), queued))
-    )
-    return yield* Fiber.join(frames)
-  },
-  Effect.scoped,
-  (effect, transcript) =>
-    Effect.timeoutOrElse(effect, {
-      duration: "10 seconds",
-      orElse: () => Effect.die(`${transcript.scenario}: no end`)
-    })
-)
-
-const scenarioLines = Effect.fnUntraced(function* (transcript: Recording.Transcript, base: URL) {
-  const theirs = Recording.signature(transcript.frames)
-  const ours = Recording.signature(yield* runScenarioOnFake(transcript, base))
-  const lines = [
-    ...Array.map(Array.difference(theirs, ours), (entry) => `  ComfyUI only: ${entry}`),
-    ...Array.map(Array.difference(ours, theirs), (entry) => `  fake only: ${entry}`)
-  ]
-  return Array.isReadonlyArrayNonEmpty(lines)
-    ? ([false, [`${transcript.scenario}:`, ...lines]] as const)
-    : ([true, [`${transcript.scenario}: same`]] as const)
+// Runs the scenario's first prompt on the fake, under the ids it had.
+const runScenario = Effect.fnUntraced(function* (transcript: Recording.Transcript, base: URL) {
+  const { clientId, scenario } = transcript
+  const body = firstQueued(transcript)
+  const id = Predicate.isString(body.prompt_id) ? body.prompt_id : promptId(1)
+  return scenarioLines(transcript, yield* runOnFake(base, { scenario, clientId, promptId: id, body }))
 })
-
-const same = (lines: ReadonlyArray<readonly [boolean, unknown]>) =>
-  `${Array.countBy(lines, ([alike]) => alike)} of ${lines.length} the same`
 
 /**
  * Where `FakeComfy` knowingly answers otherwise than ComfyUI 0.48.0 with
@@ -580,7 +357,10 @@ for (const version of Recording.recordedAssets) {
             Array.flatMap(answers, ([method, path, status, value]) =>
               Option.match(
                 Array.findFirst(readers, (reader) => reader.matches(method, path, status)),
-                { onNone: () => [], onSome: (reader) => unread(reader, value) }
+                {
+                  onNone: () => [],
+                  onSome: (reader) => Array.map(unread(reader, value), (key) => `${reader.label}: ${key}`)
+                }
               )
             )
           ),
@@ -612,11 +392,12 @@ for (const version of Recording.recordedAssets) {
 
     it.effect("success and cached transcripts carry real AssetIds on outputs", () =>
       Effect.gen(function* () {
+        const recording = yield* Recording.AssetsRecording
         for (const [scenario, id] of [
           ["success", promptId(1)],
           ["cached", promptId(2)]
         ] as const) {
-          const steps = yield* follow(scenario, id)
+          const steps = yield* follow(recording, scenario, id)
           const events = Array.getSuccesses(steps)
           const last = Option.getOrElse(Array.last(events), () => assert.fail(`${scenario}: no steps`))
           assert(RunEvent.guards.Succeeded(last), `${scenario}: last step is not Succeeded`)
@@ -1102,8 +883,8 @@ for (const version of Recording.recordedAssets) {
                   MutableHashMap.set(cursorMap, recordedCursor.value.next_cursor, liveCursor.value.next_cursor)
                 }
               }
-              const theirs = `${ex.response.status} ${formOf(ex.response.body)}`
-              const ours = `${response.status} ${formOf(body)}`
+              const theirs = `${ex.response.status} ${refusalFormOf(ex.response.body)}`
+              const ours = `${response.status} ${refusalFormOf(body)}`
               return theirs === ours
                 ? ([true, `${ex.name}: same`] as const)
                 : ([false, `${ex.name}: ComfyUI ${theirs}, fake ${ours}`] as const)
@@ -1111,7 +892,7 @@ for (const version of Recording.recordedAssets) {
 
           const preResults = yield* Effect.forEach(pre, (ex) => replayExchange(ex))
           const scenarios = yield* Effect.forEach(recording.manifest.scenarios, (scenario) =>
-            Effect.flatMap(recording.transcript(scenario), (transcript) => scenarioLines(transcript, base))
+            Effect.flatMap(recording.transcript(scenario), (transcript) => runScenario(transcript, base))
           )
           const postResults = yield* Effect.forEach(post, (ex) => replayExchange(ex))
           const exchanges = [...preResults, ...postResults]
