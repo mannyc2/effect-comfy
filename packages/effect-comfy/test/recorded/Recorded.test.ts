@@ -113,7 +113,14 @@ const year = (modified: DateTime.Utc | undefined) =>
 describe("Recordings", () => {
   layer(NodeServices.layer)((it) => {
     it.effect("cover every folder under test/fixtures/comfyui", () =>
-      Effect.map(Recording.versions, (versions) => assert.deepStrictEqual(versions, Recording.recorded))
+      Effect.gen(function* () {
+        const versions = yield* Recording.versions
+        const assetVersions = yield* Recording.assetVersions
+        const folders = yield* Recording.folders
+        assert.deepStrictEqual(versions, Recording.recorded)
+        assert.deepStrictEqual(assetVersions, Recording.recordedAssets)
+        assert.deepStrictEqual(folders, Array.sort([...Recording.recorded, ...Recording.recordedAssets], Order.String))
+      })
     )
   })
 })

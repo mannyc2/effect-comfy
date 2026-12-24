@@ -33,13 +33,20 @@ export class SessionError extends Schema.TaggedError<SessionError, { readonly br
   { step: Schema.String, message: Schema.String }
 ) {}
 
+/** A file field in a multipart form request. */
+export interface FormFile {
+  readonly name: string
+  readonly bytes: Uint8Array
+  readonly contentType?: string
+}
+
 /** A request to make, and keep. */
 export interface Request {
-  readonly method: "GET" | "POST" | "DELETE"
+  readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE"
   readonly url: string
   readonly json?: unknown
-  /** A multipart form, for `/upload/image` and `/upload/mask`. */
-  readonly form?: Readonly<Record<string, string | { readonly name: string; readonly bytes: Uint8Array }>>
+  /** A multipart form, for `/upload/image`, `/upload/mask`, and `/api/assets`. */
+  readonly form?: Readonly<Record<string, string | FormFile>>
 }
 
 /** Sends a request during a scenario and keeps the exchange under `name`. */
@@ -198,7 +205,11 @@ const sentBody = (request: Request): Option.Option<Body> => {
   }
   if (request.form !== undefined) {
     const fields = Record.map(request.form, (field) =>
-      Predicate.isString(field) ? field : { file: field.name, bytes: field.bytes.length }
+      Predicate.isString(field)
+        ? field
+        : field.contentType === undefined
+          ? { file: field.name, bytes: field.bytes.length }
+          : { file: field.name, bytes: field.bytes.length, contentType: field.contentType }
     )
     return Option.some(Body.cases.Json.make({ value: fields }))
   }
@@ -212,7 +223,13 @@ const build = (request: Request) => {
   }
   if (request.form !== undefined) {
     const fields = Record.map(request.form, (field) =>
-      Predicate.isString(field) ? field : new File([field.bytes.slice()], field.name)
+      Predicate.isString(field)
+        ? field
+        : new File(
+            [field.bytes.slice()],
+            field.name,
+            field.contentType === undefined ? {} : { type: field.contentType }
+          )
     )
     return Effect.succeed(HttpClientRequest.bodyFormDataRecord(plain, fields))
   }

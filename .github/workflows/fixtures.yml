@@ -31,6 +31,7 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - run: bun run fixtures:update --check
+      - run: bun run fixtures:update --assets --check
       # What the recorder wrote, to compare with the committed recording.
       - if: failure()
         uses: actions/upload-artifact@v4

@@ -59,6 +59,19 @@ export const Manifest = Schema.Struct({
 })
 export type Manifest = typeof Manifest.Type
 
+/** The versions and flags an assets recording was made from (`--assets`). */
+export const AssetsManifest = Schema.Struct({
+  comfyui: Schema.String,
+  /** The extra ComfyUI flags passed to enable the Assets API. */
+  flags: Schema.Array(Schema.String),
+  /** The Python packages ComfyUI pins, by name (`comfyui-frontend-package`). */
+  packages: Schema.Record(Schema.String, Schema.String),
+  scenarios: Schema.Array(Schema.String),
+  /** What the recorder changed so that recording twice writes the same files. */
+  normalized: Schema.Array(Schema.String)
+})
+export type AssetsManifest = typeof AssetsManifest.Type
+
 /**
  * A WebSocket message: a text message as ComfyUI sent it, or what a binary
  * one held (`event` is its first 32 bits; a preview with metadata, event 4,
@@ -85,7 +98,7 @@ export type Body = typeof Body.Type
 export const Exchange = Schema.Struct({
   name: Schema.String,
   request: Schema.Struct({
-    method: Schema.Literals(["GET", "POST", "DELETE"]),
+    method: Schema.Literals(["GET", "HEAD", "POST", "PUT", "DELETE"]),
     /** The path and query, as sent (`/userdata/workflows%2Fa.json?overwrite=false`). */
     url: Schema.String,
     body: Schema.optional(Body)
@@ -126,9 +139,15 @@ export interface Template {
 
 /**
  * The ComfyUI versions recorded, oldest first. Tests run once per version;
- * one checks that this lists every folder under `root`.
+ * one checks that this lists every default folder under `root`.
  */
 export const recorded: ReadonlyArray<string> = ["0.46.0", "0.46.4", "0.48.0"]
+
+/**
+ * The ComfyUI versions recorded with `--enable-assets --enable-asset-hashing`,
+ * oldest first (`<version>-assets`).
+ */
+export const recordedAssets: ReadonlyArray<string> = ["0.48.0-assets"]
 
 /**
  * Whether the recording of `version` asked for jobs (`/api/jobs`), image
@@ -153,19 +172,42 @@ export const colorTransferMethods = (version: string): ReadonlyArray<string> => 
 /** The folder every recording is in, one subfolder per ComfyUI version. */
 export const root = new URL("../fixtures/comfyui/", import.meta.url)
 
-/** The ComfyUI versions recorded, oldest first. */
-export const versions = Effect.gen(function* () {
+const ASSETS_SUFFIX = "-assets"
+
+/** Every folder under `root`, sorted. */
+export const folders = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const entries = yield* fs.readDirectory(yield* path.fromFileUrl(root))
-  return Array.map(
+  return Array.sort(yield* fs.readDirectory(yield* path.fromFileUrl(root)), Order.String)
+})
+
+/** The default ComfyUI versions recorded, oldest first. */
+export const versions = Effect.map(folders, (entries) =>
+  Array.map(
     Array.sort(
-      Array.filterMap(entries, (entry) => SemVer.parse(entry)),
+      Array.filterMap(
+        Array.filter(entries, (entry) => !String.endsWith(entry, ASSETS_SUFFIX)),
+        (entry) => SemVer.parse(entry)
+      ),
       SemVer.Order
     ),
     (version) => SemVer.format(version)
   )
-})
+)
+
+/** The assets-enabled ComfyUI recordings (`<version>-assets`), oldest first. */
+export const assetVersions = Effect.map(folders, (entries) =>
+  Array.map(
+    Array.sort(
+      Array.filterMap(
+        Array.filter(entries, (entry) => String.endsWith(entry, ASSETS_SUFFIX)),
+        (entry) => SemVer.parse(String.slice(entry, 0, -ASSETS_SUFFIX.length))
+      ),
+      SemVer.Order
+    ),
+    (version) => `${SemVer.format(version)}${ASSETS_SUFFIX}`
+  )
+)
 
 export class RecordingError extends Schema.TaggedError<RecordingError, { readonly brand: unique symbol }>()(
   "RecordingError",
@@ -293,6 +335,55 @@ export const layer = (version: string): Layer.Layer<Recording, RecordingError, F
       })
     })
   ).pipe(Layer.merge(Layer.succeed(EditorWorkflow.NamedValuesRestore, restoresByName(version))))
+
+/** One assets-enabled recording (`<version>-assets`), read from its folder. */
+export class AssetsRecording extends Context.Service<
+  AssetsRecording,
+  {
+    readonly version: string
+    readonly manifest: AssetsManifest
+    readonly systemStats: unknown
+    readonly http: ReadonlyArray<Exchange>
+    readonly transcript: (scenario: string) => Effect.Effect<Transcript, RecordingError>
+    /** The bytes of a file under `images/`. */
+    readonly image: (file: string) => Effect.Effect<Uint8Array, RecordingError>
+  }
+>()("effect-comfy/test/recorded/AssetsRecording") {}
+
+/** The assets-enabled recording at folder `name` (such as `"0.48.0-assets"`). */
+export const assetsLayer = (
+  name: string
+): Layer.Layer<AssetsRecording, RecordingError, FileSystem.FileSystem | Path.Path> =>
+  Layer.effect(
+    AssetsRecording,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const dir = path.join(yield* Effect.orDie(path.fromFileUrl(root)), name)
+      const reading = (file: string) =>
+        Effect.mapError(
+          (error: { readonly message: string }) => new RecordingError({ version: name, file, message: error.message })
+        )
+      const readJson = <A>(file: string, schema: Schema.Decoder<A>) =>
+        fs.readFileString(path.join(dir, file)).pipe(
+          Effect.flatMap((text) => decodeJson(schema, text)),
+          reading(file)
+        )
+
+      const manifest = yield* readJson("manifest.json", AssetsManifest)
+      const systemStats = yield* readJson("system_stats.json", Schema.Unknown)
+      const http = yield* readJson("http.json", Schema.Array(Exchange))
+
+      return AssetsRecording.of({
+        version: name,
+        manifest,
+        systemStats,
+        http,
+        transcript: (scenario) => readJson(`transcripts/${scenario}.json`, Transcript),
+        image: (file) => fs.readFile(path.join(dir, "images", file)).pipe(reading(`images/${file}`))
+      })
+    })
+  )
 
 /** A text message's type, or `binary:<event>`. */
 export const frameType = (frame: Frame): string => ("binary" in frame ? `binary:${frame.binary.event}` : frame.type)
