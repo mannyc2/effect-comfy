@@ -227,7 +227,8 @@ anything. The library now has nine entry points, chosen by what each one needs:
   `ComfyPreflight` share), `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). `eval` sits on top too: only its `ComfyEval.ts` uses the
-  client and `workflow`, and the rest of it nothing outside its folder. Nothing in `src/` imports `testing`, except JSDoc examples:
+  client and `workflow`, and the rest of it nothing outside its folder, by path or by the package's name.
+  Nothing in `src/` imports `eval`, `testing` included, since it is not published. Nothing in `src/` imports `testing`, except JSDoc examples:
   they run as tests, and tests may use `effect-comfy/testing`. Lint enforces each of these (`no-restricted-imports` overrides in `.oxlintrc.json`), so `workflow` and `graph`
   stay usable in a browser bundle or a build script with no network code. `NodeCodegen.sync` and
   `check` take Effect's `FileSystem` service, which a platform's layer provides; `graph` imports no
@@ -241,8 +242,9 @@ anything. The library now has nine entry points, chosen by what each one needs:
   code without a GPU, and `Cassette` records a real ComfyUI's answers to replay them. Its
   in-memory sockets and the prompt validation live in `src/testing/internal/`.
 - **`eval` is not published.** Its entry in `exports` has only the `@effect-comfy/source` condition, so
-  this workspace imports it and an npm user can't. `check:dist` skips such an entry. `docs/evals.md`
-  says what it waits for.
+  this workspace imports it and an npm user can't. `check:dist` skips an entry with that condition
+  alone, and still fails for one that has another and lost its `default`. `docs/evals.md` says what
+  it waits for.
 - **Apps import entry points only.** A lint rule stops `apps/**` from reaching into
   `packages/**` by path.
 - **The editor conversion stays whole.** `EditorWorkflow` keeps its schema and its converters,
@@ -264,8 +266,8 @@ generation lists were checked by deleting the files and running `tsc -b` and `vi
   In `scripts/lint/plugin.test.ts`, drop `RpcMcp` and its `toolName` line from the case that reads
   the library's entry points.
 - **Evals (`effect-comfy/eval`).** Delete `packages/effect-comfy/src/eval/`,
-  `packages/effect-comfy/test/eval/`, `examples/src/13-compare-prompts.ts` and its test, and
-  `docs/evals.md`. Then drop the `./eval` entry from the package's `exports`, the three
+  `packages/effect-comfy/test/eval/`, `scripts/lint/boundaries.test.ts`,
+  `examples/src/13-compare-prompts.ts` and its test, and `docs/evals.md`. Then drop the `./eval` entry from the package's `exports`, the three
   `src/eval` overrides and the `**/eval/**` patterns from `.oxlintrc.json`, `@effect/ai-openai` and
   `@effect/sql-sqlite-node` from `examples/package.json`, `evals.db*` from `.gitignore`, the example's
   row in `examples/README.md`, and what `docs/effect-audit.md` says of it.

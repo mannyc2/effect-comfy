@@ -409,6 +409,10 @@
               {
                 "regex": "^\\.\\./\\.\\./",
                 "message": "Only ComfyEval.ts knows ComfyUI: the rest of effect-comfy/eval could leave this package."
+              },
+              {
+                "group": ["effect-comfy", "effect-comfy/**"],
+                "message": "Only ComfyEval.ts knows ComfyUI: the rest of effect-comfy/eval could leave this package."
               }
             ]
           }
@@ -436,6 +440,10 @@
               },
               {
                 "regex": "^\\.\\./",
+                "message": "Only ComfyEval.ts knows ComfyUI: the rest of effect-comfy/eval could leave this package."
+              },
+              {
+                "group": ["effect-comfy", "effect-comfy/**"],
                 "message": "Only ComfyEval.ts knows ComfyUI: the rest of effect-comfy/eval could leave this package."
               }
             ]
@@ -477,6 +485,10 @@
               {
                 "group": ["**/apps/**"],
                 "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/eval/**"],
+                "message": "effect-comfy/testing is published and effect-comfy/eval is not: nothing depends on it."
               }
             ]
           }

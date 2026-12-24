@@ -86,6 +86,7 @@ docs/                design notes (architecture.md, effect-audit.md, effect-ui-p
 scripts/             repo scripts (shell or TS run directly by Node)
   update-sources.sh  updates the repos/effect subtree
   check-dist.ts      `bun run check:dist`: the built packages as npm users get them
+  entry-points.ts    which entries of a package's `exports` that check imports
   publish.ts         how `alchemy.run.ts` publishes each package, and in what order
   comfyui/           Dockerfile and compose.yaml: a clean, pinned ComfyUI and headless Chrome
   fixtures/          the recorder behind `bun run fixtures:update`
@@ -112,8 +113,8 @@ alchemy.repo.ts      repository settings stack (branch cleanup, ruleset on main,
 - Subpaths depend in one direction, and lint enforces it: `workflow` uses nothing above it but
   the root's pure helpers (`internal/nullAsMissing.ts`); `graph` and the root (the client) use `workflow`; `pool` uses the root and `workflow`; `host`
   uses `pool` too; `cli`, `mcp`, `eval` and `testing` sit on top, `cli`, `mcp` and `eval` without `pool` or
-  `host`. In `eval`, only `ComfyEval.ts` uses the client and `workflow`. No
-  other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
+  `host`. In `eval`, only `ComfyEval.ts` uses the client and `workflow`, and nothing in
+  `src/` imports `eval`. No other code in `src/` imports `testing`, except JSDoc examples: they run as tests, and tests may
   use `effect-comfy/testing`. Apps import a package by its entry points
   (`effect-comfy/workflow`), never by a path into it.
 - Relative imports use the `.ts` extension; `tsc` rewrites them to `.js` in `dist/`.

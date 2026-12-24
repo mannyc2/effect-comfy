@@ -23,21 +23,9 @@
  *   node scripts/check-dist.ts
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import {
-  Array,
-  Console,
-  Effect,
-  FileSystem,
-  Option,
-  Path,
-  Predicate,
-  Record,
-  Result,
-  Schema,
-  Stream,
-  String
-} from "effect"
+import { Array, Console, Effect, FileSystem, Option, Path, Record, Result, Schema, Stream, String } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { entryPoints } from "./entry-points.ts"
 
 class CheckError extends Schema.TaggedError<CheckError, { readonly brand: unique symbol }>()("CheckError", {
   step: Schema.String,
@@ -265,15 +253,6 @@ const link = Effect.fnUntraced(function* (
   yield* fs.makeDirectory(path.dirname(linked), { recursive: true })
   yield* fs.symlink(copy, linked)
 })
-
-// The specifiers of a package's entry points, from its `exports`. One with no
-// `default` is for this workspace alone, such as a subpath not yet published.
-const entryPoints = (manifest: Manifest): ReadonlyArray<string> =>
-  Array.filterMap(Record.toEntries(manifest.exports ?? {}), ([key, target]) =>
-    key === "./package.json" || String.includes(key, "*") || !Predicate.hasProperty(target, "default")
-      ? Result.failVoid
-      : Result.succeed(key === "." ? manifest.name : `${manifest.name}${String.slice(key, 1)}`)
-  )
 
 // A module that imports every entry point and exports each value they export,
 // so that writing its declarations names the type of each.
