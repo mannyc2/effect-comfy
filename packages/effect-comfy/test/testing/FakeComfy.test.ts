@@ -6,6 +6,7 @@ import {
   Effect,
   Exit,
   Layer,
+  MutableRef,
   Option,
   Order,
   Predicate,
@@ -15,13 +16,13 @@ import {
   Ref,
   References,
   Result,
+  Scheduler,
   Schema,
   Scope,
   Stream,
   String
 } from "effect"
 import { HttpClient, HttpClientError, HttpClientRequest, type HttpServerError } from "effect/http"
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyEvents, ComfyHandlers, ComfySchema } from "../../src/index.ts"
@@ -2432,7 +2433,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it)
       const busy = yield* ComfySchema.randomPromptId
       yield* comfy("QueuePrompt", { workflow: scenario("Busy"), promptId: busy })
       yield* Stream.runHead(Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1))
-      yield* comfy("Interrupt", {})
+      yield* comfy("Interrupt", { any: true })
       const ended = yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId: busy })))
       assert.instanceOf(ended, ComfyError.RunInterrupted)
     }).pipe(Effect.scoped)
@@ -2567,30 +2568,28 @@ layer(Env, { buildPerTest: true })("FakeComfy log", (it) => {
 })
 
 layer(Layer.empty)("FakeComfy worker", (it) => {
-  it.effect("stays idle under a sync scheduler without publishing spurious queue changes", () =>
+  // Counts what the fake's fibers schedule, rather than running it under
+  // `Atom.runtime`: that never yields to the event loop, so a worker that wakes
+  // itself would hang the whole run there, past vitest's own timeout.
+  it.effect("does nothing while no prompt comes", () =>
     Effect.gen(function* () {
-      const runtime = Atom.runtime(FakeComfy.layerClient)
-      const queueAtom = runtime.atom(Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetQueue", undefined)))
-      const registry = AtomRegistry.make()
-      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()))
-      const seen = yield* Queue.unbounded<ComfySchema.Queue>()
-      const stop = registry.subscribe(
-        queueAtom,
-        (result) => {
-          if (AsyncResult.isSuccess(result) && !result.waiting) {
-            Queue.offerUnsafe(seen, result.value)
-          }
-        },
-        { immediate: true }
-      )
-      yield* Effect.addFinalizer(() => Effect.sync(stop))
-      assert.deepStrictEqual(yield* Queue.take(seen), { running: [], pending: [] })
-      // A macrotask only runs once microtasks drain: an idle worker publishing
-      // changes on every take starves the event loop here.
-      yield* Effect.callback<void>((resume) => {
+      const scheduled = MutableRef.make(0)
+      const scheduler = new Scheduler.MixedScheduler("async", (task) => {
+        MutableRef.increment(scheduled)
+        const handle = setImmediate(task)
+        return () => clearImmediate(handle)
+      })
+      const turn = Effect.callback<void>((resume) => {
         const handle = setImmediate(() => resume(Effect.void))
         return Effect.sync(() => clearImmediate(handle))
       })
+      const turns = Effect.repeat(turn, { times: 50 })
+      yield* Layer.build(FakeComfy.layerClient).pipe(Effect.provideService(Scheduler.Scheduler, scheduler))
+      yield* turns
+      const settled = MutableRef.get(scheduled)
+      assert.isAbove(settled, 0)
+      yield* turns
+      assert.strictEqual(MutableRef.get(scheduled), settled)
     }).pipe(Effect.scoped)
   )
 })

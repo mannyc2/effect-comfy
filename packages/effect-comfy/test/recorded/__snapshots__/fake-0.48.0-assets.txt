@@ -1,0 +1,74 @@
+ComfyUI 0.48.0-assets
+requests: 59 of 60 the same
+scenarios: 0 of 2 the same
+
+== requests
+features: same
+assets at startup: same
+a saved image: ComfyUI 200 bytes, fake 404 empty
+history of the success prompt: same
+history of the cached prompt: same
+jobs: same
+the success job: same
+the cached job: same
+output assets: same
+upload an image with assets: same
+upload a png asset: same
+upload an svg asset with a comma tag: same
+upload a binary asset with preview: same
+upload duplicate bytes with matching hash: same
+hash exists: same
+hash missing: same
+hash invalid: same
+create asset from hash: same
+create asset from missing hash: same
+create asset from invalid hash: same
+get an asset: same
+get a missing asset: same
+get png asset content: same
+get svg asset content: same
+get missing asset content: same
+update an asset: same
+update an asset with itself as preview: same
+update an asset with a missing preview: same
+update a missing asset: same
+add tags: same
+add a reserved tag: same
+add tags to a missing asset: same
+remove tags: same
+remove a reserved tag: same
+remove tags from a missing asset: same
+list fixture assets by name asc, page 1: same
+list fixture assets by name asc, page 2: same
+list fixture assets by created_at desc, page 1: same
+list fixture assets by created_at desc, page 2: same
+list fixture assets by offset: same
+list assets with tags_any and tags_none: same
+list assets by name_contains: same
+list assets by size asc: same
+list assets with conflicting tags: same
+list assets with an invalid cursor: same
+list assets with a cursor in the wrong order: same
+list assets with both offset and after: same
+list assets with metadata_filter: same
+list tags: same
+list tags by prefix and name_asc: same
+list tags with an invalid order: same
+refine tags for fixture assets: same
+refine tags with name_contains and limit: same
+refine tags with conflicting tags: same
+upload an empty file: same
+upload with a wrong hash: same
+upload with an invalid hash: same
+upload without a root tag: same
+delete an asset: same
+delete a missing asset: same
+
+== scenarios
+success:
+  ComfyUI only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_mcp_connect, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, server_boot_id, show_signin_button, supports_model_type_tags, supports_preview_metadata, supports_progress_text_metadata)
+  fake only: binary:4()
+  fake only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, show_signin_button, supports_model_type_tags, supports_preview_metadata)
+cached:
+  ComfyUI only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_mcp_connect, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, server_boot_id, show_signin_button, supports_model_type_tags, supports_preview_metadata, supports_progress_text_metadata)
+  fake only: feature_flags(assets, deploy_to_cloud, enable_telemetry, extension, local_web_sso, max_upload_size, node_replacements, partner_node_token, partner_run_gate_enabled, show_signin_button, supports_model_type_tags, supports_preview_metadata)

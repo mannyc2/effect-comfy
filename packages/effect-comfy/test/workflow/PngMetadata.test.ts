@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Bytes, Effect, Option, Record, Stream } from "effect"
-import { PngMetadata } from "../../src/workflow/index.ts"
+import { EditorWorkflow, PngMetadata } from "../../src/workflow/index.ts"
 import { png, pngChunk, pngText } from "../../src/testing/Samples.ts"
 
 const prompt = '{"9":{"class_type":"SaveImage","inputs":{"filename_prefix":"ComfyUI"}}}'
@@ -20,6 +20,20 @@ const deflate = (bytes: Uint8Array) =>
       Stream.toReadableStream(Stream.make(bytes)).pipeThrough(new CompressionStream("deflate")),
     onError: (error) => error
   }).pipe(Stream.mkUint8Array, Effect.orDie)
+
+// The type and the data of each chunk, in the file's order.
+const chunksOf = (image: Uint8Array): ReadonlyArray<readonly [type: string, data: Uint8Array]> => {
+  const view = new DataView(image.buffer, image.byteOffset)
+  const chunks: Array<readonly [string, Uint8Array]> = []
+  for (let at = 8; at < image.length; at += 12 + view.getUint32(at)) {
+    const start = at + 8
+    chunks.push([
+      new TextDecoder().decode(image.subarray(at + 4, start)),
+      image.slice(start, start + view.getUint32(at))
+    ])
+  }
+  return chunks
+}
 
 describe("PngMetadata", () => {
   it.effect("reads the API-format workflow ComfyUI stores in a saved image", () =>
@@ -96,6 +110,8 @@ describe("PngMetadata", () => {
     Effect.gen(function* () {
       const notPng = yield* Effect.flip(PngMetadata.workflow(new TextEncoder().encode("GIF89a")))
       assert.strictEqual(notPng.message, "This file is not a PNG")
+      const drawing = yield* Effect.flip(PngMetadata.workflow(png(pngText("workflow", '{"nodes":[]}'))))
+      assert.include(drawing.message, "in the editor's format alone")
       const noWorkflow = yield* Effect.flip(PngMetadata.workflow(png(pngText("Software", "x"))))
       assert.include(noWorkflow.message, "holds no workflow")
       const cut = png(pngText("prompt", prompt)).subarray(0, 30)
@@ -160,7 +176,91 @@ describe("PngMetadata", () => {
         const image = png(pngText("prompt", prompt), chunk)
         assert.strictEqual((yield* Effect.flip(PngMetadata.textChunks(image))).message, message)
         assert.deepStrictEqual(yield* PngMetadata.workflow(image), promptWorkflow)
+        assert.deepStrictEqual(yield* PngMetadata.text(image, "prompt"), Option.some(prompt))
+        assert.deepStrictEqual(yield* PngMetadata.text(image, "missing"), Option.none())
       }
+    })
+  )
+
+  it.effect("reads one text, the last of its keyword, and says why it cannot", () =>
+    Effect.gen(function* () {
+      const image = png(
+        pngText("workflow", "{}"),
+        pngChunk("zTXt", join(encode("workflow\0"), [0], yield* deflate(encode('{"nodes":[]}')))),
+        pngChunk("zTXt", encode("notes\0"))
+      )
+      assert.deepStrictEqual(yield* PngMetadata.text(image, "workflow"), Option.some('{"nodes":[]}'))
+      const cut = yield* Effect.flip(PngMetadata.text(image, "notes"))
+      assert.strictEqual(cut.message, `The PNG's zTXt chunk "notes" cannot be read: it ends before its text`)
+      const other = yield* Effect.flip(PngMetadata.text(encode("GIF89a"), "workflow"))
+      assert.strictEqual(other.message, "This file is not a PNG")
+    })
+  )
+
+  it.effect("stores workflows right after the header, where SaveImage does, and keeps the rest", () =>
+    Effect.gen(function* () {
+      const pixels = Uint8Array.from([1, 2, 3])
+      const image = png(
+        pngChunk("IHDR", new Uint8Array(13)),
+        pngText("parameters", "a cat"),
+        pngChunk("IDAT", pixels),
+        pngChunk("IEND", new Uint8Array(0))
+      )
+      const workflow = yield* EditorWorkflow.decode({ nodes: [], links: [] })
+      const stored = yield* PngMetadata.embed(image, { prompt: promptWorkflow, workflow })
+      const chunks = chunksOf(stored)
+      assert.deepStrictEqual(
+        Array.map(chunks, ([type]) => type),
+        ["IHDR", "tEXt", "tEXt", "tEXt", "IDAT", "IEND"]
+      )
+      assert.deepStrictEqual(chunks[4]?.[1], pixels)
+      const texts = yield* PngMetadata.textChunks(stored)
+      assert.deepStrictEqual(texts, { prompt, workflow: '{"nodes":[],"links":[]}', parameters: "a cat" })
+      assert.deepStrictEqual(yield* PngMetadata.workflow(stored), promptWorkflow)
+      // The bytes every PNG ends with, its CRC-32 among them.
+      assert.deepStrictEqual(
+        stored.slice(-12),
+        Uint8Array.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
+      )
+    })
+  )
+
+  it.effect("puts a workflow in the place of the one an image holds, whatever chunk that is in", () =>
+    Effect.gen(function* () {
+      const image = png(
+        pngChunk("IHDR", new Uint8Array(13)),
+        pngChunk("zTXt", join(encode("prompt\0"), [0], yield* deflate(encode("{}")))),
+        pngText("workflow", '{"nodes":[]}'),
+        pngChunk("IDAT", new Uint8Array(4)),
+        pngChunk("comf", encode("prompt\0{}"))
+      )
+      const stored = yield* PngMetadata.embed(image, { prompt: promptWorkflow })
+      // The one that was not given stays.
+      assert.deepStrictEqual(
+        Array.map(chunksOf(stored), ([type]) => type),
+        ["IHDR", "tEXt", "tEXt", "IDAT", "IEND"]
+      )
+      assert.deepStrictEqual(yield* PngMetadata.textChunks(stored), { prompt, workflow: '{"nodes":[]}' })
+    })
+  )
+
+  // A tEXt chunk is Latin-1, so text beyond ASCII is escaped, as Python's
+  // `json.dumps` does for SaveImage.
+  it.effect("stores text in any language as ASCII", () =>
+    Effect.gen(function* () {
+      const text = "caf\u{E9} \u{732B} \u{1F98A}\n"
+      const workflow = { "6": { class_type: "CLIPTextEncode", inputs: { text } } }
+      const stored = yield* PngMetadata.embed(png(pngChunk("IHDR", new Uint8Array(13))), { prompt: workflow })
+      const written = Array.flatMap(chunksOf(stored), ([, data]) => Array.fromIterable(data))
+      assert.isTrue(Array.every(written, (byte) => byte < 0x80))
+      assert.deepStrictEqual(yield* PngMetadata.workflow(stored), workflow)
+    })
+  )
+
+  it.effect("stores nothing in what is not a PNG", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(PngMetadata.embed(encode("GIF89a"), { prompt: promptWorkflow }))
+      assert.strictEqual(error.message, "This file is not a PNG")
     })
   )
 

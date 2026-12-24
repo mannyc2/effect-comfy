@@ -1,0 +1,22 @@
+ComfyUI 0.46.4: 706 templates, with 324 subgraphs in them
+nodes: 11199
+widgets: 27662
+links: 14658
+groups: 1770
+
+Widgets that only Nodes 2.0 has an editor for:
+BOUNDING_BOXES (CreateBoundingBoxes.editor_state)
+COMPOSITOR (ImageCompositor.compositor)
+CURVE (CurveEditor.curve)
+IMAGECOMPARE (ImageCompare.compare_view)
+IMAGECROP (ImageCropV2.crop_region)
+PAINTER (Painter.mask)
+
+Classes that ComfyUI does not define:
+AILab_QwenVL
+LumaImageModifyNode
+LumaImageNode
+LumaReferenceNode
+
+Classes that a file has other values for than they have widgets:
+none

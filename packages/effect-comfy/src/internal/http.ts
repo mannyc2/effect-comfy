@@ -54,15 +54,25 @@ export const KeepErrorBodies = Context.Reference<boolean>("effect-comfy/internal
 /** The most characters of an error answer an `ErrorStatus` keeps. */
 export const maxErrorBody = 4096
 
-// The text of an error answer, cut to `maxErrorBody` without leaving half of a
-// surrogate pair at the end; a body that cannot be read is no body. The body is
-// read even when it is not kept, so the connection is not left holding it.
-const errorBody = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
-  const text = Option.getOrUndefined(yield* Effect.option(response.text))
-  if (text === undefined || !(yield* KeepErrorBodies)) {
-    return undefined
+/**
+ * What ComfyUI said, as an error may keep it: cut to `maxErrorBody` without
+ * leaving half of a surrogate pair at the end, or nothing when
+ * `KeepErrorBodies` is off.
+ */
+export const keptText = (text: string): Effect.Effect<string | undefined> =>
+  Effect.map(KeepErrorBodies, (keep) => (keep ? String.toWellFormed(String.slice(text, 0, maxErrorBody)) : undefined))
+
+/**
+ * The whole text of an error answer, and the error it makes. A body that
+ * cannot be read is no text. The body is read even when the error does not
+ * keep it, so the connection is not left holding it.
+ */
+export const failedAnswer = Effect.fnUntraced(function* (response: HttpClientResponse.HttpClientResponse) {
+  const text = Option.getOrElse(yield* Effect.option(response.text), () => "")
+  return {
+    text,
+    error: errorStatus(response.status, `ComfyUI answered with status ${response.status}`, yield* keptText(text))
   }
-  return String.toWellFormed(String.slice(text, 0, maxErrorBody))
 })
 
 /** ComfyUI answered with `status`, but the body could not be read. */
@@ -79,10 +89,7 @@ export const invalidAnswer = (status: number, problem: string): ComfyRequestErro
 export const requestError = (error: HttpClientError.HttpClientError): Effect.Effect<never, ComfyRequestError> =>
   Match.valueTags(error.reason, {
     TransportError: () => Effect.fail(unreachable()),
-    StatusCodeError: ({ response }) =>
-      Effect.flatMap(errorBody(response), (body) =>
-        Effect.fail(errorStatus(response.status, `ComfyUI answered with status ${response.status}`, body))
-      ),
+    StatusCodeError: ({ response }) => Effect.flatMap(failedAnswer(response), (failed) => Effect.fail(failed.error)),
     DecodeError: ({ response, description }) =>
       Effect.fail(invalidAnswer(response.status, description ?? "it was cut short")),
     EmptyBodyError: ({ response, description }) =>
@@ -99,6 +106,14 @@ export const isOutcomeUnknown = (error: HttpClientError.HttpClientError): boolea
 export const isNotFound = (error: ComfyRequestError): boolean => error.status === 404
 
 export { isTransient }
+
+/**
+ * Reads an answer whose body says nothing, so the connection is free for the
+ * next request, without buffering it. A body that breaks off changes nothing:
+ * ComfyUI has done what was asked.
+ */
+export const drain = (response: HttpClientResponse.HttpClientResponse): Effect.Effect<void> =>
+  Effect.ignore(Stream.runDrain(response.stream))
 
 /** Reads a JSON body; a body of another shape is an `InvalidAnswer`. */
 export const decodeJson = <S extends Schema.Codec<unknown, unknown>>(
@@ -154,23 +169,25 @@ export class ComfyHttp extends Context.Service<
   }
 >()("effect-comfy/internal/ComfyHttp") {}
 
-// The query parameters of `GET /view` that name a user's file. Effect's HTTP
-// client records each request's URL on its span, with these redacted.
-const fileParams = ["filename", "subfolder"]
+// The query parameters that hold a user's file names, tags or searches: those
+// of `GET /view`, then those of `GET /api/assets` and `GET /api/tags` (the
+// cursor of a listing by name holds a name). Effect's HTTP client records each
+// request's URL on its span, with these redacted.
+const privateParams = ["filename", "subfolder", "name_contains", "tags_all", "tags_any", "tags_none", "after", "prefix"]
 
-// A saved workflow is named in the path, which a span cannot redact, so these
-// requests make no span.
-const namesWorkflow = (request: HttpClientRequest.HttpClientRequest): boolean =>
-  String.includes(request.url, "/userdata/")
+// A saved workflow or an asset's content hash is named in the path, which a
+// span cannot redact, so these requests make no HTTP client span.
+const hasPrivatePath = (request: HttpClientRequest.HttpClientRequest): boolean =>
+  String.includes(request.url, "/userdata/") || String.includes(request.url, "/api/assets/hash/")
 
-// The requests' spans, under the handlers' own, leave out the user's file names.
-const withoutFileNames = <E, R>(client: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E, R> =>
+// The requests' spans, under the handlers' own, leave out what is the user's.
+const withoutPrivateParams = <E, R>(client: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E, R> =>
   HttpClient.transform(client, (response) =>
     response.pipe(
-      Effect.updateService(UrlParams.CurrentRedactedNames, (names) => [...names, ...fileParams]),
+      Effect.updateService(UrlParams.CurrentRedactedNames, (names) => [...names, ...privateParams]),
       Effect.updateService(
         HttpClient.TracerDisabledWhen,
-        (disabled) => (request) => disabled(request) || namesWorkflow(request)
+        (disabled) => (request) => disabled(request) || hasPrivatePath(request)
       )
     )
   )
@@ -179,13 +196,10 @@ const withoutFileNames = <E, R>(client: HttpClient.HttpClient.With<E, R>): HttpC
 export const layer: Layer.Layer<ComfyHttp, never, ComfyConnection> = Layer.effect(
   ComfyHttp,
   Effect.gen(function* () {
-    const raw = withoutFileNames((yield* ComfyConnection).http)
+    const raw = withoutPrivateParams((yield* ComfyConnection).http)
     const client = statusOkClient(raw)
-    // A body that breaks off after a 2xx changes nothing: ComfyUI has done
-    // what was asked. Draining the stream frees the connection without
-    // buffering the body in memory.
     const send = (request: HttpClientRequest.HttpClientRequest) =>
-      Effect.flatMap(client.execute(request), (response) => Effect.ignore(Stream.runDrain(response.stream)))
+      Effect.flatMap(client.execute(request), (response) => drain(response))
     return ComfyHttp.of({
       client,
       raw,

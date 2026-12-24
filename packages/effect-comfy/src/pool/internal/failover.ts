@@ -8,13 +8,20 @@
  * - Prompt-owning writes fail over ONLY on definitely pre-dispatch failures
  *   (`CircuitOpen`, `CircuitHalfOpen`, admission `NoAvailableBackend` /
  *   `UnknownBackend`, an upload not copied to the candidate
- *   (`UploadNotCopied`), or pre-queue `missing_node_type` / `UnknownNodeClass`
- *   validation rejections) — NEVER after an outcome-unknown `POST /prompt`
+ *   (`UploadNotCopied`), a ComfyUI whose Assets API is off (`AssetsDisabled`),
+ *   or pre-queue `missing_node_type` / `UnknownNodeClass` validation
+ *   rejections) — NEVER after an outcome-unknown `POST /prompt`
  *   `ComfyUnreachable` transport failure!
  */
 import { Array, Cause, Context, Effect, ExecutionPlan, Match, Option, Predicate, Ref, Schema, Stream } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import { ComfyRequestError, isMissingNodeClass, isTransient, PromptValidationError } from "../../ComfyError.ts"
+import {
+  AssetsDisabled,
+  ComfyRequestError,
+  isMissingNodeClass,
+  isTransient,
+  PromptValidationError
+} from "../../ComfyError.ts"
 import * as EditorWorkflow from "../../workflow/EditorWorkflow.ts"
 import * as Template from "../../workflow/Template.ts"
 import { type NoAvailableBackend, UploadNotCopied } from "../PoolError.ts"
@@ -34,6 +41,7 @@ const isPromptValidationError = Schema.is(PromptValidationError)
 const isTemplateInvalid = Schema.is(Template.TemplateInvalid)
 const isConversionFailed = Schema.is(EditorWorkflow.ConversionFailed)
 const isUploadNotCopied = Schema.is(UploadNotCopied)
+const isAssetsDisabled = Schema.is(AssetsDisabled)
 
 class SelectedBackend extends Context.Service<SelectedBackend, BackendId>()(
   "effect-comfy/pool/internal/SelectedBackend"
@@ -77,7 +85,8 @@ export const canFailoverWrite = (error: unknown): boolean => {
   if (
     Predicate.isTagged(error, "NoAvailableBackend") ||
     Predicate.isTagged(error, "UnknownBackend") ||
-    Predicate.isTagged(error, "UploadNotCopied")
+    Predicate.isTagged(error, "UploadNotCopied") ||
+    Predicate.isTagged(error, "AssetsDisabled")
   ) {
     return true
   }
@@ -116,6 +125,12 @@ const failoverReasonLabel = (error: unknown): string => {
   }
   if (isUploadNotCopied(error)) {
     return `UploadNotCopied(${error.step})`
+  }
+  if (isAssetsDisabled(error)) {
+    return `AssetsDisabled(${error.feature})`
+  }
+  if (Predicate.isTagged(error, "AssetBlobNotFound")) {
+    return "AssetBlobNotFound"
   }
   return "Unknown"
 }

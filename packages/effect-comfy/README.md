@@ -131,7 +131,8 @@ const cpu = comfy("Events", {}).pipe(
 running node, `elapsedMs`, and the latest `progress` with that node's `stepsPerSecond`. Given the
 workflow, a snapshot also names the running node's class and title and has `overallProgress`, from 0
 to 1, in which a node counts once, or by its steps once it reports them, and cached nodes count as
-done.
+done. Nodes that run at the same time each count their steps. A node in a loop counts once, when the
+whole loop has ended, since ComfyUI does not say how many turns it will take.
 `nodeMs` holds how long each node ran, by its id in the workflow, to see where a run's time goes or
 compare two versions of a workflow. A node in a loop has the time of all its turns, and the node that
 starts the loop the time of the whole loop. Nodes that ran at the same time, as API nodes do, each
@@ -199,7 +200,25 @@ Effect.flatMap(ComfyUploads.ComfyUploads, (uploads) => uploads.retryStale(edit))
 
 Provide `ComfyUploads.layer` over any client, a pool's included. Over a client built with
 `ComfyClient.layerFromConnection`, with the `ComfyConnection` provided too, it also forgets its
-uploads each time ComfyUI's socket connects again.
+uploads each time ComfyUI's socket connects again. It uploads with `UploadImage`, which every ComfyUI
+has, rather than the Assets API.
+
+A ComfyUI started with `--enable-assets` keeps a record of each file it has, an asset, with a name,
+tags, a BLAKE3 hash and metadata of your own. `ListAssets` filters them by tag and name,
+`UploadAsset` adds a file, `GetAssetContentStream` downloads one, and `UpdateAsset`, `AddAssetTags`,
+`RemoveAssetTags` and `DeleteAsset` change the record and leave the file as it is.
+`HasAssetHash` says whether ComfyUI has a file already, and `CreateAssetFromHash` makes an asset of it
+without sending its bytes, when ComfyUI has `--enable-asset-hashing` too. Without those flags they fail
+with `AssetsDisabled`. Both are off by default, but ComfyUI's Windows standalone build
+(`--windows-standalone-build`) turns assets on. A workflow loads an asset by its file:
+
+```ts
+const useAsset = Effect.gen(function* () {
+  const asset = yield* comfy("UploadAsset", { content: photo, filename: "cat.png", tags: ["input", "pets"] })
+  const file = yield* Effect.fromOption(ComfySchema.assetFile(asset))
+  return { class_type: "LoadImage", inputs: { image: ComfySchema.filePath(file) } }
+})
+```
 
 `RunTemplate` runs a workflow someone already made, setting inputs by name. It takes a workflow
 saved in ComfyUI, one from its template gallery, or one you send, in either of ComfyUI's formats:
@@ -281,7 +300,7 @@ titles, writing a list as `Graph.build` does; and `diff` says what changed betwe
 pairing their nodes by what they are, so a renumbered workflow is unchanged. Those that can fail
 give a `Result` (`Effect.fromResult` makes it an effect):
 
-````ts
+```ts
 import { Result } from "effect"
 import { ApiWorkflow } from "effect-comfy/workflow"
 
@@ -294,6 +313,7 @@ const reseeded = Result.gen(function* () {
 })
 
 Result.map(reseeded, (after) => ApiWorkflow.diff(workflow, after).changed) // the sampler, with its seed before and after
+```
 
 Any API workflow, built or exported from the editor, can be checked before it costs a prompt.
 `Graph.validate(workflow, Nodes)` checks it against the generated classes with no server: classes,
@@ -310,7 +330,7 @@ Graph.validate(workflow, Nodes) // [] when the classes take it
 
 yield * ComfyPreflight.checkOrFail(workflow) // or fails with PreflightFailed, holding every problem
 yield * comfy("QueuePrompt", { workflow })
-````
+```
 
 `ComfyClient.layerRemote({ url, token })` (WebSocket) and `ComfyClient.layerRemoteHttp({ url, token })`
 (HTTP) give the same client against a `ComfyHost` (`comfy serve`), with the same error types, so the
@@ -390,6 +410,17 @@ socket has no heartbeat, so once it has been silent for `probeAfter` (30 seconds
 connection asks ComfyUI for its queue over HTTP, and opens a new socket when ComfyUI does not answer
 or the socket missed a change of the queue: a socket a tunnel or NAT dropped without closing it does
 not stay `Connected`. `probeAfter: false` turns this off.
+
+Writes invalidate `ComfyRpcs.ReactivityKeys` in Effect's `Reactivity`, so an `AtomRpc` or Effect UI
+query with those `reactivityKeys` reads again: `UploadAsset` refreshes the queries on `assets`, a `Run`
+those on `queue`, `history`, `assets` and `assetTags` when it ends. Every key is invalidated each time
+ComfyUI's socket connects, as ComfyUI may have restarted meanwhile, and in a pool each time a server
+that was unhealthy is healthy again. Key a query of one asset as
+`{ [ComfyRpcs.ReactivityKeys.assets]: [id] }` (which, like `assets`, also wakes on other asset changes
+and reconnects), or ``[`${ComfyRpcs.ReactivityKeys.assets}:${id}`]`` to wake only on mutations of that id.
+The client uses Effect's own `Reactivity.layer`, which
+the atoms and queries built in the same program share; for a `Reactivity` of your own, provide it to
+`ComfyConnection.layerWithoutReactivity`. A remote client of a host invalidates nothing by itself.
 
 To stream a run to a browser from your own server on `effect/http`, `RunSse.fromEvents` turns a
 `Run` stream into a `text/event-stream` response: one event per `RunEvent`, named by its tag, with
@@ -471,6 +502,73 @@ nor a Python traceback, but it holds the prompts, workflows and images that went
 server's error messages and log: they are your data, so read a
 cassette before you commit it.
 
+## Drawing a workflow
+
+`effect-comfy/draw` makes a picture of a workflow to share, as ComfyUI's editor shows it but without a
+browser: in the Nodes 2.0 look or the classic one, as a PNG or an SVG.
+
+![A text-to-image workflow in the Nodes 2.0 look, in a window on a colored backdrop, with the image it made on its Save Image node](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw.png)
+
+![The same workflow in the classic look](https://raw.githubusercontent.com/mannyc2/effect-comfy/main/docs/images/draw-classic.png)
+
+It draws with four packages that the rest of the library does without. They are optional peer
+dependencies, so install them beside it:
+
+```sh
+npm install @effect-diagram/render @effect-diagram/scene @effect-diagram/text @resvg/resvg-wasm
+```
+
+`comfy draw workflow.json` does all of this
+[from the command line](https://github.com/mannyc2/effect-comfy#drawing-a-workflow). In your own code:
+
+```ts
+import { Frame, Look, WorkflowImage, WorkflowView } from "effect-comfy/draw"
+import { EditorWorkflow, type NodeSpec } from "effect-comfy/workflow"
+
+const draw = Effect.fnUntraced(function* (json: unknown, specs: Record<string, NodeSpec.NodeSpec>) {
+  const view = yield* WorkflowView.make(yield* EditorWorkflow.decode(json), specs)
+  return yield* WorkflowImage.png(view, {
+    look: Look.classic, // Look.nodes2 unless given
+    size: Frame.sizes.og, // what the workflow needs unless given
+    frame: Frame.window({ title: "Galaxy in a bottle" })
+  })
+})
+// Needs WorkflowImage.layer, and the FileSystem and Path of your platform.
+```
+
+A workflow does not say what the values it saved are called, so `specs` holds the definitions of its
+classes, as for `EditorWorkflow.toApi`. A class without one is still drawn, with its values but not
+their names, and the view lists it in `guessed`. A workflow in the API format has no layout:
+`EditorWorkflow.fromApi` gives it one. With `nodeIds: "keep"` its nodes keep the ids that a run's
+outputs and errors have for them, and with `unplaceable: "drop"` a value that the editor has no place
+for is left out, rather than refused.
+
+**The image holds the workflow**, prompts and file names included, so that ComfyUI opens it when the
+image is dropped on the editor. `embed: false` leaves it out. Many sites strip it from what is
+uploaded to them.
+
+A view can be of some nodes only (`WorkflowView.makePart`) or of the inside of a subgraph
+(`makeInside`). It can show the pictures a run made on the nodes that made them (`withPictures`) and
+the node a run failed at (`withFailure`), and point at nodes (`withHighlight`, `withIds`).
+`Theme.fromFile` reads a theme exported from ComfyUI's settings. `WorkflowImage.scene` gives the
+drawing as an [effect-diagram](https://github.com/mannyc2/effect-diagram) scene, whose marks say which
+part of the workflow they are (`node-3`, `link-7`, `reroute-2`, `group-0`), for a diagram or a film of
+your own.
+
+What is not in the picture:
+
+- what a custom node draws with JavaScript of its own: such a node shows its inputs and outputs, and
+  those of its values that are text, numbers or switches, some without a name;
+- in Nodes 2.0, the editors for a curve, a range, a crop, bounding boxes, layers, a painting, or two
+  images to compare: a box with a few words is in their place or, for all but the first two, the
+  picture you give for the node;
+- a theme's stylesheet, and its picture behind the canvas unless the file holds that as a small tile of
+  a few colors;
+- links that end in the air, price and BETA badges, warnings about missing models, and the pictures in
+  a note, which show as their descriptions;
+- in a PNG, Chinese, Japanese and Korean text, unless you give it a typeface, since those are too large
+  to ship: `Fonts.systemFiles` finds the system's, for `WorkflowImage.layerWith`.
+
 ## Entry points
 
 | Import                  | What it holds                                                                                                                                                                                             |
@@ -479,6 +577,7 @@ cassette before you commit it.
 | `effect-comfy/pool`     | In-process multi-backend pooling: `ComfyBackends`, `ComfyPool`, `ComfyRouter`, `PromptDirectory`, `PoolRouting`, `PoolAffinity`, `PoolLifecycle`                                                          |
 | `effect-comfy/host`     | Multi-backend fleet host & control plane: `MultiHost`, `ClusterClient`, `ClusterRpcs`, `HostObservability`                                                                                                |
 | `effect-comfy/workflow` | The workflow formats without a server: `ApiWorkflow`, `EditorWorkflow`, `NodeSpec`, `PngMetadata`, `Template`                                                                                             |
+| `effect-comfy/draw`     | A workflow as a picture: `WorkflowView`, `WorkflowImage`, `Look`, `Theme`, `Frame` and `Fonts`, with the packages named under [Drawing a workflow](#drawing-a-workflow)                                   |
 | `effect-comfy/graph`    | `Graph` (the typed builder), `NodeCodegen` (what `comfy codegen` writes) and `GraphCodegen` (what `comfy to-ts` writes)                                                                                   |
 | `effect-comfy/cli`      | `RpcCli`: any `RpcGroup` as command-line subcommands                                                                                                                                                      |
 | `effect-comfy/mcp`      | `RpcMcp` and `TemplateTools`: any `RpcGroup`, and workflows, as MCP tools                                                                                                                                 |
@@ -513,14 +612,16 @@ Each promise a caller relies on, and the tests that check it. A row without a te
 | `FakeComfy.layerClient` gives a client the events, outputs, errors and history it gets from `FakeComfy.layer` over TCP                                | [FakeComfy.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/FakeComfy.test.ts)                                                                                                                                        |
 | A dry run refuses each prompt a recorded ComfyUI refused with the report ComfyUI gave                                                                 | [DryRun.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/DryRun.test.ts)                                                                                                                                              |
 | A replayed cassette gives back the values, errors, stream elements and bytes it recorded, and holds no API key or token                               | [Cassette.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/testing/Cassette.test.ts)                                                                                                                                          |
+| A picture of a workflow, PNG or SVG, holds that workflow as its file has it, and none with `embed: false`                                             | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
+| An SVG of a workflow is sound XML that loads no other file, whatever the workflow has for text                                                        | [WorkflowImage.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/draw/WorkflowImage.test.ts)                                                                                                                                   |
 | Every prompt a recorded ComfyUI ran passes `Graph.validate` and `ComfyPreflight`, and each one it refused fails with what ComfyUI refused             | [Graph.validate.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/graph/Graph.validate.test.ts), [ComfyPreflight.test.ts](https://github.com/mannyc2/effect-comfy/blob/main/packages/effect-comfy/test/ComfyPreflight.test.ts) |
 
 ## Examples
 
 The repository's [examples](https://github.com/mannyc2/effect-comfy/tree/main/examples) are
 single-file programs for the common tasks: generating an image, running saved workflows, building
-one with `Graph`, sharing a server, MCP tools, your own CLI, and testing your code against
-`FakeComfy`.
+one with `Graph`, sharing a server, MCP tools, your own CLI, drawing a workflow, and testing your
+code against `FakeComfy`.
 
 ## License
 

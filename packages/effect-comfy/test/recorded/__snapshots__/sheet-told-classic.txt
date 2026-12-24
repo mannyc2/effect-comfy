@@ -1,0 +1,203 @@
+canvas
+ box -57,-92 1127x1409 #1b1b1b
+ box -57,-92 1127x1409 tile-0
+ box -57,-92 1127x1409 tile-1
+link-2
+ [35%]
+ path 641,14 119x111 1/4 ~1570.2 line 7 rgba(0,0,0,0.5)
+ path 641,14 119x111 1/4 ~1570.2 line 3 #ff9cf9
+ circle 700.5,69.5 r5 #ff9cf9
+node-23
+ [35%]
+ box 886.6,88 34.3x20 r5 #0f1f0f
+ text 892.6,102.4 start "#23" Inter 400 12 #ffffff
+ box 761,111 162.9x30 r8 rgba(0,0,0,0.5) shadow
+ box 760,110 162.9x30 r8 #353535
+ box 761,111 162.9x30 r8 rgba(0,0,0,0.5) shadow
+ box 760,110 162.9x30 r8 #333333
+ circle 775,125 r5 #666666
+ text 790,130 start "Upscale Latent By" Inter 400 14 #999999
+ circle 760,125 r4 #668866
+link-1
+ path 641,14 129x0 1/4 ~1490.2 line 7 rgba(0,0,0,0.5)
+ path 641,14 129x0 1/4 ~1490.2 line 3 #ff9cf9
+ circle 705.5,14 r5 #ff9cf9
+link-8
+ path 343.9,14 343.1x880 1/4 ~1641.1 line 7 rgba(0,0,0,0.5)
+ path 343.9,14 343.1x880 1/4 ~1641.1 line 3 #ff9cf9
+ circle 515.5,454 r5 #ff9cf9
+node-1
+ box -12,-42 294x136 r20 none line 10 #ee0000 80%
+ box -6,-36 282x124 r14 none line 3 #ee0000 80%
+ box 243.5,-52 24.5x20 r5 #0f1f0f
+ text 249.5,-37.6 start "#1" Inter 400 12 #ffffff
+ box 1,-29 270x112 r8 rgba(0,0,0,0.5) shadow
+ box 0,-30 270x112 r8 #353535
+ path 0,-30 270x30 1/25 ~242 #333333
+ box 0,0 270x1 rgba(0,0,0,0.2)
+ circle 15,-15 r5 #666666
+ text 30,-10 start "as it is" Inter 400 14 #999999
+ circle 10,14 r4 #ff9cf9
+ text 20,19 start "samples" Inter 400 12 #aaaaaa
+ circle 261,14 r4 #ff9cf9 line 1 #000000
+ text 251,19 end "LATENT" Inter 400 12 #aaaaaa
+ box 15,26 240x20 r10 #222222 line 1 #666666
+ path 21,31 10x10 1/7 ~125.7 #dddddd
+ path 239,31 10x10 1/7 ~561.7 #666666
+ text 35,40 start "upscale_method" Inter 400 12 #999999
+ text 220,40 end "bislerp" Inter 400 12 #dddddd
+ box 15,50 240x20 r10 #222222 line 1 #666666
+ path 21,55 10x10 1/7 ~173.7 #dddddd
+ path 239,55 10x10 1/7 ~609.7 #dddddd
+ text 35,64 start "scale_by" Inter 400 12 #999999
+ text 220,64 end "1.50" Inter 400 12 #dddddd
+node-7
+ box -12,798 294x136 none line 10 #ee0000 80%
+ box -6,804 282x124 none line 3 #ee0000 80%
+ box 241.6,788 26.4x20 r5 #0f1f0f
+ text 247.6,802.4 start "#7" Inter 400 12 #ffffff
+ box 1,811 270x112 rgba(0,0,0,0.5) shadow
+ box 0,810 270x112 #353535
+ box 0,810 270x30 #333333
+ box 0,840 270x1 rgba(0,0,0,0.2)
+ box 10,820 10x10 #666666
+ text 30,830 start "square" Inter 400 14 #999999
+ circle 10,854 r4 #ff9cf9
+ text 20,859 start "samples" Inter 400 12 #aaaaaa
+ circle 261,854 r4 #ff9cf9 line 1 #000000
+ text 251,859 end "LATENT" Inter 400 12 #aaaaaa
+ box 15,866 240x20 r10 #222222 line 1 #666666
+ path 21,871 10x10 1/7 ~1805.7 #dddddd
+ path 239,871 10x10 1/7 ~2241.7 #666666
+ text 35,880 start "upscale_method" Inter 400 12 #999999
+ text 220,880 end "bislerp" Inter 400 12 #dddddd
+ box 15,890 240x20 r10 #222222 line 1 #666666
+ path 21,895 10x10 1/7 ~1853.7 #dddddd
+ path 239,895 10x10 1/7 ~2289.7 #dddddd
+ text 35,904 start "scale_by" Inter 400 12 #999999
+ text 220,904 end "1.50" Inter 400 12 #dddddd
+node-8
+ path -12,938 294x136 1/25 ~2217.5 none line 10 #ee0000 80%
+ path -6,944 282x124 1/25 ~2217.4 none line 3 #ee0000 80%
+ box 241,928 27x20 r5 #0f1f0f
+ text 247,942.4 start "#8" Inter 400 12 #ffffff
+ path 1,951 270x112 1/25 ~2224.2 rgba(0,0,0,0.5) shadow
+ path 0,950 270x112 1/25 ~2220.3 #353535
+ path 0,950 270x30 1/25 ~2143.2 #333333
+ box 0,980 270x1 rgba(0,0,0,0.2)
+ circle 15,965 r5 #666666
+ text 30,970 start "one round corner" Inter 400 14 #999999
+ circle 10,994 r4 #ff9cf9
+ text 20,999 start "samples" Inter 400 12 #aaaaaa
+ circle 261,994 r4 #ff9cf9 line 1 #000000
+ text 251,999 end "LATENT" Inter 400 12 #aaaaaa
+ box 15,1006 240x20 r10 #222222 line 1 #666666
+ path 21,1011 10x10 1/7 ~2085.7 #dddddd
+ path 239,1011 10x10 1/7 ~2521.7 #666666
+ text 35,1020 start "upscale_method" Inter 400 12 #999999
+ text 220,1020 end "bislerp" Inter 400 12 #dddddd
+ box 15,1030 240x20 r10 #222222 line 1 #666666
+ path 21,1035 10x10 1/7 ~2133.7 #dddddd
+ path 239,1035 10x10 1/7 ~2569.7 #dddddd
+ text 35,1044 start "scale_by" Inter 400 12 #999999
+ text 220,1044 end "1.50" Inter 400 12 #dddddd
+node-10
+ box -12,1218 138.6x54 r20 none line 10 #ee0000 80%
+ box -6,1224 126.6x42 r14 none line 3 #ee0000 80%
+ box 80.6,1208 32.1x20 r5 #0f1f0f
+ text 86.6,1222.4 start "#10" Inter 400 12 #ffffff
+ box 1,1231 114.6x30 r8 rgba(0,0,0,0.5) shadow
+ box 0,1230 114.6x30 r8 #353535
+ box 1,1231 114.6x30 r8 rgba(0,0,0,0.5) shadow
+ box 0,1230 114.6x30 r8 #333333
+ circle 15,1245 r5 #666666
+ text 30,1250 start "collapsed" Inter 400 14 #999999
+node-20
+ box 613.5,-52 34.5x20 r5 #0f1f0f
+ text 619.5,-37.6 start "#20" Inter 400 12 #ffffff
+ box 381,-29 270x348 r8 rgba(0,0,0,0.5) shadow
+ box 380,-30 270x348 r8 #353535
+ path 380,-30 270x30 1/25 ~1002 #333333
+ box 380,0 270x1 rgba(0,0,0,0.2)
+ circle 395,-15 r5 #666666
+ text 410,-10 start "Empty Latent Image" Inter 400 14 #999999
+ circle 641,14 r4 #ff9cf9 line 1 #000000
+ text 631,19 end "LATENT" Inter 400 12 #aaaaaa
+ box 395,26 240x20 r10 #222222 line 1 #666666
+ path 401,31 10x10 1/7 ~885.7 #dddddd
+ path 619,31 10x10 1/7 ~1321.7 #dddddd
+ text 415,40 start "width" Inter 400 12 #999999
+ text 600,40 end "1024" Inter 400 12 #dddddd
+ box 395,50 240x20 r10 #222222 line 1 #666666
+ path 401,55 10x10 1/7 ~933.7 #dddddd
+ path 619,55 10x10 1/7 ~1369.7 #dddddd
+ text 415,64 start "height" Inter 400 12 #999999
+ text 600,64 end "768" Inter 400 12 #dddddd
+ box 395,74 240x20 r10 #222222 line 1 #666666
+ path 401,79 10x10 1/7 ~981.7 #666666
+ path 619,79 10x10 1/7 ~1417.7 #dddddd
+ text 415,88 start "batch_size" Inter 400 12 #999999
+ text 600,88 end "1" Inter 400 12 #dddddd
+ picture 380,99.3 270x202.5
+ text 515,311.4 middle "640 × 480" Inter 400 10 #aaaaaa
+node-22
+ box 993.8,-52 34.2x20 r5 #0f1f0f
+ text 999.8,-37.6 start "#22" Inter 400 12 #ffffff
+ box 761,-29 270x324 r8 rgba(0,0,0,0.5) shadow
+ box 760,-30 270x324 r8 #353535
+ path 760,-30 270x30 1/25 ~1762 #333333
+ box 760,0 270x1 rgba(0,0,0,0.2)
+ circle 775,-15 r5 #666666
+ text 790,-10 start "Upscale Latent By" Inter 400 14 #999999
+ circle 770,14 r4 #ff9cf9
+ text 780,19 start "samples" Inter 400 12 #aaaaaa
+ circle 1021,14 r4 #ff9cf9 line 1 #000000
+ text 1011,19 end "LATENT" Inter 400 12 #aaaaaa
+ box 775,26 240x20 r10 #222222 line 1 #666666
+ path 781,31 10x10 1/7 ~1645.7 #dddddd
+ path 999,31 10x10 1/7 ~2081.7 #666666
+ text 795,40 start "upscale_method" Inter 400 12 #999999
+ text 980,40 end "bislerp" Inter 400 12 #dddddd
+ box 775,50 240x20 r10 #222222 line 1 #666666
+ path 781,55 10x10 1/7 ~1693.7 #dddddd
+ path 999,55 10x10 1/7 ~2129.7 #dddddd
+ text 795,64 start "scale_by" Inter 400 12 #999999
+ text 980,64 end "1.50" Inter 400 12 #dddddd
+ picture 760,75.3 270x202.5
+ text 895,287.4 middle "640 × 480" Inter 400 10 #aaaaaa
+node-31
+ box 528,388 114.4x50 r20 none line 10 #ee0000 80%
+ box 534,394 102.4x38 r14 none line 3 #ee0000 80%
+ box 596.5,348 31.9x20 r5 #0f1f0f
+ text 602.5,362.4 start "#31" Inter 400 12 #ffffff
+ box 541,401 90.4x26 r8 rgba(0,0,0,0.5) shadow
+ box 540,400 90.4x26 r8 #353535
+ circle 550,414 r4 #777788
+ circle 621.4,414 r4 #ff9cf9 line 1 #000000
+ text 611.4,419 end "LATENT" Inter 400 12 #aaaaaa
+node-41
+ box 368,838 294x174 r20 none line 10 #ee0000 80%
+ box 615.8,828 32.2x20 r5 #0f1f0f
+ text 621.8,842.4 start "#41" Inter 400 12 #ffffff
+ box 381,851 270x150 r8 rgba(0,0,0,0.5) shadow
+ box 380,850 270x150 r8 #353535
+ path 380,850 270x30 1/25 ~2709.2 #333333
+ box 380,880 270x1 rgba(0,0,0,0.2)
+ box 386,855.5 22x20 r5 #3b82f6
+ path 391.1,858.5 12.7x13.4 5/86 ~2501.4 none line 1.1 #ffffff
+ path 624.6,857.6 14.8x14.8 4/58 ~2957.1 none line 1.2 #999999
+ text 410,870 start "A subgraph" Inter 400 14 #999999
+ circle 390,894 r4 #ff9cf9
+ text 400,899 start "samples" Inter 400 12 #aaaaaa
+ circle 641,894 r4 #ff9cf9 line 1 #000000
+ text 631,899 end "LATENT" Inter 400 12 #aaaaaa
+ box 395,906 240x20 r10 #222222 line 1 #666666
+ path 401,911 10x10 1/7 ~2645.7 #dddddd
+ path 619,911 10x10 1/7 ~3081.7 #dddddd
+ text 415,920 start "width" Inter 400 12 #999999
+ text 600,920 end "512" Inter 400 12 #dddddd
+ box 395,930 240x20 r10 #222222 line 1 #666666
+ path 401,935 10x10 1/7 ~2693.7 #dddddd
+ path 619,935 10x10 1/7 ~3129.7 #dddddd
+ text 415,944 start "scale_by" Inter 400 12 #999999
+ text 600,944 end "2.00" Inter 400 12 #dddddd

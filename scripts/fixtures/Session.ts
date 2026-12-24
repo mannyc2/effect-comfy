@@ -33,13 +33,20 @@ export class SessionError extends Schema.TaggedError<SessionError, { readonly br
   { step: Schema.String, message: Schema.String }
 ) {}
 
+/** A file field in a multipart form request. */
+export interface FormFile {
+  readonly name: string
+  readonly bytes: Uint8Array
+  readonly contentType?: string
+}
+
 /** A request to make, and keep. */
 export interface Request {
-  readonly method: "GET" | "POST" | "DELETE"
+  readonly method: "GET" | "HEAD" | "POST" | "PUT" | "DELETE"
   readonly url: string
   readonly json?: unknown
-  /** A multipart form, for `/upload/image` and `/upload/mask`. */
-  readonly form?: Readonly<Record<string, string | { readonly name: string; readonly bytes: Uint8Array }>>
+  /** A multipart form, for `/upload/image`, `/upload/mask`, and `/api/assets`. */
+  readonly form?: Readonly<Record<string, string | FormFile>>
 }
 
 /** Sends a request during a scenario and keeps the exchange under `name`. */
@@ -87,12 +94,16 @@ const stepTimeout = Duration.minutes(2)
  * key that names a time keeps its unit (seconds or milliseconds since 1970,
  * or a duration) but not its value.
  */
-export const normalization = [
+export const normalization = (options: { readonly editor: boolean }): ReadonlyArray<string> => [
   "Numbers under keys ending in time, timestamp, created or modified are fixed: 1764000000 for seconds since 1970, 1764000000000 for milliseconds, 1 for a duration (a fraction keeps .5).",
   "Node ids under current_outputs and executed are sorted: ComfyUI lists them from a set.",
   "Memory sizes in system_stats.json are fixed: 32 GiB total, 16 GiB free.",
   "server_boot_id, which ComfyUI draws each time it starts, is all zeros.",
-  "In the editor's conversions, inputs of type LOAD_3D hold a marker: the editor fills them from its live 3D viewer when it queues, so they depend on how far the viewer got.",
+  ...(options.editor
+    ? [
+        "In the editor's conversions, inputs of type LOAD_3D hold a marker: the editor fills them from its live 3D viewer when it queues, so they depend on how far the viewer got."
+      ]
+    : []),
   "Transcripts are kept as read, so the number and order of progress and status messages can differ between recordings; --check compares the message types and their keys."
 ]
 
@@ -198,7 +209,11 @@ const sentBody = (request: Request): Option.Option<Body> => {
   }
   if (request.form !== undefined) {
     const fields = Record.map(request.form, (field) =>
-      Predicate.isString(field) ? field : { file: field.name, bytes: field.bytes.length }
+      Predicate.isString(field)
+        ? field
+        : field.contentType === undefined
+          ? { file: field.name, bytes: field.bytes.length }
+          : { file: field.name, bytes: field.bytes.length, contentType: field.contentType }
     )
     return Option.some(Body.cases.Json.make({ value: fields }))
   }
@@ -212,7 +227,13 @@ const build = (request: Request) => {
   }
   if (request.form !== undefined) {
     const fields = Record.map(request.form, (field) =>
-      Predicate.isString(field) ? field : new File([field.bytes.slice()], field.name)
+      Predicate.isString(field)
+        ? field
+        : new File(
+            [field.bytes.slice()],
+            field.name,
+            field.contentType === undefined ? {} : { type: field.contentType }
+          )
     )
     return Effect.succeed(HttpClientRequest.bodyFormDataRecord(plain, fields))
   }

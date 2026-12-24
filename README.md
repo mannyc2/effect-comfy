@@ -37,6 +37,8 @@ bun run comfy codegen --out src/nodes.ts         # the server's node classes, fo
 bun run comfy codegen --out src/nodes.ts --from-workflows workflow.json --classes KSampler  # just those
 bun run comfy convert workflow.json --out workflow.api.json  # editor format to API format
 bun run comfy to-ts workflow.json --out src/workflow.ts  # a workflow as Graph code, against src/nodes.ts
+bun run comfy draw workflow.json                 # a picture of a workflow to share: workflow.workflow.png
+bun run comfy draw job:last --copy               # the last run with its images, on the clipboard
 bun run comfy get-object-info > object_info.json # save the server's node list...
 bun run comfy codegen --out src/nodes.ts --check --object-info object_info.json  # ...and use it offline
 bun run comfy mcp                                # MCP tools over stdio
@@ -58,10 +60,49 @@ session cookie, and `--cookie-auth` lets that cookie open `/rpc`. A page on the 
 another origin of the same site needs `--allowed-origin https://app.example.com` (repeatable). A
 `--config` file takes `sessionPath`, `cookieAuth` and `allowedOrigins`, which the flags override.
 
-`codegen`, `convert` and `to-ts` need only the server's node list. Given `--object-info` and a list
-saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a
+`codegen`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a
+list saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a
 build step with no ComfyUI. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
+
+### Drawing a workflow
+
+`comfy draw` makes a picture of a workflow to share, the way ComfyUI's editor shows it, without a
+browser. The picture holds the workflow, so ComfyUI opens it when it is dropped on the editor.
+
+![A text-to-image workflow in the Nodes 2.0 look, in a window on a colored backdrop, with the image it made on its Save Image node](./docs/images/draw.png)
+
+```sh
+comfy draw workflow.json                            # writes workflow.workflow.png in this folder
+comfy draw ComfyUI_00001_.png --out fox.svg         # an image ComfyUI saved, shown on the node that saved it
+comfy draw saved:portraits/fox.json --look classic  # a workflow saved in ComfyUI, on the classic canvas
+comfy draw job:last --size og --copy                # the last run with its images, sized for a link preview
+comfy draw workflow.json --only Sampling --ids      # one group, with the nodes' ids
+comfy draw workflow.json --highlight KSampler       # all else faded
+comfy draw workflow.json --subgraph Upscale         # what is in a subgraph
+comfy draw workflow.json --theme nord.json --caption "28 steps" --no-embed
+```
+
+- **What to draw:** a file in either format, a PNG ComfyUI saved, `-` for stdin, `saved:<path>`, or
+  `job:<id>` for one ComfyUI ran, with the images it made and a mark on the node it failed at.
+  `--picture 7=cat.png` puts a picture on a node. `--only`, `--highlight` and `--subgraph` take ids or
+  titles.
+- **How it looks:** `--look nodes2` or `classic`; `--theme dark`, `light` or a file exported from
+  Settings > Appearance; `--size og`, `square`, `landscape`, `vertical`, `slide` or `1200x630`, at
+  `--scale` 2; `--title`, `--caption` and `--backdrop "#b39ddb,#64b5f6"` for the window around it, or
+  `--bare` for the canvas alone and `--transparent` for the nodes alone.
+- **Where it goes:** `--out` ending in `.png` or `.svg`, or `--copy` for the clipboard, on a Mac or, with
+  `wl-copy` or `xclip`, on Linux.
+
+**The picture gives the workflow away**, prompts and file names included, unless you pass
+`--no-embed`; `--only` leaves out the rest of the workflow. The names of a node's values come from
+ComfyUI or `--object-info`, and without either the picture shows the values alone. Chinese, Japanese and
+Korean text takes a typeface of your system, or `--font`.
+
+`COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`, `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP` and
+`COMFY_DRAW_FONT` set those flags when you leave them out. The library's
+[README](./packages/effect-comfy/README.md#drawing-a-workflow) says what is not in the picture and how
+to draw from your own code.
 
 ## Development
 

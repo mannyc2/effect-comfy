@@ -1,0 +1,663 @@
+canvas
+ box -70.5,-150.5 1181x1701 #1b1b1b
+ box -70.5,-150.5 1181x1701 tile-0
+ box -70.5,-150.5 1181x1701 tile-1
+group-0
+ [25%]
+ box -29.5,-109.5 330x30 #3f789e
+ box -29.5,-109.5 330x1620 #3f789e
+ []
+ box -29.5,-109.5 330x1620 none line 1 #3f789e
+ path 290,1500 10x10 1/7 ~3601.9 #3f789e
+ text -20,-88 start "States" Inter 400 20 #3f789e
+group-1
+ [25%]
+ box 390.5,290.5 280x30 #a1309b
+ box 390.5,290.5 280x290 #a1309b
+ []
+ box 390.5,290.5 280x290 none line 1 #a1309b
+ path 660,570 10x10 1/7 ~2481.9 #a1309b
+ text 400,312 start "Reroutes, in a group in another" Inter 400 20 #a1309b
+group-2
+ [25%]
+ box 350.5,600.5 720x30 #8A8
+ box 350.5,600.5 720x480 #8A8
+ []
+ box 350.5,600.5 720x480 none line 1 #8A8
+ path 1060,1070 10x10 1/7 ~4281.9 #8A8
+ text 360,622 start "📌" Noto Emoji 400 20 #8A8
+group-3
+ [25%]
+ box 350.5,-109.5 720x30 #333355
+ box 350.5,-109.5 720x690 #333355
+ []
+ box 350.5,-109.5 720x690 none line 1 #333355
+ path 1060,570 10x10 1/7 ~3281.9 #333355
+ text 360,-88 start "Links" Inter 400 20 #808095
+link-4
+ path 370.7,36 288.5x156 1/4 ~1051 line 7 rgba(0,0,0,0.5)
+ path 370.7,36 288.5x156 1/4 ~1051 line 3 #99aa99
+ circle 515,114 r5 #99aa99
+link-1
+ path 650,12 110x0 1/4 ~1477.6 line 7 rgba(0,0,0,0.5)
+ path 650,12 110x0 1/4 ~1477.6 line 3 #ff9cf9
+ circle 705,12 r5 #ff9cf9
+link-2
+ path 650,12 110x112 1/4 ~1572.7 line 7 rgba(0,0,0,0.5)
+ path 650,12 110x112 1/4 ~1572.7 line 3 #ff9cf9
+ circle 705,68 r5 #ff9cf9
+link-3
+ path 650,12 110x200 1/4 ~1645.2 line 7 rgba(0,0,0,0.5)
+ path 650,12 110x200 1/4 ~1645.2 line 3 #ff9cf9
+ circle 705,112 r5 #ff9cf9
+link-7
+ path 630.4,352 129.6x28 1/4 ~2039.9 line 7 rgba(0,0,0,0.5)
+ path 630.4,352 129.6x28 1/4 ~2039.9 line 3 #ff9cf9
+ circle 695.2,366 r5 #ff9cf9
+link-5
+ path 405.7,12 258.6x308 1/4 ~1220 line 7 rgba(0,0,0,0.5)
+ path 405.7,12 258.6x308 1/4 ~1220 line 3 #ff9cf9
+ circle 535,166 r5 #ff9cf9
+link-6
+ path 495,320 45x60 1/4 ~1625.3 line 7 rgba(0,0,0,0.5)
+ path 495,320 45x60 1/4 ~1625.3 line 3 #ff9cf9
+ circle 517.5,350 r5 #ff9cf9
+link-8
+ path 334.6,12 360.8x880 1/4 ~1627 line 7 rgba(0,0,0,0.5)
+ path 334.6,12 360.8x880 1/4 ~1627 line 3 #ff9cf9
+ circle 515,452 r5 #ff9cf9
+link-9
+ path 650,860 40x32 1/4 ~2788 line 7 rgba(0,0,0,0.5)
+ path 650,860 40x32 1/4 ~2788 line 3 #ff9cf9
+ circle 671.6,879.6 r5 #ff9cf9
+ path 690,700 30x160 1/4 ~2688.4 line 7 rgba(0,0,0,0.5)
+ path 690,700 30x160 1/4 ~2688.4 line 3 #ff9cf9
+ circle 706.8,781.2 r5 #ff9cf9
+ path 720,652 40x48 1/4 ~2581.2 line 7 rgba(0,0,0,0.5)
+ path 720,652 40x48 1/4 ~2581.2 line 3 #ff9cf9
+ circle 736.6,670.7 r5 #ff9cf9
+link-10
+ path 690,812 70x48 1/4 ~2824.9 line 7 rgba(0,0,0,0.5)
+ path 690,812 70x48 1/4 ~2824.9 line 3 #ff9cf9
+ circle 722.1,830.4 r5 #ff9cf9
+reroute-1
+ circle 690,860 r10 #ff9cf9 line 1 rgba(0,0,0,0.5)
+ circle 690,860 r8 rgba(255,255,255,0.33) line 1 rgba(0,0,0,0.3)
+reroute-2
+ circle 720,700 r10 #ff9cf9 line 1 rgba(0,0,0,0.5)
+ circle 720,700 r8 rgba(255,255,255,0.33) line 1 rgba(0,0,0,0.3)
+node-1
+ box 0,-21 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,-30 270x120 r12 #202121
+ path 0,-2 270x92 1/25 ~345.9 #262729
+ text 12,16.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,16.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,-18 8x4 1/7 ~0.2 none line 1.3 #a0a0a0
+ text 32,-11.6 start "as it is" Inter 400 12 #a0a0a0
+ box 12,26 246x24 r6 #313235
+ path 22,34 4x8 1/7 ~125.3 none line 1.3 #8a8a8a
+ path 244,34 4x8 1/7 ~569.3 none line 1.3 #8a8a8a 50%
+ text 44,42.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,42.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,54 246x24 r6 #313235
+ [cut to 12,54 246x24]
+ box 12,54 45.9x24 #ffffff 10%
+ []
+ path 19.3,66 9.4x0 1/4 ~159.2 none line 1.3 #8a8a8a
+ path 241.3,61.3 9.4x9.4 2/8 ~571.5 none line 1.3 #8a8a8a
+ text 44,70.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,70.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,12 r4 #ff9cf9
+ circle 0,12 r3.5 none line 1 #ffffff 10%
+ circle 270,12 r4 #ff9cf9
+ circle 270,12 r3.5 none line 1 #ffffff 10%
+node-2
+ [50%]
+ box 0,119 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,110 270x120 r12 #202121
+ path 0,138 270x92 1/25 ~617.5 #262729
+ text 12,156.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,156.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,122 8x4 1/7 ~280.2 none line 1.3 #a0a0a0
+ text 32,128.4 start "muted" Inter 400 12 #a0a0a0
+ box 199.8,114 62.2x20 r4 #262729
+ text 203.8,128.4 start "Muted" Inter 400 12 #a0a0a0
+ path 246.9,119.9 8.2x8.2 1/4 ~706.8 none line 1.2 #a0a0a0
+ circle 251,124 r5.8 none line 1.2 #a0a0a0
+ box 12,166 246x24 r6 #313235
+ path 22,174 4x8 1/7 ~405.3 none line 1.3 #8a8a8a
+ path 244,174 4x8 1/7 ~849.3 none line 1.3 #8a8a8a 50%
+ text 44,182.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,182.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,194 246x24 r6 #313235
+ [50%, cut to 12,194 246x24]
+ box 12,194 45.9x24 #ffffff 10%
+ [50%]
+ path 19.3,206 9.4x0 1/4 ~386.7 none line 1.3 #8a8a8a
+ path 241.3,201.3 9.4x9.4 2/8 ~834 none line 1.3 #8a8a8a
+ text 44,210.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,210.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,152 r4 #ff9cf9
+ circle 0,152 r3.5 none line 1 #ffffff 10%
+ circle 270,152 r4 #ff9cf9
+ circle 270,152 r3.5 none line 1 #ffffff 10%
+node-3
+ [50%]
+ box 0,259 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,250 270x120 r12 #202121
+ path 0,278 270x92 1/25 ~889.1 #262729
+ text 12,296.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,296.4 end "LATENT" Inter 400 12 #a0a0a0
+ box 0,250 270x120 r12 #6a246a 60%
+ path 12,262 8x4 1/7 ~560.2 none line 1.3 #a0a0a0
+ text 32,268.4 start "bypassed" Inter 400 12 #a0a0a0
+ box 180.3,254 81.7x20 r4 #262729
+ text 184.3,268.4 start "Bypassed" Inter 400 12 #a0a0a0
+ path 245.8,261.1 10.5x4.4 2/14 ~1032.3 none line 1.2 #a0a0a0
+ circle 251,266.9 r0.8 #a0a0a0
+ box 12,306 246x24 r6 #313235
+ path 22,314 4x8 1/7 ~685.3 none line 1.3 #8a8a8a
+ path 244,314 4x8 1/7 ~1129.3 none line 1.3 #8a8a8a 50%
+ text 44,322.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,322.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,334 246x24 r6 #313235
+ [50%, cut to 12,334 246x24]
+ box 12,334 45.9x24 #ffffff 10%
+ [50%]
+ path 19.3,346 9.4x0 1/4 ~614.2 none line 1.3 #8a8a8a
+ path 241.3,341.3 9.4x9.4 2/8 ~1096.5 none line 1.3 #8a8a8a
+ text 44,350.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,350.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,292 r4 #ff9cf9
+ circle 0,292 r3.5 none line 1 #ffffff 10%
+ circle 270,292 r4 #ff9cf9
+ circle 270,292 r3.5 none line 1 #ffffff 10%
+node-4
+ box 0,399 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,390 270x120 r12 #202121
+ path 0,418 270x92 1/25 ~1160.7 #262729
+ text 12,436.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,436.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,402 8x4 1/7 ~840.2 none line 1.3 #a0a0a0
+ path 252.4,407.6 0.6x2.6 1/4 ~1169.6 none line 1.4 #8a8a8a
+ path 248.7,396.8 10.5x11.5 1/49 ~1313.3 #fd9903
+ text 32,408.4 start "pinned" Inter 400 12 #a0a0a0
+ box 12,446 246x24 r6 #313235
+ path 22,454 4x8 1/7 ~965.3 none line 1.3 #8a8a8a
+ path 244,454 4x8 1/7 ~1409.3 none line 1.3 #8a8a8a 50%
+ text 44,462.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,462.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,474 246x24 r6 #313235
+ [cut to 12,474 246x24]
+ box 12,474 45.9x24 #ffffff 10%
+ []
+ path 19.3,486 9.4x0 1/4 ~841.7 none line 1.3 #8a8a8a
+ path 241.3,481.3 9.4x9.4 2/8 ~1359 none line 1.3 #8a8a8a
+ text 44,490.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,490.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,432 r4 #ff9cf9
+ circle 0,432 r3.5 none line 1 #ffffff 10%
+ circle 270,432 r4 #ff9cf9
+ circle 270,432 r3.5 none line 1 #ffffff 10%
+node-5
+ box 0,539 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,530 270x120 r12 #232
+ path 0,558 270x92 1/25 ~1432.3 #353
+ text 12,576.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,576.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,542 8x4 1/7 ~1120.2 none line 1.3 #a0a0a0
+ text 32,548.4 start "colored" Inter 400 12 #a0a0a0
+ box 12,586 246x24 r6 #313235
+ path 22,594 4x8 1/7 ~1245.3 none line 1.3 #8a8a8a
+ path 244,594 4x8 1/7 ~1689.3 none line 1.3 #8a8a8a 50%
+ text 44,602.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,602.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,614 246x24 r6 #313235
+ [cut to 12,614 246x24]
+ box 12,614 45.9x24 #ffffff 10%
+ []
+ path 19.3,626 9.4x0 1/4 ~1069.2 none line 1.3 #8a8a8a
+ path 241.3,621.3 9.4x9.4 2/8 ~1621.5 none line 1.3 #8a8a8a
+ text 44,630.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,630.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,572 r4 #ff9cf9
+ circle 0,572 r3.5 none line 1 #ffffff 10%
+ circle 270,572 r4 #ff9cf9
+ circle 270,572 r3.5 none line 1 #ffffff 10%
+node-6
+ box 0,679 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,670 270x120 r12 #202121
+ path 0,698 270x92 1/25 ~1703.9 #335577
+ text 12,716.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,716.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,682 8x4 1/7 ~1400.2 none line 1.3 #a0a0a0
+ text 32,688.4 start "only a ground" Inter 400 12 #a0a0a0
+ box 12,726 246x24 r6 #313235
+ path 22,734 4x8 1/7 ~1525.3 none line 1.3 #8a8a8a
+ path 244,734 4x8 1/7 ~1969.3 none line 1.3 #8a8a8a 50%
+ text 44,742.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,742.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,754 246x24 r6 #313235
+ [cut to 12,754 246x24]
+ box 12,754 45.9x24 #ffffff 10%
+ []
+ path 19.3,766 9.4x0 1/4 ~1296.7 none line 1.3 #8a8a8a
+ path 241.3,761.3 9.4x9.4 2/8 ~1884 none line 1.3 #8a8a8a
+ text 44,770.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,770.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,712 r4 #ff9cf9
+ circle 0,712 r3.5 none line 1 #ffffff 10%
+ circle 270,712 r4 #ff9cf9
+ circle 270,712 r3.5 none line 1 #ffffff 10%
+node-7
+ box 0,819 270x120 rgba(0,0,0,0.4) shadow
+ box 0,810 270x120 #202121
+ path 0,838 270x92 1/25 ~1980.4 #262729
+ text 12,856.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,856.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,822 8x4 1/7 ~1680.2 none line 1.3 #a0a0a0
+ text 32,828.4 start "square" Inter 400 12 #a0a0a0
+ box 12,866 246x24 r6 #313235
+ path 22,874 4x8 1/7 ~1805.3 none line 1.3 #8a8a8a
+ path 244,874 4x8 1/7 ~2249.3 none line 1.3 #8a8a8a 50%
+ text 44,882.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,882.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,894 246x24 r6 #313235
+ [cut to 12,894 246x24]
+ box 12,894 45.9x24 #ffffff 10%
+ []
+ path 19.3,906 9.4x0 1/4 ~1524.2 none line 1.3 #8a8a8a
+ path 241.3,901.3 9.4x9.4 2/8 ~2146.5 none line 1.3 #8a8a8a
+ text 44,910.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,910.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,852 r4 #ff9cf9
+ circle 0,852 r3.5 none line 1 #ffffff 10%
+ circle 270,852 r4 #ff9cf9
+ circle 270,852 r3.5 none line 1 #ffffff 10%
+node-8
+ path 0,959 270x120 1/25 ~2242.7 rgba(0,0,0,0.4) shadow
+ path 0,950 270x120 1/25 ~2225.2 #202121
+ path 0,978 270x92 1/25 ~2247.4 #262729
+ text 12,996.4 start "samples" Inter 400 12 #a0a0a0
+ text 258,996.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,962 8x4 1/7 ~1960.2 none line 1.3 #a0a0a0
+ text 32,968.4 start "one round corner" Inter 400 12 #a0a0a0
+ box 12,1006 246x24 r6 #313235
+ path 22,1014 4x8 1/7 ~2085.3 none line 1.3 #8a8a8a
+ path 244,1014 4x8 1/7 ~2529.3 none line 1.3 #8a8a8a 50%
+ text 44,1022.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 226,1022.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,1034 246x24 r6 #313235
+ [cut to 12,1034 246x24]
+ box 12,1034 45.9x24 #ffffff 10%
+ []
+ path 19.3,1046 9.4x0 1/4 ~1751.7 none line 1.3 #8a8a8a
+ path 241.3,1041.3 9.4x9.4 2/8 ~2409 none line 1.3 #8a8a8a
+ text 44,1050.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 226,1050.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,992 r4 #ff9cf9
+ circle 0,992 r3.5 none line 1 #ffffff 10%
+ circle 270,992 r4 #ff9cf9
+ circle 270,992 r3.5 none line 1 #ffffff 10%
+node-9
+ box 0,1099 346.3x120 r12 rgba(0,0,0,0.4) shadow
+ box 0,1090 346.3x120 r12 #202121
+ path 0,1118 346.3x92 1/25 ~2594.6 #262729
+ text 12,1136.4 start "samples" Inter 400 12 #a0a0a0
+ text 334.3,1136.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 12,1102 8x4 1/7 ~2240.2 none line 1.3 #a0a0a0
+ text 32,1108.4 start "a title that is much longer than its node is wide" Inter 400 12 #a0a0a0
+ box 12,1146 322.3x24 r6 #313235
+ path 22,1154 4x8 1/7 ~2365.3 none line 1.3 #8a8a8a
+ path 320.3,1154 4x8 1/7 ~2962 none line 1.3 #8a8a8a 50%
+ text 44,1162.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 302.3,1162.4 end "bislerp" Inter 400 12 #ffffff
+ box 12,1174 322.3x24 r6 #313235
+ [cut to 12,1174 322.3x24]
+ box 12,1174 60.1x24 #ffffff 10%
+ []
+ path 19.3,1186 9.4x0 1/4 ~1979.2 none line 1.3 #8a8a8a
+ path 317.6,1181.3 9.4x9.4 2/8 ~2809.8 none line 1.3 #8a8a8a
+ text 44,1190.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 302.3,1190.4 end "1.50" Inter 400 12 #ffffff
+ circle 0,1132 r4 #ff9cf9
+ circle 0,1132 r3.5 none line 1 #ffffff 10%
+ circle 346.3,1132 r4 #ff9cf9
+ circle 346.3,1132 r3.5 none line 1 #ffffff 10%
+node-10
+ box 0,1239 114.6x28 r12 rgba(0,0,0,0.4) shadow
+ box 0,1230 114.6x28 r12 #202121
+ path 14,1240 4x8 1/7 ~2521.3 none line 1.3 #a0a0a0
+ text 32,1248.4 start "collapsed" Inter 400 12 #a0a0a0
+ box -4,1234 8x20 r4 #aaaaaa
+ box 110.6,1234 8x20 r4 #aaaaaa
+node-11
+ [50%]
+ box 0,1299 225x28 r12 rgba(0,0,0,0.4) shadow
+ box 0,1290 225x28 r12 #202121
+ path 14,1300 4x8 1/7 ~2641.3 none line 1.3 #a0a0a0
+ text 32,1308.4 start "muted and coll…" Inter 400 12 #a0a0a0
+ box 134.8,1294 62.2x20 r4 #262729
+ text 138.8,1308.4 start "Muted" Inter 400 12 #a0a0a0
+ path 181.9,1299.9 8.2x8.2 1/4 ~2494.3 none line 1.2 #a0a0a0
+ circle 186,1304 r5.8 none line 1.2 #a0a0a0
+ box -4,1294 8x20 r4 #aaaaaa
+ box 221,1294 8x20 r4 #aaaaaa
+node-12
+ [50%]
+ box 0,1359 225x28 r12 rgba(0,0,0,0.4) shadow
+ box 0,1350 225x28 r12 #322
+ box 0,1350 225x28 r12 #6a246a 60%
+ path 14,1360 4x8 1/7 ~2761.3 none line 1.3 #a0a0a0
+ path 187.4,1367.6 0.6x2.6 1/4 ~2599.6 none line 1.4 #8a8a8a
+ path 183.7,1356.8 10.5x11.5 1/49 ~3103.3 #fd9903
+ text 32,1368.4 start "bypasse…" Inter 400 12 #a0a0a0
+ box 95.3,1354 81.7x20 r4 #533
+ text 99.3,1368.4 start "Bypassed" Inter 400 12 #a0a0a0
+ path 160.8,1361.1 10.5x4.4 2/14 ~3062.3 none line 1.2 #a0a0a0
+ circle 166,1366.9 r0.8 #a0a0a0
+ box -4,1354 8x20 r4 #aaaaaa
+ box 221,1354 8x20 r4 #aaaaaa
+node-13
+ box 0,1419 181.6x28 rgba(0,0,0,0.4) shadow
+ box 0,1410 181.6x28 #202121
+ path 14,1420 4x8 1/7 ~2881.3 none line 1.3 #a0a0a0
+ text 32,1428.4 start "square and collapsed" Inter 400 12 #a0a0a0
+ box -4,1414 8x20 r4 #aaaaaa
+ box 177.6,1414 8x20 r4 #aaaaaa
+node-20
+ box 380,-21 270x142 r12 rgba(0,0,0,0.4) shadow
+ box 380,-30 270x142 r12 #202121
+ path 380,-2 270x114 1/25 ~1126.6 #262729
+ text 392,40.4 start "width" Inter 400 12 #a0a0a0
+ text 638,16.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 392,-18 8x4 1/7 ~760.2 none line 1.3 #a0a0a0
+ text 412,-11.6 start "Empty Latent Image" Inter 400 12 #a0a0a0
+ box 392,48 246x24 r6 #313235
+ path 399.3,60 9.4x0 1/4 ~909.4 none line 1.3 #8a8a8a
+ path 621.3,55.3 9.4x9.4 2/8 ~1249 none line 1.3 #8a8a8a
+ text 424,64.4 start "height" Inter 400 12 #a0a0a0
+ text 606,64.4 end "768" Inter 400 12 #ffffff
+ box 392,76 246x24 r6 #313235
+ path 399.3,88 9.4x0 1/4 ~954.9 none line 1.3 #8a8a8a 50%
+ path 621.3,83.3 9.4x9.4 2/8 ~1301.5 none line 1.3 #8a8a8a
+ text 424,92.4 start "batch_size" Inter 400 12 #a0a0a0
+ text 606,92.4 end "1" Inter 400 12 #ffffff
+ circle 380,36 r4 #aaaaaa
+ circle 380,36 r3.5 none line 1 #ffffff 10%
+ circle 650,12 r4 #ff9cf9
+ circle 650,12 r3.5 none line 1 #ffffff 10%
+node-21
+ box 380,159 270x112 r12 rgba(0,0,0,0.4) shadow
+ box 380,150 270x112 r12 #202121
+ path 380,178 270x84 1/25 ~1447.6 #262729
+ text 638,196.4 end "INT" Inter 400 12 #a0a0a0
+ path 392,162 8x4 1/7 ~1120.2 none line 1.3 #a0a0a0
+ text 412,168.4 start "a side" Inter 400 12 #a0a0a0
+ box 392,206 246x24 r6 #313235
+ path 399.3,218 9.4x0 1/4 ~1166.2 none line 1.3 #8a8a8a
+ path 621.3,213.3 9.4x9.4 2/8 ~1545.2 none line 1.3 #8a8a8a
+ text 424,222.4 start "value" Inter 400 12 #a0a0a0
+ text 606,222.4 end "640" Inter 400 12 #ffffff
+ path 471.2,212.6 10.6x10.6 3/30 ~1349.6 none line 1.2 #8a8a8a
+ circle 650,192 r4 #aaaaaa
+ circle 650,192 r3.5 none line 1 #ffffff 10%
+node-22
+ box 760,-21 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 760,-30 270x120 r12 #202121
+ path 760,-2 270x92 1/25 ~1865.9 #262729
+ text 772,16.4 start "samples" Inter 400 12 #a0a0a0
+ text 1018,16.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 772,-18 8x4 1/7 ~1520.2 none line 1.3 #a0a0a0
+ text 792,-11.6 start "Upscale Latent By" Inter 400 12 #a0a0a0
+ box 772,26 246x24 r6 #313235
+ path 782,34 4x8 1/7 ~1645.3 none line 1.3 #8a8a8a
+ path 1004,34 4x8 1/7 ~2089.3 none line 1.3 #8a8a8a 50%
+ text 804,42.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 986,42.4 end "bislerp" Inter 400 12 #ffffff
+ box 772,54 246x24 r6 #313235
+ [cut to 772,54 246x24]
+ box 772,54 45.9x24 #ffffff 10%
+ []
+ path 779.3,66 9.4x0 1/4 ~1679.2 none line 1.3 #8a8a8a
+ path 1001.3,61.3 9.4x9.4 2/8 ~1949 none line 1.3 #8a8a8a
+ text 804,70.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 986,70.4 end "1.50" Inter 400 12 #ffffff
+ circle 760,12 r4 #ff9cf9
+ circle 760,12 r3.5 none line 1 #ffffff 10%
+ circle 1030,12 r4 #ff9cf9
+ circle 1030,12 r3.5 none line 1 #ffffff 10%
+node-23
+ box 760,119 162.9x28 r12 rgba(0,0,0,0.4) shadow
+ box 760,110 162.9x28 r12 #202121
+ path 774,120 4x8 1/7 ~1801.3 none line 1.3 #a0a0a0
+ text 792,128.4 start "Upscale Latent By" Inter 400 12 #a0a0a0
+ box 756,114 8x20 r4 #aaaaaa
+ box 918.9,114 8x20 r4 #aaaaaa
+node-24
+ [50%]
+ box 760,179 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 760,170 270x120 r12 #202121
+ path 760,198 270x92 1/25 ~2253.9 #262729
+ text 772,216.4 start "samples" Inter 400 12 #a0a0a0
+ text 1018,216.4 end "LATENT" Inter 400 12 #a0a0a0
+ box 760,170 270x120 r12 #6a246a 60%
+ path 772,182 8x4 1/7 ~1920.2 none line 1.3 #a0a0a0
+ text 792,188.4 start "Upscale Latent By" Inter 400 12 #a0a0a0
+ box 940.3,174 81.7x20 r4 #262729
+ text 944.3,188.4 start "Bypassed" Inter 400 12 #a0a0a0
+ path 1005.8,181.1 10.5x4.4 2/14 ~2392.3 none line 1.2 #a0a0a0
+ circle 1011,186.9 r0.8 #a0a0a0
+ box 772,226 246x24 r6 #313235
+ path 782,234 4x8 1/7 ~2045.3 none line 1.3 #8a8a8a
+ path 1004,234 4x8 1/7 ~2489.3 none line 1.3 #8a8a8a 50%
+ text 804,242.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 986,242.4 end "bislerp" Inter 400 12 #ffffff
+ box 772,254 246x24 r6 #313235
+ [50%, cut to 772,254 246x24]
+ box 772,254 45.9x24 #ffffff 10%
+ [50%]
+ path 779.3,266 9.4x0 1/4 ~2004.2 none line 1.3 #8a8a8a
+ path 1001.3,261.3 9.4x9.4 2/8 ~2324 none line 1.3 #8a8a8a
+ text 804,270.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 986,270.4 end "1.50" Inter 400 12 #ffffff
+ circle 760,212 r4 #ff9cf9
+ circle 760,212 r3.5 none line 1 #ffffff 10%
+ circle 1030,212 r4 #ff9cf9
+ circle 1030,212 r3.5 none line 1 #ffffff 10%
+node-25
+ box 760,319 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 760,310 270x120 r12 #202121
+ path 760,338 270x92 1/25 ~2525.5 #262729
+ text 772,356.4 start "samples" Inter 400 12 #a0a0a0
+ text 1018,356.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 772,322 8x4 1/7 ~2200.2 none line 1.3 #a0a0a0
+ text 792,328.4 start "fed from afar" Inter 400 12 #a0a0a0
+ box 772,366 246x24 r6 #313235
+ path 782,374 4x8 1/7 ~2325.3 none line 1.3 #8a8a8a
+ path 1004,374 4x8 1/7 ~2769.3 none line 1.3 #8a8a8a 50%
+ text 804,382.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 986,382.4 end "bislerp" Inter 400 12 #ffffff
+ box 772,394 246x24 r6 #313235
+ [cut to 772,394 246x24]
+ box 772,394 45.9x24 #ffffff 10%
+ []
+ path 779.3,406 9.4x0 1/4 ~2231.7 none line 1.3 #8a8a8a
+ path 1001.3,401.3 9.4x9.4 2/8 ~2586.5 none line 1.3 #8a8a8a
+ text 804,410.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 986,410.4 end "1.50" Inter 400 12 #ffffff
+ circle 760,352 r4 #ff9cf9
+ circle 760,352 r3.5 none line 1 #ffffff 10%
+ circle 1030,352 r4 #ff9cf9
+ circle 1030,352 r3.5 none line 1 #ffffff 10%
+node-30
+ box 420,319 75x56 r12 rgba(0,0,0,0.4) shadow
+ box 420,310 75x56 r12 #202121
+ circle 420,320 r4 #5c5362
+ circle 420,320 r3.5 none line 1 #ffffff 10%
+ circle 495,320 r4 #ff9cf9
+ circle 495,320 r3.5 none line 1 #ffffff 10%
+node-31
+ box 540,379 90.4x56 r12 rgba(0,0,0,0.4) shadow
+ box 540,370 90.4x56 r12 #202121
+ text 618.4,384.4 end "LATENT" Inter 400 12 #a0a0a0
+ circle 540,380 r4 #5c5362
+ circle 540,380 r3.5 none line 1 #ffffff 10%
+ circle 630.4,380 r4 #ff9cf9
+ circle 630.4,380 r3.5 none line 1 #ffffff 10%
+node-32
+ box 420,439 75x56 r12 rgba(0,0,0,0.4) shadow
+ box 420,430 75x56 r12 #202121
+ circle 420,440 r4 #5c5362
+ circle 420,440 r3.5 none line 1 #ffffff 10%
+ circle 495,440 r4 #5c5362
+ circle 495,440 r3.5 none line 1 #ffffff 10%
+node-33
+ [50%]
+ box 540,439 75x56 r12 rgba(0,0,0,0.4) shadow
+ box 540,430 75x56 r12 #202121
+ circle 540,440 r4 #5c5362
+ circle 540,440 r3.5 none line 1 #ffffff 10%
+ circle 615,440 r4 #5c5362
+ circle 615,440 r3.5 none line 1 #ffffff 10%
+node-34
+ box 420,499 75x56 r12 rgba(0,0,0,0.4) shadow
+ box 420,490 75x56 r12 #202121
+ circle 420,500 r4 #5c5362
+ circle 420,500 r3.5 none line 1 #ffffff 10%
+ circle 495,500 r4 #5c5362
+ circle 495,500 r3.5 none line 1 #ffffff 10%
+node-35
+ box 540,519 75x56 r12 rgba(0,0,0,0.4) shadow
+ box 540,510 75x56 r12 #223
+ circle 540,520 r4 #5c5362
+ circle 540,520 r3.5 none line 1 #ffffff 10%
+ circle 615,520 r4 #5c5362
+ circle 615,520 r3.5 none line 1 #ffffff 10%
+node-40
+ box 380,619 270x254 r12 rgba(0,0,0,0.4) shadow
+ box 380,610 270x254 r12 #202121
+ path 380,638 270x226 1/25 ~2473.5 #262729
+ text 392,656.4 start "picture" Inter 400 12 #a0a0a0
+ text 392,676.4 start "anything" Inter 400 12 #a0a0a0
+ text 392,696.4 start "maybe" Inter 400 12 #a0a0a0
+ text 638,656.4 end "IMAGE" Inter 400 12 #a0a0a0
+ text 638,676.4 end "parts" Inter 400 12 #a0a0a0
+ text 638,696.4 end "what it said" Inter 400 12 #a0a0a0
+ path 392,622 8x4 1/7 ~2040.2 none line 1.3 #a0a0a0
+ text 412,628.4 start "SomebodysOwnNode" Inter 400 12 #a0a0a0
+ box 392,706 246x24 r6 #313235
+ path 399.3,718 9.4x0 1/4 ~1978.7 none line 1.3 #8a8a8a
+ path 621.3,713.3 9.4x9.4 2/8 ~2482.7 none line 1.3 #8a8a8a
+ text 424,722.4 start "amount" Inter 400 12 #a0a0a0
+ text 606,722.4 end "0.75" Inter 400 12 #ffffff
+ box 392,734 246x24 r6 #313235
+ path 402,742 4x8 1/7 ~2301.3 none line 1.3 #8a8a8a
+ path 624,742 4x8 1/7 ~2745.3 none line 1.3 #8a8a8a
+ text 606,750.4 end "a choice" Inter 400 12 #ffffff
+ box 392,762 246x24 r6 #313235
+ box 600,764 36x20 r10 #ffffff
+ circle 625,774 r8 #171718
+ box 392,790 246x62 r6 #313235
+ [cut to 404,814 218x38]
+ text 404,825 start "some words|in two lines" DejaVu Sans Mono 400 10 / 15 #ffffff
+ []
+ circle 380,652 r4 #64b5f6
+ circle 380,652 r3.5 none line 1 #ffffff 10%
+ circle 380,672 r4 #5c5362
+ circle 380,672 r3.5 none line 1 #ffffff 10%
+ circle 380,692 r4 #5c5362
+ circle 380,692 r3.5 none line 1 #ffffff 10%
+ circle 380,692 r2.1 none line 1.8 #81c784
+ circle 650,652 r4 #64b5f6
+ circle 650,652 r3.5 none line 1 #ffffff 10%
+ box 646,668 8x8 r1 #aaaaaa
+ box 646.5,668.5 7x7 r0.5 none line 1 #ffffff 10%
+ circle 650,692 r4 #aaaaaa
+ circle 650,692 r3.5 none line 1 #ffffff 10%
+node-41
+ box 380,859 270x150 r12 rgba(0,0,0,0.4) shadow
+ box 380,850 270x150 r12 #202121
+ path 380,878 270x98 1/25 ~2818.8 #262729
+ text 392,896.4 start "samples" Inter 400 12 #a0a0a0
+ text 638,896.4 end "LATENT" Inter 400 12 #a0a0a0
+ text 459.5,992.4 start "Enter subgraph" Inter 400 12 #a0a0a0
+ path 555.7,981.2 13.5x14.3 5/86 ~3075.9 none line 1.3 #a0a0a0
+ path 392,862 8x4 1/7 ~2520.2 none line 1.3 #a0a0a0
+ text 412,868.4 start "A subgraph" Inter 400 12 #a0a0a0
+ box 392,906 246x24 r6 #313235
+ path 399.3,918 9.4x0 1/4 ~2303.7 none line 1.3 #8a8a8a
+ path 621.3,913.3 9.4x9.4 2/8 ~2857.7 none line 1.3 #8a8a8a
+ text 424,922.4 start "width" Inter 400 12 #a0a0a0
+ text 606,922.4 end "512" Inter 400 12 #ffffff
+ box 392,934 246x24 r6 #313235
+ [cut to 392,934 246x24]
+ box 392,934 61.3x24 #ffffff 10%
+ []
+ path 399.3,946 9.4x0 1/4 ~2349.2 none line 1.3 #8a8a8a
+ path 621.3,941.3 9.4x9.4 2/8 ~2910.2 none line 1.3 #8a8a8a
+ text 424,950.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 606,950.4 end "2.00" Inter 400 12 #ffffff
+ circle 380,892 r4 #ff9cf9
+ circle 380,892 r3.5 none line 1 #ffffff 10%
+ circle 650,892 r4 #ff9cf9
+ circle 650,892 r3.5 none line 1 #ffffff 10%
+node-42
+ box 380,1039 127x52 r12 rgba(0,0,0,0.4) shadow
+ box 380,1030 127x52 r12 #202121
+ text 388,1074.4 start "Enter subgraph" Inter 400 12 #a0a0a0
+ path 484.2,1063.2 13.5x14.3 5/86 ~3097.5 none line 1.3 #a0a0a0
+ path 394,1040 4x8 1/7 ~2881.3 none line 1.3 #a0a0a0
+ text 412,1048.4 start "A subgraph" Inter 400 12 #a0a0a0
+ box 376,1034 8x20 r4 #aaaaaa
+ box 503,1034 8x20 r4 #aaaaaa
+node-43
+ box 760,619 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 760,610 270x120 r12 #202121
+ path 760,638 270x92 1/25 ~3107.5 #262729
+ text 772,656.4 start "samples" Inter 400 12 #a0a0a0
+ text 1018,656.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 772,622 8x4 1/7 ~2800.2 none line 1.3 #a0a0a0
+ text 792,628.4 start "through reroutes" Inter 400 12 #a0a0a0
+ box 772,666 246x24 r6 #313235
+ path 782,674 4x8 1/7 ~2925.3 none line 1.3 #8a8a8a
+ path 1004,674 4x8 1/7 ~3369.3 none line 1.3 #8a8a8a 50%
+ text 804,682.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 986,682.4 end "bislerp" Inter 400 12 #ffffff
+ box 772,694 246x24 r6 #313235
+ [cut to 772,694 246x24]
+ box 772,694 45.9x24 #ffffff 10%
+ []
+ path 779.3,706 9.4x0 1/4 ~2719.2 none line 1.3 #8a8a8a
+ path 1001.3,701.3 9.4x9.4 2/8 ~3149 none line 1.3 #8a8a8a
+ text 804,710.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 986,710.4 end "1.50" Inter 400 12 #ffffff
+ circle 760,652 r4 #ff9cf9
+ circle 760,652 r3.5 none line 1 #ffffff 10%
+ circle 1030,652 r4 #ff9cf9
+ circle 1030,652 r3.5 none line 1 #ffffff 10%
+node-44
+ box 760,779 270x120 r12 rgba(0,0,0,0.4) shadow
+ box 760,770 270x120 r12 #202121
+ path 760,798 270x92 1/25 ~3417.9 #262729
+ text 772,816.4 start "samples" Inter 400 12 #a0a0a0
+ text 1018,816.4 end "LATENT" Inter 400 12 #a0a0a0
+ path 772,782 8x4 1/7 ~3120.2 none line 1.3 #a0a0a0
+ text 792,788.4 start "through one of them" Inter 400 12 #a0a0a0
+ box 772,826 246x24 r6 #313235
+ path 782,834 4x8 1/7 ~3245.3 none line 1.3 #8a8a8a
+ path 1004,834 4x8 1/7 ~3689.3 none line 1.3 #8a8a8a 50%
+ text 804,842.4 start "upscale_method" Inter 400 12 #a0a0a0
+ text 986,842.4 end "bislerp" Inter 400 12 #ffffff
+ box 772,854 246x24 r6 #313235
+ [cut to 772,854 246x24]
+ box 772,854 45.9x24 #ffffff 10%
+ []
+ path 779.3,866 9.4x0 1/4 ~2979.2 none line 1.3 #8a8a8a
+ path 1001.3,861.3 9.4x9.4 2/8 ~3449 none line 1.3 #8a8a8a
+ text 804,870.4 start "scale_by" Inter 400 12 #a0a0a0
+ text 986,870.4 end "1.50" Inter 400 12 #ffffff
+ circle 760,812 r4 #ff9cf9
+ circle 760,812 r3.5 none line 1 #ffffff 10%
+ circle 1030,812 r4 #ff9cf9
+ circle 1030,812 r3.5 none line 1 #ffffff 10%

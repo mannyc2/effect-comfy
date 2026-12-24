@@ -15,6 +15,11 @@
  * (`ComfyPool.layerComfyClient`, which under `storage: "local"` copies an
  * upload to the backend that runs a workflow loading it).
  *
+ * It uploads with `UploadImage`, which every ComfyUI has, rather than the
+ * Assets API, which most have switched off and which does not always give a
+ * file `LoadImage` can load (`docs/architecture.md`, "Uploads named by their
+ * content").
+ *
  * @since 0.0.4
  */
 import { Array, Cache, Context, Duration, Effect, Layer, Option, Schema, String } from "effect"

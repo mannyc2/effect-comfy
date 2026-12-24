@@ -12,7 +12,10 @@
  *   schema the payload schema (a procedure without a payload, or whose
  *   payload is an object without fields, takes no arguments). MCP takes a
  *   tool's arguments as one object, so a payload that is not an object (a
- *   string, an array, a union) fails the layer with a `DefinitionError`.
+ *   string, an array) fails the layer with a `DefinitionError`. For a union of
+ *   objects, the tool takes one object with the fields of them all, and a call
+ *   whose fields do not go together is refused; say which do in the
+ *   description.
  * - The procedure's annotations are copied onto the tool, so annotating an RPC
  *   with `Tool.Readonly`, `Tool.Destructive`, `Tool.Idempotent` or
  *   `Tool.OpenWorld` sets the MCP hints.
@@ -50,7 +53,9 @@ import {
   type Call,
   type CallError,
   callStream,
+  type Codec,
   DefinitionError,
+  encodedOf,
   erase,
   exposed,
   Input,
@@ -126,10 +131,26 @@ const takesArguments = (procedure: Procedure): boolean =>
     Value: () => true
   })
 
+// MCP wants an object at the root of a tool's input schema, and some model
+// providers refuse a tool with `anyOf` there. So a union of objects is taken as
+// one object with the fields of them all, then decoded as the payload, which
+// refuses fields that do not go together.
+const parametersOf = ({ input, payload }: Procedure): Codec =>
+  Input.$is("Object")(input) && SchemaAST.isUnion(encodedOf(payload.ast))
+    ? Schema.Struct(
+        Record.fromEntries(
+          Array.map(input.fields, ({ name, optional, schema }) => [
+            name,
+            optional ? Schema.optionalKey(schema) : schema
+          ])
+        )
+      ).pipe(Schema.decodeTo(payload))
+    : payload
+
 const toTool = (procedure: Procedure) =>
   Tool.make(toolName(procedure.tag), {
     ...(procedure.description === undefined ? {} : { description: procedure.description }),
-    parameters: takesArguments(procedure) ? procedure.payload : Tool.EmptyParams,
+    parameters: takesArguments(procedure) ? parametersOf(procedure) : Tool.EmptyParams,
     success: procedure.stream
       ? streamSummary(procedure.success)
       : wrapsValue(procedure)

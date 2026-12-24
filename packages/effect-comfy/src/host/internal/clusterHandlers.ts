@@ -4,12 +4,11 @@
  */
 import { Array, DateTime, Effect, HashMap, Match, Option, Order, Record, Result, Schema, Stream, String } from "effect"
 import type { CircuitBreaker } from "effect/persistence"
-import type { Reactivity } from "effect/reactivity"
 import type { Rpc } from "effect/rpc"
 import { ComfyRequestError, PromptNotFound } from "../../ComfyError.ts"
 import { type HistoryEntry, type PromptId, type Queue } from "../../ComfySchema.ts"
 import * as ComfyHttp from "../../internal/http.ts"
-import { makeReactivity } from "../../internal/operations.ts"
+import { mutates } from "../../internal/operations.ts"
 import type { ComfyBackends } from "../../pool/ComfyBackends.ts"
 import { executeWithCircuit, isCircuitBreakerError } from "../../pool/internal/circuit.ts"
 import { mergeHistoryFair } from "../../pool/internal/dispatchMerge.ts"
@@ -116,10 +115,9 @@ const findPromptPlaceOnBackend = (
 export const makeClusterHandlers = (
   backends: ComfyBackends["Service"],
   directory: PromptDirectory["Service"],
-  reactivity: Option.Option<Reactivity.Reactivity>,
   breaker: Option.Option<CircuitBreaker.CircuitBreaker>
 ) => {
-  const { mutates } = makeReactivity(reactivity)
+  const changesBackends = mutates(backends.reactivity, [ClusterRpcs.ReactivityKeys.backends])
 
   const recordHistoryEntries = (id: BackendId, entries: ReadonlyArray<HistoryEntry>): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -347,12 +345,12 @@ export const makeClusterHandlers = (
       ),
 
     DrainBackend: ({ backendId }: { readonly backendId: BackendId }): Effect.Effect<void, UnknownBackend> =>
-      backends.drain(backendId).pipe(mutates([ClusterRpcs.ReactivityKeys.backends])),
+      backends.drain(backendId).pipe(changesBackends),
 
     UndrainBackend: ({ backendId }: { readonly backendId: BackendId }): Effect.Effect<void, UnknownBackend> =>
-      backends.undrain(backendId).pipe(mutates([ClusterRpcs.ReactivityKeys.backends])),
+      backends.undrain(backendId).pipe(changesBackends),
 
     ResetCircuit: ({ backendId }: { readonly backendId: BackendId }): Effect.Effect<void, UnknownBackend> =>
-      backends.resetCircuit(backendId).pipe(mutates([ClusterRpcs.ReactivityKeys.backends]))
+      backends.resetCircuit(backendId).pipe(changesBackends)
   }
 }

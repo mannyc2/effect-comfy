@@ -13,6 +13,8 @@
     "dist/**/*.js.map",
     "dist/**/*.d.ts",
     "dist/**/*.d.ts.map",
+    "fonts/*.ttf",
+    "fonts/*.txt",
     "src/**/*.ts"
   ],
   "type": "module",
@@ -27,6 +29,11 @@
       "@effect-comfy/source": "./src/cli/index.ts",
       "types": "./dist/cli/index.d.ts",
       "default": "./dist/cli/index.js"
+    },
+    "./draw": {
+      "@effect-comfy/source": "./src/draw/index.ts",
+      "types": "./dist/draw/index.d.ts",
+      "default": "./dist/draw/index.js"
     },
     "./eval": {
       "@effect-comfy/source": "./src/eval/index.ts"
@@ -70,8 +77,32 @@
   "scripts": {
     "build": "rm -rf dist && tsc -b tsconfig.json"
   },
+  "devDependencies": {
+    "@effect-diagram/render": "3.0.0",
+    "@effect-diagram/scene": "3.0.0",
+    "@effect-diagram/text": "3.0.0",
+    "@resvg/resvg-wasm": "2.6.2"
+  },
   "peerDependencies": {
+    "@effect-diagram/render": "^3.0.0",
+    "@effect-diagram/scene": "^3.0.0",
+    "@effect-diagram/text": "^3.0.0",
+    "@resvg/resvg-wasm": "^2.6.2",
     "effect": "^4.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@effect-diagram/render": {
+      "optional": true
+    },
+    "@effect-diagram/scene": {
+      "optional": true
+    },
+    "@effect-diagram/text": {
+      "optional": true
+    },
+    "@resvg/resvg-wasm": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.19.0"

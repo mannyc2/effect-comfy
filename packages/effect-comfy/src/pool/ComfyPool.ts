@@ -80,7 +80,6 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * - `PromptDirectory` (defaults to `PromptDirectory.layerMemory()`)
  * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
  * - `PoolHooks` (opt-in observability callbacks)
- * - `Reactivity` (opt-in cache invalidation)
  *
  * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
  * queues a prompt id through the pool's own gate, so every client of one
@@ -89,6 +88,9 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * backend, once, whichever of them sends it.
  *
  * Also reads the `CircuitBreaker` configured on `ComfyBackends` when present.
+ * Writes invalidate `ComfyRpcs.ReactivityKeys` in the pool's
+ * `ComfyBackends.reactivity`.
+ *
  * Dies with `ComfyConnection.InvalidOption` when `userdataBackend` names an
  * unregistered backend id.
  *
@@ -127,6 +129,14 @@ const mapPoolError = (error: PooledDeclared): Effect.Effect<never, ComfyDeclared
  * the mask fails with that 404 when none has it: ComfyUI would answer 200 and
  * store nothing. A pool of one sends it straight to its backend.
  *
+ * Every backend has assets of its own, whatever the pool's storage, and one
+ * whose Assets API is off counts as having none. A call about one asset goes
+ * to the backend with that id, found by asking them all. `ListAssets` merges
+ * the first page of each, without a cursor, and asks for a backend past it.
+ * `CreateAssetFromHash` runs on a backend that has the bytes, and
+ * `UploadAsset` where the router sends it. An input either makes is copied to
+ * the backend that runs a workflow loading it, as an uploaded image is.
+ *
  * @since 0.0.3
  * @category layers
  */
@@ -136,7 +146,7 @@ export const layerHandlers = (
   Layer.unwrap(
     Effect.gen(function* () {
       const runtime = yield* resolvePoolRuntime(options)
-      const handlers = makeHandlers(runtime.backends, runtime.directory, runtime.reactivity, {
+      const handlers = makeHandlers(runtime.backends, runtime.directory, {
         storage: runtime.storage,
         userdataBackend: runtime.userdataBackend,
         router: runtime.router,

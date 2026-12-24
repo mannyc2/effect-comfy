@@ -9,11 +9,13 @@ import { type ApiWorkflow, EditorWorkflow, PngMetadata, Template } from "effect-
 
 // A workflow file in either format; the formats are told apart afterwards.
 const decodeWorkflow = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
-const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
+/** The path of a workflow saved in ComfyUI. */
+export const decodeWorkflowPath = Schema.decodeUnknownEffect(ComfySchema.WorkflowPath)
 const decodeGalleryName = Schema.decodeUnknownEffect(ComfySchema.GalleryName)
 const decodeSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(Template.Settings))
 
-const stripPrefix =
+/** What follows a prefix such as `saved:`, in text that starts with it. */
+export const stripPrefix =
   (prefix: string) =>
   (text: string): Option.Option<string> =>
     String.startsWith(text, prefix) ? Option.some(String.slice(text, prefix.length)) : Option.none()
@@ -25,15 +27,25 @@ const galleryParts = (rest: string): { readonly module: string | undefined; read
     onSome: (slash) => ({ module: String.slice(rest, 0, slash), name: String.slice(rest, slash + 1) })
   })
 
+// What ComfyUI ran to make the image. One that shows the workflow itself, from
+// `comfy draw` or the editor's own export, holds the graph alone.
+const readPng = Effect.fnUntraced(function* (bytes: Uint8Array) {
+  const hasRun = Option.isSome(yield* PngMetadata.text(bytes, "prompt"))
+  return yield* Option.match(hasRun ? Option.none() : yield* PngMetadata.text(bytes, "workflow"), {
+    onNone: () => PngMetadata.workflow(bytes),
+    onSome: (graph) => decodeWorkflow(graph)
+  })
+})
+
 /**
- * A workflow file: JSON in either format, or a PNG that ComfyUI saved, which
- * holds its workflow. The formats are told apart afterwards.
+ * A workflow file: JSON in either format, or a PNG that holds its workflow. The
+ * formats are told apart afterwards.
  */
 export const readWorkflowFile = Effect.fnUntraced(function* (file: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   return String.toLowerCase(path.extname(file)) === ".png"
-    ? yield* Effect.flatMap(fs.readFile(file), (bytes) => PngMetadata.workflow(bytes))
+    ? yield* Effect.flatMap(fs.readFile(file), (bytes) => readPng(bytes))
     : yield* Effect.flatMap(fs.readFileString(file), (text) => decodeWorkflow(text))
 })
 

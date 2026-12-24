@@ -1,0 +1,260 @@
+{
+  "scenario": "cached",
+  "description": "The same prompt again with assets enabled: cached outputs create new asset records pointing to the existing files.",
+  "clientId": "fixtures-assets-cached",
+  "prompts": {
+    "00000000-0000-4000-8000-000000000002": {
+      "1": {
+        "class_type": "EmptyImage",
+        "inputs": {
+          "width": 64,
+          "height": 64,
+          "batch_size": 2,
+          "color": 12599328
+        }
+      },
+      "2": {
+        "class_type": "EmptyImage",
+        "inputs": {
+          "width": 8,
+          "height": 8,
+          "batch_size": 1,
+          "color": 2121920
+        }
+      },
+      "3": {
+        "class_type": "ColorTransfer",
+        "inputs": {
+          "image_target": ["1", 0],
+          "image_ref": ["2", 0],
+          "method": "histogram",
+          "source_stats": "target_frame",
+          "source_stats.target_index": 0,
+          "strength": 0.5
+        }
+      },
+      "4": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "images": ["3", 0],
+          "filename_prefix": "fixture"
+        }
+      }
+    }
+  },
+  "frames": [
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        },
+        "sid": "fixtures-assets-cached"
+      }
+    },
+    {
+      "type": "feature_flags",
+      "data": {
+        "show_signin_button": false,
+        "enable_telemetry": false,
+        "partner_run_gate_enabled": true,
+        "partner_node_token": true,
+        "local_web_sso": true,
+        "local_mcp_connect": false,
+        "supports_preview_metadata": true,
+        "supports_progress_text_metadata": true,
+        "supports_model_type_tags": true,
+        "max_upload_size": 104857600,
+        "extension": {
+          "manager": {
+            "supports_v4": true
+          }
+        },
+        "node_replacements": true,
+        "assets": true,
+        "server_boot_id": "00000000000000000000000000000000",
+        "deploy_to_cloud": false
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 1
+          }
+        }
+      }
+    },
+    {
+      "type": "execution_start",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000002",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "execution_cached",
+      "data": {
+        "nodes": ["1", "2", "3", "4"],
+        "prompt_id": "00000000-0000-4000-8000-000000000002",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "executed",
+      "data": {
+        "node": "4",
+        "display_node": "4",
+        "output": {
+          "images": [
+            {
+              "filename": "fixture_00001_.png",
+              "subfolder": "",
+              "type": "output",
+              "metadata": {
+                "kind": "image",
+                "width": 64,
+                "height": 64
+              },
+              "id": "00000000-0000-4000-a000-000000000004"
+            },
+            {
+              "filename": "fixture_00002_.png",
+              "subfolder": "",
+              "type": "output",
+              "metadata": {
+                "kind": "image",
+                "width": 64,
+                "height": 64
+              },
+              "id": "00000000-0000-4000-a000-000000000005"
+            }
+          ]
+        },
+        "prompt_id": "00000000-0000-4000-8000-000000000002"
+      }
+    },
+    {
+      "type": "progress_state",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000002",
+        "nodes": {
+          "4": {
+            "value": 1,
+            "max": 1,
+            "state": "finished",
+            "node_id": "4",
+            "prompt_id": "00000000-0000-4000-8000-000000000002",
+            "display_node_id": "4",
+            "parent_node_id": null,
+            "real_node_id": "4"
+          }
+        }
+      }
+    },
+    {
+      "type": "execution_success",
+      "data": {
+        "prompt_id": "00000000-0000-4000-8000-000000000002",
+        "timestamp": 1764000000000
+      }
+    },
+    {
+      "type": "status",
+      "data": {
+        "status": {
+          "exec_info": {
+            "queue_remaining": 0
+          }
+        }
+      }
+    },
+    {
+      "type": "executing",
+      "data": {
+        "node": null,
+        "prompt_id": "00000000-0000-4000-8000-000000000002"
+      }
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "queue 00000000-0000-4000-8000-000000000002",
+      "request": {
+        "method": "POST",
+        "url": "/prompt",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt": {
+              "1": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 64,
+                  "height": 64,
+                  "batch_size": 2,
+                  "color": 12599328
+                }
+              },
+              "2": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 8,
+                  "height": 8,
+                  "batch_size": 1,
+                  "color": 2121920
+                }
+              },
+              "3": {
+                "class_type": "ColorTransfer",
+                "inputs": {
+                  "image_target": ["1", 0],
+                  "image_ref": ["2", 0],
+                  "method": "histogram",
+                  "source_stats": "target_frame",
+                  "source_stats.target_index": 0,
+                  "strength": 0.5
+                }
+              },
+              "4": {
+                "class_type": "SaveImage",
+                "inputs": {
+                  "images": ["3", 0],
+                  "filename_prefix": "fixture"
+                }
+              }
+            },
+            "prompt_id": "00000000-0000-4000-8000-000000000002",
+            "client_id": "fixtures-assets-cached",
+            "extra_data": {}
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "contentType": "application/json",
+        "body": {
+          "_tag": "Json",
+          "value": {
+            "prompt_id": "00000000-0000-4000-8000-000000000002",
+            "number": 1,
+            "node_errors": {}
+          }
+        }
+      }
+    }
+  ]
+}

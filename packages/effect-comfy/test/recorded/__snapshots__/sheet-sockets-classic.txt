@@ -1,0 +1,863 @@
+canvas
+ box -40,-70 1380x550 #1b1b1b
+ box -40,-70 1380x550 tile-0
+ box -40,-70 1380x550 tile-1
+link-1
+ path 130,234 1x0 1/4 ~640.7 line 7 rgba(0,0,0,0.5)
+ path 130,234 1x0 1/4 ~640.7 line 3 #b39ddb
+ circle 130.5,234 r5 #b39ddb
+link-2
+ path 130,254 1x0 1/4 ~673.2 line 7 rgba(0,0,0,0.5)
+ path 130,254 1x0 1/4 ~673.2 line 3 #b39ddb
+ circle 130.5,254 r5 #b39ddb
+link-3
+ path 130,274 1x0 1/4 ~705.7 line 7 rgba(0,0,0,0.5)
+ path 130,274 1x0 1/4 ~705.7 line 3 #b39ddb
+ circle 130.5,274 r5 #b39ddb
+link-4
+ path 130,294 1x0 1/4 ~738.2 line 7 rgba(0,0,0,0.5)
+ path 130,294 1x0 1/4 ~738.2 line 3 #b39ddb
+ circle 130.5,294 r5 #b39ddb
+link-5
+ path 130,314 1x0 1/4 ~770.7 line 7 rgba(0,0,0,0.5)
+ path 130,314 1x0 1/4 ~770.7 line 3 #b39ddb
+ circle 130.5,314 r5 #b39ddb
+link-6
+ path 130,334 1x0 1/4 ~803.2 line 7 rgba(0,0,0,0.5)
+ path 130,334 1x0 1/4 ~803.2 line 3 #b39ddb
+ circle 130.5,334 r5 #b39ddb
+link-7
+ path 390,234 1x0 1/4 ~1160.7 line 7 rgba(0,0,0,0.5)
+ path 390,234 1x0 1/4 ~1160.7 line 3 #99aa99
+ circle 390.5,234 r5 #99aa99
+link-8
+ path 390,254 1x0 1/4 ~1193.2 line 7 rgba(0,0,0,0.5)
+ path 390,254 1x0 1/4 ~1193.2 line 3 #99aa99
+ circle 390.5,254 r5 #99aa99
+link-9
+ path 390,274 1x0 1/4 ~1225.7 line 7 rgba(0,0,0,0.5)
+ path 390,274 1x0 1/4 ~1225.7 line 3 #99aa99
+ circle 390.5,274 r5 #99aa99
+link-10
+ path 390,294 1x0 1/4 ~1258.2 line 7 rgba(0,0,0,0.5)
+ path 390,294 1x0 1/4 ~1258.2 line 3 #99aa99
+ circle 390.5,294 r5 #99aa99
+link-11
+ path 390,314 1x0 1/4 ~1290.7 line 7 rgba(0,0,0,0.5)
+ path 390,314 1x0 1/4 ~1290.7 line 3 #99aa99
+ circle 390.5,314 r5 #99aa99
+link-12
+ path 390,334 1x0 1/4 ~1323.2 line 7 rgba(0,0,0,0.5)
+ path 390,334 1x0 1/4 ~1323.2 line 3 #99aa99
+ circle 390.5,334 r5 #99aa99
+link-13
+ path 650,234 1x0 1/4 ~1680.7 line 7 rgba(0,0,0,0.5)
+ path 650,234 1x0 1/4 ~1680.7 line 3 #64b5f6
+ circle 650.5,234 r5 #64b5f6
+link-14
+ path 650,254 1x0 1/4 ~1713.2 line 7 rgba(0,0,0,0.5)
+ path 650,254 1x0 1/4 ~1713.2 line 3 #64b5f6
+ circle 650.5,254 r5 #64b5f6
+link-15
+ path 650,274 1x0 1/4 ~1745.7 line 7 rgba(0,0,0,0.5)
+ path 650,274 1x0 1/4 ~1745.7 line 3 #64b5f6
+ circle 650.5,274 r5 #64b5f6
+link-16
+ path 650,294 1x0 1/4 ~1778.2 line 7 rgba(0,0,0,0.5)
+ path 650,294 1x0 1/4 ~1778.2 line 3 #64b5f6
+ circle 650.5,294 r5 #64b5f6
+link-17
+ path 650,314 1x0 1/4 ~1810.7 line 7 rgba(0,0,0,0.5)
+ path 650,314 1x0 1/4 ~1810.7 line 3 #64b5f6
+ circle 650.5,314 r5 #64b5f6
+link-18
+ path 650,334 1x0 1/4 ~1843.2 line 7 rgba(0,0,0,0.5)
+ path 650,334 1x0 1/4 ~1843.2 line 3 #64b5f6
+ circle 650.5,334 r5 #64b5f6
+link-19
+ path 910,234 1x0 1/4 ~2200.7 line 7 rgba(0,0,0,0.5)
+ path 910,234 1x0 1/4 ~2200.7 line 3 #64b5f6
+ circle 910.5,234 r5 #64b5f6
+link-20
+ path 910,254 1x0 1/4 ~2233.2 line 7 rgba(0,0,0,0.5)
+ path 910,254 1x0 1/4 ~2233.2 line 3 #64b5f6
+ circle 910.5,254 r5 #64b5f6
+link-21
+ path 910,274 1x0 1/4 ~2265.7 line 7 rgba(0,0,0,0.5)
+ path 910,274 1x0 1/4 ~2265.7 line 3 #64b5f6
+ circle 910.5,274 r5 #64b5f6
+link-22
+ path 910,294 1x0 1/4 ~2298.2 line 7 rgba(0,0,0,0.5)
+ path 910,294 1x0 1/4 ~2298.2 line 3 #64b5f6
+ circle 910.5,294 r5 #64b5f6
+link-23
+ path 910,314 1x0 1/4 ~2330.7 line 7 rgba(0,0,0,0.5)
+ path 910,314 1x0 1/4 ~2330.7 line 3 #64b5f6
+ circle 910.5,314 r5 #64b5f6
+link-24
+ path 910,334 1x0 1/4 ~2363.2 line 7 rgba(0,0,0,0.5)
+ path 910,334 1x0 1/4 ~2363.2 line 3 #64b5f6
+ circle 910.5,334 r5 #64b5f6
+link-25
+ path 1170,234 1x0 1/4 ~2720.7 line 7 rgba(0,0,0,0.5)
+ path 1170,234 1x0 1/4 ~2720.7 line 3 #99aa99
+ circle 1170.5,234 r5 #99aa99
+link-26
+ path 1170,254 1x0 1/4 ~2753.2 line 7 rgba(0,0,0,0.5)
+ path 1170,254 1x0 1/4 ~2753.2 line 3 #99aa99
+ circle 1170.5,254 r5 #99aa99
+link-27
+ path 1170,274 1x0 1/4 ~2785.7 line 7 rgba(0,0,0,0.5)
+ path 1170,274 1x0 1/4 ~2785.7 line 3 #99aa99
+ circle 1170.5,274 r5 #99aa99
+link-28
+ path 1170,294 1x0 1/4 ~2818.2 line 7 rgba(0,0,0,0.5)
+ path 1170,294 1x0 1/4 ~2818.2 line 3 #99aa99
+ circle 1170.5,294 r5 #99aa99
+link-29
+ path 1170,314 1x0 1/4 ~2850.7 line 7 rgba(0,0,0,0.5)
+ path 1170,314 1x0 1/4 ~2850.7 line 3 #99aa99
+ circle 1170.5,314 r5 #99aa99
+link-30
+ path 1170,334 1x0 1/4 ~2883.2 line 7 rgba(0,0,0,0.5)
+ path 1170,334 1x0 1/4 ~2883.2 line 3 #99aa99
+ circle 1170.5,334 r5 #99aa99
+link-31
+ path 66.7,425 43.3x0 1/4 ~886.3 line 7 rgba(0,0,0,0.5)
+ path 66.7,425 43.3x0 1/4 ~886.3 line 3 #b39ddb
+ circle 88.4,425 r5 #b39ddb
+link-32
+ path 286.7,425 43.3x0 1/4 ~1326.3 line 7 rgba(0,0,0,0.5)
+ path 286.7,425 43.3x0 1/4 ~1326.3 line 3 #b39ddb
+ circle 308.4,425 r5 #b39ddb
+link-33
+ path 506.7,425 43.3x0 1/4 ~1766.3 line 7 rgba(0,0,0,0.5)
+ path 506.7,425 43.3x0 1/4 ~1766.3 line 3 #b39ddb
+ circle 528.4,425 r5 #b39ddb
+link-34
+ path 726.7,425 43.3x0 1/4 ~2206.3 line 7 rgba(0,0,0,0.5)
+ path 726.7,425 43.3x0 1/4 ~2206.3 line 3 #b39ddb
+ circle 748.4,425 r5 #b39ddb
+link-35
+ path 946.7,425 43.3x0 1/4 ~2646.3 line 7 rgba(0,0,0,0.5)
+ path 946.7,425 43.3x0 1/4 ~2646.3 line 3 #b39ddb
+ circle 968.4,425 r5 #b39ddb
+link-36
+ path 1166.7,425 43.3x0 1/4 ~3086.3 line 7 rgba(0,0,0,0.5)
+ path 1166.7,425 43.3x0 1/4 ~3086.3 line 3 #b39ddb
+ circle 1188.4,425 r5 #b39ddb
+node-1
+ box 1,-29 200x170 r8 rgba(0,0,0,0.5) shadow
+ box 0,-30 200x170 r8 #353535
+ path 0,-30 200x30 1/25 ~172.5 #333333
+ box 0,0 200x1 rgba(0,0,0,0.2)
+ circle 15,-15 r5 #666666
+ text 30,-10 start "MODEL" Inter 400 14 #999999
+ circle 10,14 r4 #b39ddb
+ text 20,19 start "in None" Inter 400 12 #aaaaaa
+ circle 10,34 r4 #b39ddb
+ text 20,39 start "in 3" Inter 400 12 #aaaaaa
+ circle 10,54 r2.8 none line 2.5 #b39ddb
+ text 20,59 start "in 7" Inter 400 12 #aaaaaa
+ box 6,70 2x2 #b39ddb
+ box 9,70 2x2 #b39ddb
+ box 12,70 2x2 #b39ddb
+ box 6,73 2x2 #b39ddb
+ box 9,73 2x2 #b39ddb
+ box 12,73 2x2 #b39ddb
+ box 6,76 2x2 #b39ddb
+ box 9,76 2x2 #b39ddb
+ box 12,76 2x2 #b39ddb
+ text 20,79 start "in 6" Inter 400 12 #aaaaaa
+ box 4,89 14x10 #b39ddb
+ text 20,99 start "in 1" Inter 400 12 #aaaaaa
+ path 6,108.5 12x12 1/7 ~244.4 #b39ddb
+ text 20,119 start "in 5" Inter 400 12 #aaaaaa
+ circle 191,14 r4 #b39ddb line 1 #000000
+ text 181,19 end "out None" Inter 400 12 #aaaaaa
+ circle 191,34 r4 #b39ddb line 1 #000000
+ text 181,39 end "out 3" Inter 400 12 #aaaaaa
+ circle 191,54 r2.8 none line 2.5 #b39ddb
+ circle 191,54 r4 none line 1 #000000
+ text 181,59 end "out 7" Inter 400 12 #aaaaaa
+ box 187,70 2x2 #b39ddb
+ box 190,70 2x2 #b39ddb
+ box 193,70 2x2 #b39ddb
+ box 187,73 2x2 #b39ddb
+ box 190,73 2x2 #b39ddb
+ box 193,73 2x2 #b39ddb
+ box 187,76 2x2 #b39ddb
+ box 190,76 2x2 #b39ddb
+ box 193,76 2x2 #b39ddb
+ text 181,79 end "out 6" Inter 400 12 #aaaaaa
+ box 185,89 14x10 #b39ddb line 1 #000000
+ text 181,99 end "out 1" Inter 400 12 #aaaaaa
+ path 187,108.5 12x12 1/7 ~606.4 #b39ddb line 1 #000000
+ text 181,119 end "out 5" Inter 400 12 #aaaaaa
+node-2
+ box 261,-29 200x170 r8 rgba(0,0,0,0.5) shadow
+ box 260,-30 200x170 r8 #353535
+ path 260,-30 200x30 1/25 ~692.5 #333333
+ box 260,0 200x1 rgba(0,0,0,0.2)
+ circle 275,-15 r5 #666666
+ text 290,-10 start "*" Inter 400 14 #999999
+ circle 270,14 r4 #777788
+ text 280,19 start "in None" Inter 400 12 #aaaaaa
+ circle 270,34 r4 #777788
+ text 280,39 start "in 3" Inter 400 12 #aaaaaa
+ circle 270,54 r2.8 none line 2.5 #777788
+ text 280,59 start "in 7" Inter 400 12 #aaaaaa
+ box 266,70 2x2 #777788
+ box 269,70 2x2 #777788
+ box 272,70 2x2 #777788
+ box 266,73 2x2 #777788
+ box 269,73 2x2 #777788
+ box 272,73 2x2 #777788
+ box 266,76 2x2 #777788
+ box 269,76 2x2 #777788
+ box 272,76 2x2 #777788
+ text 280,79 start "in 6" Inter 400 12 #aaaaaa
+ box 264,89 14x10 #777788
+ text 280,99 start "in 1" Inter 400 12 #aaaaaa
+ path 266,108.5 12x12 1/7 ~764.4 #777788
+ text 280,119 start "in 5" Inter 400 12 #aaaaaa
+ circle 451,14 r4 #777788 line 1 #000000
+ text 441,19 end "out None" Inter 400 12 #aaaaaa
+ circle 451,34 r4 #777788 line 1 #000000
+ text 441,39 end "out 3" Inter 400 12 #aaaaaa
+ circle 451,54 r2.8 none line 2.5 #777788
+ circle 451,54 r4 none line 1 #000000
+ text 441,59 end "out 7" Inter 400 12 #aaaaaa
+ box 447,70 2x2 #777788
+ box 450,70 2x2 #777788
+ box 453,70 2x2 #777788
+ box 447,73 2x2 #777788
+ box 450,73 2x2 #777788
+ box 453,73 2x2 #777788
+ box 447,76 2x2 #777788
+ box 450,76 2x2 #777788
+ box 453,76 2x2 #777788
+ text 441,79 end "out 6" Inter 400 12 #aaaaaa
+ box 445,89 14x10 #777788 line 1 #000000
+ text 441,99 end "out 1" Inter 400 12 #aaaaaa
+ path 447,108.5 12x12 1/7 ~1126.4 #777788 line 1 #000000
+ text 441,119 end "out 5" Inter 400 12 #aaaaaa
+node-3
+ box 521,-29 200x170 r8 rgba(0,0,0,0.5) shadow
+ box 520,-30 200x170 r8 #353535
+ path 520,-30 200x30 1/25 ~1212.5 #333333
+ box 520,0 200x1 rgba(0,0,0,0.2)
+ circle 535,-15 r5 #666666
+ text 550,-10 start "IMAGE,MASK" Inter 400 14 #999999
+ path 528,12 4x2 1/7 ~1086.5 none line 4 #64b5f6
+ path 528,14 4x2 1/7 ~1089.5 none line 4 #81c784
+ path 526,14 4x0 1/4 ~1077.1 line 0.5 #000000
+ path 530,14 4x0 1/4 ~1088.4 line 0.5 #000000
+ text 540,19 start "in None" Inter 400 12 #aaaaaa
+ path 528,32 4x2 1/7 ~1126.5 none line 4 #64b5f6
+ path 528,34 4x2 1/7 ~1129.5 none line 4 #81c784
+ path 526,34 4x0 1/4 ~1109.6 line 0.5 #000000
+ path 530,34 4x0 1/4 ~1120.9 line 0.5 #000000
+ text 540,39 start "in 3" Inter 400 12 #aaaaaa
+ path 527.3,51.3 5.5x2.8 1/7 ~1165.9 none line 2.5 #64b5f6
+ path 527.3,54 5.5x2.8 1/7 ~1170.1 none line 2.5 #81c784
+ path 526,54 2.5x0 1/4 ~1141.2 line 0.5 #000000
+ path 531.5,54 2.5x0 1/4 ~1154.3 line 0.5 #000000
+ text 540,59 start "in 7" Inter 400 12 #aaaaaa
+ box 526,70 2x2 #777788
+ box 529,70 2x2 #777788
+ box 532,70 2x2 #777788
+ box 526,73 2x2 #777788
+ box 529,73 2x2 #777788
+ box 532,73 2x2 #777788
+ box 526,76 2x2 #777788
+ box 529,76 2x2 #777788
+ box 532,76 2x2 #777788
+ text 540,79 start "in 6" Inter 400 12 #aaaaaa
+ box 524,89 14x10 #777788
+ text 540,99 start "in 1" Inter 400 12 #aaaaaa
+ path 526,108.5 12x12 1/7 ~1284.4 #777788
+ text 540,119 start "in 5" Inter 400 12 #aaaaaa
+ path 709,12 4x2 1/7 ~1448.5 none line 4 #64b5f6
+ path 709,14 4x2 1/7 ~1451.5 none line 4 #81c784
+ path 707,14 4x0 1/4 ~1439.1 line 0.5 #000000
+ path 711,14 4x0 1/4 ~1450.4 line 0.5 #000000
+ circle 711,14 r4 none line 1 #000000
+ text 701,19 end "out None" Inter 400 12 #aaaaaa
+ path 709,32 4x2 1/7 ~1488.5 none line 4 #64b5f6
+ path 709,34 4x2 1/7 ~1491.5 none line 4 #81c784
+ path 707,34 4x0 1/4 ~1471.6 line 0.5 #000000
+ path 711,34 4x0 1/4 ~1482.9 line 0.5 #000000
+ circle 711,34 r4 none line 1 #000000
+ text 701,39 end "out 3" Inter 400 12 #aaaaaa
+ path 708.3,51.3 5.5x2.8 1/7 ~1527.9 none line 2.5 #64b5f6
+ path 708.3,54 5.5x2.8 1/7 ~1532.1 none line 2.5 #81c784
+ path 707,54 2.5x0 1/4 ~1503.2 line 0.5 #000000
+ path 712.5,54 2.5x0 1/4 ~1516.3 line 0.5 #000000
+ circle 711,54 r4 none line 1 #000000
+ text 701,59 end "out 7" Inter 400 12 #aaaaaa
+ box 707,70 2x2 #777788
+ box 710,70 2x2 #777788
+ box 713,70 2x2 #777788
+ box 707,73 2x2 #777788
+ box 710,73 2x2 #777788
+ box 713,73 2x2 #777788
+ box 707,76 2x2 #777788
+ box 710,76 2x2 #777788
+ box 713,76 2x2 #777788
+ text 701,79 end "out 6" Inter 400 12 #aaaaaa
+ box 705,89 14x10 #777788 line 1 #000000
+ text 701,99 end "out 1" Inter 400 12 #aaaaaa
+ path 707,108.5 12x12 1/7 ~1646.4 #777788 line 1 #000000
+ text 701,119 end "out 5" Inter 400 12 #aaaaaa
+node-4
+ box 781,-29 200x170 r8 rgba(0,0,0,0.5) shadow
+ box 780,-30 200x170 r8 #353535
+ path 780,-30 200x30 1/25 ~1732.5 #333333
+ box 780,0 200x1 rgba(0,0,0,0.2)
+ circle 795,-15 r5 #666666
+ text 810,-10 start "IMAGE,MASK,LAT..." Inter 400 14 #999999
+ path 788,12.3 3x1.7 1/7 ~1603.9 none line 4 #64b5f6
+ path 791,12.3 1x3.5 1/7 ~1611.9 none line 4 #81c784
+ path 788,14 3x1.7 1/7 ~1608.3 none line 4 #ff9cf9
+ path 786,14 4x0 1/4 ~1597.1 line 0.5 #000000
+ path 790,10.5 2x3.5 1/4 ~1602.8 line 0.5 #000000
+ path 790,14 2x3.5 1/4 ~1608.3 line 0.5 #000000
+ text 800,19 start "in None" Inter 400 12 #aaaaaa
+ path 788,32.3 3x1.7 1/7 ~1643.9 none line 4 #64b5f6
+ path 791,32.3 1x3.5 1/7 ~1651.9 none line 4 #81c784
+ path 788,34 3x1.7 1/7 ~1648.3 none line 4 #ff9cf9
+ path 786,34 4x0 1/4 ~1629.6 line 0.5 #000000
+ path 790,30.5 2x3.5 1/4 ~1635.3 line 0.5 #000000
+ path 790,34 2x3.5 1/4 ~1640.8 line 0.5 #000000
+ text 800,39 start "in 3" Inter 400 12 #aaaaaa
+ path 787.3,51.6 4.1x2.4 1/7 ~1682.3 none line 2.5 #64b5f6
+ path 791.4,51.6 1.4x4.8 1/7 ~1693.3 none line 2.5 #81c784
+ path 787.3,54 4.1x2.4 1/7 ~1688.4 none line 2.5 #ff9cf9
+ path 786,54 2.5x0 1/4 ~1661.2 line 0.5 #000000
+ path 790.8,50.5 1.3x2.2 1/4 ~1667.2 line 0.5 #000000
+ path 790.8,55.3 1.3x2.2 1/4 ~1674.8 line 0.5 #000000
+ text 800,59 start "in 7" Inter 400 12 #aaaaaa
+ box 786,70 2x2 #777788
+ box 789,70 2x2 #777788
+ box 792,70 2x2 #777788
+ box 786,73 2x2 #777788
+ box 789,73 2x2 #777788
+ box 792,73 2x2 #777788
+ box 786,76 2x2 #777788
+ box 789,76 2x2 #777788
+ box 792,76 2x2 #777788
+ text 800,79 start "in 6" Inter 400 12 #aaaaaa
+ box 784,89 14x10 #777788
+ text 800,99 start "in 1" Inter 400 12 #aaaaaa
+ path 786,108.5 12x12 1/7 ~1804.4 #777788
+ text 800,119 start "in 5" Inter 400 12 #aaaaaa
+ path 969,12.3 3x1.7 1/7 ~1965.9 none line 4 #64b5f6
+ path 972,12.3 1x3.5 1/7 ~1973.9 none line 4 #81c784
+ path 969,14 3x1.7 1/7 ~1970.3 none line 4 #ff9cf9
+ path 967,14 4x0 1/4 ~1959.1 line 0.5 #000000
+ path 971,10.5 2x3.5 1/4 ~1964.8 line 0.5 #000000
+ path 971,14 2x3.5 1/4 ~1970.3 line 0.5 #000000
+ circle 971,14 r4 none line 1 #000000
+ text 961,19 end "out None" Inter 400 12 #aaaaaa
+ path 969,32.3 3x1.7 1/7 ~2005.9 none line 4 #64b5f6
+ path 972,32.3 1x3.5 1/7 ~2013.9 none line 4 #81c784
+ path 969,34 3x1.7 1/7 ~2010.3 none line 4 #ff9cf9
+ path 967,34 4x0 1/4 ~1991.6 line 0.5 #000000
+ path 971,30.5 2x3.5 1/4 ~1997.3 line 0.5 #000000
+ path 971,34 2x3.5 1/4 ~2002.8 line 0.5 #000000
+ circle 971,34 r4 none line 1 #000000
+ text 961,39 end "out 3" Inter 400 12 #aaaaaa
+ path 968.3,51.6 4.1x2.4 1/7 ~2044.3 none line 2.5 #64b5f6
+ path 972.4,51.6 1.4x4.8 1/7 ~2055.3 none line 2.5 #81c784
+ path 968.3,54 4.1x2.4 1/7 ~2050.4 none line 2.5 #ff9cf9
+ path 967,54 2.5x0 1/4 ~2023.2 line 0.5 #000000
+ path 971.8,50.5 1.3x2.2 1/4 ~2029.2 line 0.5 #000000
+ path 971.8,55.3 1.3x2.2 1/4 ~2036.8 line 0.5 #000000
+ circle 971,54 r4 none line 1 #000000
+ text 961,59 end "out 7" Inter 400 12 #aaaaaa
+ box 967,70 2x2 #777788
+ box 970,70 2x2 #777788
+ box 973,70 2x2 #777788
+ box 967,73 2x2 #777788
+ box 970,73 2x2 #777788
+ box 973,73 2x2 #777788
+ box 967,76 2x2 #777788
+ box 970,76 2x2 #777788
+ box 973,76 2x2 #777788
+ text 961,79 end "out 6" Inter 400 12 #aaaaaa
+ box 965,89 14x10 #777788 line 1 #000000
+ text 961,99 end "out 1" Inter 400 12 #aaaaaa
+ path 967,108.5 12x12 1/7 ~2166.4 #777788 line 1 #000000
+ text 961,119 end "out 5" Inter 400 12 #aaaaaa
+node-5
+ box 1041,-29 200x170 r8 rgba(0,0,0,0.5) shadow
+ box 1040,-30 200x170 r8 #353535
+ path 1040,-30 200x30 1/25 ~2252.5 #333333
+ box 1040,0 200x1 rgba(0,0,0,0.2)
+ circle 1055,-15 r5 #666666
+ text 1070,-10 start "WHATEVER" Inter 400 14 #999999
+ circle 1050,14 r4 #777788
+ text 1060,19 start "in None" Inter 400 12 #aaaaaa
+ circle 1050,34 r4 #777788
+ text 1060,39 start "in 3" Inter 400 12 #aaaaaa
+ circle 1050,54 r2.8 none line 2.5 #777788
+ text 1060,59 start "in 7" Inter 400 12 #aaaaaa
+ box 1046,70 2x2 #777788
+ box 1049,70 2x2 #777788
+ box 1052,70 2x2 #777788
+ box 1046,73 2x2 #777788
+ box 1049,73 2x2 #777788
+ box 1052,73 2x2 #777788
+ box 1046,76 2x2 #777788
+ box 1049,76 2x2 #777788
+ box 1052,76 2x2 #777788
+ text 1060,79 start "in 6" Inter 400 12 #aaaaaa
+ box 1044,89 14x10 #777788
+ text 1060,99 start "in 1" Inter 400 12 #aaaaaa
+ path 1046,108.5 12x12 1/7 ~2324.4 #777788
+ text 1060,119 start "in 5" Inter 400 12 #aaaaaa
+ circle 1231,14 r4 #777788 line 1 #000000
+ text 1221,19 end "out None" Inter 400 12 #aaaaaa
+ circle 1231,34 r4 #777788 line 1 #000000
+ text 1221,39 end "out 3" Inter 400 12 #aaaaaa
+ circle 1231,54 r2.8 none line 2.5 #777788
+ circle 1231,54 r4 none line 1 #000000
+ text 1221,59 end "out 7" Inter 400 12 #aaaaaa
+ box 1227,70 2x2 #777788
+ box 1230,70 2x2 #777788
+ box 1233,70 2x2 #777788
+ box 1227,73 2x2 #777788
+ box 1230,73 2x2 #777788
+ box 1233,73 2x2 #777788
+ box 1227,76 2x2 #777788
+ box 1230,76 2x2 #777788
+ box 1233,76 2x2 #777788
+ text 1221,79 end "out 6" Inter 400 12 #aaaaaa
+ box 1225,89 14x10 #777788 line 1 #000000
+ text 1221,99 end "out 1" Inter 400 12 #aaaaaa
+ path 1227,108.5 12x12 1/7 ~2686.4 #777788 line 1 #000000
+ text 1221,119 end "out 5" Inter 400 12 #aaaaaa
+node-10
+ box 1,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 0,190 140x170 r8 #353535
+ path 0,190 140x30 1/25 ~539.7 #333333
+ box 0,220 140x1 rgba(0,0,0,0.2)
+ circle 15,205 r5 #666666
+ text 30,210 start "from" Inter 400 14 #999999
+ circle 131,234 r4 #b39ddb line 1 #000000
+ text 121,239 end "o" Inter 400 12 #aaaaaa
+ circle 131,254 r4 #b39ddb line 1 #000000
+ text 121,259 end "o" Inter 400 12 #aaaaaa
+ circle 131,274 r2.8 none line 2.5 #b39ddb
+ circle 131,274 r4 none line 1 #000000
+ text 121,279 end "o" Inter 400 12 #aaaaaa
+ box 127,290 2x2 #b39ddb
+ box 130,290 2x2 #b39ddb
+ box 133,290 2x2 #b39ddb
+ box 127,293 2x2 #b39ddb
+ box 130,293 2x2 #b39ddb
+ box 133,293 2x2 #b39ddb
+ box 127,296 2x2 #b39ddb
+ box 130,296 2x2 #b39ddb
+ box 133,296 2x2 #b39ddb
+ text 121,299 end "o" Inter 400 12 #aaaaaa
+ box 125,309 14x10 #b39ddb line 1 #000000
+ text 121,319 end "o" Inter 400 12 #aaaaaa
+ path 127,328.5 12x12 1/7 ~926.4 #b39ddb line 1 #000000
+ text 121,339 end "o" Inter 400 12 #aaaaaa
+node-20
+ box 121,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 120,190 140x170 r8 #353535
+ path 120,190 140x30 1/25 ~779.7 #333333
+ box 120,220 140x1 rgba(0,0,0,0.2)
+ circle 135,205 r5 #666666
+ text 150,210 start "to" Inter 400 14 #999999
+ circle 130,234 r4 #b39ddb
+ text 140,239 start "i" Inter 400 12 #aaaaaa
+ circle 130,254 r4 #b39ddb
+ text 140,259 start "i" Inter 400 12 #aaaaaa
+ circle 130,274 r2.8 none line 2.5 #b39ddb
+ text 140,279 start "i" Inter 400 12 #aaaaaa
+ box 126,290 2x2 #b39ddb
+ box 129,290 2x2 #b39ddb
+ box 132,290 2x2 #b39ddb
+ box 126,293 2x2 #b39ddb
+ box 129,293 2x2 #b39ddb
+ box 132,293 2x2 #b39ddb
+ box 126,296 2x2 #b39ddb
+ box 129,296 2x2 #b39ddb
+ box 132,296 2x2 #b39ddb
+ text 140,299 start "i" Inter 400 12 #aaaaaa
+ box 124,309 14x10 #b39ddb
+ text 140,319 start "i" Inter 400 12 #aaaaaa
+ path 126,328.5 12x12 1/7 ~924.4 #b39ddb
+ text 140,339 start "i" Inter 400 12 #aaaaaa
+node-11
+ box 261,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 260,190 140x170 r8 #353535
+ path 260,190 140x30 1/25 ~1059.7 #333333
+ box 260,220 140x1 rgba(0,0,0,0.2)
+ circle 275,205 r5 #666666
+ text 290,210 start "from" Inter 400 14 #999999
+ circle 391,234 r4 #77ff77 line 1 #000000
+ text 381,239 end "o" Inter 400 12 #aaaaaa
+ circle 391,254 r4 #77ff77 line 1 #000000
+ text 381,259 end "o" Inter 400 12 #aaaaaa
+ circle 391,274 r2.8 none line 2.5 #77ff77
+ circle 391,274 r4 none line 1 #000000
+ text 381,279 end "o" Inter 400 12 #aaaaaa
+ box 387,290 2x2 #77ff77
+ box 390,290 2x2 #77ff77
+ box 393,290 2x2 #77ff77
+ box 387,293 2x2 #77ff77
+ box 390,293 2x2 #77ff77
+ box 393,293 2x2 #77ff77
+ box 387,296 2x2 #77ff77
+ box 390,296 2x2 #77ff77
+ box 393,296 2x2 #77ff77
+ text 381,299 end "o" Inter 400 12 #aaaaaa
+ box 385,309 14x10 #77ff77 line 1 #000000
+ text 381,319 end "o" Inter 400 12 #aaaaaa
+ path 387,328.5 12x12 1/7 ~1446.4 #77ff77 line 1 #000000
+ text 381,339 end "o" Inter 400 12 #aaaaaa
+node-21
+ box 381,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 380,190 140x170 r8 #353535
+ path 380,190 140x30 1/25 ~1299.7 #333333
+ box 380,220 140x1 rgba(0,0,0,0.2)
+ circle 395,205 r5 #666666
+ text 410,210 start "to" Inter 400 14 #999999
+ circle 390,234 r4 #77ff77
+ text 400,239 start "i" Inter 400 12 #aaaaaa
+ circle 390,254 r4 #77ff77
+ text 400,259 start "i" Inter 400 12 #aaaaaa
+ circle 390,274 r2.8 none line 2.5 #77ff77
+ text 400,279 start "i" Inter 400 12 #aaaaaa
+ box 386,290 2x2 #77ff77
+ box 389,290 2x2 #77ff77
+ box 392,290 2x2 #77ff77
+ box 386,293 2x2 #77ff77
+ box 389,293 2x2 #77ff77
+ box 392,293 2x2 #77ff77
+ box 386,296 2x2 #77ff77
+ box 389,296 2x2 #77ff77
+ box 392,296 2x2 #77ff77
+ text 400,299 start "i" Inter 400 12 #aaaaaa
+ box 384,309 14x10 #77ff77
+ text 400,319 start "i" Inter 400 12 #aaaaaa
+ path 386,328.5 12x12 1/7 ~1444.4 #77ff77
+ text 400,339 start "i" Inter 400 12 #aaaaaa
+node-12
+ box 521,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 520,190 140x170 r8 #353535
+ path 520,190 140x30 1/25 ~1579.7 #333333
+ box 520,220 140x1 rgba(0,0,0,0.2)
+ circle 535,205 r5 #666666
+ text 550,210 start "from" Inter 400 14 #999999
+ path 649,232 4x2 1/7 ~1768.5 none line 4 #64b5f6
+ path 649,234 4x2 1/7 ~1771.5 none line 4 #81c784
+ path 647,234 4x0 1/4 ~1676.6 line 0.5 #000000
+ path 651,234 4x0 1/4 ~1687.9 line 0.5 #000000
+ circle 651,234 r4 none line 1 #000000
+ text 641,239 end "o" Inter 400 12 #aaaaaa
+ path 649,252 4x2 1/7 ~1808.5 none line 4 #64b5f6
+ path 649,254 4x2 1/7 ~1811.5 none line 4 #81c784
+ path 647,254 4x0 1/4 ~1709.1 line 0.5 #000000
+ path 651,254 4x0 1/4 ~1720.4 line 0.5 #000000
+ circle 651,254 r4 none line 1 #000000
+ text 641,259 end "o" Inter 400 12 #aaaaaa
+ path 648.3,271.3 5.5x2.8 1/7 ~1847.9 none line 2.5 #64b5f6
+ path 648.3,274 5.5x2.8 1/7 ~1852.1 none line 2.5 #81c784
+ path 647,274 2.5x0 1/4 ~1740.7 line 0.5 #000000
+ path 652.5,274 2.5x0 1/4 ~1753.8 line 0.5 #000000
+ circle 651,274 r4 none line 1 #000000
+ text 641,279 end "o" Inter 400 12 #aaaaaa
+ box 647,290 2x2 #77ff77
+ box 650,290 2x2 #77ff77
+ box 653,290 2x2 #77ff77
+ box 647,293 2x2 #77ff77
+ box 650,293 2x2 #77ff77
+ box 653,293 2x2 #77ff77
+ box 647,296 2x2 #77ff77
+ box 650,296 2x2 #77ff77
+ box 653,296 2x2 #77ff77
+ text 641,299 end "o" Inter 400 12 #aaaaaa
+ box 645,309 14x10 #77ff77 line 1 #000000
+ text 641,319 end "o" Inter 400 12 #aaaaaa
+ path 647,328.5 12x12 1/7 ~1966.4 #77ff77 line 1 #000000
+ text 641,339 end "o" Inter 400 12 #aaaaaa
+node-22
+ box 641,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 640,190 140x170 r8 #353535
+ path 640,190 140x30 1/25 ~1819.7 #333333
+ box 640,220 140x1 rgba(0,0,0,0.2)
+ circle 655,205 r5 #666666
+ text 670,210 start "to" Inter 400 14 #999999
+ path 648,232 4x2 1/7 ~1766.5 none line 4 #64b5f6
+ path 648,234 4x2 1/7 ~1769.5 none line 4 #81c784
+ path 646,234 4x0 1/4 ~1674.6 line 0.5 #000000
+ path 650,234 4x0 1/4 ~1685.9 line 0.5 #000000
+ text 660,239 start "i" Inter 400 12 #aaaaaa
+ path 648,252 4x2 1/7 ~1806.5 none line 4 #64b5f6
+ path 648,254 4x2 1/7 ~1809.5 none line 4 #81c784
+ path 646,254 4x0 1/4 ~1707.1 line 0.5 #000000
+ path 650,254 4x0 1/4 ~1718.4 line 0.5 #000000
+ text 660,259 start "i" Inter 400 12 #aaaaaa
+ path 647.3,271.3 5.5x2.8 1/7 ~1845.9 none line 2.5 #64b5f6
+ path 647.3,274 5.5x2.8 1/7 ~1850.1 none line 2.5 #81c784
+ path 646,274 2.5x0 1/4 ~1738.7 line 0.5 #000000
+ path 651.5,274 2.5x0 1/4 ~1751.8 line 0.5 #000000
+ text 660,279 start "i" Inter 400 12 #aaaaaa
+ box 646,290 2x2 #77ff77
+ box 649,290 2x2 #77ff77
+ box 652,290 2x2 #77ff77
+ box 646,293 2x2 #77ff77
+ box 649,293 2x2 #77ff77
+ box 652,293 2x2 #77ff77
+ box 646,296 2x2 #77ff77
+ box 649,296 2x2 #77ff77
+ box 652,296 2x2 #77ff77
+ text 660,299 start "i" Inter 400 12 #aaaaaa
+ box 644,309 14x10 #77ff77
+ text 660,319 start "i" Inter 400 12 #aaaaaa
+ path 646,328.5 12x12 1/7 ~1964.4 #77ff77
+ text 660,339 start "i" Inter 400 12 #aaaaaa
+node-13
+ box 781,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 780,190 140x170 r8 #353535
+ path 780,190 140x30 1/25 ~2099.7 #333333
+ box 780,220 140x1 rgba(0,0,0,0.2)
+ circle 795,205 r5 #666666
+ text 810,210 start "from" Inter 400 14 #999999
+ path 909,232.3 3x1.7 1/7 ~2285.9 none line 4 #64b5f6
+ path 912,232.3 1x3.5 1/7 ~2293.9 none line 4 #81c784
+ path 909,234 3x1.7 1/7 ~2290.3 none line 4 #ff9cf9
+ path 907,234 4x0 1/4 ~2196.6 line 0.5 #000000
+ path 911,230.5 2x3.5 1/4 ~2202.3 line 0.5 #000000
+ path 911,234 2x3.5 1/4 ~2207.8 line 0.5 #000000
+ circle 911,234 r4 none line 1 #000000
+ text 901,239 end "o" Inter 400 12 #aaaaaa
+ path 909,252.3 3x1.7 1/7 ~2325.9 none line 4 #64b5f6
+ path 912,252.3 1x3.5 1/7 ~2333.9 none line 4 #81c784
+ path 909,254 3x1.7 1/7 ~2330.3 none line 4 #ff9cf9
+ path 907,254 4x0 1/4 ~2229.1 line 0.5 #000000
+ path 911,250.5 2x3.5 1/4 ~2234.8 line 0.5 #000000
+ path 911,254 2x3.5 1/4 ~2240.3 line 0.5 #000000
+ circle 911,254 r4 none line 1 #000000
+ text 901,259 end "o" Inter 400 12 #aaaaaa
+ path 908.3,271.6 4.1x2.4 1/7 ~2364.3 none line 2.5 #64b5f6
+ path 912.4,271.6 1.4x4.8 1/7 ~2375.3 none line 2.5 #81c784
+ path 908.3,274 4.1x2.4 1/7 ~2370.4 none line 2.5 #ff9cf9
+ path 907,274 2.5x0 1/4 ~2260.7 line 0.5 #000000
+ path 911.8,270.5 1.3x2.2 1/4 ~2266.7 line 0.5 #000000
+ path 911.8,275.3 1.3x2.2 1/4 ~2274.3 line 0.5 #000000
+ circle 911,274 r4 none line 1 #000000
+ text 901,279 end "o" Inter 400 12 #aaaaaa
+ box 907,290 2x2 #77ff77
+ box 910,290 2x2 #77ff77
+ box 913,290 2x2 #77ff77
+ box 907,293 2x2 #77ff77
+ box 910,293 2x2 #77ff77
+ box 913,293 2x2 #77ff77
+ box 907,296 2x2 #77ff77
+ box 910,296 2x2 #77ff77
+ box 913,296 2x2 #77ff77
+ text 901,299 end "o" Inter 400 12 #aaaaaa
+ box 905,309 14x10 #77ff77 line 1 #000000
+ text 901,319 end "o" Inter 400 12 #aaaaaa
+ path 907,328.5 12x12 1/7 ~2486.4 #77ff77 line 1 #000000
+ text 901,339 end "o" Inter 400 12 #aaaaaa
+node-23
+ box 901,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 900,190 140x170 r8 #353535
+ path 900,190 140x30 1/25 ~2339.7 #333333
+ box 900,220 140x1 rgba(0,0,0,0.2)
+ circle 915,205 r5 #666666
+ text 930,210 start "to" Inter 400 14 #999999
+ path 908,232.3 3x1.7 1/7 ~2283.9 none line 4 #64b5f6
+ path 911,232.3 1x3.5 1/7 ~2291.9 none line 4 #81c784
+ path 908,234 3x1.7 1/7 ~2288.3 none line 4 #ff9cf9
+ path 906,234 4x0 1/4 ~2194.6 line 0.5 #000000
+ path 910,230.5 2x3.5 1/4 ~2200.3 line 0.5 #000000
+ path 910,234 2x3.5 1/4 ~2205.8 line 0.5 #000000
+ text 920,239 start "i" Inter 400 12 #aaaaaa
+ path 908,252.3 3x1.7 1/7 ~2323.9 none line 4 #64b5f6
+ path 911,252.3 1x3.5 1/7 ~2331.9 none line 4 #81c784
+ path 908,254 3x1.7 1/7 ~2328.3 none line 4 #ff9cf9
+ path 906,254 4x0 1/4 ~2227.1 line 0.5 #000000
+ path 910,250.5 2x3.5 1/4 ~2232.8 line 0.5 #000000
+ path 910,254 2x3.5 1/4 ~2238.3 line 0.5 #000000
+ text 920,259 start "i" Inter 400 12 #aaaaaa
+ path 907.3,271.6 4.1x2.4 1/7 ~2362.3 none line 2.5 #64b5f6
+ path 911.4,271.6 1.4x4.8 1/7 ~2373.3 none line 2.5 #81c784
+ path 907.3,274 4.1x2.4 1/7 ~2368.4 none line 2.5 #ff9cf9
+ path 906,274 2.5x0 1/4 ~2258.7 line 0.5 #000000
+ path 910.8,270.5 1.3x2.2 1/4 ~2264.7 line 0.5 #000000
+ path 910.8,275.3 1.3x2.2 1/4 ~2272.3 line 0.5 #000000
+ text 920,279 start "i" Inter 400 12 #aaaaaa
+ box 906,290 2x2 #77ff77
+ box 909,290 2x2 #77ff77
+ box 912,290 2x2 #77ff77
+ box 906,293 2x2 #77ff77
+ box 909,293 2x2 #77ff77
+ box 912,293 2x2 #77ff77
+ box 906,296 2x2 #77ff77
+ box 909,296 2x2 #77ff77
+ box 912,296 2x2 #77ff77
+ text 920,299 start "i" Inter 400 12 #aaaaaa
+ box 904,309 14x10 #77ff77
+ text 920,319 start "i" Inter 400 12 #aaaaaa
+ path 906,328.5 12x12 1/7 ~2484.4 #77ff77
+ text 920,339 start "i" Inter 400 12 #aaaaaa
+node-14
+ box 1041,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 1040,190 140x170 r8 #353535
+ path 1040,190 140x30 1/25 ~2619.7 #333333
+ box 1040,220 140x1 rgba(0,0,0,0.2)
+ circle 1055,205 r5 #666666
+ text 1070,210 start "from" Inter 400 14 #999999
+ circle 1171,234 r4 #77ff77 line 1 #000000
+ text 1161,239 end "o" Inter 400 12 #aaaaaa
+ circle 1171,254 r4 #77ff77 line 1 #000000
+ text 1161,259 end "o" Inter 400 12 #aaaaaa
+ circle 1171,274 r2.8 none line 2.5 #77ff77
+ circle 1171,274 r4 none line 1 #000000
+ text 1161,279 end "o" Inter 400 12 #aaaaaa
+ box 1167,290 2x2 #77ff77
+ box 1170,290 2x2 #77ff77
+ box 1173,290 2x2 #77ff77
+ box 1167,293 2x2 #77ff77
+ box 1170,293 2x2 #77ff77
+ box 1173,293 2x2 #77ff77
+ box 1167,296 2x2 #77ff77
+ box 1170,296 2x2 #77ff77
+ box 1173,296 2x2 #77ff77
+ text 1161,299 end "o" Inter 400 12 #aaaaaa
+ box 1165,309 14x10 #77ff77 line 1 #000000
+ text 1161,319 end "o" Inter 400 12 #aaaaaa
+ path 1167,328.5 12x12 1/7 ~3006.4 #77ff77 line 1 #000000
+ text 1161,339 end "o" Inter 400 12 #aaaaaa
+node-24
+ box 1161,191 140x170 r8 rgba(0,0,0,0.5) shadow
+ box 1160,190 140x170 r8 #353535
+ path 1160,190 140x30 1/25 ~2859.7 #333333
+ box 1160,220 140x1 rgba(0,0,0,0.2)
+ circle 1175,205 r5 #666666
+ text 1190,210 start "to" Inter 400 14 #999999
+ circle 1170,234 r4 #77ff77
+ text 1180,239 start "i" Inter 400 12 #aaaaaa
+ circle 1170,254 r4 #77ff77
+ text 1180,259 start "i" Inter 400 12 #aaaaaa
+ circle 1170,274 r2.8 none line 2.5 #77ff77
+ text 1180,279 start "i" Inter 400 12 #aaaaaa
+ box 1166,290 2x2 #77ff77
+ box 1169,290 2x2 #77ff77
+ box 1172,290 2x2 #77ff77
+ box 1166,293 2x2 #77ff77
+ box 1169,293 2x2 #77ff77
+ box 1172,293 2x2 #77ff77
+ box 1166,296 2x2 #77ff77
+ box 1169,296 2x2 #77ff77
+ box 1172,296 2x2 #77ff77
+ text 1180,299 start "i" Inter 400 12 #aaaaaa
+ box 1164,309 14x10 #77ff77
+ text 1180,319 start "i" Inter 400 12 #aaaaaa
+ path 1166,328.5 12x12 1/7 ~3004.4 #77ff77
+ text 1180,339 start "i" Inter 400 12 #aaaaaa
+node-30
+ box 1,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 0,410 66.7x30 r8 #353535
+ box 1,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 0,410 66.7x30 r8 #333333
+ circle 15,425 r5 #666666
+ text 30,430 start "a" Inter 400 14 #999999
+ circle 66.7,425 r4 #668866
+node-40
+ box 111,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 110,410 67.3x30 r8 #353535
+ box 111,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 110,410 67.3x30 r8 #333333
+ circle 125,425 r5 #666666
+ text 140,430 start "b" Inter 400 14 #999999
+ circle 110,425 r4 #668866
+node-31
+ box 221,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 220,410 66.7x30 r8 #353535
+ box 221,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 220,410 66.7x30 r8 #333333
+ circle 235,425 r5 #666666
+ text 250,430 start "a" Inter 400 14 #999999
+ circle 286.7,425 r4 #668866
+node-41
+ box 331,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 330,410 67.3x30 r8 #353535
+ box 331,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 330,410 67.3x30 r8 #333333
+ circle 345,425 r5 #666666
+ text 360,430 start "b" Inter 400 14 #999999
+ circle 330,425 r4 #668866
+node-32
+ box 441,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 440,410 66.7x30 r8 #353535
+ box 441,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 440,410 66.7x30 r8 #333333
+ circle 455,425 r5 #666666
+ text 470,430 start "a" Inter 400 14 #999999
+ circle 506.7,425 r4 #668866
+node-42
+ box 551,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 550,410 67.3x30 r8 #353535
+ box 551,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 550,410 67.3x30 r8 #333333
+ circle 565,425 r5 #666666
+ text 580,430 start "b" Inter 400 14 #999999
+ circle 550,425 r4 #668866
+node-33
+ box 661,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 660,410 66.7x30 r8 #353535
+ box 661,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 660,410 66.7x30 r8 #333333
+ circle 675,425 r5 #666666
+ text 690,430 start "a" Inter 400 14 #999999
+ circle 726.7,425 r4 #668866
+node-43
+ box 771,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 770,410 67.3x30 r8 #353535
+ box 771,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 770,410 67.3x30 r8 #333333
+ circle 785,425 r5 #666666
+ text 800,430 start "b" Inter 400 14 #999999
+ circle 770,425 r4 #668866
+node-34
+ box 881,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 880,410 66.7x30 r8 #353535
+ box 881,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 880,410 66.7x30 r8 #333333
+ circle 895,425 r5 #666666
+ text 910,430 start "a" Inter 400 14 #999999
+ box 940.2,421 14x8 #668866
+node-44
+ box 991,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 990,410 67.3x30 r8 #353535
+ box 991,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 990,410 67.3x30 r8 #333333
+ circle 1005,425 r5 #666666
+ text 1020,430 start "b" Inter 400 14 #999999
+ box 983.5,421 14x8 #668866
+node-35
+ box 1101,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 1100,410 66.7x30 r8 #353535
+ box 1101,411 66.7x30 r8 rgba(0,0,0,0.5) shadow
+ box 1100,410 66.7x30 r8 #333333
+ circle 1115,425 r5 #666666
+ text 1130,430 start "a" Inter 400 14 #999999
+ path 1160.7,421 12x8 1/7 ~3175.9 #668866
+node-45
+ box 1211,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 1210,410 67.3x30 r8 #353535
+ box 1211,411 67.3x30 r8 rgba(0,0,0,0.5) shadow
+ box 1210,410 67.3x30 r8 #333333
+ circle 1225,425 r5 #666666
+ text 1240,430 start "b" Inter 400 14 #999999
+ path 1206,421 12x8 1/7 ~3266.4 #668866

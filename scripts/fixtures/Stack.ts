@@ -46,6 +46,10 @@ export interface Options {
   readonly ssh: Option.Option<string>
   /** The local ports the tunnel forwards; without one, the ports compose binds. */
   readonly ports: { readonly comfyui: number; readonly devtools: number }
+  /** Whether the stack includes Chrome DevTools (default `true`). */
+  readonly chrome?: boolean
+  /** Whether to build the ComfyUI image before starting (default `true`). */
+  readonly build?: boolean
 }
 
 /** The ports `compose.yaml` binds on the Docker host's loopback. */
@@ -109,7 +113,7 @@ const localUrl = (port: number) => new URL(`http://127.0.0.1:${port}/`)
 const forward = (local: number, remote: number) => ["-L", `${local}:127.0.0.1:${remote}`]
 
 // Forwards `ports` to the ports compose binds on `host`, until the scope closes.
-const tunnel = Effect.fnUntraced(function* (host: string, ports: Options["ports"]) {
+const tunnel = Effect.fnUntraced(function* (host: string, ports: Options["ports"], chrome: boolean) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   yield* Effect.mapError(
     spawner.spawn(
@@ -122,7 +126,7 @@ const tunnel = Effect.fnUntraced(function* (host: string, ports: Options["ports"
           "-o",
           "ServerAliveInterval=10",
           ...forward(ports.comfyui, composePorts.comfyui),
-          ...forward(ports.devtools, composePorts.devtools),
+          ...(chrome ? forward(ports.devtools, composePorts.devtools) : []),
           host
         ],
         { stdout: "inherit", stderr: "inherit", forceKillAfter: "5 seconds" }
@@ -135,7 +139,7 @@ const tunnel = Effect.fnUntraced(function* (host: string, ports: Options["ports"
 })
 
 /**
- * Starts the stack and the tunnel, and waits until both servers answer.
+ * Starts the stack and the tunnel, and waits until the servers answer.
  */
 export const layer = (
   options: Options
@@ -143,15 +147,21 @@ export const layer = (
   Layer.effect(
     Stack,
     Effect.gen(function* () {
+      const chrome = options.chrome ?? true
+      const build = options.build ?? true
       const down = run("docker compose down", compose(options.compose, ["down", "--volumes"])).pipe(
         Effect.catch((error) => Effect.logWarning("Could not stop the fixture stack", error))
       )
       yield* Effect.acquireRelease(
         Effect.andThen(
-          Effect.logInfo("Starting the fixture stack (a clean ComfyUI and Chrome)"),
+          Effect.logInfo(
+            chrome
+              ? "Starting the fixture stack (a clean ComfyUI and Chrome)"
+              : "Starting the fixture stack (a clean ComfyUI with assets enabled)"
+          ),
           run(
             "docker compose up",
-            compose(options.compose, ["up", "--build", "--detach", "--wait", "--force-recreate"])
+            compose(options.compose, ["up", build ? "--build" : "--no-build", "--detach", "--wait", "--force-recreate"])
           )
         ).pipe(
           // A stack that failed to start can still leave containers behind,
@@ -163,14 +173,16 @@ export const layer = (
 
       const ports = yield* Option.match(options.ssh, {
         onNone: () => Effect.succeed(composePorts),
-        onSome: (host) => tunnel(host, options.ports)
+        onSome: (host) => tunnel(host, options.ports, chrome)
       })
 
       const comfyui = localUrl(ports.comfyui)
       const devtools = localUrl(ports.devtools)
-      yield* Effect.all([answers(new URL("system_stats", comfyui)), answers(new URL("json/version", devtools))], {
-        concurrency: 2
-      })
+      yield* chrome
+        ? Effect.all([answers(new URL("system_stats", comfyui)), answers(new URL("json/version", devtools))], {
+            concurrency: 2
+          })
+        : answers(new URL("system_stats", comfyui))
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
       return Stack.of({
         comfyui,

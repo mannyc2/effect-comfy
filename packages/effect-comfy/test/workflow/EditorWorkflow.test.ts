@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Record, Schema } from "effect"
+import { Array, Effect, Option, Record, Schema, String } from "effect"
 import { ApiWorkflow, EditorWorkflow, NodeSpec, Template } from "../../src/workflow/index.ts"
 import {
   nestedApi,
@@ -51,6 +51,20 @@ const convert = Effect.fnUntraced(function* (workflow: unknown) {
   const editor = yield* EditorWorkflow.decode(workflow)
   return yield* EditorWorkflow.toApi(editor, yield* specs)
 })
+
+// What a node of this class sends when a link feeds a widget called "frames",
+// which none of the samples' classes has.
+const linkedInto = (type: string) =>
+  Effect.map(
+    convert({
+      nodes: [
+        { id: 1, type: "LoadImage", widgets_values: ["cat.png", "image"] },
+        { id: 2, type, inputs: [{ name: "frames", type: "INT", widget: { name: "frames" }, link: 1 }] }
+      ],
+      links: [[1, 1, 0, 2, 0, "INT"]]
+    }),
+    (api) => api["2"]?.inputs
+  )
 
 const problemsOf = (workflow: unknown) => Effect.map(Effect.flip(convert(workflow)), (error) => error.problems)
 
@@ -1277,6 +1291,14 @@ describe("EditorWorkflow.toApi", () => {
     })
   )
 
+  it.effect("sends no link into a widget that one of ComfyUI's classes does not have, as the editor takes it off", () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* linkedInto("EmptyLatentImage"), { width: 512, height: 512, batch_size: 1 })
+      // A custom node's script can make widgets that its class does not tell of.
+      assert.deepStrictEqual(yield* linkedInto("ExampleDynamic"), { frames: ["1", 0] })
+    })
+  )
+
   it.effect("sends linked inputs a dynamic input expanded into", () =>
     Effect.gen(function* () {
       const api = yield* convert({
@@ -1544,6 +1566,342 @@ describe("EditorWorkflow.toApi", () => {
         Reroute: NodeSpec.fromDefinition("Reroute", definition)
       })
       assert.deepStrictEqual(api, { "1": loaded, "9": saved(["1", 0]) })
+    })
+  )
+})
+
+// What a node shows, as [name, value, what is done to the value after a run].
+const shownOn = (
+  found: Readonly<Record<string, ReadonlyArray<EditorWorkflow.NodeWidget>>>,
+  node: string
+): ReadonlyArray<readonly [name: string, value: unknown, control: string | null]> =>
+  Array.map(
+    Option.getOrElse(Record.get(found, node), () => []),
+    ({ control, name, value }) => [name, Option.getOrNull(value), Option.getOrNull(control)]
+  )
+
+describe("EditorWorkflow.widgets", () => {
+  it.effect("lists each node's widgets in the editor's order, those the editor adds among them", () =>
+    Effect.gen(function* () {
+      const found = yield* EditorWorkflow.widgets(yield* EditorWorkflow.decode(txt2imgEditor), yield* specs)
+      assert.deepStrictEqual(shownOn(found, "3"), [
+        ["seed", 156680208700286, "randomize"],
+        ["control_after_generate", "randomize", null],
+        ["steps", 20, null],
+        ["cfg", 8, null],
+        ["sampler_name", "euler", null],
+        ["scheduler", "normal", null],
+        ["denoise", 1, null]
+      ])
+      const photo = yield* EditorWorkflow.widgets(yield* EditorWorkflow.decode(subgraphEditor), yield* specs)
+      assert.deepStrictEqual(shownOn(photo, "1"), [
+        ["image", "cat.png", null],
+        ["upload", "image", null]
+      ])
+    })
+  )
+
+  it.effect("starts a widget the save has no value for at its default", () =>
+    Effect.gen(function* () {
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [{ id: 1, type: "EmptyLatentImage", widgets_values: [640] }]
+      })
+      const { EmptyLatentImage: spec } = yield* specs
+      assert.isDefined(spec)
+      const found = yield* EditorWorkflow.widgets(editor, { EmptyLatentImage: spec })
+      assert.deepStrictEqual(shownOn(found, "1"), [
+        ["width", 640, null],
+        ["height", 512, null],
+        ["batch_size", 1, null]
+      ])
+    })
+  )
+
+  it.effect("starts a number without a default at zero, whatever its range is, and sends that", () =>
+    Effect.gen(function* () {
+      const Amounts = yield* classOf("Amounts", {
+        required: { whole: ["INT", { min: -9, max: 9 }], part: ["FLOAT", { min: 0.5, max: 2 }] }
+      })
+      const editor = yield* EditorWorkflow.decode({ nodes: [{ id: 1, type: "Amounts" }] })
+      assert.deepStrictEqual(shownOn(yield* EditorWorkflow.widgets(editor, { Amounts }), "1"), [
+        ["whole", 0, null],
+        ["part", 0, null]
+      ])
+      const api = yield* EditorWorkflow.toApi(editor, { Amounts })
+      assert.deepStrictEqual(api["1"]?.inputs, { whole: 0, part: 0 })
+    })
+  )
+
+  it.effect("gives the choice of a CustomCombo the options that its node has", () =>
+    Effect.gen(function* () {
+      const CustomCombo = yield* classOf("CustomCombo", { required: { choice: ["COMBO", { options: [] }] } })
+      const inner = { id: 5, type: "CustomCombo", widgets_values: ["warm", 1, "cold", "warm", ""] }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [inner, { id: 1, type: "tones", widgets_values: ["cold"] }],
+        definitions: {
+          subgraphs: [
+            {
+              id: "tones",
+              name: "Tones",
+              inputs: [{ name: "tone", type: "COMBO" }],
+              nodes: [{ ...inner, inputs: [{ name: "choice", type: "COMBO", widget: { name: "choice" }, link: 1 }] }],
+              links: [{ id: 1, origin_id: -10, origin_slot: 0, target_id: 5, target_slot: 0, type: "COMBO" }]
+            }
+          ]
+        }
+      })
+      const found = yield* EditorWorkflow.widgets(editor, { CustomCombo })
+      const choices = Record.map(found, (widgets) =>
+        Array.flatMap(widgets, ({ input, name }) =>
+          Option.match(input, {
+            onNone: () => [],
+            onSome: ({ spec }) => (NodeSpec.InputSpec.guards.Combo(spec) ? [[name, spec.options]] : [])
+          })
+        )
+      )
+      assert.deepStrictEqual(choices, { "5": [["choice", ["cold", "warm"]]], "1": [["tone", ["cold", "warm"]]] })
+    })
+  )
+
+  it.effect("shows on a subgraph instance the inner widgets its inputs feed, under the inputs' names", () =>
+    Effect.gen(function* () {
+      const found = yield* EditorWorkflow.widgets(yield* EditorWorkflow.decode(subgraphEditor), yield* specs)
+      // The value saved on the instance, not the inner node's 2.
+      assert.deepStrictEqual(shownOn(found, "2"), [["scale", 3, null]])
+      const [scale] = Option.getOrElse(Record.get(found, "2"), () => [])
+      assert.strictEqual(
+        Option.getOrUndefined(Option.map(scale?.input ?? Option.none(), ({ name }) => name)),
+        "scale_by"
+      )
+    })
+  )
+
+  // The editor gives each an input of its own as it opens the file.
+  it.effect("shows the inner widgets that an older editor listed on the instance", () =>
+    Effect.gen(function* () {
+      const sampler = {
+        id: "0ddba11a-0000-4000-8000-000000000001",
+        name: "Sampler",
+        inputs: [{ name: "seed", type: "INT" }],
+        nodes: [
+          {
+            id: 7,
+            type: "KSampler",
+            inputs: [{ name: "seed", type: "INT", widget: { name: "seed" }, link: 1 }],
+            widgets_values: [5, "increment", 20, 8, "euler", "normal", 1]
+          }
+        ],
+        links: [{ id: 1, origin_id: -10, origin_slot: 0, target_id: 7, target_slot: 0, type: "INT" }]
+      }
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          {
+            id: 1,
+            type: sampler.id,
+            inputs: [{ name: "seed", type: "INT", widget: { name: "seed" }, link: null }],
+            properties: {
+              proxyWidgets: [
+                ["7", "seed"],
+                ["7", "steps"],
+                ["99", "steps"]
+              ]
+            },
+            widgets_values: [9]
+          }
+        ],
+        definitions: { subgraphs: [sampler] }
+      })
+      const found = yield* EditorWorkflow.widgets(editor, yield* specs)
+      // The seed is fed by the subgraph's input, so it is there once.
+      assert.deepStrictEqual(shownOn(found, "1"), [
+        ["seed", 9, "increment"],
+        ["steps", 20, null]
+      ])
+    })
+  )
+
+  // Kling 4.0 has its seed in the option of a DynamicCombo. The editor
+  // (ComfyUI_frontend 1.61.13) builds such a node with the option's control, and
+  // makes another as it opens it, before the next input. It saves them under
+  // these two names.
+  it.effect("shows both controls of a seed that a DynamicCombo's option adds, each with its own value", () =>
+    Effect.gen(function* () {
+      const Video = yield* classOf("Video", {
+        required: {
+          model: [
+            "COMFY_DYNAMICCOMBO_V3",
+            {
+              options: [
+                {
+                  key: "v4",
+                  inputs: { required: { seed: ["INT", { default: 0, control_after_generate: true }] } }
+                }
+              ]
+            }
+          ],
+          watermark: ["BOOLEAN", { default: false }]
+        }
+      })
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          {
+            id: 1,
+            type: "Video",
+            widgets_values: ["v4", 42, "increment", "fixed", true],
+            widgets_values_named: {
+              model: "v4",
+              "model.seed": 42,
+              "control_after_generate#1": "increment",
+              control_after_generate: "fixed",
+              watermark: true
+            }
+          },
+          { id: 2, type: "Video", widgets_values: ["v4", 42, "increment", "fixed", true] }
+        ]
+      })
+      const found = yield* EditorWorkflow.widgets(editor, { Video })
+      for (const node of ["1", "2"]) {
+        assert.deepStrictEqual(shownOn(found, node), [
+          ["model", "v4", null],
+          ["model.seed", 42, "increment"],
+          ["control_after_generate", "increment", null],
+          ["control_after_generate", "fixed", null],
+          ["watermark", true, null]
+        ])
+      }
+    })
+  )
+
+  // What the editor (ComfyUI_frontend 1.61.13) saved for a node of each of these
+  // classes that it had opened, in the order of the widgets.
+  it.effect("tells the controls of one node apart by the numbers that the editor gives them", () =>
+    Effect.gen(function* () {
+      const seed = ["INT", { default: 0, min: 0, max: 1000, control_after_generate: true }]
+      const style = [["x", "y"], { control_after_generate: true }]
+      const steps = ["INT", { default: 3, min: 0, max: 1000 }]
+      const box = { x: 0, y: 0, width: 512, height: 512 }
+      const rows = ["COMFY_DYNAMICGROUP_V3", { template: { required: { seed, steps } }, min: 1, max: 3 }]
+      const cases: ReadonlyArray<
+        readonly [required: Readonly<Record<string, unknown>>, values: Readonly<Record<string, unknown>>]
+      > = [
+        [
+          { one: seed, two: seed },
+          { one: 10, control_after_generate: "fixed", two: 20, "control_after_generate#1": "increment" }
+        ],
+        [
+          { model: choice({ a: { seed } }), last: seed },
+          {
+            model: "a",
+            "model.seed": 10,
+            "control_after_generate#2": "fixed",
+            control_after_generate: "increment",
+            last: 20,
+            "control_after_generate#1": "decrement"
+          }
+        ],
+        [
+          { one: choice({ a: { seed } }), two: choice({ a: { seed } }), steps },
+          {
+            one: "a",
+            "one.seed": 10,
+            "control_after_generate#2": "fixed",
+            control_after_generate: "increment",
+            two: "a",
+            "two.seed": 20,
+            "control_after_generate#3": "decrement",
+            "control_after_generate#1": "increment-wrap",
+            steps: 31
+          }
+        ],
+        [
+          { model: choice({ a: { box: ["BOUNDING_BOX", { default: box }] } }), steps },
+          {
+            model: "a",
+            "model.box": { ...box, width: 256 },
+            "x#1": 0,
+            "y#1": 0,
+            "width#1": 256,
+            "height#1": 512,
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+            steps: 11
+          }
+        ],
+        [
+          { model: choice({ a: { style } }), steps },
+          {
+            model: "a",
+            "model.style": "x",
+            "control_after_generate#1": "fixed",
+            "control_filter_list#1": "",
+            control_after_generate: "increment",
+            control_filter_list: "x",
+            steps: 21
+          }
+        ],
+        [
+          { rows, steps },
+          { rows: 1, "rows.0.seed": 10, "rows.0.seed.0": "fixed", "rows.0.steps": 11, steps: 12 }
+        ]
+      ]
+      for (const [required, values] of cases) {
+        const Custom = yield* classOf("Custom", { required })
+        const node = { type: "Custom", widgets_values: Record.values(values) }
+        const editor = yield* EditorWorkflow.decode({
+          nodes: [
+            { ...node, id: 1, widgets_values_named: values },
+            { ...node, id: 2 }
+          ]
+        })
+        const found = yield* EditorWorkflow.widgets(editor, { Custom })
+        const byName = Array.map(Record.toEntries(values), ([name, value]) => [
+          name === "rows.0.seed.0" ? "control_after_generate" : String.replace(name, /#[0-9]$/, ""),
+          value
+        ])
+        for (const id of ["1", "2"]) {
+          assert.deepStrictEqual(
+            Array.map(shownOn(found, id), ([name, value]) => [name, value]),
+            byName
+          )
+        }
+      }
+    })
+  )
+
+  it.effect("takes the label someone gave a widget from the input beside it", () =>
+    Effect.gen(function* () {
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          {
+            id: 1,
+            type: "EmptyLatentImage",
+            inputs: [{ name: "width", type: "INT", label: "How wide", widget: { name: "width" }, link: null }],
+            widgets_values: [640, 480, 1]
+          }
+        ]
+      })
+      const found = yield* EditorWorkflow.widgets(editor, yield* specs)
+      const labels = Array.map(
+        Option.getOrElse(Record.get(found, "1"), () => []),
+        ({ label }) => Option.getOrNull(label)
+      )
+      assert.deepStrictEqual(labels, ["How wide", null, null])
+    })
+  )
+
+  it.effect("leaves out a node whose widgets are not known, and the editor's own nodes", () =>
+    Effect.gen(function* () {
+      const editor = yield* EditorWorkflow.decode({
+        nodes: [
+          { id: 1, type: "NotInstalled", widgets_values: [1, 2] },
+          { id: 2, type: "Note", widgets_values: ["a note"] },
+          { id: 3, type: "PrimitiveNode", widgets_values: [1, "fixed"] },
+          { id: 4, type: "EmptyLatentImage", widgets_values: [640, 480, 1] }
+        ]
+      })
+      assert.deepStrictEqual(Record.keys(yield* EditorWorkflow.widgets(editor, yield* specs)), ["4"])
     })
   )
 })

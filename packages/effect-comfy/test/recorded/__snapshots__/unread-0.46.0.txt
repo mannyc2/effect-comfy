@@ -1,8 +1,7 @@
-ComfyUI 0.46.0: 47 keys the client does not read
+ComfyUI 0.46.0: 46 keys the client does not read
 
 GET /history: {key}.meta
 GET /history: {key}.status.completed
-GET /object_info: {key}.api_node
 GET /object_info: {key}.deprecated
 GET /object_info: {key}.dev_only
 GET /object_info: {key}.essentials_category

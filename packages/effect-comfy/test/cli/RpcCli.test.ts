@@ -1,8 +1,9 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Cause, DateTime, Effect, Exit, Layer, Predicate, Ref, Runtime, Schema, String } from "effect"
+import { Array, Cause, DateTime, Effect, Exit, Layer, Option, Predicate, Ref, Runtime, Schema, String } from "effect"
 import { Tool } from "effect/ai"
 import { CliError, Command } from "effect/cli"
+import { Base64 } from "effect/encoding"
 import { FetchHttpClient, HttpClientError } from "effect/http"
 import { Rpc, RpcClient, RpcClientError, RpcGroup, RpcSerialization, RpcTest } from "effect/rpc"
 import { TestConsole } from "effect/testing"
@@ -10,6 +11,7 @@ import { ComfyRpcs } from "../../src/index.ts"
 import { RpcCli } from "../../src/cli/index.ts"
 import { FakeComfy } from "../../src/testing/index.ts"
 import {
+  AssetsEnv,
   authorization,
   client,
   CountHandlers,
@@ -33,6 +35,15 @@ const runCli = (args: ReadonlyArray<string>, expose: ReadonlyArray<"GetSystemSta
   }).pipe(Effect.scoped)
 
 const both = ["GetSystemStats", "QueuePrompt"] as const
+
+// The body of each request to interrupt that ComfyUI got.
+const interrupts = Effect.gen(function* () {
+  const { posts } = yield* FakeComfy.Fake
+  return Array.map(
+    Array.filter(yield* Ref.get(posts), (post) => post.path === "/interrupt"),
+    (post) => post.body
+  )
+})
 
 const stderr = Effect.map(TestConsole.errorLines, (lines) =>
   Array.join(
@@ -77,20 +88,40 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 
   it.effect("runs a procedure that can change data only with --yes", () =>
     Effect.gen(function* () {
-      const { posts } = yield* FakeComfy.Fake
-      const interrupts = Effect.map(Ref.get(posts), (all) => Array.filter(all, (post) => post.path === "/interrupt"))
-      const error = yield* runCli(["interrupt"], ["Interrupt"]).pipe(Effect.flip)
+      const error = yield* runCli(["interrupt", "--any"], ["Interrupt"]).pipe(Effect.flip)
       assert.instanceOf(error, RpcCli.ConfirmationRequired)
       assert.strictEqual(
         error.message,
         "interrupt can change or delete data on the server. Run it again with --yes to go ahead."
       )
       assert.deepStrictEqual(yield* interrupts, [])
-      yield* runCli(["interrupt", "--yes"], ["Interrupt"])
-      assert.strictEqual((yield* interrupts).length, 1)
+      yield* runCli(["interrupt", "--any", "--yes"], ["Interrupt"])
+      assert.deepStrictEqual(yield* interrupts, [{}])
       // A read-only procedure has no --yes to give.
       yield* runCli(["get-system-stats"], ["GetSystemStats"])
       assert.isTrue(Exit.isFailure(yield* Effect.exit(runCli(["get-system-stats", "--yes"], ["GetSystemStats"]))))
+    })
+  )
+
+  it.effect("interrupts the prompt named, or any with --any, and nothing when given neither or both", () =>
+    Effect.gen(function* () {
+      yield* runCli(["interrupt", "--prompt-id", promptId, "--yes"], ["Interrupt"])
+      yield* runCli(["interrupt", "--json", `{"promptId":"${promptId}"}`, "--yes"], ["Interrupt"])
+      yield* runCli(["interrupt", "--any", "--yes"], ["Interrupt"])
+      const sent = [{ prompt_id: promptId }, { prompt_id: promptId }, {}]
+      assert.deepStrictEqual(yield* interrupts, sent)
+
+      const refusals = [
+        { args: [], shown: "Give promptId, or any to interrupt whatever runs" },
+        { args: ["--no-any"], shown: "Give promptId, or any to interrupt whatever runs" },
+        { args: ["--prompt-id", promptId, "--any"], shown: "Give either promptId or any, not both" }
+      ]
+      for (const { args, shown } of refusals) {
+        const error = yield* Effect.flip(runCli(["interrupt", ...args, "--yes"], ["Interrupt"]))
+        assert.instanceOf(error, RpcCli.InvalidInput)
+        assert.include(error.message, shown)
+      }
+      assert.deepStrictEqual(yield* interrupts, sent)
     })
   )
 
@@ -117,7 +148,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
 
       const refusals = [
         { args: ["queue-prompt"], expose: both, shown: "queue-prompt: " },
-        { args: ["interrupt"], expose: ["Interrupt"] as const, shown: "interrupt can change or delete data" }
+        { args: ["interrupt", "--any"], expose: ["Interrupt"] as const, shown: "interrupt can change or delete data" }
       ]
       for (const { args, expose, shown } of refusals) {
         const error = yield* runCli(args, expose).pipe(Effect.flip)
@@ -140,7 +171,7 @@ layer(Env, { buildPerTest: true })("RpcCli", (it) => {
       })
       const run = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args)
       yield* run(["--help"])
-      yield* run(["interrupt"]).pipe(Effect.exit)
+      yield* run(["interrupt", "--any"]).pipe(Effect.exit)
       assert.strictEqual(yield* Ref.get(built), 0)
       yield* run(["get-system-stats"])
       assert.strictEqual(yield* Ref.get(built), 1)
@@ -298,7 +329,8 @@ layer(
   )
 })
 
-// Payloads of other shapes than a struct: a class and a value that is not an object.
+// Payloads of other shapes than a struct: a class, a union of objects and a
+// value that is not an object.
 class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Point")({
   x: Schema.Finite,
   y: Schema.Finite
@@ -307,6 +339,13 @@ class Point extends Schema.Class<Point, { readonly brand: unique symbol }>("Poin
 class ShapeRpcs extends RpcGroup.make(
   Rpc.make("Plot", { payload: Point, success: Schema.String }).annotate(Tool.Readonly, true),
   Rpc.make("Shout", { payload: Schema.String, success: Schema.String }).annotate(Tool.Readonly, true),
+  Rpc.make("Find", {
+    payload: Schema.Union([
+      Schema.Struct({ by: Schema.Literal("id"), value: Schema.Int }),
+      Schema.Struct({ by: Schema.Literal("name"), value: Schema.String, exact: Schema.optional(Schema.Boolean) })
+    ]),
+    success: Schema.Unknown
+  }).annotate(Tool.Readonly, true),
   // Fields JSON writes as strings, and one that may be null.
   Rpc.make("Stamp", {
     payload: { at: Schema.DateTimeUtc, link: Schema.URL, count: Schema.BigInt, note: Schema.NullOr(Schema.String) },
@@ -321,6 +360,7 @@ class ShapeRpcs extends RpcGroup.make(
 const ShapeHandlers = ShapeRpcs.toLayer({
   Plot: (point) => Effect.succeed(`${point.x},${point.y}`),
   Shout: (word) => Effect.succeed(String.toUpperCase(word)),
+  Find: (query) => Effect.succeed(query),
   Stamp: ({ at, link, count, note }) =>
     Effect.succeed(`${DateTime.formatIso(at)} ${link.href} ${count} ${note === null ? "<null>" : `[${note}]`}`),
   Fetch: ({ noCache }) => Effect.succeed(noCache)
@@ -331,7 +371,7 @@ const shapes = (args: ReadonlyArray<string>) =>
     const cli = RpcCli.make(ShapeRpcs, {
       name: "shapes",
       client: RpcTest.makeClient(ShapeRpcs, { flatten: true }),
-      expose: ["Plot", "Shout", "Stamp", "Fetch"]
+      expose: ["Plot", "Shout", "Find", "Stamp", "Fetch"]
     })
     yield* Command.runWith(cli, { version: "0.0.0" })(args)
   }).pipe(Effect.scoped)
@@ -344,6 +384,19 @@ layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { bu
         yield* shapes(["plot", "--x", "1", "--y", "2"])
         yield* shapes(["plot", "--x", "-5", "--y", "-2.5"])
         assert.deepStrictEqual(yield* TestConsole.logLines, ['"1,2"', '"-5,-2.5"'])
+      })
+    )
+
+    it.effect("takes the fields of every object of a union as flags", () =>
+      Effect.gen(function* () {
+        yield* shapes(["find", "--by", "id", "--value", "7"])
+        yield* shapes(["find", "--by", "name", "--value", "fox", "--exact"])
+        const found = yield* Effect.forEach(yield* TestConsole.logLines, (line) => parseJson(line))
+        assert.deepStrictEqual(found, [
+          { by: "id", value: 7 },
+          { by: "name", value: "fox", exact: true }
+        ])
+        assert.instanceOf(yield* Effect.flip(shapes(["find", "--by", "id", "--value", "fox"])), RpcCli.InvalidInput)
       })
     )
 
@@ -386,6 +439,63 @@ layer(Layer.mergeAll(ShapeHandlers, NodeServices.layer, TestConsole.layer), { bu
   }
 )
 
+// A field's description in each place it can be, and fields without one.
+class SearchRpcs extends RpcGroup.make(
+  Rpc.make("Search", {
+    payload: {
+      query: Schema.String.annotate({ description: "Words to look for" }),
+      folder: Schema.String.pipe(Schema.annotateKey({ description: "Where to look" })),
+      limit: Schema.optional(Schema.Int).annotate({ description: "How many to return" }),
+      since: Schema.optional(Schema.DateTimeUtc.annotate({ description: "Nothing older than this" })),
+      exact: Schema.optional(Schema.Boolean).annotate({ description: "Match whole words" }),
+      tags: Schema.Array(Schema.String).annotate({ description: "Tags it must have" }),
+      sortBy: Schema.optional(Schema.String),
+      reverse: Schema.Boolean,
+      skipIds: Schema.Array(Schema.Int)
+    }
+  }).annotate(Tool.Readonly, true)
+) {}
+
+layer(Layer.mergeAll(SearchRpcs.toLayer({ Search: () => Effect.void }), NodeServices.layer, TestConsole.layer))(
+  "RpcCli help",
+  (it) => {
+    it.effect("describes each flag as its field is, or by the field's name", () =>
+      Effect.gen(function* () {
+        const cli = RpcCli.make(SearchRpcs, {
+          name: "search",
+          client: RpcTest.makeClient(SearchRpcs, { flatten: true }),
+          expose: ["Search"]
+        })
+        yield* Command.runWith(cli, { version: "0.0.0" })(["search", "--help"])
+        const help = Array.join(
+          Array.filter(yield* TestConsole.logLines, (line) => Predicate.isString(line)),
+          "\n"
+        )
+        const shown = Array.map(
+          ["query", "folder", "limit", "since", "exact", "tags", "sort-by", "reverse", "skip-ids"],
+          (flag) =>
+            Option.getOrUndefined(
+              Option.flatMap(String.match(help, new RegExp(`--${flag}(?: string)? {2,}(.*)`)), (found) =>
+                Array.get(found, 1)
+              )
+            )
+        )
+        assert.deepStrictEqual(shown, [
+          "Words to look for",
+          "Where to look",
+          "How many to return",
+          "Nothing older than this",
+          "Match whole words",
+          "Tags it must have (JSON)",
+          "sortBy",
+          "reverse",
+          "skipIds (JSON)"
+        ])
+      }).pipe(Effect.scoped)
+    )
+  }
+)
+
 layer(Layer.mergeAll(CountHandlers, NodeServices.layer, TestConsole.layer))("streaming procedures", (it) => {
   it.effect("print one line per element in the CLI", () =>
     Effect.gen(function* () {
@@ -417,6 +527,45 @@ layer(Layer.mergeAll(Unreachable, NodeServices.layer, TestConsole.layer))("RpcCl
       assert.instanceOf(error, RpcCli.ProcedureFailed)
       const printed = yield* parseClientError(yield* stderr)
       assert.instanceOf(printed.reason, HttpClientError.HttpClientErrorSchema)
+    })
+  )
+})
+
+const runAssets = (args: ReadonlyArray<string>) =>
+  Effect.scoped(
+    Command.runWith(
+      RpcCli.make(ComfyRpcs.ComfyRpcs, {
+        name: "comfy",
+        client,
+        expose: ["UploadAsset", "ListAssets", "HasAssetHash", "UpdateAsset", "DeleteAsset"]
+      }),
+      { version: "0.0.0" }
+    )(args)
+  )
+
+layer(AssetsEnv, { buildPerTest: true })("asset commands", (it) => {
+  const lastLine = Effect.flatMap(TestConsole.logLines, (lines) => parseJson(lines.at(-1)))
+
+  it.effect("take lists and metadata as JSON, print the asset, and delete only with --yes", () =>
+    Effect.gen(function* () {
+      const content = Base64.encode(FakeComfy.imageBytes)
+      yield* runAssets(["upload-asset", "--content", content, "--filename", "cat.png", "--tags", '["input"]'])
+      const { hash, id } = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String, hash: Schema.String }))(
+        yield* lastLine
+      )
+      yield* runAssets(["has-asset-hash", "--hash", hash])
+      assert.strictEqual(yield* lastLine, true)
+      yield* runAssets(["update-asset", "--id", id, "--user-metadata", '{"rating":5}', "--yes"])
+      yield* runAssets(["list-assets", "--tags-all", '["input"]', "--limit", "5"])
+      const listed = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ assets: Schema.Array(Schema.Struct({ id: Schema.String, userMetadata: Schema.Unknown })) })
+      )(yield* lastLine)
+      assert.deepStrictEqual(listed, { assets: [{ id, userMetadata: { rating: 5 } }] })
+
+      assert.instanceOf(yield* Effect.flip(runAssets(["delete-asset", "--id", id])), RpcCli.ConfirmationRequired)
+      yield* runAssets(["delete-asset", "--id", id, "--yes"])
+      assert.instanceOf(yield* Effect.flip(runAssets(["delete-asset", "--id", id, "--yes"])), RpcCli.ProcedureFailed)
+      assert.include(yield* stderr, "AssetNotFound")
     })
   )
 })

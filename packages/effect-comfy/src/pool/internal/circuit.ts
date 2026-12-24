@@ -11,11 +11,12 @@
  *   `RunInterrupted`, `PromptNotFound`, `InvalidAnswer`, non-transient 4xx)
  *   are `Ignored` so caller mistakes or malformed saved workflows never trip a
  *   healthy GPU's circuit.
- * - Guards streaming RPCs (`Run`, `RunTemplate`, `WatchPrompt`, `GetImageStream`) by pulling
- *   their initial handshake chunk inside `breaker.execute` on a forked child
- *   scope that closes immediately on error/empty or when the stream ends — so
- *   `CircuitOpen` fails fast before touching ComfyUI, `HalfOpen` probes close
- *   immediately on `Queued`, and `Prompts.CallerGone` is preserved.
+ * - Guards streaming RPCs (`Run`, `RunTemplate`, `WatchPrompt`, `GetImageStream`,
+ *   `GetAssetContentStream`) by pulling their initial handshake chunk inside
+ *   `breaker.execute` on a forked child scope that closes immediately on
+ *   error/empty or when the stream ends — so `CircuitOpen` fails fast before
+ *   touching ComfyUI, `HalfOpen` probes close immediately on `Queued`, and
+ *   `Prompts.CallerGone` is preserved.
  */
 import {
   Cause,

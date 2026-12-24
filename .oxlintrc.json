@@ -172,6 +172,10 @@
               {
                 "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "**/eval/**"],
                 "message": "The client does not depend on effect-comfy/graph, /pool, /host, /cli, /mcp or /eval."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }
@@ -220,6 +224,10 @@
                   "@effect/platform-*"
                 ],
                 "message": "effect-comfy/workflow and effect-comfy/graph are pure: no client, no network, no platform."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }
@@ -272,6 +280,59 @@
               {
                 "group": ["**/graph/**"],
                 "message": "effect-comfy/workflow does not depend on effect-comfy/graph; graph builds on workflow."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/effect-comfy/src/draw/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/apps/**"],
+                "message": "Packages are libraries; apps depend on packages, never the other way round."
+              },
+              {
+                "group": ["**/testing/**"],
+                "message": "effect-comfy/testing is for tests; the library does not depend on it."
+              },
+              {
+                "group": [
+                  "**/Comfy*.ts",
+                  "**/Rpc*.ts",
+                  "**/graph/**",
+                  "**/cli/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/mcp/**",
+                  "**/eval/**",
+                  "**/internal/erasedRpc.ts",
+                  "**/internal/files.ts",
+                  "**/internal/follow.ts",
+                  "**/internal/host.ts",
+                  "**/internal/http.ts",
+                  "**/internal/inProcess.ts",
+                  "**/internal/operations.ts",
+                  "**/internal/prompts.ts",
+                  "**/internal/random.ts",
+                  "**/internal/remoteClient.ts",
+                  "**/internal/templates.ts",
+                  "**/internal/wire.ts",
+                  "effect/http",
+                  "effect/rpc",
+                  "effect/socket",
+                  "@effect/platform-*"
+                ],
+                "message": "effect-comfy/draw draws a workflow it is given: it uses effect-comfy/workflow, no client, no network, no platform."
               }
             ]
           }
@@ -341,6 +402,10 @@
                   "effect/http/HttpStaticServer"
                 ],
                 "message": "effect-comfy/pool is in-process only: keep HTTP/WS serving in effect-comfy/host."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }
@@ -365,6 +430,10 @@
               {
                 "group": ["**/graph/**", "**/cli/**", "**/mcp/**", "**/eval/**", "@effect/platform-*"],
                 "message": "effect-comfy/host sits above the client, pool, and workflow, and stays platform-independent."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }
@@ -389,6 +458,10 @@
               {
                 "group": ["**/pool/**", "**/host/**", "**/eval/**"],
                 "message": "effect-comfy/cli and effect-comfy/mcp do not depend on effect-comfy/pool, /host or /eval."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }
@@ -411,7 +484,17 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "group": [
+                  "**/graph/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/draw/**",
+                  "@effect-diagram/*",
+                  "@resvg/*",
+                  "@effect/platform-*"
+                ],
                 "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
               },
               {
@@ -443,7 +526,17 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "group": [
+                  "**/graph/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/draw/**",
+                  "@effect-diagram/*",
+                  "@resvg/*",
+                  "@effect/platform-*"
+                ],
                 "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
               },
               {
@@ -475,7 +568,17 @@
                 "message": "effect-comfy/testing is for tests; the library does not depend on it."
               },
               {
-                "group": ["**/graph/**", "**/pool/**", "**/host/**", "**/cli/**", "**/mcp/**", "@effect/platform-*"],
+                "group": [
+                  "**/graph/**",
+                  "**/pool/**",
+                  "**/host/**",
+                  "**/cli/**",
+                  "**/mcp/**",
+                  "**/draw/**",
+                  "@effect-diagram/*",
+                  "@resvg/*",
+                  "@effect/platform-*"
+                ],
                 "message": "effect-comfy/eval sits above the client and workflow, and stays platform-independent."
               }
             ]
@@ -497,6 +600,10 @@
               {
                 "group": ["**/eval/**"],
                 "message": "effect-comfy/testing is published and effect-comfy/eval is not: nothing depends on it."
+              },
+              {
+                "group": ["**/draw/**", "@effect-diagram/*", "@resvg/*"],
+                "message": "Only effect-comfy/draw draws: what it draws with is an optional peer dependency, which nobody else must need."
               }
             ]
           }

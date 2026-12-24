@@ -188,7 +188,6 @@ const serveBackendImage = (
  * - `ComfyRouter` (defaults to `ComfyRouter.layerLeastLoaded()`)
  * - `RpcGuards.RateLimit` (opt-in RPC rate limiting via `RpcGuards.layerRateLimit`)
  * - `PoolHooks` (opt-in observability callbacks)
- * - `Reactivity` (opt-in cache invalidation)
  *
  * Without a `PromptDirectory`, it uses the one `ComfyBackends` holds, and it
  * queues a prompt id through the pool's own gate, so every client of one
@@ -220,9 +219,9 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
       const adminToken = cluster?.adminToken
       const setup = yield* HostCommon.prepareHostSetup(options, adminToken)
       const runtime = yield* resolvePoolRuntime(options)
-      const { backends, breaker, directory, hooks, reactivity, router, storage, userdataBackend } = runtime
+      const { backends, breaker, directory, hooks, router, storage, userdataBackend } = runtime
 
-      const handlers = makeHandlers(backends, directory, reactivity, {
+      const handlers = makeHandlers(backends, directory, {
         storage,
         userdataBackend,
         router,
@@ -249,7 +248,7 @@ export const layer = (options: Options): Layer.Layer<never, never, HttpRouter.Ht
               Layer.provide([
                 baseRpcLayers,
                 ClusterRpcs.HostAllClusterRpcs.toLayer(
-                  ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, reactivity, breaker))
+                  ClusterRpcs.HostAllClusterRpcs.of(makeClusterHandlers(backends, directory, breaker))
                 ).pipe(Layer.provide(setup.handlerSafety))
               ])
             )

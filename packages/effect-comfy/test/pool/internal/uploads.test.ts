@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Option, Record, String } from "effect"
-import type { ImageRef } from "../../../src/ComfySchema.ts"
+import { AssetId, type ImageRef } from "../../../src/ComfySchema.ts"
 import { canonicalRef, filesNamedBy, fileRefOf } from "../../../src/pool/internal/uploads.ts"
 
 describe("fileRefOf", () => {
@@ -42,11 +42,20 @@ const canonicalSubfolder = (subfolder: string) =>
   canonicalRef({ filename: "cat.png", subfolder, type: "input" }).subfolder
 
 describe("canonicalRef", () => {
-  it("writes a subfolder one way", () => {
+  it("writes a subfolder one way and strips any asset id", () => {
     assert.strictEqual(canonicalSubfolder("pets/"), "pets")
     assert.strictEqual(canonicalSubfolder("./pets//cats/"), "pets/cats")
     assert.strictEqual(canonicalSubfolder("pets\\cats"), "pets/cats")
     assert.strictEqual(canonicalSubfolder(""), "")
+    assert.deepStrictEqual(
+      canonicalRef({
+        filename: "cat.png",
+        subfolder: "pets/",
+        type: "output",
+        id: AssetId.make("00000000-0000-4000-8000-000000000000")
+      }),
+      { filename: "cat.png", subfolder: "pets", type: "output" }
+    )
   })
 })
 

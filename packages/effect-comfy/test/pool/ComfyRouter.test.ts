@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Array, Cause, Context, Effect, Exit, HashMap, HashSet, Layer, Option, Stream } from "effect"
+import { Reactivity } from "effect/reactivity"
 import { ComfyConnection } from "../../src/index.ts"
 import { ComfyBackends, ComfyRouter, PoolError, PoolSchema, PromptDirectory } from "../../src/pool/index.ts"
 
@@ -355,6 +356,7 @@ describe("ComfyRouter", () => {
           reportCapabilities: () => Effect.void,
           refreshCapabilities: () => Effect.succeed(HashSet.empty()),
           circuitBreaker: Effect.succeedNone,
+          reactivity: yield* Reactivity.make,
           circuitKeyFor: (id) => Effect.succeed(`comfy-backend:${id}`),
           resetCircuit: () => Effect.void,
           preview: () => Effect.succeedNone,

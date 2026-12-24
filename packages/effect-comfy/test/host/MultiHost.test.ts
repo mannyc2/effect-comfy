@@ -468,7 +468,7 @@ layer(PlatformLayer)("MultiHost Phase 1", (it) => {
           ["ClearQueue", cluster("ClearQueue", undefined)],
           ["ClearHistory", cluster("ClearHistory", undefined)],
           ["FreeMemory", cluster("FreeMemory", {})],
-          ["Interrupt", cluster("Interrupt", {})],
+          ["Interrupt", cluster("Interrupt", { any: true })],
           ["GetSystemStats", cluster("GetSystemStats", undefined)],
           ["ListWorkflows", cluster("ListWorkflows", undefined)]
         ] as const) {

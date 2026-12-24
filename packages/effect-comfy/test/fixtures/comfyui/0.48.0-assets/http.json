@@ -1,0 +1,2689 @@
+[
+  {
+    "name": "features",
+    "request": {
+      "method": "GET",
+      "url": "/features"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "show_signin_button": false,
+          "enable_telemetry": false,
+          "partner_run_gate_enabled": true,
+          "partner_node_token": true,
+          "local_web_sso": true,
+          "local_mcp_connect": false,
+          "supports_preview_metadata": true,
+          "supports_progress_text_metadata": true,
+          "supports_model_type_tags": true,
+          "max_upload_size": 104857600,
+          "extension": {
+            "manager": {
+              "supports_v4": true
+            }
+          },
+          "node_replacements": true,
+          "assets": true,
+          "server_boot_id": "00000000000000000000000000000000",
+          "deploy_to_cloud": false
+        }
+      }
+    }
+  },
+  {
+    "name": "assets at startup",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?sort=name&order=asc"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000001",
+              "name": "example.png",
+              "hash": "blake3:098c76b688046b11dd9ea1afe4f1f7e66f1e2f0ecc556974a15078736022d8bc",
+              "loader_path": "example.png",
+              "display_name": "example.png",
+              "is_immutable": false,
+              "size": 8589,
+              "mime_type": "image/png",
+              "tags": ["input"],
+              "preview_url": "/api/view?type=input&filename=example.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "example.png",
+                "content_length": 8589,
+                "format": "png",
+                "file_path": "/run/comfyui/input/example.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 768,
+                "height": 768
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 1,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "a saved image",
+    "request": {
+      "method": "GET",
+      "url": "/view?filename=fixture_00001_.png&type=output&subfolder="
+    },
+    "response": {
+      "status": 200,
+      "contentType": "image/png",
+      "body": {
+        "_tag": "Bytes",
+        "size": 690,
+        "file": "fixture_00001_.png"
+      }
+    }
+  },
+  {
+    "name": "history of the success prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000001": {
+            "prompt": [
+              0,
+              "00000000-0000-4000-8000-000000000001",
+              {
+                "1": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 64,
+                    "height": 64,
+                    "batch_size": 2,
+                    "color": 12599328
+                  }
+                },
+                "2": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 8,
+                    "height": 8,
+                    "batch_size": 1,
+                    "color": 2121920
+                  }
+                },
+                "3": {
+                  "class_type": "ColorTransfer",
+                  "inputs": {
+                    "image_target": ["1", 0],
+                    "image_ref": ["2", 0],
+                    "method": "histogram",
+                    "source_stats": "target_frame",
+                    "source_stats.target_index": 0,
+                    "strength": 0.5
+                  }
+                },
+                "4": {
+                  "class_type": "SaveImage",
+                  "inputs": {
+                    "images": ["3", 0],
+                    "filename_prefix": "fixture"
+                  }
+                }
+              },
+              {
+                "client_id": "fixtures-assets-success",
+                "create_time": 1764000000000
+              },
+              ["4"]
+            ],
+            "outputs": {
+              "4": {
+                "images": [
+                  {
+                    "filename": "fixture_00001_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    },
+                    "id": "00000000-0000-4000-a000-000000000002"
+                  },
+                  {
+                    "filename": "fixture_00002_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    },
+                    "id": "00000000-0000-4000-a000-000000000003"
+                  }
+                ]
+              }
+            },
+            "status": {
+              "status_str": "success",
+              "completed": true,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000001",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": [],
+                    "prompt_id": "00000000-0000-4000-8000-000000000001",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_success",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000001",
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {
+              "4": {
+                "node_id": "4",
+                "display_node": "4",
+                "parent_node": null,
+                "real_node_id": "4"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "history of the cached prompt",
+    "request": {
+      "method": "GET",
+      "url": "/history/00000000-0000-4000-8000-000000000002"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "00000000-0000-4000-8000-000000000002": {
+            "prompt": [
+              1,
+              "00000000-0000-4000-8000-000000000002",
+              {
+                "1": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 64,
+                    "height": 64,
+                    "batch_size": 2,
+                    "color": 12599328
+                  }
+                },
+                "2": {
+                  "class_type": "EmptyImage",
+                  "inputs": {
+                    "width": 8,
+                    "height": 8,
+                    "batch_size": 1,
+                    "color": 2121920
+                  }
+                },
+                "3": {
+                  "class_type": "ColorTransfer",
+                  "inputs": {
+                    "image_target": ["1", 0],
+                    "image_ref": ["2", 0],
+                    "method": "histogram",
+                    "source_stats": "target_frame",
+                    "source_stats.target_index": 0,
+                    "strength": 0.5
+                  }
+                },
+                "4": {
+                  "class_type": "SaveImage",
+                  "inputs": {
+                    "images": ["3", 0],
+                    "filename_prefix": "fixture"
+                  }
+                }
+              },
+              {
+                "client_id": "fixtures-assets-cached",
+                "create_time": 1764000000000
+              },
+              ["4"]
+            ],
+            "outputs": {
+              "4": {
+                "images": [
+                  {
+                    "filename": "fixture_00001_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    },
+                    "id": "00000000-0000-4000-a000-000000000004"
+                  },
+                  {
+                    "filename": "fixture_00002_.png",
+                    "subfolder": "",
+                    "type": "output",
+                    "metadata": {
+                      "kind": "image",
+                      "width": 64,
+                      "height": 64
+                    },
+                    "id": "00000000-0000-4000-a000-000000000005"
+                  }
+                ]
+              }
+            },
+            "status": {
+              "status_str": "success",
+              "completed": true,
+              "messages": [
+                [
+                  "execution_start",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000002",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_cached",
+                  {
+                    "nodes": ["1", "2", "3", "4"],
+                    "prompt_id": "00000000-0000-4000-8000-000000000002",
+                    "timestamp": 1764000000000
+                  }
+                ],
+                [
+                  "execution_success",
+                  {
+                    "prompt_id": "00000000-0000-4000-8000-000000000002",
+                    "timestamp": 1764000000000
+                  }
+                ]
+              ]
+            },
+            "meta": {
+              "4": {
+                "node_id": "4",
+                "display_node": "4",
+                "parent_node": null,
+                "real_node_id": "4"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "jobs",
+    "request": {
+      "method": "GET",
+      "url": "/api/jobs"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "jobs": [
+            {
+              "id": "00000000-0000-4000-8000-000000000002",
+              "status": "completed",
+              "priority": 1,
+              "create_time": 1764000000000,
+              "execution_start_time": 1764000000000,
+              "execution_end_time": 1764000000000,
+              "outputs_count": 2,
+              "previewable_outputs_count": 2,
+              "preview_output": {
+                "filename": "fixture_00001_.png",
+                "subfolder": "",
+                "type": "output",
+                "metadata": {
+                  "kind": "image",
+                  "width": 64,
+                  "height": 64
+                },
+                "id": "00000000-0000-4000-a000-000000000004",
+                "nodeId": "4",
+                "mediaType": "images"
+              }
+            },
+            {
+              "id": "00000000-0000-4000-8000-000000000001",
+              "status": "completed",
+              "priority": 0,
+              "create_time": 1764000000000,
+              "execution_start_time": 1764000000000,
+              "execution_end_time": 1764000000000,
+              "outputs_count": 2,
+              "previewable_outputs_count": 2,
+              "preview_output": {
+                "filename": "fixture_00001_.png",
+                "subfolder": "",
+                "type": "output",
+                "metadata": {
+                  "kind": "image",
+                  "width": 64,
+                  "height": 64
+                },
+                "id": "00000000-0000-4000-a000-000000000002",
+                "nodeId": "4",
+                "mediaType": "images"
+              }
+            }
+          ],
+          "pagination": {
+            "offset": 0,
+            "limit": null,
+            "total": 2,
+            "has_more": false
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "the success job",
+    "request": {
+      "method": "GET",
+      "url": "/api/jobs/00000000-0000-4000-8000-000000000001"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "status": "completed",
+          "priority": 0,
+          "create_time": 1764000000000,
+          "execution_start_time": 1764000000000,
+          "execution_end_time": 1764000000000,
+          "outputs_count": 2,
+          "previewable_outputs_count": 2,
+          "preview_output": {
+            "filename": "fixture_00001_.png",
+            "subfolder": "",
+            "type": "output",
+            "metadata": {
+              "kind": "image",
+              "width": 64,
+              "height": 64
+            },
+            "id": "00000000-0000-4000-a000-000000000002",
+            "nodeId": "4",
+            "mediaType": "images"
+          },
+          "outputs": {
+            "4": {
+              "images": [
+                {
+                  "filename": "fixture_00001_.png",
+                  "subfolder": "",
+                  "type": "output",
+                  "metadata": {
+                    "kind": "image",
+                    "width": 64,
+                    "height": 64
+                  },
+                  "id": "00000000-0000-4000-a000-000000000002"
+                },
+                {
+                  "filename": "fixture_00002_.png",
+                  "subfolder": "",
+                  "type": "output",
+                  "metadata": {
+                    "kind": "image",
+                    "width": 64,
+                    "height": 64
+                  },
+                  "id": "00000000-0000-4000-a000-000000000003"
+                }
+              ]
+            }
+          },
+          "execution_status": {
+            "status_str": "success",
+            "completed": true,
+            "messages": [
+              [
+                "execution_start",
+                {
+                  "prompt_id": "00000000-0000-4000-8000-000000000001",
+                  "timestamp": 1764000000000
+                }
+              ],
+              [
+                "execution_cached",
+                {
+                  "nodes": [],
+                  "prompt_id": "00000000-0000-4000-8000-000000000001",
+                  "timestamp": 1764000000000
+                }
+              ],
+              [
+                "execution_success",
+                {
+                  "prompt_id": "00000000-0000-4000-8000-000000000001",
+                  "timestamp": 1764000000000
+                }
+              ]
+            ]
+          },
+          "execution_meta": {
+            "4": {
+              "node_id": "4",
+              "display_node": "4",
+              "parent_node": null,
+              "real_node_id": "4"
+            }
+          },
+          "workflow": {
+            "prompt": {
+              "1": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 64,
+                  "height": 64,
+                  "batch_size": 2,
+                  "color": 12599328
+                }
+              },
+              "2": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 8,
+                  "height": 8,
+                  "batch_size": 1,
+                  "color": 2121920
+                }
+              },
+              "3": {
+                "class_type": "ColorTransfer",
+                "inputs": {
+                  "image_target": ["1", 0],
+                  "image_ref": ["2", 0],
+                  "method": "histogram",
+                  "source_stats": "target_frame",
+                  "source_stats.target_index": 0,
+                  "strength": 0.5
+                }
+              },
+              "4": {
+                "class_type": "SaveImage",
+                "inputs": {
+                  "images": ["3", 0],
+                  "filename_prefix": "fixture"
+                }
+              }
+            },
+            "extra_data": {
+              "client_id": "fixtures-assets-success",
+              "create_time": 1764000000000
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "the cached job",
+    "request": {
+      "method": "GET",
+      "url": "/api/jobs/00000000-0000-4000-8000-000000000002"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "status": "completed",
+          "priority": 1,
+          "create_time": 1764000000000,
+          "execution_start_time": 1764000000000,
+          "execution_end_time": 1764000000000,
+          "outputs_count": 2,
+          "previewable_outputs_count": 2,
+          "preview_output": {
+            "filename": "fixture_00001_.png",
+            "subfolder": "",
+            "type": "output",
+            "metadata": {
+              "kind": "image",
+              "width": 64,
+              "height": 64
+            },
+            "id": "00000000-0000-4000-a000-000000000004",
+            "nodeId": "4",
+            "mediaType": "images"
+          },
+          "outputs": {
+            "4": {
+              "images": [
+                {
+                  "filename": "fixture_00001_.png",
+                  "subfolder": "",
+                  "type": "output",
+                  "metadata": {
+                    "kind": "image",
+                    "width": 64,
+                    "height": 64
+                  },
+                  "id": "00000000-0000-4000-a000-000000000004"
+                },
+                {
+                  "filename": "fixture_00002_.png",
+                  "subfolder": "",
+                  "type": "output",
+                  "metadata": {
+                    "kind": "image",
+                    "width": 64,
+                    "height": 64
+                  },
+                  "id": "00000000-0000-4000-a000-000000000005"
+                }
+              ]
+            }
+          },
+          "execution_status": {
+            "status_str": "success",
+            "completed": true,
+            "messages": [
+              [
+                "execution_start",
+                {
+                  "prompt_id": "00000000-0000-4000-8000-000000000002",
+                  "timestamp": 1764000000000
+                }
+              ],
+              [
+                "execution_cached",
+                {
+                  "nodes": ["1", "2", "3", "4"],
+                  "prompt_id": "00000000-0000-4000-8000-000000000002",
+                  "timestamp": 1764000000000
+                }
+              ],
+              [
+                "execution_success",
+                {
+                  "prompt_id": "00000000-0000-4000-8000-000000000002",
+                  "timestamp": 1764000000000
+                }
+              ]
+            ]
+          },
+          "execution_meta": {
+            "4": {
+              "node_id": "4",
+              "display_node": "4",
+              "parent_node": null,
+              "real_node_id": "4"
+            }
+          },
+          "workflow": {
+            "prompt": {
+              "1": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 64,
+                  "height": 64,
+                  "batch_size": 2,
+                  "color": 12599328
+                }
+              },
+              "2": {
+                "class_type": "EmptyImage",
+                "inputs": {
+                  "width": 8,
+                  "height": 8,
+                  "batch_size": 1,
+                  "color": 2121920
+                }
+              },
+              "3": {
+                "class_type": "ColorTransfer",
+                "inputs": {
+                  "image_target": ["1", 0],
+                  "image_ref": ["2", 0],
+                  "method": "histogram",
+                  "source_stats": "target_frame",
+                  "source_stats.target_index": 0,
+                  "strength": 0.5
+                }
+              },
+              "4": {
+                "class_type": "SaveImage",
+                "inputs": {
+                  "images": ["3", 0],
+                  "filename_prefix": "fixture"
+                }
+              }
+            },
+            "extra_data": {
+              "client_id": "fixtures-assets-cached",
+              "create_time": 1764000000000
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "output assets",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=output&sort=created_at&order=asc"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000002",
+              "name": "fixture_00001_.png",
+              "hash": "blake3:46da018d8ad045ae515b322b374f8e1aefd233a16ce5fc6678d6f6cc19e48beb",
+              "loader_path": "fixture_00001_.png",
+              "display_name": "fixture_00001_.png",
+              "is_immutable": false,
+              "size": 690,
+              "mime_type": "image/png",
+              "tags": ["output"],
+              "preview_url": "/api/view?type=output&filename=fixture_00001_.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "fixture_00001_.png",
+                "content_length": 690,
+                "format": "png",
+                "file_path": "/run/comfyui/output/fixture_00001_.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 64,
+                "height": 64
+              },
+              "job_id": "00000000-0000-4000-8000-000000000001",
+              "prompt_id": "00000000-0000-4000-8000-000000000001",
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000003",
+              "name": "fixture_00002_.png",
+              "hash": "blake3:46da018d8ad045ae515b322b374f8e1aefd233a16ce5fc6678d6f6cc19e48beb",
+              "loader_path": "fixture_00002_.png",
+              "display_name": "fixture_00002_.png",
+              "is_immutable": false,
+              "size": 690,
+              "mime_type": "image/png",
+              "tags": ["output"],
+              "preview_url": "/api/view?type=output&filename=fixture_00002_.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "fixture_00002_.png",
+                "content_length": 690,
+                "format": "png",
+                "file_path": "/run/comfyui/output/fixture_00002_.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 64,
+                "height": 64
+              },
+              "job_id": "00000000-0000-4000-8000-000000000001",
+              "prompt_id": "00000000-0000-4000-8000-000000000001",
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000004",
+              "name": "fixture_00001_.png",
+              "hash": "blake3:46da018d8ad045ae515b322b374f8e1aefd233a16ce5fc6678d6f6cc19e48beb",
+              "loader_path": "fixture_00001_.png",
+              "display_name": "fixture_00001_.png",
+              "is_immutable": false,
+              "size": 690,
+              "mime_type": "image/png",
+              "tags": ["output"],
+              "preview_url": "/api/view?type=output&filename=fixture_00001_.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "fixture_00001_.png",
+                "content_length": 690,
+                "format": "png",
+                "file_path": "/run/comfyui/output/fixture_00001_.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 64,
+                "height": 64
+              },
+              "job_id": "00000000-0000-4000-8000-000000000002",
+              "prompt_id": "00000000-0000-4000-8000-000000000002",
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000005",
+              "name": "fixture_00002_.png",
+              "hash": "blake3:46da018d8ad045ae515b322b374f8e1aefd233a16ce5fc6678d6f6cc19e48beb",
+              "loader_path": "fixture_00002_.png",
+              "display_name": "fixture_00002_.png",
+              "is_immutable": false,
+              "size": 690,
+              "mime_type": "image/png",
+              "tags": ["output"],
+              "preview_url": "/api/view?type=output&filename=fixture_00002_.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "fixture_00002_.png",
+                "content_length": 690,
+                "format": "png",
+                "file_path": "/run/comfyui/output/fixture_00002_.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 64,
+                "height": 64
+              },
+              "job_id": "00000000-0000-4000-8000-000000000002",
+              "prompt_id": "00000000-0000-4000-8000-000000000002",
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 4,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "upload an image with assets",
+    "request": {
+      "method": "POST",
+      "url": "/upload/image",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "image": {
+            "file": "fixture_00001_.png",
+            "bytes": 690
+          },
+          "type": "input"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "fixture_00001_.png",
+          "subfolder": "",
+          "type": "input",
+          "asset": {
+            "id": "00000000-0000-4000-a000-000000000006",
+            "name": "fixture_00001_.png",
+            "asset_hash": "blake3:46da018d8ad045ae515b322b374f8e1aefd233a16ce5fc6678d6f6cc19e48beb",
+            "size": 690,
+            "mime_type": "image/png",
+            "tags": ["input", "uploaded"],
+            "preview_url": "/api/view?type=input&filename=fixture_00001_.png"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "upload a png asset",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "alpha.png",
+            "bytes": 69,
+            "contentType": "image/png"
+          },
+          "tags": "[\"input\",\"fixture\",\"alpha\"]",
+          "name": "alpha.png",
+          "user_metadata": "{\"score\":1,\"nested\":{\"ok\":true},\"empty\":null}"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000007",
+          "name": "alpha.png",
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+          "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "is_immutable": false,
+          "size": 69,
+          "mime_type": "image/png",
+          "tags": ["alpha", "fixture", "input", "uploaded"],
+          "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "user_metadata": {
+            "score": 1,
+            "nested": {
+              "ok": true
+            },
+            "empty": null
+          },
+          "metadata": {
+            "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_length": 69,
+            "format": "png",
+            "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_type": "image/png",
+            "kind": "image",
+            "width": 1,
+            "height": 1
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000",
+          "created_new": true
+        }
+      }
+    }
+  },
+  {
+    "name": "upload an svg asset with a comma tag",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "beta.svg",
+            "bytes": 67,
+            "contentType": "image/svg+xml"
+          },
+          "tags": "[\"input\",\"fixture\",\"beta\",\"a, b\"]",
+          "name": "beta.svg",
+          "mime_type": "image/svg+xml"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000008",
+          "name": "beta.svg",
+          "hash": "blake3:6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2",
+          "loader_path": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+          "display_name": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+          "is_immutable": false,
+          "size": 67,
+          "mime_type": "image/svg+xml",
+          "tags": ["a, b", "beta", "fixture", "input", "uploaded"],
+          "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+          "user_metadata": {},
+          "metadata": {
+            "filename": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+            "content_length": 67,
+            "format": "svg",
+            "file_path": "/run/comfyui/input/6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+            "content_type": "image/svg+xml"
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000",
+          "created_new": true
+        }
+      }
+    }
+  },
+  {
+    "name": "upload a binary asset with preview",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "gamma.bin",
+            "bytes": 28,
+            "contentType": "application/octet-stream"
+          },
+          "tags": "[\"input\",\"fixture\",\"gamma\"]",
+          "name": "gamma.bin",
+          "preview_id": "00000000-0000-4000-a000-000000000007"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000009",
+          "name": "gamma.bin",
+          "hash": "blake3:1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4",
+          "loader_path": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+          "display_name": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+          "is_immutable": false,
+          "size": 28,
+          "mime_type": "application/octet-stream",
+          "tags": ["fixture", "gamma", "input", "uploaded"],
+          "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "preview_id": "00000000-0000-4000-a000-000000000007",
+          "user_metadata": {},
+          "metadata": {
+            "filename": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+            "content_length": 28,
+            "format": "bin",
+            "file_path": "/run/comfyui/input/1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+            "content_type": "application/octet-stream"
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000",
+          "created_new": true
+        }
+      }
+    }
+  },
+  {
+    "name": "upload duplicate bytes with matching hash",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "alpha.png",
+            "bytes": 69,
+            "contentType": "image/png"
+          },
+          "tags": "[\"input\",\"fixture\",\"dup\"]",
+          "name": "alpha-dup.png",
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257"
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000010",
+          "name": "alpha-dup.png",
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+          "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "is_immutable": false,
+          "size": 69,
+          "tags": ["dup", "fixture", "input", "uploaded"],
+          "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "user_metadata": {},
+          "metadata": {
+            "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_length": 69,
+            "format": "png",
+            "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_type": "image/png"
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000",
+          "created_new": true
+        }
+      }
+    }
+  },
+  {
+    "name": "hash exists",
+    "request": {
+      "method": "HEAD",
+      "url": "/api/assets/hash/blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257"
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "hash missing",
+    "request": {
+      "method": "HEAD",
+      "url": "/api/assets/hash/blake3:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "response": {
+      "status": 404,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "hash invalid",
+    "request": {
+      "method": "HEAD",
+      "url": "/api/assets/hash/not-a-hash"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "create asset from hash",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets/from-hash",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+          "name": "from-hash.png",
+          "tags": ["input", "fixture", "linked"],
+          "user_metadata": {
+            "origin": "hash"
+          }
+        }
+      }
+    },
+    "response": {
+      "status": 201,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000011",
+          "name": "from-hash.png",
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+          "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "is_immutable": false,
+          "size": 69,
+          "tags": ["fixture", "input", "linked"],
+          "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "user_metadata": {
+            "origin": "hash"
+          },
+          "metadata": {
+            "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_length": 69,
+            "format": "png",
+            "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_type": "image/png"
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000",
+          "created_new": true
+        }
+      }
+    }
+  },
+  {
+    "name": "create asset from missing hash",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets/from-hash",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "hash": "blake3:0000000000000000000000000000000000000000000000000000000000000000",
+          "name": "missing.png",
+          "tags": ["input"]
+        }
+      }
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "Asset content blake3:0000000000000000000000000000000000000000000000000000000000000000 does not exist",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "create asset from invalid hash",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets/from-hash",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "hash": "not-a-hash",
+          "name": "bad.png",
+          "tags": ["input"]
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_BODY",
+            "message": "Validation failed.",
+            "details": {
+              "errors": [
+                {
+                  "type": "value_error",
+                  "loc": ["hash"],
+                  "msg": "Value error, hash must be 'blake3:<hex>'",
+                  "input": "not-a-hash",
+                  "ctx": {
+                    "error": "hash must be 'blake3:<hex>'"
+                  },
+                  "url": "https://errors.pydantic.dev/2.14/v/value_error"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "get an asset",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000007",
+          "name": "alpha.png",
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+          "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "is_immutable": false,
+          "size": 69,
+          "mime_type": "image/png",
+          "tags": ["alpha", "fixture", "input", "uploaded"],
+          "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "user_metadata": {
+            "score": 1,
+            "nested": {
+              "ok": true
+            },
+            "empty": null
+          },
+          "metadata": {
+            "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_length": 69,
+            "format": "png",
+            "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_type": "image/png",
+            "kind": "image",
+            "width": 1,
+            "height": 1
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000"
+        }
+      }
+    }
+  },
+  {
+    "name": "get a missing asset",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/00000000-0000-4000-b000-000000000099"
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "AssetReference 00000000-0000-4000-b000-000000000099 not found",
+            "details": {
+              "id": "00000000-0000-4000-b000-000000000099"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "get png asset content",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007/content"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "image/png",
+      "body": {
+        "_tag": "Bytes",
+        "size": 69
+      }
+    }
+  },
+  {
+    "name": "get svg asset content",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000008/content"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/octet-stream",
+      "body": {
+        "_tag": "Bytes",
+        "size": 67
+      }
+    }
+  },
+  {
+    "name": "get missing asset content",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/00000000-0000-4000-b000-000000000099/content"
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "AssetReference 00000000-0000-4000-b000-000000000099 not found",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "update an asset",
+    "request": {
+      "method": "PUT",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "alpha-renamed.png",
+          "user_metadata": {
+            "score": 2,
+            "list": [1, "x"],
+            "nil": null
+          },
+          "preview_id": "00000000-0000-4000-a000-000000000008"
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "id": "00000000-0000-4000-a000-000000000007",
+          "name": "alpha-renamed.png",
+          "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+          "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+          "is_immutable": false,
+          "size": 69,
+          "mime_type": "image/png",
+          "tags": ["alpha", "fixture", "input", "uploaded"],
+          "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+          "preview_id": "00000000-0000-4000-a000-000000000008",
+          "user_metadata": {
+            "score": 2,
+            "list": [1, "x"],
+            "nil": null
+          },
+          "metadata": {
+            "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_length": 69,
+            "format": "png",
+            "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+            "content_type": "image/png",
+            "kind": "image",
+            "width": 1,
+            "height": 1
+          },
+          "created_at": "2025-11-24T16:00:00.500000",
+          "updated_at": "2025-11-24T16:00:00.500000",
+          "last_access_time": "2025-11-24T16:00:00.500000"
+        }
+      }
+    }
+  },
+  {
+    "name": "update an asset with itself as preview",
+    "request": {
+      "method": "PUT",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "preview_id": "00000000-0000-4000-a000-000000000007"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_BODY",
+            "message": "An asset cannot be its own preview_id.",
+            "details": {
+              "id": "00000000-0000-4000-a000-000000000007"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "update an asset with a missing preview",
+    "request": {
+      "method": "PUT",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "preview_id": "00000000-0000-4000-b000-000000000099"
+        }
+      }
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "preview_id '00000000-0000-4000-b000-000000000099' does not reference an existing asset",
+            "details": {
+              "id": "00000000-0000-4000-a000-000000000007"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "update a missing asset",
+    "request": {
+      "method": "PUT",
+      "url": "/api/assets/00000000-0000-4000-b000-000000000099",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "name": "nope.png"
+        }
+      }
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "Asset 00000000-0000-4000-b000-000000000099 not found",
+            "details": {
+              "id": "00000000-0000-4000-b000-000000000099"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "add tags",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007/tags",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": ["alpha", "extra", "pet"]
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "added": ["extra", "pet"],
+          "already_present": ["alpha"],
+          "total_tags": ["alpha", "extra", "fixture", "input", "pet", "uploaded"]
+        }
+      }
+    }
+  },
+  {
+    "name": "add a reserved tag",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007/tags",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": ["missing"]
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "SYSTEM_TAG_FORBIDDEN",
+            "message": "Tag 'missing' is system-managed and cannot be modified via the API",
+            "details": {
+              "tag": "missing"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "add tags to a missing asset",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets/00000000-0000-4000-b000-000000000099/tags",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": ["pet"]
+        }
+      }
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "Asset 00000000-0000-4000-b000-000000000099 not found",
+            "details": {
+              "id": "00000000-0000-4000-b000-000000000099"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "remove tags",
+    "request": {
+      "method": "DELETE",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007/tags",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": ["extra", "never-there"]
+        }
+      }
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "removed": ["extra"],
+          "not_present": ["never-there"],
+          "total_tags": ["alpha", "fixture", "input", "pet", "uploaded"],
+          "protected": []
+        }
+      }
+    }
+  },
+  {
+    "name": "remove a reserved tag",
+    "request": {
+      "method": "DELETE",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000007/tags",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": ["missing"]
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "SYSTEM_TAG_FORBIDDEN",
+            "message": "Tag 'missing' is system-managed and cannot be modified via the API",
+            "details": {
+              "tag": "missing"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "remove tags from a missing asset",
+    "request": {
+      "method": "DELETE",
+      "url": "/api/assets/00000000-0000-4000-b000-000000000099/tags",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": ["pet"]
+        }
+      }
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "Asset 00000000-0000-4000-b000-000000000099 not found",
+            "details": {
+              "id": "00000000-0000-4000-b000-000000000099"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "list fixture assets by name asc, page 1",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&sort=name&order=asc&limit=2"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000010",
+              "name": "alpha-dup.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "tags": ["dup", "fixture", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000007",
+              "name": "alpha-renamed.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "mime_type": "image/png",
+              "tags": ["alpha", "fixture", "input", "pet", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "preview_id": "00000000-0000-4000-a000-000000000008",
+              "user_metadata": {
+                "score": 2,
+                "list": [1, "x"],
+                "nil": null
+              },
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 1,
+                "height": 1
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 5,
+          "has_more": true,
+          "next_cursor": "eyJzIjoibmFtZSIsInYiOiJhbHBoYS1yZW5hbWVkLnBuZyIsImlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLWEwMDAtMDAwMDAwMDAwMDA3IiwibyI6ImFzYyJ9"
+        }
+      }
+    }
+  },
+  {
+    "name": "list fixture assets by name asc, page 2",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&sort=name&order=asc&limit=2&after=eyJzIjoibmFtZSIsInYiOiJhbHBoYS1yZW5hbWVkLnBuZyIsImlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLWEwMDAtMDAwMDAwMDAwMDA3IiwibyI6ImFzYyJ9"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000008",
+              "name": "beta.svg",
+              "hash": "blake3:6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2",
+              "loader_path": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "display_name": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "is_immutable": false,
+              "size": 67,
+              "mime_type": "image/svg+xml",
+              "tags": ["a, b", "beta", "fixture", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_length": 67,
+                "format": "svg",
+                "file_path": "/run/comfyui/input/6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_type": "image/svg+xml"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000011",
+              "name": "from-hash.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "tags": ["fixture", "input", "linked"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "user_metadata": {
+                "origin": "hash"
+              },
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 5,
+          "has_more": true,
+          "next_cursor": "eyJzIjoibmFtZSIsInYiOiJmcm9tLWhhc2gucG5nIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtYTAwMC0wMDAwMDAwMDAwMTEiLCJvIjoiYXNjIn0"
+        }
+      }
+    }
+  },
+  {
+    "name": "list fixture assets by created_at desc, page 1",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&sort=created_at&order=desc&limit=2"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000011",
+              "name": "from-hash.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "tags": ["fixture", "input", "linked"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "user_metadata": {
+                "origin": "hash"
+              },
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000010",
+              "name": "alpha-dup.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "tags": ["dup", "fixture", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 5,
+          "has_more": true,
+          "next_cursor": "eyJzIjoiY3JlYXRlZF9hdCIsInYiOiIxNzY0MDAwMDAwNTAwMDAwIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtYTAwMC0wMDAwMDAwMDAwMTAiLCJvIjoiZGVzYyJ9"
+        }
+      }
+    }
+  },
+  {
+    "name": "list fixture assets by created_at desc, page 2",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&sort=created_at&order=desc&limit=2&after=eyJzIjoiY3JlYXRlZF9hdCIsInYiOiIxNzY0MDAwMDAwNTAwMDAwIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtYTAwMC0wMDAwMDAwMDAwMTAiLCJvIjoiZGVzYyJ9"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000009",
+              "name": "gamma.bin",
+              "hash": "blake3:1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4",
+              "loader_path": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+              "display_name": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+              "is_immutable": false,
+              "size": 28,
+              "mime_type": "application/octet-stream",
+              "tags": ["fixture", "gamma", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "preview_id": "00000000-0000-4000-a000-000000000007",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+                "content_length": 28,
+                "format": "bin",
+                "file_path": "/run/comfyui/input/1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+                "content_type": "application/octet-stream"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000008",
+              "name": "beta.svg",
+              "hash": "blake3:6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2",
+              "loader_path": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "display_name": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "is_immutable": false,
+              "size": 67,
+              "mime_type": "image/svg+xml",
+              "tags": ["a, b", "beta", "fixture", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_length": 67,
+                "format": "svg",
+                "file_path": "/run/comfyui/input/6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_type": "image/svg+xml"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 5,
+          "has_more": true,
+          "next_cursor": "eyJzIjoiY3JlYXRlZF9hdCIsInYiOiIxNzY0MDAwMDAwNTAwMDAwIiwiaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtYTAwMC0wMDAwMDAwMDAwMDgiLCJvIjoiZGVzYyJ9"
+        }
+      }
+    }
+  },
+  {
+    "name": "list fixture assets by offset",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&sort=name&order=asc&limit=2&offset=1"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000007",
+              "name": "alpha-renamed.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "mime_type": "image/png",
+              "tags": ["alpha", "fixture", "input", "pet", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "preview_id": "00000000-0000-4000-a000-000000000008",
+              "user_metadata": {
+                "score": 2,
+                "list": [1, "x"],
+                "nil": null
+              },
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 1,
+                "height": 1
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000008",
+              "name": "beta.svg",
+              "hash": "blake3:6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2",
+              "loader_path": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "display_name": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "is_immutable": false,
+              "size": 67,
+              "mime_type": "image/svg+xml",
+              "tags": ["a, b", "beta", "fixture", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_length": 67,
+                "format": "svg",
+                "file_path": "/run/comfyui/input/6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_type": "image/svg+xml"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 5,
+          "has_more": true,
+          "next_cursor": "eyJzIjoibmFtZSIsInYiOiJiZXRhLnN2ZyIsImlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLWEwMDAtMDAwMDAwMDAwMDA4IiwibyI6ImFzYyJ9"
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets with tags_any and tags_none",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&tags_any=alpha,beta&tags_none=beta&sort=name&order=asc"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000007",
+              "name": "alpha-renamed.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "mime_type": "image/png",
+              "tags": ["alpha", "fixture", "input", "pet", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "preview_id": "00000000-0000-4000-a000-000000000008",
+              "user_metadata": {
+                "score": 2,
+                "list": [1, "x"],
+                "nil": null
+              },
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 1,
+                "height": 1
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 1,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets by name_contains",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&name_contains=gamma"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000009",
+              "name": "gamma.bin",
+              "hash": "blake3:1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4",
+              "loader_path": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+              "display_name": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+              "is_immutable": false,
+              "size": 28,
+              "mime_type": "application/octet-stream",
+              "tags": ["fixture", "gamma", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "preview_id": "00000000-0000-4000-a000-000000000007",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+                "content_length": 28,
+                "format": "bin",
+                "file_path": "/run/comfyui/input/1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+                "content_type": "application/octet-stream"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 1,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets by size asc",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&tags_any=alpha,beta,gamma&sort=size&order=asc"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "assets": [
+            {
+              "id": "00000000-0000-4000-a000-000000000009",
+              "name": "gamma.bin",
+              "hash": "blake3:1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4",
+              "loader_path": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+              "display_name": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+              "is_immutable": false,
+              "size": 28,
+              "mime_type": "application/octet-stream",
+              "tags": ["fixture", "gamma", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "preview_id": "00000000-0000-4000-a000-000000000007",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+                "content_length": 28,
+                "format": "bin",
+                "file_path": "/run/comfyui/input/1b223e7e43d0eda65a0acb392e59822c021aa4b12f0ea4fa72794e8d5e810aa4.bin",
+                "content_type": "application/octet-stream"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000008",
+              "name": "beta.svg",
+              "hash": "blake3:6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2",
+              "loader_path": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "display_name": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "is_immutable": false,
+              "size": 67,
+              "mime_type": "image/svg+xml",
+              "tags": ["a, b", "beta", "fixture", "input", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "user_metadata": {},
+              "metadata": {
+                "filename": "6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_length": 67,
+                "format": "svg",
+                "file_path": "/run/comfyui/input/6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+                "content_type": "image/svg+xml"
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            },
+            {
+              "id": "00000000-0000-4000-a000-000000000007",
+              "name": "alpha-renamed.png",
+              "hash": "blake3:97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257",
+              "loader_path": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "display_name": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+              "is_immutable": false,
+              "size": 69,
+              "mime_type": "image/png",
+              "tags": ["alpha", "fixture", "input", "pet", "uploaded"],
+              "preview_url": "/api/view?type=input&filename=6f52b195401ec0d1946794b0fcfeec655ffac42178e9f3a0763da12c903d0da2.svg",
+              "preview_id": "00000000-0000-4000-a000-000000000008",
+              "user_metadata": {
+                "score": 2,
+                "list": [1, "x"],
+                "nil": null
+              },
+              "metadata": {
+                "filename": "97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_length": 69,
+                "format": "png",
+                "file_path": "/run/comfyui/input/97e0937277a2f93d6e9988b4e629e53955c96fb07095afaf9111f8c2d7dcd257.png",
+                "content_type": "image/png",
+                "kind": "image",
+                "width": 1,
+                "height": 1
+              },
+              "created_at": "2025-11-24T16:00:00.500000",
+              "updated_at": "2025-11-24T16:00:00.500000",
+              "last_access_time": "2025-11-24T16:00:00.500000"
+            }
+          ],
+          "total": 3,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets with conflicting tags",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=input&tags_none=input"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_TAG_FILTER",
+            "message": "Query can never match: 'input' required by 'tags_all' but rejected by 'tags_none'.",
+            "details": {
+              "conflicting_tags": ["input"],
+              "parameters": ["tags_all", "tags_none"]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets with an invalid cursor",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?after=not-a-cursor"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_CURSOR",
+            "message": "payload: 'utf-8' codec can't decode byte 0x9e in position 0: invalid start byte",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets with a cursor in the wrong order",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?tags_all=fixture&sort=name&order=desc&after=eyJzIjoibmFtZSIsInYiOiJhbHBoYS1yZW5hbWVkLnBuZyIsImlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLWEwMDAtMDAwMDAwMDAwMDA3IiwibyI6ImFzYyJ9"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_CURSOR",
+            "message": "cursor order 'asc' does not match request order 'desc'",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets with both offset and after",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?offset=1&after=eyJzIjoibmFtZSIsInYiOiJhbHBoYS1yZW5hbWVkLnBuZyIsImlkIjoiMDAwMDAwMDAtMDAwMC00MDAwLWEwMDAtMDAwMDAwMDAwMDA3IiwibyI6ImFzYyJ9"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_CURSOR",
+            "message": "cursor order 'asc' does not match request order 'desc'",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "list assets with metadata_filter",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets?metadata_filter=%7B%7D"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "UNSUPPORTED_PARAM",
+            "message": "metadata_filter is no longer supported",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "list tags",
+    "request": {
+      "method": "GET",
+      "url": "/api/tags"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": [
+            {
+              "name": "input",
+              "count": 7
+            },
+            {
+              "name": "fixture",
+              "count": 5
+            },
+            {
+              "name": "uploaded",
+              "count": 5
+            },
+            {
+              "name": "output",
+              "count": 4
+            },
+            {
+              "name": "a, b",
+              "count": 1
+            },
+            {
+              "name": "alpha",
+              "count": 1
+            },
+            {
+              "name": "beta",
+              "count": 1
+            },
+            {
+              "name": "dup",
+              "count": 1
+            },
+            {
+              "name": "gamma",
+              "count": 1
+            },
+            {
+              "name": "linked",
+              "count": 1
+            },
+            {
+              "name": "pet",
+              "count": 1
+            },
+            {
+              "name": "extra",
+              "count": 0
+            }
+          ],
+          "total": 12,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "list tags by prefix and name_asc",
+    "request": {
+      "method": "GET",
+      "url": "/api/tags?prefix=f&order=name_asc&include_zero=false"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tags": [
+            {
+              "name": "fixture",
+              "count": 5
+            }
+          ],
+          "total": 1,
+          "has_more": false
+        }
+      }
+    }
+  },
+  {
+    "name": "list tags with an invalid order",
+    "request": {
+      "method": "GET",
+      "url": "/api/tags?order=bogus"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_QUERY",
+            "message": "Invalid query parameters",
+            "details": {
+              "errors": [
+                {
+                  "type": "literal_error",
+                  "loc": ["order"],
+                  "msg": "Input should be 'count_desc' or 'name_asc'",
+                  "input": "bogus",
+                  "ctx": {
+                    "expected": "'count_desc' or 'name_asc'"
+                  },
+                  "url": "https://errors.pydantic.dev/2.14/v/literal_error"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "refine tags for fixture assets",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/tags/refine?tags_all=fixture"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tag_counts": {
+            "fixture": 5,
+            "input": 5,
+            "uploaded": 4,
+            "a, b": 1,
+            "alpha": 1,
+            "beta": 1,
+            "dup": 1,
+            "gamma": 1,
+            "linked": 1,
+            "pet": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "refine tags with name_contains and limit",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/tags/refine?tags_all=fixture&name_contains=alpha&limit=2"
+    },
+    "response": {
+      "status": 200,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "tag_counts": {
+            "fixture": 2,
+            "input": 2
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "refine tags with conflicting tags",
+    "request": {
+      "method": "GET",
+      "url": "/api/assets/tags/refine?tags_all=input&tags_none=input"
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_TAG_FILTER",
+            "message": "Query can never match: 'input' required by 'tags_all' but rejected by 'tags_none'.",
+            "details": {
+              "conflicting_tags": ["input"],
+              "parameters": ["tags_all", "tags_none"]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "upload an empty file",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "empty.png",
+            "bytes": 0,
+            "contentType": "image/png"
+          },
+          "tags": "[\"input\"]"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "EMPTY_UPLOAD",
+            "message": "Uploaded file is empty.",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "upload with a wrong hash",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "alpha.png",
+            "bytes": 69,
+            "contentType": "image/png"
+          },
+          "tags": "[\"input\"]",
+          "hash": "blake3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "HASH_MISMATCH",
+            "message": "Uploaded file hash does not match provided hash.",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "upload with an invalid hash",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "alpha.png",
+            "bytes": 69,
+            "contentType": "image/png"
+          },
+          "tags": "[\"input\"]",
+          "hash": "sha256:1234"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_HASH",
+            "message": "hash must be like 'blake3:<hex>'",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "upload without a root tag",
+    "request": {
+      "method": "POST",
+      "url": "/api/assets",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "file": {
+            "file": "orphan.bin",
+            "bytes": 27,
+            "contentType": "application/octet-stream"
+          },
+          "tags": "[\"pet\"]"
+        }
+      }
+    },
+    "response": {
+      "status": 400,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "INVALID_BODY",
+            "message": "uploads require exactly one destination role: input, models, or output",
+            "details": {}
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "delete an asset",
+    "request": {
+      "method": "DELETE",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000011"
+    },
+    "response": {
+      "status": 204,
+      "body": {
+        "_tag": "Empty"
+      }
+    }
+  },
+  {
+    "name": "delete a missing asset",
+    "request": {
+      "method": "DELETE",
+      "url": "/api/assets/00000000-0000-4000-a000-000000000011"
+    },
+    "response": {
+      "status": 404,
+      "contentType": "application/json",
+      "body": {
+        "_tag": "Json",
+        "value": {
+          "error": {
+            "code": "ASSET_NOT_FOUND",
+            "message": "AssetReference 00000000-0000-4000-a000-000000000011 not found.",
+            "details": {}
+          }
+        }
+      }
+    }
+  }
+]

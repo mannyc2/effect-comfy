@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, Effect, Option, Record, Result, Schema } from "effect"
+import { Array, Effect, Option, Predicate, Record, Result, Schema } from "effect"
 import { NodeSpec } from "../../src/workflow/index.ts"
 import { objectInfo } from "../../src/testing/Samples.ts"
 
@@ -33,12 +33,33 @@ const uploadWith = (options: Readonly<Record<string, unknown>>) => {
   return NodeSpec.InputSpec.guards.Combo(spec) ? spec.upload : undefined
 }
 
+// Where a choice list with this for its `remote` comes from.
+const remoteOf = (remote: unknown) => {
+  const { spec } = NodeSpec.inputSlot("file", ["COMBO", { remote }], true)
+  return NodeSpec.InputSpec.guards.Combo(spec) ? spec.remote : assert.fail("not a Combo")
+}
+
+// The names of what comes with an input that holds this, and what each is called.
+const labelsOf = (slot: NodeSpec.InputSlot, value: unknown) =>
+  Array.map(NodeSpec.optionInputs(slot, value), ({ display, name }) => [name, display?.label])
+
 const decoded = (spec: NodeSpec.InputSpec, value: unknown) =>
   Option.flatMap(NodeSpec.valueSchema(spec), (schema) => Schema.decodeUnknownOption(schema)(value))
 
 // The inputs a DynamicGroup holding `count` adds: their names, and whether each is required.
 const rowsOf = (group: NodeSpec.InputSlot, count: unknown): ReadonlyArray<readonly [string, boolean]> =>
   Array.map(NodeSpec.optionInputs(group, count), (slot) => [slot.name, slot.required] as const)
+
+// What the fields of two such rows are called.
+const rowLabels = (group: NodeSpec.InputSlot): ReadonlyArray<string | undefined> =>
+  Array.map(NodeSpec.optionInputs(group, 2), ({ display }) => display?.label)
+
+// Whether a class with this in its definition is a partner's.
+const isPartners = (given: { readonly api_node?: boolean | null }) =>
+  Effect.map(
+    Effect.orDie(Schema.decodeEffect(NodeSpec.NodeDefinition)({ name: "Partner", output: [], input: {}, ...given })),
+    (definition) => NodeSpec.fromDefinition("Partner", definition).apiNode
+  )
 
 // Row `index` of LoadLoraModel's loras, with its `enabled` made optional.
 const loraRow = (index: number) =>
@@ -265,6 +286,20 @@ describe("NodeSpec", () => {
       true
     )
     assert.deepStrictEqual(loras.spec, { _tag: "DynamicGroup", min: 1, max: 20, ...fields })
+    // Each field is labelled with its row, as `fieldLabel` does it there: by
+    // the class's name for a row, or else the input's.
+    assert.deepStrictEqual(rowLabels(loras), [
+      "LoRA #1 lora_name",
+      "LoRA #1 strength",
+      "LoRA #1 enabled",
+      "LoRA #2 lora_name",
+      "LoRA #2 strength",
+      "LoRA #2 enabled"
+    ])
+    const steps = { required: { count: ["INT", { display_name: "Steps", advanced: true }] } }
+    const stages = NodeSpec.inputSlot("stages", ["COMFY_DYNAMICGROUP_V3", { template: steps }], true)
+    assert.deepStrictEqual(rowLabels(stages), ["stages #1 Steps", "stages #2 Steps"])
+    assert.deepStrictEqual(NodeSpec.optionInputs(stages, 1)[0]?.display, { label: "stages #1 Steps", advanced: true })
     // The group's count is saved, never sent.
     assert.isFalse(NodeSpec.takesValue(loras.spec))
     assert.deepStrictEqual(
@@ -312,6 +347,46 @@ describe("NodeSpec", () => {
     assert.isFalse(isGroup({ _tag: "DynamicGroup", min: 0, max: 0, required: {}, optional: {} }))
   })
 
+  it("reads where a choice list comes from, and whether a button asks for it again", () => {
+    const route = "/internal/files/output"
+    assert.deepStrictEqual(
+      Array.map([{ route, refresh_button: true }, { route, refresh_button: null }, { route }], (each) =>
+        remoteOf(each)
+      ),
+      [
+        { route, refreshButton: true },
+        { route, refreshButton: false },
+        { route, refreshButton: false }
+      ]
+    )
+    // Without a route there is nowhere to ask.
+    assert.deepStrictEqual(
+      Array.map([{ refresh_button: true }, "/files", null], (each) => remoteOf(each)),
+      [undefined, undefined, undefined]
+    )
+  })
+
+  it("calls what comes with an option or a list by its own name, whatever its class calls it", () => {
+    const size = ["COMBO", { options: ["1K"], display_name: "how large", advanced: true }]
+    const engine = NodeSpec.inputSlot(
+      "engine",
+      ["COMFY_DYNAMICCOMBO_V3", { options: [{ key: "pro", inputs: { required: { size } } }] }],
+      true
+    )
+    assert.deepStrictEqual(labelsOf(engine, "pro"), [["engine.size", "size"]])
+    assert.strictEqual(NodeSpec.optionInputs(engine, "pro")[0]?.display?.advanced, true)
+    const template = {
+      input: { required: { image: ["IMAGE", { display_name: "a picture" }] } },
+      prefix: "image",
+      min: 0,
+      max: 2
+    }
+    assert.deepStrictEqual(labelsOf(NodeSpec.inputSlot("images", ["COMFY_AUTOGROW_V3", { template }], true), null), [
+      ["images.image0", "image0"],
+      ["images.image1", "image1"]
+    ])
+  })
+
   it("reads the widget the editor draws for an input by its type, and keeps a socketless widget", () => {
     // Painter's mask and ColorToRGBInt's color, as ComfyUI 0.46.4 declares them.
     const mask = NodeSpec.inputSlot(
@@ -335,6 +410,57 @@ describe("NodeSpec", () => {
       types: ["BOUNDING_BOX"]
     })
   })
+
+  it.effect("reads how a class asks for the widget of an input to be shown", () =>
+    Effect.gen(function* () {
+      const definition = yield* Effect.orDie(
+        Schema.decodeEffect(NodeSpec.NodeDefinition)({
+          name: "Shown",
+          output: [],
+          input: {
+            required: {
+              strength: ["FLOAT", { default: 1, display_name: "Strength", display: "slider" }],
+              tiled: ["BOOLEAN", { label_on: "tiled", label_off: "whole", advanced: true }],
+              state: ["STRING", { default: "", hidden: true }],
+              prompt: ["STRING", { multiline: true, placeholder: "What to draw" }],
+              loras: ["COMFY_DYNAMICGROUP_V3", { template: { required: {} }, min: 1, max: 20, group_name: "LoRA" }],
+              // What a V3 class declares without setting it.
+              plain: ["INT", { display_name: null, display: null, placeholder: null, hidden: false, advanced: null }],
+              // One option that is no text does not make the input unreadable.
+              odd: ["INT", { default: 3, display_name: 3 }]
+            }
+          }
+        })
+      )
+      const { inputs } = NodeSpec.fromDefinition("Shown", definition)
+      assert.deepStrictEqual(Record.fromEntries(Array.map(inputs, ({ display, name }) => [name, display] as const)), {
+        strength: { label: "Strength", widget: "slider" },
+        tiled: { on: "tiled", off: "whole", advanced: true },
+        state: { hidden: true },
+        prompt: { placeholder: "What to draw" },
+        loras: { row: "LoRA" },
+        plain: undefined,
+        odd: undefined
+      })
+      const [strength, tiled, state, prompt, loras, plain, odd] = Array.map(inputs, ({ spec }) => spec)
+      assert.isTrue(Predicate.isTagged(strength, "Float"))
+      assert.isTrue(Predicate.isTagged(tiled, "Boolean"))
+      assert.isTrue(Predicate.isTagged(state, "String"))
+      assert.isTrue(Predicate.isTagged(prompt, "String"))
+      assert.isTrue(Predicate.isTagged(loras, "DynamicGroup"))
+      assert.isTrue(Predicate.isTagged(plain, "Int"))
+      assert.isTrue(Predicate.isTagged(odd, "Int"))
+    })
+  )
+
+  it.effect("marks a partner node, which runs a paid API", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* isPartners({ api_node: true }), true)
+      assert.strictEqual(yield* isPartners({ api_node: false }), undefined)
+      assert.strictEqual(yield* isPartners({ api_node: null }), undefined)
+      assert.strictEqual(yield* isPartners({}), undefined)
+    })
+  )
 
   it.effect("orders inputs as the editor does and keeps nulls from V3 nodes out", () =>
     Effect.gen(function* () {

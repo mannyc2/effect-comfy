@@ -9,7 +9,16 @@
  * @since 0.0.0
  */
 import { Array, Match, Option, Predicate, Record, Result, Schema, String } from "effect"
-import { ExtraInfo, NodeErrors, NodeFailure, PromptId, type ValidationIssue, WorkflowPath } from "./ComfySchema.ts"
+import {
+  AssetHash,
+  AssetId,
+  ExtraInfo,
+  NodeErrors,
+  NodeFailure,
+  PromptId,
+  type ValidationIssue,
+  WorkflowPath
+} from "./ComfySchema.ts"
 import { type Choice, InputSpec, inputSlot } from "./workflow/NodeSpec.ts"
 
 /**
@@ -770,5 +779,122 @@ export class WorkflowExists extends Schema.TaggedError<WorkflowExists, { readonl
    */
   override get message(): string {
     return `A saved workflow is already at "${this.path}"; set overwrite to replace it`
+  }
+}
+
+/**
+ * ComfyUI has no asset with this id. Through a pool, no backend has it.
+ *
+ * @since 0.0.5
+ * @category errors
+ */
+export class AssetNotFound extends Schema.TaggedError<AssetNotFound, { readonly brand: unique symbol }>()(
+  "AssetNotFound",
+  { id: AssetId }
+) {
+  /**
+   * @since 0.0.5
+   */
+  override get message(): string {
+    return `ComfyUI has no asset with the id ${this.id}`
+  }
+}
+
+/**
+ * ComfyUI has the asset's record, but its file is gone from the disk, so it
+ * has no content to send.
+ *
+ * @since 0.0.5
+ * @category errors
+ */
+export class AssetFileMissing extends Schema.TaggedError<AssetFileMissing, { readonly brand: unique symbol }>()(
+  "AssetFileMissing",
+  { id: AssetId }
+) {
+  /**
+   * @since 0.0.5
+   */
+  override get message(): string {
+    return `The file of the asset ${this.id} is gone from ComfyUI's disk`
+  }
+}
+
+/**
+ * ComfyUI has no file with this hash, so `CreateAssetFromHash` had nothing to
+ * make an asset of: send the bytes with `UploadAsset`. Files in ComfyUI's temp
+ * folder, and those it has not hashed yet, count as not there. The message
+ * leaves `hash` out, as a span records the message of the error it ends with.
+ *
+ * @since 0.0.5
+ * @category errors
+ */
+export class AssetBlobNotFound extends Schema.TaggedError<AssetBlobNotFound, { readonly brand: unique symbol }>()(
+  "AssetBlobNotFound",
+  { hash: AssetHash }
+) {
+  /**
+   * @since 0.0.5
+   */
+  override get message(): string {
+    return "ComfyUI has no file with this hash"
+  }
+}
+
+/**
+ * ComfyUI's Assets API is switched off, as it is unless ComfyUI was started
+ * with `--enable-assets`, or with `--windows-standalone-build`, which turns
+ * it on. `CreateAssetFromHash` also needs
+ * `--enable-asset-hashing` (`feature: "hashing"`). Trying again changes
+ * nothing until ComfyUI is started another way. `GetFeatures` tells before a
+ * call whether assets are on, but not whether hashing is.
+ *
+ * @since 0.0.5
+ * @category errors
+ */
+export class AssetsDisabled extends Schema.TaggedError<AssetsDisabled, { readonly brand: unique symbol }>()(
+  "AssetsDisabled",
+  { feature: Schema.Literals(["assets", "hashing"]) }
+) {
+  /**
+   * @since 0.0.5
+   */
+  override get message(): string {
+    return this.feature === "assets"
+      ? "ComfyUI's Assets API is off; start ComfyUI with --enable-assets"
+      : "ComfyUI does not make assets from hashes; start it with --enable-asset-hashing"
+  }
+}
+
+/**
+ * ComfyUI refused an asset request for what it asks. `code` is ComfyUI's own,
+ * and `reason` its explanation, left out through a host, since it can name
+ * files on ComfyUI's disk. The codes of ComfyUI 0.48.0 that this client can
+ * meet:
+ *
+ * - `INVALID_BODY`: an upload whose tags name no folder to store it in, or
+ *   several; an unknown `previewId`; an asset as its own preview.
+ * - `EMPTY_UPLOAD`: an upload of no bytes.
+ * - `HASH_MISMATCH`: an upload whose bytes do not have the `hash` it gave.
+ * - `SYSTEM_TAG_FORBIDDEN`: a tag ComfyUI keeps to itself (`missing`,
+ *   `preview`).
+ * - `INVALID_TAG_FILTER`: a filter that both requires and rejects a tag.
+ * - `INVALID_CURSOR`: an `after` from a listing with another `sortBy` or
+ *   `sortOrder`, or with `sortBy: "last_access_time"`.
+ * - `DEPENDENCY_MISSING`: ComfyUI lacks a Python package that uploads need.
+ *
+ * @since 0.0.5
+ * @category errors
+ */
+export class AssetRefused extends Schema.TaggedError<AssetRefused, { readonly brand: unique symbol }>()(
+  "AssetRefused",
+  { code: Schema.String, reason: Schema.optional(Schema.String) }
+) {
+  /**
+   * @since 0.0.5
+   */
+  override get message(): string {
+    return this.reason === undefined
+      ? `ComfyUI refused the asset request (${this.code})`
+      : `ComfyUI refused the asset request (${this.code}): ${this.reason}`
   }
 }

@@ -11,6 +11,10 @@
  *   `--set`, `--upload`, `--only` and `--randomize-seeds` run it as a
  *   template, checking every value against the server first; `--params`
  *   lists what can be set.
+ * - `comfy upload-asset <file> --tag input`, `create-asset-from-hash`,
+ *   `add-asset-tags` and `remove-asset-tags`: the asset procedures that take
+ *   tags, and `get-asset-content <id> --out <file>`, for a ComfyUI started
+ *   with `--enable-assets`.
  * - `comfy mcp [--readonly] [templates...]`: the procedures in `tools` as an
  *   MCP server over stdio, plus one tool per workflow given (as `run` takes
  *   them), named after its file. With `--readonly`, exposes only the
@@ -31,10 +35,15 @@
  * - `comfy to-ts <workflow>`: writes a workflow (either format, or a PNG) as
  *   TypeScript that builds it with `Graph`, against the module `codegen`
  *   writes (`--nodes`, default `./nodes.ts`), printed or written to `--out`.
+ * - `comfy draw <workflow>`: draws a workflow the way the editor shows it, as
+ *   a PNG or an SVG written to `--out` or a PNG on the clipboard (`--copy`).
+ *   The workflow is a file as for `run`, one on stdin (`-`), one saved in
+ *   ComfyUI (`saved:<path>`), or one ComfyUI ran, with the images it made
+ *   (`job:<id>`, `job:last`).
  *
- * `codegen`, `convert` and `to-ts` take `--object-info <file>`, a node list
- * saved with `comfy get-object-info > object_info.json`, and then call no
- * server at all.
+ * `codegen`, `convert`, `to-ts` and `draw` take `--object-info <file>`, a node
+ * list saved with `comfy get-object-info > object_info.json`, and then call no
+ * server at all, but for a workflow that `draw` has to ask ComfyUI for.
  *
  * Client commands accept `--backend <id>` (or `COMFY_BACKEND`), `--tags <a,b>`,
  * and `--affinity <key>` to route calls on a multi-backend host.
@@ -59,8 +68,12 @@
  *   started with `--multi-user`.
  *
  * A command reads them, and connects, only when it calls ComfyUI or serves
- * it: `--help`, `--version`, and `codegen`, `convert` or `to-ts` with
+ * it: `--help`, `--version`, and `codegen`, `convert`, `to-ts` or `draw` with
  * `--object-info` need neither.
+ *
+ * `COMFY_DRAW_LOOK`, `COMFY_DRAW_THEME`, `COMFY_DRAW_SIZE`,
+ * `COMFY_DRAW_CAPTION`, `COMFY_DRAW_BACKDROP` and `COMFY_DRAW_FONT` stand in
+ * for the flags of `comfy draw` with those names.
  *
  * @since 0.0.0
  */
@@ -88,17 +101,22 @@ import { RpcCli } from "effect-comfy/cli"
 import { ClusterClient } from "effect-comfy/host"
 import { PoolRouting, PoolSchema } from "effect-comfy/pool"
 import type { EditorWorkflow, PngMetadata, Template } from "effect-comfy/workflow"
+import { addAssetTags, createAssetFromHash, getAssetContent, removeAssetTags, uploadAsset } from "./commands/assets.ts"
 import * as Backends from "./commands/backends.ts"
 import { codegen } from "./commands/codegen.ts"
 import { convert } from "./commands/convert.ts"
+import { draw } from "./commands/draw.ts"
 import { getImage, uploadImage, uploadMask } from "./commands/images.ts"
 import * as Mcp from "./commands/mcp.ts"
 import { run as runCommand } from "./commands/run.ts"
 import * as Serve from "./commands/serve.ts"
 import { toTs } from "./commands/toTs.ts"
+import type { NotCopied } from "./internal/clipboard.ts"
 import { clientToken, comfyBackend, comfyEndpoint, hostToken, hostUrl } from "./internal/config.ts"
+import type { NotDrawn } from "./internal/drawImage.ts"
 import type { InvalidHostConfig } from "./internal/hostConfig.ts"
 import type { UnsafeOutputPath } from "./internal/outputs.ts"
+import type { Unusable } from "./internal/unusable.ts"
 
 type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
 
@@ -106,7 +124,11 @@ type Tag = RpcGroup.Rpcs<typeof ComfyRpcs.ComfyRpcs>["_tag"]
  * The procedures with a derived subcommand. `Run`, `DescribeTemplate` and
  * `RunTemplate` are behind the hand-written `run`; `GetImageStream`,
  * `UploadImage` and `UploadMask` are behind `get-image`, `upload-image` and
- * `upload-mask`, which write and read local files rather than JSON.
+ * `upload-mask`, which write and read local files rather than JSON, as
+ * `GetAssetContentStream` and `UploadAsset` are behind `get-asset-content` and
+ * `upload-asset`. `CreateAssetFromHash`, `AddAssetTags` and `RemoveAssetTags`
+ * are hand-written because `--tags`, the flag their `tags` would be, already
+ * picks a backend on every client command.
  *
  * @since 0.0.0
  * @category constants
@@ -141,14 +163,23 @@ export const commands = [
   "SaveWorkflow",
   "MoveWorkflow",
   "DeleteWorkflow",
-  "ListTemplates"
+  "ListTemplates",
+  "ListAssets",
+  "GetAsset",
+  "HasAssetHash",
+  "UpdateAsset",
+  "DeleteAsset",
+  "ListAssetTags",
+  "RefineAssetTags"
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
  * The procedures an MCP client sees. `QueueStatus`, `Events` and
- * `SubscribeLogs` never end, so they are not tools. `GetImage` returns an MCP image content block, and
- * `UploadImage` and `UploadMask` take base64-encoded image bytes;
- * `GetImageStream` is not one, since a tool's answer is read whole.
+ * `SubscribeLogs` never end, so they are not tools. `GetImage` and
+ * `GetAssetContent` return an MCP image content block, or the size of a file
+ * that is not an image; `UploadImage`, `UploadMask` and `UploadAsset` take
+ * base64-encoded bytes. `GetImageStream` and `GetAssetContentStream` are not
+ * tools, since a tool's answer is read whole.
  *
  * @since 0.0.0
  * @category constants
@@ -186,7 +217,19 @@ export const tools = [
   "SaveWorkflow",
   "MoveWorkflow",
   "DeleteWorkflow",
-  "ListTemplates"
+  "ListTemplates",
+  "ListAssets",
+  "GetAsset",
+  "GetAssetContent",
+  "HasAssetHash",
+  "UploadAsset",
+  "CreateAssetFromHash",
+  "UpdateAsset",
+  "DeleteAsset",
+  "ListAssetTags",
+  "RefineAssetTags",
+  "AddAssetTags",
+  "RemoveAssetTags"
 ] as const satisfies ReadonlyArray<Tag>
 
 /**
@@ -379,6 +422,9 @@ export type Failure<E> =
   | EditorWorkflow.ConversionFailed
   | ComfyError.WorkflowNotFound
   | PngMetadata.InvalidPng
+  | Unusable
+  | NotDrawn
+  | NotCopied
 
 /**
  * @since 0.0.0
@@ -435,6 +481,11 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       withRoutingFlags(Command.provide(getImage, options.client)),
       withRoutingFlags(Command.provide(uploadImage, options.client)),
       withRoutingFlags(Command.provide(uploadMask, options.client)),
+      withRoutingFlags(Command.provide(getAssetContent, options.client)),
+      withRoutingFlags(Command.provide(uploadAsset, options.client)),
+      withRoutingFlags(Command.provide(createAssetFromHash, options.client)),
+      withRoutingFlags(Command.provide(addAssetTags, options.client)),
+      Command.withGlobalFlags(removeAssetTags(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(
         Mcp.mcp({ version: options.version, tools, client, headers: routingHeaders }),
         clientRoutingFlags
@@ -443,7 +494,8 @@ export const run = <E, EC, RC, EN, RN>(options: Options<E, EC, RC, EN, RN>) => {
       Backends.backends,
       Command.withGlobalFlags(codegen(client, routingHeaders), clientRoutingFlags),
       Command.withGlobalFlags(convert(client, routingHeaders), clientRoutingFlags),
-      Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags)
+      Command.withGlobalFlags(toTs(client, routingHeaders), clientRoutingFlags),
+      Command.withGlobalFlags(draw(client, routingHeaders), clientRoutingFlags)
     ])
   )
   return (

@@ -6,18 +6,18 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { Command } from "effect/ui"
-import { ComfyClient, ComfyError, ComfySchema, QueueState } from "effect-comfy"
+import { ComfyClient, ComfyError, ComfyRpcs, ComfySchema, QueueState } from "effect-comfy"
 import { LiveQueue, PromptProgress, QueueTag, SystemStats } from "./queries.ts"
 
 /**
- * Interrupts the currently running prompt, invalidating `QueueTag` when the
- * run exits.
+ * Interrupts the prompt `target` names, or whatever runs with `{ any: true }`,
+ * invalidating `QueueTag` when the run exits.
  *
  * @since 0.0.0
  * @category commands
  */
 export class InterruptPrompt extends Command.Service<InterruptPrompt>()("comfy/InterruptPrompt", {
-  args: { promptId: Schema.optional(ComfySchema.PromptId) },
+  args: { target: ComfyRpcs.Interrupt.payloadSchema },
   success: Schema.Void,
   error: ComfyError.ComfyRequestError,
   mode: "switch",
@@ -26,7 +26,7 @@ export class InterruptPrompt extends Command.Service<InterruptPrompt>()("comfy/I
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      return ({ promptId }) => comfy("Interrupt", promptId === undefined ? {} : { promptId })
+      return ({ target }) => comfy("Interrupt", target)
     })
   )
 }

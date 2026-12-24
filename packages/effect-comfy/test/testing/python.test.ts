@@ -70,4 +70,50 @@ describe("python", () => {
       ["it's", "None", "1.5", "['x']"]
     )
   })
+
+  // Each expected text is what CPython gave for the value.
+  it("quotes text for a query as urllib.parse.quote does with no safe characters", () => {
+    const cases: ReadonlyArray<readonly [text: string, quoted: string]> = [
+      ["cat.png", "cat.png"],
+      ["a b/c&d=\u{e9}", "a%20b%2Fc%26d%3D%C3%A9"],
+      ["_.-~", "_.-~"],
+      ["100%\u{4e2d}\u{1f600}", "100%25%E4%B8%AD%F0%9F%98%80"]
+    ]
+    assert.deepStrictEqual(
+      Array.map(cases, ([text]) => Python.quote(text)),
+      Array.map(cases, ([, quoted]) => quoted)
+    )
+  })
+
+  it("splits off an extension as os.path.splitext does", () => {
+    const cases: ReadonlyArray<readonly [name: string, root: string, extension: string]> = [
+      ["a.tar.gz", "a.tar", ".gz"],
+      ["noext", "noext", ""],
+      [".bashrc", ".bashrc", ""],
+      ["..x", "..x", ""],
+      ["...", "...", ""],
+      ["a.", "a", "."],
+      ["a..b", "a.", ".b"],
+      ["dir.v1/file", "dir.v1/file", ""],
+      ["x/.y.png", "x/.y", ".png"],
+      ["x/.y", "x/.y", ""]
+    ]
+    assert.deepStrictEqual(
+      Array.map(cases, ([name]) => Python.splitext(name)),
+      Array.map(cases, ([, root, extension]) => [root, extension] as const)
+    )
+  })
+
+  it("writes a time as datetime.isoformat does, its microseconds only when there are any", () => {
+    assert.deepStrictEqual(
+      Array.map([0, 1, 1_000_000, 1_790_000_000_123_456, 1_790_000_000_000_500], (micros) => Python.isoformat(micros)),
+      [
+        "1970-01-01T00:00:00",
+        "1970-01-01T00:00:00.000001",
+        "1970-01-01T00:00:01",
+        "2026-09-21T14:13:20.123456",
+        "2026-09-21T14:13:20.000500"
+      ]
+    )
+  })
 })

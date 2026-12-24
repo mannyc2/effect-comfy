@@ -1,0 +1,246 @@
+{
+  "last_node_id": 13,
+  "last_link_id": 0,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "MarkdownNote",
+      "pos": [0, 0],
+      "size": [360, 420],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "headings",
+      "properties": {},
+      "widgets_values": [
+        "# First\nUnder it\n## Second\nUnder it\n### Third\nUnder it\n#### Fourth\nUnder it\n##### Fifth\nUnder it\n###### Sixth\nUnder it\n\n---\n\nAfter a line\n\n# Two\n## In a row\n\nEnd"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 2,
+      "type": "MarkdownNote",
+      "pos": [400, 0],
+      "size": [360, 420],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "lists",
+      "properties": {},
+      "widgets_values": [
+        "Before\n- one\n- two\n  - inner one\n  - inner two\n    - deepest one\n    - deepest two\n- three\n\nBetween\n\n3. third\n4. fourth\n   1. inner\n   2. inner\n10. eleventh?\n\n* star\n  1. ordered in it\n     - and more\n\nAfter"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 3,
+      "type": "MarkdownNote",
+      "pos": [800, 0],
+      "size": [360, 420],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "loose",
+      "properties": {},
+      "widgets_values": [
+        "Before\n\n- one\n\n- two\n\n- three\n\nBetween\n\n- text\n\n  second paragraph\n  - inner\n- next\n\nThen\n\n1. text\n\n   > a quote in it\n\n2. next\n   ```\n   code in it\n   ```\n3. last"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 4,
+      "type": "MarkdownNote",
+      "pos": [1200, 0],
+      "size": [360, 200],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "tasks",
+      "properties": {},
+      "widgets_values": [
+        "Before\n- [ ] to do\n- [x] done\n- [X] done too\n- plain\n  - [ ] inner to do\n\n1. [ ] first\n2. [x] second\n\nAfter"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 5,
+      "type": "MarkdownNote",
+      "pos": [1600, 0],
+      "size": [360, 420],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "quotes",
+      "properties": {},
+      "widgets_values": [
+        "Before\n> a quote\n> on two lines\n\nBetween\n\n> first paragraph\n>\n> second paragraph\n>\n> > a quote in it\n> >\n> > with two paragraphs\n\nBetween\n\n> - a list\n> - in a quote\n>\n> `code` in it\n\n> # A heading\n> in a quote\n\nAfter"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 6,
+      "type": "MarkdownNote",
+      "pos": [0, 500],
+      "size": [420, 420],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "table",
+      "properties": {},
+      "widgets_values": [
+        "Before\n\n| file | size | where |\n| --- | ---: | :---: |\n| `model.safetensors` | 2.1 GB | checkpoints |\n| [vae](https://example.com/vae) | 300 MB | vae |\n| a **bold** one with *more* words than fit on one line of it | 1 | x |\n\nBetween\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nAfter"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 7,
+      "type": "MarkdownNote",
+      "pos": [460, 500],
+      "size": [260, 420],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "narrow table",
+      "properties": {},
+      "widgets_values": [
+        "| model | folder | size | link | note |\n|---|---|---|---|---|\n| flux1-dev-fp8 | diffusion_models | 11.9 GB | [here](https://example.com) | needs a licence |\n| t5xxl | text_encoders | 4.9 GB | [there](https://example.com) | |\n\nAfter"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 8,
+      "type": "MarkdownNote",
+      "pos": [760, 500],
+      "size": [360, 420],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "code",
+      "properties": {},
+      "widgets_values": [
+        "Before\n```\none line\n```\nBetween\n\n```python\nfirst = 1\nsecond = 2\n\nlast = \"a line that is much longer than this note is wide, so that it has to go somewhere\"\n```\n\n    indented code\n\n- in a list\n  ```\n  code\n  more\n  ```\n- next\n\nAfter `inline code` and `more of it` here"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 9,
+      "type": "MarkdownNote",
+      "pos": [1160, 500],
+      "size": [360, 420],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "inline",
+      "properties": {},
+      "widgets_values": [
+        "Some **bold**, some *italic*, some ***both***, some ~~gone~~ and `code`.\nA new line and a [link](https://example.com) with **[a bold link](https://example.com)**.\\\nA hard break and https://example.com/path on its own.  \nAnother with two spaces, a \\*star\\* and an ![picture of a cat](cat.png) in the text.\n\n![A picture](https://example.com/a.png)\n\nAfter the picture, `` a `tick` `` and **`bold code`** and [`linked code`](https://example.com), an &amp; and &copy; and &nbsp; there.\n\n\n\nA very_long_word_that_goes_on_and_on_and_on_until_it_is_far_wider_than_the_note_that_it_is_in_and_must_break end"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 10,
+      "type": "MarkdownNote",
+      "pos": [1560, 500],
+      "size": [360, 420],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "html",
+      "properties": {},
+      "widgets_values": [
+        "Some <b>bold</b>, <i>italic</i>, <strong>strong</strong>, <em>em</em>, <s>gone</s>, <del>gone too</del>, <code>code</code>, <u>under</u>, <a href=\"https://example.com\">a link</a>.<br>A new line<br/>and one more, <!-- not shown --> after a comment.\n\n<h2>A heading</h2>\n\n<div align=\"center\">In a block</div>\n\n<details><summary>More</summary>\n\nWhat is in it\n\n</details>\n\n<p>A paragraph</p>\n\nUse <lora:name:0.8> here, x < y and a > b, <unknown>unknown</unknown>, <font color=\"red\">red</font>, <span style=\"color:red\">a span</span>, H<sub>2</sub>O and x<sup>2</sup>, <kbd>Ctrl</kbd>, <mark>marked</mark>.\n\n<ul><li>one</li><li>two</li></ul>\n\nAfter"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 11,
+      "type": "MarkdownNote",
+      "pos": [0, 1000],
+      "size": [360, 420],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "items",
+      "properties": {},
+      "widgets_values": [
+        "- **bold** one\n  - inner\n- plain one\n  - inner\n- with `code`\n  1. inner\n- [link](https://example.com)\n  > quote\n- plain\n  > quote\n- end\n  # heading\n- and\n  ```\n  code\n  ```\n- last\n\n> - quoted\n>   ```\n>   code\n>   ```\n\nAfter\n\n- a\n- b\n# Right after\ntext\n* * *\nend"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 12,
+      "type": "MarkdownNote",
+      "pos": [400, 1000],
+      "size": [260, 300],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "long code",
+      "properties": {},
+      "widgets_values": [
+        "See `ComfyUI/models/diffusion_models/a-very-long-name-of-a-file-fp16.safetensors` and `one with some words in it that goes on` too, [`linked code that is long enough to wrap`](https://example.com) end."
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    },
+    {
+      "id": 13,
+      "type": "MarkdownNote",
+      "pos": [700, 1000],
+      "size": [300, 200],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "title": "words",
+      "properties": {},
+      "widgets_values": [
+        "Einige Wörter, русские слова, 中文的一些词语在这里，日本語もあります。 😀 an emoji\n\n한국어 단어들 and more words after them, so that the line breaks"
+      ],
+      "color": "#432",
+      "bgcolor": "#653"
+    }
+  ],
+  "links": [],
+  "groups": [],
+  "config": {},
+  "extra": {},
+  "version": 0.4,
+  "id": "00000000-0000-4000-8000-000000000000"
+}

@@ -93,32 +93,12 @@ export class DryRun extends Context.Service<
   }
 >()("effect-comfy/testing/DryRun") {}
 
-// The folders ComfyUI's loaders name a file in with an annotation at the end
-// of its name (`folder_paths.annotated_filepath`), or else the input folder.
-const annotations: ReadonlyArray<readonly [suffix: string, type: ComfySchema.FolderType]> = [
-  [" [input]", "input"],
-  [" [output]", "output"],
-  [" [temp]", "temp"]
-]
-
-// A file name as ComfyUI splits it into its folder and its name.
+// A path as ComfyUI splits it into its folder and its name.
 const splitPath = (path: string): { readonly subfolder: string; readonly filename: string } =>
   Option.match(String.lastIndexOf(path, "/"), {
     onNone: () => ({ subfolder: "", filename: path }),
     onSome: (at) => ({ subfolder: String.slice(path, 0, at), filename: String.slice(path, at + 1) })
   })
-
-const refOf = (name: string): ComfySchema.ImageRef => {
-  const [path, type] = Option.getOrElse(
-    Array.findFirst(annotations, ([suffix, folder]) =>
-      String.endsWith(name, suffix)
-        ? Option.some([String.slice(name, 0, -suffix.length), folder] as const)
-        : Option.none()
-    ),
-    () => [name, "input"] as const
-  )
-  return { ...splitPath(path), type }
-}
 
 const isSameFile = (a: ComfySchema.ImageRef, b: ComfySchema.ImageRef): boolean =>
   a.filename === b.filename && a.subfolder === b.subfolder && a.type === b.type
@@ -134,7 +114,7 @@ const offeredFiles = (specs: Readonly<Record<string, NodeSpec.NodeSpec>>): Reado
         (slot.spec.upload !== undefined || FileLoaders.checksFile(spec.classType, slot.name))
           ? Array.filterMap(slot.spec.options, (choice) =>
               Predicate.isString(choice)
-                ? Result.succeed({ file: refOf(choice), bytes: FakeComfy.imageBytes })
+                ? Result.succeed({ file: ComfySchema.fileRef(choice), bytes: FakeComfy.imageBytes })
                 : Result.failVoid
             )
           : []
@@ -254,7 +234,7 @@ const makeOnPrompt = (options: Options) =>
       const fake = yield* FakeComfy.Fake
       const uploads = yield* fake.uploads
       const refused = ValidatePrompt.validatePrompt(classes, prompt.workflow, prompt.outputs, (name) =>
-        Array.some(uploads, ({ file }) => isSameFile(file, refOf(name)))
+        Array.some(uploads, ({ file }) => isSameFile(file, ComfySchema.fileRef(name)))
       )
       return Option.isSome(refused)
         ? FakeComfy.Outcome.cases.Reject.make(refused.value)
