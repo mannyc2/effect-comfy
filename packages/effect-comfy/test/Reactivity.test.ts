@@ -1,6 +1,22 @@
+import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Context, Deferred, Effect, Fiber, Layer, MutableRef, Option, Queue, Record, Stream } from "effect"
-import { Reactivity } from "effect/reactivity"
+import {
+  Array,
+  Context,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  MutableRef,
+  Option,
+  Queue,
+  Record,
+  Stream,
+  String
+} from "effect"
+import { FetchHttpClient, HttpClient } from "effect/http"
+import { AsyncResult, Atom, AtomRegistry, Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyEvents, ComfyRpcs, ComfySchema } from "../src/index.ts"
 import { FakeComfy, Samples } from "../src/testing/index.ts"
@@ -137,6 +153,87 @@ layer(ReactiveEnv, { buildPerTest: true })("Reactivity and Events", (it) => {
         )
       )
       assert.deepStrictEqual(yield* woken, { [queue]: 1, [history]: 1, [assets]: 1, [assetTags]: 1 })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("invalidates nothing when a run fails before queueing, and invalidates uploads from RunTemplate", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      yield* (yield* ComfyConnection.ComfyConnection).events
+      const reactivity = yield* Reactivity.Reactivity
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+
+      yield* Effect.flip(
+        comfy("Run", { workflow: { "1": { class_type: "BadNode", inputs: {} } } }).pipe(Stream.runDrain)
+      )
+      yield* Effect.flip(
+        comfy("RunTemplate", {
+          source: { _tag: "Inline", workflow: Samples.upscale },
+          uploads: { missingInput: { bytes: FakeComfy.imageBytes, filename: "in.png" } }
+        }).pipe(Stream.runDrain)
+      )
+      assert.deepStrictEqual(yield* woken, {})
+
+      // A template run with uploads invalidates objectInfo alongside the run's keys.
+      yield* comfy("RunTemplate", {
+        source: { _tag: "Inline", workflow: Samples.upscale },
+        uploads: { "Photo.image": { bytes: FakeComfy.imageBytes, filename: "in.png" } }
+      }).pipe(Stream.runDrain)
+      assert.deepStrictEqual(yield* woken, {
+        [objectInfo]: 1,
+        [queue]: 2,
+        [history]: 1,
+        [assets]: 2,
+        [assetTags]: 2
+      })
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("cancels an interrupted run before Reactivity listeners wake", () =>
+    Effect.gen(function* () {
+      const base = yield* ComfyConnection.ComfyConnection
+      const reactivity = yield* Reactivity.Reactivity
+      yield* base.events
+      const trace = MutableRef.make<ReadonlyArray<string>>([])
+      const traced = ComfyConnection.ComfyConnection.of({
+        ...base,
+        http: HttpClient.transform(base.http, (effect, request) =>
+          String.endsWith(request.url, "/interrupt")
+            ? Effect.tap(effect, () =>
+                Effect.sync(() => {
+                  MutableRef.update(trace, (items) => [...items, "interrupt:done"])
+                })
+              )
+            : effect
+        )
+      })
+      const context = yield* Layer.build(
+        Layer.fresh(ComfyClient.layerFromConnection).pipe(
+          Layer.provide(Layer.succeed(ComfyConnection.ComfyConnection, traced))
+        )
+      )
+      const comfy = Context.get(context, ComfyClient.ComfyClient)
+      const started = yield* Deferred.make<void>()
+      const invalidated = yield* Deferred.make<void>()
+      const unregister = reactivity.registerUnsafe([history], () => {
+        MutableRef.update(trace, (items) => [...items, "invalidate:history"])
+        Deferred.doneUnsafe(invalidated, Exit.void)
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(unregister))
+
+      const fiber = yield* comfy("Run", {
+        workflow: { "1": { class_type: "Busy", inputs: {} } }
+      }).pipe(
+        Stream.tap((event) =>
+          ComfySchema.RunEvent.guards.Started(event) ? Deferred.succeed(started, undefined) : Effect.void
+        ),
+        Stream.runDrain,
+        Effect.forkScoped
+      )
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(fiber)
+      yield* Deferred.await(invalidated)
+      assert.deepStrictEqual(MutableRef.get(trace), ["interrupt:done", "invalidate:history"])
     }).pipe(Effect.scoped)
   )
 
@@ -292,6 +389,54 @@ layer(Layer.merge(FakeWithAssets, Reactivity.layer))("ComfyConnection.layerWitho
       yield* Context.get(context, ComfyClient.ComfyClient)("ClearHistory", undefined)
       assert.deepStrictEqual(yield* woken, { [history]: 1 })
       assert.deepStrictEqual(yield* shared.woken, {})
+    }).pipe(Effect.scoped)
+  )
+})
+
+layer(FakeWithAssets, { buildPerTest: true })("Atom.runtime reactivity sharing", (it) => {
+  it.effect("refreshes an Atom.withReactivity query when ComfyClient.layer writes", () =>
+    Effect.gen(function* () {
+      const { baseUrl } = yield* ComfyConnection.ComfyConnection
+      const runtime = Atom.runtime(
+        ComfyClient.layer({ baseUrl }).pipe(
+          Layer.provide(Layer.mergeAll(FetchHttpClient.layer, NodeSocket.layerWebSocketConstructor))
+        )
+      )
+      const listAtom = runtime
+        .atom(
+          Effect.flatMap(ComfyClient.ComfyClient, (comfy) => Effect.map(comfy("ListAssets", {}), (page) => page.total))
+        )
+        .pipe(Atom.withReactivity([assets]))
+      const uploadAtom = runtime.fn<string>()((filename) =>
+        Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
+          comfy("UploadAsset", { content: new TextEncoder().encode(filename), filename, tags: ["input"] })
+        )
+      )
+      const registry = AtomRegistry.make()
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()))
+
+      const seen = yield* Queue.unbounded<number>()
+      const stopList = registry.subscribe(
+        listAtom,
+        (result) => {
+          if (AsyncResult.isSuccess(result) && !result.waiting) {
+            Queue.offerUnsafe(seen, result.value)
+          }
+        },
+        { immediate: true }
+      )
+      const stopUpload = registry.subscribe(uploadAtom, () => {})
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          stopList()
+          stopUpload()
+        })
+      )
+
+      // Trigger initial read and verify 0 -> 1 refresh through the shared Reactivity.layer.
+      assert.strictEqual(yield* Queue.take(seen), 0)
+      registry.set(uploadAtom, "atom-cat.png")
+      assert.strictEqual(yield* Queue.take(seen), 1)
     }).pipe(Effect.scoped)
   )
 })

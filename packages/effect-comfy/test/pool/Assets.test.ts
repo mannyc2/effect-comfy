@@ -1,8 +1,8 @@
 /** The Assets API over several backends, each with an asset database of its own. */
 import { NodeSocket } from "@effect/platform-node"
 import { assert, layer } from "@effect/vitest"
-import { Array, Bytes, Context, Effect, Layer, Option, Queue, Record, Stream } from "effect"
-import { FetchHttpClient } from "effect/http"
+import { Array, Bytes, Context, Effect, Layer, Option, Queue, Record, Ref, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { Reactivity } from "effect/reactivity"
 import { TestClock } from "effect/testing"
 import { ComfyClient, ComfyConnection, ComfyError, ComfyRpcs, ComfySchema } from "../../src/index.ts"
@@ -273,6 +273,52 @@ layer(PlatformLayer, { buildPerTest: true })("ComfyPool reactivity", (it) => {
         yield* woken,
         Record.fromEntries(Array.map(allReactivityKeys, (key) => [key, key === connection ? 2 : 1]))
       )
+    }).pipe(Effect.scoped)
+  )
+
+  it.effect("invalidates every key when a health probe sees a backend recover without a WebSocket", () =>
+    Effect.gen(function* () {
+      const first = yield* fakeBackend(withAssets)
+      const second = yield* fakeBackend(withAssets)
+      const down = yield* Ref.make(false)
+      const toggleable = Layer.effect(
+        HttpClient.HttpClient,
+        Effect.map(HttpClient.HttpClient, (client) =>
+          HttpClient.transform(client, (effect, request) =>
+            Effect.flatMap(Ref.get(down), (blocked) =>
+              blocked && new URL(request.url).origin === second.baseUrl.origin
+                ? Effect.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({ request, description: "offline" })
+                    })
+                  )
+                : effect
+            )
+          )
+        )
+      )
+      const pool = ComfyBackends.layer(
+        { "gpu-0": { connection: { baseUrl: first.baseUrl } }, "gpu-1": { connection: { baseUrl: second.baseUrl } } },
+        { healthCheckInterval: false, unhealthyThreshold: 1 }
+      ).pipe(Layer.provide(toggleable))
+      const context = yield* Layer.build(Layer.mergeAll(pool, Reactivity.layer))
+      const backends = Context.get(context, ComfyBackends.ComfyBackends)
+      const reactivity = Context.get(context, Reactivity.Reactivity)
+      const { woken } = yield* listen(reactivity, allReactivityKeys)
+
+      // Initial healthy probe moves Unknown -> Healthy without refreshing.
+      assert.isTrue(PoolSchema.BackendHealth.guards.Healthy((yield* backends.probe(gpu1)).health))
+      assert.deepStrictEqual(yield* woken, {})
+
+      // Backend fails probe -> Unhealthy (no WebSocket was ever opened).
+      yield* Ref.set(down, true)
+      assert.isTrue(PoolSchema.BackendHealth.guards.Unhealthy((yield* backends.probe(gpu1)).health))
+      assert.deepStrictEqual(yield* woken, {})
+
+      // Backend recovers on probe -> Healthy: every key invalidates once.
+      yield* Ref.set(down, false)
+      assert.isTrue(PoolSchema.BackendHealth.guards.Healthy((yield* backends.probe(gpu1)).health))
+      assert.deepStrictEqual(yield* woken, Record.fromEntries(Array.map(allReactivityKeys, (key) => [key, 1])))
     }).pipe(Effect.scoped)
   )
 })

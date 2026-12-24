@@ -29,7 +29,7 @@ import {
 } from "effect"
 import type { Rpc } from "effect/rpc"
 import { ComfyConnection } from "../ComfyConnection.ts"
-import type * as ComfyRpcs from "../ComfyRpcs.ts"
+import * as ComfyRpcs from "../ComfyRpcs.ts"
 import { filePath, TemplateSource } from "../ComfySchema.ts"
 import type { ComfyRequestError, WorkflowNotFound } from "../ComfyError.ts"
 import type { ApiWorkflow } from "../workflow/ApiWorkflow.ts"
@@ -278,13 +278,22 @@ export const layer: Layer.Layer<Templates, never, ComfyConnection | ComfyHttp | 
           const workflow = Record.isEmptyReadonlyRecord(uploads)
             ? Effect.succeed(applied)
             : Effect.gen(function* () {
-                const uploaded = yield* Effect.all(
-                  Record.map(uploads, (upload) =>
-                    Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
-                      filePath(answer)
-                    )
-                  ),
-                  { concurrency: CONCURRENCY }
+                const uploaded = yield* connection.reactivity.withBatch(
+                  Effect.all(
+                    Record.map(uploads, (upload) =>
+                      connection.reactivity.mutation(
+                        [
+                          ComfyRpcs.ReactivityKeys.objectInfo,
+                          ComfyRpcs.ReactivityKeys.assets,
+                          ComfyRpcs.ReactivityKeys.assetTags
+                        ],
+                        Effect.map(files.upload({ image: upload.bytes, filename: upload.filename }), (answer) =>
+                          filePath(answer)
+                        )
+                      )
+                    ),
+                    { concurrency: CONCURRENCY }
+                  )
                 )
                 // `applied` already holds `params` and the drawn seeds; only
                 // the uploaded file names replace their stand-ins.

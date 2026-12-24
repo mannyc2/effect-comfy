@@ -4,7 +4,7 @@
  * (per-backend handles with no inner RPC hop so `Prompts.CallerGone` and fiber
  * context propagate directly).
  */
-import { Array, Effect, Schema, Stream } from "effect"
+import { Array, Effect, Ref, Schema, Stream } from "effect"
 import type { Reactivity } from "effect/reactivity"
 import type { Rpc, RpcGroup } from "effect/rpc"
 import type { ComfyConnection } from "../ComfyConnection.ts"
@@ -85,20 +85,32 @@ export const makeProcedures = (services: BackendServices): BackendProcedures => 
   const { reactivity } = connection
   const mutating = (changed: Changed) => mutates(reactivity, changed)
 
-  // A run's outputs become assets when ComfyUI's Assets API is on.
+  // A run's outputs become assets when ComfyUI's Assets API is on. Register the
+  // finalizer before `stream` opens so that on interruption `prompts.run`'s own
+  // cancel finalizer finishes before listeners re-fetch queue and history, and
+  // skip invalidation when the run never queued anything.
   const notifyRun = <E, R>(stream: Stream.Stream<RunEvent, E, R>): Stream.Stream<RunEvent, E, R> =>
-    stream.pipe(
-      Stream.tap((event) =>
-        RunEvent.guards.Queued(event) ? reactivity.invalidate([ReactivityKeys.queue]) : Effect.void
-      ),
-      Stream.ensuring(
-        reactivity.invalidate([
-          ReactivityKeys.queue,
-          ReactivityKeys.history,
-          ReactivityKeys.assets,
-          ReactivityKeys.assetTags
-        ])
-      )
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const queued = yield* Ref.make(false)
+        yield* Effect.addFinalizer(() =>
+          Effect.flatMap(Ref.get(queued), (didQueue) =>
+            didQueue
+              ? reactivity.invalidate([
+                  ReactivityKeys.queue,
+                  ReactivityKeys.history,
+                  ReactivityKeys.assets,
+                  ReactivityKeys.assetTags
+                ])
+              : Effect.void
+          )
+        )
+        return Stream.tap(stream, (event) =>
+          RunEvent.guards.Queued(event)
+            ? Effect.andThen(Ref.set(queued, true), reactivity.invalidate([ReactivityKeys.queue]))
+            : Effect.void
+        )
+      })
     )
 
   // `/upload/image` and `/upload/mask` record an asset too.

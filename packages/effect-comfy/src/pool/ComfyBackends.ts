@@ -50,6 +50,7 @@ import { Reactivity } from "effect/reactivity"
 import { Socket } from "effect/socket"
 import * as ComfyConnection from "../ComfyConnection.ts"
 import type { ComfyRequestError } from "../ComfyError.ts"
+import { allReactivityKeys } from "../ComfyRpcs.ts"
 import type * as ComfySchema from "../ComfySchema.ts"
 import type { BackendProcedures, ProcedureFn } from "../internal/operations.ts"
 import * as Previews from "../internal/previews.ts"
@@ -96,7 +97,7 @@ import { NoAvailableBackend, NoBackendReason, UnknownBackend } from "./PoolError
 import { PoolHooks, runHook } from "./PoolHooks.ts"
 import * as PromptDirectory from "./PromptDirectory.ts"
 import { type CopyGate, makeGate, type QueueGate } from "./internal/queueGate.ts"
-import { type BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
+import { BackendHealth, BackendId, type BackendSnapshot, type CircuitState } from "./PoolSchema.ts"
 
 export type { BackendHandle, BackendProcedures, CircuitBreakerOptions, ProcedureFn }
 export { circuitKey, layerCircuitBreaker }
@@ -295,8 +296,9 @@ export class ComfyBackends extends Context.Service<
     readonly circuitBreaker: Effect.Effect<Option.Option<CircuitBreaker.CircuitBreaker>>
     /**
      * The `Reactivity` every backend's connection shares: a write through any
-     * client of the pool, and each backend's WebSocket as it connects,
-     * invalidate `ComfyRpcs.ReactivityKeys` in it.
+     * client of the pool, each backend's WebSocket as it connects, and a health
+     * probe or circuit recovery back to `Healthy` invalidate
+     * `ComfyRpcs.ReactivityKeys` in it.
      *
      * @since 0.0.5
      */
@@ -400,6 +402,11 @@ export class DynamicComfyBackends extends Context.Service<
 const checkEligibleForReserve = (found: BackendRecord): Effect.Effect<void, NoAvailableBackend> =>
   Effect.asVoid(filterEligibleSnapshots([found.snapshot], { kind: "write" }))
 
+const recoveredToHealthy = (transition: Option.Option<readonly [BackendHealth, BackendHealth]>): boolean =>
+  Option.isSome(transition) &&
+  BackendHealth.guards.Healthy(transition.value[1]) &&
+  (BackendHealth.guards.Degraded(transition.value[0]) || BackendHealth.guards.Unhealthy(transition.value[0]))
+
 const buildPool = Effect.fnUntraced(function* <R>(
   initial: ReadonlyArray<readonly [BackendId, BackendRecord]>,
   makeLayerMap: (
@@ -464,19 +471,29 @@ const buildPool = Effect.fnUntraced(function* <R>(
       })
     )
 
+  const refreshAll = Effect.ignoreCause(
+    Effect.sync(() => reactivity.invalidateUnsafe(allReactivityKeys)),
+    { log: true, message: "A Reactivity listener failed" }
+  )
+
   const notifyHealthChange = (
     id: BackendId,
-    transition: Option.Option<readonly [BackendHealth, BackendHealth]>
+    transition: Option.Option<readonly [BackendHealth, BackendHealth]>,
+    refreshOnRecovery = false
   ): Effect.Effect<void> =>
     Option.isSome(transition)
-      ? runHook(hooks, (service) => service.onBackendHealthChange?.(id, transition.value[0], transition.value[1]))
+      ? Effect.andThen(
+          refreshOnRecovery && recoveredToHealthy(transition) ? refreshAll : Effect.void,
+          runHook(hooks, (service) => service.onBackendHealthChange?.(id, transition.value[0], transition.value[1]))
+        )
       : Effect.void
 
   const updateRecord = (
     id: BackendId,
     mutate: (record: BackendRecord) => BackendRecord,
     expectedGeneration?: number,
-    onCommitTx?: (prev: BackendRecord, next: BackendRecord) => Effect.Effect<void>
+    onCommitTx?: (prev: BackendRecord, next: BackendRecord) => Effect.Effect<void>,
+    refreshOnRecovery = false
   ): Effect.Effect<void> =>
     Effect.flatMap(
       Effect.tx(
@@ -505,12 +522,13 @@ const buildPool = Effect.fnUntraced(function* <R>(
           return healthTransition(prev.snapshot.health, nextRecord.snapshot.health)
         })
       ),
-      (transition) => notifyHealthChange(id, transition)
+      (transition) => notifyHealthChange(id, transition, refreshOnRecovery)
     )
 
   const updateRecordOrFail = (
     id: BackendId,
-    mutateTx: (record: BackendRecord) => Effect.Effect<BackendRecord>
+    mutateTx: (record: BackendRecord) => Effect.Effect<BackendRecord>,
+    refreshOnRecovery = false
   ): Effect.Effect<void, UnknownBackend> =>
     Effect.flatMap(
       Effect.tx(
@@ -530,7 +548,7 @@ const buildPool = Effect.fnUntraced(function* <R>(
           return healthTransition(prev.snapshot.health, nextRecord.snapshot.health)
         })
       ),
-      (transition) => notifyHealthChange(id, transition)
+      (transition) => notifyHealthChange(id, transition, refreshOnRecovery)
     )
 
   const onConnectionState = (
@@ -594,23 +612,28 @@ const buildPool = Effect.fnUntraced(function* <R>(
     }))
 
   const onProbeSuccess = (id: BackendId, result: ProbeSuccess, expectedEpoch: number): Effect.Effect<void> =>
-    updateRecord(id, (record) =>
-      record.circuitEpoch !== expectedEpoch
-        ? record
-        : {
-            ...record,
-            probeFailures: 0,
-            lastProbeSucceeded: true,
-            snapshot: {
-              ...record.snapshot,
-              queueRunning: result.queueRunning,
-              queuePending: result.queuePending,
-              ...(result.vramTotal === undefined ? {} : { vramTotal: result.vramTotal }),
-              ...(result.vramFree === undefined ? {} : { vramFree: result.vramFree }),
-              ...(result.comfyuiVersion === undefined ? {} : { comfyuiVersion: result.comfyuiVersion }),
-              lastSeen: result.observedAt
-            }
-          }
+    updateRecord(
+      id,
+      (record) =>
+        record.circuitEpoch !== expectedEpoch
+          ? record
+          : {
+              ...record,
+              probeFailures: 0,
+              lastProbeSucceeded: true,
+              snapshot: {
+                ...record.snapshot,
+                queueRunning: result.queueRunning,
+                queuePending: result.queuePending,
+                ...(result.vramTotal === undefined ? {} : { vramTotal: result.vramTotal }),
+                ...(result.vramFree === undefined ? {} : { vramFree: result.vramFree }),
+                ...(result.comfyuiVersion === undefined ? {} : { comfyuiVersion: result.comfyuiVersion }),
+                lastSeen: result.observedAt
+              }
+            },
+      undefined,
+      undefined,
+      true
     )
 
   const onProbeFailure = (id: BackendId, expectedEpoch: number): Effect.Effect<void> =>
@@ -625,24 +648,30 @@ const buildPool = Effect.fnUntraced(function* <R>(
     )
 
   const onCircuitState = (id: BackendId, circuit: CircuitState, options: CircuitStateOptions): Effect.Effect<void> =>
-    updateRecord(id, (record) => {
-      if (record.circuitEpoch !== options.expectedEpoch) {
-        return record
-      }
-      if (options.onlyIfOpen === true && record.circuit !== "Open") {
-        return record
-      }
-      if (circuit === "Closed") {
-        const recovered = record.circuit === "Open" || record.circuit === "HalfOpen"
-        return {
-          ...record,
-          circuit,
-          probeFailures: 0,
-          lastProbeSucceeded: recovered ? true : record.lastProbeSucceeded
+    updateRecord(
+      id,
+      (record) => {
+        if (record.circuitEpoch !== options.expectedEpoch) {
+          return record
         }
-      }
-      return { ...record, circuit }
-    })
+        if (options.onlyIfOpen === true && record.circuit !== "Open") {
+          return record
+        }
+        if (circuit === "Closed") {
+          const recovered = record.circuit === "Open" || record.circuit === "HalfOpen"
+          return {
+            ...record,
+            circuit,
+            probeFailures: 0,
+            lastProbeSucceeded: recovered ? true : record.lastProbeSucceeded
+          }
+        }
+        return { ...record, circuit }
+      },
+      undefined,
+      undefined,
+      circuit === "Closed"
+    )
 
   const reportQueue = (id: BackendId, running: number, pending: number): Effect.Effect<void> =>
     Effect.flatMap(DateTime.now, (now) =>
@@ -854,7 +883,8 @@ const buildPool = Effect.fnUntraced(function* <R>(
           probeFailures: 0,
           circuit: Option.isSome(breaker) ? "Closed" : prev.circuit
         }
-      })
+      }),
+      true
     )
 
   const refreshCapabilities = (
