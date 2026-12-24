@@ -312,7 +312,9 @@ Writes invalidate `ComfyRpcs.ReactivityKeys` in Effect's `Reactivity`, so an `At
 query with those `reactivityKeys` reads again: `UploadAsset` refreshes the queries on `assets`, a `Run`
 those on `queue`, `history` and `assets` when it ends. Every key is invalidated each time ComfyUI's
 socket connects, as ComfyUI may have restarted meanwhile. Key a query of one asset as
-`{ [ComfyRpcs.ReactivityKeys.assets]: [id] }`. The client uses Effect's own `Reactivity.layer`, which
+`{ [ComfyRpcs.ReactivityKeys.assets]: [id] }` (which, like `assets`, also wakes on other asset changes
+and reconnects), or `[`${ComfyRpcs.ReactivityKeys.assets}:${id}`]` to wake only on mutations of that id.
+The client uses Effect's own `Reactivity.layer`, which
 the atoms and queries built in the same program share; for a `Reactivity` of your own, provide it to
 `ComfyConnection.layerWithoutReactivity`. A remote client of a host invalidates nothing by itself.
 

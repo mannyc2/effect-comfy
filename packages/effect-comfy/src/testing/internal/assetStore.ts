@@ -481,10 +481,17 @@ const viewUrl = (path: string): Option.Option<string> =>
       `/api/view?type=${type}&filename=${Python.quote(filename)}${subfolder === "" ? "" : `&subfolder=${Python.quote(subfolder)}`}`
   )
 
+const neverSelfMimeTypes = ["image/x-exr", "image/vnd.radiance"]
+
 // Whether a browser can show the file itself: not an EXR or HDR image.
-const showsItself = (mimeType: string | undefined, path: string): boolean =>
-  /^(?:image|video|audio|text)\//u.test(mimeType ?? Option.getOrElse(guessType(Python.basename(path)), () => "")) &&
-  !/\.(?:exr|hdr)$/iu.test(path)
+const showsItself = (mimeType: string | undefined, path: string): boolean => {
+  const lower = String.toLowerCase(mimeType ?? Option.getOrElse(guessType(Python.basename(path)), () => ""))
+  return (
+    /^(?:image|video|audio|text)\//u.test(lower) &&
+    !Array.contains(neverSelfMimeTypes, lower) &&
+    !/\.(?:exr|hdr)$/iu.test(path)
+  )
+}
 
 const previewOf = (store: Store, asset: Asset): { readonly preview_id?: string; readonly preview_url?: string } => {
   const { previewId } = asset

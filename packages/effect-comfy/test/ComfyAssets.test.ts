@@ -473,6 +473,30 @@ layer(AssetsServer, { buildPerTest: true })("Assets", (it) => {
       )
     })
   )
+
+  it.effect("matches ComfyUI self-preview MIME rules and rejects metadata_filter", () =>
+    Effect.gen(function* () {
+      const comfy = yield* ComfyClient.ComfyClient
+      const { http } = yield* ComfyConnection.ComfyConnection
+      const upper = yield* comfy("UploadAsset", {
+        content: bytesOf("upper-mime"),
+        filename: "pic.bin",
+        tags: ["input"],
+        mimeType: "IMAGE/PNG"
+      })
+      assert.isDefined(upper.previewUrl)
+      const exr = yield* comfy("UploadAsset", {
+        content: bytesOf("exr-mime"),
+        filename: "hdr.bin",
+        tags: ["input"],
+        mimeType: "image/x-exr"
+      })
+      assert.isUndefined(exr.previewUrl)
+      const response = yield* http.get("/api/assets?metadata_filter={}")
+      assert.strictEqual(response.status, 400)
+      assert.include(yield* response.text, "UNSUPPORTED_PARAM")
+    })
+  )
 })
 
 layer(FakeComfy.layerClientWith({ assets: true }), { buildPerTest: true })("Assets without hashing", (it) => {
@@ -529,8 +553,11 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("Assets that are off", (it)
   it.effect("leaves uploads and runs as they are without it", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
+      const { http } = yield* ComfyConnection.ComfyConnection
       const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img }))
       assert.deepStrictEqual(Record.values(outputs), [{ images: [FakeComfy.outputImage] }])
+      const getHash = yield* http.get(`/api/assets/hash/${hashOf(cat)}`)
+      assert.strictEqual(getHash.status, 404)
     })
   )
 })

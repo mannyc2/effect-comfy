@@ -293,6 +293,13 @@ const listPage = Effect.fnUntraced(function* (): Effect.fn.Return<
   HttpServerRequest.HttpServerRequest
 > {
   const params = yield* queryParams
+  if (Option.isSome(UrlParams.getFirst(params, "metadata_filter"))) {
+    return yield* new Refusal({
+      status: 400,
+      code: "UNSUPPORTED_PARAM",
+      message: "metadata_filter is no longer supported"
+    })
+  }
   const limit = yield* Effect.fromResult(intBetween(params, "limit", { min: 1, max: 500, or: 20 }))
   const offset = yield* Effect.fromResult(intBetween(params, "offset", { min: 0, max: Number.MAX_SAFE_INTEGER, or: 0 }))
   const sort = yield* Effect.fromResult(oneOf(params, "sort", ComfySchema.AssetSortBy, "created_at"))
@@ -657,24 +664,25 @@ export const Routes = Layer.mergeAll(
   HttpRouter.add(
     "GET",
     "/api/assets/hash/:hash",
-    Effect.flatMap(HttpRouter.params, ({ hash = "" }) =>
-      answer(
-        Effect.fnUntraced(function* ({ store }) {
-          if ((yield* HttpServerRequest.HttpServerRequest).method !== "HEAD") {
-            return empty(404)
-          }
-          const sent = decodeSentHash(hash)
-          if (Option.isNone(sent)) {
-            return yield* new Refusal({
-              status: 400,
-              code: "INVALID_HASH",
-              message: "hash must be like 'blake3:<hex>'"
-            })
-          }
-          const found = AssetStore.byHash(yield* Ref.get(store), sent.value)
-          return empty(Option.isSome(found) ? 200 : 404)
-        })
-      )
+    Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+      request.method !== "HEAD"
+        ? Effect.succeed(empty(404))
+        : Effect.flatMap(HttpRouter.params, ({ hash = "" }) =>
+            answer(
+              Effect.fnUntraced(function* ({ store }) {
+                const sent = decodeSentHash(hash)
+                if (Option.isNone(sent)) {
+                  return yield* new Refusal({
+                    status: 400,
+                    code: "INVALID_HASH",
+                    message: "hash must be like 'blake3:<hex>'"
+                  })
+                }
+                const found = AssetStore.byHash(yield* Ref.get(store), sent.value)
+                return empty(Option.isSome(found) ? 200 : 404)
+              })
+            )
+          )
     )
   ),
   HttpRouter.add(
