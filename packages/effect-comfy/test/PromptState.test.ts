@@ -50,6 +50,19 @@ const timedScan = (
 ): ReadonlyArray<PromptState.PromptState> =>
   Array.scan(events, PromptState.initial, (state, [at, event]) => PromptState.reduce(state, event, { at }))
 
+// A step of a node's progress bar.
+const step = (node: string, value: number, max: number) => RunEvent.cases.Progress.make({ promptId, node, value, max })
+
+// The node whose progress each new reading shows, and its rate.
+const ratesOf = (states: ReadonlyArray<PromptState.PromptState>) =>
+  Array.map(
+    Array.dedupeAdjacentWith(
+      Array.filter(states, (state) => state.progress !== undefined),
+      (a, b) => a.progress === b.progress
+    ),
+    ({ progress, stepsPerSecond }) => [progress?.node, stepsPerSecond]
+  )
+
 const finalOf = <A>(all: ReadonlyArray<A>): A => Option.getOrElse(Array.last(all), () => assert.fail("no snapshot"))
 
 // Each event after the time before it has passed.
@@ -509,6 +522,130 @@ describe("PromptState", () => {
     assert.isUndefined(untimed.stepsPerSecond)
     assert.deepStrictEqual(untimed.progress, { node: "3", value: 5, max: 10 })
   })
+
+  it("gives the rate of the node whose progress it shows, over that node's own steps, while others report theirs", () => {
+    const states = timedScan([
+      [0, reported({ "1": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+      [1000, step("1", 1, 10)],
+      // A node that starts beside it takes nothing from its rate.
+      [1500, reported({ "1": "running", "2": "running" })],
+      [1500, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [2000, step("1", 3, 10)],
+      [2500, step("2", 1, 4)],
+      [4000, step("1", 7, 10)],
+      [4500, step("2", 2, 4)],
+      [5000, reported({ "1": "finished", "2": "running" })],
+      [6500, step("2", 3, 4)]
+    ])
+    assert.deepStrictEqual(ratesOf(states), [
+      ["1", undefined],
+      ["1", 2],
+      ["2", undefined],
+      ["1", 2],
+      ["2", 0.5],
+      ["2", 0.5]
+    ])
+  })
+
+  it("gives each turn of a loop its own rate when turns overlap", () => {
+    const both = { [turn(0)]: ["running", "3"], [turn(1)]: ["running", "3"] } as const
+    const states = timedScan([
+      [0, reported({ [turn(0)]: ["running", "3"] })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: turn(0) })],
+      [100, reported(both)],
+      [100, RunEvent.cases.Executing.make({ promptId, node: turn(1) })],
+      [1000, step(turn(0), 1, 8)],
+      [1500, step(turn(1), 1, 8)],
+      [2000, step(turn(0), 5, 8)],
+      [2500, step(turn(1), 2, 8)],
+      [3000, reported({ [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] })],
+      [3500, step(turn(1), 3, 8)]
+    ])
+    assert.deepStrictEqual(ratesOf(states), [
+      [turn(0), undefined],
+      [turn(1), undefined],
+      [turn(0), 4],
+      [turn(1), 1],
+      [turn(1), 1]
+    ])
+  })
+
+  it("goes on with a node's rate when ComfyUI names the node again, as it does after a reconnect", () => {
+    const states = timedScan([
+      [0, reported({ "3": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [1000, step("3", 1, 10)],
+      [2000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [5000, step("3", 9, 10)]
+    ])
+    assert.deepStrictEqual(ratesOf(states), [
+      ["3", undefined],
+      ["3", 2]
+    ])
+    assert.isUndefined(finalOf(states).otherProgress)
+  })
+
+  it("keeps the progress of the nodes that run beside the one it shows, and only while they run", () => {
+    // "1" reports a step in each turn of a loop over "3".
+    const turns = Array.makeBy(50, (n) => {
+      const at = n * 1000
+      const before = Record.fromEntries(Array.makeBy(n, (i) => [turn(i), ["finished", "3"]] as const))
+      const running = reported({ "1": "running", ...before, [turn(n)]: ["running", "3"] })
+      const finished = reported({ "1": "running", ...before, [turn(n)]: ["finished", "3"] })
+      return [
+        [at, running],
+        [at, RunEvent.cases.Executing.make({ promptId, node: turn(n) })],
+        [at + 200, step(turn(n), 1, 3)],
+        [at + 300, step("1", n + 1, 50)],
+        [at + 700, step(turn(n), 2, 3)],
+        [at + 900, finished]
+      ] as const
+    })
+    const states = timedScan(Array.flatten(turns))
+    assert.strictEqual(Math.max(...Array.map(states, (state) => state.otherProgress?.length ?? 0)), 1)
+    assert.deepStrictEqual(
+      Array.map(Array.takeRight(ratesOf(states), 3), ([, rate]) => rate),
+      [undefined, 1, 2]
+    )
+    const last = finalOf(states)
+    assert.deepStrictEqual(
+      Array.map(last.otherProgress ?? [], ({ node }) => node),
+      ["1"]
+    )
+
+    // A node that went back to waiting for an input is left out of the reports.
+    assert.isUndefined(PromptState.reduce(last, reported({}), { at: 50_000 }).otherProgress)
+    const done = RunEvent.cases.Succeeded.make({ promptId, outputs: {} })
+    assert.isUndefined(PromptState.reduce(last, done, { at: 50_000 }).otherProgress)
+    const failure = new ComfyError.RunFailed({ promptId, nodeId: "1", message: "no credit" })
+    assert.isUndefined(PromptState.fail(last, failure, { at: 50_000 }).otherProgress)
+
+    // Without states, a node that starts means that the one before has ended.
+    const unreported = timedScan([
+      [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+      [100, step("1", 1, 4)],
+      [200, RunEvent.cases.Executing.make({ promptId, node: "3" })]
+    ])
+    assert.isUndefined(finalOf(unreported).otherProgress)
+  })
+
+  it.effect("goes on with the rate of each node from a snapshot sent as JSON", () =>
+    Effect.gen(function* () {
+      const sent = yield* encodeJson(
+        finalOf(
+          timedScan([
+            [0, reported({ "1": "running", "2": "running" })],
+            [1000, step("1", 1, 10)],
+            [2000, step("2", 1, 10)]
+          ])
+        )
+      )
+      const first = PromptState.reduce(yield* decodeJson(sent), step("1", 7, 10), { at: 3000 })
+      assert.strictEqual(first.stepsPerSecond, 3)
+      assert.strictEqual(PromptState.reduce(first, step("2", 5, 10), { at: 4000 }).stepsPerSecond, 2)
+    })
+  )
 
   it("times each node from its start to the next node's, or the prompt's end, when ComfyUI reports no states", () => {
     const states = timedScan([
