@@ -58,6 +58,11 @@
       "types": "./dist/pool/index.d.ts",
       "default": "./dist/pool/index.js"
     },
+    "./records": {
+      "@effect-comfy/source": "./src/records/index.ts",
+      "types": "./dist/records/index.d.ts",
+      "default": "./dist/records/index.js"
+    },
     "./testing": {
       "@effect-comfy/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",

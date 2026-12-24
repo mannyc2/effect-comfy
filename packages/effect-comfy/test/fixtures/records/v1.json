@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "id": "20260314-150926535-5f0c1a",
+  "startedAt": "2026-03-14T15:09:26.535Z",
+  "writtenAt": "2026-03-14T15:09:41.102Z",
+  "key": "1c0ffee5",
+  "source": {
+    "kind": "file",
+    "name": "~3f2a9c01b2c3"
+  },
+  "server": {
+    "url": "ws://gpu.example:8189",
+    "backend": "gpu-1",
+    "comfyui": "0.48.0",
+    "pytorch": "2.9.0+cu128",
+    "python": "3.13.1",
+    "os": "linux",
+    "devices": [
+      {
+        "name": "cuda:0 NVIDIA GeForce RTX 4090 : cudaMallocAsync",
+        "vramTotal": 25757220864
+      }
+    ],
+    "bootId": "b007"
+  },
+  "promptId": "00000000-0000-4000-8000-000000000001",
+  "queueNumber": 12,
+  "workflow": {
+    "3": {
+      "class_type": "KSampler",
+      "inputs": {
+        "seed": 7,
+        "steps": 20,
+        "cfg": 6.5,
+        "sampler_name": "euler",
+        "scheduler": "karras",
+        "denoise": 1,
+        "model": ["10", 0],
+        "positive": ["6", 0],
+        "negative": ["~aa11bb22cc33", 0],
+        "latent_image": ["5", 0]
+      }
+    },
+    "4": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "made-up-xl.safetensors"
+      }
+    },
+    "5": {
+      "class_type": "EmptyLatentImage",
+      "inputs": {
+        "width": 1024,
+        "height": 1024,
+        "batch_size": 1
+      }
+    },
+    "6": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "~0d15ea5e0001",
+        "clip": ["10", 1]
+      }
+    },
+    "~aa11bb22cc33": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "",
+        "clip": ["10", 1]
+      }
+    },
+    "10": {
+      "class_type": "Power Lora Loader (rgthree)",
+      "inputs": {
+        "lora_1": {
+          "on": true,
+          "lora": "made-up-ink.safetensors",
+          "strength": 0.8
+        },
+        "~77aa77aa77aa": "~123412341234",
+        "model": ["4", 0],
+        "clip": ["4", 1]
+      }
+    },
+    "8": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["3", 0],
+        "vae": ["4", 2]
+      }
+    },
+    "9": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "filename_prefix": "~5a5a5a5a5a5a",
+        "images": ["8", 0]
+      }
+    }
+  },
+  "queued": 41.2,
+  "running": 3120.5,
+  "lastEvent": 14550.8,
+  "ended": 14566.9,
+  "outcome": {
+    "_tag": "Failed",
+    "node": "8",
+    "classType": "VAEDecode",
+    "exceptionType": "torch.OutOfMemoryError",
+    "outOfMemory": true,
+    "message": "CUDA out of memory. Tried to allocate 2.50 GiB"
+  },
+  "cached": ["4", "5", "10"],
+  "nodes": {
+    "6": {
+      "ms": 210.4,
+      "turns": 1
+    },
+    "~aa11bb22cc33": {
+      "ms": 38,
+      "turns": 1
+    },
+    "3": {
+      "ms": 10890.2,
+      "turns": 2,
+      "steps": 20,
+      "firstStepMs": 4100.7,
+      "timedSteps": 18,
+      "timedMs": 6230.1
+    },
+    "8": {
+      "ms": 300.6,
+      "turns": 1,
+      "since": 14250.2,
+      "bar": {
+        "value": 1,
+        "max": 4
+      }
+    }
+  },
+  "turns": [
+    {
+      "node": "6",
+      "start": 3120.5,
+      "end": 3330.9
+    },
+    {
+      "node": "~aa11bb22cc33",
+      "start": 3330.9,
+      "end": 3368.9
+    },
+    {
+      "node": "3",
+      "start": 3368.9,
+      "end": 14250.2
+    }
+  ],
+  "turnsLeftOut": 1,
+  "leftOut": [
+    {
+      "code": "required_input_missing",
+      "node": "11",
+      "classType": "PreviewImage",
+      "input": "images"
+    }
+  ]
+}

@@ -58,6 +58,7 @@
 import { Array, BigInt, Clock, Effect, Exit, Function, Option, Record, Ref, References, Stream, Tracer } from "effect"
 import { type NodeProgress, RunEvent } from "./ComfySchema.ts"
 import { runningNodes, shownAs } from "./internal/runningNodes.ts"
+import * as Steps from "./internal/steps.ts"
 import { nodeOf } from "./internal/workflowNode.ts"
 import type { ApiWorkflow } from "./workflow/ApiWorkflow.ts"
 
@@ -78,21 +79,10 @@ interface Trace {
   readonly workflow: ApiWorkflow | undefined
 }
 
-interface Bar {
-  readonly value: number
-  readonly max: number
-}
-
-// A node's span while it runs, and its progress so far: the bar it shows now,
-// the steps of those before, and its first and last readings. A loop's copies
-// of the node, and the nodes it expanded into, may each show one, so the bars
-// are kept by ComfyUI's own ids.
+// A node's span while it runs, and its progress so far.
 interface Running {
   readonly span: Tracer.Span
-  readonly earlierSteps: number
-  readonly bars: Record.ReadonlyRecord<string, Bar>
-  readonly first: { readonly steps: number; readonly at: bigint } | undefined
-  readonly lastAt: bigint
+  readonly steps: Steps.Steps<bigint>
 }
 
 interface Tracking {
@@ -112,9 +102,6 @@ const now = Effect.flatMap(References.TracerTimingEnabled, (timing) =>
   timing ? Clock.currentTimeNanos : Effect.succeed(0n)
 )
 
-const stepsOf = (node: Pick<Running, "bars" | "earlierSteps">): number =>
-  Array.reduce(Record.values(node.bars), node.earlierSteps, (steps, bar) => steps + bar.value)
-
 // Ends a span at `at`, or at its start when that is later: `at` is read before
 // the span is made, and the system clock can be set back.
 const endSpan = (span: Tracer.Span, at: bigint, exit: Exit.Exit<unknown, unknown>): void =>
@@ -122,33 +109,21 @@ const endSpan = (span: Tracer.Span, at: bigint, exit: Exit.Exit<unknown, unknown
 
 const endNode = (node: Running, at: bigint, exit: Exit.Exit<unknown, unknown>): Effect.Effect<void> =>
   Effect.sync(() => {
-    const { span } = node
+    const {
+      span,
+      steps: { first, lastAt }
+    } = node
     span.attribute("comfy.duration_ms", Number(BigInt.max(at - span.status.startTime, 0n)) / 1_000_000)
-    if (node.first !== undefined) {
-      const steps = stepsOf(node)
-      const seconds = Number(node.lastAt - node.first.at) / 1_000_000_000
+    if (first !== undefined) {
+      const steps = Steps.total(node.steps)
+      const seconds = Number(lastAt - first.at) / 1_000_000_000
       span.attribute("comfy.steps", steps)
-      if (steps > node.first.steps && seconds > 0) {
-        span.attribute("comfy.steps_per_second", (steps - node.first.steps) / seconds)
+      if (steps > first.steps && seconds > 0) {
+        span.attribute("comfy.steps_per_second", (steps - first.steps) / seconds)
       }
     }
     endSpan(span, at, exit)
   })
-
-// A progress reading of `source`, ComfyUI's id. A bar of another length, or one
-// that went back, is its next bar.
-const read = (node: Running, source: string, { max, value }: Bar, at: bigint): Running => {
-  const replaced = Option.filter(Record.get(node.bars, source), (bar) => max !== bar.max || value < bar.value)
-  const earlierSteps = node.earlierSteps + Option.match(replaced, { onNone: () => 0, onSome: (bar) => bar.value })
-  const bars = Record.set(node.bars, source, { value, max })
-  return {
-    ...node,
-    earlierSteps,
-    bars,
-    first: node.first ?? { steps: stepsOf({ earlierSteps, bars }), at },
-    lastAt: at
-  }
-}
 
 const classOf = (trace: Trace, id: string): Option.Option<string> =>
   Option.map(trace.workflow === undefined ? Option.none() : nodeOf(trace.workflow, id), (node) => node.class_type)
@@ -209,7 +184,7 @@ const followed = Effect.fnUntraced(function* (trace: Trace, state: Tracking, eve
     (id) =>
       Effect.map(nodeSpan(trace, id, false), (span): readonly [id: string, node: Running] => [
         id,
-        { span, earlierSteps: 0, bars: {}, first: undefined, lastAt: at }
+        { span, steps: Steps.none(at) }
       ])
   )
   const running = { ...Record.filter(before, (_, id) => Array.contains(ids, id)), ...Record.fromEntries(begun) }
@@ -229,12 +204,15 @@ const cached = (trace: Trace, ids: ReadonlyArray<string>): Effect.Effect<void> =
     { discard: true }
   )
 
-const progress = (state: Tracking, reading: Bar & { readonly nodeId: string | null }, at: bigint): Tracking => {
+const progress = (state: Tracking, reading: Steps.Bar & { readonly nodeId: string | null }, at: bigint): Tracking => {
   const source = reading.nodeId ?? state.current
   if (source === undefined) {
     return state
   }
-  const running = Record.modify(state.running, shownAs(state.nodes, source), (node) => read(node, source, reading, at))
+  const running = Record.modify(state.running, shownAs(state.nodes, source), (node) => ({
+    ...node,
+    steps: Steps.read(node.steps, source, reading, at)
+  }))
   return { ...state, running: Option.getOrElse(running, () => state.running) }
 }
 
