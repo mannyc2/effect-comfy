@@ -87,7 +87,7 @@ export class InvalidAnswer extends Schema.TaggedError<InvalidAnswer, { readonly 
  * `HttpClientError`:
  *
  * ```ts
- * comfy("GetSystemStats", undefined).pipe(
+ * comfy("GetSystemStats").pipe(
  *   Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () => Effect.succeed(undefined))
  * )
  * ```

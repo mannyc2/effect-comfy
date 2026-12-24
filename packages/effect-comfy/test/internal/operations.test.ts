@@ -11,8 +11,8 @@ layer(FakeComfy.layerClient)("GetFeatures and GetNodeReplacements", (test) => {
   test.effect("read ComfyUI's flags, all of them, and its replacements for its own nodes", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), FakeComfy.serverFeatures)
-      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {
+      assert.deepStrictEqual(yield* comfy("GetFeatures"), FakeComfy.serverFeatures)
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements"), {
         ResizeImagesByLongerEdge: [
           {
             newClass: "ImageScaleToMaxDimension",
@@ -88,8 +88,8 @@ layer(Odd)("GetFeatures and GetNodeReplacements of a ComfyUI with custom nodes",
   test.effect("leave out what they cannot read, and keep the rest", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      assert.deepStrictEqual(yield* comfy("GetFeatures", undefined), { supports_preview_metadata: true, custom: [1] })
-      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {
+      assert.deepStrictEqual(yield* comfy("GetFeatures"), { supports_preview_metadata: true, custom: [1] })
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements"), {
         OldSampler: [
           {
             newClass: "NewSampler",
@@ -120,8 +120,8 @@ describe("GetNodeReplacements of a ComfyUI without the route", () => {
         )
       )
       const comfy = Context.get(context, ComfyClient.ComfyClient)
-      assert.deepStrictEqual(yield* comfy("GetNodeReplacements", undefined), {})
-      assert.strictEqual((yield* Effect.flip(comfy("GetFeatures", undefined))).status, 404)
+      assert.deepStrictEqual(yield* comfy("GetNodeReplacements"), {})
+      assert.strictEqual((yield* Effect.flip(comfy("GetFeatures"))).status, 404)
     }).pipe(Effect.scoped)
   )
 })

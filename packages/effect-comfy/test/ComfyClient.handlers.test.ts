@@ -34,8 +34,8 @@ layer(Env, { buildPerTest: true })("ComfyClient.layerReplacing", (it) => {
   it.effect("answers with the handlers in front, each calling the client behind it, and passes headers on", () =>
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      yield* comfy("GetQueue", undefined)
-      yield* comfy("GetQueue", undefined).pipe(ComfyClient.withHeaders({ "x-tenant": "studio-a" }))
+      yield* comfy("GetQueue")
+      yield* comfy("GetQueue").pipe(ComfyClient.withHeaders({ "x-tenant": "studio-a" }))
       const outputs = yield* ComfySchema.outputsOf(comfy("Run", { workflow: Samples.txt2img }))
       assert.strictEqual(ComfySchema.imagesOf(outputs).length, 1)
       assert.deepStrictEqual(yield* Queue.clear(yield* Seen), [
@@ -87,7 +87,7 @@ layer(Env, { buildPerTest: true })("ComfyClient.layerReplacing", (it) => {
       // Callers without `exactOptionalPropertyTypes` can write this, so the types here do not allow it.
       const unset: object = { GetQueue: undefined }
       const services = yield* Layer.build(ComfyClient.layerReplacing(() => unset))
-      const { pending, running } = yield* Context.get(services, ComfyClient.ComfyClient)("GetQueue", undefined)
+      const { pending, running } = yield* Context.get(services, ComfyClient.ComfyClient)("GetQueue")
       assert.deepStrictEqual([running, pending], [[], []])
     }).pipe(Effect.scoped)
   )

@@ -14,7 +14,7 @@
  * @since 0.0.3
  */
 import { Context, Effect, Layer, Match } from "effect"
-import type { Rpc, RpcClient, RpcGroup } from "effect/rpc"
+import type { Rpc, RpcGroup } from "effect/rpc"
 import * as ComfyClient from "../ComfyClient.ts"
 import { ComfyRpcs } from "../ComfyRpcs.ts"
 import * as InProcess from "../internal/inProcess.ts"
@@ -24,7 +24,7 @@ import { makeHandlers } from "./internal/dispatch.ts"
 import { type PoolDispatchConfig, resolvePoolRuntime } from "./internal/runtime.ts"
 import { toComfyRequestError } from "./PoolError.ts"
 import * as PoolRouting from "./PoolRouting.ts"
-import type { CallError } from "../internal/erasedRpc.ts"
+import type { Client, CallError } from "../internal/erasedRpc.ts"
 
 /**
  * `ComfyRpcs` wrapped with `PoolRouting.Routing` (no transport auth or
@@ -54,10 +54,9 @@ export interface Options extends PoolDispatchConfig {}
  * @since 0.0.3
  * @category services
  */
-export class PoolClient extends Context.Service<
-  PoolClient,
-  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof PooledRpcs>>
->()("effect-comfy/pool/PoolClient") {}
+export class PoolClient extends Context.Service<PoolClient, Client<RpcGroup.Rpcs<typeof PooledRpcs>>>()(
+  "effect-comfy/pool/PoolClient"
+) {}
 
 type PooledDeclared = CallError<RpcGroup.Rpcs<typeof PooledRpcs>>
 type ComfyDeclared = CallError<RpcGroup.Rpcs<typeof ComfyRpcs>>

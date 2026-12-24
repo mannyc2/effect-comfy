@@ -557,7 +557,7 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
       const waiting = yield* queuedId(scenario("Waits"), yield* ComfySchema.randomPromptId)
       const twice = yield* ComfySchema.randomPromptId
       yield* Effect.forEach(["a", "b"], (prefix) => queuedId(plain(prefix), twice))
-      const pending = Effect.map(comfy("GetQueue", undefined), (queue) =>
+      const pending = Effect.map(comfy("GetQueue"), (queue) =>
         Array.sort(
           Array.map(queue.pending, (entry): string => entry.promptId),
           Order.String
@@ -588,7 +588,7 @@ layer(Env, { buildPerTest: true })("FakeComfy queue", (it) => {
       // A Busy prompt holds the worker while the others are queued behind it.
       const busy = yield* ComfySchema.randomPromptId
       yield* comfy("QueuePrompt", { workflow: scenario("Busy"), promptId: busy })
-      yield* Stream.runHead(Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1))
+      yield* Stream.runHead(Stream.filter(comfy("QueueStatus"), (queue) => queue.running.length === 1))
       const [a, b, c, d] = [
         yield* ComfySchema.randomPromptId,
         yield* ComfySchema.randomPromptId,
@@ -1956,7 +1956,7 @@ for (const [transport, env] of transports) {
           assert.deepStrictEqual(yield* jsonAt("/object_info/Upscaler"), customClasses)
           // A class it was not given is one ComfyUI does not have.
           assert.deepStrictEqual(yield* jsonAt("/object_info/LoadImage"), {})
-          assert.deepStrictEqual(yield* comfy("ListModelFolders", undefined), ["unet", "upscale_models"])
+          assert.deepStrictEqual(yield* comfy("ListModelFolders"), ["unet", "upscale_models"])
           assert.deepStrictEqual(yield* comfy("ListModels", { folder: "unet" }), ["flux1-dev.safetensors"])
           assert.strictEqual(yield* statusAt("/models/checkpoints"), 404)
           assert.deepStrictEqual(yield* jsonAt("/system_stats"), customStats)
@@ -2432,7 +2432,7 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("FakeComfy in memory", (it)
       const comfy = yield* ComfyClient.ComfyClient
       const busy = yield* ComfySchema.randomPromptId
       yield* comfy("QueuePrompt", { workflow: scenario("Busy"), promptId: busy })
-      yield* Stream.runHead(Stream.filter(comfy("QueueStatus", undefined), (queue) => queue.running.length === 1))
+      yield* Stream.runHead(Stream.filter(comfy("QueueStatus"), (queue) => queue.running.length === 1))
       yield* comfy("Interrupt", { any: true })
       const ended = yield* Effect.flip(Stream.runDrain(comfy("WatchPrompt", { promptId: busy })))
       assert.instanceOf(ended, ComfyError.RunInterrupted)

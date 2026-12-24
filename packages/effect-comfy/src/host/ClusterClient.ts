@@ -39,7 +39,7 @@ import { toComfyRequestError } from "../pool/PoolError.ts"
 import { AllClusterRpcs, HostAllClusterRpcs } from "./ClusterRpcs.ts"
 import { makeClusterHandlers } from "./internal/clusterHandlers.ts"
 import { MultiHostRpcs } from "./MultiHost.ts"
-import type { CallError } from "../internal/erasedRpc.ts"
+import type { CallError, Client } from "../internal/erasedRpc.ts"
 
 /**
  * Flat RPC client for `MultiHostRpcs` exposing the full typed pool and guard
@@ -50,10 +50,9 @@ import type { CallError } from "../internal/erasedRpc.ts"
  * @since 0.0.3
  * @category services
  */
-export class ClusterClient extends Context.Service<
-  ClusterClient,
-  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof MultiHostRpcs>>
->()("effect-comfy/host/ClusterClient") {}
+export class ClusterClient extends Context.Service<ClusterClient, Client<RpcGroup.Rpcs<typeof MultiHostRpcs>>>()(
+  "effect-comfy/host/ClusterClient"
+) {}
 
 /**
  * Flat RPC client for `ClusterRpcs.HostAllClusterRpcs` (the 8 read-only
@@ -75,7 +74,7 @@ export class ClusterClient extends Context.Service<
  */
 export class ClusterControl extends Context.Service<
   ClusterControl,
-  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>
+  Client<RpcGroup.Rpcs<typeof HostAllClusterRpcs>, RpcClientError.RpcClientError>
 >()("effect-comfy/host/ClusterControl") {}
 
 type MultiHostDeclared = CallError<RpcGroup.Rpcs<typeof MultiHostRpcs>>

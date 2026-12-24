@@ -46,7 +46,7 @@ const describeEvent = ComfySchema.RunEvent.match({
  * change, for as long as it is read.
  */
 const promptsInTurn = (comfy: ComfyClient.ComfyClient["Service"]) =>
-  comfy("QueueStatus", undefined).pipe(
+  comfy("QueueStatus").pipe(
     Stream.filterMap((queue) =>
       Result.fromOption(Array.head(Array.appendAll(queue.running, queue.pending)), () => undefined)
     ),
@@ -61,7 +61,7 @@ const promptsInTurn = (comfy: ComfyClient.ComfyClient["Service"]) =>
 export const watchQueue = Stream.unwrap(
   Effect.gen(function* () {
     const comfy = yield* ComfyClient.ComfyClient
-    const queue = Stream.map(comfy("QueueStatus", undefined), (status) => describeQueue(status))
+    const queue = Stream.map(comfy("QueueStatus"), (status) => describeQueue(status))
 
     // Follow each prompt to its end, one after another. `WatchPrompt` follows
     // a prompt queued by anyone (the editor, another program, this one) from

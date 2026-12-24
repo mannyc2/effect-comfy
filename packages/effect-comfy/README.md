@@ -28,7 +28,7 @@ declare const workflow: Record<string, unknown>
 
 const program = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  yield* Console.log(yield* comfy("GetSystemStats", undefined))
+  yield* Console.log(yield* comfy("GetSystemStats"))
   yield* comfy("Run", { workflow }).pipe(Stream.runForEach(Console.log))
 })
 
@@ -163,7 +163,7 @@ Its `reason` says which (`ComfyUnreachable`, `ErrorStatus` or `InvalidAnswer`), 
 names ComfyUI's address. Recover from one with `Effect.catchReason`:
 
 ```ts
-comfy("GetSystemStats", undefined).pipe(
+comfy("GetSystemStats").pipe(
   Effect.catchReason("ComfyRequestError", "ComfyUnreachable", () => Effect.succeed(undefined))
 )
 ```

@@ -68,7 +68,7 @@ export class ClearQueue extends Command.Service<ClearQueue>()("comfy/ClearQueue"
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      return () => comfy("ClearQueue", undefined)
+      return () => comfy("ClearQueue")
     })
   )
 }

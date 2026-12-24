@@ -66,7 +66,7 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
           Layer.provide(NodeSocket.layerWebSocketConstructor)
         )
       )
-      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined)).pipe(
+      const stats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
         Effect.provide(remoteClient)
       )
       assert.strictEqual(stats.system.os, "posix")
@@ -88,9 +88,9 @@ layer(FakeBackend, { buildPerTest: true })("layerServer: SSR pages + ComfyHost o
           headers: { cookie, origin: httpOrigin }
         }).pipe(Layer.provide(NodeSocket.layerWebSocketConstructor))
       )
-      const browserStats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) =>
-        comfy("GetSystemStats", undefined)
-      ).pipe(Effect.provide(browserClient))
+      const browserStats = yield* Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats")).pipe(
+        Effect.provide(browserClient)
+      )
       assert.strictEqual(browserStats.system.os, "posix")
 
       const crossOrigin = yield* http.execute(

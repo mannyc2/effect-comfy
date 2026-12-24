@@ -377,9 +377,7 @@ layer(BaseEnv, { buildPerTest: true })("multi-backend comfy serve, client routin
               const browser = yield* Layer.build(
                 ClusterClient.layerComfyClient({ url, headers: { cookie, origin: page } })
               )
-              const answer = yield* Effect.exit(
-                Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats", undefined)
-              )
+              const answer = yield* Effect.exit(Context.get(browser, ComfyClient.ComfyClient)("GetSystemStats"))
               return Exit.isSuccess(answer)
             })
           )

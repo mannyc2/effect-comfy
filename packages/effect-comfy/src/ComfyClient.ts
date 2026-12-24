@@ -46,7 +46,7 @@ import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { errorStatus } from "./internal/http.ts"
-import { type CallError, type Handlers, replacing } from "./internal/erasedRpc.ts"
+import { type CallError, type Client, type Handlers, replacing } from "./internal/erasedRpc.ts"
 import * as InProcess from "./internal/inProcess.ts"
 import {
   httpProtocolLayer,
@@ -58,7 +58,9 @@ import { RateLimited, Unauthorized } from "./RpcGuards.ts"
 
 /**
  * One function for every procedure in `ComfyRpcs`, called by name:
- * `comfy("ListModels", { folder: "checkpoints" })`. A streaming procedure,
+ * `comfy("ListModels", { folder: "checkpoints" })`, and `comfy("GetQueue")`
+ * for one that takes no payload (since 0.0.5; with call options, give
+ * `undefined` in its place). A streaming procedure,
  * such as `Run`, gives a `Stream`, and the others an `Effect`. The layer that
  * provides it decides only where the calls go: with any layer, a call fails
  * only with its procedure's declared errors.
@@ -88,10 +90,9 @@ import { RateLimited, Unauthorized } from "./RpcGuards.ts"
  * @since 0.0.0
  * @category services
  */
-export class ComfyClient extends Context.Service<
-  ComfyClient,
-  RpcClient.RpcClient.Flat<RpcGroup.Rpcs<typeof ComfyRpcs>>
->()("effect-comfy/ComfyClient") {}
+export class ComfyClient extends Context.Service<ComfyClient, Client<RpcGroup.Rpcs<typeof ComfyRpcs>>>()(
+  "effect-comfy/ComfyClient"
+) {}
 
 /**
  * Calls ComfyUI in this process through the provided `ComfyConnection`. Use it

@@ -116,7 +116,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       })
       const control = yield* makeControl(host.rpcUrl)
 
-      const snapshots = yield* control("ListBackends", undefined)
+      const snapshots = yield* control("ListBackends")
       assert.deepStrictEqual(
         Array.map(snapshots, (s) => s.id),
         [gpu0, gpu1]
@@ -127,7 +127,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
 
       // WatchBackends emits initial snapshot, then updates when gpu-1 is drained.
       const sawDrained = yield* Deferred.make<ReadonlyArray<PoolSchema.BackendSnapshot>>()
-      const watcher = yield* control("WatchBackends", undefined).pipe(
+      const watcher = yield* control("WatchBackends").pipe(
         Stream.runForEach((list) => {
           const second = Array.findFirst(list, (item) => item.id === gpu1)
           return Option.exists(second, (item) => PoolSchema.BackendHealth.guards.Draining(item.health))
@@ -144,7 +144,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       assert.isTrue(Option.exists(drainedSnap, (item) => PoolSchema.BackendHealth.guards.Draining(item.health)))
 
       yield* control("UndrainBackend", { backendId: gpu1 })
-      const afterUndrain = yield* control("ListBackends", undefined)
+      const afterUndrain = yield* control("ListBackends")
       const recovered = Array.findFirst(afterUndrain, (item) => item.id === gpu1)
       assert.isTrue(Option.exists(recovered, (item) => !PoolSchema.BackendHealth.guards.Draining(item.health)))
     }).pipe(Effect.scoped)
@@ -221,7 +221,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
         yield* Fiber.interrupt(eventFiber)
 
         // GetClusterQueue attributes queuedA to gpu-0.
-        const queueEntries = yield* control("GetClusterQueue", undefined)
+        const queueEntries = yield* control("GetClusterQueue")
         const entryA = Array.findFirst(queueEntries, (entry) => entry.promptId === queuedA.promptId)
         assert.isTrue(Option.isSome(entryA))
         assert.strictEqual(Option.getOrThrow(entryA).backendId, gpu0)
@@ -243,7 +243,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
         yield* a.fake.release
 
         // ClusterQueueStatus streams attributed queue snapshots.
-        const statusSnap = yield* control("ClusterQueueStatus", undefined).pipe(Stream.take(1), Stream.runCollect)
+        const statusSnap = yield* control("ClusterQueueStatus").pipe(Stream.take(1), Stream.runCollect)
         assert.strictEqual(statusSnap.length, 1)
 
         // GetClusterHistory returns attributed entries and filters by backendId / promptId.
@@ -271,7 +271,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       }).pipe(Effect.provideService(HttpClient.HttpClient, yield* refusingOriginHttpClient(deadUrl.origin)))
 
       const control = yield* makeControl(host.rpcUrl)
-      const statsMap = yield* control("GetClusterSystemStats", undefined)
+      const statsMap = yield* control("GetClusterSystemStats")
 
       const ok0 = Record.get(statsMap, gpu0)
       const dead1 = Record.get(statsMap, gpu1)
@@ -296,7 +296,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       const adminControl = yield* makeControl(host.rpcUrl, adminToken)
 
       // Regular token reads telemetry fine.
-      const list = yield* userControl("ListBackends", undefined)
+      const list = yield* userControl("ListBackends")
       assert.strictEqual(list.length, 1)
 
       // Regular token is rejected with Unauthorized on admin RPCs.
@@ -306,7 +306,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       assert.instanceOf(deniedReset, RpcGuards.Unauthorized)
 
       // Admin token succeeds on BOTH read telemetry and admin mutations.
-      const adminList = yield* adminControl("ListBackends", undefined)
+      const adminList = yield* adminControl("ListBackends")
       assert.strictEqual(adminList.length, 1)
       yield* adminControl("DrainBackend", { backendId: gpu0 })
       const drained = yield* host.backends.snapshot(gpu0)
@@ -337,7 +337,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
 
       // Trip gpu-1's circuit with 2 consecutive transport failures.
       for (let i = 0; i < 2; i++) {
-        yield* Effect.flip(client("GetSystemStats", undefined).pipe(PoolRouting.withBackend(gpu1)))
+        yield* Effect.flip(client("GetSystemStats").pipe(PoolRouting.withBackend(gpu1)))
       }
       const openSnap = yield* host.backends.changes.pipe(
         Stream.filter((list) =>
@@ -351,7 +351,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
       assert.isTrue(Option.isSome(openSnap))
 
       // Calling gpu-1 now fails fast with NoAvailableBackend (CircuitOpen).
-      const fastFail = yield* Effect.flip(client("GetSystemStats", undefined).pipe(PoolRouting.withBackend(gpu1)))
+      const fastFail = yield* Effect.flip(client("GetSystemStats").pipe(PoolRouting.withBackend(gpu1)))
       assert.instanceOf(fastFail, PoolError.NoAvailableBackend)
 
       // ResetCircuit bumps the epoch and closes the circuit immediately.
@@ -469,7 +469,7 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
         const locErr = yield* Effect.flip(control("LocatePrompt", { promptId: pid }))
         assert.instanceOf(locErr, ComfyError.ComfyRequestError)
 
-        const queueErr = yield* Effect.flip(control("GetClusterQueue", undefined))
+        const queueErr = yield* Effect.flip(control("GetClusterQueue"))
         assert.instanceOf(queueErr, ComfyError.ComfyRequestError)
 
         const histErr = yield* Effect.flip(control("GetClusterHistory", {}))
@@ -495,13 +495,13 @@ layer(PlatformLayer)("ClusterRpcs and health endpoints", (it) => {
         )
       )
       const control = Context.get(ctx, ClusterClient.ClusterControl)
-      const initial = yield* control("ListBackends", undefined)
+      const initial = yield* control("ListBackends")
       assert.deepStrictEqual(
         Array.map(initial, (snap) => snap.id),
         [gpu0, gpu1]
       )
       yield* control("DrainBackend", { backendId: gpu0 })
-      const drained = yield* control("ListBackends", undefined)
+      const drained = yield* control("ListBackends")
       assert.isTrue(
         Array.some(drained, (snap) => snap.id === gpu0 && PoolSchema.BackendHealth.guards.Draining(snap.health))
       )

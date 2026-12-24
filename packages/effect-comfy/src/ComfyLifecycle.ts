@@ -242,7 +242,7 @@ export const drainWhenIdle = Effect.fnUntraced(function* (
   const timeout = yield* drainTimeout(options)
   const comfy = yield* ComfyClient
   const seen = yield* Ref.make(Option.none<Queue>())
-  return yield* untilEmpty(comfy("QueueStatus", undefined), seen).pipe(
+  return yield* untilEmpty(comfy("QueueStatus"), seen).pipe(
     Effect.timeoutOrElse({
       duration: timeout,
       orElse: () =>
@@ -296,7 +296,7 @@ export interface LayerOptions {
  *
  * const program = Effect.gen(function* () {
  *   const comfy = yield* ComfyClient.ComfyClient
- *   return (yield* comfy("GetQueue", undefined)).running.length
+ *   return (yield* comfy("GetQueue")).running.length
  * })
  *
  * await Effect.runPromise(Effect.provide(program, Worker.pipe(Layer.provideMerge(FakeComfy.layerClient)))) // => 0

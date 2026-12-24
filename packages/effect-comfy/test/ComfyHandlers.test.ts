@@ -141,8 +141,8 @@ layer(FakeComfy.layerClient, { buildPerTest: true })("ComfyHandlers", (fake) => 
       const comfy = yield* ComfyClient.ComfyClient
       const traced = <A, E>(effect: Effect.Effect<A, E>) => Effect.withTracer(effect, tracer)
 
-      const features = yield* traced(comfy("GetFeatures", undefined))
-      const replacements = yield* traced(comfy("GetNodeReplacements", undefined))
+      const features = yield* traced(comfy("GetFeatures"))
+      const replacements = yield* traced(comfy("GetNodeReplacements"))
 
       assert.strictEqual(served(spans, "GetFeatures").attributes.get("comfy.feature_count"), Record.size(features))
       assert.strictEqual(

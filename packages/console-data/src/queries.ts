@@ -35,7 +35,7 @@ export class SystemStats extends Query.Service<SystemStats>()("comfy/SystemStats
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      return () => comfy("GetSystemStats", undefined)
+      return () => comfy("GetSystemStats")
     })
   )
 }
@@ -58,7 +58,7 @@ export class LiveQueue extends Query.StreamService<LiveQueue>()("comfy/LiveQueue
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      return () => QueueState.fromStream(comfy("QueueStatus", undefined))
+      return () => QueueState.fromStream(comfy("QueueStatus"))
     })
   )
 }

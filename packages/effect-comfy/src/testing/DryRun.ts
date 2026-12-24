@@ -343,20 +343,20 @@ export const layerFromClient: Layer.Layer<ComfyClient | DryRun, ComfyRequestErro
   Effect.gen(function* () {
     const comfy = yield* ComfyClient
     const objectInfo = yield* comfy("GetObjectInfo", {})
-    const folders = yield* comfy("ListModelFolders", undefined)
+    const folders = yield* comfy("ListModelFolders")
     const models = yield* Effect.forEach(
       folders,
       (folder) => Effect.map(comfy("ListModels", { folder }), (files) => [folder, files] as const),
       { concurrency: 4 }
     )
-    const systemStats = yield* comfy("GetSystemStats", undefined)
+    const systemStats = yield* comfy("GetSystemStats")
     // A server older than `GET /features` has none to show.
     const features = yield* Effect.catchIf(
-      comfy("GetFeatures", undefined),
+      comfy("GetFeatures"),
       (error) => ComfyHttp.isNotFound(error),
       () => Effect.succeed<ComfySchema.ServerFeatures>({})
     )
-    const nodeReplacements = yield* comfy("GetNodeReplacements", undefined)
+    const nodeReplacements = yield* comfy("GetNodeReplacements")
     return layer({ objectInfo, models: Record.fromEntries(models), systemStats, features, nodeReplacements })
   })
 )

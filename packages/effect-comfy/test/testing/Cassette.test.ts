@@ -35,7 +35,7 @@ const photo = new Uint8Array([...FakeComfy.imageBytes, 0, 1, 2, 255])
 // What a program sees of a ComfyUI: values, errors, a stream's elements, bytes.
 const program = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const stats = yield* comfy("GetSystemStats", undefined)
+  const stats = yield* comfy("GetSystemStats")
   const models = yield* comfy("ListModels", { folder: "checkpoints" })
   const missing = yield* Effect.flip(comfy("ListModels", { folder: "nope" }))
   const refused = yield* Effect.flip(comfy("QueuePrompt", { workflow: { "1": { class_type: "BadNode", inputs: {} } } }))
@@ -136,9 +136,9 @@ it.effect("plays calls with the same payload in the order they were recorded", (
   Effect.gen(function* () {
     const queues = Effect.gen(function* () {
       const comfy = yield* ComfyClient.ComfyClient
-      const before = yield* comfy("GetQueue", undefined)
+      const before = yield* comfy("GetQueue")
       yield* comfy("QueuePrompt", { workflow: { "1": { class_type: "Waits", inputs: {} } } })
-      const after = yield* comfy("GetQueue", undefined)
+      const after = yield* comfy("GetQueue")
       return [before.pending.length, after.pending.length]
     })
     const [seen, cassette] = yield* recorded(queues)
@@ -172,7 +172,7 @@ it.effect("dies with NoRecording for a call it has no recording of", () =>
     const twice = yield* Effect.exit(replayed(Effect.andThen(models("checkpoints"), models("checkpoints")), cassette))
     assert.strictEqual(noRecordingOf(twice)?.unplayed, 0)
 
-    const stats = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats", undefined))
+    const stats = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("GetSystemStats"))
     const none = noRecordingOf(yield* Effect.exit(replayed(stats, { calls: [] })))
     assert.strictEqual(
       none?.message,
@@ -387,7 +387,7 @@ it.effect("records a call that discards its answer without it, which only such a
 
 it.effect("records a procedure that answers nothing with null, and replays it", () =>
   Effect.gen(function* () {
-    const clear = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("ClearQueue", undefined))
+    const clear = Effect.flatMap(ComfyClient.ComfyClient, (comfy) => comfy("ClearQueue"))
     const [, cassette] = yield* recorded(clear)
     assert.deepStrictEqual(cassette.calls, [
       { procedure: "ClearQueue", end: Cassette.End.cases.Succeeded.make({ value: null, at: 0 }) }

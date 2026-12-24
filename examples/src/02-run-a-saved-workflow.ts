@@ -76,7 +76,7 @@ const progress = ComfySchema.RunEvent.match({
 /** Lists the saved workflows, as ComfyUI's workflow browser shows them. */
 export const listWorkflows = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const workflows = yield* comfy("ListWorkflows", undefined)
+  const workflows = yield* comfy("ListWorkflows")
   yield* Console.log(`${workflows.length} saved workflow(s):`)
   yield* Effect.forEach(workflows, (workflow) => Console.log(`  ${workflow.path}`), { discard: true })
 })

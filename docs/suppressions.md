@@ -8,6 +8,7 @@ The list should only shrink.
 - `apps/cli/test/nodeServer.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: NodeHttpServer.layer takes Node's createServer
 - `examples/src/07-share-comfyui.ts`, `oxlint-disable-next-line effecttsgo/node-builtin-import`: the example picks Node's HTTP server, as an app would
 - `packages/effect-comfy/src/graph/Graph.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the entries above are Handle<O>'s, which TypeScript cannot follow through a mapped tuple
+- `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unnecessary-type-parameters`: `_Two` keeps `comfy<Tag>` meaning Effect's signature
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: the flat client is called with tags and payloads taken from the same group
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: `call` answers each of the group's procedures with what its schemas declare, or with another client's answer to it
 - `packages/effect-comfy/src/internal/erasedRpc.ts`, `oxlint-disable-next-line typescript/no-unsafe-type-assertion`: each handler is the caller's own for its procedure, or calls that procedure on a client of the same group
@@ -15,6 +16,10 @@ The list should only shrink.
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: a replaced procedure keeps its answer
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: a replaced procedure keeps its errors
 - `packages/effect-comfy/test/ComfyClient.handlers.test.ts`, `@ts-expect-error`: only a procedure of `ComfyRpcs` can be replaced
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `Run` takes a workflow
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `ListJobs` takes an object, though it may be empty
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: `GetQueue` takes no payload
+- `packages/effect-comfy/test/ComfyClient.types.test.ts`, `@ts-expect-error`: not a procedure
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAll`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: several workflows go to `checkAllOrFail`
 - `packages/effect-comfy/test/ComfyPreflight.test.ts`, `@ts-expect-error`: one workflow goes to `checkOrFail`

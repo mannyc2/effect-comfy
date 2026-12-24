@@ -17,9 +17,9 @@ import { ComfyClient } from "effect-comfy"
 /** A short report on the server: version, devices, models and queue. */
 export const report = Effect.gen(function* () {
   const comfy = yield* ComfyClient.ComfyClient
-  const stats = yield* comfy("GetSystemStats", undefined)
+  const stats = yield* comfy("GetSystemStats")
   const checkpoints = yield* comfy("ListModels", { folder: "checkpoints" })
-  const queue = yield* comfy("GetQueue", undefined)
+  const queue = yield* comfy("GetQueue")
   const devices = Array.map(stats.devices, (device) => device.name)
   yield* Console.log(`ComfyUI ${stats.system.comfyui_version ?? "(version unknown)"} on ${stats.system.os}`)
   yield* Console.log(`Devices: ${Array.join(devices, ", ")}`)

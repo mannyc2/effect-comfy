@@ -180,7 +180,7 @@ layer(PlatformLayer, { buildPerTest: true })("MultiHost assets", (it) => {
       yield* control("DrainBackend", { backendId: gpu1 })
       yield* control("UndrainBackend", { backendId: gpu1 })
       assert.deepStrictEqual(yield* woken, { [backends]: 2 })
-      assert.isTrue(Option.isSome(Array.head(yield* control("ListBackends", undefined))))
+      assert.isTrue(Option.isSome(Array.head(yield* control("ListBackends"))))
       assert.deepStrictEqual(yield* woken, {})
     }).pipe(Effect.scoped)
   )
