@@ -14,8 +14,8 @@
  * - `layerFromConnection` shares an already-provided `ComfyConnection`.
  * - `layerRemote` talks to a `ComfyHost` over a WebSocket.
  * - `layerRemoteHttp` talks to a `ComfyHost` over HTTP (NDJSON streaming).
- * - `layerFromHandlers` answers with handlers you provide: with `layerHandlers`,
- *   another client's, but for the procedures you replace.
+ * - `layerReplacing` passes the calls on to another `ComfyClient`, but for the
+ *   procedures you answer yourself.
  *
  * A `MultiHost` (`effect-comfy/host`) needs `ClusterClient.layerComfyClient`
  * instead, which turns the pool's errors into `ComfyRequestError`s too.
@@ -37,16 +37,16 @@
  *
  * @since 0.0.0
  */
-import { Context, Effect, Function, Layer, type Redacted, Schema, Stream } from "effect"
+import { Context, Effect, Function, Layer, type Redacted, Schema, type Scope, Stream } from "effect"
 import { Headers, type HttpClient } from "effect/http"
-import { type Rpc, RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
+import { RpcClient, RpcClientError, type RpcGroup, type RpcSerialization } from "effect/rpc"
 import type { Socket } from "effect/socket"
 import * as ComfyConnection from "./ComfyConnection.ts"
 import * as ComfyHandlers from "./ComfyHandlers.ts"
 import { HostRpcs } from "./ComfyHost.ts"
 import { ComfyRpcs } from "./ComfyRpcs.ts"
 import { errorStatus } from "./internal/http.ts"
-import { type CallError, forwarding } from "./internal/erasedRpc.ts"
+import { type CallError, type Handlers, replacing } from "./internal/erasedRpc.ts"
 import * as InProcess from "./internal/inProcess.ts"
 import {
   httpProtocolLayer,
@@ -107,61 +107,50 @@ export const layerFromConnection: Layer.Layer<ComfyClient, never, ComfyConnectio
 ).pipe(Layer.provide(ComfyHandlers.layer))
 
 /**
- * One handler for every procedure in `ComfyRpcs`: what `ComfyHandlers.layer`,
- * `layerHandlers` and `ComfyRpcs.toLayerHandler` provide.
+ * The procedures `layerReplacing` answers itself, by name. Each handler takes
+ * what the procedure takes, with the headers of the call after it, and gives
+ * what the procedure gives, failing only with its declared errors.
  *
  * @since 0.0.5
  * @category models
  */
-export type Handlers = Rpc.ToHandler<RpcGroup.Rpcs<typeof ComfyRpcs>>
+export type Replacements = Partial<Handlers<RpcGroup.Rpcs<typeof ComfyRpcs>>>
 
 /**
- * A client that answers each call with the handler provided for its procedure.
- * Provide `layerHandlers` over the client you have, with the handlers of the
- * procedures you want to answer yourself in front of it, to change what a call
- * does for every caller: retry it, log it, refuse it, answer it from a cache.
+ * Puts handlers of your own in front of the `ComfyClient` provided, to change
+ * what a call does for every caller: retry it, log it, refuse it, answer it
+ * from a cache. `replace` gets the client underneath, whichever layer provides
+ * it (a server, a host or a pool), and gives the procedures to answer in its
+ * place, or an effect that makes them, which can use other services. Every
+ * other call goes to the client underneath, with its headers.
  *
- * A replaced procedure keeps its contract, its payload, answer and errors, and
- * the compiler checks it. The handler can call the client underneath, whichever
- * layer provides that one: a server, a host or a pool. Clients built this way
- * stack, the last one provided outermost. A call the client underneath makes
- * itself does not come back through the handlers: `RunTemplate` queues its
- * prompt without calling `Run`, so replace both to change every run.
- *
- * Make a replaced handler with `Layer.fresh`, as below. A layer used twice in a
- * program is built once, so a handler that is not fresh, in front of the clients
- * of two servers, sends the calls of both to the first one's server.
+ * Clients built this way stack, the last one provided outermost. A call the
+ * client underneath makes itself does not come back through the handlers:
+ * `RunTemplate` queues its prompt without calling `Run`, so replace both to
+ * change every run. In front of the clients of two servers, one such layer
+ * makes its handlers once for each.
  *
  * **Example** (Freeing GPU memory and running once more when a run is out of it)
  *
  * ```ts import.meta.vitest
  * import { Effect, Layer, Ref, Stream } from "effect"
- * import { ComfyClient, ComfyError, ComfyRpcs, ComfySchema } from "effect-comfy"
+ * import { ComfyClient, ComfyError, ComfySchema } from "effect-comfy"
  * import { FakeComfy, Samples } from "effect-comfy/testing"
  *
- * const RetryRun = Layer.fresh(
- *   ComfyRpcs.ComfyRpcs.toLayerHandler(
- *     "Run",
- *     Effect.map(ComfyClient.ComfyClient, (comfy) => (payload) =>
- *       Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
- *         ComfyError.isOutOfMemory(error)
- *           ? Stream.unwrap(
- *               Effect.as(
- *                 comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
- *                 // The prompt that failed keeps its id, so the second one needs its own.
- *                 comfy("Run", { ...payload, promptId: undefined })
- *               )
+ * const Retrying = ComfyClient.layerReplacing((comfy) => ({
+ *   Run: (payload) =>
+ *     Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
+ *       ComfyError.isOutOfMemory(error)
+ *         ? Stream.unwrap(
+ *             Effect.as(
+ *               comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+ *               // The prompt that failed keeps its id, so the second one needs its own.
+ *               comfy("Run", { ...payload, promptId: undefined })
  *             )
- *           : Stream.fail(error)
- *       )
+ *           )
+ *         : Stream.fail(error)
  *     )
- *   )
- * )
- *
- * const Retrying = ComfyClient.layerFromHandlers.pipe(
- *   Layer.provide(RetryRun),
- *   Layer.provide(ComfyClient.layerHandlers)
- * )
+ * }))
  *
  * // A ComfyUI whose first prompt runs out of memory.
  * const { Fail, Succeed } = FakeComfy.Outcome.cases
@@ -190,23 +179,24 @@ export type Handlers = Rpc.ToHandler<RpcGroup.Rpcs<typeof ComfyRpcs>>
  * @since 0.0.5
  * @category layers
  */
-// Fresh, or a client in front of another one built this way would be that
-// other one, memoized.
-export const layerFromHandlers: Layer.Layer<ComfyClient, never, Handlers> = Layer.fresh(
-  Layer.effect(ComfyClient, InProcess.makeClient(ComfyRpcs))
-)
-
-/**
- * Handlers that pass every call on, with its headers, to the `ComfyClient`
- * provided. `layerFromHandlers` turns them back into a client, once some are
- * replaced with `ComfyRpcs.toLayerHandler`.
- *
- * @since 0.0.5
- * @category layers
- */
-export const layerHandlers: Layer.Layer<Handlers, never, ComfyClient> = Layer.fresh(
-  ComfyRpcs.toLayer(Effect.map(ComfyClient, (client) => forwarding(ComfyRpcs, client)))
-)
+export const layerReplacing = <E = never, R = never>(
+  replace: (comfy: ComfyClient["Service"]) => Replacements | Effect.Effect<Replacements, E, R>
+): Layer.Layer<ComfyClient, E, ComfyClient | Exclude<R, Scope.Scope>> =>
+  // Fresh, handlers included: they hold the client underneath, so memoized they
+  // would answer for a second client with the first one's server.
+  Layer.fresh(
+    Layer.effect(ComfyClient, InProcess.makeClient(ComfyRpcs)).pipe(
+      Layer.provide(
+        ComfyRpcs.toLayer(
+          Effect.gen(function* () {
+            const comfy = yield* ComfyClient
+            const replaced = replace(comfy)
+            return replacing(ComfyRpcs, comfy, Effect.isEffect(replaced) ? yield* replaced : replaced)
+          })
+        )
+      )
+    )
+  )
 
 /**
  * Calls ComfyUI directly, over a connection of its own. Needs an `HttpClient`

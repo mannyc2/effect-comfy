@@ -312,6 +312,8 @@ describe("Eval.run", () => {
         })
         const run = Eval.run(Eval.make({ name: "graded", ...two, run: (cell) => Effect.succeed(cell.arm) }), {
           headline: "quality",
+          // One cell at a time: of two equal calls under way, either can be the one that asks.
+          concurrency: 1,
           scorers: [
             Scorer.grade("inspected", (cell) => inspect({ made: cell.output }), {
               scores: { quality: ({ quality }) => quality, clean: ({ defects }) => defects.length === 0 }

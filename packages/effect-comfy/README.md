@@ -364,43 +364,29 @@ for its user, the whole chat so far (`ChatWaiting`). ComfyUI also sends some nod
 every client, so that of a prompt queued in a browser reaches the host's callers too. Give a host's
 token only to callers who may read each other's prompts.
 
-To change what a call does for every caller, replace its handler. `ComfyClient.layerHandlers` passes
-each call on to the client you have, `ComfyRpcs.toLayerHandler` answers one procedure your way, and
-`ComfyClient.layerFromHandlers` makes a `ComfyClient` of the two, with the same payloads, answers and
-errors. This one frees GPU memory and runs once more when a run is out of it, over a server, a host
-or a pool alike:
+To change what a call does for every caller, put `ComfyClient.layerReplacing` in front of the client
+you have. Its function gets that client and gives the calls to answer in its place, with the same
+payloads, answers and errors; every other call passes through. This one frees GPU memory and runs once
+more when a run is out of it, over a server, a host or a pool alike:
 
 ```ts
-const RetryRun = Layer.fresh(
-  ComfyRpcs.ComfyRpcs.toLayerHandler(
-    "Run",
-    Effect.map(
-      ComfyClient.ComfyClient,
-      (comfy) => (payload) =>
-        Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
-          ComfyError.isOutOfMemory(error)
-            ? Stream.unwrap(
-                Effect.as(
-                  comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
-                  comfy("Run", { ...payload, promptId: undefined })
-                )
-              )
-            : Stream.fail(error)
-        )
+const Retrying = ComfyClient.layerReplacing((comfy) => ({
+  Run: (payload) =>
+    Stream.catchTag(comfy("Run", payload), "RunFailed", (error) =>
+      ComfyError.isOutOfMemory(error)
+        ? Stream.unwrap(
+            Effect.as(
+              comfy("FreeMemory", { unloadModels: true, freeMemory: true }),
+              comfy("Run", { ...payload, promptId: undefined })
+            )
+          )
+        : Stream.fail(error)
     )
-  )
-)
-
-const Retrying = ComfyClient.layerFromHandlers.pipe(
-  Layer.provide(RetryRun),
-  Layer.provide(ComfyClient.layerHandlers),
-  Layer.provide(Comfy)
-)
+})).pipe(Layer.provide(Comfy))
 ```
 
-Keep the `Layer.fresh`: a layer used twice in a program is built once, so without it a handler in
-front of the clients of two servers sends the runs of both to the first one's server. `RunTemplate`
-queues its prompt without calling `Run`, so replace both to change every run.
+Handlers that need a service come from an effect: give `layerReplacing` a function that returns one.
+`RunTemplate` queues its prompt without calling `Run`, so replace both to change every run.
 
 To show whether ComfyUI is reachable, read `ComfyConnection.state` (`Idle`, `Connecting`,
 `Connected`, `Reconnecting`, `GaveUp`, the current one first), or provide
