@@ -101,15 +101,16 @@ layer(Fonts.layer.pipe(Layer.provideMerge(NodeServices.layer)))("a subgraph's no
 
   it.effect("hides an advanced one of its option in Nodes 2.0 until it shows them all", () =>
     Effect.gen(function* () {
-      const linesOf = Effect.fnUntraced(function* (properties: object) {
+      const linesOf = Effect.fnUntraced(function* (more: object) {
         const { nodes, ...file } = Unfolding.chosen
-        const changed = Array.map(nodes, (node) => (node.id === 5 ? { ...node, properties } : node))
+        const changed = Array.map(nodes, (node) => (node.id === 5 ? { ...node, ...more } : node))
         const marks = yield* drawn(yield* viewOf({ ...file, nodes: changed }, classes), { look: Look.nodes2 })
         return Array.map(textsOf(marks, "5"), ({ text }) => text)
       })
       const lines = yield* linesOf({})
       assert.isTrue(Array.every(["size", "seed", "color"], (label) => Array.contains(lines, label)))
       assert.notInclude(lines, "watermark")
+      assert.include(yield* linesOf({ showAdvanced: true }), "watermark")
     })
   )
 })

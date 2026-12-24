@@ -767,6 +767,24 @@ describe("EditorWorkflow.normalize, of a list of widgets on a subgraph's node", 
       ]) {
         assert.deepStrictEqual(yield* nested(entry), found, Array.join(entry, "/"))
       }
+      // Which of two that the node in between shows, when both have the name.
+      const two = through(
+        [listing(2, [["31", "scale_by", "42"]], [3])],
+        {
+          ...twice,
+          id: "outer",
+          nodes: [{ id: 31, type: "twice", inputs: [socket("image", 1)], outputs: [image] }],
+          links: [link(1, [-10, 0], [31, 0]), link(2, [31, 0], [-20, 0])]
+        },
+        {
+          ...byAmount,
+          inputs: [...byAmount.inputs, { name: "other", type: "FLOAT" }],
+          nodes: [scale(41, 7, 1, 4), scale(42, 8, 2, 5)],
+          links: [...byAmount.links, link(5, [-10, 2], [42, 1])]
+        }
+      )
+      const nodes = Array.map(two.nodes, (node) => (node.id === 2 ? { ...node, type: "outer" } : node))
+      assert.deepStrictEqual((yield* values({ ...two, nodes })).sent, { "2:31:41": 7, "2:31:42": 3 })
       // The node in between shows no such widget.
       assert.deepStrictEqual(yield* nested(["31", "sharpen", "41"]), {
         shown: { 2: [] },
@@ -868,6 +886,14 @@ describe("EditorWorkflow.normalize, of a list of widgets on a subgraph's node", 
         links: [...links, link(6, [51, 0], [-20, 1])]
       }
       assert.deepStrictEqual(yield* listingOf(feeding, [["51", "value"]], given), primitive)
+      // One that feeds inputs of different types, which no one input can.
+      const { nodes, ...mixed } = byPrimitive()
+      const [first, second, own] = nodes
+      const whole = { ...second, inputs: [socket("image", 2), { ...field("scale_by", 5), type: "INT" }] }
+      assert.deepStrictEqual(
+        yield* listingOf({ ...mixed, nodes: [first, whole, own] }, [["51", "value"]], given),
+        primitive
+      )
     })
   )
 
