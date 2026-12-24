@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array, type Duration, Effect, Exit, Option, Record, Schema, Stream, String } from "effect"
+import { Array, type Duration, Effect, Exit, Option, Predicate, Record, Schema, Stream, String } from "effect"
 import { TestClock } from "effect/testing"
 import { ComfyError, ComfySchema, PromptState } from "../src/index.ts"
 
@@ -52,6 +52,25 @@ const timedScan = (
   Array.scan(events, PromptState.initial, (state, [at, event]) => PromptState.reduce(state, event, { at }))
 
 const finalOf = <A>(all: ReadonlyArray<A>): A => Option.getOrElse(Array.last(all), () => assert.fail("no snapshot"))
+
+// A `progress_state` message: the state of each node that has started, by id,
+// and the workflow's node that shows it when it is another.
+const reported = (
+  nodes: Record.ReadonlyRecord<
+    string,
+    ComfySchema.NodeExecutionState | readonly [ComfySchema.NodeExecutionState, string]
+  >
+): ComfySchema.RunEvent =>
+  RunEvent.cases.ProgressState.make({
+    promptId,
+    nodes: Record.map(nodes, (told, nodeId) => {
+      const [state, displayNodeId] = Predicate.isString(told) ? [told, nodeId] : told
+      return { nodeId, displayNodeId, realNodeId: String.replace(nodeId, /\..*$/, ""), state, value: 0, max: 1 }
+    })
+  })
+
+// The id of the copy a loop started by "8" makes of "3" for one turn.
+const turn = (n: number) => `8.0.0.${n}_3`
 
 // Each event after the time before it has passed.
 const timed = <E = never>(
@@ -509,6 +528,160 @@ describe("PromptState", () => {
     assert.isUndefined(untimed.elapsedMs)
     assert.isUndefined(untimed.stepsPerSecond)
     assert.deepStrictEqual(untimed.progress, { node: "3", value: 5, max: 10 })
+  })
+
+  it("times each node from its start to the next node's, or the prompt's end, when ComfyUI reports no states", () => {
+    const states = timedScan([
+      [1000, RunEvent.cases.Started.make({ promptId })],
+      [1100, RunEvent.cases.Cached.make({ promptId, nodes: ["5"] })],
+      [1200, RunEvent.cases.Executing.make({ promptId, node: "4" })],
+      [3200, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [3700, RunEvent.cases.Progress.make({ promptId, node: "3", value: 1, max: 2 })],
+      // Told again of the node that runs, it runs on.
+      [4000, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [8200, RunEvent.cases.Executing.make({ promptId, node: "9" })],
+      // A node run a second time, as one that expands into others is.
+      [8300, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [8400, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
+    ])
+    assert.deepStrictEqual(
+      Array.map(states.slice(2), ({ nodeMs, nodeStartedAt }) => [nodeStartedAt, nodeMs]),
+      [
+        [undefined, undefined],
+        [1200, undefined],
+        [3200, { "4": 2000 }],
+        [3200, { "4": 2000 }],
+        [3200, { "4": 2000 }],
+        [8200, { "4": 2000, "3": 5000 }],
+        [8300, { "4": 2000, "3": 5000, "9": 100 }],
+        [undefined, { "4": 2000, "3": 5100, "9": 100 }]
+      ]
+    )
+
+    // A failure or an interruption ends the time of the node it stopped.
+    const sampling = states[5] ?? assert.fail("no snapshot")
+    const error = new ComfyError.RunInterrupted({ promptId, nodeId: "3" })
+    const stopped = PromptState.fail(sampling, error, { at: 5000 })
+    assert.deepStrictEqual(stopped.nodeMs, { "4": 2000, "3": 1800 })
+    assert.isUndefined(stopped.nodeStartedAt)
+
+    // An event whose time is not known times no node, nor the one after it.
+    const untimed = PromptState.reduce(sampling, RunEvent.cases.Executing.make({ promptId, node: "9" }))
+    assert.isUndefined(untimed.nodeStartedAt)
+    const after = PromptState.reduce(untimed, RunEvent.cases.Succeeded.make({ promptId, outputs: {} }), { at: 9000 })
+    assert.deepStrictEqual(after.nodeMs, { "4": 2000 })
+  })
+
+  it("times nodes that run at the same time apart, and counts none finished while it runs", () => {
+    // Two nodes that call an API, which ComfyUI starts one after the other and
+    // waits for together, then one that takes both their results.
+    const states = timedScan([
+      [0, reported({ "1": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "1" })],
+      [10, reported({ "1": "running", "2": "running" })],
+      [10, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [5000, reported({ "1": "running", "2": "finished" })],
+      [30_000, reported({ "1": "finished", "2": "finished" })],
+      [30_001, reported({ "1": "finished", "2": "finished", "3": "running" })],
+      [30_001, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [31_001, reported({ "1": "finished", "2": "finished", "3": "finished" })],
+      [31_050, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
+    ])
+    const both = states[4] ?? assert.fail("no snapshot")
+    assert.deepStrictEqual(both.runningSince, { "1": 0, "2": 10 })
+    assert.strictEqual(both.nodeStartedAt, 10)
+    assert.isUndefined(both.finishedNodes)
+    const one = states[5] ?? assert.fail("no snapshot")
+    assert.deepStrictEqual(one.runningSince, { "1": 0 })
+    assert.deepStrictEqual(one.finishedNodes, ["2"])
+    const last = finalOf(states)
+    assert.deepStrictEqual(last.nodeMs, { "1": 30_000, "2": 4990, "3": 1000 })
+    assert.deepStrictEqual(last.finishedNodes, ["2", "1", "3"])
+    assert.isUndefined(last.runningSince)
+  })
+
+  it("ends a node's time when ComfyUI reports it finished, not when the next one starts", () => {
+    const states = timedScan([
+      [0, reported({ "5": "finished", "4": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "4" })],
+      [1000, reported({ "5": "finished", "4": "finished" })],
+      [9000, reported({ "5": "finished", "4": "finished", "3": "running" })],
+      [9000, RunEvent.cases.Executing.make({ promptId, node: "3" })]
+    ])
+    // The node that came from the cache, "5", never ran.
+    assert.deepStrictEqual(finalOf(states).nodeMs, { "4": 1000 })
+    assert.isUndefined(states[3]?.nodeStartedAt)
+    // A failure ends the time of the one it stopped.
+    const error = new ComfyError.RunFailed({ promptId, nodeId: "3", message: "Out of memory" })
+    const failed = PromptState.fail(finalOf(states), error, { at: 9500 })
+    assert.deepStrictEqual(failed.nodeMs, { "4": 1000, "3": 500 })
+    assert.isUndefined(failed.runningSince)
+  })
+
+  it("adds up the copies a loop makes of a node, under the workflow's node", () => {
+    // "8" starts a loop over "3", and runs until every turn of it has.
+    const states = timedScan([
+      [0, reported({ "8": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "8" })],
+      [100, reported({ "8": "running", [turn(0)]: ["running", "3"] })],
+      [100, RunEvent.cases.Executing.make({ promptId, node: turn(0) })],
+      [1100, reported({ "8": "running", [turn(0)]: ["finished", "3"] })],
+      [1200, reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["running", "3"] })],
+      [1200, RunEvent.cases.Executing.make({ promptId, node: turn(1) })],
+      [3200, reported({ "8": "running", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })],
+      [3300, reported({ "8": "finished", [turn(0)]: ["finished", "3"], [turn(1)]: ["finished", "3"] })]
+    ])
+    assert.strictEqual(states[7]?.nodeStartedAt, 1200)
+    assert.deepStrictEqual(finalOf(states).nodeMs, { "3": 3000, "8": 3300 })
+    // A watch that began during a turn knew the copy by its own id at first.
+    const watched = timedScan([
+      [500, RunEvent.cases.Progress.make({ promptId, node: turn(0), value: 1, max: 4 })],
+      [600, reported({ "8": "running", [turn(0)]: ["running", "3"] })],
+      [1100, reported({ "8": "running", [turn(0)]: ["finished", "3"] })]
+    ])
+    assert.deepStrictEqual(finalOf(watched).nodeMs, { "3": 600 })
+  })
+
+  it("counts a node that expands into others once, over the time they took", () => {
+    const states = timedScan([
+      [0, reported({ "7": "running" })],
+      [50, reported({ "7": "running", "7.0.0.a": ["running", "7"] })],
+      [950, reported({ "7": "running", "7.0.0.a": ["finished", "7"] })],
+      [1000, reported({ "7": "finished", "7.0.0.a": ["finished", "7"] })]
+    ])
+    assert.deepStrictEqual(finalOf(states).nodeMs, { "7": 1000 })
+  })
+
+  it("stops the time of a node that waits for an input it asked for", () => {
+    // ComfyUI leaves a node that went back to waiting out of its reports.
+    const states = timedScan([
+      [0, reported({ "2": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [10, reported({})],
+      [20, reported({ "4": "running" })],
+      [20, RunEvent.cases.Executing.make({ promptId, node: "4" })],
+      [5020, reported({ "4": "finished" })],
+      [5030, reported({ "4": "finished", "2": "running" })],
+      [5030, RunEvent.cases.Executing.make({ promptId, node: "2" })],
+      [5130, reported({ "4": "finished", "2": "finished" })]
+    ])
+    assert.isUndefined(states[5]?.finishedNodes)
+    assert.deepStrictEqual(finalOf(states).nodeMs, { "2": 110, "4": 5000 })
+    assert.deepStrictEqual(finalOf(states).finishedNodes, ["4", "2"])
+  })
+
+  it("times what it can of the nodes that ran while the WebSocket was down", () => {
+    // "3" ended while it was down, "8" ran and ended, and "9" started.
+    const states = timedScan([
+      [0, reported({ "3": "running" })],
+      [0, RunEvent.cases.Executing.make({ promptId, node: "3" })],
+      [9000, reported({ "3": "finished", "8": "finished", "9": "running" })],
+      [9100, reported({ "3": "finished", "8": "finished", "9": "finished" })],
+      [9100, RunEvent.cases.Succeeded.make({ promptId, outputs: {} })]
+    ])
+    const last = finalOf(states)
+    assert.deepStrictEqual(last.nodeMs, { "3": 9000, "9": 100 })
+    assert.deepStrictEqual(last.finishedNodes, ["3", "8", "9"])
   })
 
   it.effect("times a folded stream by Effect's Clock, and names its nodes from the workflow", () =>
