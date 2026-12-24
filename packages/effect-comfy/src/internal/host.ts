@@ -445,18 +445,19 @@ export const sessionRoutes = (options: {
   return Layer.merge(login, logout)
 }
 
-/** Wraps an HTTP handler with a check of the request's headers, answering 401 when it fails. */
+/** Wraps an HTTP handler with a check of the request's headers, answering `refused` when it fails. */
 export const withAuth =
   (check: (headers: Headers.Headers) => Effect.Effect<boolean>) =>
-  <R>(
+  <E, R>(
     handler: (
       request: HttpServerRequest.HttpServerRequest
-    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>
-  ): Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest | R> =>
+    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+    refused: HttpServerResponse.HttpServerResponse = textError("Unauthorized", "Unauthorized")
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, HttpServerRequest.HttpServerRequest | R> =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
       if (!(yield* check(request.headers))) {
-        return textError("Unauthorized", "Unauthorized")
+        return refused
       }
       return yield* handler(request)
     })

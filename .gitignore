@@ -10,3 +10,6 @@ coverage/
 
 # What examples/src/13-compare-prompts.ts keeps
 evals.db*
+
+# A node list saved with `comfy get-object-info`. It names the server's models and input images.
+object_info.json

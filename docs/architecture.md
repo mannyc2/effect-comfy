@@ -725,7 +725,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   and does not upgrade it. Over HTTP it reads the token before the body, which it caps at
   `maxBodySize` (100 MiB by default), and at 64 KiB (or `maxBodySize`, if smaller) for a request
   without the token in its headers, whose calls the RPC middleware checks one by one. The cap
-  covers the request body alone: the handlers read ComfyUI's answers without it. It optionally mounts a `sessionPath` login/logout route, and serves
+  covers the request body alone: the handlers read ComfyUI's answers without it. It optionally mounts a `sessionPath` login/logout route
+  (`ComfyHost.layerRequireLogin` puts an app's own routes, such as its pages, behind the same check), and serves
   auth-gated `GET /images/:filename` (proxying `/view` with `channel`) and
   `GET /previews/:promptId` (serving the latest cached preview per prompt), which take the
   bearer token or the session cookie. With `healthEndpoints: true`, `/readyz` reports whether

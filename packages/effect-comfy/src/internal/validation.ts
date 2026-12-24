@@ -28,16 +28,11 @@ import * as NodeSpec from "../workflow/NodeSpec.ts"
 import { Choices } from "../workflow/Template.ts"
 import * as ApiGraph from "./apiGraph.ts"
 import * as Closest from "./closest.ts"
+import * as FileList from "./fileList.ts"
 
 // -----------------------------------------------------------------------------
 // What a class takes
 // -----------------------------------------------------------------------------
-
-/**
- * What a list of choices names: model files, files of the input folder that
- * the editor can upload (`LoadImage`'s images), or neither.
- */
-export type Files = "model" | "upload" | undefined
 
 /**
  * What one input takes. `links` is the types a link to a value input may
@@ -68,7 +63,7 @@ export type Field = Data.TaggedEnum<{
   Combo: {
     readonly options: Option.Option<ReadonlyArray<NodeSpec.Choice>>
     readonly multiselect: boolean | undefined
-    readonly files: Files
+    readonly files: FileList.Files
     readonly links: string
   }
   Autogrow: {
@@ -116,23 +111,6 @@ export interface Known {
 // it is shown as the widget of another (`FLOAT,INT` shown as `FLOAT`).
 const linksOf = (slot: NodeSpec.InputSlot, own: string): string => slot.socketType ?? own
 
-// A file name ends in an extension of two or more characters that starts
-// with a letter (`.pt`, `.safetensors`, `.png`), in a folder or not; sampler
-// names and versions (`v1.5`, `2.0`) do not. `NodeCodegen` tells the server's
-// files from fixed choices the same way, and writes such a list as
-// `Graph.file()`.
-export const looksLikeFile = (choice: NodeSpec.Choice): boolean =>
-  Predicate.isString(choice) && /\.[A-Za-z][A-Za-z0-9]{1,11}$/.test(choice)
-
-const filesOf = (combo: Extract<NodeSpec.InputSpec, { readonly _tag: "Combo" }>): Files =>
-  combo.upload !== undefined
-    ? "upload"
-    : combo.files === true ||
-        !Array.isReadonlyArrayNonEmpty(combo.options) ||
-        Array.some(combo.options, (choice) => looksLikeFile(choice))
-      ? "model"
-      : undefined
-
 // The inputs of an option or a row: the required ones, then the optional
 // ones, each once (the required one, as ComfyUI reads it).
 const namedFields = (fields: {
@@ -158,7 +136,7 @@ const fieldOf = (slot: NodeSpec.InputSlot): Field =>
       Field.Combo({
         options: Option.some(combo.options),
         multiselect: combo.multiselect === true,
-        files: filesOf(combo),
+        files: FileList.filesOf(combo),
         links: linksOf(slot, "COMBO")
       }),
     DynamicCombo: ({ options }) =>
@@ -407,7 +385,7 @@ export interface Miss {
   readonly input: string
   readonly value: NodeSpec.Choice
   readonly options: ReadonlyArray<NodeSpec.Choice>
-  readonly files: Files
+  readonly files: FileList.Files
 }
 
 /** A value not among an input's choices, as a problem that names its nearest choices. */

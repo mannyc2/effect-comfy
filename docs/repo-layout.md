@@ -231,7 +231,8 @@ anything. The library now has nine entry points, chosen by what each one needs:
   numbers `NodeSpec.valueSchema` and `Graph.toSchema` both check; `internal/itemsOf.ts` and
   `internal/png.ts`, how `draw` reads a damaged list and a PNG too), `graph` and the client only
   `workflow` and those helpers (`internal/validation.ts` is the check `Graph.validate` and
-  `ComfyPreflight` share), `draw` only `workflow` and those helpers too, `pool` the client and
+  `ComfyPreflight` share, and `internal/fileList.ts` says for them and for codegen which choices are
+  files), `draw` only `workflow` and those helpers too, `pool` the client and
   `workflow`, and `host`, `cli` and `mcp` sit on top (`RpcCli` and `RpcMcp` take any `RpcGroup`;
   `TemplateTools` and `host` use the client). `eval` sits on top too: only its `ComfyEval.ts` uses the
   client and `workflow`, and the rest of it nothing outside its folder, by path or by the package's name.

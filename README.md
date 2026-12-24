@@ -61,9 +61,10 @@ session cookie, and `--cookie-auth` lets that cookie open `/rpc`. A page on the 
 another origin of the same site needs `--allowed-origin https://app.example.com` (repeatable). A
 `--config` file takes `sessionPath`, `cookieAuth` and `allowedOrigins`, which the flags override.
 
-`codegen`, `models`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a
-list saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a
-build step with no ComfyUI. A node list read from a file does not say which ComfyUI it came from, so `codegen`
+`codegen`, `models`, `convert`, `to-ts` and `draw` need only the server's node list. Given `--object-info` and a list
+saved with `comfy get-object-info > object_info.json`, they call no server, so they run in CI or a build step with no
+ComfyUI. That list also names every model on the server and every image in its input folder, so don't commit one from
+a server you use to a public repo. A node list read from a file does not say which ComfyUI it came from, so `codegen`
 records no version then.
 
 ### Drawing a workflow
