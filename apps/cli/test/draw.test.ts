@@ -524,7 +524,7 @@ layer(envWith(FakeComfy.layerClient), { buildPerTest: true })("comfy draw", (it)
   it.effect("keeps the author's layout in an image that has another", () =>
     Effect.gen(function* () {
       const file = yield* writeFiles({ "sampler.json": Samples.txt2imgEditor })
-      yield* draw([file("sampler.json"), "--out", file("a.png")])
+      yield* draw([file("sampler.json"), "--out", file("a.png"), "--scale", "0.5"])
       const kept = Option.getOrThrow(yield* PngMetadata.text(yield* readBytes(file("a.png")), "workflow"))
       assert.deepStrictEqual(yield* parseJson(kept), Samples.txt2imgEditor)
     })
