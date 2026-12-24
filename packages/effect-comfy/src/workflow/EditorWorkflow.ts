@@ -1924,8 +1924,10 @@ const unwrapCurve = (value: unknown): unknown =>
 const comments = /\/\*[\s\S]*?\*\/|\/\/.*/g
 const escapes = /\\([{}|])/g
 
-// Expands every `{...}` in `text` (already without comments), keeping escapes
-// intact so the outer call unescapes them once.
+// Expands every `{...}` in `text` (already without comments), then unescapes
+// `\{`, `\}` and `\|`. Each chosen option goes through this again, so an
+// escape inside `{...}` loses a backslash once per level, as in the editor,
+// which calls `processDynamicPrompt` on the option it picks.
 const expandPrompt = (text: string): Option.Option<string> => {
   const chars = String.split(text, "")
   let at = 0
@@ -1981,16 +1983,15 @@ const expandPrompt = (text: string): Option.Option<string> => {
       result += char === "\\" ? `\\${next()}` : char
     }
   }
-  return Option.some(result)
+  return Option.some(String.replace(result, escapes, "$1"))
 }
 
 // The text the editor sends for a dynamic prompt (`processDynamicPrompt` in
 // ComfyUI_frontend 1.59.6): without its comments, each `{...}` replaced by its
-// option, and `\{`, `\}` and `\|` unescaped once at the end. None when the
+// option, and `\{`, `\}` and `\|` unescaped at each level. None when the
 // options of a `{a|b}` give different texts, as the editor picks one of them
 // at random.
-const dynamicPrompt = (input: string): Option.Option<string> =>
-  Option.map(expandPrompt(String.replace(input, comments, "")), (text) => String.replace(text, escapes, "$1"))
+const dynamicPrompt = (input: string): Option.Option<string> => expandPrompt(String.replace(input, comments, ""))
 
 const promptSyntax: ReadonlyArray<string> = ["{", "}", "|"]
 
