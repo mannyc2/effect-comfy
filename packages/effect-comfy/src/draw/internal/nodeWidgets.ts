@@ -38,7 +38,6 @@ const guessWidgets = (node: EditorWorkflow.Node): ReadonlyArray<Widget> => {
       promoted: false,
       advanced: false,
       control: Option.none(),
-      height: Option.none(),
       kind:
         name === "control_after_generate"
           ? WidgetKind.Control({ mode: asText(value) })
@@ -74,7 +73,6 @@ export const plain = (name: string, label: string, kind: Kind): Widget => ({
   promoted: false,
   advanced: false,
   control: Option.none(),
-  height: Option.none(),
   kind
 })
 
@@ -204,7 +202,6 @@ const ownWidgets = (
           promoted,
           advanced: false,
           control,
-          height: Option.none(),
           kind: added.kind(holds)
         }
       },
@@ -227,7 +224,6 @@ const ownWidgets = (
           promoted,
           advanced: slot.display?.advanced === true,
           control,
-          height: Option.none(),
           kind: inputKind(slot, {
             value: holds,
             values,

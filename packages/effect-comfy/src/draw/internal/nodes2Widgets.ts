@@ -47,7 +47,7 @@ const paletteOf = (label: string, colors: ReadonlyArray<string>, width: number, 
 
 /** The height of a widget's row so wide. */
 export const heightOf = (widget: Widget, width: number, measure: Measure): Height =>
-  Option.getOrElse(widget.height, () => kindHeight(widget, width, measure))
+  widget.height ?? kindHeight(widget, width, measure)
 
 const kindHeight = ({ kind, label }: Widget, width: number, measure: Measure): Height =>
   WidgetKind.$match(kind, {

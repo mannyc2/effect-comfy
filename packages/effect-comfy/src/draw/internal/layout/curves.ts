@@ -48,6 +48,8 @@ export const shrunk = ({ height, width, x, y }: Box, by: number): Box => ({
   height: height - 2 * by
 })
 
+const pairs = (points: ReadonlyArray<Point>) => Array.zip(points, Array.drop(points, 1))
+
 // How many points there are on each piece of a curve, one that bends having more pieces.
 const [few, many] = [6, 14]
 
@@ -80,17 +82,34 @@ export const pathOf = (plan: Pick<Plan, "places">, { from, into, out, to }: Wire
   return pathBetween({ x: start.x + from.width, y: start.y + out }, { x: end.x, y: end.y + into }, bends)
 }
 
-/** Whether a path has a point in a box. */
+// Whether some of the line from one point to another is in a box: what is left of
+// it once it is cut to the box, side by side.
+const isWithin = (from: Point, to: Point, { height, width, x, y }: Box): boolean => {
+  let [start, end] = [0, 1]
+  for (const [at, by, low, high] of [
+    [from.x, to.x - from.x, x, x + width],
+    [from.y, to.y - from.y, y, y + height]
+  ] as const) {
+    if (by === 0) {
+      if (at <= low || at >= high) {
+        return false
+      }
+    } else {
+      const [one, other] = [(low - at) / by, (high - at) / by]
+      start = Math.max(start, Math.min(one, other))
+      end = Math.min(end, Math.max(one, other))
+    }
+  }
+  return start < end
+}
+
+/** Whether a path goes through a box. */
 export const runsOver = ({ box, stretches }: Path, over: Box): boolean =>
   touches(box, over) &&
   Array.some(
     stretches,
     (stretch) =>
-      touches(stretch.box, over) &&
-      Array.some(
-        stretch.points,
-        ({ x, y }) => x > over.x && x < over.x + over.width && y > over.y && y < over.y + over.height
-      )
+      touches(stretch.box, over) && Array.some(pairs(stretch.points), ([from, to]) => isWithin(from, to, over))
   )
 
 /** How far a link can be over the edge of the node it ends at, and has to be from any other. */
@@ -122,8 +141,6 @@ const turn = (a: Point, b: Point, c: Point): number => (b.x - a.x) * (c.y - a.y)
 
 const cut = (a: Point, b: Point, c: Point, d: Point): boolean =>
   turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0
-
-const pairs = (points: ReadonlyArray<Point>) => Array.zip(points, Array.drop(points, 1))
 
 /** Whether two paths cross. */
 export const areCrossing = (one: Path, other: Path): boolean =>

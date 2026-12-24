@@ -143,7 +143,7 @@ export const routesOf = (wires: ReadonlyArray<Wire>): Routes => {
       }
       before = knot
     }
-    const points = curveAlong([before, ...knotsAt(link.bends), socket(to)])
+    const points = curveAlong([before, ...knotsAt(link.bends ?? []), socket(to)])
     return { link, curves: [...curves, { points, faded: link.faded }] }
   })
   return { links, dots: Array.fromIterable(dots.values()) }

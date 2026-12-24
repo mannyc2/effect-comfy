@@ -2,12 +2,14 @@
  * A view with its nodes laid out anew: the nodes, links and groups as parts for
  * the search, and what it finds back as a view.
  */
+import * as Geometry from "@effect-diagram/scene/Geometry"
 import { Array, Option, Record } from "effect"
 import type { Box, Group, Link, Node, Point, WorkflowView } from "../../WorkflowView.ts"
 import { titleOn, upright } from "../bodies.ts"
 import { fitted } from "../fit.ts"
-import { largest, lookup } from "../lists.ts"
-import type { Measure, Painter } from "../look.ts"
+import { boxOf, type HiddenEnd, labelsAt } from "../labels.ts"
+import { lookup } from "../lists.ts"
+import type { Measure, Painter, Placed } from "../look.ts"
 import type { Theme } from "../../Theme.ts"
 import { contains, holds, isPanel, middleOf } from "../names.ts"
 import type { Pen } from "../pen.ts"
@@ -16,9 +18,8 @@ import type { Part, Wire } from "./graph.ts"
 import type { Scope } from "./groups.ts"
 import { search, type Style } from "./search.ts"
 
-// The space for the label of a hidden link beside its socket: how far it is
-// from there, its own padding, and some to keep it off the next node.
-const beside = 34
+// How far the label of a hidden link stays from the next node.
+const clear = 4
 
 /** What a layout is for: how it looks, and how large a drawing with these bounds is in the picture. */
 export interface Room {
@@ -39,38 +40,50 @@ interface Laid {
 
 const sourceOf = ({ from }: Pick<Link, "from">): string => `${from.nodeId}/${from.slot}`
 
-// How much room the labels of the hidden links of a node need at its sides.
-const labelRoom = (node: Node, links: ReadonlyArray<Link>, measure: Measure) => {
-  const room = (side: "from" | "to") =>
-    largest(
-      Array.filter(links, (link) => link.hidden && link[side].nodeId === node.id),
-      0,
-      ({ name, type }) =>
-        measure(
-          Option.getOrElse(name, () => type),
-          { size: 11 }
-        ) + beside
+// The box of a node with the labels of its hidden links, which are beside their
+// sockets and below each other, so that many reach far under a small node.
+const withLabels = (
+  { id }: Node,
+  links: ReadonlyArray<Link>,
+  { inputs, outputs, reach }: Pick<Placed, "inputs" | "outputs" | "reach">,
+  measure: Measure
+): Box => {
+  const hidden = Array.filter(links, (link) => link.hidden)
+  const endsAt = (key: "from" | "to", sockets: Placed["inputs"]): ReadonlyArray<HiddenEnd> =>
+    Array.getSomes(
+      Array.map(
+        Array.filter(hidden, (link) => link[key].nodeId === id),
+        (link) =>
+          Option.map(Option.flatten(Array.get(sockets, link[key].slot)), (socket): HiddenEnd => ({
+            link,
+            side: key === "from" ? "Output" : "Input",
+            end: link[key],
+            socket
+          }))
+      )
     )
-  return { left: room("to"), right: room("from") }
+  const labels = labelsAt([...endsAt("from", outputs), ...endsAt("to", inputs)], measure)
+  return Geometry.union([reach, ...Array.map(labels, (label) => Geometry.inflate(boxOf(label), clear))]) ?? reach
 }
 
 const layNode = (node: Node, links: ReadonlyArray<Link>, { painter, pen, theme }: Room): Laid => {
   const { width: measure } = pen
   const own = { ...fitted(node, { painter, pen, theme }), position: { x: 0, y: 0 } }
-  const { inputs, outputs, reach } = isPanel(node) ? Panels.arrange(own, measure) : painter.arrange(own, measure)
-  const { left, right } = labelRoom(node, links, measure)
-  const heights = (sockets: typeof inputs) => Array.map(sockets, (socket) => Option.map(socket, ({ y }) => y - reach.y))
+  const placed = isPanel(node) ? Panels.arrange(own, measure) : painter.arrange(own, measure)
+  const box = withLabels(node, links, placed, measure)
+  const heights = (sockets: Placed["inputs"]) =>
+    Array.map(sockets, (socket) => Option.map(socket, ({ y }) => y - box.y))
   return {
     part: {
       id: node.id,
       kind: isPanel(node) ? "Whole" : "Node",
-      width: reach.width + left + right,
-      height: reach.height,
+      width: box.width,
+      height: box.height,
       pinned: node.kind === "Inputs" ? "First" : node.kind === "Outputs" ? "Last" : "No"
     },
-    inputs: heights(inputs),
-    outputs: heights(outputs),
-    at: ({ x, y }) => ({ ...own, position: { x: x - reach.x + left, y: y - reach.y } })
+    inputs: heights(placed.inputs),
+    outputs: heights(placed.outputs),
+    at: ({ x, y }) => ({ ...own, position: { x: x - box.x, y: y - box.y } })
   }
 }
 

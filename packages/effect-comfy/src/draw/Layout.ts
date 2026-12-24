@@ -10,7 +10,7 @@
  *
  * Only the picture changes: the workflow in the file is as its author saved it.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 import type { Style } from "./internal/layout/search.ts"
 
@@ -35,7 +35,7 @@ import type { Style } from "./internal/layout/search.ts"
  * Array.some(scene.marks, ({ part }) => part === "node-3") // => true
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Layout {
@@ -46,7 +46,7 @@ export interface Layout {
 /**
  * The places that the workflow's author gave its nodes, as the editor shows them.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layouts
  */
 export const saved: Layout = { style: "Saved" }
@@ -57,7 +57,7 @@ const weights = { behind: 1, crossing: 0.3, back: 0.8, length: 0.6 }
  * The easiest to read: it weighs how large the labels are against how clearly
  * the links run, and stacks nodes or goes on in a second row where that helps.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layouts
  */
 export const tidy: Layout = {
@@ -68,7 +68,7 @@ export const tidy: Layout = {
  * A column for each step, from the first node to the last, so that no two nodes
  * in a column feed each other. It is the plainest to follow, and wide.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layouts
  */
 export const steps: Layout = { style: { rows: [1], stacks: [0], inner: [0], heights: 0, labels: false, weights } }
@@ -77,7 +77,7 @@ export const steps: Layout = { style: { rows: [1], stacks: [0], inner: [0], heig
  * The steps in rows below each other, read as text is. For a long workflow in a
  * high or square picture. One with fewer than four steps has one row.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layouts
  */
 export const rows: Layout = {
@@ -89,7 +89,7 @@ export const rows: Layout = {
  * of each link in place of a line. It has the largest text, and shows best what
  * the nodes are set to.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category layouts
  */
 export const cards: Layout = {

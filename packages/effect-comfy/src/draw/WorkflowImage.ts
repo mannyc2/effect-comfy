@@ -138,7 +138,7 @@ export const fitsPng = ({ mime }: Picture): boolean =>
  * scenes[0].width === scenes[1].width // => true
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category drawing
  */
 export const place = Effect.fnUntraced(function* (

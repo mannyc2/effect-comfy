@@ -657,7 +657,9 @@ export const painter: Painter = {
   arrange,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
   blur: 0.75,
-  hidesLinked: false,
+  // A text box that a link feeds keeps its place, with nothing in it but the socket.
+  foldedHeight: (_, { kind, linked }) =>
+    linked && Litegraph.isGrowing(kind) ? Option.some(widgetHeight + gap) : Option.none(),
   textBox: { line: 11, above: 24, beside: 44 },
   titleWidth: (node, measure) => Math.ceil(measure(Bodies.titleOn(node), titleType)) - titleRoom(node, 0),
   proseHeight: (pen, theme, text, { most, width }) => {

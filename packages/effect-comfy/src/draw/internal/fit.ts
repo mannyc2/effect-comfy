@@ -31,6 +31,19 @@ const tallest = 420
 // the field, the arrows or buttons at its ends, and a space between the two.
 const beside = { text: 60, ends: 100, control: 44, toggle: 80 }
 
+// How high the stage of a 3D scene is, what its camera sees and a webcam's view:
+// a view of half its width, and the bars over and under it.
+const stageHeight = (kind: WidgetKind): number | undefined =>
+  WidgetKind.$is("Model")(kind)
+    ? 240
+    : WidgetKind.$is("Camera")(kind)
+      ? 200
+      : WidgetKind.$is("Webcam")(kind)
+        ? 160
+        : undefined
+
+const isWide = ({ kind }: Widget): boolean => WidgetKind.$is("Picture")(kind) || stageHeight(kind) !== undefined
+
 type Text = Extract<WidgetKind, { readonly _tag: "TextBox" | "Markdown" }>
 
 const isText = (kind: WidgetKind): kind is Text => WidgetKind.$is("TextBox")(kind) || WidgetKind.$is("Markdown")(kind)
@@ -72,21 +85,22 @@ export const fitted = (
       : textBox.above + textBox.line * Math.max(1, linesOf(kind.text, width - textBox.beside).length)
   const highest = (kind: Text): number =>
     WidgetKind.$is("Markdown")(kind) ? tallest : textBox.above + textBox.line * most
+  const shown = Array.filter(node.widgets, (widget) => Option.isNone(painter.foldedHeight(node, widget)))
   const texts = Array.getSomes(
-    Array.map(node.widgets, ({ kind, linked }) =>
+    Array.map(shown, ({ kind, linked }) =>
       !linked && isText(kind) && kind.text !== "" ? Option.some(kind) : Option.none()
     )
   )
-  const heightOf = (widget: Widget, width: number): Option.Option<number> => {
+  const heightOf = (widget: Widget, width: number): number | undefined => {
     const { kind } = widget
-    // One that is only a socket needs no room, though the editor keeps it free.
-    return widget.linked && painter.hidesLinked && node.kind !== "Subgraph"
-      ? Option.some(0)
+    const folded = painter.foldedHeight(node, widget)
+    return Option.isSome(folded)
+      ? folded.value
       : isText(kind)
-        ? Option.some(Math.min(highest(kind), textHeight(kind, width)))
+        ? Math.min(highest(kind), textHeight(kind, width))
         : WidgetKind.$is("Picture")(kind)
-          ? Option.some(Math.min(tallest, ((width - 16) * kind.picture.height) / kind.picture.width) + 32)
-          : widget.height
+          ? Math.min(tallest, ((width - 16) * kind.picture.height) / kind.picture.width) + 32
+          : (stageHeight(kind) ?? widget.height)
   }
   // The narrowest that shows the longest text whole.
   const forText = largest(texts, 0, (text) =>
@@ -97,9 +111,9 @@ export const fitted = (
   )
   const forRows = Number.min(
     widest,
-    largest(node.widgets, 0, (widget) => (widget.linked ? 0 : rowWidth(widget, measure)))
+    largest(shown, 0, (widget) => (widget.linked ? 0 : rowWidth(widget, measure)))
   )
-  const forPicture = Array.some(node.widgets, ({ kind }) => WidgetKind.$is("Picture")(kind)) ? pictureWidth : 0
+  const forPicture = Array.some(shown, (widget) => isWide(widget)) ? pictureWidth : 0
   const x = Math.max(forText, forRows, forPicture, painter.titleWidth(node, measure))
   const least: Node = { ...node, size: Option.some({ x, y: 0 }), fitted: true }
   const { width } = painter.arrange(least, measure).box

@@ -207,7 +207,7 @@ export interface Widget {
   readonly promoted: boolean
   readonly advanced: boolean
   readonly control: Option.Option<string>
-  readonly height: Option.Option<number>
+  readonly height?: number | undefined
   readonly kind: WidgetKind
 }
 
@@ -277,7 +277,7 @@ export interface Reroute extends Point {
  * A place that a layout leads a link through, and the way it runs there: 0 to
  * the right, and a quarter turn, in radians, down.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category models
  */
 export interface Bend extends Point {
@@ -299,7 +299,7 @@ export interface Link {
   readonly from: End
   readonly to: End
   readonly through: ReadonlyArray<Reroute>
-  readonly bends: ReadonlyArray<Bend>
+  readonly bends?: ReadonlyArray<Bend> | undefined
   readonly hidden: boolean
   readonly name: Option.Option<string>
   readonly faded: boolean
@@ -511,7 +511,6 @@ export const make = Effect.fnUntraced(function* (
     from: link.from,
     to,
     through: throughOf(link),
-    bends: [],
     ...presentationOf(link),
     faded: false
   })
@@ -864,7 +863,7 @@ export const withFailure = (view: WorkflowView, id: string): WorkflowView => {
 /**
  * Whether a node is a note of the workflow's author, which runs nothing.
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category guards
  */
 export const isNote = ({ classType }: Node): boolean => Names.isNote(classType)
@@ -886,7 +885,7 @@ export const isNote = ({ classType }: Node): boolean => Names.isNote(classType)
  * Array.map(WorkflowView.withoutNotes(view).nodes, ({ classType }) => classType) // => ["KSampler"]
  * ```
  *
- * @since 0.0.6
+ * @since 0.0.7
  * @category combinators
  */
 export const withoutNotes = (view: WorkflowView): WorkflowView => ({

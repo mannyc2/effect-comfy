@@ -21,7 +21,7 @@ export * as Frame from "./Frame.ts"
 /**
  * Where its nodes are: where their author put them, or laid out for a picture.
  *
- * @since 0.0.6
+ * @since 0.0.7
  */
 export * as Layout from "./Layout.ts"
 

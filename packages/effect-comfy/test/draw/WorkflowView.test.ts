@@ -377,7 +377,6 @@ describe("WorkflowView.make", () => {
             from: { nodeId: "1", slot: 0 },
             to: { nodeId: "2", slot: 0 },
             through,
-            bends: [],
             hidden: false,
             name: Option.none(),
             faded: false

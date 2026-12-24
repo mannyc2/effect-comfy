@@ -1,10 +1,11 @@
-import { Frame, Layout, Look, WorkflowImage, type WorkflowView } from "../../src/draw/index.ts"
+import { Frame, Layout, Look, WorkflowImage, WorkflowView } from "../../src/draw/index.ts"
 import * as Geometry from "@effect-diagram/scene/Geometry"
 import { assert, layer } from "@effect/vitest"
 import { Array, Effect, Number, Option, Order, pipe, Predicate, Record, Schema, String } from "effect"
+import * as Labels from "../../src/draw/internal/labels.ts"
 import { contains } from "../../src/draw/internal/names.ts"
 import * as Curves from "../../src/draw/internal/layout/curves.ts"
-import { drawn, Env, linesOf, measure, nodeOf, specsOf, viewOf } from "./samples.ts"
+import { drawn, Env, linesOf, measure, nodeOf, open, specsOf, viewOf } from "./samples.ts"
 
 const layouts = { tidy: Layout.tidy, steps: Layout.steps, rows: Layout.rows, cards: Layout.cards }
 const looks = { nodes2: Look.nodes2, classic: Look.classic }
@@ -84,6 +85,10 @@ const text = (count: number) =>
     "\n"
   )
 
+// Whether a level link 3000 long runs over a box as narrow as a Reroute.
+const isOver = (x: number, y: number): boolean =>
+  Curves.runsOver(Curves.pathBetween({ x: 0, y: 0 }, { x: 3000, y: 0 }, []), { x, y, width: 75, height: 40 })
+
 const Whole = (most: number) => Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: most }))
 
 layer(Env)("Layout", (it) => {
@@ -160,7 +165,7 @@ layer(Env)("Layout", (it) => {
             Option.flatten,
             Option.getOrThrow
           )
-        const path = Curves.pathBetween(at("1", "outputs", 0), at("6", "inputs", 1), link.bends)
+        const path = Curves.pathBetween(at("1", "outputs", 0), at("6", "inputs", 1), link.bends ?? [])
         return Array.filter(["2", "3", "4", "5"], (id) => Curves.runsOver(path, boxOf(id))).length
       })
       assert.isAbove(yield* hits(Layout.saved), 0)
@@ -263,6 +268,139 @@ layer(Env)("Layout", (it) => {
       }
     })
   )
+
+  it.effect("has no room for what a node does not show", () =>
+    Effect.gen(function* () {
+      const boxed = { required: { text: ["STRING", { multiline: true }] } }
+      const advanced = { required: { count: ["INT", {}], text: ["STRING", { multiline: true, advanced: true }] } }
+      const specs = specsOf({
+        Prompt: { name: "Prompt", input: boxed, output: ["STRING"] },
+        Sampler: { name: "Sampler", input: advanced, output: ["STRING"] }
+      })
+      const boxOf = Effect.fnUntraced(function* (
+        value: string,
+        look: Look.Look,
+        node: Readonly<Record<string, unknown>>
+      ) {
+        const file = {
+          nodes: [
+            { id: 1, widgets_values: [value], ...node },
+            { id: 2, type: "Prompt", outputs: [{ name: "STRING", type: "STRING", links: [1] }] }
+          ],
+          links: [[1, 2, 0, 1, 0, "STRING"]]
+        }
+        const view = yield* WorkflowImage.place(yield* viewOf(file, specs), { layout: Layout.tidy, look })
+        const { height, width } = look.painter.arrange(yield* nodeOf(view, "1"), yield* measure).box
+        return { height, width }
+      })
+      // A text that a link replaces.
+      const linked = { type: "Prompt", inputs: [{ name: "text", type: "STRING", widget: { name: "text" }, link: 1 }] }
+      for (const look of [Look.nodes2, Look.classic]) {
+        const box = yield* boxOf(text(20), look, linked)
+        assert.deepStrictEqual(box, yield* boxOf("", look, linked))
+        assert.isBelow(box.height, 100)
+      }
+      // One that Nodes 2.0 keeps folded away.
+      const folded = (value: string) => boxOf(value, Look.nodes2, { type: "Sampler", widgets_values: [1, value] })
+      assert.deepStrictEqual(yield* folded(text(20)), yield* folded(""))
+    })
+  )
+
+  it.effect("leaves a 3D view large enough to see", () =>
+    Effect.gen(function* () {
+      const specs = specsOf({
+        Preview3D: { name: "Preview3D", input: { required: { image: ["PREVIEW_3D", {}] } }, output: [] }
+      })
+      const file = { nodes: [{ id: 1, type: "Preview3D", size: [400, 500] }], links: [] }
+      for (const look of [Look.nodes2, Look.classic]) {
+        const view = yield* WorkflowImage.place(yield* viewOf(file, specs), { layout: Layout.tidy, look })
+        const { widgets } = look.painter.arrange(yield* nodeOf(view, "1"), yield* measure)
+        assert.deepStrictEqual(
+          Array.map(widgets, ({ box, widget }) => [
+            WorkflowView.WidgetKind.$is("Model")(widget.kind),
+            box.height >= 200,
+            box.width >= 300
+          ]),
+          [[true, true, true]]
+        )
+      }
+    })
+  )
+
+  it.effect("has the panels of a subgraph at its two sides, linked or not", () =>
+    Effect.gen(function* () {
+      const inner = graph(4, chain(3))
+      const editor = yield* open({
+        nodes: [{ id: 9, type: "loaders" }],
+        links: [],
+        definitions: {
+          subgraphs: [
+            {
+              id: "loaders",
+              name: "Loaders",
+              inputNode: { id: -10, bounding: [0, 0, 120, 60] },
+              outputNode: { id: -20, bounding: [2000, 0, 120, 60] },
+              inputs: [{ name: "a", type: "LATENT" }],
+              outputs: [{ name: "b", type: "LATENT" }],
+              nodes: inner.nodes,
+              links: inner.links
+            }
+          ]
+        }
+      })
+      const inside = yield* WorkflowView.makeInside(editor, yield* noSpecs, "Loaders")
+      for (const layout of [Layout.tidy, Layout.steps]) {
+        const { nodes } = yield* WorkflowImage.place(inside, { layout })
+        const sorted = Array.sortWith(nodes, ({ position }) => position.x, Order.Number)
+        assert.deepStrictEqual([sorted[0]?.kind, sorted.at(-1)?.kind], ["Inputs", "Outputs"])
+      }
+    })
+  )
+
+  it.effect("keeps the labels of hidden links off the other nodes", () =>
+    Effect.gen(function* () {
+      // Collapsed, all its links end at one place, with their labels below each other.
+      const file = graph(9, [[1, 5], [2, 5], [3, 5], [4, 5], [5, 6], [6, 7], [6, 8], [6, 9]]) // prettier-ignore
+      const title = "A title so long that this node is under the labels of the one before it"
+      const nodes = Array.map(file.nodes, (node) =>
+        node.id === 5 ? { ...node, flags: { collapsed: true } } : node.id === 6 ? { ...node, title } : node
+      )
+      for (const look of [Look.nodes2, Look.classic]) {
+        const { nodes: all, view } = yield* placed(
+          { ...file, nodes },
+          { layout: Layout.cards, look, size: Frame.sizes.vertical }
+        )
+        const socketOf = ({ nodeId, slot }: WorkflowView.End, side: "inputs" | "outputs") =>
+          Option.getOrThrow(
+            Option.flatten(
+              Option.flatMap(
+                Array.findFirst(all, ({ node }) => node.id === nodeId),
+                (each) => Array.get(each[side], slot)
+              )
+            )
+          )
+        const wires = Array.map(view.links, (link) => ({
+          link,
+          from: socketOf(link.from, "outputs"),
+          to: socketOf(link.to, "inputs")
+        }))
+        for (const label of Labels.labelsOf(wires, yield* measure)) {
+          for (const { box, node } of all) {
+            assert.isFalse(
+              node.id !== label.end.nodeId && overlap(Labels.boxOf(label), box),
+              `${label.text}, ${node.id}`
+            )
+          }
+        }
+      }
+    })
+  )
+
+  it("sees that a long straight link runs over a narrow node", () => {
+    // The points that the curve is made of are up to 300 apart.
+    assert.isTrue(Array.every(Array.range(1, 28), (step) => isOver(step * 100, -20)))
+    assert.isFalse(Array.some(Array.range(1, 28), (step) => isOver(step * 100, 10)))
+  })
 
   it.effect("has room for a title and what is beside it", () =>
     Effect.gen(function* () {

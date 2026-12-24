@@ -518,7 +518,8 @@ export const painter: Painter = {
   arrange,
   drawNode: (pen, theme, placed) => drawNode(pen, theme, placed),
   blur: 7,
-  hidesLinked: true,
+  foldedHeight: (node, widget) =>
+    hasRow(node, widget) && (!widget.linked || isKept(node, widget)) ? Option.none() : Option.some(0),
   textBox: { line: 15, above: 34, beside: 52 },
   titleWidth: (node, measure) =>
     Math.ceil(measure(node.title, { size: 12 }) + badgeWidth(node, measure) + pinWidth(node) + 40),

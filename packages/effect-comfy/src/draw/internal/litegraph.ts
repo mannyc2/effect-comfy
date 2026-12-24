@@ -47,7 +47,7 @@ const kindHeight = (kind: WidgetKind, width: number): Height =>
 
 /** The height of a widget's row in a node so wide. */
 export const heightOf = ({ height, kind }: Pick<Widget, "height" | "kind">, width: number): Height =>
-  Option.getOrElse(height, () => kindHeight(kind, width))
+  height ?? kindHeight(kind, width)
 
 /** Whether a widget takes what is left of its node. */
 export const isGrowing = (kind: WidgetKind): boolean => !Predicate.isNumber(kindHeight(kind, 0))

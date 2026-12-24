@@ -83,11 +83,12 @@ const byArea = Order.flip(Order.mapInput(Order.Number, ({ height, width }: Plan)
 
 /**
  * The plan of parts that need not all be joined: each lot that is, on its own,
- * the largest first and the others below each other where there is room.
+ * the largest first and the others below each other where there is room. Not when
+ * a part has its place at one side of all the others.
  */
 export const packed = (parts: ReadonlyArray<Part>, wires: ReadonlyArray<Wire>, shape: Shape): Flow => {
   const lots = joined(parts, wires)
-  if (shape.labels || lots.length < 2) {
+  if (shape.labels || lots.length < 2 || Array.some(parts, ({ pinned }) => pinned !== "No")) {
     return flow(parts, wires, shape)
   }
   // Only what most of the workflow is in is shaped.
