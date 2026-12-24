@@ -15,7 +15,7 @@ const note = Schema.optional(Schema.String)
 
 /**
  * One score of one cell. `Skipped` says the question did not apply. `Failed`
- * says it did, and got no answer: the cell failed, or its scorer.
+ * says it did, and its scorer got no answer. A cell that failed has no scores.
  *
  * @since 0.0.5
  * @category models
@@ -37,8 +37,9 @@ export type Score = typeof Score.Type
 /**
  * How a score was made. `source` stands for its scorer: its version, or the
  * hash of a judge's rubric and model. Scores of one name are only compared
- * when their sources are equal. `onFailure` is what a failed one is worth;
- * left out, a failed one is worth nothing and its pair is left out.
+ * when their sources are equal. `onFailure` is the score of a cell that
+ * failed; left out, it has none and its pair is left out. It is never the score
+ * of a cell that was made and whose scorer failed.
  *
  * @since 0.0.5
  * @category models

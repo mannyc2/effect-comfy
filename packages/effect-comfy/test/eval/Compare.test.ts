@@ -12,8 +12,10 @@ const arm = (cases: Readonly<Record<string, ReadonlyArray<Compare.Scored["score"
     )
   )
 
-const same = (cases: number, trials: ReadonlyArray<Compare.Scored["score"]>) =>
-  arm(Record.fromEntries(Array.makeBy(cases, (index) => [`c${index}`, trials])))
+const cases = Array.makeBy(6, (index) => `c${index}`)
+
+const same = (count: number, trials: ReadonlyArray<Compare.Scored["score"]>) =>
+  arm(Record.fromEntries(Array.makeBy(count, (index) => [`c${index}`, trials])))
 
 describe("Compare.scores", () => {
   it("averages within a case first, so that a case with more trials counts no more", () => {
@@ -76,6 +78,37 @@ describe("Compare.scores", () => {
     assert.strictEqual(verdict, "tooFewCases")
     assert.deepStrictEqual(failed, { baseline: 0, candidate: 8, pValue: Option.some(2 / 256) })
   })
+
+  it("never gives a cell that was not scored what a failed one is worth", () => {
+    const { failed, leftOut, pairs, unscored, verdict } = Compare.scores(same(8, [0.9]), same(8, ["unscored"]), {
+      onFailure: 0
+    })
+    assert.deepStrictEqual([verdict, pairs, failed.candidate], ["tooFewCases", 0, 0])
+    assert.deepStrictEqual(unscored, { baseline: 0, candidate: 8, pValue: Option.some(2 / 256) })
+    assert.deepStrictEqual(Array.dedupe(Array.map(leftOut, ({ reason }) => reason)), ["unscored"])
+  })
+
+  it("leaves out a trial that has several scores, rather than take the last", () => {
+    const four = (scores: ReadonlyArray<number>) =>
+      Array.flatMap(cases, (caseId) => Array.map(scores, (score) => ({ caseId, trialId: "1", score })))
+    const { leftOut, pairs, verdict } = Compare.scores(four([0, 0, 0, 1]), four([1, 1, 1, 0]))
+    assert.deepStrictEqual([verdict, pairs], ["tooFewCases", 0])
+    assert.deepStrictEqual(
+      leftOut,
+      Array.map(cases, (caseId) => ({ caseId, trialId: "1", reason: "repeated" }))
+    )
+  })
+
+  it("takes a score that is no number for a cell that was not scored", () => {
+    const { leftOut, unscored } = Compare.scores(arm({ a: [Number.NaN], b: [1] }), arm({ a: [1], b: [Infinity] }), {
+      onFailure: 0
+    })
+    assert.deepStrictEqual(leftOut, [
+      { caseId: "a", trialId: "1", reason: "unscored" },
+      { caseId: "b", trialId: "1", reason: "unscored" }
+    ])
+    assert.deepStrictEqual([unscored.baseline, unscored.candidate], [1, 1])
+  })
 })
 
 const madeAt = DateTime.makeUnsafe("2026-12-23T00:00:00Z")
@@ -108,8 +141,6 @@ const report = (cells: ReadonlyArray<Report.Cell>, source = "") => ({
   cells
 })
 
-const cases = Array.makeBy(6, (index) => `c${index}`)
-
 const label = (value: string) => ({ kind: Score.cases.Label.make({ value }) })
 
 describe("Compare.arms", () => {
@@ -133,16 +164,46 @@ Failed: 0 of the baseline's and 6 of the candidate's (p = 0.031).`
     )
   })
 
-  it("counts labels", () => {
-    const cells = [
-      cell({ armId: "old", scores: label("photo") }),
-      cell({ armId: "old", trialId: "2", scores: label("photo") }),
-      cell({ armId: "new", scores: label("drawing") }),
-      cell({ armId: "new", trialId: "2", error: "Out of memory" })
-    ]
+  it("counts labels in pairs, and says which it left out", () => {
+    const cells = Array.flatMap(Array.range(0, 7), (index) => [
+      cell({ caseId: `c${index}`, armId: "old", scores: label("photo") }),
+      index < 6
+        ? cell({ caseId: `c${index}`, armId: "new", error: "Out of memory" })
+        : cell({ caseId: `c${index}`, armId: "new", scores: label("drawing") })
+    ])
+    const kind = Compare.arms(report(cells), "old", "new", "kind")
     assert.deepStrictEqual(
-      Compare.arms(report(cells), "old", "new", "kind"),
-      Compare.Comparison.cases.Labels.make({ baseline: { photo: 2 }, candidate: { drawing: 1 } })
+      kind,
+      Compare.Comparison.cases.Labels.make({
+        baseline: { photo: 2 },
+        candidate: { drawing: 2 },
+        leftOut: Array.map(cases, (caseId) => ({ caseId, trialId: "1", reason: "failed" })),
+        failed: { baseline: 0, candidate: 6, pValue: Option.some(2 / 64) },
+        unscored: { baseline: 0, candidate: 0, pValue: Option.none() },
+        warnings: []
+      })
+    )
+    assert.strictEqual(
+      Compare.format(kind),
+      `Baseline: photo 2
+Candidate: drawing 2
+Incomplete, pairs left out: 6 failed.
+Failed: 0 of the baseline's and 6 of the candidate's (p = 0.031).`
+    )
+  })
+
+  it("does not charge an arm for a judge that failed", () => {
+    const cells = Array.flatMap(cases, (caseId) => [
+      cell({ caseId, armId: "old", scores: { words: Score.cases.Number.make({ value: 0.9 }) } }),
+      cell({ caseId, armId: "new", scores: { words: Score.cases.Failed.make({ error: "429 Too Many Requests" }) } })
+    ])
+    assert.strictEqual(
+      Compare.format(Compare.arms(report(cells), "old", "new", "words")),
+      `Too few cases differ to tell: the test needs 6.
+Mean 0.000 to 0.000, a difference of +0.000.
+Cases: 0 higher, 0 lower, 0 tied, from 0 pairs.
+Incomplete, pairs left out: 6 unscored.
+Made but not scored: 0 of the baseline's and 6 of the candidate's (p = 0.031).`
     )
   })
 
@@ -191,6 +252,14 @@ const scored = (value: number, caseHash = "1") =>
     })
   )
 
+// Eight cases with a label, the first three of which have another hash.
+const labelled = (caseHash: string) =>
+  report(
+    Array.makeBy(8, (index) =>
+      cell({ caseId: `c${index}`, caseHash: index < 3 ? caseHash : "1", armId: "new", scores: label("photo") })
+    )
+  )
+
 describe("Compare.reports", () => {
   const good = { arm: "new", score: "good" } as const
 
@@ -202,6 +271,13 @@ describe("Compare.reports", () => {
       "tooFewCases",
       [{ caseId: "c0", trialId: "1", reason: "edited" }]
     ])
+  })
+
+  it("leaves an edited case out of labels too, and says so", () => {
+    assert.strictEqual(
+      Compare.format(Compare.reports(labelled("1"), labelled("2"), { arm: "new", score: "kind" })),
+      "Baseline: photo 5\nCandidate: photo 5\nIncomplete, pairs left out: 3 edited."
+    )
   })
 
   it("does not compare scores of two scorers", () => {

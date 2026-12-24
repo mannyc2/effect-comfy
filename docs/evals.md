@@ -290,8 +290,8 @@ reason. A label is made with `Scorer.label`, so that returning a text by mistake
 - **`Scorer.prefix`** renames its scores and grades, so two judges can answer the same rubric.
 
 **Grade in a scorer, not in `run`.** A judge that fails in `run` fails the whole cell: the report loses
-the picture, and every score of it counts as that arm's failure. A judge that fails in a scorer fails its
-own scores, and is asked again on the next run.
+the picture, and every score of it counts as that arm's failure. A judge that fails in a scorer leaves
+its own scores without an answer, which counts against no arm, and is asked again on the next run.
 
 A scorer sees one cell. A measurement made over all the pictures at once, such as by a script that
 loads its model once, is not a scorer: run it over the cells `Eval.run` gives, and compare its numbers
@@ -310,7 +310,8 @@ answers with the hash. In the prototype, reading a grade back opened no picture.
 written text, it measures fidelity, and an arm can win by asking for less.
 
 **One refused decision fails that score only,** through `DecisionModel.decideSettled`, and is asked
-again on the next run. A failed score is counted as a failure. It is not a zero.
+again on the next run. Its pair is left out and counted as `unscored`. It is never a zero, whatever
+`onFailure` says.
 
 In Effect 4.2.0 the OpenAI, Cloudflare and TypeSafe providers accept images in a `Decision`. The
 OpenRouter one does not.
@@ -335,9 +336,15 @@ OpenRouter one does not.
 - **Failures count.** An arm that fails its hardest cases is flattered by the rest. A score can say
   what a failed cell is worth (`onFailure: 0`). When it doesn't, the pair is left out, the result is
   marked incomplete, and how often each arm failed is compared beside it. A score skipped by one arm
-  only is treated the same way. A cache that can't be read or written ends the run: it says nothing
-  about an arm.
-- **Labels** have no difference to test. They are counted by arm.
+  only is left out too.
+- **A judge's failure is not the arm's.** A cell that was made but not scored, because its judge was
+  down or refused, is left out as `unscored` and counted apart from the cells that failed. `onFailure`
+  never applies to it: a judge out of quota would otherwise make the arm it was grading look worse. A
+  cache that can't be read or written ends the run: it says nothing about an arm.
+- **Two scores for one cell are none.** `Eval` can't give two, but a program that hands its own to
+  `Compare.scores` can. Nothing says which is right, so the pair is left out as `repeated`.
+- **Labels** have no difference to test. They are counted by arm, over the pairs where both arms have
+  one, and the result says what it left out, as it does for numbers.
 - **One headline score.** With many scores, one of them will look better by chance. An eval names the
   score that decides; the others explain. The same goes for many arms, so say which is the baseline.
 - **Like with like.** Scores made with different rubrics or judge models are not compared.

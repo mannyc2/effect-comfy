@@ -182,7 +182,14 @@ describe("Eval.run", () => {
         const style = Compare.arms(report, "v8", "v9", "style")
         assert.deepStrictEqual(
           style,
-          Compare.Comparison.cases.Labels.make({ baseline: { photo: 10 }, candidate: { photo: 10 } })
+          Compare.Comparison.cases.Labels.make({
+            baseline: { photo: 10 },
+            candidate: { photo: 10 },
+            leftOut: Array.map(trials, ({ id }) => ({ caseId: "c0", trialId: id, reason: "unscored" })),
+            failed: { baseline: 0, candidate: 0, pValue: Option.none() },
+            unscored: { baseline: 2, candidate: 2, pValue: Option.none() },
+            warnings: []
+          })
         )
       })
     )

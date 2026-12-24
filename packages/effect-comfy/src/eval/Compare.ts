@@ -12,7 +12,9 @@ import { FEWEST, mean, signFlip } from "./internal/statistics.ts"
 import { type Cell, type Report, Score } from "./Report.ts"
 
 /**
- * One cell's score, for `scores`: a number, or why there is none.
+ * One cell's score, for `scores`: a number, or why there is none. The cell
+ * `failed`, it was made but its scorer failed (`unscored`), or the question
+ * did not apply to it (`skipped`). `NaN` and infinities count as `unscored`.
  *
  * @since 0.0.5
  * @category models
@@ -20,13 +22,19 @@ import { type Cell, type Report, Score } from "./Report.ts"
 export interface Scored {
   readonly caseId: string
   readonly trialId: string
-  readonly score: number | "failed" | "skipped"
+  readonly score: number | "failed" | "unscored" | "skipped"
 }
 
 /**
- * A pair that was not compared, and why: a cell or its score failed, only one
- * arm skipped the score, one arm has no such cell, or the case was edited
- * between the two reports.
+ * A pair that was not compared, and why:
+ *
+ * - `failed`: a cell failed, and the score does not say what that is worth.
+ * - `unscored`: a cell was made, but its scorer failed.
+ * - `skipped`: only one arm skipped the score.
+ * - `missing`: one arm has no such cell.
+ * - `repeated`: an arm has several scores for this case and trial, and nothing
+ *   says which to take.
+ * - `edited`: the case was edited between the two reports.
  *
  * @since 0.0.5
  * @category models
@@ -34,7 +42,7 @@ export interface Scored {
 export const LeftOut = Schema.Struct({
   caseId: Schema.String,
   trialId: Schema.String,
-  reason: Schema.Literals(["failed", "skipped", "missing", "edited"])
+  reason: Schema.Literals(["failed", "unscored", "skipped", "missing", "repeated", "edited"])
 })
 
 /**
@@ -42,6 +50,33 @@ export const LeftOut = Schema.Struct({
  * @category models
  */
 export type LeftOut = typeof LeftOut.Type
+
+/**
+ * How many of each arm's cells have no score for one reason. `pValue` compares
+ * how often that happens, when enough cases differ in it.
+ *
+ * @since 0.0.5
+ * @category models
+ */
+export const Failures = Schema.Struct({
+  baseline: Schema.Int,
+  candidate: Schema.Int,
+  pValue: Schema.Option(Schema.Finite)
+})
+
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type Failures = typeof Failures.Type
+
+// What a comparison leaves out, whatever kind of score it compares.
+const incomplete = {
+  leftOut: Schema.Array(LeftOut),
+  failed: Failures,
+  unscored: Failures,
+  warnings: Schema.Array(Schema.String)
+}
 
 /**
  * What comparing two arms gives.
@@ -59,14 +94,17 @@ export type LeftOut = typeof LeftOut.Type
  *   the test's, and `detectable` the smallest difference it had an 80% chance
  *   of finding.
  * - `higher`, `lower` and `tied` count cases.
- * - `leftOut` lists the pairs not compared. When it is not empty the
- *   comparison is incomplete: read `failed` beside it.
- * - `failed` counts each arm's failed scores, and `pValue` compares how often
- *   they fail, when enough cases differ in that.
- * - `warnings` says what else to know before believing it.
  *
- * `Labels`, for a score that is a label, counts each arm's: there is no
- * difference to test.
+ * `Labels`, for a score that is a label, counts each arm's labels in the pairs
+ * where both have one: there is no difference to test.
+ *
+ * Both say what they leave out:
+ *
+ * - `leftOut` lists the pairs not compared. When it is not empty the
+ *   comparison is incomplete: read `failed` and `unscored` beside it.
+ * - `failed` counts each arm's cells that failed, and `unscored` those that
+ *   were made but not scored, which says nothing against the arm.
+ * - `warnings` says what else to know before believing it.
  *
  * `Incomparable` says why there is no comparison at all.
  *
@@ -86,13 +124,12 @@ export const Comparison = Schema.TaggedUnion({
     higher: Schema.Int,
     lower: Schema.Int,
     tied: Schema.Int,
-    leftOut: Schema.Array(LeftOut),
-    failed: Schema.Struct({ baseline: Schema.Int, candidate: Schema.Int, pValue: Schema.Option(Schema.Finite) }),
-    warnings: Schema.Array(Schema.String)
+    ...incomplete
   },
   Labels: {
     baseline: Schema.Record(Schema.String, Schema.Int),
-    candidate: Schema.Record(Schema.String, Schema.Int)
+    candidate: Schema.Record(Schema.String, Schema.Int),
+    ...incomplete
   },
   Incomparable: { reason: Schema.String }
 })
@@ -109,22 +146,47 @@ export type Comparison = typeof Comparison.Type
  */
 export type Numbers = typeof Comparison.cases.Numbers.Type
 
-type Outcome = Option.Option<Scored["score"]>
+/**
+ * @since 0.0.5
+ * @category models
+ */
+export type Labels = typeof Comparison.cases.Labels.Type
 
-interface Pair {
+// Why a cell has no score. Of two reasons in one pair, the first here is given.
+const REASONS = ["repeated", "failed", "unscored", "skipped"] as const
+
+type Reason = (typeof REASONS)[number]
+
+// What a cell gave: a score, or why there is none.
+type Given<A> = Result.Result<A, Reason>
+
+const without = (reason: Reason): Given<never> => Result.fail(reason)
+
+interface Row<out A> {
   readonly caseId: string
   readonly trialId: string
-  readonly baseline: Outcome
-  readonly candidate: Outcome
+  readonly given: Given<A>
 }
 
-// The scores by case, then by trial.
-type Table = Readonly<Record<string, Readonly<Record<string, Scored["score"]>>>>
+// `None` for an arm that has no such cell.
+interface Pair<out A> {
+  readonly caseId: string
+  readonly trialId: string
+  readonly baseline: Option.Option<Given<A>>
+  readonly candidate: Option.Option<Given<A>>
+}
 
-const tableOf = (scored: ReadonlyArray<Scored>): Table =>
+// What the cells gave by case, then by trial.
+type Table<A> = Readonly<Record<string, Readonly<Record<string, Given<A>>>>>
+
+const tableOf = <A>(rows: ReadonlyArray<Row<A>>): Table<A> =>
   Record.map(
-    Array.groupBy(scored, ({ caseId }) => caseId),
-    (ofCase) => Record.fromIterableWith(ofCase, ({ score, trialId }) => [trialId, score])
+    Array.groupBy(rows, ({ caseId }) => caseId),
+    (ofCase) =>
+      Record.map(
+        Array.groupBy(ofCase, ({ trialId }) => trialId),
+        ([first, ...others]) => (Array.isReadonlyArrayNonEmpty(others) ? Result.fail("repeated") : first.given)
+      )
   )
 
 const keysOfEither = (
@@ -132,7 +194,7 @@ const keysOfEither = (
   b: Option.Option<Readonly<Record<string, unknown>>>
 ): ReadonlyArray<string> => Array.dedupe(Array.flatMap(Array.getSomes([a, b]), (table) => Record.keys(table)))
 
-const pairsOf = (baseline: Table, candidate: Table): ReadonlyArray<Pair> =>
+const pairsOf = <A>(baseline: Table<A>, candidate: Table<A>): ReadonlyArray<Pair<A>> =>
   Array.flatMap(keysOfEither(Option.some(baseline), Option.some(candidate)), (caseId) => {
     const before = Record.get(baseline, caseId)
     const after = Record.get(candidate, caseId)
@@ -153,18 +215,105 @@ const byCase = <A extends { readonly caseId: string }>(
     mean(Array.map(ofCase, (pair) => f(pair)))
   )
 
-const either = (pair: Pair, is: (outcome: Outcome) => boolean): boolean => is(pair.baseline) || is(pair.candidate)
+const gave = <A>(outcome: Option.Option<Given<A>>, reason: Reason): boolean =>
+  Option.exists(outcome, (given) => Result.isFailure(given) && given.failure === reason)
 
-const failed = (outcome: Outcome): boolean => Option.contains(outcome, "failed")
-const skipped = (outcome: Outcome): boolean => Option.contains(outcome, "skipped")
+// How much more often the candidate's cells have no score for this reason, for each case both arms tried.
+const failuresOf = <A>(pairs: ReadonlyArray<Pair<A>>, reason: Reason): Failures => {
+  const tested = signFlip(
+    byCase(
+      Array.filter(pairs, ({ baseline, candidate }) => Option.isSome(baseline) && Option.isSome(candidate)),
+      ({ baseline, candidate }) => (gave(candidate, reason) ? 1 : 0) - (gave(baseline, reason) ? 1 : 0)
+    )
+  )
+  return {
+    baseline: Array.countBy(pairs, ({ baseline }) => gave(baseline, reason)),
+    candidate: Array.countBy(pairs, ({ candidate }) => gave(candidate, reason)),
+    pValue: Option.map(tested, ({ pValue }) => pValue)
+  }
+}
+
+interface Compared<out A> {
+  readonly caseId: string
+  readonly baseline: A
+  readonly candidate: A
+}
+
+/**
+ * Pairs two arms' cells, and tells the pairs where both have a score from
+ * those left out. `onFailure` is the score of a cell that failed, if it has
+ * one: a cell that was made but not scored never gets it, since that says
+ * nothing against the arm.
+ */
+const match = <A>(baseline: ReadonlyArray<Row<A>>, candidate: ReadonlyArray<Row<A>>, onFailure: Option.Option<A>) => {
+  const pairs = Array.filter(
+    pairsOf(tableOf(baseline), tableOf(candidate)),
+    (pair) => !(gave(pair.baseline, "skipped") && gave(pair.candidate, "skipped"))
+  )
+  const worth = (given: Given<A>): Given<A> =>
+    Result.isFailure(given) && given.failure === "failed" ? Result.fromOption(onFailure, () => "failed") : given
+  const [compared, leftOut] = Array.partition(
+    pairs,
+    ({ caseId, trialId, ...pair }): Result.Result<Compared<A>, LeftOut> => {
+      const both = Option.all(pair)
+      if (Option.isNone(both)) {
+        return Result.fail({ caseId, trialId, reason: "missing" })
+      }
+      const before = worth(both.value.baseline)
+      const after = worth(both.value.candidate)
+      if (Result.isSuccess(before) && Result.isSuccess(after)) {
+        return Result.succeed({ caseId, baseline: before.success, candidate: after.success })
+      }
+      const given = Array.getFailures([before, after])
+      const reason = Option.getOrElse(
+        Array.findFirst(REASONS, (each) => Array.contains(given, each)),
+        () => "skipped" as const
+      )
+      return Result.fail({ caseId, trialId, reason })
+    }
+  )
+  return { compared, rest: { leftOut, failed: failuresOf(pairs, "failed"), unscored: failuresOf(pairs, "unscored") } }
+}
+
+const numberOr = (score: number): Given<number> =>
+  Number.isFinite(score) ? Result.succeed(score) : Result.fail("unscored")
 
 // Differences this small are rounding, not a case that went one way.
 const isTie = (difference: number): boolean => Math.abs(difference) < 1e-9
 
+const numbersOf = (
+  baseline: ReadonlyArray<Row<number>>,
+  candidate: ReadonlyArray<Row<number>>,
+  onFailure: number | undefined
+): Numbers => {
+  const { compared, rest } = match(baseline, candidate, Option.fromUndefinedOr(onFailure))
+  const differences = byCase(compared, (pair) => pair.candidate - pair.baseline)
+  const difference = mean(differences)
+  const tested = signFlip(differences)
+  return Comparison.cases.Numbers.make({
+    verdict: Option.match(tested, {
+      onNone: () => "tooFewCases",
+      onSome: ({ pValue }) => (pValue > 0.05 ? "unclear" : difference > 0 ? "higher" : "lower")
+    }),
+    baseline: mean(byCase(compared, (pair) => pair.baseline)),
+    candidate: mean(byCase(compared, (pair) => pair.candidate)),
+    difference,
+    interval: Option.map(tested, ({ interval }) => interval),
+    pValue: Option.map(tested, ({ pValue }) => pValue),
+    detectable: Option.map(tested, ({ detectable }) => detectable),
+    pairs: compared.length,
+    higher: Array.countBy(differences, (each) => each > 0 && !isTie(each)),
+    lower: Array.countBy(differences, (each) => each < 0 && !isTie(each)),
+    tied: Array.countBy(differences, (each) => isTie(each)),
+    ...rest,
+    warnings: []
+  })
+}
+
 /**
  * Compares two arms' scores, for a program with cells of its own rather than
  * a `Report`. `onFailure` is the score of a cell that failed; left out, its
- * pair is not compared.
+ * pair is not compared. A cell that was not scored has none either way.
  *
  * **Example** (Comparing two sets of scores)
  *
@@ -191,66 +340,13 @@ export const scores = (
   candidate: ReadonlyArray<Scored>,
   options?: { readonly onFailure?: number | undefined }
 ): Numbers => {
-  const worth = (outcome: Outcome): Option.Option<number> =>
-    Option.filter(
-      Option.map(outcome, (score) => (score === "failed" ? (options?.onFailure ?? score) : score)),
-      (score) => Predicate.isNumber(score)
-    )
-  const pairs = Array.filter(
-    pairsOf(tableOf(baseline), tableOf(candidate)),
-    (pair) => !(skipped(pair.baseline) && skipped(pair.candidate))
-  )
-  const [compared, leftOut] = Array.partition(pairs, (pair) =>
-    Result.fromOption(
-      Option.map(Option.all({ baseline: worth(pair.baseline), candidate: worth(pair.candidate) }), (both) => ({
-        caseId: pair.caseId,
-        ...both
-      })),
-      (): LeftOut => ({
-        caseId: pair.caseId,
-        trialId: pair.trialId,
-        // Missing first: a failed cell that the other arm has no match for is left out whatever a failure is worth.
-        reason: either(pair, (outcome) => Option.isNone(outcome))
-          ? "missing"
-          : either(pair, (outcome) => failed(outcome))
-            ? "failed"
-            : "skipped"
-      })
-    )
-  )
-  const differences = byCase(compared, (pair) => pair.candidate - pair.baseline)
-  const difference = mean(differences)
-  const tested = signFlip(differences)
-  // How much more often the candidate failed, for each case both arms tried.
-  const failures = signFlip(
-    byCase(
-      Array.filter(pairs, (pair) => !either(pair, (outcome) => Option.isNone(outcome))),
-      (pair) => (failed(pair.candidate) ? 1 : 0) - (failed(pair.baseline) ? 1 : 0)
-    )
-  )
-  return Comparison.cases.Numbers.make({
-    verdict: Option.match(tested, {
-      onNone: () => "tooFewCases",
-      onSome: ({ pValue }) => (pValue > 0.05 ? "unclear" : difference > 0 ? "higher" : "lower")
-    }),
-    baseline: mean(byCase(compared, (pair) => pair.baseline)),
-    candidate: mean(byCase(compared, (pair) => pair.candidate)),
-    difference,
-    interval: Option.map(tested, ({ interval }) => interval),
-    pValue: Option.map(tested, ({ pValue }) => pValue),
-    detectable: Option.map(tested, ({ detectable }) => detectable),
-    pairs: compared.length,
-    higher: Array.countBy(differences, (each) => each > 0 && !isTie(each)),
-    lower: Array.countBy(differences, (each) => each < 0 && !isTie(each)),
-    tied: Array.countBy(differences, (each) => isTie(each)),
-    leftOut,
-    failed: {
-      baseline: Array.countBy(pairs, (pair) => failed(pair.baseline)),
-      candidate: Array.countBy(pairs, (pair) => failed(pair.candidate)),
-      pValue: Option.map(failures, ({ pValue }) => pValue)
-    },
-    warnings: []
-  })
+  const rows = (scored: ReadonlyArray<Scored>): ReadonlyArray<Row<number>> =>
+    Array.map(scored, ({ caseId, score, trialId }) => ({
+      caseId,
+      trialId,
+      given: Predicate.isString(score) ? Result.fail(score) : numberOr(score)
+    }))
+  return numbersOf(rows(baseline), rows(candidate), options?.onFailure)
 }
 
 // -----------------------------------------------------------------------------
@@ -262,27 +358,44 @@ interface Side {
   readonly cells: ReadonlyArray<Cell>
 }
 
-const scoreOf = (cell: Cell, name: string): Score =>
-  Option.getOrElse(Record.get(cell.scores, name), () =>
-    Score.cases.Failed.make({ error: cell.error ?? `The cell has no score ${name}` })
-  )
+/**
+ * What each cell gave for the score `name`, as `read` takes it. A cell that
+ * failed was never scored. One without its score, or with a failed one, was
+ * made all the same, and its scorer is what failed.
+ */
+const rowsOf = <A>({ cells }: Side, name: string, read: (score: Score) => Given<A>): ReadonlyArray<Row<A>> =>
+  Array.map(cells, ({ caseId, error, scores: given, trialId }) => ({
+    caseId,
+    trialId,
+    given:
+      error === undefined
+        ? Option.match(Record.get(given, name), {
+            onNone: () => without("unscored"),
+            onSome: (score) => read(score)
+          })
+        : Result.fail("failed")
+  }))
 
-const asNumber = (score: Score): Scored["score"] =>
+const asNumber = (score: Score): Given<number> =>
   Score.match(score, {
-    Number: ({ value }) => value,
-    Boolean: ({ value }) => (value ? 1 : 0),
-    Label: () => "skipped" as const,
-    Skipped: () => "skipped" as const,
-    Failed: () => "failed" as const
+    Number: ({ value }) => numberOr(value),
+    Boolean: ({ value }) => Result.succeed(value ? 1 : 0),
+    Label: () => without("skipped"),
+    Skipped: () => without("skipped"),
+    Failed: () => without("unscored")
   })
 
-const labelsOf = (side: Side, name: string): ReadonlyArray<string> =>
-  Array.getSomes(
-    Array.map(side.cells, (cell) => {
-      const score = scoreOf(cell, name)
-      return Score.guards.Label(score) ? Option.some(score.value) : Option.none()
-    })
-  )
+const asLabel = (score: Score): Given<string> =>
+  Score.match(score, {
+    Number: () => without("skipped"),
+    Boolean: () => without("skipped"),
+    Label: ({ value }) => Result.succeed(value),
+    Skipped: () => without("skipped"),
+    Failed: () => without("unscored")
+  })
+
+const hasLabel = ({ cells }: Side, name: string): boolean =>
+  Array.some(cells, (cell) => Option.exists(Record.get(cell.scores, name), (score) => Score.guards.Label(score)))
 
 const count = (labels: ReadonlyArray<string>): Readonly<Record<string, number>> =>
   Record.map(
@@ -357,22 +470,26 @@ const compare = (
   name: string,
   onFailure: number | undefined
 ): Exclude<Comparison, { readonly _tag: "Incomparable" }> => {
-  const labels = { baseline: labelsOf(baseline, name), candidate: labelsOf(candidate, name) }
-  if (Array.isReadonlyArrayNonEmpty(Array.appendAll(labels.baseline, labels.candidate))) {
-    return Comparison.cases.Labels.make({ baseline: count(labels.baseline), candidate: count(labels.candidate) })
+  const warnings = [...repeats(baseline), ...repeats(candidate), ...madeUnlike(baseline, candidate)]
+  if (hasLabel(baseline, name) || hasLabel(candidate, name)) {
+    const { compared, rest } = match(
+      rowsOf(baseline, name, (score) => asLabel(score)),
+      rowsOf(candidate, name, (score) => asLabel(score)),
+      Option.none()
+    )
+    return Comparison.cases.Labels.make({
+      baseline: count(Array.map(compared, (pair) => pair.baseline)),
+      candidate: count(Array.map(compared, (pair) => pair.candidate)),
+      ...rest,
+      warnings
+    })
   }
-  const scored = ({ cells }: Side) =>
-    Array.map(cells, (cell) => ({
-      caseId: cell.caseId,
-      trialId: cell.trialId,
-      score: asNumber(scoreOf(cell, name))
-    }))
-  const compared = scores(scored(baseline), scored(candidate), { onFailure })
-  return {
-    ...compared,
-    verdict: madeAlike(baseline, candidate) ? "identical" : compared.verdict,
-    warnings: [...repeats(baseline), ...repeats(candidate), ...madeUnlike(baseline, candidate)]
-  }
+  const numbers = numbersOf(
+    rowsOf(baseline, name, (score) => asNumber(score)),
+    rowsOf(candidate, name, (score) => asNumber(score)),
+    onFailure
+  )
+  return { ...numbers, verdict: madeAlike(baseline, candidate) ? "identical" : numbers.verdict, warnings }
 }
 
 const incomparable = (reason: string): Comparison => Comparison.cases.Incomparable.make({ reason })
@@ -452,15 +569,13 @@ export const reports = <Arm extends string, Name extends string>(
     score,
     is.onFailure
   )
-  return Comparison.guards.Numbers(comparison)
-    ? {
-        ...comparison,
-        leftOut: Array.appendAll(
-          comparison.leftOut,
-          Array.map(edited, ({ caseId, trialId }) => ({ caseId, trialId, reason: "edited" as const }))
-        )
-      }
-    : comparison
+  return {
+    ...comparison,
+    leftOut: Array.appendAll(
+      comparison.leftOut,
+      Array.map(edited, ({ caseId, trialId }) => ({ caseId, trialId, reason: "edited" as const }))
+    )
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -478,13 +593,36 @@ const verdicts: Readonly<Record<Numbers["verdict"], string>> = {
 const fixed = (value: number): string => value.toFixed(3)
 const signed = (value: number): string => `${value < 0 ? "" : "+"}${fixed(value)}`
 
-const formatNumbers = (numbers: Numbers): string => {
+const formatFailures = (what: string, { baseline, candidate, pValue }: Failures): ReadonlyArray<string> =>
+  baseline + candidate === 0
+    ? []
+    : [
+        `${what}: ${baseline} of the baseline's and ${candidate} of the candidate's${Option.match(pValue, {
+          onNone: () => "",
+          onSome: (value) => ` (p = ${value.toPrecision(2)})`
+        })}.`
+      ]
+
+const formatIncomplete = ({
+  failed,
+  leftOut,
+  unscored,
+  warnings
+}: Pick<Numbers, keyof typeof incomplete>): ReadonlyArray<string> => {
   const reasons = Record.collect(
-    count(Array.map(numbers.leftOut, ({ reason }) => reason)),
+    count(Array.map(leftOut, ({ reason }) => reason)),
     (reason, pairs) => `${pairs} ${reason}`
   )
-  const { failed: failures } = numbers
-  return Array.join(
+  return [
+    ...(Array.isReadonlyArrayNonEmpty(reasons) ? [`Incomplete, pairs left out: ${Array.join(reasons, ", ")}.`] : []),
+    ...formatFailures("Failed", failed),
+    ...formatFailures("Made but not scored", unscored),
+    ...Array.map(warnings, (warning) => `Warning: ${warning}.`)
+  ]
+}
+
+const formatNumbers = (numbers: Numbers): string =>
+  Array.join(
     [
       verdicts[numbers.verdict],
       `Mean ${fixed(numbers.baseline)} to ${fixed(numbers.candidate)}, a difference of ${signed(numbers.difference)}${Option.match(
@@ -499,25 +637,25 @@ const formatNumbers = (numbers: Numbers): string => {
             `p = ${pValue.toPrecision(2)}. A difference of ${fixed(detectable)} had an 80% chance of being found.`
         )
       ),
-      ...(Array.isReadonlyArrayNonEmpty(reasons) ? [`Incomplete, pairs left out: ${Array.join(reasons, ", ")}.`] : []),
-      ...(failures.baseline + failures.candidate > 0
-        ? [
-            `Failed: ${failures.baseline} of the baseline's and ${failures.candidate} of the candidate's${Option.match(
-              failures.pValue,
-              { onNone: () => "", onSome: (pValue) => ` (p = ${pValue.toPrecision(2)})` }
-            )}.`
-          ]
-        : []),
-      ...Array.map(numbers.warnings, (warning) => `Warning: ${warning}.`)
+      ...formatIncomplete(numbers)
     ],
     "\n"
   )
-}
 
 const formatCounts = (counts: Readonly<Record<string, number>>): string =>
   Array.join(
     Record.collect(counts, (label, times) => `${label} ${times}`),
     ", "
+  )
+
+const formatLabels = (labels: Labels): string =>
+  Array.join(
+    [
+      `Baseline: ${formatCounts(labels.baseline)}`,
+      `Candidate: ${formatCounts(labels.candidate)}`,
+      ...formatIncomplete(labels)
+    ],
+    "\n"
   )
 
 /**
@@ -529,6 +667,6 @@ const formatCounts = (counts: Readonly<Record<string, number>>): string =>
 export const format = (comparison: Comparison): string =>
   Comparison.match(comparison, {
     Numbers: (numbers) => formatNumbers(numbers),
-    Labels: ({ baseline, candidate }) => `Baseline: ${formatCounts(baseline)}\nCandidate: ${formatCounts(candidate)}`,
+    Labels: (labels) => formatLabels(labels),
     Incomparable: ({ reason }) => `Not compared: ${reason}.`
   })

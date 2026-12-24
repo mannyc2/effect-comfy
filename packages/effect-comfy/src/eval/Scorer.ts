@@ -31,8 +31,8 @@ export interface Scored<out Name extends string, out Grades = unknown> {
 /**
  * Gives a score for each of `names`, from an input such as a cell, and a grade
  * for each of `gradeNames`. `source` stands for how it scores: two scores of
- * one name are only compared when their sources are equal. `onFailure` is what
- * a score is worth when the cell or the scorer fails.
+ * one name are only compared when their sources are equal. `onFailure` is the
+ * score of a cell that failed.
  *
  * What goes wrong with a score is a `Failed` score. Only a `StoreError` is a
  * failure of `score`, and ends the eval.
@@ -65,7 +65,11 @@ export type Answer = number | boolean | Score
 export interface Options {
   /** Change it when the scorer changes, so that scores made before are not compared with new ones. */
   readonly version?: string | number | undefined
-  /** What a failed score is worth. Left out, it is worth nothing: its pair is left out, and the failure counted. */
+  /**
+   * The score of a cell whose `run` failed. Left out, it has none: its pair is left out, and the failure counted.
+   * When the scorer itself fails, as a judge that is down does, the pair is left out either way: that says
+   * nothing against the arm.
+   */
   readonly onFailure?: number | undefined
 }
 
