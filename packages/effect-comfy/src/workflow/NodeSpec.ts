@@ -201,7 +201,9 @@ export type AutogrowNames = typeof AutogrowNames.Type
  *   editor rewrites the text when it queues it: it picks one of each `{a|b}`
  *   and drops comments. A `Combo` with `multiselect` (a MultiCombo) takes a
  *   list of its choices. One with `remote` has no `options` here: the editor
- *   asks the server for them.
+ *   asks the server for them. `files` marks one whose choices are the server's
+ *   files though they need not look like any: `VAELoader`'s `vae_name`, which
+ *   lists `pixel_space` too, and nothing else on a server without VAEs.
  * - `DynamicCombo` (`COMFY_DYNAMICCOMBO_V3`): one of its `options`' keys.
  *   The inputs of the option it holds follow it, named under it
  *   (`format.codec`, see `expandedInputs`).
@@ -248,7 +250,8 @@ export const InputSpec = Schema.TaggedUnion({
     upload: Schema.optional(UploadKind),
     control: Schema.Boolean,
     multiselect: Schema.optional(Schema.Boolean),
-    remote: Schema.optional(RemoteChoices)
+    remote: Schema.optional(RemoteChoices),
+    files: Schema.optional(Schema.Boolean)
   },
   DynamicCombo: { options: Schema.Array(DynamicOption) },
   DynamicGroup: {
@@ -982,6 +985,14 @@ const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<
     Record.keys(group)
   )
 
+// Marks the choices of `VAELoader`'s `vae_name` as files. ComfyUI adds names of
+// its own to the VAEs it finds (`pixel_space` always, `taesd` and the like when
+// their halves are there), so without a VAE its list reads as a fixed one.
+const withFiles = (classType: string, slot: InputSlot): InputSlot =>
+  classType === "VAELoader" && slot.name === "vae_name" && InputSpec.guards.Combo(slot.spec)
+    ? { ...slot, spec: { ...slot.spec, files: true } }
+    : slot
+
 /**
  * Reads one node class from `GET /object_info`.
  *
@@ -1009,6 +1020,8 @@ const ordered = (group: Readonly<Record<string, unknown>>, order: ReadonlyArray<
 export const fromDefinition = (classType: string, definition: NodeDefinition): NodeSpec => {
   const required = definition.input.required ?? {}
   const optional = definition.input.optional ?? {}
+  const slot = (name: string, raw: unknown, isRequired: boolean) =>
+    withFiles(classType, inputSlot(name, raw, isRequired))
   return {
     classType,
     displayName: definition.display_name ?? definition.name,
@@ -1017,8 +1030,8 @@ export const fromDefinition = (classType: string, definition: NodeDefinition): N
     outputNode: definition.output_node === true,
     ...(definition.api_node === true ? { apiNode: true } : {}),
     inputs: Array.appendAll(
-      Array.map(ordered(required, definition.input_order?.required), (name) => inputSlot(name, required[name], true)),
-      Array.map(ordered(optional, definition.input_order?.optional), (name) => inputSlot(name, optional[name], false))
+      Array.map(ordered(required, definition.input_order?.required), (name) => slot(name, required[name], true)),
+      Array.map(ordered(optional, definition.input_order?.optional), (name) => slot(name, optional[name], false))
     ),
     hidden: Record.keys(definition.input.hidden ?? {}),
     outputs: Array.map(definition.output, (raw, index) => {

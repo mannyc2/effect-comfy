@@ -1,284 +1,36 @@
-ComfyUI 0.48.0: 747 templates, 226 with problems
+ComfyUI 0.48.0: 747 templates, 32 with problems
 
-3d_idol_image_to_gaussian_splat: UnknownChoice: Node 88:11 (VAELoader)'s vae_name is "idol_decoder_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_idol_image_to_gaussian_splat: UnknownChoice: Node 88:8 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_pixal3d_multi_views: UnknownChoice: Node 117 (VAELoader)'s vae_name is "trellis_2_shape_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_pixal3d_multi_views: UnknownChoice: Node 118 (VAELoader)'s vae_name is "trellis_2_texture_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_pixal3d_trellis2_image_to_model: UnknownChoice: Node 117 (VAELoader)'s vae_name is "trellis_2_shape_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_pixal3d_trellis2_image_to_model: UnknownChoice: Node 118 (VAELoader)'s vae_name is "trellis_2_texture_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_triposplat_image_to_gaussian_splat: UnknownChoice: Node 88:11 (VAELoader)'s vae_name is "triposplat_vae_decoder_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_triposplat_image_to_gaussian_splat: UnknownChoice: Node 88:8 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-3d_ultratex_texture_3d_model: UnknownChoice: Node 8 (VAELoader)'s vae_name is "ultratex_flux2_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-Image_capybara_v0_1_image_edit: UnknownChoice: Node 103:10 (VAELoader)'s vae_name is "hunyuanvideo15_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-Image_capybara_v0_1_text_to_image: UnknownChoice: Node 103:10 (VAELoader)'s vae_name is "hunyuanvideo15_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 api_flux_vto: MissingInput: Node 9 (ImageStitch) requires image1, which it neither links nor gives a value. Link it to another node's output or give it a value.
 api_luma_photon_i2i: not an API workflow
 api_luma_photon_style_ref: not an API workflow
-audio_ace_step1_5_xl_base: UnknownChoice: Node 106 (VAELoader)'s vae_name is "ace_1.5_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-audio_ace_step1_5_xl_sft: UnknownChoice: Node 106 (VAELoader)'s vae_name is "ace_1.5_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-audio_ace_step1_5_xl_turbo: UnknownChoice: Node 106 (VAELoader)'s vae_name is "ace_1.5_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-audio_ace_step_1_5_split: UnknownChoice: Node 106 (VAELoader)'s vae_name is "ace_1.5_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-audio_ace_step_1_5_split_4b: UnknownChoice: Node 106 (VAELoader)'s vae_name is "ace_1.5_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-audio_ace_step_1_5_split_llm: UnknownChoice: Node 2:106 (VAELoader)'s vae_name is "ace_1.5_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-audio_minimax_music_3: UnknownChoice: Node 37:7 (VAELoader)'s vae_name is "minimax_music3_dav.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-basic_switch_node: UnknownChoice: Node 64:53 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 flux1_dev_uso_reference_image_gen: MissingInput: Node 112:55:117 (CLIPVisionEncode) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
 flux1_dev_uso_reference_image_gen: MissingInput: Node 112:56:119 (CLIPVisionEncode) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
-flux1_krea_dev: UnknownChoice: Node 200:64 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_canny_model_example: UnknownChoice: Node 32 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_depth_lora_example: UnknownChoice: Node 150:32 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_depth_lora_example: UnknownChoice: Node 150:41:89 (VAELoader)'s vae_name is "vae-ft-mse-840000-ema-pruned.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_dev_checkpoint_example: UnknownChoice: Node 56:47 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_dev_full_text_to_image: UnknownChoice: Node 194:45 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_fill_inpaint_example: UnknownChoice: Node 47:32 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_fill_outpaint_example: UnknownChoice: Node 32 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_kontext_dev_basic: UnknownChoice: Node 192:39 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_redux_model_example: UnknownChoice: Node 10 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-flux_schnell_full_text_to_image: UnknownChoice: Node 39 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-hidream_e1_1: UnknownChoice: Node 43 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-hidream_e1_full: UnknownChoice: Node 43 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-hidream_i1_dev: UnknownChoice: Node 55 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-hidream_i1_fast: UnknownChoice: Node 81 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-hidream_i1_full: UnknownChoice: Node 81 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-hunyuan_video_text_to_video: UnknownChoice: Node 10 (VAELoader)'s vae_name is "hunyuan_video_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image-qwen_image_edit_2511_lora_inflation: UnknownChoice: Node 89:10 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_anima_base_v1: UnknownChoice: Node 90:72 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_anima_lllite_any_control_to_image: UnknownChoice: Node 88:79 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_anima_lllite_depth_control_to_image: UnknownChoice: Node 88:79 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 image_anima_lllite_image_inpainting: MissingInput: Node 696 (ResizeImageMaskNode) requires input, which it neither links nor gives a value. Link it to another node's output or give it a value.
-image_anima_lllite_image_inpainting: UnknownChoice: Node 88:79 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_anima_preview: UnknownChoice: Node 60:15 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_boogu_image_0_1_edit: UnknownChoice: Node 45:5 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_boogu_image_0_1_edit_int8: UnknownChoice: Node 45:5 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_boogu_image_0_1_turbo_t2i: UnknownChoice: Node 34:5 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_chroma_text_to_image: UnknownChoice: Node 710 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_chrono_edit_14B: UnknownChoice: Node 97:99 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ernie_image: UnknownChoice: Node 88:63 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ernie_image_turbo: UnknownChoice: Node 88:63 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_fibo2_edit_dev_pe: UnknownChoice: Node 3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_fibo2_edit_turbo_pe: UnknownChoice: Node 3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_firered_image_edit1_1: UnknownChoice: Node 192:181 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux.1_fill_dev_OneReward: UnknownChoice: Node 108:32 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2: UnknownChoice: Node 68:10 (VAELoader)'s vae_name is "full_encoder_small_decoder.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_fp8: UnknownChoice: Node 62:10 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_klein_9b_kv_image_edit: UnknownChoice: Node 127 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_klein_image_edit_4b_base: UnknownChoice: Node 75:72 (VAELoader)'s vae_name is "full_encoder_small_decoder.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_klein_image_edit_4b_distilled: UnknownChoice: Node 75:72 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_klein_image_edit_9b_base: UnknownChoice: Node 75:72 (VAELoader)'s vae_name is "full_encoder_small_decoder.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_klein_image_edit_9b_distilled: UnknownChoice: Node 75:72 (VAELoader)'s vae_name is "full_encoder_small_decoder.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_klein_text_to_image: UnknownChoice: Node 75:72 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_text_to_image: UnknownChoice: Node 98:10 (VAELoader)'s vae_name is "full_encoder_small_decoder.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux2_text_to_image_9b: UnknownChoice: Node 75:72 (VAELoader)'s vae_name is "full_encoder_small_decoder.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux3_klein_distilled_image_edit: UnknownChoice: Node 3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux3_klein_distilled_t2i: UnknownChoice: Node 18:3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux3_klein_image_edit: UnknownChoice: Node 3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_flux3_klein_t2i: UnknownChoice: Node 18:3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ideogram4_t2i: UnknownChoice: Node 98:9 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ideogram4_t2i_int8: UnknownChoice: Node 98:9 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ideogram_4_6_image_edit: UnknownChoice: Node 3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ideogram_4_6_text_to_image: UnknownChoice: Node 3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_joyai_image_edit: UnknownChoice: Node 170:5 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_kandinsky5_t2i: UnknownChoice: Node 12:6 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_krea2_turbo_int8_image_style_reference: UnknownChoice: Node 30:12 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_krea2_turbo_t2i: UnknownChoice: Node 30:12 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_krea2_turbo_t2i_int8: UnknownChoice: Node 30:12 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_lens_t2i: UnknownChoice: Node 34:9 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_lens_turbo_t2i: UnknownChoice: Node 34:9 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_longcat_image_edit: UnknownChoice: Node 22:3 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_longcat_text_to_image: UnknownChoice: Node 13:3 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_lotus_depth_v1_1: UnknownChoice: Node 74:14 (VAELoader)'s vae_name is "vae-ft-mse-840000-ema-pruned.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_mage_flow_edit_int8: UnknownChoice: Node 12:4 (VAELoader)'s vae_name is "mage_flow_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_mage_flow_edit_turbo_int8: UnknownChoice: Node 12:4 (VAELoader)'s vae_name is "mage_flow_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_mage_flow_t2i_int8: UnknownChoice: Node 12:4 (VAELoader)'s vae_name is "mage_flow_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_mage_flow_turbo_t2i_int8: UnknownChoice: Node 12:4 (VAELoader)'s vae_name is "mage_flow_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_marigold_v2_albedo_estimation: UnknownChoice: Node 24:14 (VAELoader)'s vae_name is "marigold_v2_albedo_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_marigold_v2_depth_estimation: UnknownChoice: Node 24:14 (VAELoader)'s vae_name is "marigold_v2_depth_log_stage2_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_marigold_v2_surface_normal_estimation: UnknownChoice: Node 24:14 (VAELoader)'s vae_name is "marigold_v2_normals_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ming_image_01_design_image_edit: UnknownChoice: Node 80:14 (VAELoader)'s vae_name is "ming_image_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 image_ming_image_01_design_image_edit: UnknownChoice: Node 80:68 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-image_ming_image_01_design_t2i: UnknownChoice: Node 80:14 (VAELoader)'s vae_name is "ming_image_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 image_ming_image_01_design_t2i: UnknownChoice: Node 80:68 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-image_minimax_h3_image_character_swap: UnknownChoice: Node 31 (VAELoader)'s vae_name is "minimax_h3_image_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_minimax_h3_image_edit: UnknownChoice: Node 31 (VAELoader)'s vae_name is "minimax_h3_image_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_minimax_h3_image_t2i: UnknownChoice: Node 23:3 (VAELoader)'s vae_name is "minimax_h3_image_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_minimax_h3_t2i: UnknownChoice: Node 58:11 (VAELoader)'s vae_name is "minimax_h3_video_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 image_minimax_h3_t2i: UnknownChoice: Node 58:44 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-image_moss_image_base_t2i: UnknownChoice: Node 18:3 (VAELoader)'s vae_name is "flux2-vae_small.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_moss_image_base_t2i_bboxes: UnknownChoice: Node 18:3 (VAELoader)'s vae_name is "flux2-vae_small.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_moss_image_color_depth_control: UnknownChoice: Node 4 (VAELoader)'s vae_name is "flux2-vae_small.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_moss_image_edit: UnknownChoice: Node 34 (VAELoader)'s vae_name is "flux2-vae_small.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_moss_image_t2i: UnknownChoice: Node 18:3 (VAELoader)'s vae_name is "flux2-vae_small.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_moss_image_t2i_bboxes: UnknownChoice: Node 18:3 (VAELoader)'s vae_name is "flux2-vae_small.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_newbieimage_exp0_1-t2i: UnknownChoice: Node 41:26 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_omnigen2_image_edit: UnknownChoice: Node 13 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_omnigen2_t2i: UnknownChoice: Node 42:13 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_ovis_text_to_image: UnknownChoice: Node 57:40 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_p_h3_image_edit: UnknownChoice: Node 3 (VAELoader)'s vae_name is "p-image-oss_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_p_h3_t2i: UnknownChoice: Node 29:3 (VAELoader)'s vae_name is "p-image-oss_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_Image_2512: UnknownChoice: Node 238:220 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_Image_2512_controlnet: UnknownChoice: Node 86:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image: UnknownChoice: Node 76:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_2512_with_2steps_lora: UnknownChoice: Node 103 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_2_1_background_removal: UnknownChoice: Node 459:454 (VAELoader)'s vae_name is "qwen_image_2.1_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_2_1_image_edit: UnknownChoice: Node 459:454 (VAELoader)'s vae_name is "qwen_image_2.1_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_2_1_t2i: UnknownChoice: Node 459:454 (VAELoader)'s vae_name is "qwen_image_2.1_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_2_1_turbo_image_edit: UnknownChoice: Node 459:454 (VAELoader)'s vae_name is "qwen_image_2.1_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_2_1_turbo_t2i: UnknownChoice: Node 459:454 (VAELoader)'s vae_name is "qwen_image_2.1_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_controlnet_patch: UnknownChoice: Node 39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_edit: UnknownChoice: Node 102:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_edit_2509: UnknownChoice: Node 433:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_edit_2509_relight: UnknownChoice: Node 10:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_edit_2511: UnknownChoice: Node 170:146 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_edit_2511_int8: UnknownChoice: Node 170:146 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_instantx_controlnet: UnknownChoice: Node 111:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_instantx_controlnet: UnknownChoice: Node 112:14 (VAELoader)'s vae_name is "vae-ft-mse-840000-ema-pruned.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_instantx_inpainting_controlnet: UnknownChoice: Node 39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_layered: UnknownChoice: Node 83:39 (VAELoader)'s vae_name is "qwen_image_layered_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_layered_control: UnknownChoice: Node 83:39 (VAELoader)'s vae_name is "qwen_image_layered_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_qwen_image_union_control_lora: UnknownChoice: Node 84:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_to_video_wan: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_z_image: UnknownChoice: Node 76:63 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_z_image_int8: UnknownChoice: Node 76:63 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_z_image_turbo: UnknownChoice: Node 57:29 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_z_image_turbo_fun_union_controlnet: UnknownChoice: Node 70:40 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-image_z_image_turbo_int8: UnknownChoice: Node 57:29 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-sd3.5_large_depth: UnknownChoice: Node 68:89 (VAELoader)'s vae_name is "vae-ft-mse-840000-ema-pruned.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 template_ltx2_3_ic_lora_ingredients: TypeMismatch: Node 129:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 129:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 template_ltx2_3_style_transition: TypeMismatch: Node 139:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 139:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-template_qwen_Image_2512_360_lora: UnknownChoice: Node 238:220 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-template_qwen_image_edit_2511_systms_action: UnknownChoice: Node 170:146 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-template_qwen_image_illustration_lora: UnknownChoice: Node 76:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-template_qwen_multiangle.app: UnknownChoice: Node 219:146 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 template_rob_realistic_2k_images_quick_variations: not an API workflow
-template_sugar_coated_gummy_style_qwen: UnknownChoice: Node 76:39 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:221:146 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:246:223 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:271:248 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:296:273 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:321:298 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:346:323 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:371:348 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_character_angles-v1.0: UnknownChoice: Node 427:423:400 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-1_click_multiple_scene_angles-v1.0: UnknownChoice: Node 48:9 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-6-key-frames: UnknownChoice: Node 140:39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-6-key-frames: UnknownChoice: Node 228:223 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-6-key-frames: UnknownChoice: Node 245:240 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-6-key-frames: UnknownChoice: Node 262:257 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-6-key-frames: UnknownChoice: Node 279:274 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-all_in_one-image_edit_models: UnknownChoice: Node 128:142 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-all_in_one-image_edit_models: UnknownChoice: Node 3:72 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-all_in_one-image_edit_models: UnknownChoice: Node 90:10 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-image_to_real: UnknownChoice: Node 17:2 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates-portrait_light_migration: UnknownChoice: Node 471:111 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates_mjm_looped_restyler: UnknownChoice: Node 89:73:70 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates_mjm_looped_restyler: UnknownChoice: Node 89:91:54 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates_ohneis_i2v: UnknownChoice: Node 57:29 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-templates_rob_portrait_light_migration.app: UnknownChoice: Node 469:111 (VAELoader)'s vae_name is "qwen_image_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 templates_rob_realistic_2k_images_quick_variations.app: not an API workflow
-text_to_video_wan: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_pid_latent_upscale_dit: UnknownChoice: Node 95:29 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 utility_relayvsr_video_x2_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
-utility_relayvsr_video_x2_upscale: UnknownChoice: Node 108:7 (VAELoader)'s vae_name is "relayvsr_flash_vae_x2_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 utility_relayvsr_video_x4_upscale: MissingInput: Node 202 (Video Slice) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
-utility_relayvsr_video_x4_upscale: UnknownChoice: Node 108:7 (VAELoader)'s vae_name is "relayvsr_flash_vae_x4_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_rmbg3_remove_background: UnknownChoice: Node 146:3 (VAELoader)'s vae_name is "flux2-vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_seedvr2_3b_int8_upscale_image: UnknownChoice: Node 66:51 (VAELoader)'s vae_name is "seedvr2_ema_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_seedvr2_3b_int8_upscale_video: UnknownChoice: Node 66:51 (VAELoader)'s vae_name is "seedvr2_ema_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_seedvr2_7b_int8_upscale_image: UnknownChoice: Node 66:51 (VAELoader)'s vae_name is "seedvr2_ema_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_void_video_inpainting: UnknownChoice: Node 167:3 (VAELoader)'s vae_name is "cogvideox_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-utility_z_image_turbo_2k_upscaler.app: UnknownChoice: Node 87:63 (VAELoader)'s vae_name is "ae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_bernini_r_image_editing: UnknownChoice: Node 76:7 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_bernini_r_video_editing: UnknownChoice: Node 298:265 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_capybara_v0_1_image_to_video: UnknownChoice: Node 103:10 (VAELoader)'s vae_name is "hunyuanvideo15_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_capybara_v0_1_video_edit: UnknownChoice: Node 103:10 (VAELoader)'s vae_name is "hunyuanvideo15_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_causal_forcing_i2v: UnknownChoice: Node 29:3 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_fasth3_ominiref_r2v: UnknownChoice: Node 119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_fasth3_ominiref_r2v: UnknownChoice: Node 120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_fasth3_ominiref_r2v: UnknownChoice: Node 142 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-video_fastpan2: UnknownChoice: Node 4 (VAELoader)'s vae_name is "wan2.2_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_fastvideo_fasth3_i2v: UnknownChoice: Node 105:11 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_fastvideo_fasth3_i2v: UnknownChoice: Node 105:128 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-video_fastvideo_fasth3_i2v: UnknownChoice: Node 105:24 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_fastvideo_fasth3_t2v: UnknownChoice: Node 105:11 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_fastvideo_fasth3_t2v: UnknownChoice: Node 105:128 (ModelAttentionBackend)'s attention is "comfy kitchen attention", which is not one of its choices. Its only choice is "pytorch attention".
-video_fastvideo_fasth3_t2v: UnknownChoice: Node 105:24 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_humo: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_hunyuan_video_1.5_720p_i2v: UnknownChoice: Node 10 (VAELoader)'s vae_name is "hunyuanvideo15_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_hunyuan_video_1.5_720p_t2v: UnknownChoice: Node 10 (VAELoader)'s vae_name is "hunyuanvideo15_vae_fp16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_kandinsky5_i2v: UnknownChoice: Node 69:54 (VAELoader)'s vae_name is "hunyuan_video_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_kandinsky5_t2v: UnknownChoice: Node 12:6 (VAELoader)'s vae_name is "hunyuan_video_vae_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_ltx2_3_flf2v: TypeMismatch: Node 129:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 129:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_ltx2_3_i2v: TypeMismatch: Node 320:305 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 320:298 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
 video_ltx2_3_ic_lora: TypeMismatch: Node 129:101 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 129:114 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_ltx2_3_id_lora: TypeMismatch: Node 340:348 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 340:304 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
 video_ltx2_3_t2v: TypeMismatch: Node 267:214 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 267:261 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
 video_ltx2_5_flf2v: TypeMismatch: Node 251:197 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 251:205 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_5_flf2v: UnknownChoice: Node 251:227 (VAELoader)'s vae_name is "ltx-2.5-audio-vae-bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_ltx2_5_flf2v: UnknownChoice: Node 251:229 (VAELoader)'s vae_name is "ltx-2.5-video-vae-bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_ltx2_5_i2v: TypeMismatch: Node 398:366 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 398:359 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_5_i2v: UnknownChoice: Node 398:385 (VAELoader)'s vae_name is "ltx-2.5-video-vae-bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_ltx2_5_i2v: UnknownChoice: Node 398:386 (VAELoader)'s vae_name is "ltx-2.5-audio-vae-bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_ltx2_5_t2v: TypeMismatch: Node 405:366 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 1 of node 405:359 (ComfyMathExpression), which gives INT. Link it to an output of a type it takes.
-video_ltx2_5_t2v: UnknownChoice: Node 405:385 (VAELoader)'s vae_name is "ltx-2.5-video-vae-bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_ltx2_5_t2v: UnknownChoice: Node 405:386 (VAELoader)'s vae_name is "ltx-2.5-audio-vae-bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_ltx2_canny_to_video: TypeMismatch: Node 143:111 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 143:145 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_ltx2_depth_to_video: TypeMismatch: Node 143:111 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 143:145 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_ltx2_depth_to_video: UnknownChoice: Node 181:14 (VAELoader)'s vae_name is "vae-ft-mse-840000-ema-pruned.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_ltx2_i2v_lora: MissingInput: Node 75 (SaveVideo) requires video, which it neither links nor gives a value. Link it to another node's output or give it a value.
 video_ltx2_i2v_lora: TypeMismatch: Node 92:51 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 92:99 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_ltx2_t2v: TypeMismatch: Node 92:51 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 92:103 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
 video_ltx2_t2v_distilled: TypeMismatch: Node 177:115 (LTXVEmptyLatentAudio)'s frame_rate takes FLOAT, but is linked to output 0 of node 177:106 (PrimitiveInt), which gives INT. Link it to an output of a type it takes.
-video_minimax_h3_fun_controlnet_union: UnknownChoice: Node 119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_fun_controlnet_union: UnknownChoice: Node 120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_minimax_h3_i2v: MissingInput: Node 119 (ImageScaleToTotalPixels) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
-video_minimax_h3_i2v: UnknownChoice: Node 105:11 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_i2v: UnknownChoice: Node 105:24 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_i2v_continuation: UnknownChoice: Node 105:11 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_i2v_continuation: UnknownChoice: Node 105:24 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_multiframe_reference: UnknownChoice: Node 119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_multiframe_reference: UnknownChoice: Node 120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_r2v: UnknownChoice: Node 119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_r2v: UnknownChoice: Node 120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_t2v: UnknownChoice: Node 140:119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_minimax_h3_t2v: UnknownChoice: Node 140:120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_pika_h3_flex_fl2va: UnknownChoice: Node 140:119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_pika_h3_flex_fl2va: UnknownChoice: Node 140:120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_pika_h3_flex_ref2va: UnknownChoice: Node 119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_pika_h3_flex_ref2va: UnknownChoice: Node 120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_pika_h3_flex_t2v: UnknownChoice: Node 140:119 (VAELoader)'s vae_name is "minimax_h3_video_vae_int8_convrot.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_pika_h3_flex_t2v: UnknownChoice: Node 140:120 (VAELoader)'s vae_name is "minimax_h3_audio_vae_fp32.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2.1_alpha_t2v_14B: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_alpha_2.1_vae_rgb_channel.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2.1_alpha_t2v_14B: UnknownChoice: Node 51 (VAELoader)'s vae_name is "wan_alpha_2.1_vae_alpha_channel.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2.1_fun_camera_v1.1_1.3B: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2.1_fun_camera_v1.1_14B: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan21_scail2_character_replacement: UnknownChoice: Node 213:7 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan21_scail2_character_replacement: UnknownChoice: Node 262:217 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan21_scail2_character_replacement_int8: UnknownChoice: Node 213:7 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan21_scail2_character_replacement_int8: UnknownChoice: Node 262:217 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_1_infinitetalk: UnknownChoice: Node 188:29 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_1_infinitetalk: UnknownChoice: Node 324:309 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_flf2v: UnknownChoice: Node 79 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_fun_camera: UnknownChoice: Node 91 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_fun_control: UnknownChoice: Node 92 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_fun_inpaint: UnknownChoice: Node 92 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_i2v: UnknownChoice: Node 129:90 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_s2v: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_14B_t2v: UnknownChoice: Node 128:73 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_5B_fun_control: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan2.2_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_5B_fun_inpaint: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan2.2_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan2_2_5B_ti2v: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan2.2_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_animate2: UnknownChoice: Node 672:584 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_animate2_distilled: UnknownChoice: Node 261:7 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_ati: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_dancer: UnknownChoice: Node 696:478 (VAELoader)'s vae_name is "Wan2_1_VAE_bf16.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_vace_14B_ref2v: UnknownChoice: Node 114 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_vace_14B_t2v: UnknownChoice: Node 105 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_vace_14B_v2v: UnknownChoice: Node 105 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_vace_flf2v: UnknownChoice: Node 220:39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
 video_wan_vace_inpainting: MissingInput: Node 306:308 (ImageFromBatch) requires image, which it neither links nor gives a value. Link it to another node's output or give it a value.
-video_wan_vace_inpainting: UnknownChoice: Node 306:278 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wan_vace_outpainting: UnknownChoice: Node 152 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-video_wanmove_480p: UnknownChoice: Node 257:10 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-wan2.1_flf2v_720_f16: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-wan2.1_fun_control: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".
-wan2.1_fun_inp: UnknownChoice: Node 39 (VAELoader)'s vae_name is "wan_2.1_vae.safetensors", which is not one of its choices. Its only choice is "pixel_space".

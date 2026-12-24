@@ -632,9 +632,8 @@ for (const version of Recording.recorded) {
       // The gallery's templates were made for servers with models, a GPU and
       // the editor's widgets in step, so the report holds what this server
       // or the classes cannot take:
-      // - a choice of this server's that lists none of its files: the
-      //   approximations `VAELoader` lists besides the files in `vae`, and
-      //   the attention backends a CPU has;
+      // - a choice that depends on the server's machine: the attention
+      //   backends a CPU has;
       // - a link of an input's other type to one the editor draws as one
       //   widget (`FLOAT,INT` as `FLOAT`), which `comfy codegen` writes as
       //   that widget's type, as `LTXVEmptyLatentAudio`'s `frame_rate`;
