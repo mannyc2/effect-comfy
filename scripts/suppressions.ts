@@ -37,7 +37,9 @@ const main = Effect.gen(function* () {
 
   const files = yield* sourceFiles(".")
   const all = Array.flatten(
-    yield* Effect.forEach(files, (file) => Effect.map(fs.readFileString(file), (text) => suppressionsOf(file, text)))
+    yield* Effect.forEach(files, (file) =>
+      Effect.flatMap(fs.readFileString(file), (text) => Effect.fromResult(suppressionsOf(file, text)))
+    )
   )
 
   const missing = Array.filter(all, (s) => s.reason === "")

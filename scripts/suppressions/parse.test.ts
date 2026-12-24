@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
-import { Array } from "effect"
-import { suppressionsOf } from "./parse.ts"
+import { Array, Result } from "effect"
+import { suppressionsOf as read } from "./parse.ts"
+
+const suppressionsOf = (file: string, text: string) => Result.getOrThrow(read(file, text))
 
 // Each line a file might hold; the directives are in strings, so this file adds none to the ledger.
 const lines = [
@@ -34,6 +36,10 @@ describe("suppressionsOf", () => {
     assert.deepStrictEqual(suppressionsOf("a.ts", "const a = 1\r\nconst b = 2\r\n"), [])
   })
 
+  it("fails for a file with a syntax error, of which the parser gives no comments", () => {
+    assert.isTrue(Result.isFailure(read("a.ts", "// @ts-expect-error why\nconst a = ;")))
+  })
+
   it("gives an empty reason when there is none", () => {
     assert.deepStrictEqual(reasonsOf("// oxlint-disable-next-line no-console"), [""])
     assert.deepStrictEqual(reasonsOf("// @ts-expect-error"), [""])
@@ -51,7 +57,7 @@ describe("suppressionsOf", () => {
     assert.deepStrictEqual(found("const a = 1\nconsole.log(a) // oxlint-disable-line no-console"), [
       { line: 2, directive: "oxlint-disable-line no-console", reason: "" }
     ])
-    assert.deepStrictEqual(found("call(1) /* eslint-disable-line no-console -- why */ call(2)"), [
+    assert.deepStrictEqual(found("call(1); /* eslint-disable-line no-console -- why */ call(2)"), [
       { line: 1, directive: "eslint-disable-line no-console", reason: "why" }
     ])
     assert.deepStrictEqual(found("const a = 1 // @ts-expect-error the next line is wrong"), [
