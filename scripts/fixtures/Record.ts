@@ -177,7 +177,7 @@ export const record = Effect.fn("record")(function* (options: { readonly concurr
     browser: devtools.browser,
     templates: templates.length,
     scenarios: Array.map(transcripts, (transcript) => transcript.scenario),
-    normalized: normalization
+    normalized: normalization({ editor: true })
   }
   yield* writeJson("manifest.json", manifest)
   yield* writeJson("system_stats.json", normalizeStats(stats))

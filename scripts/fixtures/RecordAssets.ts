@@ -114,7 +114,7 @@ const orphanBin = new TextEncoder().encode("fixture-no-root-tag-payload")
 const emptyPng = new Uint8Array(0)
 
 const assetsNormalization: ReadonlyArray<string> = [
-  ...normalization,
+  ...normalization({ editor: false }),
   "Random asset UUIDs are replaced in order of first appearance by 00000000-0000-4000-a000-000000000001, ...0002, etc.",
   "Asset ISO timestamps (created_at, updated_at, last_access_time) are fixed to 2025-11-24T16:00:00.500000.",
   "Asset pagination cursors (next_cursor and after= query parameters) have their asset id remapped and time values fixed to 1764000000500000."

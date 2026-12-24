@@ -14,7 +14,6 @@
     "Node ids under current_outputs and executed are sorted: ComfyUI lists them from a set.",
     "Memory sizes in system_stats.json are fixed: 32 GiB total, 16 GiB free.",
     "server_boot_id, which ComfyUI draws each time it starts, is all zeros.",
-    "In the editor's conversions, inputs of type LOAD_3D hold a marker: the editor fills them from its live 3D viewer when it queues, so they depend on how far the viewer got.",
     "Transcripts are kept as read, so the number and order of progress and status messages can differ between recordings; --check compares the message types and their keys.",
     "Random asset UUIDs are replaced in order of first appearance by 00000000-0000-4000-a000-000000000001, ...0002, etc.",
     "Asset ISO timestamps (created_at, updated_at, last_access_time) are fixed to 2025-11-24T16:00:00.500000.",

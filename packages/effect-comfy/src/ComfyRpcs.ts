@@ -1230,15 +1230,16 @@ export const SubscribeLogs = Rpc.make("SubscribeLogs", {
 /**
  * The keys `effect-comfy` invalidates in Effect's `Reactivity`, for queries
  * (`AtomRpc`, Effect UI) to refresh by. A write invalidates the keys of what
- * it changes when it succeeds, and a run `queue`, `history` and `assets` when
- * it ends.
+ * it changes when it succeeds, and a run `queue`, `history`, `assets` and
+ * `assetTags` when it ends.
  *
  * All of them are invalidated each time the WebSocket to ComfyUI connects:
  * what a query read before then can be out of date, as ComfyUI may have
  * restarted, or changed while nothing listened. The first stream of events
  * (`Events`, `QueueStatus`, `Run`, `WatchPrompt`) opens the socket, which then
  * stays open, or reconnects, for as long as the connection's layer lives; an
- * app that opens none hears only of its own writes.
+ * app that opens none hears only of its own writes. A pool invalidates them
+ * all too each time one of its servers is healthy again after it was not.
  *
  * - `connection`: the connection changed, connected or not.
  * - `assets` and `assetTags`: `UpdateAsset`, `DeleteAsset` and the tag
@@ -1267,7 +1268,7 @@ export const ReactivityKeys = {
 
 /**
  * Every key of `ReactivityKeys`: what a new connection to ComfyUI
- * invalidates.
+ * invalidates, and a server of a pool that is healthy again.
  *
  * @since 0.0.5
  * @category constants

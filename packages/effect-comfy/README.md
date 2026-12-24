@@ -174,19 +174,17 @@ Effect.flatMap(ComfyUploads.ComfyUploads, (uploads) => uploads.retryStale(edit))
 
 Provide `ComfyUploads.layer` over any client, a pool's included. Over a client built with
 `ComfyClient.layerFromConnection`, with the `ComfyConnection` provided too, it also forgets its
-uploads each time ComfyUI's socket connects again. `ComfyUploads` stays on `UploadImage` and
-SHA-256 rather than the Assets API: it works on every ComfyUI (default or `--enable-assets`, where
-ComfyUI also records an asset for the upload), preserves `subfolder`, always returns a loadable
-`input` `ImageRef` that a `storage: "local"` pool can copy across backends, and needs no pure-JS
-BLAKE3 hasher.
+uploads each time ComfyUI's socket connects again. It uploads with `UploadImage`, which every ComfyUI
+has, rather than the Assets API.
 
 A ComfyUI started with `--enable-assets` keeps a record of each file it has, an asset, with a name,
 tags, a BLAKE3 hash and metadata of your own. `ListAssets` filters them by tag and name,
 `UploadAsset` adds a file, `GetAssetContentStream` downloads one, and `UpdateAsset`, `AddAssetTags`,
 `RemoveAssetTags` and `DeleteAsset` change the record and leave the file as it is.
 `HasAssetHash` says whether ComfyUI has a file already, and `CreateAssetFromHash` makes an asset of it
-without sending its bytes, when ComfyUI has `--enable-asset-hashing` too. Without those flags, which
-are off by default, they fail with `AssetsDisabled`. A workflow loads an asset by its file:
+without sending its bytes, when ComfyUI has `--enable-asset-hashing` too. Without those flags they fail
+with `AssetsDisabled`. Both are off by default, but ComfyUI's Windows standalone build
+(`--windows-standalone-build`) turns assets on. A workflow loads an asset by its file:
 
 ```ts
 const useAsset = Effect.gen(function* () {
@@ -314,10 +312,11 @@ not stay `Connected`. `probeAfter: false` turns this off.
 
 Writes invalidate `ComfyRpcs.ReactivityKeys` in Effect's `Reactivity`, so an `AtomRpc` or Effect UI
 query with those `reactivityKeys` reads again: `UploadAsset` refreshes the queries on `assets`, a `Run`
-those on `queue`, `history` and `assets` when it ends. Every key is invalidated each time ComfyUI's
-socket connects, as ComfyUI may have restarted meanwhile. Key a query of one asset as
+those on `queue`, `history`, `assets` and `assetTags` when it ends. Every key is invalidated each time
+ComfyUI's socket connects, as ComfyUI may have restarted meanwhile, and in a pool each time a server
+that was unhealthy is healthy again. Key a query of one asset as
 `{ [ComfyRpcs.ReactivityKeys.assets]: [id] }` (which, like `assets`, also wakes on other asset changes
-and reconnects), or `[`${ComfyRpcs.ReactivityKeys.assets}:${id}`]` to wake only on mutations of that id.
+and reconnects), or ``[`${ComfyRpcs.ReactivityKeys.assets}:${id}`]`` to wake only on mutations of that id.
 The client uses Effect's own `Reactivity.layer`, which
 the atoms and queries built in the same program share; for a `Reactivity` of your own, provide it to
 `ComfyConnection.layerWithoutReactivity`. A remote client of a host invalidates nothing by itself.

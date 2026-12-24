@@ -94,12 +94,16 @@ const stepTimeout = Duration.minutes(2)
  * key that names a time keeps its unit (seconds or milliseconds since 1970,
  * or a duration) but not its value.
  */
-export const normalization = [
+export const normalization = (options: { readonly editor: boolean }): ReadonlyArray<string> => [
   "Numbers under keys ending in time, timestamp, created or modified are fixed: 1764000000 for seconds since 1970, 1764000000000 for milliseconds, 1 for a duration (a fraction keeps .5).",
   "Node ids under current_outputs and executed are sorted: ComfyUI lists them from a set.",
   "Memory sizes in system_stats.json are fixed: 32 GiB total, 16 GiB free.",
   "server_boot_id, which ComfyUI draws each time it starts, is all zeros.",
-  "In the editor's conversions, inputs of type LOAD_3D hold a marker: the editor fills them from its live 3D viewer when it queues, so they depend on how far the viewer got.",
+  ...(options.editor
+    ? [
+        "In the editor's conversions, inputs of type LOAD_3D hold a marker: the editor fills them from its live 3D viewer when it queues, so they depend on how far the viewer got."
+      ]
+    : []),
   "Transcripts are kept as read, so the number and order of progress and status messages can differ between recordings; --check compares the message types and their keys."
 ]
 

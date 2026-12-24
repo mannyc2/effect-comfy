@@ -589,7 +589,8 @@ Paths are under `packages/effect-comfy/` unless they start with `apps/`. The roo
   the stream to `--out` as it arrives.
   The asset procedures follow ComfyUI 0.48.0's `app/assets/api/routes.py`: records of the files ComfyUI
   has, each with a name, tags, a BLAKE3 hash and metadata of the caller's own. The API is off unless
-  ComfyUI runs with `--enable-assets` (`GetFeatures`'s `assets` flag says so), and each procedure then fails
+  ComfyUI runs with `--enable-assets`, which `--windows-standalone-build` turns on too (`GetFeatures`'s
+  `assets` flag says whether it is), and each procedure then fails
   with `AssetsDisabled`. `src/internal/assets.ts` tells ComfyUI's refusals apart by the `code` of its error
   envelope: `AssetNotFound`, `AssetFileMissing`, `AssetBlobNotFound`, and `AssetRefused` with the code for
   what the caller got wrong; an answer without an envelope, or a 5xx, stays a `ComfyRequestError`. ComfyUI
