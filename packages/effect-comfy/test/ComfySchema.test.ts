@@ -139,3 +139,26 @@ describe("JobEntry", () => {
     })
   )
 })
+
+describe("WorkflowEntry", () => {
+  it.effect("reads a file's time to the millisecond, and leaves out one that is no date without losing the file", () =>
+    Effect.gen(function* () {
+      const listed = yield* Schema.decodeEffect(Schema.Array(Wire.RawUserFile))(
+        Array.map([1_764_000_000.123_456_7, 8_640_000_000_001, undefined], (modified) => ({
+          name: "fox.json",
+          path: "workflows/fox.json",
+          type: "file" as const,
+          ...(modified === undefined ? {} : { modified })
+        }))
+      )
+      const entries = Array.getSuccesses(Array.map(listed, (file) => Wire.toWorkflowEntry(file)))
+      const modified = DateTime.makeUnsafe("2025-11-24T16:00:00.123Z")
+      assert.deepStrictEqual(
+        Array.map(entries, (entry) => entry.modified),
+        [modified, undefined, undefined]
+      )
+      const binary = SchemaBinary.toCodec(Schema.Array(ComfySchema.WorkflowEntry))
+      assert.deepStrictEqual(yield* Schema.decodeEffect(binary)(yield* Schema.encodeEffect(binary)(entries)), entries)
+    })
+  )
+})

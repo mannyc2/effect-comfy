@@ -435,17 +435,18 @@ const toJobError = (raw: typeof RawJobError.Type, keepTracebacks: boolean): JobE
   ...(keepTracebacks && raw.traceback !== undefined ? { traceback: raw.traceback } : {})
 })
 
-// A time in milliseconds since 1970. One too far off for a date is left out,
-// rather than failing every job listed with it.
-const jobTime = (millis: number | undefined): DateTime.Utc | undefined =>
+// A time in milliseconds since 1970, without any fraction of one, which the
+// binary format cannot hold. One too far off for a date is left out, rather than
+// failing everything listed with it.
+const dateOf = (millis: number | undefined): DateTime.Utc | undefined =>
   millis === undefined ? undefined : Option.getOrUndefined(DateTime.make(millis))
 
 const toJobTimes = (
   raw: typeof RawJobEntry.Type
 ): Pick<JobEntry, "createTime" | "executionStartTime" | "executionEndTime"> => {
-  const createTime = jobTime(raw.create_time)
-  const executionStartTime = jobTime(raw.execution_start_time)
-  const executionEndTime = jobTime(raw.execution_end_time)
+  const createTime = dateOf(raw.create_time)
+  const executionStartTime = dateOf(raw.execution_start_time)
+  const executionEndTime = dateOf(raw.execution_end_time)
   return {
     ...(createTime === undefined ? {} : { createTime }),
     ...(executionStartTime === undefined ? {} : { executionStartTime }),
@@ -599,7 +600,7 @@ export const writeParams = (overwrite: boolean | undefined) => ({
   full_info: "true"
 })
 
-/** An entry of `GET /v2/userdata`: `path` is relative to the user's folder, `modified` in seconds. */
+/** An entry of `GET /v2/userdata`: `path` is relative to the user's folder, `modified` in seconds with a fraction. */
 export const RawUserFile = Schema.Struct({
   name: Schema.String,
   path: Schema.String,
@@ -620,7 +621,7 @@ export const toWorkflowEntry = (file: typeof RawUserFile.Type): Result.Result<Wo
     ? Result.map(decodeWorkflowPath(String.slice(file.path, WORKFLOWS.length)), (path) => ({
         path,
         size: file.size,
-        modified: file.modified === undefined ? undefined : DateTime.fromEpochSeconds(file.modified)
+        modified: file.modified === undefined ? undefined : dateOf(file.modified * 1000)
       }))
     : Result.failVoid
 
@@ -631,7 +632,7 @@ export const RawFileInfo = Schema.Struct({ size: Schema.Finite, modified: Schema
 export const savedEntry = (info: typeof RawFileInfo.Type, path: WorkflowPath): WorkflowEntry => ({
   path,
   size: info.size,
-  modified: DateTime.fromEpochSeconds(info.modified / 1000)
+  modified: dateOf(info.modified)
 })
 
 // -----------------------------------------------------------------------------
